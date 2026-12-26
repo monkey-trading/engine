@@ -1,17 +1,19 @@
+<!-- prose-check -->
 # Certificate renewal failure
 
 Use this runbook when the API's public certificate is missing or does not renew, when the sealed
-certificate file does not open, and once before the first deployment. The alerts that bring you here
-are `certificate_pending`, `certificate_expiring`, `sealed_certificates_unreadable`,
-`sealed_certificate_write_failed` and `sealed_keys_write_failed`, and the Prometheus rules
-`EngineTlsCertificateMissing` and `EngineTlsCertificateExpiring`. Commands, configuration keys and
-their output call a running trading server a node.
+certificate file does not open, and once before the first deployment. Commands, configuration keys
+and their output call a running trading server a node.
+
+The alerts that bring you here are `certificate_pending`, `certificate_expiring`,
+`sealed_certificates_unreadable`, `sealed_certificate_write_failed` and `sealed_keys_write_failed`.
+So do the Prometheus rules `EngineTlsCertificateMissing` and `EngineTlsCertificateExpiring`.
 
 The enclave obtains the API's certificate itself, from a public certificate authority (CA), for the
 TLS key that the enclave generated and that its attestation names. While no certificate can be
 issued or renewed, the API keeps serving, and clients that pin the attested key are unaffected.
-Browsers, however, refuse the self-signed certificate that the trading server serves in the
-meantime, and they refuse the API altogether once the last good certificate expires.
+Browsers, however, reject the self-signed certificate that the trading server serves in the
+meantime, and they reject the API altogether once the last good certificate expires.
 
 The steps use the shell variables that [Variables](reference.md#variables) sets up.
 [How the trading server obtains its certificate](#how-the-trading-server-obtains-its-certificate)
@@ -21,10 +23,12 @@ describes the ordering and renewal behind the alerts.
 
 Use this procedure when `certificate_pending` or `certificate_expiring` fires, or when
 `EngineTlsCertificateMissing` or `EngineTlsCertificateExpiring` fires in Prometheus.
-`certificate_pending` is a Warning that no CA certificate has been issued yet.
-`certificate_expiring` is a Warning that fewer than 14 days of the certificate's life remain and
-renewal is failing. `EngineTlsCertificateMissing` fires when no certificate has been issued for 30
-minutes, and `EngineTlsCertificateExpiring` fires within 7 days of expiry.
+
+- `certificate_pending` is a Warning that no CA certificate has been issued yet.
+- `certificate_expiring` is a Warning that fewer than 14 days of the certificate's life remain, and
+  renewal is failing.
+- `EngineTlsCertificateMissing` fires when no certificate has been issued for 30 minutes.
+- `EngineTlsCertificateExpiring` fires within 7 days of expiry.
 
 1. Set the API's domain, which is `api.tls.acme.domain` in the configuration:
 
@@ -76,10 +80,10 @@ minutes, and `EngineTlsCertificateExpiring` fires within 7 days of expiry.
    | --- | --- | --- |
    | The name does not reach the host. | `dig +short $DOMAIN` returns the address of the host, or of the proxy in front of it. | Fix the DNS records. If both an A and an AAAA record exist, both must reach the trading server, so remove a record that does not. |
    | Port 443 does not reach `node.listen` unmodified. | From outside, `openssl s_client -connect $DOMAIN:443 -servername $DOMAIN </dev/null` completes a handshake. A proxy must forward at layer 4 and never decrypt. If `[api.proxy_protocol]` is set, the proxy must send a PROXY protocol v2 header. | Fix the forward or the firewall. TLS must end in the enclave. |
-   | A CAA record refuses the CA, the validation method or the account. | `dig +short CAA $DOMAIN` lists an `issue` entry for the CA in `directory_url`. If the entry names validation methods, it includes `validationmethods=tls-alpn-01`. If the entries name accounts by `accounturi`, one of them names the account in the log's latest `ACME account registered` or `using the sealed ACME account` line. | Publish `<domain>. CAA 0 issue "letsencrypt.org; validationmethods=tls-alpn-01"`, or the same record with the chosen CA's name. If the records name accounts, add a record for the missing account, as step 3 of [Before the first certificate](#before-the-first-certificate) describes. This is a DNS change, not a change to the trading server. |
-   | The CA is rate-limiting this account or name. | The error says `rateLimited`. Let's Encrypt allows 5 certificates for the same set of names every 7 days, 10 new accounts for each IP address every 3 hours, and 5 failed authorisations for each name every hour. | Wait. Do not restart the trading server repeatedly, because without sealing every start registers a new account and places a new order. |
+   | A CAA record rejects the CA, the validation method or the account. | `dig +short CAA $DOMAIN` lists an `issue` entry for the CA in `directory_url`. If the entry names validation methods, it includes `validationmethods=tls-alpn-01`. If the entries name accounts by `accounturi`, one of them names the account in the log's latest `ACME account registered` or `using the sealed ACME account` line. | Publish `<domain>. CAA 0 issue "letsencrypt.org; validationmethods=tls-alpn-01"`, or the same record with the chosen CA's name. If the records name accounts, add a record for the missing account, as step 3 of [Before the first certificate](#before-the-first-certificate) describes. This is a DNS change, not a change to the trading server. |
+   | The CA is rate-limiting this account or name. | The error says `rateLimited`. Let's Encrypt allows 5 certificates for the same set of names every 7 days. It allows 10 new accounts for each IP address every 3 hours, and 5 failed authorisations for each name every hour. | Wait. Do not restart the trading server repeatedly, because without sealing every start registers a new account and places a new order. |
    | The CA is down or slow. | The CA's status page shows a problem, and the error is a timeout or a 5xx status. | Wait. The trading server retries by itself. |
-   | The guest's clock is wrong. | The connection to the CA fails certificate verification, or an issued certificate is refused as expired or not yet valid. The trading server checks both against the guest's wall clock, which it keeps on trusted time once its first Roughtime sample arrives. | See `wall_clock_unset` and the trusted time alerts in [Alerts](alerts.md); the host's own clock plays no part. |
+   | The guest's clock is wrong. | The connection to the CA fails certificate verification, or an issued certificate is rejected as expired or not yet valid. The trading server checks both against the guest's wall clock, which it keeps on trusted time once its first Roughtime sample arrives. | See `wall_clock_unset` and the trusted time alerts in [Alerts](alerts.md); the host's own clock plays no part. |
    | The CA does not know the account. | The error says that the CA does not know the account. | Nothing. The trading server registers a new account by itself. |
    | The sealed certificate could not be written. | `sealed_certificate_write_failed` fired. The new certificate is served, but it is held in memory only. | Fix the data disk. Until then, a restart or the member's next turn places a new order, under the rate limits above. |
    | The sealed account could not be written. | `sealed_keys_write_failed` fired. The ACME account is held in memory only. | Fix the data disk. Until then, a restart registers a new account. |
@@ -99,10 +103,10 @@ shows `engine_tls_certificate_pending 0` and a future expiry, and step 3 shows t
 ## The sealed certificate does not open
 
 Use this procedure when `sealed_certificates_unreadable` fires. This Critical alert means the
-trading server refused to start, because `<release id>.certificates.json` in `[tee.sealing].dir`
-does not open for this release. The disk damaged the file, or the host altered it, or the host put
+trading server would not start, because `<release id>.certificates.json` in `[tee.sealing].dir` does
+not open for this release. The disk damaged the file, or the host altered it, or the host put
 another release's file under its name. The trading server opens this file before the keys. A daily
-turn's member that refuses therefore leaves the keys with the operator in effect.
+turn's member that refuses to start therefore leaves the keys with the current operator.
 
 The file holds only the certificate, which is public, and nothing that the trading server needs in
 order to sign. Removing the file costs one new certificate order.
@@ -134,7 +138,7 @@ certificate keeps serving until it expires.
    configuration, so moving is a new release, as [Deploy and rollback](deploy-and-rollback.md)
    describes. The new CA needs its own CAA record first.
 
-**Once the certificate lapses, browsers refuse the API, so anything that relies on the public
+**Once the certificate lapses, browsers reject the API, so anything that relies on the public
 certificate, such as the console, is unavailable.** A client that pins the attested key matches on
 the key, not on the certificate's chain. Check whether your clients also check the certificate's
 dates.
@@ -179,15 +183,15 @@ Use this procedure once, before the first deployment that
 
    A new standby key registers a new account. A new release seals new standby keys, and so does a
    member whose standby key was promoted or replaced. Add a record for each new account when the
-   member's log reports it. Until then, the CA refuses the member's standby certificate, and the
+   member's log reports it. Until then, the CA rejects the member's standby certificate, and the
    member retries by itself, at most an hour apart.
 
 4. Start the Certificate Transparency watcher, `engine ct-watch`, on a host independent of the
    trading server's host.
 
    **Start the watcher before the first certificate is issued. The first time it reads a log, it
-   starts at the log's current end, unless the log's `start_index` names an earlier entry, so it
-   cannot see a certificate logged before it started.**
+   starts at the log's current end, unless the log's `start_index` names an earlier entry. It
+   therefore cannot see a certificate logged before it started.**
 
 5. Rehearse against the CA's staging directory, which for Let's Encrypt is
    `https://acme-staging-v02.api.letsencrypt.org/directory`. Then change the configuration to the
@@ -212,11 +216,11 @@ The certificate is validated over TLS-ALPN-01 on the API's own port, and renewed
   account sealed with the standby keys. A restart orders under the same account, and a promotion
   makes it the account of the turn's keys.
 - **Renewal.** The trading server renews once `renew_before` of the certificate's life remains. The
-  configuration refuses a `renew_before` shorter than 14 days. When `renew_before` is unset, or is
-  not shorter than the certificate's life, renewal starts with one third of the life remaining. A
-  failed attempt keeps the current certificate, and the next attempt follows after a minute, with
-  the wait doubling up to an hour. Once fewer than 14 days remain, each failure logs
-  `certificate_expiring`.
+  configuration rejects a `renew_before` shorter than 14 days. When `renew_before` is unset, or is
+  not shorter than the certificate's life, renewal starts with one third of the life remaining.
+- **A failed attempt.** A failed attempt keeps the current certificate. The next attempt follows
+  after a minute, with the wait doubling up to an hour. Once fewer than 14 days remain, each failure
+  logs `certificate_expiring`.
 - **Deadlines.** Every request to the CA has a 30-second deadline, and each attempt has 10 minutes.
   A lost answer, or a passing fault at the CA, takes up the same order again and costs no new
   issuance. A passing fault is `serverInternal`, `rateLimited`, or any 5xx or 429 status.

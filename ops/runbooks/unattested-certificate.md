@@ -1,12 +1,13 @@
+<!-- prose-check -->
 # `unattested_certificate`
 
 Use this runbook when `unattested_certificate` fires, or when the Certificate Transparency watcher
 raises `attestation_unverified`, `ct_log_unreachable` or `ct_watch_stopped`. All four are Critical
 alerts. Commands, configuration keys and their output call a running trading server a node.
 
-`unattested_certificate` means that a public certificate for the API's domain has been logged, and
-that its key is not a TLS key that any verified attestation of the trading server has named. Either
-the trading server's own certificate arrived before the watcher learned the trading server's new
+`unattested_certificate` means that a public certificate for the API's domain has been logged. Its
+key is not a TLS key that any verified attestation of the trading server has named. Either the
+trading server's own certificate arrived before the watcher learned the trading server's new
 key, or someone other than the enclave obtained a certificate for the domain. **Treat it as the
 second case until you have shown that it is the first.**
 
@@ -36,14 +37,16 @@ foreign one.
    `node.release` at the new `release.toml`, and restart the watcher, as step 6 of
    [Upgrade to a new release](deploy-and-rollback.md#upgrade-to-a-new-release) describes.
 
-   The other cause is an attestation of an enclave that the watcher's `node.enclaves` does not
-   name: its log says `the attestation is of enclave 0x…, which node.enclaves does not name`. If
-   that address is the vault's signer, after a promotion or a timelock `setSigner`, add it to
-   `node.enclaves` and restart the watcher:
+   The other cause is an attestation of an enclave that the watcher's `node.enclaves` does not name.
+   Its log says `the attestation is of enclave 0x…, which node.enclaves does not name`. The vault's
+   signing key changes after a promotion or a timelock `setSigner`. Read its address:
 
    ```shell
    cast call $VAULT 'checkpointSigner()(address)' --rpc-url $RPC
    ```
+
+   If the printed address matches the address in the log line, add it to `node.enclaves` and restart
+   the watcher.
 
    An address that the vault does not name is another enclave answering the trading server's
    address, so treat any certificate for its key as foreign.
@@ -73,9 +76,10 @@ foreign one.
      `attestation_interval` is at most half of its `grace`. The alert resolves at the next verified
      attestation, and nothing else needs to be done.
    - **The key is one that the trading server held before.** The trading server was given new keys,
-     and a certificate for its old key is still valid. The watcher remembers a bounded set of keys,
-     so it may have dropped the old one, or its state may have been reset. Compare the alert's
-     `key_sha256` with the old attestation file that you kept, as
+     and a certificate for its old key is still valid. The watcher remembers a limited set of keys,
+     so it may have dropped the old one, or its state may have been reset.
+
+     Compare the alert's `key_sha256` with the old attestation file that you kept, as
      [New keys](key-recovery.md#new-keys) describes. If the old attestation names the key, the
      certificate is the trading server's own, from before.
    - **The key is any other key.** The enclave did not ask for this certificate. Go on to
@@ -161,8 +165,8 @@ out to be.
 
 ## Prevent
 
-- Run the watcher before the first certificate is issued, on a host that shares no failure with the
-  trading server, and with every log that the CA submits to, as
+- Run the watcher before the first certificate is issued. Run it on a host that shares no failure
+  with the trading server, and with every log that the CA submits to, as
   [Before the first certificate](certificate-renewal-failure.md#before-the-first-certificate)
   describes.
 - Publish the CAA record with `validationmethods=tls-alpn-01`. Once the enclaves have registered
@@ -177,6 +181,7 @@ out to be.
 The watcher verifies the trading server's attestation every `attestation_interval`, and keeps every
 TLS key hash that those attestations have named. It reads the Certificate Transparency logs in its
 configuration. For a certificate that names the domain, or a wildcard that covers it, with a key not
-in that set, it raises `unattested_certificate`. It waits `grace` after the entry's log time before
-it raises the alert, which is 10 minutes by default. The alert repeats until an attestation names
-the key or the certificate expires.
+in that set, it raises `unattested_certificate`.
+
+It waits `grace` after the entry's log time before it raises the alert. `grace` defaults to 10
+minutes. The alert repeats until an attestation names the key or the certificate expires.
