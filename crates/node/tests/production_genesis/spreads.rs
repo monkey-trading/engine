@@ -47,6 +47,11 @@ const FIRST_BANDS: [(&str, i64); 34] = [
     ("ORCL", 30),
 ];
 
+/// First bands widened past the calibration, the bands above them kept: SOL-USD's, so that the
+/// watcher calibration's hourly fill test of the index binds on it in its calmest 80% of hours
+/// (#1683).
+const WIDENED_FIRST_BANDS: [(&str, i64); 1] = [("SOL-USD", 26)];
+
 #[test]
 fn the_launch_markets_carry_the_calibrated_spread_tiers() {
     let production = production_genesis("spreads");
@@ -57,7 +62,11 @@ fn the_launch_markets_carry_the_calibrated_spread_tiers() {
         let symbol = &market.symbol;
         let (_, first) = FIRST_BANDS.iter().find(|(name, _)| name == symbol).expect("a calibrated market");
         let rates: Vec<i64> = market.spread_tiers.iter().map(|tier| tier.tenth_bps()).collect();
-        assert_eq!(rates, [*first, first * 2, first * 4], "{symbol}");
+        let mut expected = [*first, first * 2, first * 4];
+        if let Some((_, widened)) = WIDENED_FIRST_BANDS.iter().find(|(name, _)| name == symbol) {
+            expected[0] = *widened;
+        }
+        assert_eq!(rates, expected, "{symbol}");
         assert!(market.spread_tiers.iter().all(|tier| !tier.is_whole_bps()), "{symbol}");
         // The bands' bounds are a dev market's of the same asset class, and a market dev lists has
         // dev's bands.

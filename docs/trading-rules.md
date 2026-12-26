@@ -473,7 +473,7 @@ tier has a different first band, as [Volume tiers](#volume-tiers) describes.
 | --- | --- | --- | --- |
 | BTC-USD | 2.0 bps to $2M | 4.0 bps to $10M | 8.0 bps |
 | ETH-USD | 3.0 bps to $1M | 6.0 bps to $5M | 12.0 bps |
-| SOL-USD | 2.0 bps to $1M | 4.0 bps to $5M | 8.0 bps |
+| SOL-USD | 2.6 bps to $1M | 4.0 bps to $5M | 8.0 bps |
 | EUR-USD, GBP-USD | 0.4 bps to $10M | 0.8 bps to $50M | 1.6 bps |
 | USD-JPY, AUD-USD | 0.5 bps to $10M | 1.0 bps to $50M | 2.0 bps |
 | US500, US30 | 0.7 bps to $5M | 1.4 bps to $25M | 2.8 bps |

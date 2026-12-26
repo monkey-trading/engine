@@ -8,12 +8,17 @@ the trade range in bps (zero inside it) and whether the window held no trade at 
 answer; and the same against the one-minute candle that holds the quote's time. An honest quote's distance is how
 much tolerance the rule needs so that no honest quote fails.
 
-Usage: python -I derive/references.py <node log dir> <raw dir> <out dir>
+Usage: python -I derive/references.py <node log dir> <raw dir> <out dir> [--until YYYYmmddHH]
+
+`--until` leaves out every command from that hour on, the recording's end; the log is read an hour at a time
+(`derive/quotes.py`, `stream`).
 
 Writes `<out>/references.npz`: for every (market, source, rule) and hour a histogram of the distance
-(`quotes.BINS`), a histogram of the room the range leaves (the farther of its two edges from the quote, in bps,
-which a skewed quote can use beside the tolerance), the counts of quotes and of empty windows, and the count, sum and
-sum of squares of each quote's signed distance from the window's mean trade; the hourly fill test's statistic on
+(`quotes.BINS`), the counts of quotes and of empty windows, and the count, sum and sum of squares of each quote's
+signed distance from the window's mean trade; for every (market, source, rule) and band of hours (`all`, `calm` and
+`top 1%`, as `model/tolerance.py` groups them) a histogram of the room the range leaves (the farther of its two edges
+from the quote, in bps, which a skewed quote can use beside the tolerance), kept by band since its hourly histograms
+would fill tens of megabytes; the hourly fill test's statistic on
 the honest log (`fill_test`); each hour's Parkinson volatility from its Coinbase trades; and the longest each venue
 went without a published trade of each market in each fetched hour (`gaps`). Each hour's quotes of a
 market and source are taken at once, the windows' extremes from a sparse table and their mean from a cumulative sum.
@@ -29,7 +34,8 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from derive.quotes import BINS, MARKETS, hour_of, logged_indices, node_quotes  # noqa: E402
+from derive.quotes import BINS, MARKETS, hour_of, stream, until_of  # noqa: E402
+from model import tolerance  # noqa: E402
 
 WINDOWS_MS = (1_000, 2_000, 5_000, 10_000, 30_000)
 SYMBOL = {"BTC": "BTC-USD", "ETH": "ETH-USD", "SOL": "SOL-USD"}
@@ -111,13 +117,20 @@ def tally(hist, room, counts, k, mid, lo, hi, empty):
     room[k] += np.histogram(np.maximum(np.maximum(hi - m, m - lo), 0.0) / m * 1e4, BINS)[0]
 
 
-def compare(quotes, raw: Path, candles: dict | None = None):
-    hist = defaultdict(lambda: np.zeros(len(BINS) - 1, dtype=np.int64))
-    room = defaultdict(lambda: np.zeros(len(BINS) - 1, dtype=np.int64))  # the farther of the range's two edges
-    counts = defaultdict(lambda: np.zeros(2, dtype=np.int64))  # quotes, empty windows
-    # Each quote's signed distance from the window's mean trade, in bps: count, sum, sum of squares.
-    bias = defaultdict(lambda: np.zeros(3))
-    vol = {}
+def totals():
+    """The running totals `compare` adds to: the distance and room histograms, the counts of quotes and empty
+    windows, each quote's signed distance from the window's mean trade in bps (count, sum, sum of squares), and each
+    hour's volatility."""
+    return (defaultdict(lambda: np.zeros(len(BINS) - 1, dtype=np.int64)),
+            defaultdict(lambda: np.zeros(len(BINS) - 1, dtype=np.int64)),  # the farther of the range's two edges
+            defaultdict(lambda: np.zeros(2, dtype=np.int64)),
+            defaultdict(lambda: np.zeros(3)),
+            {})
+
+
+def compare(quotes, raw: Path, candles: dict | None = None, into=None):
+    """Adds `quotes` to the totals `into` (new ones unless given), and returns them."""
+    hist, room, counts, bias, vol = into if into is not None else totals()
     groups = defaultdict(list)
     for _, market, source, ts, mid in quotes:
         groups[(hour_of(ts), MARKETS[market], source)].append((ts, mid))
@@ -172,25 +185,49 @@ FILL_WINDOWS_MS = WINDOWS_MS
 
 
 def fill_test(quotes, indices, raw: Path):
+    """`FillRows` and `fill_stats` over a list of quotes in log order and the logged index at each."""
+    rows = FillRows()
+    rows.add(quotes, indices)
+    return fill_stats(rows.arrays(), raw)
+
+
+class FillRows:
+    """Each market's (command ms, logged index) at every logged quote whose index is set, fed in log order, kept as
+    arrays a batch at a time."""
+
+    def __init__(self):
+        self.parts = defaultdict(list)
+
+    def add(self, quotes, indices):
+        rows = defaultdict(list)
+        for (cmd_ms, market, _, _, _), index in zip(quotes, indices):
+            if index == index:  # not NaN
+                rows[market].append((cmd_ms, index))
+        for market, values in rows.items():
+            arr = np.array(values)
+            self.parts[market].append((arr[:, 0].astype(np.int64), arr[:, 1]))
+
+    def arrays(self) -> dict:
+        """Each market's times and indices, in log order, so sorted by time."""
+        return {market: (np.concatenate([t for t, _ in parts]), np.concatenate([i for _, i in parts]))
+                for market, parts in self.parts.items()}
+
+
+def fill_stats(rows: dict, raw: Path):
     """The hourly fill test's statistic on honest data. At each logged quote's command stamp, as a fill's moment,
     the logged index's signed distance from the mean of both venues' trades within each window, and the same signed
     by a fill's direction, taken as the index's move over the `MOMENTUM_MS` before, the direction a client chasing
     the price trades in. Per (market, window, hour): count, sum and sum of squares of the distance, the sum and
     sum of squares of the direction-signed distance, and the sum of the distance's size, which the proposed test
-    averages."""
+    averages. `rows` holds each market's command stamps and logged indices, sorted by stamp (`FillRows`)."""
     stats = defaultdict(lambda: np.zeros(6))
-    rows = defaultdict(list)
-    for (cmd_ms, market, _, _, _), index in zip(quotes, indices):
-        if not np.isnan(index):
-            rows[market].append((cmd_ms, index))
-    for market, values in rows.items():
-        arr = np.array(values)
-        times, index = arr[:, 0].astype(np.int64), arr[:, 1]
+    for market, (times, index) in rows.items():
         before = np.searchsorted(times, times - MOMENTUM_MS, side="right") - 1
         has_before = before >= 0
         direction = np.where(has_before, np.sign(index - index[np.maximum(before, 0)]), 0.0)
-        hours = np.array([hour_of(int(t)) for t in times])
-        for hour in np.unique(hours):
+        starts = times - times % 3_600_000
+        for start in np.unique(starts):
+            hour = hour_of(int(start))
             parts = [trades(raw, v, SYMBOL[MARKETS[market]], hour) for v in ("coinbase", "kraken")]
             if any(p is None for p in parts):
                 continue
@@ -201,7 +238,7 @@ def fill_test(quotes, indices, raw: Path):
             if len(stamps) == 0:
                 continue
             sums = np.concatenate([[0.0], np.cumsum(prices)])
-            sel = (hours == hour) & has_before
+            sel = (starts == start) & has_before
             t, x, d = times[sel], index[sel], direction[sel]
             for w in FILL_WINDOWS_MS:
                 a = np.searchsorted(stamps, t - w, side="left")
@@ -248,21 +285,36 @@ def gaps(raw: Path) -> dict[tuple[str, str, str], int]:
     return out
 
 
-def main(log_dir: Path, raw: Path, out: Path):
-    quotes = node_quotes(log_dir)
-    hist, room, counts, bias, vol = compare(quotes, raw, kraken_candles(raw / "local" / "ohlc"))
-    fills = fill_test(quotes, logged_indices(quotes), raw)
+def room_by_band(room: dict, vol: dict) -> dict:
+    """The room histograms summed over hours into the bands `tolerance.summarise` reports, by each hour's stratum
+    from its volatility: (market, source, rule, band) to a histogram."""
+    keys = sorted(room)
+    vol_keys = sorted(vol)
+    by_hour = tolerance.hour_strata({"vol_keys": ["|".join(k) for k in vol_keys], "vol": [vol[k] for k in vol_keys]})
+    grouped = tolerance.group(["|".join(k) for k in keys], [np.array([room[k] for k in keys])], by_hour, 0)
+    return {key: arrays[0] for key, arrays in grouped.items()}
+
+
+def main(log_dir: Path, raw: Path, out: Path, until_ms: int | None = None):
+    candles = kraken_candles(raw / "local" / "ohlc")
+    hist, room, counts, bias, vol = into = totals()
+    rows = FillRows()
+    read = stream(log_dir, until_ms, lambda quotes, _: compare(quotes, raw, candles, into), rows.add)
+    fills = fill_stats(rows.arrays(), raw)
     fill_keys = sorted(fills)
     keys = sorted(counts)
     vol_keys = sorted(vol)
     gap = gaps(raw)
     gap_keys = sorted(gap)
+    bands = room_by_band(room, vol)
+    band_keys = sorted(bands)
     out.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(
         out / "references.npz",
         keys=np.array(["|".join(k) for k in keys]),
         hist=np.array([hist[k] for k in keys]),
-        room=np.array([room[k] for k in keys]),
+        room_keys=np.array(["|".join(k) for k in band_keys]),
+        room=np.array([bands[k] for k in band_keys]),
         counts=np.array([counts[k] for k in keys]),
         bias=np.array([bias[k] for k in keys]),
         fill_keys=np.array(["|".join(k) for k in fill_keys]),
@@ -273,8 +325,9 @@ def main(log_dir: Path, raw: Path, out: Path):
         gaps=np.array([gap[k] for k in gap_keys], dtype=np.int64),
         bins=BINS,
     )
-    print(json.dumps({"keys": len(keys)}))
+    print(json.dumps({"quotes": read, "keys": len(keys)}))
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]))
+    until, args = until_of(sys.argv[1:])
+    main(Path(args[0]), Path(args[1]), Path(args[2]), until)

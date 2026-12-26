@@ -1,7 +1,7 @@
 # The watcher calibration's proposal (#1683) for the values #1668, #1674, #1675, #1676 and #1677 leave to evidence,
 # in `ops/runbooks/production-deployment.toml`'s format: seconds for durations, whole USDC for amounts, bps for
-# shares. research/watcher-calibration/README.md gives the evidence for each. A value marked RECORDING waits on the
-# venue recording's end (2026-12-21) and is replaced from it.
+# shares. research/watcher-calibration/README.md gives the evidence for each. The crypto values rest on 217 hours of
+# the venues recorded from 2026-12-14 17:09 to 2026-12-23 18:00 UTC.
 
 # The challenge window and the cap on payments against checkpoints younger than a day (#1668). Two watchers
 # independent of the operator, each on its own host, reading and posting through three chain providers and taking
@@ -40,36 +40,47 @@ inconclusive_forfeit_bps = 8000
 [availability]
 deadline = 7200 # 2 hours, unchanged: the trading server publishes a 1 MB range in 12 transactions within a minute
 
-# Price tolerances (#1676), by asset class. The other classes keep their interim values until the vendors' quote
-# histories are measured. A per-quote tolerance bounds no skew that matters: at the rule below a signer writing its
-# own quotes skims $20.0M a day of crypto fills at launch flow. Under the hourly test below, the most it takes on
-# BTC-USD and ETH-USD by any mix of skimming clients, its own round trips and its own fills diluting the hour is $2.71M
-# a day.
+# Price tolerances (#1676), by asset class. The other classes keep their interim values: measuring them needs the
+# trading server's logged quotes of those markets beside the vendors' histories, and no recording holds such a log.
+# A per-quote tolerance bounds no skew that matters: at the rule below a signer writing its own quotes skims $40.2M a
+# day of crypto fills at launch flow. Under the hourly test below, across a year's hours, the most it takes from crypto
+# by any mix of skimming clients, its own round trips and its own fills diluting the hour is $11.9M a day: $2.4M where
+# the test binds and $9.5M in the most volatile hours, where it does not.
 [price_tolerance]
-crypto = 7 # RECORDING: the largest honest distance outside the reference range in the hours recorded, rounded up
+crypto = 15 # the largest honest distance outside the reference range, 14.94 bps, rounded up; venue halts set it
 fx = 5 # interim: max_divergence_bps
 index = 10 # interim
 commodity = 10 # interim
 equity = 10 # interim
-# ms around the quote's effective time, a quote re-dated at an answered ping included: within 2 s, Kraken printed no
-# trade for 24% to 29% of ETH-USD and SOL-USD quotes, so a vote on each would end inconclusive.
-reference_window = 10000
+# ms around the quote's effective time, a quote re-dated at an answered ping included. Within 10 s, Kraken printed no
+# trade for 1.35% of ETH-USD and 1.36% of SOL-USD quotes, more than the 1% of inconclusive votes the rule allows;
+# within 30 s, 0.08% at most.
+reference_window = 30000
 # Decided by the owner: a quote logged while its venue is down, with no reference trade, leaves its vote inconclusive;
 # no rule fails a quote for sitting in a gap in its source's published trades, and the inconclusive forfeit under
 # `[challenge_bonds]` stands.
 
 # The hourly test of the index at fills (crypto): over each hour's fills of a market, the signer's own included,
 # weighted by notional, the mean size of the index's distance from the mean of both venues' published trades within
-# `reference_window` fails past the bound. A skew either way raises it, so no fill offsets another. The bound is the
-# honest hours' mean plus `z` standard deviations of an hour's statistic, the fills' unequal sizes counted, one honest
-# failure a year across the three markets in the volatility strata the hours recorded; set per stratum once the week
-# spans more. Open, for the owner: SOL-USD's bound does not bind at launch flow, since a fill at its 2 bp spread raises
-# the mean size less than its headroom, so the signer's break-even fills dilute the hour for nothing, and its round
-# trips, through offsetting positions in accounts of its own, are bounded by no cap.
+# this test's `reference_window` fails past the bound. A skew either way raises it, so no fill offsets another. The
+# window is the shortest that holds a trade for all but 1% of each market's stamps; a stamp with none is left out.
+# The bound depends on the hour's volatility stratum. An hour's volatility is ln(high / low) / sqrt(4 ln 2) over the
+# market's published Coinbase trades in the hour; its stratum is the first whose upper edge, below, holds it: 0 the
+# calm half of the year's hours, 1 the next 30%, 2 the next 15%, 3 the next 4%, and 4, above the last edge, the top 1%.
+# Each bound is its stratum's honest hours' mean plus `z` standard deviations of an hour's statistic, the fills'
+# unequal sizes counted, one honest failure a year across the three markets. The top 1% has too few hours recorded to
+# set a bound, so its hours are untested.
+# At launch spreads the bound binds, so that the signer's break-even fills cannot dilute the hour, in strata 0 to 2 on
+# BTC-USD and ETH-USD, and in strata 0 and 1 on SOL-USD at its 2.6 bps first band, the owner's decision; at the
+# calibrated 2.0 bps it would bind in none. Open, for the owner: in the strata where it does not bind, a first spread
+# of 2.5 bps on BTC-USD and 3.6 on ETH-USD in stratum 3, and of 3.7 and 5.5 bps on SOL-USD in strata 2 and 3, would
+# bind; stress level 1's spreads exceed each.
 [price_fill_test]
 window = 3600
+reference_window = 5000
 z = 3.96
-bound_bps = { BTC-USD = 1.54, ETH-USD = 1.77, SOL-USD = 2.47 } # RECORDING: three hours' spread so far
+stratum_upper_volatility = { BTC-USD = [0.00302, 0.00523, 0.00921, 0.01517], ETH-USD = [0.00402, 0.00714, 0.01291, 0.02179], SOL-USD = [0.0047, 0.00803, 0.01393, 0.02238] }
+bound_bps = { BTC-USD = { 0 = 1.08, 1 = 1.37, 2 = 1.86, 3 = 2.4 }, ETH-USD = { 0 = 1.44, 1 = 1.66, 2 = 2.34, 3 = 3.2 }, SOL-USD = { 0 = 1.99, 1 = 2.35, 2 = 3.42, 3 = 4.83 } }
 
 # Rewards (#1674, decided: slashed collateral only). Watching pays a watcher of every class ($15,550 a year with the
 # proposed bonds' capital) racing two others at one provable fault a year from a reward of $46,650. The first operator

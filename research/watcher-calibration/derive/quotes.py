@@ -12,7 +12,10 @@ It also recomputes each logged index, the engine's rule over the quotes the log 
 (`logged_indices`), against the same rule over the observer's books at that stamp, which carries the gap between the
 node's clock and the venues' too.
 
-Usage: python -I derive/quotes.py <node log dir> <out dir> <vantage name>=<recording dir> [...]
+Usage: python -I derive/quotes.py <node log dir> <out dir> [--until YYYYmmddHH] <vantage name>=<recording dir> [...]
+
+`--until` leaves out every command from that hour on, the recording's end. The log is read once, an hour of its
+commands at a time, so a week of quotes never sits in memory together.
 
 Writes `<out>/quotes.npz`: for every (vantage point, market, source) and hour a histogram of the absolute distance
 in bps (`BINS`) and four counts, of quotes, of exact matches, of quotes the observer had no view of and the sum of the
@@ -21,6 +24,7 @@ signed distance in units of 1e-4 bps; and the same for the index.
 
 import gzip
 import json
+import math
 import sys
 import zlib
 from collections import defaultdict
@@ -53,12 +57,13 @@ def first_stamp(segment: Path) -> int | None:
     return None
 
 
-def node_quotes(log_dir: Path):
+def node_quotes(log_dir: Path, until_ms: int | None = None):
     """Every logged quote of the crypto markets as (command ms, market, source, quote ms, mid), in log order: the
     quotes extracted from finished segments (`<node>/quotes/*.tsv.gz`, named by each segment's first stamp, which the
     recording keeps in place of the segments), then each segment still in `log_dir`. The segments are listed before
     the extracts, and the extractor writes an extract before it removes its segment, so a segment extracted while
-    this reads is read from its extract, once."""
+    this reads is read from its extract, once. Yields them one at a time, leaving out commands stamped at or after
+    `until_ms`."""
     manifest = log_dir / "manifest.jsonl"
     listed = []
     for p in sorted(log_dir.glob("*.jsonl")):
@@ -69,18 +74,19 @@ def node_quotes(log_dir: Path):
         except FileNotFoundError:
             listed.append((p, None))  # extracted and removed since it was listed: its extract is read below
     extracted = log_dir.parent.parent / "quotes"
-    out, done = [], set()
+    done = set()
+    until = until_ms if until_ms is not None else math.inf
 
     def read_extract(path: Path):
         done.add(path.name.removesuffix(".tsv.gz"))
         with gzip.open(path, "rt") as fh:
             for line in fh:
                 cmd_ms, market, source, ts, mid = line.split("\t")
-                if int(market) in MARKETS:
-                    out.append((int(cmd_ms), int(market), source, int(ts), float(mid)))
+                if int(market) in MARKETS and int(cmd_ms) < until:
+                    yield int(cmd_ms), int(market), source, int(ts), float(mid)
 
     for path in sorted(extracted.glob("*.tsv.gz")) if extracted.is_dir() else []:
-        read_extract(path)
+        yield from read_extract(path)
     for segment, name in listed:
         if name in done:
             continue
@@ -90,7 +96,7 @@ def node_quotes(log_dir: Path):
             late = sorted(extracted.glob(f"*-{segment.stem}.tsv.gz"))
             for path in late:
                 if path.name.removesuffix(".tsv.gz") not in done:
-                    read_extract(path)
+                    yield from read_extract(path)
             continue
         with fh:
             for line in fh:
@@ -102,28 +108,34 @@ def node_quotes(log_dir: Path):
                     continue  # the segment the node is writing ends mid-line
                 cmd = entry.get("cmd", {})
                 market = cmd.get("market")
-                if market not in MARKETS:
+                if market not in MARKETS or entry["ts"] >= until:
                     continue
                 for q in cmd["quotes"]:
-                    out.append((entry["ts"], market, q["source"], q["ts"], float(q["mid"])))
-    return out
+                    yield entry["ts"], market, q["source"], q["ts"], float(q["mid"])
+
+
+class LoggedIndex:
+    """The index the log holds at each quote's command stamp, as the engine computes it, fed the log's quotes in
+    order: each source's stored quote replaced only by one stamped at or after it, or when the stored one is stamped
+    past the sequenced time (`crates/core/src/marks.rs`), a quote stamped ahead stored at the sequenced time, and the
+    median of the sources stamped within `MAX_AGE_MS` (`crates/core/src/price.rs`); NaN with fewer than two."""
+
+    def __init__(self):
+        self.held = defaultdict(dict)  # market -> source -> (stamp, mid)
+
+    def __call__(self, cmd_ms: int, market: int, source: str, ts: int, mid: float) -> float:
+        held = self.held[market]
+        stamp = min(ts, cmd_ms)
+        old = held.get(source)
+        if old is None or stamp >= old[0] or old[0] > cmd_ms:
+            held[source] = (stamp, mid)
+        return index_of([m for s, m in held.values() if s <= cmd_ms and cmd_ms - s <= MAX_AGE_MS])
 
 
 def logged_indices(quotes) -> list[float]:
-    """The index the log holds at each quote's command stamp, as the engine computes it: each source's stored quote
-    replaced only by one stamped at or after it, or when the stored one is stamped past the sequenced time
-    (`crates/core/src/marks.rs`), a quote stamped ahead stored at the sequenced time, and the median of the sources
-    stamped within `MAX_AGE_MS` (`crates/core/src/price.rs`); NaN with fewer than two."""
-    held = {}
-    out = []
-    for cmd_ms, market, source, ts, mid in quotes:
-        stamp = min(ts, cmd_ms)
-        old = held.get((market, source))
-        if old is None or stamp >= old[0] or old[0] > cmd_ms:
-            held[(market, source)] = (stamp, mid)
-        fresh = [m for (mk, _), (s, m) in held.items() if mk == market and s <= cmd_ms and cmd_ms - s <= MAX_AGE_MS]
-        out.append(index_of(fresh))
-    return out
+    """`LoggedIndex` over a list of quotes in log order."""
+    index = LoggedIndex()
+    return [index(*q) for q in quotes]
 
 
 def index_of(mids) -> float:
@@ -131,8 +143,59 @@ def index_of(mids) -> float:
     with their spread past `MAX_DIVERGENCE_BPS` of it, in whole bps, as the engine truncates it."""
     if len(mids) < 2:
         return float("nan")
-    mid = float(np.median(mids))
-    return mid if int((max(mids) - min(mids)) / mid * 1e4) <= MAX_DIVERGENCE_BPS else float("nan")
+    ordered = sorted(mids)
+    half = len(ordered) // 2
+    mid = ordered[half] if len(ordered) % 2 else (ordered[half - 1] + ordered[half]) / 2
+    return mid if int((ordered[-1] - ordered[0]) / mid * 1e4) <= MAX_DIVERGENCE_BPS else float("nan")
+
+
+def by_command_hour(quotes):
+    """The log's quotes, in order, an hour of command stamps at a time: (the hour's start in ms, its quotes)."""
+    hour, rows = None, []
+    for q in quotes:
+        start = q[0] - q[0] % 3_600_000
+        if start != hour and rows:
+            yield hour, rows
+            rows = []
+        hour = start
+        rows.append(q)
+    if rows:
+        yield hour, rows
+
+
+def stream(log_dir: Path, until_ms: int | None, process, in_order=None):
+    """Feeds `process(quotes, indices)` every logged quote and the logged index at its command, grouped by the hour
+    of the quote's own stamp, each hour once the log has passed into the hour after it, so an hour's quotes logged
+    in the next hour's first commands go with it. A quote stamped in an hour already fed, which only a quote older
+    than an hour could be, is fed with the next batch: `process` adds to its totals. `in_order(quotes, indices)`,
+    if given, is fed each hour of commands in log order. Returns the quotes read."""
+    index = LoggedIndex()
+    pending = defaultdict(list)
+    read = 0
+    for start, rows in by_command_hour(node_quotes(log_dir, until_ms)):
+        indices = [index(*q) for q in rows]
+        if in_order is not None:
+            in_order(rows, indices)
+        for q, i in zip(rows, indices):
+            pending[q[3] - q[3] % 3_600_000].append((q, i))
+        read += len(rows)
+        done = [h for h in pending if h < start]
+        if done:
+            batch = [row for h in sorted(done) for row in pending.pop(h)]
+            process([q for q, _ in batch], [i for _, i in batch])
+    if pending:
+        batch = [row for h in sorted(pending) for row in pending.pop(h)]
+        process([q for q, _ in batch], [i for _, i in batch])
+    return read
+
+
+def until_of(args: list[str]) -> tuple[int | None, list[str]]:
+    """`--until YYYYmmddHH` from the arguments, as ms, and the arguments left."""
+    if "--until" not in args:
+        return None, args
+    i = args.index("--until")
+    hour = datetime.strptime(args[i + 1], "%Y%m%d%H").replace(tzinfo=timezone.utc)
+    return int(hour.timestamp() * 1000), args[:i] + args[i + 2:]
 
 
 def gzip_lines(path: Path):
@@ -257,10 +320,19 @@ def recorded_span(directory: Path) -> tuple[str, str] | None:
     return (hours[0], hours[-1]) if hours else None
 
 
-def compare(quotes, vantages: dict[str, Path]):
-    hist = defaultdict(lambda: np.zeros(len(BINS) - 1, dtype=np.int64))
-    counts = defaultdict(lambda: np.zeros(4, dtype=np.int64))  # quotes, exact, no view, signed sum (x1e4)
-    indices = logged_indices(quotes)
+def totals():
+    """The observers' running totals: a distance histogram and four counts (quotes, exact, no view, signed sum x1e4)
+    for each key."""
+    return (defaultdict(lambda: np.zeros(len(BINS) - 1, dtype=np.int64)),
+            defaultdict(lambda: np.zeros(4, dtype=np.int64)))
+
+
+def compare(quotes, vantages: dict[str, Path], indices=None, into=None):
+    """Adds `quotes`, with the logged index at each one's command (`logged_indices` of them unless given), to the
+    totals `into` (new ones unless given), and returns them."""
+    hist, counts = into if into is not None else totals()
+    if indices is None:
+        indices = logged_indices(quotes)
     groups = defaultdict(list)
     for (cmd_ms, market, source, ts, mid), index in zip(quotes, indices):
         groups[(hour_of(ts), MARKETS[market], source)].append((cmd_ms, ts, mid, index))
@@ -299,9 +371,9 @@ def compare(quotes, vantages: dict[str, Path]):
     return hist, counts
 
 
-def main(log_dir: Path, out: Path, vantages: dict[str, Path]):
-    quotes = node_quotes(log_dir)
-    hist, counts = compare(quotes, vantages)
+def main(log_dir: Path, out: Path, vantages: dict[str, Path], until_ms: int | None = None):
+    hist, counts = totals()
+    read = stream(log_dir, until_ms, lambda quotes, indices: compare(quotes, vantages, indices, (hist, counts)))
     keys = sorted(hist)
     out.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(
@@ -311,9 +383,10 @@ def main(log_dir: Path, out: Path, vantages: dict[str, Path]):
         counts=np.array([counts[k] for k in keys]),
         bins=BINS,
     )
-    print(json.dumps({"quotes": len(quotes), "keys": len(keys)}))
+    print(json.dumps({"quotes": read, "keys": len(keys)}))
 
 
 if __name__ == "__main__":
-    pairs = dict(arg.split("=", 1) for arg in sys.argv[3:])
-    main(Path(sys.argv[1]), Path(sys.argv[2]), {k: Path(v) for k, v in pairs.items()})
+    until, args = until_of(sys.argv[1:])
+    pairs = dict(arg.split("=", 1) for arg in args[2:])
+    main(Path(args[0]), Path(args[1]), {k: Path(v) for k, v in pairs.items()}, until)

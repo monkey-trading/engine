@@ -25,7 +25,10 @@
 #   from protocol V52, each band twice the one before, paid by every fill on
 #   the slice it opens or closes. FX and index first bands are the tenths D6
 #   derives from #623's 3s moves (0.4bp on EUR-USD and GBP-USD, 0.5 on USD-JPY
-#   and AUD-USD, 0.7 on US500 and US30, 0.9 on US100, 1.0 on JP225).
+#   and AUD-USD, 0.7 on US500 and US30, 0.9 on US100, 1.0 on JP225). SOL-USD's
+#   first band is 2.6bp, not the calibration's 2.0, so that the hourly fill test
+#   of the index binds on it in its calmest 80% of hours (#1683,
+#   research/watcher-calibration); the bands above it stay the calibration's.
 # - Stress levels and the other protocol parameters are config/dev.toml's
 #   (#9). A market dev.toml does not list takes its asset class's slippage
 #   bound, price rules, margin tables and house cap, except SOL-USD's house
@@ -577,7 +580,7 @@ max_slippage_bps = 25
 house_cap_bps = 1000
 house_cap_floor = "5620000"
 margin_tiers = [{ up_to = "1000000", bps = 1000 }, { bps = 2000 }]
-spread_tiers = [{ up_to = "1000000", tenth_bps = 20 }, { up_to = "5000000", tenth_bps = 40 }, { tenth_bps = 80 }]
+spread_tiers = [{ up_to = "1000000", tenth_bps = 26 }, { up_to = "5000000", tenth_bps = 40 }, { tenth_bps = 80 }]
 schedule = { kind = "always_open" }
 price_rules = { max_age_ms = 1000, max_divergence_bps = 25, min_sources = 2 }
 markout_floor_bps = "2.53" # the year's markout spread (#699)
