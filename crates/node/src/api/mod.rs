@@ -24,7 +24,7 @@ mod binary_payouts;
 mod distributions;
 mod exit;
 pub(crate) mod financing;
-mod frozen;
+pub(crate) mod frozen;
 mod history;
 mod house_state;
 mod marks;
