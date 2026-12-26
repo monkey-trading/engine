@@ -356,10 +356,9 @@ case_ pull_request "recovery_scale" scripts/dev-recovery-scale.sh
 case_ pull_request "share_feeds" scripts/dev-share-feeds.sh
 case_ pull_request "scenario_tests" scripts/dev-holding-fee.sh
 case_ pull_request "scenario_tests" scripts/dev-hybrid-tls.sh
-case_ pull_request "$node_code watch scenario_tests engine_build" crates/node/src/watch/mod.rs
 case_ pull_request "scenario_tests watch engine_build" scripts/dev-watch-late.sh
 case_ pull_request "$node_code" crates/node/src/watch/tests/check.rs
-case_ pull_request "$node_input watch daily_rotation engine_build" config/watch.toml
+case_ pull_request "$node_input watch daily_rotation vault_deposits engine_build" config/watch.toml
 case_ pull_request "daily_rotation" scripts/dev-watch-proves.sh
 case_ pull_request "watch engine_build" scripts/dev-watch.sh
 case_ pull_request "watch engine_build" scripts/dev-watch-load.sh

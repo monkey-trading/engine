@@ -869,9 +869,10 @@ paths = ["config/anvil.toml"]
 areas = ["@lib_tests", "acme", "production_secrets", "log_heads", "watch"]
 
 [[rules]]
-# The log watcher's config, which the daily rotation job's proof scenario starts its watcher from.
+# The log watcher's config, which the proof scenario starts its watcher from: a test of the election scenario's
+# module, which the daily rotation and vault deposit jobs run.
 paths = ["config/watch.toml"]
-areas = ["watch", "daily_rotation"]
+areas = ["watch", "daily_rotation", "vault_deposits"]
 
 [[rules]]
 # The launch book's benchmarks build on the production genesis.

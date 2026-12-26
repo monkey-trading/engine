@@ -55,11 +55,11 @@ pub(crate) mod state;
 mod tests;
 
 /// A strike's least gas limit: two ML-DSA verifications of about 1.6M gas each, the strike, the slash and the promotion
-/// a strike that pauses asks for, which `FaultProof` keeps `PROMOTION_GAS` (3M) for. A chain's own charges, such as an
+/// a strike that pauses asks for, which `FaultProof` keeps `PROMOTION_GAS` (6M) for. A chain's own charges, such as an
 /// L1 data charge, come on top of the estimate (`send::gas_limit`). Unused gas is not paid for.
 const STRIKE_GAS: u64 = 15_000_000;
 /// The gas `FaultProof.strike` keeps for the promotion a strike that pauses asks for, beyond what an estimate sees.
-const PROMOTION_GAS: u64 = 3_000_000;
+const PROMOTION_GAS: u64 = 6_000_000;
 /// A commitment's and a settlement's least gas limit, well above what each takes.
 const COMMIT_GAS: u64 = 200_000;
 const SETTLE_GAS: u64 = 300_000;
