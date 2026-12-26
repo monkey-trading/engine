@@ -7,7 +7,7 @@ Run as a server, `engine` puts every instruction that it admits in order, and wr
 append-only log as a command. It then applies the command to `engine-core`, the crate that holds the
 trading rules. A command's effect reaches no client until the command is synced to disk. The server
 provides a REST API under `/v1` and a WebSocket stream at `/v1/stream`, reads deposits from the
-custody vault, and takes prices from the venues' feeds.
+on-chain vault that holds clients' funds, and takes prices from venue feeds.
 
 The server runs inside an enclave, a virtual machine whose memory the host machine can neither read
 nor change. It signs checkpoints with a key that only the enclave holds. A checkpoint commits to the
@@ -95,7 +95,7 @@ default. Every section rejects keys that it does not know.
   [`benchmark-publishers.toml`](../../config/benchmark-publishers.toml) and
   [`production-genesis.toml`](../../config/production-genesis.toml) to each, and ships the result.
 
-**A log with another genesis is rejected, so change `[genesis]` only with an empty log directory.**
+**The server refuses a log recorded under another `[genesis]`, so change it only on an empty log.**
 
 The crate has three features:
 

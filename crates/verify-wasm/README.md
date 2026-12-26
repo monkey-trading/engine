@@ -59,9 +59,9 @@ The package exports the following:
   interval plus 2 s;
 - when 512 frames wait for a chain point.
 
-When the page gives no heartbeat interval, `FrameVerifier` takes 5,000 ms. `check`, run on the
-page's timer, also detects a frame that has waited past the time limit. Once one frame fails, every
-later frame fails too.
+When the page gives no heartbeat interval, `FrameVerifier` takes 5,000 ms. Call `check` on the
+page's own timer as well. It detects a frame that has waited past the time limit. Once one frame
+fails, every later frame fails too.
 
 The server keeps trusted time, a time that it takes from signed Roughtime readings. It sends a bare
 chain point when it loses trusted time, and before a message of 64 KiB or more. A page passes each

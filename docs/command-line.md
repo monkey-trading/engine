@@ -76,9 +76,11 @@ log. `--log` names the log, in any of these forms:
   from the bucket up to that checkpoint.
 
 The enclave signs each command. A command's seal is the enclave's ECDSA signature over a chained
-digest of the command, its timestamp and its events. A run is the longest stretch of consecutive
-commands within one checkpoint interval whose seals share a format, and name the same signing key,
-deployment and signer epoch.
+digest of the command, its timestamp and its events. A log's deployment is the chain and the vault
+that it belongs to. A signer epoch is a period in which the vault accepts one signing key pair.
+
+A run is the longest stretch of consecutive commands within one checkpoint interval whose seals
+share a format, and name the same signing key, deployment and signer epoch.
 
 The replay checks every command's chained digest and every seal's format. It checks in full the
 first and last seal of each run, and the last seal authenticates every command in the run. The
@@ -114,16 +116,15 @@ The main options are these, and `engine replay --help` lists every option:
   signing keys against the history that its vault has finalized. It requires `--signer`, and cannot
   be combined with `--attestation`.
 - `--micro-steps` runs every command again unit by unit, as a replay dispute dissects it. It prints
-  each command's units and the most entries that one of its units read. The paragraphs after this
-  list describe disputes and units.
+  each command's units and the most state entries that one of its units read. The paragraphs from
+  "A replay dispute" on describe disputes and units.
 - `--witness`, beside `--micro-steps`, runs each unit again from a pruned witness. It applies to
   [protocol version](../crates/core/src/protocol/versions.rs) V116 and later.
 
 With `--snapshots`, each snapshot is checked against its checkpoint's signed root. With
 `--custody-config` as well, each snapshot's hybrid signature is checked against the key pair that
 the vault records for its signer epoch. A hybrid signature is an ECDSA signature and an ML-DSA-65
-signature over the same data. A signer epoch is a period in which the vault accepts one signing key
-pair.
+signature over the same data.
 
 Each range checks its seals as a whole replay does, against the keys that `--attestation`,
 `--signer` and `--pq-key` name. With `--every-seal`, each range uses `--replay-workers` threads of
@@ -147,10 +148,10 @@ A continuation is the saved state of a command between two of its units. Each un
 witness must reach the same state root, and the same hash of its continuation, as the whole replay.
 
 An activation is the command that moves a log to a new protocol version. Two kinds of activation
-pass work through the state over many units. One counts each account's entries, and the other moves
-stored collections into a new layout.
+run as a walk, a pass over the state that spans many units. One walk counts each account's orders,
+markouts and bets, and the other moves stored collections into a new layout.
 
-A unit run from a witness is rejected when it is part of either pass. It is also rejected when it
+A unit run from a witness is rejected when it is part of either walk. It is also rejected when it
 changes the custody state, the engine's record of the vault's deposits. The replay counts the
 rejected units, and prints how many there were.
 
@@ -165,8 +166,17 @@ the staking contract. The new log reads the contract's events again, from the co
 up to that block. At that block, the block's hash must match the source's, and the stakes that the
 new log rebuilds must add up to the source's total.
 
-The command takes the log as a directory or as a trading server's URL. It takes `--archive-config`
-as `engine replay` does.
+These options set the carry:
+
+- `--log` names the source log, as a directory or as a trading server's URL.
+- `--seq` names the checkpoint to carry from, which must be the one that the source vault last
+  accepted. Without it, the command takes the log's last checkpoint.
+- `--out` names the file to write, which must not exist yet. Without it, the file goes to standard
+  output.
+- `--check` only checks that the checkpoint can be carried. It writes nothing, and fails naming the
+  first refusal.
+- `--archive-config <node config>` first puts back the segments that a trading server's local window
+  removed from a log directory, as `engine replay` does.
 
 ## `engine flow-report`
 
@@ -192,8 +202,8 @@ seconds of the horizon's time, the report marks the market as unable to trade at
 
 The trading server's toxicity score rates each account by the markouts of its fills at 5 seconds.
 The report computes and clamps each markout as the score does, to at most 1,000 basis points either
-way.
-A basis point is a hundredth of a percent. Where the report cannot measure a markout, it says why:
+way. A basis point is a hundredth of a percent. Where the report cannot measure a markout, it says
+why:
 
 - the market could not trade at the horizon;
 - the log ends before the horizon;
@@ -227,9 +237,11 @@ The report applies the log's commands, but does not check the log's signatures o
 account claims its funds through the vault's exit. The log can be a directory, a trading server's
 URL, or the archive's bucket alone.
 
-If the trading server stops posting checkpoints for long enough, anyone can start the exit. A
-checkpoint's challenge window is the time after it is posted during which no withdrawal or claim
-proven against its state root is paid. The window gives a proof of fault time to land first. Each
+A checkpoint's challenge window is the time after it is posted during which no withdrawal or claim
+proven against its state root is paid. In that time, anyone can submit a proof of fault against the
+checkpoint, and have it checked before the checkpoint can authorise any payment.
+
+If the trading server stops posting checkpoints for long enough, anyone can start the exit. Each
 account then registers its claim against the latest checkpoint whose challenge window has passed.
 The vault pays the registered claims in proportion from the funds that it holds.
 
