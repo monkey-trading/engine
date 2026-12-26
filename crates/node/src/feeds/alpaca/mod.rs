@@ -10,10 +10,11 @@
 //! millisecond. Alpaca does not document a one-sided quote, so a side whose price and size are both
 //! zero is read as quoting nothing, and that quote gives no book.
 //!
-//! Alpaca answers the RFC 6455 ping behind every quote it produced before reading it, as measured
-//! with its sending held back (`docs/security-model.md`), so its pongs bound its quotes' age and
-//! re-date its quiet books (`venue::delay`, `venue::standing`). It drops a client whose outgoing
-//! queue outgrows its limit, the slow-client error 407.
+//! Alpaca answered the RFC 6455 ping behind every quote it produced before reading it, with its
+//! sending held back, on its crypto feed (`docs/security-model.md`). The consolidated stock feed read
+//! here comes from the same host and is taken to do the same, so its pongs bound its quotes' age and
+//! re-date its quiet books (`venue::delay`, `venue::standing`). Alpaca closed a connection held back
+//! for 120 seconds.
 //!
 //! No text Alpaca sends reaches a log line, an alert or an error: a refusal names a fixed reason, and
 //! of what Alpaca sent, only a value from a list Alpaca documents (a message type, an error code with

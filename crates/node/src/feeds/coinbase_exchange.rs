@@ -3,6 +3,10 @@
 //! books from another host than Advanced Trade's, so a connection here keeps the `coinbase` source
 //! quoting while one there fails. The adapter keeps the price levels per product, as `coinbase`
 //! does; the feed numbers no messages, so a change it cannot apply is the only sign of a lost one.
+//!
+//! This feed answers the RFC 6455 ping behind every message it produced before reading it, as
+//! measured with its sending held back (`docs/security-model.md`), so its pongs bound its books' age
+//! (`venue::delay`). Its connections re-date no quiet book.
 
 use std::collections::{BTreeMap, BTreeSet};
 
