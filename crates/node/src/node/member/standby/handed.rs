@@ -23,8 +23,9 @@ use crate::standby::operator_key::{sealable, seed_handed};
 use crate::standby_key::StandbyKeys;
 use crate::standby_key::chain::StandbyChain;
 
-/// How long a node that handed its keys over tries to seal their ML-DSA-65 key before its run ends.
-const SEAL_FOR: Duration = Duration::from_secs(20);
+/// How long a read of the vault that a handover's seal, a restart's restore or a promoted start rests on is tried
+/// (`retrying`).
+const RETRY_FOR: Duration = Duration::from_secs(20);
 /// How long it waits after a failed try.
 const RETRY_AFTER: Duration = Duration::from_secs(2);
 
@@ -38,8 +39,8 @@ pub(in crate::node) async fn seal_handed(cfg: &NodeConfig, start: &KeyStart, han
     }
 }
 
-/// Seals in `keys` the ML-DSA-65 key `handed` (`seal_handed_key`), trying again every `RETRY_AFTER` while the chain
-/// cannot be read or the seal written, for at most `SEAL_FOR`. Whether it sealed it.
+/// Seals in `keys` the ML-DSA-65 key `handed` (`seal_handed_key`), trying again while the chain cannot be read or the
+/// seal written (`retrying`). Whether it sealed it.
 pub(in crate::node::member) async fn seal_within(
     chain: &impl StandbyChain,
     vault: Address,
@@ -47,32 +48,48 @@ pub(in crate::node::member) async fn seal_within(
     handed: (AccountId, PqPublicKey),
 ) -> bool {
     let signer = handed.0;
+    let what = "sealing the ML-DSA key this release handed over";
+    match retrying(what, async || seal_handed_key(chain, vault, keys, handed.clone()).await).await {
+        Ok(true) => {
+            info!(%signer, "sealed the ML-DSA key of the keys this release handed over");
+            true
+        }
+        Ok(false) => {
+            debug!(%signer, "the vault's signer is no longer the enclave this release handed over");
+            false
+        }
+        Err(e) => {
+            warn!("{e:#}: a restart holds no identity of the key until it follows an operator that presents it");
+            false
+        }
+    }
+}
+
+/// Tries `attempt`, named `what`, every `RETRY_AFTER` until it succeeds, for at most `RETRY_FOR`.
+/// Error cases:
+/// - no try succeeds within `RETRY_FOR`: the error names the last failure
+pub(in crate::node::member) async fn retrying<T>(
+    what: &str,
+    mut attempt: impl AsyncFnMut() -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
     let mut failed = None;
     let trying = async {
         loop {
-            match seal_handed_key(chain, vault, keys, handed.clone()).await {
-                Ok(sealed) => return sealed,
+            match attempt().await {
+                Ok(value) => return value,
                 Err(e) => {
-                    debug!("sealing the ML-DSA key this release handed over failed, trying again: {e:#}");
+                    debug!("{what} failed, trying again: {e:#}");
                     failed = Some(e);
                 }
             }
             tokio::time::sleep(RETRY_AFTER).await;
         }
     };
-    let outcome = tokio::time::timeout(SEAL_FOR, trying).await;
-    match outcome {
-        Ok(true) => info!(%signer, "sealed the ML-DSA key of the keys this release handed over"),
-        Ok(false) => debug!(%signer, "the vault's signer is no longer the enclave this release handed over"),
-        Err(_) => {
-            let failed = failed.map_or_else(String::new, |e| format!("{e:#}"));
-            warn!(
-                "the ML-DSA key this release handed over is not sealed after {SEAL_FOR:?}, so a restart holds no \
-                 identity of it until it follows an operator that presents it: {failed}"
-            );
-        }
-    }
-    outcome.unwrap_or(false)
+    let outcome = tokio::time::timeout(RETRY_FOR, trying).await;
+    outcome.map_err(|_| {
+        let failed = failed.map_or_else(|| "no try ended".to_owned(), |e| format!("{e:#}"));
+        anyhow::anyhow!("{what} did not succeed within {RETRY_FOR:?}: {failed}")
+    })
 }
 
 /// Seals in `keys` the ML-DSA-65 key `handed` of its enclave, under the vault's signer epoch, while the vault's signer,
@@ -119,7 +136,7 @@ mod tests {
     use crate::test_support::scratch_dir;
 
     /// A handover's seal tries again while the chain cannot be read and seals the handed key once it answers, and with
-    /// a chain that never answers it seals nothing and gives up at `SEAL_FOR`.
+    /// a chain that never answers it seals nothing and gives up at `RETRY_FOR`.
     #[tokio::test(start_paused = true)]
     async fn a_handover_seals_its_key_once_the_chain_answers_and_gives_up_at_its_bound() {
         let key = EnclaveKey::test_key();
@@ -145,7 +162,7 @@ mod tests {
         let started = tokio::time::Instant::now();
         assert!(!seal_within(chain.as_ref(), VAULT, &unanswered, handed).await, "nothing sealed");
         let waited = started.elapsed();
-        assert!(waited >= SEAL_FOR && waited < SEAL_FOR + RETRY_AFTER, "it gave up at its bound: {waited:?}");
+        assert!(waited >= RETRY_FOR && waited < RETRY_FOR + RETRY_AFTER, "it gave up at its bound: {waited:?}");
         assert_eq!(unanswered.held_operator_key(), None);
     }
 }

@@ -511,9 +511,12 @@ an index: load only the rule whose hint matches the current action.
   check of where its own read ended (`authenticate_end`), both Critical `log_tail_unauthenticated`, as is a promoted
   member's restart on a copy that does not stand under the outgoing signer's identity its keys seal
   (`KeySet::promotion_outgoing`); a member's operator key its followers checked sealed with its standby keys
-  (`KeySet::held_operator_key`) and held again at a restart while the vault's signer epoch is the same, as is the key of
-  the keys a run handed over, which it seals there before it ends (`node/member/standby/handed.rs`), so a node that
-  exits after its handover and restarts can be promoted past its successor; log heads, members'
+  (`KeySet::held_operator_key`) and held again at a restart while the vault's signer epoch is the same, its read of the
+  vault tried for 20 s (`node/member/standby/held.rs`), as is the key of the keys a run handed over, which it seals
+  there before it ends (`node/member/standby/handed.rs`), so a node that exits after its handover and restarts can be
+  promoted past its successor; with neither held, a promotion takes the key the copy's seals of its last signer verified
+  under once the vault's `signerPqAtEpoch` for that signer's latest epoch before the promotion's names its id
+  (`node/member/promoted/outgoing.rs`); log heads, members'
   confirmations and a promotion's start, which cuts its copy back (`standby::cut_to_seal`), at the last command a seal
   follows with no command between; `sequencer/recovery_scale/journal.rs` the bytes the entries add a day), the public
   log with signed checkpoints (segmented, a segment ending before a command that would take it past `log::segments::MAX_SEGMENT_BYTES`, half what a member fetches, with a public archive), the log's archive in object storage (`archive/`,
