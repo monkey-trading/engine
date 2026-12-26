@@ -1,0 +1,210 @@
+//! Which of a window's breaches the runner's storage explains (`decide`), and the windows it excuses (`excuse`) and
+//! covers (`covered`): by the stalls the probe saw it make on its own, through the log's holds, or, for the order
+//! median alone, by the window's slow pace, through the node's own median.
+
+use std::time::Duration;
+
+use super::{Block, Pace, STALLED, Storage, on_its_own};
+use crate::load_scenario::Window;
+use crate::load_scenario::report::{Breach, Histogram};
+use crate::load_scenario::syncs::Held;
+
+/// The budgets a stall of the storage holds: an order's fill and a stream frame leave only once the
+/// log's sync is done.
+const HELD_BY_THE_SYNC: [&str; 2] = ["order_to_fill_us", "stream_lag_ms"];
+/// The host's storage wait for each I/O from which a window's disks served it slowly (`Pace::slow`): over twice the
+/// most any window that broke no budget waited in 62 passing runs, 0.185 ms, and under half the least of the windows
+/// that broke the order median on slow disks, 1.15 ms.
+const SLOW_IO: Duration = Duration::from_micros(500);
+/// The most bytes the node may write for each command it sequenced in a window whose pace is slow (`Pace::slow`): the
+/// most any window of 23 passing runs wrote, 3,303, rounded up. The windows that broke the order median on slow disks
+/// wrote 1,383 to 2,274, so the node wrote no more there, and a node writing more than a passing run is not excused.
+const NODE_BYTES_PER_COMMAND: f64 = 3_400.0;
+
+/// What a window's slow pace (`Pace::slow`) judges its order median by: the node's own time, from admission to reply,
+/// for the market orders the bar holds, `node` (`engine_api_market_order_seconds`), and the median hold of every sync
+/// of the log over the window's time, `hold`, which that time includes. The client's time outside the node is what a
+/// slow pace excuses; the node's own is still held to the bar.
+#[derive(Clone, Debug, Default)]
+pub(in crate::load_scenario) struct Slow {
+    pub hold: Duration,
+    pub node: Histogram,
+}
+
+/// Why the runner's storage excuses a window, and whether a stall it made on its own explains any of its breaches,
+/// so the stall, straddling the window's edge, may hold its neighbours' tails too (`covered`).
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::load_scenario) struct Excuse {
+    pub reason: String,
+    pub stalled: bool,
+}
+
+/// What explains one breach of a window (`decide`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::load_scenario) enum Rule {
+    /// A stall the probe saw the storage make on its own, through the log's holds (`explained`).
+    Stall,
+    /// The window's slow pace, through the node's own median (`slowed`).
+    Pace,
+    /// Neither.
+    Unexplained,
+}
+
+impl Pace {
+    /// Whether the window's disks served each I/O slowly, `SLOW_IO` or more, while the node wrote no more for each
+    /// command than in a passing run, `NODE_BYTES_PER_COMMAND`: the storage, not the node, set the window's pace.
+    pub(in crate::load_scenario) fn slow(&self) -> bool {
+        self.io_wait_per_io.is_some_and(|wait| wait >= SLOW_IO)
+            && self.bytes_per_command.is_some_and(|bytes| bytes <= NODE_BYTES_PER_COMMAND)
+    }
+}
+
+impl Slow {
+    /// The most the node's own median may stand at, in microseconds, for an order median of `bar` microseconds to be
+    /// excused: the bar and the log's median hold.
+    pub(in crate::load_scenario) fn node_bound_us(&self, bar: f64) -> f64 {
+        bar + self.hold.as_micros() as f64
+    }
+
+    /// Whether at least half the node's timed market orders replied within `node_bound_us`, read at the highest
+    /// bucket bound at or below it, so no interpolation within a bucket decides it.
+    fn node_within(&self, bar: f64) -> bool {
+        self.node.surely_within(0.5, self.node_bound_us(bar) / 1e6)
+    }
+}
+
+impl Rule {
+    /// The rule's name in a window's `LOAD` line.
+    fn name(self) -> &'static str {
+        match self {
+            Rule::Stall => "stall",
+            Rule::Pace => "pace",
+            Rule::Unexplained => "none",
+        }
+    }
+}
+
+/// What explains each of `breaches`: a stall the probe saw the storage make on its own, in `storage`, through which
+/// the log's syncs, `held` (`syncs::LogSyncs::take`), held a command at least `STALLED` (`explained`); else, for the
+/// order median alone, the window's slow pace, `slow`, given only for a window whose pace is slow (`Pace::slow`)
+/// (`slowed`); else nothing.
+pub(in crate::load_scenario) fn decide(
+    breaches: &[Breach],
+    storage: Option<&Storage>,
+    held: &Held,
+    slow: Option<&Slow>,
+) -> Vec<Rule> {
+    let stall = storage.and_then(|storage| stalled(storage, held)).is_some();
+    let rule = |breach: &Breach| {
+        if stall && explained(breach, held) {
+            Rule::Stall
+        } else if slow.is_some_and(|slow| slowed(breach, slow)) {
+            Rule::Pace
+        } else {
+            Rule::Unexplained
+        }
+    };
+    breaches.iter().map(rule).collect()
+}
+
+/// Why the runner's storage excuses a window with `breaches`, if it does: every breach is one it explains (`decide`).
+pub(in crate::load_scenario) fn excuse(
+    breaches: &[Breach],
+    storage: &Storage,
+    held: &Held,
+    slow: Option<&Slow>,
+) -> Option<Excuse> {
+    let rules = decide(breaches, Some(storage), held, slow);
+    if breaches.is_empty() || rules.contains(&Rule::Unexplained) {
+        return None;
+    }
+    let by = |rule: Rule| breaches.iter().zip(&rules).filter(move |(_, by)| **by == rule).map(|(breach, _)| breach);
+    let mut reasons = Vec::new();
+    if let Some(block) = stalled(storage, held).filter(|_| by(Rule::Stall).next().is_some()) {
+        let waited = if by(Rule::Stall).any(|breach| breach.quantile == "p50") {
+            format!(", {:.1} ms at the median over the window", held.median.as_secs_f64() * 1e3)
+        } else {
+            String::new()
+        };
+        let (during, window) = (block.host.disk_io?, storage.window.disk_io?);
+        reasons.push(format!(
+            "the probe's write blocked {:.0} ms, its disks completing {} I/Os and no flush meanwhile, against {} in \
+             the window, and the log's syncs through the stalls it saw held a command up to {:.0} ms{waited}",
+            block.blocked.as_secs_f64() * 1e3,
+            during.ops,
+            window.ops,
+            held.longest.as_secs_f64() * 1e3
+        ));
+    }
+    if let Some(slow) = slow.filter(|_| by(Rule::Pace).next().is_some()) {
+        reasons.push(format!(
+            "the disks served each I/O slowly while the node wrote no more for each command than in a passing run, \
+             and the node's own median for the orders the bar holds stood within the bar and the log's median hold \
+             of {:.1} ms",
+            slow.hold.as_secs_f64() * 1e3
+        ));
+    }
+    Some(Excuse { reason: reasons.join("; "), stalled: rules.contains(&Rule::Stall) })
+}
+
+/// Each of a window's breaches with the rule that explains it (`decide`), for its `LOAD` line.
+pub(in crate::load_scenario) fn describe_decided(breaches: &[Breach], rules: &[Rule]) -> String {
+    let each: Vec<String> = breaches
+        .iter()
+        .zip(rules)
+        .map(|(breach, rule)| format!("{}:{}={}", breach.budget, breach.quantile, rule.name()))
+        .collect();
+    format!("[{}]", each.join(" "))
+}
+
+/// The probe's longest block in `storage` over which the storage stalled on its own, when the log's syncs through
+/// the stalls it saw, `held`, held a command at least `STALLED`.
+fn stalled(storage: &Storage, held: &Held) -> Option<Block> {
+    storage
+        .stalls
+        .iter()
+        .map(|stall| stall.block)
+        .filter(|block| on_its_own(block, storage))
+        .max_by_key(|block| block.blocked)
+        .filter(|_| held.longest >= STALLED)
+}
+
+/// Whether the log's syncs through the probe's stalls over a window, `held`, explain `breach`: an
+/// order-to-fill or stream-lag tail over its bar by no more than their longest hold, or an order-to-fill
+/// median over its bar by no more than their median hold over the window, which is itself at least the bar.
+fn explained(breach: &Breach, held: &Held) -> bool {
+    // In the breach's unit: whole microseconds, or milliseconds.
+    let unit = |hold: Duration| hold.as_micros() as f64 / if breach.budget.ends_with("_ms") { 1e3 } else { 1.0 };
+    let tail = held_by_a_stall(breach) && breach.figure <= breach.bar + unit(held.longest);
+    let median = (breach.budget, breach.quantile) == ("order_to_fill_us", "p50")
+        && unit(held.median) >= breach.bar
+        && breach.figure <= breach.bar + unit(held.median);
+    tail || median
+}
+
+/// Whether a window's slow pace, `slow`, explains `breach`: an order-to-fill median whose node's own median stands
+/// within the bar and the log's median hold (`Slow::node_bound_us`).
+fn slowed(breach: &Breach, slow: &Slow) -> bool {
+    (breach.budget, breach.quantile) == ("order_to_fill_us", "p50") && slow.node_within(breach.bar)
+}
+
+/// Whether `breach` is a tail a stall of the storage can hold: an order-to-fill or stream-lag p99 or p999.
+fn held_by_a_stall(breach: &Breach) -> bool {
+    HELD_BY_THE_SYNC.contains(&breach.budget) && matches!(breach.quantile, "p99" | "p999")
+}
+
+/// Which of `windows` the storage covers: each excused one, and a neighbour of one its storage stalled over with
+/// breaches, all of them tails a stall can hold. A neighbour with no breach measured something, one with a median or
+/// busy-share breach is not a stall's, and a slow pace holds no tail.
+pub(in crate::load_scenario) fn covered(windows: &[Window]) -> Vec<bool> {
+    let excused = |index: Option<usize>| {
+        index.and_then(|index| windows.get(index)).and_then(|w| w.excused.as_ref()).is_some_and(|excuse| excuse.stalled)
+    };
+    let stalled = |window: &Window| !window.breaches.is_empty() && window.breaches.iter().all(held_by_a_stall);
+    (0..windows.len())
+        .map(|at| {
+            let window = &windows[at];
+            window.excused.is_some() || (stalled(window) && (excused(at.checked_sub(1)) || excused(Some(at + 1))))
+        })
+        .collect()
+}

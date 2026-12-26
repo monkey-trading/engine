@@ -6,9 +6,14 @@
 
 use std::net::SocketAddr;
 
+use engine_core::Fixed;
+use engine_core::auth::RequestAuth;
+use engine_core::command::{OrderKind, OrderRequest};
+
 use super::*;
 use crate::access::screening_domain;
 use crate::clock::Clock;
+use crate::metrics::latency::TimedMarketOrder;
 
 /// The test config's freshness bound, 1 s, less the tenth a decision keeps for a request's wait.
 const USABLE_MS: u64 = 900;
@@ -38,6 +43,28 @@ async fn an_account_screened_once_reuses_its_decision_until_it_runs_out() {
     node.post("/v1/orders", order(&client, 4)).await;
     assert_eq!(source_calls(&node), calls + 1);
     assert_eq!(logged_observations(&node).last(), Some(&now));
+}
+
+/// A market order whose screening reused a kept decision is marked for the node's own timing of the orders a steady
+/// trader sends (`TimedMarketOrder`); a limit order, and a market order that asked the source, are not.
+#[tokio::test]
+async fn only_a_market_order_on_a_kept_decision_is_timed_as_one() {
+    let node = Node::start("timed-orders", true).await;
+    let client = key(1);
+    node.onboard(&client).await;
+    assert!(timed(&node, order(&client, 1)).await, "a market order on the declaration's kept decision");
+    let mut limit: OrderRequest = serde_json::from_value(order(&client, 2)).unwrap();
+    limit.kind = OrderKind::Limit { price: Fixed::from_int(90_000) };
+    let hash = eip712::order_hash(&eip712::domain(31_337, VAULT), &limit, 2, NOW + 60_000);
+    limit.auth =
+        Some(RequestAuth { nonce: 2, expires_at: NOW + 60_000, signature: eip712::sign(&client, &hash), pq: None });
+    assert!(!timed(&node, json!(limit)).await, "a limit order");
+    node.move_time(USABLE_MS + 1).await;
+    node.source.lock().unwrap().observed_at = node.clock.now_ms();
+    let calls = source_calls(&node);
+    assert!(!timed(&node, order(&client, 3)).await, "a market order that asked the source");
+    assert_eq!(source_calls(&node), calls + 1);
+    assert!(timed(&node, order(&client, 4)).await, "the next, on the decision the last one kept");
 }
 
 #[tokio::test]
@@ -169,6 +196,15 @@ fn logged_observations(node: &Node) -> Vec<i64> {
             _ => None,
         })
         .collect()
+}
+
+/// Whether the node accepted `body` at `/v1/orders` and marked its reply for the market orders' own timing.
+async fn timed(node: &Node, body: Value) -> bool {
+    let request =
+        Request::post("/v1/orders").header("content-type", "application/json").body(Body::from(body.to_string()));
+    let response = node.app.clone().oneshot(request.unwrap()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    response.extensions().get::<TimedMarketOrder>().is_some()
 }
 
 /// `node.post` from the client at `peer`.

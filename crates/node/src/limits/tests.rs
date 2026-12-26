@@ -330,10 +330,12 @@ async fn each_signed_request_admitted_is_timed_to_its_reply_and_nothing_else_is(
     use tower::ServiceExt;
 
     let latency = crate::metrics::LatencyMetrics::default();
-    let seconds = latency.request.clone();
-    let limits = Arc::new(ApiLimits::new(&section(1, 3)).with_timing(&latency));
+    let (seconds, market) = (latency.request.clone(), latency.market_order.clone());
+    let limits = Arc::new(ApiLimits::new(&section(1, 4)).with_timing(&latency));
+    let marked = || async { (axum::Extension(crate::metrics::latency::TimedMarketOrder), "filled") };
     let app = Router::new()
         .route("/signed", post(|| async { "replied" }))
+        .route("/market", post(marked))
         .route("/revoked", delete(|| async { "revoked" }))
         .route("/read", get(|| async { "read" }))
         .layer(from_fn_with_state(limits, limit_client));
@@ -342,15 +344,17 @@ async fn each_signed_request_admitted_is_timed_to_its_reply_and_nothing_else_is(
         request.extensions_mut().insert(ConnectInfo(SocketAddr::from(([203, 0, 113, 9], 4_000))));
         request
     };
-    for (method, path) in [("POST", "/signed"), ("DELETE", "/revoked"), ("GET", "/read")] {
+    for (method, path) in [("POST", "/signed"), ("POST", "/market"), ("DELETE", "/revoked"), ("GET", "/read")] {
         let response = app.clone().oneshot(request(method, path)).await.unwrap();
         assert_eq!(response.status(), axum::http::StatusCode::OK, "{method} {path}");
     }
-    assert_eq!(crate::metrics::latency::observed(&seconds).0, 2, "only the POST and the DELETE are signed requests");
-    // The client's burst of 3 is spent: a request refused for its rate never reaches a reply's timing.
-    let refused = app.oneshot(request("POST", "/signed")).await.unwrap();
+    let observed = |histogram| crate::metrics::latency::observed(histogram).0;
+    assert_eq!(observed(&seconds), 3, "only the POSTs and the DELETE are signed requests");
+    assert_eq!(observed(&market), 1, "only the reply marked as a timed market order is timed as one");
+    // The client's burst of 4 is spent: a request refused for its rate never reaches a reply's timing.
+    let refused = app.oneshot(request("POST", "/market")).await.unwrap();
     assert_eq!(refused.status(), axum::http::StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(crate::metrics::latency::observed(&seconds).0, 2);
+    assert_eq!((observed(&seconds), observed(&market)), (3, 1));
 }
 
 // ── Helpers ──

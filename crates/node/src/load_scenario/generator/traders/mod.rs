@@ -26,7 +26,7 @@ use crate::clock::now_ms;
 use crate::common::launch_book::named_key;
 use crate::common::{CHAIN_ID, VAULT};
 use crate::load_scenario::generator::client::Http;
-use crate::load_scenario::generator::record::Recorder;
+use crate::load_scenario::generator::record::{BeforeWrite, Recorder};
 
 /// How long a signed request, and a session key, stay valid.
 const REQUEST_LIFE_MS: Millis = 60_000;
@@ -477,8 +477,11 @@ impl Client {
         samples.request_us.push(waited);
         samples.fills += fills;
         if job.kind == Kind::Market && fills > 0 {
-            let lateness = job.dispatched.saturating_duration_since(job.due).as_micros() as u64;
-            samples.filled(waited, lateness, fresh, queued, cold);
+            let before_write = BeforeWrite {
+                lateness_us: job.dispatched.saturating_duration_since(job.due).as_micros() as u64,
+                to_write_us: sending.saturating_duration_since(job.dispatched).as_micros() as u64,
+            };
+            samples.filled(waited, before_write, fresh, queued, cold);
         }
     }
 }

@@ -13,8 +13,9 @@ pub(super) struct Samples {
     pub replies: BTreeMap<String, u64>,
     pub fills: u64,
     pub order_to_fill_us: Vec<u64>,
-    /// How long after it was due each of `order_to_fill_us`' orders was handed out.
+    /// How long after it was due each of `order_to_fill_us`' orders was handed out, and from then to its write.
     pub order_lateness_us: Vec<u64>,
+    pub order_to_write_us: Vec<u64>,
     pub cold_order_to_fill_us: Vec<u64>,
     pub lapsing_order_to_fill_us: Vec<u64>,
     pub queued_order_to_fill_us: Vec<u64>,
@@ -36,6 +37,14 @@ pub(super) struct Samples {
     pub behind: u64,
 }
 
+/// The client's time on an order before it writes it: how long after it was due the scheduler handed it out, and
+/// from then until the client began to send it, its signing left out as its time to its reply leaves it out.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct BeforeWrite {
+    pub lateness_us: u64,
+    pub to_write_us: u64,
+}
+
 /// One task's samples, shared with the window's end.
 pub(super) type Recorder = Arc<Mutex<Samples>>;
 
@@ -55,6 +64,7 @@ impl Samples {
         self.fills += other.fills;
         self.order_to_fill_us.extend(other.order_to_fill_us);
         self.order_lateness_us.extend(other.order_lateness_us);
+        self.order_to_write_us.extend(other.order_to_write_us);
         self.cold_order_to_fill_us.extend(other.cold_order_to_fill_us);
         self.lapsing_order_to_fill_us.extend(other.lapsing_order_to_fill_us);
         self.queued_order_to_fill_us.extend(other.queued_order_to_fill_us);
@@ -70,13 +80,14 @@ impl Samples {
         self.behind += other.behind;
     }
 
-    /// Records a filled market order that took `waited` from when it was due and was handed out `lateness` after it, by
-    /// its trader's standing (`traders::Client::send`): a fresh trader's with its lateness, unless `queued` behind
-    /// another trader's wait on its client's connection, and any other's as `cold` or lapsing.
-    pub(super) fn filled(&mut self, waited: u64, lateness: u64, fresh: bool, queued: bool, cold: bool) {
+    /// Records a filled market order that took `waited` from when it was due, by its trader's standing
+    /// (`traders::Client::send`): a fresh trader's with its `before_write` times, unless `queued` behind another
+    /// trader's wait on its client's connection, and any other's as `cold` or lapsing.
+    pub(super) fn filled(&mut self, waited: u64, before_write: BeforeWrite, fresh: bool, queued: bool, cold: bool) {
         let into = match (fresh, queued, cold) {
             (true, false, _) => {
-                self.order_lateness_us.push(lateness);
+                self.order_lateness_us.push(before_write.lateness_us);
+                self.order_to_write_us.push(before_write.to_write_us);
                 &mut self.order_to_fill_us
             }
             (true, true, _) => &mut self.queued_order_to_fill_us,
@@ -97,6 +108,7 @@ impl Samples {
             fills: self.fills,
             order_to_fill_us: Quantiles::of(&mut self.order_to_fill_us.clone()),
             order_lateness_us: Quantiles::of(&mut self.order_lateness_us.clone()),
+            order_to_write_us: Quantiles::of(&mut self.order_to_write_us.clone()),
             cold_order_to_fill_us: Quantiles::of(&mut self.cold_order_to_fill_us.clone()),
             lapsing_order_to_fill_us: Quantiles::of(&mut self.lapsing_order_to_fill_us.clone()),
             queued_order_to_fill_us: Quantiles::of(&mut self.queued_order_to_fill_us.clone()),
@@ -190,27 +202,28 @@ mod tests {
         );
     }
 
-    /// A fresh trader's filled market order counts with how late it was handed out, so the window's lateness is that of
-    /// the orders the bar holds; a queued, cold or lapsing trader's counts apart and adds none.
+    /// A fresh trader's filled market order counts with how late it was handed out and how long from then it waited to
+    /// be written, so the window's figures are those of the orders the bar holds; a queued, cold or lapsing trader's
+    /// counts apart and adds neither.
     #[test]
-    fn a_fresh_orders_lateness_counts_beside_its_time_and_no_other_orders_does() {
+    fn a_fresh_orders_times_before_its_write_count_beside_its_time_and_no_other_orders_do() {
+        let before = |lateness_us, to_write_us| BeforeWrite { lateness_us, to_write_us };
         let mut samples = Samples::default();
-        samples.filled(9_000, 4_000, true, false, false);
-        samples.filled(7_000, 2_000, true, false, true);
-        samples.filled(50_000, 30_000, true, true, false);
-        samples.filled(60_000, 40_000, false, false, true);
-        samples.filled(70_000, 50_000, false, false, false);
-        assert_eq!(
-            (samples.order_to_fill_us.as_slice(), samples.order_lateness_us.as_slice()),
-            (&[9_000, 7_000][..], &[4_000, 2_000][..])
-        );
+        samples.filled(9_000, before(4_000, 100), true, false, false);
+        samples.filled(7_000, before(2_000, 300), true, false, true);
+        samples.filled(50_000, before(30_000, 9_000), true, true, false);
+        samples.filled(60_000, before(40_000, 9_000), false, false, true);
+        samples.filled(70_000, before(50_000, 9_000), false, false, false);
+        let fresh = (&samples.order_to_fill_us, &samples.order_lateness_us, &samples.order_to_write_us);
+        assert_eq!(fresh, (&vec![9_000, 7_000], &vec![4_000, 2_000], &vec![100, 300]));
         let one = (&samples.queued_order_to_fill_us, &samples.cold_order_to_fill_us, &samples.lapsing_order_to_fill_us);
         assert_eq!(one, (&vec![50_000], &vec![60_000], &vec![70_000]));
         let mut later = Samples::default();
-        later.filled(8_000, 3_000, true, false, false);
+        later.filled(8_000, before(3_000, 200), true, false, false);
         samples.merge(later);
         let figures = samples.figures();
         assert_eq!((figures.order_lateness_us.count, figures.order_lateness_us.p50), (3, 3_000), "merged and taken");
+        assert_eq!((figures.order_to_write_us.count, figures.order_to_write_us.p50), (3, 200));
     }
 
     #[test]

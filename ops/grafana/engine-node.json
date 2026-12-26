@@ -643,7 +643,7 @@
       "type": "timeseries",
       "id": 25,
       "title": "Signed request to reply",
-      "description": "From the API admitting a signed request past its client's rate to its reply, screening included.",
+      "description": "From the API admitting a signed request past its client's rate to its reply, screening included. Market order p50 is the median for market orders that did not wait for the screening source.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -681,6 +681,15 @@
           "expr": "histogram_quantile(0.999, sum by (le) (rate(engine_api_request_seconds_bucket{instance=~\"$instance\"}[5m])))",
           "legendFormat": "p999",
           "refId": "C"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(engine_api_market_order_seconds_bucket{instance=~\"$instance\"}[5m])))",
+          "legendFormat": "market order p50",
+          "refId": "D"
         }
       ],
       "fieldConfig": {

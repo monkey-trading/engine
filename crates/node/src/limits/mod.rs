@@ -36,6 +36,7 @@ use tracing::debug;
 
 use crate::api::ApiError;
 use crate::config::{ApiSection, Budget, RateLimit};
+use crate::metrics::latency::ReplyTimes;
 use crate::metrics::{LATENCY_BUCKETS, LatencyMetrics};
 
 mod throttled;
@@ -94,7 +95,7 @@ pub struct ApiLimits<C: Clock = DefaultClock> {
     allowed_origins: BTreeSet<String>,
     /// Each signed request's time from its admission to its reply, and each live stream message's
     /// from its stamp to its send to a subscriber (`with_timing`).
-    request_seconds: Histogram,
+    request_seconds: ReplyTimes,
     stream_seconds: Histogram,
     /// Whether the node admits no client request (`run --frozen`, `api::frozen`).
     pub(crate) frozen: bool,
@@ -198,7 +199,7 @@ impl<C: Clock + Clone> ApiLimits<C> {
             quote_max_markets: cfg.quote_max_markets.get(),
             quote_reads: Arc::new(Semaphore::new(QUOTE_READS_IN_FLIGHT)),
             allowed_origins: cfg.allowed_origins.iter().cloned().collect(),
-            request_seconds: Histogram::new(LATENCY_BUCKETS),
+            request_seconds: ReplyTimes::default(),
             frozen: false,
             struck: StrikeFreeze::default(),
             stream_seconds: Histogram::new(LATENCY_BUCKETS),
@@ -208,7 +209,7 @@ impl<C: Clock + Clone> ApiLimits<C> {
     /// These limits, timing each signed request they admit and each live message a stream subscriber
     /// is sent into the node's registered histograms, in place of ones no registry exports.
     pub fn with_timing(self, latency: &LatencyMetrics) -> Self {
-        Self { request_seconds: latency.request.clone(), stream_seconds: latency.stream_lag.clone(), ..self }
+        Self { request_seconds: latency.reply_times(), stream_seconds: latency.stream_lag.clone(), ..self }
     }
 
     /// These limits, admitting no client request while `frozen` (`run --frozen`).
@@ -409,7 +410,7 @@ pub async fn limit_client(
         Ok(()) if matches!(*req.method(), Method::POST | Method::DELETE) => {
             let admitted = Instant::now();
             let response = next.run(req).await;
-            limits.request_seconds.observe(admitted.elapsed().as_secs_f64());
+            limits.request_seconds.observe(&response, admitted.elapsed());
             response
         }
         Ok(()) => next.run(req).await,
