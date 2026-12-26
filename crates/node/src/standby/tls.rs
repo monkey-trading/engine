@@ -40,6 +40,24 @@ pub(crate) fn node_client(danger_accept_invalid_certs: bool, deadline: Duration)
         .context("building the node client")
 }
 
+/// The body of `response`, read in chunks and refused once it passes `limit` bytes: a declared length over it is
+/// refused before a byte is read, and a body that declares none or less is cut off where it passes the limit, so a
+/// peer node cannot make this one buffer more than `limit` whatever it sends in the call's deadline.
+/// Error cases:
+/// - the body cannot be read, or is over `limit` bytes
+pub(crate) async fn read_bounded(mut response: reqwest::Response, limit: usize, what: &str) -> anyhow::Result<Vec<u8>> {
+    anyhow::ensure!(
+        response.content_length().is_none_or(|declared| declared <= limit as u64),
+        "{what} declared more than {limit} bytes"
+    );
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.with_context(|| format!("reading {what}"))? {
+        anyhow::ensure!(body.len().saturating_add(chunk.len()) <= limit, "{what} answered more than {limit} bytes");
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
 /// A certificate verifier that accepts anything: development only, behind
 /// `standby.danger_accept_invalid_certs`, which a production build refuses. It authenticates
 /// nothing; the operator's enclave-keyed frame signatures do.
@@ -93,6 +111,8 @@ impl rustls::client::danger::ServerCertVerifier for AcceptAnyCert {
 
 #[cfg(test)]
 mod archive_tests;
+#[cfg(test)]
+mod bounded_tests;
 
 #[cfg(test)]
 mod tests {

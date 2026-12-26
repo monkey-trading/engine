@@ -57,8 +57,8 @@ pub(crate) use operator_key::{HeldKeys, OperatorKeys, held_expect};
 mod stint;
 use stint::{StintAction, stint_action};
 mod tls;
-pub(crate) use tls::node_client;
 use tls::tls;
+pub(crate) use tls::{node_client, read_bounded};
 mod replica;
 pub(crate) use replica::{Expect, Follower};
 

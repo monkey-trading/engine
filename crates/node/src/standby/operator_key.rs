@@ -43,7 +43,7 @@ use crate::liveness::chain::LivenessDomain;
 use crate::liveness::operator::PeerChecks;
 use crate::liveness::unowned::head_release;
 use crate::standby::deployment::Deployed;
-use crate::standby::{Followed, node_client};
+use crate::standby::{Followed, node_client, read_bounded};
 use crate::standby_key::chain::{StandbyChain, StandbyDomain, release_owner, signerEpochCall};
 use crate::tee::MOCK_QUOTE_MARKER;
 use crate::tee::sealing::Release;
@@ -412,14 +412,9 @@ async fn served(followed: &Followed) -> anyhow::Result<(Attestation, Attestation
 async fn fetch(followed: &Followed, path: &str) -> anyhow::Result<Vec<u8>> {
     let client = node_client(followed.danger_accept_invalid_certs, FETCH_TIMEOUT)?;
     let url = format!("{}{path}", followed.origin.trim_end_matches('/'));
-    let mut response = client.get(&url).send().await.with_context(|| format!("reading {url}"))?;
+    let response = client.get(&url).send().await.with_context(|| format!("reading {url}"))?;
     ensure!(response.status().is_success(), "{url} answered {}", response.status());
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.with_context(|| format!("reading {url}"))? {
-        ensure!(body.len() + chunk.len() <= MAX_BYTES, "{url} answered more than {MAX_BYTES} bytes");
-        body.extend_from_slice(&chunk);
-    }
-    Ok(body)
+    read_bounded(response, MAX_BYTES, &url).await
 }
 
 mod episode;

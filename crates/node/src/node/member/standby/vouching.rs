@@ -84,9 +84,21 @@ impl Standby {
     }
 }
 
+/// The most bytes of a vouch reply: two addresses, a PQ key id and two signatures, the ML-DSA-65 one 3,309 bytes, in
+/// base64 JSON. 64 KiB is over ten times it.
+const MAX_VOUCH_BYTES: usize = 64 * 1024;
+/// The most bytes of a refused vouch's text kept in an error.
+const EXCERPT_BYTES: usize = 1024;
+
+/// The start of `body` as text, at most `EXCERPT_BYTES`.
+fn excerpt(body: &[u8]) -> String {
+    String::from_utf8_lossy(&body[..body.len().min(EXCERPT_BYTES)]).into_owned()
+}
+
 /// `operator`'s vouch for `request` over its API.
 /// Error cases:
 /// - the request fails, times out, or is refused
+/// - the reply is over `MAX_VOUCH_BYTES`, declared or as it streams, before any of it is read whole
 async fn vouch_from_api(operator: &Followed, request: &VouchRequest) -> anyhow::Result<VouchReply> {
     let client = crate::standby::node_client(operator.danger_accept_invalid_certs, VOUCH_TIMEOUT)?;
     let url = format!("{}/v1/standby/vouch", operator.origin.trim_end_matches('/'));
@@ -94,7 +106,10 @@ async fn vouch_from_api(operator: &Followed, request: &VouchRequest) -> anyhow::
         .await
         .context("the vouch request timed out")??;
     let status = response.status();
-    let body = response.bytes().await.context("reading the vouch")?;
-    anyhow::ensure!(status.is_success(), "{status}: {}", String::from_utf8_lossy(&body));
+    let body = crate::standby::read_bounded(response, MAX_VOUCH_BYTES, "the vouch").await?;
+    anyhow::ensure!(status.is_success(), "{status}: {}", excerpt(&body));
     serde_json::from_slice(&body).context("the vouch does not parse")
 }
+
+#[cfg(test)]
+mod tests;
