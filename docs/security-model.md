@@ -770,22 +770,24 @@ Known limits:
 - BTC-USD, ETH-USD and SOL-USD are each priced by two venues with a 25 bps limit. A stalled venue
   moves their reference price at most about 13 bps from the venue still quoting, which is half the
   limit plus the rounding to whole basis points. Beyond that move, the market has no price.
-- Re-dating rests on a venue writing a ping reply behind everything it sent before reading the ping.
-  Coinbase, Kraken and Bitstamp were measured to do so.
+- Re-dating, and the limit on a quote's age, rest on a venue writing each ping reply behind every
+  quote it produced before reading the ping. A reply written ahead of quotes waiting in the venue's
+  outgoing queue would overtake them, and those older quotes would then look fresh.
+- Coinbase, Kraken, Bitstamp, Massive and Alpaca were measured to write the reply behind. Each
+  connection's sending was held back behind a closed TCP window while a ping went out. No quote
+  stamped more than 500 ms before a ping arrived after that ping's reply.
+- Massive and Alpaca were measured on 2026-12-26, on their crypto feeds. The same hosts serve their
+  forex, futures and stock feeds.
+- On Massive, up to 5.6 MB of quotes, 39 seconds of them, queued ahead of a reply. On Alpaca, up to
+  350 KB, 60 seconds of quotes, queued ahead of a reply. Alpaca dropped a connection held back for
+  120 seconds, as its documented slow-client error (407) describes.
 - Massive's and Alpaca's documentation says nothing of pings, heartbeats or how often a quote is
   sent. Their connections show they are alive by answering the WebSocket ping that every endpoint
   must answer (RFC 6455). A connection whose ping goes unanswered for `feeds.venues.timeout` is
   dropped.
-- That Massive and Alpaca write the reply behind what they sent is assumed, not measured. Alpaca's
-  documented slow-client error (407) shows that it keeps an outgoing queue per client. A reply
-  written ahead of a queued quote would overtake that quote.
-- A vendor that wrote replies ahead would have its previous quote re-dated for at most 5 seconds. A
-  newer quote read from behind the re-dated one keeps its own earlier timestamp. The engine would
-  therefore hold the re-dated quote until it aged out.
-- Massive's futures and forex feeds price eleven markets with no second source, so no divergence
-  check would catch such a re-dating. Nobody has measured Massive's and Alpaca's ping replies
-  against their quotes on a live connection under load. The TraderMade, CME and Coinbase Exchange
-  connections re-date nothing.
+- TraderMade's and CME's ping replies have not been measured, and no launch configuration uses
+  either. The limit on their quotes' age rests on the same order, unverified. The TraderMade, CME and
+  Coinbase Exchange connections re-date nothing.
 - A re-dated vendor quote is never carried across its market's closure. A quote read before the
   market's hours end is not re-dated into the closure or past it. A dropped connection holds no
   quote, and a connection whose stream is past `max_delay` re-dates nothing.

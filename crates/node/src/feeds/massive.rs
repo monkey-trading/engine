@@ -5,6 +5,10 @@
 //!
 //! Prices and sizes arrive as JSON numbers (FX and stocks) or as JSON strings holding a decimal
 //! (futures, `"27576.75"`). Either is read from its raw text, never through a float.
+//!
+//! Massive answers the RFC 6455 ping behind every quote it produced before reading it, as measured
+//! with its sending held back (`docs/security-model.md`), so its pongs bound its quotes' age and
+//! re-date its quiet books (`venue::delay`, `venue::standing`).
 
 use std::collections::BTreeSet;
 

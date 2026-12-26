@@ -1,6 +1,10 @@
 //! TraderMade's streaming feed. A connection logs in with the API key, subscribes to each pair's
 //! `QUOTE` stream once the login is accepted, then receives one quote per message: bid, ask, their
 //! sizes, and TraderMade's time, `YYYYMMDD-HH:MM:SS.mmm` in UTC. Prices and sizes are strings.
+//!
+//! Whether TraderMade writes a pong behind every quote it produced before reading the ping is not
+//! measured, so the bound its pongs put on its quotes' age is unverified (`venue::delay`), and its
+//! connections re-date nothing. No launch config uses TraderMade.
 
 use chrono::NaiveDateTime;
 use engine_core::Fixed;

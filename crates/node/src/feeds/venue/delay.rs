@@ -8,7 +8,11 @@
 //! carries when it stops being so to the sequencer, since the host can hold that back too.
 //!
 //! This holds only while the monotonic clock's rate is honest (see `Clock::instant`), and only over
-//! TLS, which every venue connection is: over plaintext the host could answer a ping itself.
+//! TLS, which every venue connection is: over plaintext the host could answer a ping itself. It also
+//! needs the venue to write each pong behind every frame it produced before reading the ping, not
+//! ahead of frames waiting in its own outgoing queue. Coinbase, Kraken, Bitstamp, Massive and Alpaca
+//! were measured to (`docs/security-model.md`); TraderMade and CME, which no launch config uses, were
+//! not.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::mem::take;
