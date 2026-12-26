@@ -1,40 +1,44 @@
+<!-- prose-check -->
 # Volatility source: the public BTC and ETH options data
 
-Read on 1 December 2026. This page reports what each venue serves.
+This page reports what each venue serves, as read on 1 December 2026.
 
 ## Deribit
 
-Deribit lists BTC and ETH options with weekly, monthly and daily expiries, and is the venue whose
-volatility index (DVOL) the market quotes. Every endpoint below is a plain GET with no key and no login.
+Deribit lists BTC and ETH options with weekly, monthly and daily expiries. It is the venue whose
+volatility index (DVOL) the market quotes. Every endpoint below is a plain GET, with no key and no
+login. IV below means implied volatility.
 
 | Fact | Deribit |
 |---|---|
-| Live chain | `public/get_book_summary_by_currency?currency=BTC&kind=option` returns every listed option with bid, ask, mark and `mark_iv`; 914 BTC and 722 ETH instruments on 1 December 2026 (ETH: 486 monthly, 114 weekly, 122 daily) |
-| Per-instrument quote | `public/ticker` (IV, Greeks, bid and ask IV), `public/get_order_book`, and the public WebSocket channels `ticker.<instrument>` and `book.<instrument>` |
-| Volatility index | `public/get_volatility_index_data` (DVOL, 30-day): hourly from 10 April 2021, per minute for about six months (from 21 May 2026), per second for the most recent hours; a call returns the newest 1,000 buckets of its range |
-| History of IVs | no stored surface. `history.deribit.com/api/v2/public/get_last_trades_by_currency_and_time` returns every option trade with its `iv` and the `index_price`, for expired instruments too, from 2017; a surface is rebuilt from the trades |
-| Key | none for any call above |
-| Rate limit | the docs (Rate Limits article): "Public, non-authorized API requests are rate-limited on a per-IP basis", with non-matching-engine requests at 500 credits, a pool of 50,000 and a refill of 10,000 a second, which is 20 requests a second; "temporarily rejected or the connection disconnected" past it. This study paced itself at about three requests a second and met no refusal across several thousand calls |
+| Live chain | `public/get_book_summary_by_currency?currency=BTC&kind=option` returns every listed option with its bid, ask, mark and `mark_iv`. On 1 December 2026 it listed 914 BTC and 722 ETH instruments. ETH's were 486 monthly, 114 weekly and 122 daily. |
+| Per-instrument quote | `public/ticker` (IV, Greeks, and bid and ask IV), `public/get_order_book`, and the public WebSocket channels `ticker.<instrument>` and `book.<instrument>` |
+| Volatility index | `public/get_volatility_index_data` serves DVOL, the 30-day index. It is hourly from 10 April 2021, per minute for about six months (from 21 May 2026), and per second for the most recent hours. A call returns the newest 1,000 buckets of its range. |
+| History of IVs | The venue stores no surface. `history.deribit.com/api/v2/public/get_last_trades_by_currency_and_time` returns every option trade with its `iv` and the `index_price`, for expired instruments too, from 2017. A surface is rebuilt from the trades. |
+| Key | None, for any call above. |
+| Rate limit | The documentation's Rate Limits article says that "Public, non-authorized API requests are rate-limited on a per-IP basis". Requests that do not reach the matching engine cost 500 credits each, from a pool of 50,000 that refills by 10,000 a second, which is 20 requests a second. Past that rate, a request is "temporarily rejected or the connection disconnected". This study paced itself at about three requests a second, and met no rejection across several thousand calls. |
 
 ## Alternatives with the same facts
 
-All five serve their option chains with no key.
+All five alternatives serve their option chains with no key.
 
 | Venue | Public data, no key | History |
 |---|---|---|
-| Derive (`api.derive.xyz`, formerly Lyra) | the app's public endpoints; the host named in its docs was unreachable on 1 December | none public |
+| Derive (`api.derive.xyz`, formerly Lyra) | the app's public endpoints; the host that its documentation names was unreachable on 1 December | none public |
 | OKX (`/api/v5/public/opt-summary`) | IV, Greeks and forward for every option | none public |
 | Bybit (`/v5/market/tickers?category=option`) | bid and ask IV, mark and Greeks | none public |
 | Binance (`eapi.binance.com/eapi/v1/mark`) | mark IV, bid and ask IV, Greeks | none public |
 | Aevo (`api.aevo.xyz/markets`), Thalex (`thalex.com/api/v2/public/instruments`) | instruments, marks | none public |
 
-None of the alternatives keeps a history of IVs, so a calibration to them would start from the day it
-began recording. Of the venues, Deribit alone serves enough history to rebuild five years of expiry-level
-smiles, and the study uses it.
+None of the alternatives keeps a history of IVs, so a calibration to them would start from the day
+it began recording. Of the venues, Deribit alone serves enough history to rebuild five years of
+expiry-level smiles, and the study uses it.
 
 ## What this study did with the data
 
-The pulls are by hand, paced, for research, and written to `data/raw/`, which git ignores. Nothing the venue
-served is committed: not the trades, not the volatility index, and not the daily fits derived from them.
-`results/` carries the study's own summary figures (quantiles, bounds and hit counts) and the proposal.
-Re-running the stages needs `fetch.py` against the venue again.
+The study pulled the data by hand, paced, for research, and wrote it to `data/raw/`, which git
+ignores. Nothing that the venue served is committed: not the trades, not the volatility index, and
+not the daily fits derived from them.
+
+`results/` carries the study's own summary figures (quantiles, bounds and hit counts) and the
+proposal. Running the stages again needs `fetch.py` against the venue again.
