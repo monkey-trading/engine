@@ -7,11 +7,15 @@ This page reports what each venue serves, as read on 1 December 2026.
 
 Deribit lists BTC and ETH options with weekly, monthly and daily expiries. It is the venue whose
 volatility index (DVOL) the market quotes. Every endpoint below is a plain GET, with no key and no
-login. IV below means implied volatility.
+login.
+
+Implied volatility (IV) is the volatility at which an option's price fits the option model. An
+option's Greeks are its sensitivities to its inputs, and its mark is the venue's fair price for it.
+A volatility surface is IV across strikes and expiries, and a smile is one expiry's slice of it.
 
 | Fact | Deribit |
 |---|---|
-| Live chain | `public/get_book_summary_by_currency?currency=BTC&kind=option` returns every listed option with its bid, ask, mark and `mark_iv`. On 1 December 2026 it listed 914 BTC and 722 ETH instruments. ETH's were 486 monthly, 114 weekly and 122 daily. |
+| Live chain | `public/get_book_summary_by_currency?currency=BTC&kind=option` returns every listed option with its bid, ask, mark and `mark_iv`. On 1 December 2026, the venue listed 914 BTC and 722 ETH instruments. ETH's were 486 monthly, 114 weekly and 122 daily. |
 | Per-instrument quote | `public/ticker` (IV, Greeks, and bid and ask IV), `public/get_order_book`, and the public WebSocket channels `ticker.<instrument>` and `book.<instrument>` |
 | Volatility index | `public/get_volatility_index_data` serves DVOL, the 30-day index. It is hourly from 10 April 2021, per minute for about six months (from 21 May 2026), and per second for the most recent hours. A call returns the newest 1,000 buckets of its range. |
 | History of IVs | The venue stores no surface. `history.deribit.com/api/v2/public/get_last_trades_by_currency_and_time` returns every option trade with its `iv` and the `index_price`, for expired instruments too, from 2017. A surface is rebuilt from the trades. |
@@ -20,7 +24,7 @@ login. IV below means implied volatility.
 
 ## Alternatives with the same facts
 
-All five alternatives serve their option chains with no key.
+All six alternatives serve their option chains with no key.
 
 | Venue | Public data, no key | History |
 |---|---|---|
@@ -30,15 +34,15 @@ All five alternatives serve their option chains with no key.
 | Binance (`eapi.binance.com/eapi/v1/mark`) | mark IV, bid and ask IV, Greeks | none public |
 | Aevo (`api.aevo.xyz/markets`), Thalex (`thalex.com/api/v2/public/instruments`) | instruments, marks | none public |
 
-None of the alternatives keeps a history of IVs, so a calibration to them would start from the day
-it began recording. Of the venues, Deribit alone serves enough history to rebuild five years of
-expiry-level smiles, and the study uses it.
+None of the alternatives keeps a history of IVs. A calibration to them would therefore start from
+the day that the study began recording them. Of the venues, Deribit alone serves enough history to
+rebuild five years of expiry-level smiles, and the study uses it.
 
 ## What this study did with the data
 
-The study pulled the data by hand, paced, for research, and wrote it to `data/raw/`, which git
-ignores. Nothing that the venue served is committed: not the trades, not the volatility index, and
-not the daily fits derived from them.
+The study pulled the data by hand, at a slow pace, for research only. It wrote the data to
+`data/raw/`, which git ignores. Nothing that the venue served is committed: not the trades, not the
+volatility index, and not the daily fits derived from them.
 
 `results/` carries the study's own summary figures (quantiles, bounds and hit counts) and the
-proposal. Running the stages again needs `fetch.py` against the venue again.
+proposal. To run the stages again, run `fetch.py` against the venue first.
