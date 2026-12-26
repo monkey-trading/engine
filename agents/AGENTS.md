@@ -1137,7 +1137,9 @@ an index: load only the rule whose hint matches the current action.
   `sequencer/quotes.rs` holds each quote to that bound at its stamp) and a mock, Prometheus metrics
   on an operator
   listener (with, in `metrics/latency.rs`, a venue quote's receipt to its stamp, a signed request's
-  admission to its reply in `limits/`, a command's stamp to its send to each live stream subscriber in
+  admission to its reply in `limits/`, and a filled market order's apart, its reply marked by `place_order`
+  (`TimedMarketOrder`, `engine_api_market_order_seconds`), a command's stamp to its send to each live stream
+  subscriber in
   `api/stream/`, and the
   sequencer's busy time), the disk watcher (`storage/`: every `[alerts.storage] interval` each store's allocated bytes
   and each volume's size and free space as metrics, `disk_space_low` and `disk_space_critical` for a volume whose free
@@ -2113,8 +2115,9 @@ an index: load only the rule whose hint matches the current action.
   storage make by itself count; the longest must reach 50 ms, and every breach is an order or stream tail over its bar
   by no more than it, or an order median over its bar by no more than their median over the window, which is itself at
   least the bar; or, in a window whose disks waited 0.5 ms or more for each I/O while the node wrote no more for each
-  command than in a passing run, 3,400 bytes, an order median whose node's own median for the same orders
-  (`engine_api_market_order_seconds`) stands within the bar and the median hold of every sync, each window printing
+  command than in a passing run, 3,400 bytes, an order median within its bar, the median hold of every sync and the
+  generator's median lateness, or one whose node's own median for its filled market orders
+  (`engine_api_market_order_seconds`) stands within the bar and the hold, each window printing
   every term and the rule that explained each breach, `storage/excuse.rs`), then
   the log replayed from the rebuilt book (`replay::replay_path_from`);
   `dev-soak.sh`, the soak dev scenario (`load_scenario/soak/`, #909): that load for hours at ten times launch flow on a node

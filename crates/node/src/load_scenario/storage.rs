@@ -37,11 +37,13 @@
 //! through the filesystem's journal and the probe's direct write does not, and a host waiting on such a disk holds the
 //! generator's orders too. A pace is slow when the disks waited `SLOW_IO` or more for each I/O while the node wrote no
 //! more for each command than in a passing run, `NODE_BYTES_PER_COMMAND`: the storage set the pace, not the node. A
-//! slow pace judges the order median alone, by the node's own time for the same orders, from admission to reply: the
-//! client's median is excused when the node's stands within the bar and the median hold of every sync of the log over
-//! the window, which the node's time includes (`excuse::Slow`). So the time outside the node, the generator's and the
-//! connection's on a stalled host, is what it excuses, and the node's own is still held to the bar. It excuses no tail
-//! and covers no neighbour. Each window prints the rule that explained each breach, or that none did (`decide`).
+//! slow pace judges the order median alone. It is excused when it stands within the bar, the median hold of every
+//! sync of the log over the window and the generator's median lateness in handing out its orders, or when the node's
+//! own median, from admission to reply, for every market order that filled, a wait for the screening source included,
+//! stands within the bar and the hold, which the node's time includes (`excuse::Slow`). So the time outside the node,
+//! the generator's and the connection's on a stalled host, is what it excuses, and the node's own is still held to the
+//! bar. It excuses no tail and covers no neighbour. Each window prints the rule that explained each breach, or that
+//! none did (`decide`).
 //!
 //! A stall that straddles a window's edge holds orders in the next window too, which the probe's block
 //! and the log's hold counted in it may not reach, so a window beside an excused one whose every breach

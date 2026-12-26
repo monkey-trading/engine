@@ -21,13 +21,17 @@ const SLOW_IO: Duration = Duration::from_micros(500);
 /// wrote 1,383 to 2,274, so the node wrote no more there, and a node writing more than a passing run is not excused.
 const NODE_BYTES_PER_COMMAND: f64 = 3_400.0;
 
-/// What a window's slow pace (`Pace::slow`) judges its order median by: the node's own time, from admission to reply,
-/// for the market orders the bar holds, `node` (`engine_api_market_order_seconds`), and the median hold of every sync
-/// of the log over the window's time, `hold`, which that time includes. The client's time outside the node is what a
-/// slow pace excuses; the node's own is still held to the bar.
+/// What a window's slow pace (`Pace::slow`) may excuse its order median by: the median hold of every sync of the log
+/// over the window's time, `hold`, and either the generator's median lateness in handing its orders out, `lateness`, or
+/// the client's whole time outside the node, judged by the node's own time, from admission to reply, for every market
+/// order that filled, `node` (`engine_api_market_order_seconds`), which includes the hold. Those orders are the ones
+/// the bar holds and the cold, lapsing and queued traders' it leaves out, whose waits for the screening source can
+/// only raise the node's median, and a fresh trader's order that waited for the source counts in both. The node's own
+/// time is still held to the bar.
 #[derive(Clone, Debug, Default)]
 pub(in crate::load_scenario) struct Slow {
     pub hold: Duration,
+    pub lateness: Duration,
     pub node: Histogram,
 }
 
@@ -44,8 +48,10 @@ pub(in crate::load_scenario) struct Excuse {
 pub(in crate::load_scenario) enum Rule {
     /// A stall the probe saw the storage make on its own, through the log's holds (`explained`).
     Stall,
-    /// The window's slow pace, through the node's own median (`slowed`).
-    Pace,
+    /// The window's slow pace, through the log's median hold and the generator's lateness (`Slow::bound_us`).
+    Lateness,
+    /// The window's slow pace, through the node's own median (`Slow::node_bound_us`).
+    Node,
     /// Neither.
     Unexplained,
 }
@@ -60,6 +66,12 @@ impl Pace {
 }
 
 impl Slow {
+    /// The most an order median of `bar` microseconds may stand at to be excused by the generator's lateness: the bar,
+    /// the log's median hold and the lateness.
+    pub(in crate::load_scenario) fn bound_us(&self, bar: f64) -> f64 {
+        bar + (self.hold + self.lateness).as_micros() as f64
+    }
+
     /// The most the node's own median may stand at, in microseconds, for an order median of `bar` microseconds to be
     /// excused: the bar and the log's median hold.
     pub(in crate::load_scenario) fn node_bound_us(&self, bar: f64) -> f64 {
@@ -78,7 +90,8 @@ impl Rule {
     fn name(self) -> &'static str {
         match self {
             Rule::Stall => "stall",
-            Rule::Pace => "pace",
+            Rule::Lateness => "lateness",
+            Rule::Node => "node",
             Rule::Unexplained => "none",
         }
     }
@@ -86,8 +99,8 @@ impl Rule {
 
 /// What explains each of `breaches`: a stall the probe saw the storage make on its own, in `storage`, through which
 /// the log's syncs, `held` (`syncs::LogSyncs::take`), held a command at least `STALLED` (`explained`); else, for the
-/// order median alone, the window's slow pace, `slow`, given only for a window whose pace is slow (`Pace::slow`)
-/// (`slowed`); else nothing.
+/// order median alone, the window's slow pace, `slow`, given only for a window whose pace is slow (`Pace::slow`): by
+/// the log's median hold and the generator's lateness, or else by the node's own median (`slowed`); else nothing.
 pub(in crate::load_scenario) fn decide(
     breaches: &[Breach],
     storage: Option<&Storage>,
@@ -98,10 +111,8 @@ pub(in crate::load_scenario) fn decide(
     let rule = |breach: &Breach| {
         if stall && explained(breach, held) {
             Rule::Stall
-        } else if slow.is_some_and(|slow| slowed(breach, slow)) {
-            Rule::Pace
         } else {
-            Rule::Unexplained
+            slow.and_then(|slow| slowed(breach, slow)).unwrap_or(Rule::Unexplained)
         }
     };
     breaches.iter().map(rule).collect()
@@ -136,12 +147,25 @@ pub(in crate::load_scenario) fn excuse(
             held.longest.as_secs_f64() * 1e3
         ));
     }
-    if let Some(slow) = slow.filter(|_| by(Rule::Pace).next().is_some()) {
+    if let Some(slow) = slow.filter(|_| rules.iter().any(|rule| matches!(rule, Rule::Lateness | Rule::Node))) {
+        // A window has one order median, so one of the two explains it.
+        let within = if rules.contains(&Rule::Lateness) {
+            format!(
+                "the order median stood within its bar, the log's median hold of {:.1} ms and the generator's median \
+                 lateness of {:.1} ms",
+                ms(slow.hold),
+                ms(slow.lateness)
+            )
+        } else {
+            format!(
+                "the node's own median for its market orders that filled stood within the bar and the log's median \
+                 hold of {:.1} ms",
+                ms(slow.hold)
+            )
+        };
         reasons.push(format!(
             "the disks served each I/O slowly while the node wrote no more for each command than in a passing run, \
-             and the node's own median for the orders the bar holds stood within the bar and the log's median hold \
-             of {:.1} ms",
-            slow.hold.as_secs_f64() * 1e3
+             and {within}"
         ));
     }
     Some(Excuse { reason: reasons.join("; "), stalled: rules.contains(&Rule::Stall) })
@@ -182,10 +206,22 @@ fn explained(breach: &Breach, held: &Held) -> bool {
     tail || median
 }
 
-/// Whether a window's slow pace, `slow`, explains `breach`: an order-to-fill median whose node's own median stands
-/// within the bar and the log's median hold (`Slow::node_bound_us`).
-fn slowed(breach: &Breach, slow: &Slow) -> bool {
-    (breach.budget, breach.quantile) == ("order_to_fill_us", "p50") && slow.node_within(breach.bar)
+/// How a window's slow pace, `slow`, explains `breach`, if it does: an order-to-fill median within its bar, the log's
+/// median hold and the generator's lateness (`Slow::bound_us`), or else whose node's own median stands within the bar
+/// and the hold (`Slow::node_bound_us`).
+fn slowed(breach: &Breach, slow: &Slow) -> Option<Rule> {
+    if (breach.budget, breach.quantile) != ("order_to_fill_us", "p50") {
+        None
+    } else if breach.figure <= slow.bound_us(breach.bar) {
+        Some(Rule::Lateness)
+    } else {
+        slow.node_within(breach.bar).then_some(Rule::Node)
+    }
+}
+
+/// `duration` in milliseconds.
+fn ms(duration: Duration) -> f64 {
+    duration.as_secs_f64() * 1e3
 }
 
 /// Whether `breach` is a tail a stall of the storage can hold: an order-to-fill or stream-lag p99 or p999.

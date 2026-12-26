@@ -45,26 +45,37 @@ async fn an_account_screened_once_reuses_its_decision_until_it_runs_out() {
     assert_eq!(logged_observations(&node).last(), Some(&now));
 }
 
-/// A market order whose screening reused a kept decision is marked for the node's own timing of the orders a steady
-/// trader sends (`TimedMarketOrder`); a limit order, and a market order that asked the source, are not.
+/// A market order that filled is marked for the node's own timing of market orders (`TimedMarketOrder`), whether its
+/// screening reused a kept decision or asked the source; a limit order that rests, and a market order refused for its
+/// slippage, are not.
 #[tokio::test]
-async fn only_a_market_order_on_a_kept_decision_is_timed_as_one() {
+async fn a_market_order_that_filled_is_timed_as_one_however_it_was_screened() {
     let node = Node::start("timed-orders", true).await;
     let client = key(1);
     node.onboard(&client).await;
-    assert!(timed(&node, order(&client, 1)).await, "a market order on the declaration's kept decision");
-    let mut limit: OrderRequest = serde_json::from_value(order(&client, 2)).unwrap();
-    limit.kind = OrderKind::Limit { price: Fixed::from_int(90_000) };
-    let hash = eip712::order_hash(&eip712::domain(31_337, VAULT), &limit, 2, NOW + 60_000);
-    limit.auth =
-        Some(RequestAuth { nonce: 2, expires_at: NOW + 60_000, signature: eip712::sign(&client, &hash), pq: None });
-    assert!(!timed(&node, json!(limit)).await, "a limit order");
+    let signed = |nonce, edit: fn(&mut OrderRequest)| {
+        let mut request: OrderRequest = serde_json::from_value(order(&client, nonce)).unwrap();
+        edit(&mut request);
+        let hash = eip712::order_hash(&eip712::domain(31_337, VAULT), &request, nonce, NOW + 60_000);
+        let signature = eip712::sign(&client, &hash);
+        request.auth = Some(RequestAuth { nonce, expires_at: NOW + 60_000, signature, pq: None });
+        json!(request)
+    };
+    assert_eq!(
+        timed(&node, order(&client, 1)).await,
+        (true, true),
+        "a market order on the declaration's kept decision"
+    );
+    let limit = signed(2, |request| request.kind = OrderKind::Limit { price: Fixed::from_int(1) });
+    assert_eq!(timed(&node, limit).await, (false, false), "a limit order that rests");
+    let slipped =
+        signed(3, |request| request.kind = OrderKind::Market { quoted: Fixed::ONE, max_slippage_bps: Some(1) });
+    assert_eq!(timed(&node, slipped).await, (false, false), "a market order refused for its slippage");
     node.move_time(USABLE_MS + 1).await;
     node.source.lock().unwrap().observed_at = node.clock.now_ms();
     let calls = source_calls(&node);
-    assert!(!timed(&node, order(&client, 3)).await, "a market order that asked the source");
+    assert_eq!(timed(&node, order(&client, 4)).await, (true, true), "a market order that asked the source");
     assert_eq!(source_calls(&node), calls + 1);
-    assert!(timed(&node, order(&client, 4)).await, "the next, on the decision the last one kept");
 }
 
 #[tokio::test]
@@ -198,13 +209,16 @@ fn logged_observations(node: &Node) -> Vec<i64> {
         .collect()
 }
 
-/// Whether the node accepted `body` at `/v1/orders` and marked its reply for the market orders' own timing.
-async fn timed(node: &Node, body: Value) -> bool {
+/// Whether the node, accepting `body` at `/v1/orders`, marked its reply for the market orders' own timing, and whether
+/// the order filled.
+async fn timed(node: &Node, body: Value) -> (bool, bool) {
     let request =
         Request::post("/v1/orders").header("content-type", "application/json").body(Body::from(body.to_string()));
     let response = node.app.clone().oneshot(request.unwrap()).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    response.extensions().get::<TimedMarketOrder>().is_some()
+    let marked = response.extensions().get::<TimedMarketOrder>().is_some();
+    let events: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+    (marked, events.as_array().unwrap().iter().any(|event| event["type"] == "fill"))
 }
 
 /// `node.post` from the client at `peer`.

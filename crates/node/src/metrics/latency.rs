@@ -32,8 +32,8 @@ pub struct LatencyMetrics {
     pub sequencer_busy: Counter<f64, AtomicU64>,
 }
 
-/// Marks the reply to a market order `ReplyTimes` also times on its own: one whose screening reused a kept decision,
-/// or that no screening checked, so the source's round trip is none of its time.
+/// Marks the reply to a market order that filled, which `ReplyTimes` also times on its own: its screening, a call to
+/// the source included, is part of its time.
 #[derive(Clone, Copy, Debug)]
 pub struct TimedMarketOrder;
 
@@ -99,8 +99,7 @@ impl LatencyMetrics {
         );
         r.register(
             "api_market_order_seconds",
-            "Time from the API admitting a market order to its reply, for an order whose screening reused a kept \
-             decision or that no screening checked, so the screening source's round trip is none of it",
+            "Time from the API admitting a market order that filled to its reply, its screening included",
             self.market_order.clone(),
         );
         r.register(

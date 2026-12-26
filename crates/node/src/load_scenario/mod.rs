@@ -15,9 +15,9 @@
 //! storage probe's longest block, the median of its blocks and how many were stalls (reported only), the
 //! log's longest and median holds through those stalls and its longest of any (`syncs`), the storage's pace
 //! (`storage::Pace`), the client's order median beside its bar, the generator's median times before each order's
-//! write, the node's own median for the same orders, the client's median less the node's and the most the node's may
-//! stand at for a slow pace to excuse the client's (`report::order_figures`), the rule that explained each breach
-//! (`storage::decide`), and whether the runner's own storage excuses it. The
+//! write, the node's own median for its market orders that filled, the client's median less the node's and the most
+//! the node's may stand at for a slow pace to excuse the client's (`report::order_figures`), the rule that explained
+//! each breach (`storage::decide`), and whether the runner's own storage excuses it. The
 //! screening source answers each call after a remote source's round trip (`SOURCE_DELAY_MS`), and the
 //! bar holds the market orders of traders that sent a
 //! screened request within its bound, whose decisions the node's refreshes keep fresh, so any of
@@ -355,10 +355,11 @@ async fn drive(plan: &Plan, node: &Node, log_syncs: &LogSyncs) -> Vec<Run> {
                 let now = Snapshot::take(&node.metrics);
                 let delta = now.since(&window);
                 let breaches = judge(&figures, &delta);
-                // A slow pace judges the order median by the node's own time for the same orders, beside the log's
-                // median hold, which that time includes.
+                // A slow pace excuses the order median by the log's median hold and the generator's lateness, or by
+                // the node's own time for its market orders, which includes the hold.
                 let pace = storage::Pace::of(reading, &delta);
-                let slow = storage::Slow { hold: held.median_any, node: delta.market_order.clone() };
+                let lateness = Duration::from_micros(figures.order_lateness_us.p50);
+                let slow = storage::Slow { hold: held.median_any, lateness, node: delta.market_order.clone() };
                 let given = pace.slow().then_some(&slow);
                 let decided = storage::decide(&breaches, reading, &held, given);
                 let excused = reading.and_then(|reading| storage::excuse(&breaches, reading, &held, given));

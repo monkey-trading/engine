@@ -643,7 +643,7 @@
       "type": "timeseries",
       "id": 25,
       "title": "Signed request to reply",
-      "description": "From the API admitting a signed request past its client's rate to its reply, screening included. Market order p50 is the median for market orders that did not wait for the screening source.",
+      "description": "From the API admitting a signed request past its client's rate to its reply, screening included. Market order p50 is the median for market orders that filled.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"

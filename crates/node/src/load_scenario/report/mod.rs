@@ -63,7 +63,7 @@ pub(super) struct Delta {
     pub secs: f64,
     pub price_to_stamp: Histogram,
     pub request: Histogram,
-    /// The node's own time for the market orders the bar holds (`metrics::latency::TimedMarketOrder`).
+    /// The node's own time for each market order that filled (`metrics::latency::TimedMarketOrder`).
     pub market_order: Histogram,
     pub stream_lag: Histogram,
     pub batch: Histogram,
@@ -237,17 +237,19 @@ pub(super) fn window_figures(node: &Delta) -> String {
 }
 
 /// The client's order median in a window, excused or not: the median and its bar, the generator's median lateness in
-/// handing the orders out and median time from handing one out to writing it, the node's own median for the same
-/// orders and how many it timed, the client's median less the node's, which is the time outside the node, and the most
-/// the node's median may stand at for a slow pace to excuse the client's (`storage::Slow::node_bound_us`).
+/// handing the orders out and median time from handing one out to writing it, the most a slow pace excuses the median
+/// to by the generator's lateness (`storage::Slow::bound_us`), the node's own median for its market orders that filled
+/// and how many it timed, the client's median less the node's, which is the time outside the node, and the most the
+/// node's median may stand at for a slow pace to excuse the client's (`storage::Slow::node_bound_us`).
 pub(super) fn order_figures(figures: &Figures, node: &Delta, slow: &Slow) -> String {
     let (p50, bar) = (figures.order_to_fill_us.p50, order_to_fill_bars()[0]);
     let node_p50 = node.market_order.quantile(0.5) * 1e6;
     format!(
-        "[p50_us={p50} bar_us={bar} lateness_p50_us={} to_write_p50_us={} node_p50_us={node_p50:.0} node_orders={} \
-         client_minus_node_us={:.0} node_bound_us={:.0}]",
+        "[p50_us={p50} bar_us={bar} lateness_p50_us={} to_write_p50_us={} slow_bound_us={:.0} \
+         node_p50_us={node_p50:.0} node_orders={} client_minus_node_us={:.0} node_bound_us={:.0}]",
         figures.order_lateness_us.p50,
         figures.order_to_write_us.p50,
+        slow.bound_us(bar as f64),
         node.market_order.count,
         p50 as f64 - node_p50,
         slow.node_bound_us(bar as f64)

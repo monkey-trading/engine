@@ -1,12 +1,13 @@
 //! Authenticated client actions with sequenced access evidence.
 
 use std::net::{IpAddr, SocketAddr};
+use std::time::Duration;
 
 use axum::extract::{ConnectInfo, State};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use engine_core::Engine;
-use engine_core::access::{AccessDeposit, EligibilityRequest};
+use engine_core::access::{AccessDeposit, AccessEvidence, EligibilityRequest, SourceFailure};
 use engine_core::command::{
     CancelAllRequest, CancelRequest, CloseAllRequest, Command, OcoRequest, OrderKind, OrderRequest,
     PositionLevelsRequest, WithdrawalRequest,
@@ -20,16 +21,15 @@ use engine_core::types::{AccountId, MarketId};
 use tracing::field::display;
 use tracing::{Span, debug};
 
-use crate::access::{Claim, ScreeningRequest, SlotKind, screen};
+use crate::access::{AccessClient, Claim, ScreeningRequest, ScreeningSlot, SlotKind, SlotRefusal, screen};
 use crate::api::state::{Admitted, BeforeCredit};
 use crate::api::{AmountBody, ApiError, ApiResult, ApiState, SessionKeyRequest, SessionKeyRevocationRequest};
 use crate::clock::now_ms;
 use crate::metrics::latency::TimedMarketOrder;
 
-mod screening;
-
-pub(super) use screening::api_screen;
-use screening::{screen_request, take_slot};
+/// The wait an account or client over its share of the screening slots is told to retry after: a
+/// slot is given back as soon as the source answers.
+const SHARE_RETRY: Duration = Duration::from_secs(1);
 
 /// The slot a request's call to the source takes, decided only when it finds no fresh decision and
 /// makes one.
@@ -64,8 +64,8 @@ impl SlotFor {
     }
 }
 
-/// Places an order and returns the events it produced, the reply to a market order no call to the screening source
-/// held marked for its own timing (`TimedMarketOrder`).
+/// Places an order and returns the events it produced. A market order that filled has its reply marked, so the
+/// node times it on its own (`TimedMarketOrder`).
 /// Error cases:
 /// - the request is not authorised for its account
 /// - the sequencer has stopped, or sequencing is halted
@@ -84,7 +84,7 @@ pub(super) async fn place_order(
         .await?;
     req.auth = admitted.auth;
     let market = matches!(req.kind, OrderKind::Market { .. });
-    let (cmd, kept) = if s.access_enforced() {
+    let cmd = if s.access_enforced() {
         let auth = req.auth.as_ref().ok_or(ApiError::Unauthorized("missing signature"))?;
         let hash = order_hash(&signature_domain(&s), &req, auth.nonce, auth.expires_at);
         let kind = if req.reduce_only {
@@ -93,13 +93,15 @@ pub(super) async fn place_order(
         } else {
             SlotFor::Kind(SlotKind::Opening)
         };
-        let (evidence, kept) = screen_request(&s, peer, admitted.standing, hash, kind).await?;
-        (Command::AccessOrder { request: req, evidence }, kept)
+        let evidence = api_screen(&s, peer, admitted.standing, hash, kind).await?;
+        Command::AccessOrder { request: req, evidence }
     } else {
-        (Command::PlaceOrder(req), true)
+        Command::PlaceOrder(req)
     };
-    let mut reply = Json(s.submit_as_trader(cmd).await?).into_response();
-    if market && kept {
+    let events = s.submit_as_trader(cmd).await?;
+    let timed = market && events.iter().any(|event| matches!(event, Event::Fill(_)));
+    let mut reply = Json(events).into_response();
+    if timed {
         reply.extensions_mut().insert(TimedMarketOrder);
     }
     Ok(reply)
@@ -379,6 +381,79 @@ fn client_ip(peer: &Option<Extension<ConnectInfo<SocketAddr>>>) -> Option<IpAddr
 /// The existing recorded deployment domain also binds development declarations.
 pub(super) fn signature_domain(state: &ApiState) -> eip712::Eip712Domain {
     crate::access::screening_domain(&state.auth, &state.operator)
+}
+
+/// The evidence for `account`'s request from the client address: the socket peer, or the one a trusted
+/// proxy's PROXY protocol header names (`ConnectInfo`), never a user-supplied forwarding header. From
+/// `V85` a fresh decision kept for the account and address is attached at once; on a miss the request
+/// holds a screening slot of the kind `slot` gives while the source answers, and the answer is kept for
+/// the pair's next requests if it verifies. Before `V85` every request is screened on a decision
+/// naming its digest, `request_hash`, and none is kept.
+///
+/// TODO: the host controls the network, so a malicious host can present any address as the peer, or
+/// as the configured proxy and name any client in its header; a relay or NAT on the host can present
+/// an allowed address for any client. The console's edge geo-block and the proxy do not change
+/// that. Bind geography to something the host cannot rewrite, such as a signed assertion from an
+/// independent edge, before relying on the API's jurisdiction screening.
+pub(super) async fn api_screen(
+    state: &ApiState,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    account: engine_core::types::AccountId,
+    request_hash: eip712::B256,
+    slot: SlotFor,
+) -> Result<AccessEvidence, ApiError> {
+    let Some(Extension(ConnectInfo(peer))) = peer else {
+        return Ok(AccessEvidence::Failed { reason: SourceFailure::MissingPeer });
+    };
+    let Some(client) = state.access.as_deref() else {
+        return Ok(AccessEvidence::Failed { reason: SourceFailure::NotConfigured });
+    };
+    let peer = peer.ip();
+    let reuse = reuses_decisions(state, client).await?;
+    if reuse && let Some(screening) = client.api_decisions.hit(account, peer, state.clock.now_ms()) {
+        return Ok(AccessEvidence::Screened(screening));
+    }
+    let claim = Claim { account, client: Some(peer), request: request_hash, kind: slot.kind(state).await? };
+    let _slot = take_slot(client, claim)?;
+    let query =
+        ScreeningRequest { request_hash: (!reuse).then_some(request_hash), ..ScreeningRequest::client(account, peer) };
+    let evidence = client.screen(&query).await;
+    if reuse && let AccessEvidence::Screened(screening) = &evidence {
+        let domain = signature_domain(state);
+        client.api_decisions.store(account, peer, screening, &domain, state.clock.now_ms(), true);
+    }
+    Ok(evidence)
+}
+
+/// Whether the log is at `V85` or later, so a request's decision covers its account and is kept: read
+/// from the API's engine copy until it first says so, as it does from then on.
+/// Error cases:
+/// - the sequencer has stopped
+async fn reuses_decisions(state: &ApiState, client: &AccessClient) -> Result<bool, ApiError> {
+    if client.api_decisions.reusing() {
+        return Ok(true);
+    }
+    let reuse = state.read(|engine| !engine.protocol_version().binds_screening_to_request()).await?;
+    if reuse {
+        client.api_decisions.reuse();
+    }
+    Ok(reuse)
+}
+
+/// A screening slot for `claim`, or the answer its refusal gets: a copy of a request still being
+/// screened conflicts with it, an account or client over its share is told to slow down, and a request
+/// that finds every slot it may take held is told to retry.
+/// Error cases:
+/// - a copy of the request holds a slot: `Conflict`
+/// - the request's account or client holds its share: `RateLimited`
+/// - declarations hold their half, or every slot the request may take is held: `NotReady`
+fn take_slot(client: &AccessClient, claim: Claim) -> Result<ScreeningSlot<'_>, ApiError> {
+    client.api_slots.take(claim).map_err(|refusal| match refusal {
+        SlotRefusal::Duplicate => ApiError::Conflict("the same request is already being screened"),
+        SlotRefusal::Share => ApiError::RateLimited(SHARE_RETRY),
+        SlotRefusal::Declarations => ApiError::NotReady("declaration screening is at capacity"),
+        SlotRefusal::Full => ApiError::NotReady("screening is at capacity"),
+    })
 }
 
 /// Mock custody only: credits an account without a chain deposit, under a fresh reference. A sub-account's
