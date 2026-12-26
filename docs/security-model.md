@@ -1938,9 +1938,10 @@ id. The trading server therefore applies all of one reorganisation's moves in a 
 that command, every replaced receipt leaves its id before any replacement takes one. No deposit that
 is still on the chain is debited or closed out for holding an id that another deposit now has.
 
-The engine rejects a credit or move that would use an id that a live receipt holds. It also
-rejects one above the finalised frontier that would use an id that the frontier counts, which
-belongs to a deposit at or below it.
+The engine rejects a credit or move that would use an id that a live receipt holds. A live receipt
+is one that no reversal or move has removed. The engine also rejects a credit or move above the
+finalised frontier that would use an id below the frontier's deposit count. Each such id belongs to
+a deposit at or below the frontier.
 
 Each moved deposit's cash nets out, and a Critical alert is still raised for each replaced receipt.
 The trading server sequences none of a reorganisation's changes until each orphaned deposit is
@@ -1981,18 +1982,91 @@ following:
   receipt;
 - each queued withdrawal by its place in the queue, with the place of the queue's head.
 
+### The exit terms
+
+The state root also commits the exit terms, which are the deposit figures that the vault uses when
+[the exit](#withdrawals-and-the-exit) starts.
+
+A checkpoint's [challenge window](#the-challenge-window-and-the-cap) is the time after it is posted
+during which nothing proven against it is paid. When a checkpoint has passed its window, the exit
+runs against the state root of the latest such checkpoint. This page calls that root the exit's
+root.
+
+Whoever starts the exit submits the exit terms with a proof against the exit's root. The vault
+checks the proof. It then uses the terms to set its reserves, which steps 1 to 7 below describe. A
+later proof that a receipt does not match the vault's record can change the reserves.
+
+An exit claim is what the exit's root shows that the vault owes an account as a client. It includes
+the account's equity and its unpaid withdrawals. The claim window is the fixed period after the exit
+starts, during which anyone can prove an exit claim for an account. It is 30 days at launch.
+
+After the claim window, the vault pays the exit claims from the USDC that remains after its
+reserves. If that USDC falls short, each exit claim is paid the same fraction of its amount. The
+exit also registers unpaid distributions, which it pays only from what the exit claims leave.
+
+Several of the exit's refunds depend on whether a deposit records a payer. A deposit made to the
+vault records its payer, which is the address that sent the USDC. USDC can also reach the vault
+outside a deposit, such as by a direct transfer. Anyone can then book that surplus as house capital.
+The vault records it as a deposit with an id but no payer.
+
+The trading server never credits a booked surplus, because screening holds it permanently. The vault
+never refunds a booked surplus either, because its record has no payer.
+
+The table below lists the figures that the exit terms contain. `GET /v1/accounts/{address}/exit`
+returns the exit terms with their proof, whatever account it names. The response's `terms` object
+holds that proof, and its own `terms` field holds the figures. The table gives each figure's field
+there. It also gives the field in the `ExitTerms` structure that the vault's `startExit` function
+takes when anyone starts the exit.
+
+| Figure | API field | Vault field | What it is |
+|---|---|---|---|
+| Frontier count | `deposit_base` | `depositBase` | The frontier count is the deposit count at the finalised frontier. Every deposit id below it has a finalised receipt. |
+| Deposit cursor | `deposit_cursor` | `depositCursor` | The cursor is one past the highest deposit id that a live receipt above the finalised frontier holds. It is never below the frontier count. When no live receipt is above the finalised frontier, the cursor is the frontier count. |
+| Pending principal | `pending` | `pending` | The pending principal is the total of the pending deposits. A pending deposit is one that the trading server has not credited and may still credit, such as one for an account that has not yet declared its eligibility. |
+| Held principal | `held` | `held` | The held principal is the total of the deposits that screening holds permanently. |
+| Receipt principal | `held_receipts` | `heldReceipts` | The receipt principal is the total of the live receipts above the finalised frontier. |
+| Listed missing ids | `gaps` | `gaps` | The span is the deposit ids from the frontier count up to, but not including, the cursor. A missing id is an id in the span that no live receipt holds. The terms list up to 64 missing ids. They are the lowest ones, in increasing order. |
+| Unlisted principal | `unheld` | `unheld` | The unlisted principal is a total over the missing ids that the terms do not list. Each such id adds the amount of the last receipt that held it. An id that no receipt ever held adds nothing. |
+
+Missing ids arise only while the trading server is still applying a reorganisation. The signing hold
+keeps them out of every root that the trading server signs. A faulty or compromised trading server
+could still sign a root during the hold. Steps 5 to 7 below show how the vault handles the missing
+ids in such a root.
+
+When an exit with a root starts, the vault does the following with the exit terms:
+
+1. It lowers the cursor to its own deposit count, if that count is lower. It rejects the exit terms
+   if the frontier count is then above the cursor.
+2. It reserves a refund for every deposit that has a payer and whose id is at least the cursor.
+3. It reserves the pending principal, to refund each pending deposit to its payer.
+4. It reserves the held principal, and refunds none of it.
+5. It reserves a refund for the deposit at each listed missing id below the cursor, if that deposit
+   has a payer. The refund is the amount in the vault's own deposit record.
+6. It totals its own records of the deposits in the span that have a payer. It subtracts the
+   receipt principal and the listed ids' refunds from that total. What is left is the remainder.
+7. It reserves the larger of the remainder and the unlisted principal. The vault keeps that reserve
+   out of the funds that pay exit claims.
+
+The remainder is the principal that neither the receipt principal nor the listed ids account for.
+Like the unlisted principal, it estimates the principal at the missing ids that the terms do not
+list, but from the vault's own records. A receipt whose amount differs from the vault's record at
+its id changes the remainder by the difference. The remainder can therefore be negative.
+
+[The exit](#the-exit) describes an exit with no root, and the refund of a deposit whose receipt does
+not match the vault's record. When anyone proves such a mismatch, the vault adds the receipt's
+amount back to the remainder of step 6. It also releases a pending or held receipt's reservation. If
+the vault then refunds the deposit, it takes the refunded amount out of the remainder.
+
 A credit, a reversal or a replacement reads its own deposit's index entries. Each such instruction
 then refreshes the exit terms. The refresh reads the entries of deposit ids that no receipt holds.
 It reads those that the instruction changes, and those between the highest deposit id that a
-receipt holds before the instruction and after it.
-
-The refresh also reads the missing ids that the exit terms list. The exit terms list at most 64
-missing ids, the lowest first.
+receipt holds before the instruction and after it. The refresh also reads the missing ids that the
+exit terms list.
 
 Anyone who checks one such instruction needs those entries, not every receipt the state holds. The
 exit terms change only with an instruction that changes a receipt or the finalised frontier.
 
-Known limits:
+### Known limits of deposits
 
 - The quorum's guarantee assumes that an honest majority of providers serves the intended chain and
   token. Endpoint independence alone cannot establish that. A compromised majority is trusted, and
@@ -2105,19 +2179,36 @@ an exit period ago. The exit period is 14 days at launch. The exit runs against 
 root. A checkpoint still inside its window neither becomes the exit's root nor holds the exit off.
 
 The exit ends signed withdrawals and distribution claims, and it ends checkpoints and deposits. It
-registers claims proven against that root during the claim window.
+registers claims proven against that root during [the claim window](#the-exit-terms).
+
+While no checkpoint has passed its window, the exit can start an exit period after the vault's
+deployment. Such an exit has no root, so the vault checks none of the exit terms and reserves
+nothing from them. Only the frontier count can still affect the start. Whoever starts the exit
+should give a frontier count of zero, because a higher one can make the start fail. Such an exit
+refunds every deposit that has a payer to that payer, and registers no claims.
 
 The exit adds a deposit's unfinalised principal to a claim only where the vault's own record of the
 deposit matches the credit that the root commits for it. The record must have the same payer, amount
 and beneficiary.
 
-The exit refunds to its payer each deposit that the root holds as pending, or does not hold. It also
-refunds the deposit at any id whose credited, pending or held receipt in the root does not match the
-vault's record. A receipt that a reorganisation removed is therefore not paid from other clients'
-funds.
+The section on [the exit terms](#the-exit-terms) defines them and the missing ids that this section
+uses. It also describes what the vault reserves with the terms when the exit starts. The exit
+refunds each of these deposits to its payer, if the deposit has one:
+
+- each deposit that the root holds as pending;
+- each deposit whose id is at least the exit terms' cursor;
+- the deposit at each missing id that the exit terms list.
+
+During the claim window, anyone can prove that a credited, pending or held receipt in the root does
+not match the vault's record at its id. The vault then refunds the deposit that it records at that
+id to its payer, if that deposit has one. A receipt that a reorganisation removed is therefore not
+paid from other clients' funds.
 
 Known limits:
 
+- A faulty or compromised trading server could sign a root during the signing hold. If that root has
+  more than 64 missing ids, the terms list only the lowest 64. A deposit at a missing id that they
+  do not list is neither refunded nor paid as a claim.
 - During a daily turn whose set names two or more members, each withdrawal needs a check by another
   member. The enclave signs a withdrawal only after such a check covers its approval.
   [The log check before withdrawals](#the-log-check-before-withdrawals) describes it.
@@ -2384,8 +2475,8 @@ witness gives all of that account's pending markouts once the step reads the acc
 | Emptiness by a committed count | the set's size, from the remaining-state leaf or a market's leaf | every set a step counts or tests for emptiness |
 | Scan | every member | receipts, which the activations of V26 and V77 scan, and staking references, which the activation of V27 scans |
 
-The exit terms are the leaf that holds the deposit totals that the vault's exit checks, such as the
-principal of pending and held deposits.
+The exit terms are a single leaf, which contains every figure that the section on
+[the exit terms](#the-exit-terms) lists.
 
 ### Why a superset gives the same result
 
@@ -2615,8 +2706,8 @@ each forgery with the error that names it.
   into leaves of their own. It moves each record in a separate step, and each of those steps is
   rejected too.
 - The activation of V119 starts the committed custody indexes in a separate step. It then builds
-  them from every receipt, in a separate step for each receipt, and names the exit terms' gaps, in a
-  separate step for each gap. Each of those steps is rejected too.
+  them from every receipt, in a separate step for each receipt. It then lists the exit terms'
+  missing ids, in a separate step for each id. Each of those steps is rejected too.
 - A step that reads a trailing-stop peak or a pending markout that the witness left out ends without
   a result, instead of returning an error. Either way, no proof can be made from that witness.
 
