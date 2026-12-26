@@ -1983,13 +1983,18 @@ following:
 - each queued withdrawal by its place in the queue, with the place of the queue's head.
 
 The state root also commits the exit terms, which are the deposit figures that the vault uses when
-[the exit](#withdrawals-and-the-exit) starts. A checkpoint's
-[challenge window](#the-challenge-window-and-the-cap) is the time after it is posted in which a
-watcher can have it stopped if it is false. When a checkpoint has passed its window, the exit runs
-against the state root of the latest such checkpoint. This page calls that root the exit's root.
+[the exit](#withdrawals-and-the-exit) starts. A watcher is anyone who replays the published log and
+compares each posted checkpoint's root with the root that the replay reaches. A checkpoint's
+[challenge window](#the-challenge-window-and-the-cap) is the time after it is posted, during which a
+watcher can have a false checkpoint stopped.
+
+When a checkpoint has passed its window, the exit runs against the state root of the latest such
+checkpoint. This page calls that root the exit's root. An exit claim is an amount, such as an
+account's equity, that the account proves against the exit's root and the vault then pays.
 
 The vault checks the exit terms against the exit's root. The vault then uses the terms to set how
-much principal it reserves for refunds, or keeps, before it pays any exit claim.
+much principal it holds back before it pays any exit claim. It refunds part of that principal to
+the deposits' payers, and never pays out the rest.
 
 Several of the exit's refunds depend on whether a deposit records a payer. A deposit made to the
 vault records its payer, which is the address that sent the USDC. USDC can also reach the vault
@@ -2013,10 +2018,11 @@ vault.
 | Unlisted principal | `unheld` | `unheld` | The unlisted principal is a total over the missing ids that the terms do not list. Each such id adds the amount of the last receipt that held it. An id that no receipt ever held adds nothing. |
 
 Missing ids arise only while the trading server is still applying a reorganisation. The signing hold
-keeps them out of every root that the trading server signs. The vault's handling of missing ids
-guards against a root signed despite the hold.
+keeps them out of every root that the trading server signs. A faulty or compromised trading server
+could still sign a root during the hold. Steps 5 to 7 below show how the vault handles the missing
+ids in such a root.
 
-When the exit starts, the vault does the following with the exit terms:
+When an exit with a root starts, the vault does the following with the exit terms:
 
 1. It lowers the cursor to its own deposit count, if that count is lower.
 2. It reserves a refund for every deposit that has a payer and whose id is at least the cursor.
@@ -2025,16 +2031,20 @@ When the exit starts, the vault does the following with the exit terms:
 5. It reserves a refund for the deposit at each listed missing id below the cursor, if that deposit
    has a payer. The refund is the amount in the vault's own deposit record.
 6. It totals its own records of the deposits in the span that have a payer. It subtracts the
-   receipt principal and the listed ids' refunds from that total. The remainder stands for the
-   principal that no exit term accounts for. A receipt whose amount differs from the vault's record
-   at its id changes the remainder by the difference, so the remainder can be negative.
+   receipt principal and the listed ids' refunds from that total. What is left is the remainder.
 7. It reserves the larger of the remainder and the unlisted principal. The vault keeps that reserve
    out of the funds that pay exit claims.
 
+The remainder is the principal that neither the receipt principal nor the listed ids account for.
+Like the unlisted principal, it estimates the principal at the missing ids that the terms do not
+list, but from the vault's own records. A receipt whose amount differs from the vault's record at
+its id changes the remainder by the difference. The remainder can therefore be negative.
+
 [The exit](#the-exit) describes an exit with no root, the claim window, and the refund of a deposit
-whose receipt does not match the vault's record. When the vault makes such a refund, it adds the
-receipt's amount back to the remainder of step 6. It takes the refunded amount out of the
-remainder. It also releases a pending or held receipt's reservation.
+whose receipt does not match the vault's record. When anyone proves such a mismatch, the vault adds
+the receipt's amount back to the remainder of step 6. It also releases a pending or held receipt's
+reservation. If the vault then refunds the deposit, it takes the refunded amount out of the
+remainder.
 
 A credit, a reversal or a replacement reads its own deposit's index entries. Each such instruction
 then refreshes the exit terms. The refresh reads the entries of deposit ids that no receipt holds.
@@ -2162,16 +2172,18 @@ registers claims proven against that root during the claim window. The claim win
 period after the exit starts, during which clients register their claims. It is 30 days at launch.
 
 While no checkpoint has passed its window, the exit can start an exit period after the vault's
-deployment. Such an exit has no root. Whoever starts it gives a frontier count of zero in the exit
-terms, since a higher one can make the start fail. Such an exit refunds every deposit that has a
-payer, and registers no claims.
+deployment. Such an exit has no root, so the vault checks none of the exit terms and reserves
+nothing from them. Only the frontier count can still affect the start. Whoever starts the exit
+should give a frontier count of zero, because a higher one can make the start fail. Such an exit
+refunds every deposit that has a payer, and registers no claims.
 
 The exit adds a deposit's unfinalised principal to a claim only where the vault's own record of the
 deposit matches the credit that the root commits for it. The record must have the same payer, amount
 and beneficiary.
 
 [The signing hold](#the-signing-hold) defines the exit terms and the missing ids that this section
-uses. The exit refunds these deposits to their payers:
+uses. It also describes what the vault reserves with the terms when the exit starts. The exit
+refunds these deposits to their payers:
 
 - each deposit that the root holds as pending;
 - each deposit whose id is at least the exit terms' cursor;
