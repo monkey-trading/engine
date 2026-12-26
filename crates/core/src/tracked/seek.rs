@@ -11,7 +11,7 @@ use crate::tracked::{TrackedMap, TrackedSet, key_of};
 
 impl<K: Ord + Serialize, V> TrackedMap<K, V> {
     /// The entry with the greatest key in `range`: a seek, recorded as an iteration over the one entry it reads, named
-    /// by its key, as `first_in` records one.
+    /// by its key.
     pub fn last_in<T: Ord + ?Sized, R: RangeBounds<T>>(&self, range: R) -> Option<(&K, &V)>
     where
         K: Borrow<T>,
