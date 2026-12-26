@@ -45,11 +45,7 @@ impl Engine {
         {
             return Ok(());
         }
-        let conflicts = self
-            .hot_indexes
-            .as_ref()
-            .expect("indexes initialised")
-            .conflicts_at(receipt.deposit_id, &receipt.reference());
+        let conflicts = self.coverage_now().conflicts_at(receipt.deposit_id, &receipt.reference());
         for reference in conflicts {
             // A replacement's orphan yields to its replacement below, not to the sweep: reversing
             // it here would unwind its cash a second time.

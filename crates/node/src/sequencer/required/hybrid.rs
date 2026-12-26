@@ -78,7 +78,7 @@ impl Sequencer {
     }
 
     /// The newest version the node activates on its own: its operator's (`latest_for`), or below it a test's cap.
-    fn latest_own(&self) -> ProtocolVersion {
+    pub(super) fn latest_own(&self) -> ProtocolVersion {
         let latest = latest_for(self.operator);
         #[cfg(test)]
         if let Some(cap) = self.activates_up_to {

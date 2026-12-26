@@ -149,7 +149,8 @@ impl Sequencer {
     /// - the log cannot be written
     pub fn activate_protocol(&mut self) -> anyhow::Result<()> {
         let legacy = self.legacy_deposits.values().cloned().collect();
-        let mut cmds = activation_commands(&self.engine, &self.client_auth, self.operator, legacy);
+        let latest = self.latest_own();
+        let mut cmds = activation_commands_for(&self.engine, &self.client_auth, self.operator, latest, legacy);
         if self.engine.access_policy().is_none()
             && let Some(policy) = &self.access_policy
         {
@@ -203,10 +204,10 @@ impl Sequencer {
         cmds.extend(self.sub_account_factory_record());
         // With nothing else to record, the operator's ML-DSA-65 key id and its version still follow at the start's
         // stamp (`activate_hybrid_operator`).
-        if cmds.is_empty() && self.engine.protocol_version() >= latest_for(self.operator) {
+        if cmds.is_empty() && self.engine.protocol_version() >= latest {
             return Ok(());
         }
-        info!(version = ?latest_for(self.operator), seq = self.next_seq, "activating protocol");
+        info!(version = ?latest, seq = self.next_seq, "activating protocol");
         self.sequence_required("protocol activation", cmds)
     }
 

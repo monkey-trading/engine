@@ -225,6 +225,23 @@ fn whole_set(engine: &Engine, collection: &str, accounts: &mut BTreeSet<AccountI
         "corporate_holdings" => {
             keep.corporate_holdings.extend((*engine.corporate_holdings).keys().map(|(id, _)| id.clone()))
         }
+        collection => whole_custody(engine, collection, keep),
+    }
+}
+
+/// Gives every entry of a committed custody index a unit read whole.
+fn whole_custody(engine: &Engine, collection: &str, keep: &mut Keep) {
+    let Some(custody) = &engine.custody_indexes else { return };
+    let coverage = &custody.coverage;
+    match collection {
+        "custody_pending" => keep.custody_pending.extend((*coverage.pending).iter().cloned()),
+        "custody_holds" => keep.custody_holds.extend((*coverage.holds).keys().cloned()),
+        "custody_above" => keep.custody_above.extend((*coverage.above).keys().cloned()),
+        "custody_by_id" => keep.custody_by_id.extend((*coverage.by_id).keys()),
+        "custody_missing" => keep.custody_missing.extend((*coverage.missing).keys()),
+        "custody_unheld" => keep.custody_unheld.extend((*coverage.unheld).keys()),
+        "custody_legacy" => keep.custody_legacy.extend((*custody.legacy).keys()),
+        "custody_tickets" => keep.custody_tickets.extend((*custody.tickets).keys()),
         _ => {}
     }
 }
@@ -278,6 +295,14 @@ fn point(keep: &mut Keep, collection: &str, key: &str) {
         "note_queue" => keep.note_queue.extend(number()),
         // A market's state, its trailing-stop peaks among it, is read through the market's entry.
         "markets" => keep.peaks.extend(number().and_then(|id| u32::try_from(id).ok())),
+        "custody_pending" => keep.custody_pending.extend(text()),
+        "custody_holds" => keep.custody_holds.extend(text()),
+        "custody_above" => keep.custody_above.extend(text()),
+        "custody_by_id" => keep.custody_by_id.extend(number()),
+        "custody_missing" => keep.custody_missing.extend(number()),
+        "custody_unheld" => keep.custody_unheld.extend(number()),
+        "custody_legacy" => keep.custody_legacy.extend(serde_json::from_str::<B256>(key).ok()),
+        "custody_tickets" => keep.custody_tickets.extend(number()),
         _ => {}
     }
 }

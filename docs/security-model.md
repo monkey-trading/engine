@@ -1969,6 +1969,29 @@ The deposits in a signed root therefore always match the chain at that frontier.
 state between a reorganisation's first change and the next frontier is ever committed to a signed
 root.
 
+The state root also commits the indexes that deposit instructions and withdrawal approvals read.
+Each vault deposit has a deposit id, which the vault assigns in order. The indexes hold the
+following:
+
+- the receipt that holds each deposit id above the finalised frontier;
+- the receipts that still await Ethereum finality, in block order;
+- each deposit that screening holds permanently, such as one from a sanctioned address;
+- each deposit id above the frontier that no receipt holds, with the amount last recorded for it;
+- for each transaction, how many deposits credited before receipts were recorded still await their
+  receipt;
+- each queued withdrawal by its place in the queue, with the place of the queue's head.
+
+A credit, a reversal or a replacement reads its own deposit's index entries. Each such instruction
+then refreshes the exit terms. The refresh reads the entries of deposit ids that no receipt holds.
+It reads those that the instruction changes, and those between the highest deposit id that a
+receipt holds before the instruction and after it.
+
+The refresh also reads the missing ids that the exit terms list. The exit terms list at most 64
+missing ids, the lowest first.
+
+Anyone who checks one such instruction needs those entries, not every receipt the state holds. The
+exit terms change only with an instruction that changes a receipt or the finalised frontier.
+
 Known limits:
 
 - The quorum's guarantee assumes that an honest majority of providers serves the intended chain and
@@ -2574,8 +2597,11 @@ each forgery with the error that names it.
   `engine replay --micro-steps --witness` run the step and its checks.
 - The superset property is a property of the engine's code, not of the root. The tests above check
   it for every kind of step, but they cannot cover every state.
-- A step that changes custody state is rejected. The exit terms at every root are computed from
-  every receipt above the finalised frontier, and a witness cannot carry all of those receipts.
+- A step that changes custody state is rejected, because a witness cannot yet show that the index
+  entries a custody instruction walks are all the entries there are. A step that only moves the
+  withdrawal queue is not rejected. Under protocol versions up to V118, the exit terms at every root
+  read every receipt above the finalised frontier. No step that changes custody state can therefore
+  be proven there.
 - A step of a command under protocol versions up to V115 is rejected, because the root that it
   starts from commits to no count. A dispute over a command in that part of a log cannot be settled
   from a witness.
@@ -2588,6 +2614,9 @@ each forgery with the error that names it.
 - An activation that takes a log at V113 or an earlier version to V114 or later first moves records
   into leaves of their own. It moves each record in a separate step, and each of those steps is
   rejected too.
+- The activation of V119 starts the committed custody indexes in a separate step. It then builds
+  them from every receipt, in a separate step for each receipt, and names the exit terms' gaps, in a
+  separate step for each gap. Each of those steps is rejected too.
 - A step that reads a trailing-stop peak or a pending markout that the witness left out ends without
   a result, instead of returning an error. Either way, no proof can be made from that witness.
 

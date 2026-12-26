@@ -38,7 +38,8 @@
 //!   size of each set a command counts or tests for emptiness (`sets.rs`).
 //!   From `V118`, kind 70 is a holder's quantity at a pending corporate action's capture (`address` account, the
 //!   action's UTF-8 id), and the action's leaf (21) keeps its instruction and how many holders it took
-//!   (`corporate.rs`).
+//!   (`corporate.rs`). From `V119`, kinds 58 to 66 hold the committed custody indexes a command reads, kind 58 with
+//!   no id (`custody.rs`).
 //! - **Paths.** The key's bits, most significant first, are the path from the root: bit `d`,
 //!   `(uint256(key) >> (255 - d)) & 1`, picks the child at depth `d + 1`, 0 left and 1 right.
 //! - **Leaves.** `keccak256(abi.encodePacked(bytes1(0x00), key, valueHash))`; each kind's
@@ -74,6 +75,9 @@ mod awards;
 pub use awards::award_key;
 mod credits;
 pub use credits::{ReceiptKind, ReceiptProof, UnfinalisedCreditProof, unfinalised_credit_key};
+// From `V119`, the committed custody indexes.
+mod custody;
+pub use custody::{custody_index_key, custody_state_key};
 mod binaries;
 mod levels;
 pub use binaries::binary_holding_key;

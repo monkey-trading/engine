@@ -382,9 +382,11 @@ an index: load only the rule whose hint matches the current action.
   checks the part against the claim's root, every leaf the given engine encodes and every leaf the closure, the
   markets and the lists need, runs `Engine::step`, checks each read against its kind's classes (`witness/classes.rs`:
   whole, address-keyed, market-keyed, point lookup, walked, contiguous queue, emptiness by committed count, scan),
-  writes the changes into the part, refuses a custody change (#1870), a unit of an activation's walks
-  (`WitnessError::Activation`: no root before `V116` bounds an account's orders or markouts, the owner's decision on
-  #1868, and `V114`'s relayout, which an activation from before it runs first) and an entry no leaf binds (a position at a binary or the notes' market, a bet elsewhere, levels or open
+  writes the changes into the part, refuses a custody change (from `V119` one to the receipt coverage or a legacy
+  count, the withdrawal queue's tickets and head and the custody state leaf given and written, until #1874), a unit of an
+  activation's walks (`WitnessError::Activation`: no root before `V116` bounds an account's orders or markouts, the
+  owner's decision on #1868, `V114`'s relayout, which an activation from before it runs first, and `V119`'s custody
+  build), custody indexes that do not match the version (`V119`) and an entry no leaf binds (a position at a binary or the notes' market, a bet elsewhere, levels or open
   times with no position, levels whose leaf leaves out or confuses a field, from `V116` each carrying its sequence,
   the activation giving older ones 0, waiting elections out of their epochs' order, and two entries at one leaf), and gives the claim after it with each side's
   weight; `witness::Builder` builds and widens a witness from a whole engine, catching no panic, and `honest_lists`
@@ -402,7 +404,7 @@ an index: load only the rule whose hint matches the current action.
   closes out only the accounts it finds below their level, the others keyed where they can be by price ranges whose
   corners show them at or above their level; built at recovery and inside an activation, moving no root; its
   test-only `closeout-oracle` feature, which this crate's tests turn on and nothing sets outside a test, checks it
-  against the full check, `tests/invariants/closeout_index.rs`), `funds.rs`, `deposits.rs` with legacy migration and screened canonical replacements in `deposits/`, and from `V83` a reorganisation's receipt moves as one command, no receipt reversed for an id another claims (`deposits/reorganisation.rs`, `tests/deposit_reorganisation.rs`), and from `V88` a credit or move above the finalised frontier refused at an id below its deposit count (`deposits/conflicts.rs`, `tests/deposit_frontier_ids.rs`), and the write-offs against an account after a reversal took a deposit's principal repaid by that deposit's next credit (`deposits/write_offs.rs`, each account's record in its own leaf in `merkle/reversed.rs`, `tests/deposit_write_offs.rs`),
+  against the full check, `tests/invariants/closeout_index.rs`), `funds.rs`, `deposits.rs` with legacy migration and screened canonical replacements in `deposits/`, and from `V83` a reorganisation's receipt moves as one command, no receipt reversed for an id another claims (`deposits/reorganisation.rs`, `tests/deposit_reorganisation.rs`), and from `V88` a credit or move above the finalised frontier refused at an id below its deposit count (`deposits/conflicts.rs`, `tests/deposit_frontier_ids.rs`), and the write-offs against an account after a reversal took a deposit's principal repaid by that deposit's next credit (`deposits/write_offs.rs`, each account's record in its own leaf in `merkle/reversed.rs`, `tests/deposit_write_offs.rs`), and from `V119` the custody indexes a command reads committed in the state tree as point queries (`custody_indexes/`: the receipt coverage, the derived one before `V119` (`custody_indexes/coverage.rs`, kept in `hot_indexes`), each transaction's legacy credits counted and each queued withdrawal by ticket from a committed head, the exit terms refreshed by the commands that change a receipt or the frontier and carried forward by every other root, built by the activation one receipt, legacy credit or queued withdrawal a unit of its early phase, after an activation's staking close and `V114`'s, `V116`'s and `V118`'s walks, then naming the exit terms' gaps one a unit (`custody_indexes/build.rs`, `custody_indexes/naming.rs`), a reversed receipt above the highest live one raising the high-water mark past it; kinds 58 to 66 in `merkle/custody.rs`, classed in `witness/classes.rs`; `tests/custody_indexes.rs` and `tests/custody_indexes/`, and the node's dev scenario `scripts/dev-custody-indexes.sh`),
   `corporate/` for dividend/split instructions, from `V76` within `corporate/bounds.rs`, captures and ex-date adjustments,
   and from `V118` each holder's captured quantity in a leaf of its own (kind 70, `corporate/holdings.rs`,
   `merkle/corporate.rs`), the action's leaf keeping its instruction and holder count, every scan of the pending actions
@@ -1759,6 +1761,12 @@ an index: load only the rule whose hint matches the current action.
   again from a pruned, padded witness (`engine replay --micro-steps --witness`) but the activation's walk, which it
   refuses, witnesses missing an owner, an order, a position, a request nonce, a markout, a spread, a bet and a queued
   withdrawal refused or reaching the same claim, and a replay and a restart;
+  `dev-custody-indexes.sh`, the committed custody indexes from `V119` in two legs: a dev node on deterministic time holding
+  5,000 receipts above the finalised frontier under `V118` restarts onto the latest version, whose activation builds the
+  indexes one receipt a unit, a credit, a reversal and a replacement read only their own receipts by the read tracker's
+  record, a frontier advance and a reorganisation apply, `engine replay --micro-steps` and a whole replay reach the log's
+  roots; then on Anvil a node held at `V118` takes deposits, restarts onto the latest version over them, and its API's exit
+  proof verifies against the vault's `previewClaim`;
   `dev-storage-alerts.sh`, the disk alerts on real files in a temporary directory: `disk_space_low` for a volume
   past a free-share threshold above its free space, the stores' bytes and the volume's space as metrics, and
   `storage_unreadable` for a store whose directory stops listing, then resolved;
@@ -2484,6 +2492,9 @@ Run from the repo root:
   replay's claim but the activation's walk, which it refuses, witnesses missing an owner, an order, a position, a
   request nonce, a markout, a spread, a bet and a queued withdrawal are refused or reach the same claim, and the log
   replays and a restart recovers its root)
+- Committed custody indexes dev scenario: `./scripts/dev-custody-indexes.sh` (needs Cargo, Forge, Anvil and installed
+  Soldeer dependencies; a dev node's activation over 5,000 receipts above the frontier and custody commands reading their
+  own receipts, then an Anvil node's activation over its deposits and its API's exit proof against `previewClaim`)
 - Log local window dev scenario: `./scripts/dev-log-window.sh` (needs only Cargo; a dev node with a six-hour window, which
   only a development build takes, writes days of flow on accelerated sequenced time and keeps on its host the window and no
   more than a day past it; with the bucket's stand-in down for a day nothing leaves and `archive_upload_lagging` fires; a

@@ -29,7 +29,7 @@ fn every_unit_of_a_session_with_a_family_resting_orders_markouts_and_a_trail_pro
     let (h, _) = family_session(ProtocolVersion::LATEST);
     let proved = prove_log(&h.log, |_| {});
     assert!(proved.sparse > 100, "{proved:?}");
-    assert!(proved.custody > 0, "the funding deposits change custody state, which waits for its committed indexes");
+    assert!(proved.custody > 0, "the funding deposits change custody state, which a step refuses");
 }
 
 #[test]

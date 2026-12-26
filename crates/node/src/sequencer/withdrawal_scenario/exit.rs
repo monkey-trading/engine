@@ -189,7 +189,7 @@ pub(super) async fn exit_against_the_last_posted_root() -> anyhow::Result<()> {
 /// at: the API answers at the exit's checkpoint, which the vault holds, or before the exit is known at the node's newest, which may still be on its way to the vault.
 /// Error cases:
 /// - no answer the vault has accepted arrives in time, or one does not decode
-async fn served_proof(node: &Node, trader: &User) -> anyhow::Result<ExitProof> {
+pub(super) async fn served_proof(node: &Node, trader: &User) -> anyhow::Result<ExitProof> {
     let path = format!("/v1/accounts/{}/exit", trader.address());
     timeout(LOADED_WAIT, async {
         loop {

@@ -149,7 +149,8 @@ packages pull_request "engine-node engine-verify engine-verify-wasm engine-wire"
 each pull_request "$core_code scenario_tests recovery_scale image" crates/core/src/engine/mod.rs crates/core/src/pricing.rs
 packages pull_request "engine-core engine-node" "engine-node" crates/core/src/engine/mod.rs
 each pull_request "$core_code scenario_tests recovery_scale image vault_deposits sub_accounts" crates/core/src/staking.rs \
-  crates/core/src/emissions.rs crates/core/src/merkle/exit.rs crates/core/src/withdrawal.rs
+  crates/core/src/emissions.rs crates/core/src/merkle/exit.rs crates/core/src/withdrawal.rs \
+  crates/core/src/custody_indexes/naming.rs
 case_ pull_request "$core_code scenario_tests recovery_scale image sub_accounts" crates/core/src/sub_accounts.rs
 case_ pull_request "$core_code scenario_tests recovery_scale image vault_deposits daily_rotation" crates/core/src/election.rs
 case_ pull_request "$core_code scenario_tests recovery_scale image daily_rotation short_turns" \

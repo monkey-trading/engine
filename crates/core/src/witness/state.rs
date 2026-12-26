@@ -9,10 +9,11 @@ use alloy_primitives::B256;
 use crate::engine::{Engine, Markout};
 use crate::merkle::state::Unwritten;
 use crate::merkle::{
-    Relaid, account_key, binary_holding_key, counts_key, distribution_key, eligibility_key, emission_ledger_key,
-    entitlement_key, exit_terms_key, globals_key, levels_bound, levels_key, market_key, markout_spread_key,
-    note_holding_key, open_time_key, period_result_key, position_key, request_nonce_key, reversed_deposits_key,
-    session_key_key, staked_key, sub_account_key, toxicity_score_key, trail_peaks_key, volume_key,
+    Relaid, account_key, binary_holding_key, counts_key, custody_state_key, distribution_key, eligibility_key,
+    emission_ledger_key, entitlement_key, exit_terms_key, globals_key, levels_bound, levels_key, market_key,
+    markout_spread_key, note_holding_key, open_time_key, period_result_key, position_key, request_nonce_key,
+    reversed_deposits_key, session_key_key, staked_key, sub_account_key, toxicity_score_key, trail_peaks_key,
+    volume_key,
 };
 use crate::notes::NOTES_MARKET;
 use crate::protocol::ProtocolVersion;
@@ -36,7 +37,8 @@ pub(super) struct Checked {
 /// committed one, the peaks it leaves out marked so a read of them ends the step, each set's committed size, and its
 /// derived indexes rebuilt from what it holds.
 /// Error cases:
-/// - an encoding that is not an engine's, under a version before `V116` or after the latest
+/// - an encoding that is not an engine's, under a version before `V116` or after the latest, or that holds custody
+///   indexes under a version before `V119`, or none under `V119` or later
 /// - markouts in the encoding, or one outside the committed queue or given twice; a set holding more than its size
 /// - a position at a binary or the senior notes' market, a bet at any other market, an account's levels or open time
 ///   in a market it holds no position in, or levels whose leaf leaves a field out
@@ -51,6 +53,11 @@ pub(super) fn sparse_engine(encoding: &[u8], given: &Given) -> Result<Engine, Wi
     }
     if !(*engine.markouts).is_empty() {
         return Err(malformed("markouts in the engine's encoding"));
+    }
+    // From `V119` the custody indexes are state the root commits: every engine under it holds them, so their state
+    // leaf binds them, and one decoded without them would run the queue and the build under the rules before it.
+    if engine.custody_indexes.is_some() != (engine.protocol_version >= ProtocolVersion::V119) {
+        return Err(malformed("custody indexes that do not match the version"));
     }
     let len = usize::try_from(given.sets.markouts).map_err(|_| malformed("the queue's length"))?;
     let mut queue: VecDeque<Markout> = (0..len).map(|_| Markout::placeholder()).collect();
@@ -182,6 +189,10 @@ pub(super) fn check(engine: &Engine, witness: &Witness) -> Result<Checked, Witne
     let need = |key: B256| decided(part, &leaves, key).map(drop);
     need(globals_key())?;
     need(market_key(NOTES_MARKET))?;
+    // From `V119` the custody state, which every root writes, as it does the remaining state.
+    if engine.protocol_version >= ProtocolVersion::V119 {
+        need(custody_state_key())?;
+    }
     // The exit terms are carried forward as the part holds them (`Engine::witness_changes`).
     part.get(&exit_terms_key()).map_err(|OffPath(key)| WitnessError::Undecided(key))?;
     let addresses = |list: &[Listed]| {

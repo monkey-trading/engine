@@ -99,6 +99,7 @@ pub fn classify_transients() -> Vec<(&'static str, TransientClass)> {
         eligibility: _,
         held_deposits: _,
         pending_deposits: _,
+        custody_indexes: _,
         filled_accounts: _,
         migration: _,
         command_ms: _,
@@ -209,6 +210,7 @@ impl Engine {
             eligibility: _,
             held_deposits: _,
             pending_deposits: _,
+            custody_indexes: _,
             // Committed: between units they are the continuation's.
             filled_accounts,
             migration,

@@ -275,6 +275,10 @@ pub struct Engine {
     /// Deposits awaiting a declaration, a classification or a working source, by chain reference.
     #[serde(default, skip_serializing_if = "TrackedMap::is_empty")]
     pub(crate) pending_deposits: TrackedMap<String, AccessDeposit>,
+    /// From `V119`, the custody indexes a command reads, committed in leaves of their own (`custody_indexes`); boxed,
+    /// as the engine is held on small stacks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) custody_indexes: Option<Box<crate::custody_indexes::CustodyIndexes>>,
     // Not state and not encoded; an engine rebuilt without them hashes every leaf at its first root.
     /// Markouts, positions, and resting orders changed since the last state root.
     #[serde(skip)]

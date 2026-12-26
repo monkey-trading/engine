@@ -304,13 +304,15 @@ impl Engine {
     /// Puts the version in force: from `V50` the time in office counts from now, with an election's candidate seated
     /// first, as rules before `V47` record none; from `V83` an epoch already ended counts to now; from `V114` the
     /// collections that take leaves of their own start moving, in the early phase's units after this one or, for an
-    /// activation from before `V23`, all in this one (`activate_relayout`); the derived indexes are rebuilt for the
-    /// rules in force, reading nothing a step's witness gives, as a step rebuilds them; from `V116` the leaves a
-    /// witness is complete against start, the accounts' count leaves written one a unit after the relayout or, from
-    /// before `V23`, all in this one (`start_witness_leaves`); and from `V118` the snapshots captured before it start
-    /// splitting into their holders' leaves, one holder a unit after those walks (`start_snapshot_split`). When
-    /// `stepping`, a root taken between the migration's units hashed the changes made so far under the version before,
-    /// which may encode them otherwise, so the tree is discarded and the next root hashes every leaf.
+    /// activation from before `V23`, all in this one (`activate_relayout`); from `V119` the committed custody indexes
+    /// start, which the derived indexes then leave the receipts to, built one item a unit after the other walks or,
+    /// from before `V23`, all in this one (`start_custody_indexes`); the derived indexes are rebuilt for the rules in
+    /// force, reading nothing a step's witness gives, as a step rebuilds them; from `V116` the leaves a witness is
+    /// complete against start, the accounts' count leaves written one a unit after the relayout or, from before `V23`,
+    /// all in this one (`start_witness_leaves`); and from `V118` the snapshots captured before it start splitting into
+    /// their holders' leaves, one holder a unit after those walks (`start_snapshot_split`). When `stepping`, a root
+    /// taken between the migration's units hashed the changes made so far under the version before, which may encode
+    /// them otherwise, so the tree is discarded and the next root hashes every leaf.
     fn activation_tail(&mut self, migration: &Migration, stepping: bool) {
         let counts_office = migration.crosses(ProtocolVersion::V50);
         let inherits_office = migration.crosses(ProtocolVersion::V83);
@@ -327,6 +329,9 @@ impl Engine {
         }
         if migration.crosses(ProtocolVersion::V114) {
             self.activate_relayout(migration.from);
+        }
+        if migration.crosses(ProtocolVersion::V119) {
+            self.start_custody_indexes(migration.from);
         }
         let to = migration.to;
         // Each rebuild keeps its index untracked (`Engine::untracked`).

@@ -18,7 +18,7 @@ fn canonical_coverage_retains_finalised_receipts_above_the_captured_frontier_and
     apply(&mut e, DepositUpdate::Reinstate { receipt: first.clone(), reversed_at_seq });
     assert_eq!(e.custody_deposit_coverage(), Some(2));
     apply(&mut e, DepositUpdate::Finalise { receipt: first.clone(), observed_at_seq: 0 });
-    e.hot_indexes.as_mut().unwrap().cover_deposits_through(first.block);
+    e.coverage_mut().cover_deposits_through(first.block, 0);
     e.custody_checkpoint =
         Some(CustodyCheckpoint { block: first.block, block_hash: first.block_hash, deposit_count: 1 });
     assert_eq!(e.custody_deposit_coverage(), Some(2), "only the covered prefix is retired");
@@ -26,7 +26,7 @@ fn canonical_coverage_retains_finalised_receipts_above_the_captured_frontier_and
     assert_eq!(rebuilt.custody_deposit_coverage(), None, "unbuilt derived state supplies no proof");
     rebuilt.ensure_hot_indexes();
     assert_eq!(rebuilt.custody_deposit_coverage(), Some(2));
-    rebuilt.hot_indexes.as_mut().unwrap().cover_deposits_through(second.block);
+    rebuilt.coverage_mut().cover_deposits_through(second.block, 0);
     rebuilt.custody_checkpoint =
         Some(CustodyCheckpoint { block: second.block, block_hash: second.block_hash, deposit_count: 2 });
     assert_eq!(rebuilt.custody_deposit_coverage(), Some(2));

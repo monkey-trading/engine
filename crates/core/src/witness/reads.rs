@@ -9,8 +9,8 @@ use crate::engine::Engine;
 use crate::machine::{Read, ReadMode};
 use crate::merkle::{
     account_key, award_key, corporate_action_key, corporate_holding_key, corporate_reference_key, credited_ref_key,
-    deposit_key, deposit_transaction_key, distribution_key, eligibility_key, emission_ledger_key, entitlement_key,
-    held_deposit_key, legacy_deposit_key, note_holding_key, note_redemption_key, pending_deposit_key,
+    custody_index_key, deposit_key, deposit_transaction_key, distribution_key, eligibility_key, emission_ledger_key,
+    entitlement_key, held_deposit_key, legacy_deposit_key, note_holding_key, note_redemption_key, pending_deposit_key,
     period_result_key, request_nonce_key, reversed_deposits_key, session_key_key, staked_key, staking_reference_key,
     sub_account_key, toxicity_score_key, volume_key, withdrawal_queue_key,
 };
@@ -168,7 +168,7 @@ pub(super) fn leaf_key(collection: &str, key: &str) -> Option<B256> {
         "withdrawal_approvals" => parse::<B256>(key)?,
         "awards" => award_key(number()?),
         "note_queue" => note_redemption_key(number()?),
-        _ => return None,
+        collection => custody_index_key(collection, key)?,
     })
 }
 

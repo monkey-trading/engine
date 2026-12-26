@@ -25,9 +25,10 @@ pub(crate) struct Witnessed {
     pub seq: u64,
     /// The units run from a witness, each to the whole replay's claim.
     pub proved: u64,
-    /// The units that changed custody state, which a step refuses until the custody indexes are committed.
+    /// The units that changed custody state, which a step refuses until it can show that a custody walk saw every
+    /// entry.
     pub custody: u64,
-    /// The units of an activation's count walk, which a step refuses: no root before it bounds what it counts.
+    /// The units of an activation's walks, which a step refuses: no root before them bounds what they count or move.
     pub activation: u64,
     /// The most addresses one unit's witness gave, after family expansion.
     pub widest: u64,
@@ -40,7 +41,7 @@ const ABSENT: AccountId = AccountId([0xfe; 20]);
 /// list padded with the genuine accounts beside it and an absent address, built from `whole` before the unit.
 /// Error cases:
 /// - a unit is refused, or its step from the witness reaches another claim than the whole replay, or is refused for
-///   anything but a custody change or an activation's count walk
+///   anything but a custody change or an activation's walk
 pub(crate) fn witness_command(
     lead: &mut Engine,
     whole: &mut Engine,
