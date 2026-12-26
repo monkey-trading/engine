@@ -2,14 +2,18 @@
 # Close-spread ceiling representation: a proposal
 
 A market's close-spread ceiling is the most that the engine may charge, in basis points of the
-index price, when a trader closes a position. This page recommends how the engine should store and
-apply those ceilings. It answers five open choices, with the evidence for each. It is a proposal,
-and the owner decides each choice. The engine applies the representation that it recommends, as
+index price, when a trader closes a position. This page is the proposal for how the engine should
+store and apply those ceilings. It answers five choices for the owner to decide, with the evidence
+for each.
+
+The engine applies the representation that this proposal recommends, including a signed adoption for
+a new market's entry, as
 [How the engine applies a ceiling](README.md#how-the-engine-applies-a-ceiling) describes.
 
 The figures here come from the calibration that the proposal was written against. That calibration
-had 37 launch markets and a lowest ceiling of 13 bps. The current ceilings, recomputed for the
-current launch parameters, are in [results/report.md](results/report.md).
+had 37 launch markets and a lowest ceiling of 13 bps. Every launch figure on this page, such as a
+launch charge or a launch parameter, is that calibration's and not today's. The current ceilings,
+recomputed for the current launch parameters, are in [results/report.md](results/report.md).
 
 Every figure below traces to `results/ceilings.json`, `results/reversal_blended_spread.csv` or
 `results/ceiling_effects.csv`, as that calibration wrote them. The repository holds them as
@@ -56,15 +60,13 @@ The proposed ceilings span 13 to 35 bps by class:
 
 The ceilings differ because the genesis price rules do. The divergence limit is 5 bps for FX, 10 for
 indices, commodities and shares, and 25 for crypto. A market's ceiling covers that limit plus the
-one-second tail. One global value fails whichever way it is set:
+one-second tail. The proposal limits the cost of closing a position to 30% of margin, which this
+page calls the 30% limit. One global value fails whichever way it is set:
 
 - At the largest value, 35 bps, closing a position would cost more than 30% of margin on 16 of 37
   markets. Those are every FX, index and commodity market, and BTC-USD and ETH-USD at their 1%
   margin. On EUR-USD, whose minimum margin is 50 bps, closing would cost 70% of that margin.
 - At the strictest value, 13 bps, 30 of 37 markets may charge less than their reference risk needs.
-
-This page calls the limit of 30% of margin in the first item the cap of 30% of margin on the cost of
-closing.
 
 The recommended representation has these parts:
 
@@ -81,7 +83,7 @@ The recommended representation has these parts:
   unit that the engine's upward rounding adds. Closing a position at launch then costs one raw unit
   less. A ceiling strictly above the charge leaves the launch charge for closing untouched.
 - A lower FX or index ceiling is possible under the clamp, which would then clamp charges for
-  closing at the top stress level. The 13-bps floor on ceilings is a choice that the owner may
+  closing at the top stress level. The floor of 13 bps on ceilings is a choice that the owner may
   revisit, not a technical limit.
 - Zero is a legal ceiling, and makes closing free. No charge above zero meets it.
 - An entry follows its market id. `UpsertMarket` must not change the `asset_class` or the
@@ -118,8 +120,7 @@ a position at launch then costs one raw unit less than it does without the floor
 
 The cost is a change in what the engine does with one instruction. A signed `SetParams` that would
 raise a charge for closing above its ceiling is accepted, instead of being rejected as
-`admin_rejected`. The trade pays the ceiling, and the fill records the
-charge actually paid.
+`admin_rejected`. The trader pays the ceiling, and the fill records the charge actually paid.
 
 If the owner wants the rejection, it is sound, and the registry still matters for reversing trades.
 The study priced a grid of reversing trades for each market, with 6 position sizes and 4 opening
@@ -144,19 +145,20 @@ divided over the whole quantity, so it lands on the closing slice too.
 
 On the grid, the share of reversing trades whose blended spread exceeds the market's ceiling is 0%
 at the calm level. It is 1.1% at the elevated stress level and 13.1% at the top level. At the top
-level, it is 23% for shares, 3% for commodities, 2% for indices, and 0% for FX and crypto. None of
-the grid's reversing trades is rejected at the calm level.
+level, it is 23% for shares, 3% for commodities, 2% for indices, and 0% for FX and crypto. Rejection
+therefore costs nothing at the calm level, which covers normal conditions.
 
 The recommended rule has two steps. First, clamp the stress and toxicity part, which applies to
 every fill. Then reject a reversing trade when that part plus the opening slice's size cost per unit
 exceeds the ceiling.
 
 A trader whose reversing trade is rejected can send the reduce-only order that closes the position,
-which stays within the ceiling. The trader can then open the new position, which still pays its full
-size charge and passes the admission checks. The protection therefore never traps a position that a
-person is present to close.
+which stays within the ceiling. The trader can then send an order that opens the new position. That
+order pays its full size charge, and must pass the admission checks. The protection therefore never
+traps a position that a person is present to close.
 
-A working stop order that triggers as a reversing trade has no such person to send the two orders.
+A stop-and-reverse order can trigger while the trader is away, and nobody is then present to send
+the two orders.
 Without a rule of its own, the engine would cancel a triggered order as `Unfillable` on any
 rejection except for slippage. A rejected stop-and-reverse order would then cancel, and leave the
 position open.
@@ -175,9 +177,10 @@ cover large openings. Rejection is the smallest exact change.
 
 ## 4. Rounding: floor to the exact limit
 
-Charges round upward at nine decimals, so a charge for closing can sit one raw unit above its
-nominal basis points. `adjustment_raw` is the charge's adjustment to the price, and `index_raw` is
-the index, both in raw units. The exact check is this:
+Charges round upward at nine decimals. The price adjustment for closing a position can therefore
+exceed, by one raw price unit, the exact adjustment that its rate in basis points implies.
+`adjustment_raw` is the charge's adjustment to the price, and `index_raw` is the index, both in raw
+units. The exact check is this:
 
 ```text
 adjustment_raw * 10_000 <= index_raw * ceiling_bps
@@ -201,8 +204,8 @@ is huge at an index of one unit. The floor needs neither. A fill reports its spr
 ## 5. A listing with no ceiling: reject
 
 The calibration's requirements forbid hiding missing evidence behind a uniform fallback. The figures
-in section 1 show that no fallback is defensible. A single value of 35 bps breaks the cap of 30% of
-margin on the cost of closing for 16 markets. A value of 13 bps is below the need of 30 markets.
+in section 1 show that no fallback is defensible. A single value of 35 bps breaks the 30% limit for
+16 markets. A value of 13 bps is below the need of 30 markets.
 
 A fallback by class would extend one asset class's evidence to an instrument that was never
 calibrated. After genesis, the engine therefore rejects an `UpsertMarket` instruction for an id
@@ -218,20 +221,24 @@ instrument. The owner decides who may sign the adoption, the notice and any limi
 
 ## Decisions for the owner
 
-- Adopt or amend the objective. Its parts are the floor of 13 bps, the cap of 30% of margin on the
-  cost of closing, the step of 5 bps and the tail statistic. A ceiling is its need rounded up to a
+The proposal asked the owner for these decisions:
+
+- Adopt or amend the objective. Its parts are the floor of 13 bps, the 30% limit, the step of 5 bps
+  and the tail statistic. A ceiling is its need rounded up to a
   multiple of the step. The tail statistic is the upper end of a bootstrap interval around the
   hourly 99th percentile move, as [the README's method](README.md#the-need) describes.
-- The FX ceilings and the US500, US30 and UK100 ceilings sit at 26% of their 50-bp margin, because
-  the launch charge for closing itself does. Consider a lower launch stress minimum for them.
-- Adopt the per-market values, or ask for specific markets to wait for reference data measured at
-  the horizon at which a close executes. DE40 and UK100 are of low confidence.
+- The FX ceilings and the US500, US30 and UK100 ceilings sit at 26% of their margin of 50 bps,
+  because the launch charge for closing itself does. Consider a lower launch stress minimum for
+  them.
+- Adopt the per-market values, or ask for specific markets to wait for reference data measured over
+  the horizon in which a trade that closes a position executes. DE40 and UK100 are of low
+  confidence.
 - Decide the five choices above, and the path for a new market's entry.
 
 ## Development, migration and promotion
 
-The development configuration, and the configuration for Anvil, a local test chain, carry unequal,
-labelled test ceilings. They exercise these cases:
+Anvil is a local test chain. The development configuration and the configuration for Anvil carry
+unequal, labelled test ceilings. They exercise these cases:
 
 - a clamped charge for closing under raised parameters;
 - a rejected reversing trade, after which a trade that only closes the position is still accepted;
@@ -239,6 +246,6 @@ labelled test ceilings. They exercise these cases:
 - a rejected unlisted market;
 - closing a position at a tiny price.
 
-Those values are fixtures, never calibrated estimates. The change ships as a new protocol version
-with its own reference log, assigned when the change is built. The research changes no protocol, log
-or configuration.
+Those values are fixtures, never calibrated estimates. Applying the representation changes the
+engine's rules, so it needs a new protocol version with its own reference log. The research itself
+changes no protocol, log or configuration.
