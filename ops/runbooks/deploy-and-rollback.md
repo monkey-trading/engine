@@ -1,15 +1,20 @@
+<!-- prose-check -->
 # Deploy and rollback
 
 Use this runbook to prepare a release, to deploy the contracts and the first release, to upgrade to
-a new release, and to return to the previous one. A release is a launch measurement, which
-identifies the image, together with a configuration file. The vault's timelock names one release as
-the only release that may hold the enclave's keys. A first deployment, a new image and a changed
-configuration therefore follow the same procedure. Even a one-line change to the configuration makes
-a new release, because the configuration's SHA-256 is part of the release's identity.
+a new release, and to return to the previous one.
+
+A release is a launch measurement, which identifies the image, together with a configuration file.
+The vault's timelock names one release as the only release that may hold the enclave's keys. A first
+deployment, a new image and a changed configuration therefore follow the same procedure. Even a
+one-line change to the configuration makes a new release, because the configuration's SHA-256 is
+part of the release's identity.
 
 The steps use the shell variables that [Variables](reference.md#variables) sets up. Commands and
 their output call a running trading server a node. Every step marked **Changes the live system**
 needs its own approval, and an approval for one step does not cover the next.
+
+This runbook has these sections:
 
 - [Know before you start](#know-before-you-start)
 - [Prepare a release](#prepare-a-release)
@@ -25,6 +30,11 @@ needs its own approval, and an approval for one step does not cover the next.
 - [Staging](#staging)
 
 ## Know before you start
+
+The first bullets below hold for every upgrade. The bullets that begin "The release that brings
+in" each name a change that an earlier release cannot read. Each says how to upgrade across that
+change, and how to roll back over it. Read every one that lies between the running release and the
+new one.
 
 - **The running release keeps sequencing until its successor has taken the keys.** Trading does
   not stop while governance names the new release. Do not stop the running release to speed things
@@ -42,216 +52,287 @@ needs its own approval, and an approval for one step does not cover the next.
   If the two values differ, the upgrade cannot be rolled back to the old image, and a problem must
   be fixed with a further release.
 - **While operator rotation is on, `setCurrentRelease` reverts with `RotationActive`.** The release
-  that the vault names is then the release of the operator in effect. To name a release, the
-  timelock approves it for the operator's candidacy, and the candidacy moves to it, as
-  [Upgrade while you are the operator](operator-candidate.md#upgrade-while-you-are-the-operator)
-  describes. The handover that follows is the one in
-  [Upgrade to a new release](#upgrade-to-a-new-release).
+  that the vault names is then the release of the current operator.
+  - To name a release, the timelock approves it for the operator's candidacy, and the candidacy
+    moves to it, as
+    [Upgrade while you are the operator](operator-candidate.md#upgrade-while-you-are-the-operator)
+    describes.
+  - The handover that follows is the one in [Upgrade to a new release](#upgrade-to-a-new-release).
 - **While the log check applies, the keys carry the head that the last check verified.** The
-  keys also carry each release that handed them on past that head. A release whose build does not
-  carry the log check, or does not record those releases, refuses keys that carry them. Its
-  handover stops the running release, and then fails. The check applies only while a turn is in
-  effect whose set names two or more members, which turning rotation off leaves in place until an
-  installation ends the turns. Once the check no longer applies, the trading server drops the head
-  and those releases from its sealed keys, and it refuses a handover until it has done so. Once the
-  turns have ended, an upgrade or a rollback to such a build therefore hands over as usual. Until
-  then, upgrade and roll back only between releases that carry the log check and record the releases
-  that handed the keys on, as [Daily turns](operator-candidate.md#daily-turns) describes.
-- **A running release hands its keys only to an enclave that it can bind to its operator.** From the
-  release that checks standby keys on, the running release takes a successor's request only when
-  the successor's own standby key signs it and the operator key admits that key, as step 4 of
-  [Upgrade to a new release](#upgrade-to-a-new-release) describes. A running release from before
-  that check reads neither, and its successor sends it neither, so that upgrade hands over by the
-  older release's rules. A release from before that check cannot take the keys from one after it,
-  because it neither reads the running release's challenge nor signs its request with a standby key.
+  keys also carry each release that handed them on past that head.
+  - A release whose build does not carry the log check, or does not record those releases, rejects
+    keys that carry them. Its handover stops the running release, and then fails.
+  - The check applies only while the current turn's set names two or more members. Turning rotation
+    off leaves it in place until an installation ends the turns.
+  - Once the check no longer applies, the trading server drops the head and those releases from its
+    sealed keys. It rejects a handover until it has done so. Once the turns have ended, an upgrade
+    or a rollback to such a build therefore hands over as usual.
+  - Until then, upgrade and roll back only between releases that carry the log check and record the
+    releases that handed the keys on, as [Daily turns](operator-candidate.md#daily-turns) describes.
+- **A running release hands its keys only to an enclave that it can bind to its operator.**
+  - From the release that checks standby keys on, the running release accepts a successor's request
+    only in one case. The successor's own standby key must sign it, and the operator key must admit
+    that key, as step 4 of [Upgrade to a new release](#upgrade-to-a-new-release) describes.
+  - A running release from before that check reads neither, and its successor sends it neither. That
+    upgrade therefore hands over by the older release's rules.
+  - A release from before that check cannot receive the keys from one after it. It neither reads the
+    running release's challenge, nor signs its request with a standby key.
+
   **A rollback to a release from before the check therefore goes through
   [New keys](key-recovery.md#new-keys), never a `predecessor` file.**
-- **The release that brings in hybrid TLS goes to the operator in effect first.** From it, a trading
-  server takes only the X25519MLKEM768 key exchange from another, and `engine admin`, the benchmark worker
-  it runs and `engine ct-watch` take only it from a trading server. A trading server on an earlier release
-  offers none, so one on the new release cannot follow it. One on an earlier release still follows one on
-  the new release, whose API serves a client without ML-KEM. Never stop the operator in effect to upgrade:
-  its keys are sealed per release and pass only from a running predecessor.
-  0. With rotation on, have the timelock approve the new release for every candidacy in the rotation set
-     in one batch, at least the timelock's delay before step 1. Use one `setReleaseApproval` call for each
-     candidacy, with that candidacy's own digest and configuration hash, as
+- **The release that brings in hybrid TLS goes to the current operator first.**
+  - From it, a trading server accepts only the X25519MLKEM768 key exchange from another.
+    `engine admin`, the benchmark worker that it runs and `engine ct-watch` accept only that
+    exchange from a trading server.
+  - A trading server on an earlier release offers none, so one on the new release cannot follow it.
+    One on an earlier release still follows one on the new release, whose API serves a client
+    without ML-KEM.
+  - Never stop the current operator to upgrade. Its keys are sealed per release, and pass only from
+    a running predecessor.
+  0. With rotation on, have the timelock approve the new release for every candidacy in the rotation
+     set in one batch, at least the timelock's delay before step 1. Use one `setReleaseApproval`
+     call for each candidacy, with that candidacy's own digest and configuration hash, as
      [Calling several contracts in one timelock batch](reference.md#calling-several-contracts-in-one-timelock-batch)
-     describes. Step 2 gives each member only until the next turn boundary, which is shorter than the delay.
+     describes.
+
+     Step 2 gives each member only until the next turn boundary, which is shorter than the delay.
 
      **Changes the live system.** The owner must approve the batch.
-  1. Upgrade the operator in effect by [Upgrade to a new release](#upgrade-to-a-new-release), or, with
+  1. Upgrade the current operator by [Upgrade to a new release](#upgrade-to-a-new-release), or, with
      rotation on, by
      [Upgrade while you are the operator](operator-candidate.md#upgrade-while-you-are-the-operator).
      Members and standbys on the earlier release keep following it.
-  2. Upgrade every member and standby, with rotation on before the next turn boundary. A member on the
-     earlier release that takes the turn could not be followed by those on the new one. A member moves its
-     candidacy with `setRelease`, which voids its standby key. Register its new one, as
-     [Register your standby key](operator-candidate.md#register-your-standby-key) describes, and until
-     that lands, admit its new enclave for its next take, as
-     [Admit your enclave for a take](operator-candidate.md#admit-your-enclave-for-a-take) describes.
-  3. Move to the new `engine admin`, benchmark worker and `engine ct-watch`. Keep the previous release's
-     binaries.
+  2. Upgrade every member and standby, with rotation on before the next turn boundary. A member on
+     the earlier release that takes the turn could not be followed by those on the new one.
 
-  A rollback to a release from before hybrid TLS runs the other way: the previous `engine admin`,
-  benchmark worker and `engine ct-watch` first, then every member and standby, then the operator in effect,
-  as [Roll back](#roll-back) describes. A move withdraws the approval of the release it leaves, so with
-  rotation on the timelock first approves every candidacy's earlier release again, in one batch, as in
-  step 0.
-- **The release that brings in X-Wing hands over under it from then on.** Its successor takes the keys and
-  the delivered secrets from a running release from before it once, over DHKEM(X25519), and raises the
-  Warning `handover_classical_kem`.
-  - Right after that upgrade, rotate the delivered secrets: the RPC provider keys, the vendor keys and the
-    webhook URLs, as [Secrets](key-recovery.md#secrets) describes. They crossed a classical KEM.
-  - With rotation on, upgrade every member before the next turn boundary, as for hybrid TLS. A running release
-    with X-Wing refuses a successor from before it, so a member on an earlier release cannot take a turn from
-    one on it.
-  - Deliver secrets with the `engine admin` of the enclave's release. A tool with X-Wing refuses an enclave
-    from before it, and a tool from before it cannot read an enclave's offer that names X-Wing.
-  - A rollback to a release from before X-Wing goes through [New keys](key-recovery.md#new-keys), never a
-    `predecessor` file.
+     A member moves its candidacy with `setRelease`, which voids its standby key. Register its new
+     one, as [Register your standby key](operator-candidate.md#register-your-standby-key) describes.
+     Until that lands, admit its new enclave for its next take, as
+     [Admit your enclave for a take](operator-candidate.md#admit-your-enclave-for-a-take) describes.
+  3. Move to the new `engine admin`, benchmark worker and `engine ct-watch`. Keep the previous
+     release's binaries.
+
+  A rollback to a release from before hybrid TLS runs the other way, as [Roll back](#roll-back)
+  describes. The previous `engine admin`, benchmark worker and `engine ct-watch` go first, then
+  every member and standby, then the current operator.
+
+  A move withdraws the approval of the release that it leaves. With rotation on, the timelock
+  therefore first approves every candidacy's earlier release again, in one batch, as in step 0.
+- **The release that brings in X-Wing hands over under it from then on.** Its successor takes the
+  keys and the delivered secrets from a running release from before it once, over DHKEM(X25519), and
+  raises the Warning `handover_classical_kem`.
+  - Right after that upgrade, rotate the delivered secrets: the RPC provider keys, the vendor keys
+    and the webhook URLs, as [Secrets](key-recovery.md#secrets) describes. They crossed a classical
+    KEM.
+  - With rotation on, upgrade every member before the next turn boundary, as for hybrid TLS. A
+    running release with X-Wing rejects a successor from before it, so a member on an earlier
+    release cannot take a turn from one on it.
+  - Deliver secrets with the `engine admin` of the enclave's release. A tool with X-Wing rejects an
+    enclave from before it, and a tool from before it cannot read an enclave's offer that names
+    X-Wing.
+  - A rollback to a release from before X-Wing goes through [New keys](key-recovery.md#new-keys),
+    never a `predecessor` file.
 - **The release that brings in the hybrid identity changes what its attestation and its keys hold.**
   Its attestation is a v2 bundle, which binds the enclave's ML-DSA-65 key, and its keys carry that
   key's seed.
-  - An earlier `engine verify-attestation`, `engine ct-watch` or browser verifier refuses a v2 bundle
-    outright. Before the operator in effect upgrades, move `engine ct-watch` to the new release and ship
-    a console build that carries this release's browser verifier. Both read v2 alone.
-  - When one release brings in both hybrid TLS and the hybrid identity, neither order of `engine ct-watch`
-    and the operator works: a new watcher cannot reach an earlier server, and an earlier watcher refuses
-    the new attestation. Upgrade the operator in effect first, then move `engine ct-watch` immediately
-    after. Expect the earlier watcher to raise Critical `attestation_unverified` in that window, and keep
-    the window short.
-  - No verifier takes a v1 bundle: pin only manifests of releases with the hybrid identity. A server
-    then cannot drop the ML-DSA half by serving an earlier attestation of the same address.
-  - A release from before the hybrid identity cannot take keys that carry an ML-DSA seed. As a successor
-    it cannot read the holder's challenge, which names the keys' format: it sends no request, its log
-    reports the unknown `key_set` field, and the holder keeps serving. **A rollback to a release from
-    before the hybrid identity therefore goes through [New keys](key-recovery.md#new-keys), never a
-    `predecessor` file.** With rotation on, every member upgrades before the next turn boundary, as for
-    hybrid TLS.
+  - An earlier `engine verify-attestation`, `engine ct-watch` or browser verifier rejects a v2
+    bundle outright. Before the current operator upgrades, move `engine ct-watch` to the new
+    release and ship a console build that carries this release's browser verifier. Both read v2
+    alone.
+  - One release may bring in both hybrid TLS and the hybrid identity. Neither order of
+    `engine ct-watch` and the operator then works. A new watcher cannot reach an earlier server, and
+    an earlier watcher rejects the new attestation.
+
+    Upgrade the current operator first, then move `engine ct-watch` immediately after. Expect the
+    earlier watcher to raise Critical `attestation_unverified` in that window, and keep the window
+    short.
+  - No verifier takes a v1 bundle, so pin only manifests of releases with the hybrid identity. A
+    server then cannot drop the ML-DSA half by serving an earlier attestation of the same address.
+  - A release from before the hybrid identity cannot accept keys that carry an ML-DSA seed. As a
+    successor, it cannot read the holder's challenge, which names the keys' format. It sends no
+    request, its log reports the unknown `key_set` field, and the holder keeps serving.
+
+    **A rollback to a release from before the hybrid identity therefore goes through
+    [New keys](key-recovery.md#new-keys), never a `predecessor` file.** With rotation on, every
+    member upgrades before the next turn boundary, as for hybrid TLS.
 - **The release that brings in hybrid frames changes the signed stream's frames.** Its frames are
   version 2, with ML-DSA chain points, and its followers require the points.
-  - A follower cannot cross this release in either direction. A follower on an earlier release refuses
-    every version 2 frame. A follower on this release refuses an earlier release's version 1 frames, which
-    carry no points.
-  - With rotation on, a rotation set therefore cannot upgrade across this release by handover while its
-    members follow. Relaunch a deployment that runs an earlier release on this one, with new keys from
-    [New keys](key-recovery.md#new-keys). Otherwise, accept that the operator in effect stops commands
-    under Critical `liveness_unconfirmed` until every member has moved: no member's copy follows, so none
-    confirms.
-  - Before a `--standby` node runs this release, give its `[standby]` the operator's ML-DSA key id in
-    `pq_key_id`, which `engine verify-attestation` prints from the operator's verified attestation. Its
-    configuration does not load without it. After a promotion or a `setSigner` replacement, set the new
-    operator's id
-    ([Running as a standby](standby.md)).
-  - Ship a console build that carries this release's browser verifier before the operator in effect
-    upgrades, since an earlier verifier refuses version 2 frames.
+  - A follower cannot cross this release in either direction. A follower on an earlier release
+    rejects every version 2 frame. A follower on this release rejects an earlier release's version 1
+    frames, which carry no points.
+  - With rotation on, a rotation set therefore cannot upgrade across this release by handover while
+    its members follow. Relaunch a deployment that runs an earlier release on this one, with new
+    keys from [New keys](key-recovery.md#new-keys). Otherwise, accept that the current operator
+    stops commands under Critical `liveness_unconfirmed` until every member has moved. No member's
+    copy follows, so none confirms.
+  - Before a trading server running with `--standby` runs this release, give its `[standby]` the
+    operator's ML-DSA key id in `pq_key_id`, which `engine verify-attestation` prints from the
+    operator's verified attestation. Its configuration does not load without it. After a promotion
+    or a `setSigner` replacement, set the new operator's id ([Running as a standby](standby.md)).
+  - Ship a console build that carries this release's browser verifier before the current operator
+    upgrades, since an earlier verifier rejects version 2 frames.
 - **The release that brings in hybrid member messages signs every message between trading servers
-  with both halves.** Its standby keys hold an ML-DSA-65 key. Its handover and secrets requests, the
-  confirmation and acknowledgement, the log check's questions and answers and the members' liveness
-  statuses carry both signatures, and an admission names the standby key's ML-DSA-65 key.
-  - For a release that crosses this one alone, upgrade the operator in effect first, as for hybrid TLS:
-    approve the release for every candidacy as step 0 above describes, upgrade the operator in effect by
-    [Upgrade to a new release](#upgrade-to-a-new-release), or with rotation on by
-    [Upgrade while you are the operator](operator-candidate.md#upgrade-while-you-are-the-operator), and
-    then every other member and standby, with rotation on before the next turn boundary. An operator on an earlier release
-    reads no attestation of a member on this one, which names an ML-DSA-65 key, and vouches for none of
-    its new standby keys, so members that move first count for nothing and that operator stops commands
-    under Critical `liveness_unconfirmed`. From the operator's upgrade, the log check finds no member to
-    verify its checkpoints: an operator on this release refuses an earlier member's log-check answers, and
-    an earlier member refuses its questions. With rotation on and a set of two or more, withdrawals past
-    the verified head wait, under `log_check_pending` after 30 minutes, until a member on this release
-    answers, so upgrade the members promptly after the operator. From the next boundary, an operator on
-    this release also refuses an earlier member's handover request.
-  - A release that crosses both this one and the PQ-covered log, or hybrid frames, cannot keep a rotation
-    set confirming by any order: the PQ-covered log needs the members first, this release the operator
-    first, and hybrid frames stop every member's following both ways. Relaunch it on new keys from
-    [New keys](key-recovery.md#new-keys), or accept the `liveness_unconfirmed` outage until every member
-    has moved.
-  - Staging and the launch log start fresh on a release that carries all of them, so this order binds
-    only later upgrades.
-  - Its successor takes the keys and the delivered secrets from a running release from before it once,
-    signing on ECDSA alone, and raises the Warning `handover_classical_signatures`. For that upgrade,
-    sign `B`'s admission with the running release's `engine admin`, which writes the form `A` reads,
-    and run the new `engine admin` for every admission after it.
-  - A running release with hybrid member messages refuses every request signed on ECDSA alone, and a
+  with both halves.**
+  - Its standby keys hold an ML-DSA-65 key. An admission names the standby key's ML-DSA-65 key.
+  - These messages carry both signatures:
+    - its handover and secrets requests;
+    - the confirmation and acknowledgement;
+    - the log check's questions and answers;
+    - the members' liveness statuses.
+  - For a release that crosses this one alone, upgrade the current operator first, as for hybrid
+    TLS.
+    1. Approve the release for every candidacy, as step 0 above describes.
+    2. Upgrade the current operator by [Upgrade to a new release](#upgrade-to-a-new-release), or,
+       with rotation on, by
+       [Upgrade while you are the operator](operator-candidate.md#upgrade-while-you-are-the-operator).
+    3. Upgrade every other member and standby, with rotation on before the next turn boundary.
+
+    An operator on an earlier release reads no attestation of a member on this one, which names an
+    ML-DSA-65 key. It vouches for none of its new standby keys. Members that move first therefore
+    count for nothing, and that operator stops commands under Critical `liveness_unconfirmed`.
+
+    From the operator's upgrade, the log check finds no member to verify its checkpoints. An
+    operator on this release rejects an earlier member's log-check answers, and an earlier member
+    rejects its questions.
+
+    With rotation on and a set of two or more, withdrawals past the verified head wait until a
+    member on this release answers. `log_check_pending` fires after 30 minutes. Upgrade the members
+    promptly after the operator. From the next boundary, an operator on this release also rejects an
+    earlier member's handover request.
+  - A release that crosses both this one and the PQ-covered log, or hybrid frames, cannot keep a
+    rotation set confirming by any order. The PQ-covered log needs the members first, and this
+    release needs the operator first. Hybrid frames stop every member's following both ways.
+
+    Relaunch it on new keys from [New keys](key-recovery.md#new-keys), or accept the
+    `liveness_unconfirmed` outage until every member has moved.
+  - Staging and the launch log start fresh on a release that carries all of them, so this order
+    binds only later upgrades.
+  - Its successor takes the keys and the delivered secrets from a running release from before it
+    once, signing on ECDSA alone, and raises the Warning `handover_classical_signatures`. For that
+    upgrade, sign the successor's admission with the running release's `engine admin`, which
+    writes the form that the running release reads. Run the new `engine admin` for every admission
+    after it.
+  - A running release with hybrid member messages rejects every request signed on ECDSA alone, and a
     release from before them cannot read its challenge. **A rollback to a release from before hybrid
     member messages therefore goes through [New keys](key-recovery.md#new-keys), never a
     `predecessor` file.**
   - Every rotation-set member must run this release before rotation turns on.
   - The operator counts a member's liveness statuses on the ECDSA half of its promotable standby key
-    until it has verified that key's attestation, under the Warning `standby_key_unattested`, and on
-    both halves from then on. An earlier member's attestation names no ML-DSA-65 key, so until it
-    upgrades its statuses count on its promotable key's ECDSA half alone, under that Warning, and not
-    at all while it has no promotable key.
+    until it has verified that key's attestation, under the Warning `standby_key_unattested`. From
+    then on, it counts them on both halves.
+  - An earlier member's attestation names no ML-DSA-65 key. Until it upgrades, its statuses count on
+    its promotable key's ECDSA half alone, under that Warning. They do not count at all while it has
+    no promotable key.
 - **The release that brings in the operator's hybrid admin key changes nothing on the wire until an
-  ML-DSA-65 key is in use.** Its holder asks for an admission's ML-DSA-65 half only when its
-  configuration names `operator.pq_public_key`, or from the release that pairs the registry's admin
-  keys (V111) an operator registry, and `engine admin` adds that half to an instruction,
-  an admission or a secrets bundle only with `--pq-key-file`. `deliver-secrets` on a Ledger signs the
-  bundle as typed data, which the release before cannot read either.
-  - While no configuration names the key, and secrets are delivered from a key file without
-    `--pq-key-file`, a member on the release before takes a turn from this one, and a rollback to the
-    release before follows [Roll back](#roll-back) as any other.
-  - Once a configuration names the key, the release before cannot read that holder's challenge, nor a
-    bundle or an admission that carries the ML-DSA-65 half. **A rollback to the release before then goes
-    through [New keys](key-recovery.md#new-keys), never a `predecessor` file**, with the secrets
-    delivered again by the release before's `engine admin`. Once the log records the key's id, it
-    activates V108, which the release before cannot replay, so no rollback to it is possible.
-- **The release that brings in the PQ-covered log writes `pq`, `mac` and `signer` entries into the log.** A
-  follower on an earlier release refuses each of them as a message that is no log entry, so it stops following, and
-  an earlier release can read neither a log nor a handover's tail that holds them. A release on it follows one on an
-  earlier release as before, taking that operator's tip as final until its signer's first seal, and takes the keys
-  from one by handover.
-  - For a release that crosses this one alone, the order is the reverse of hybrid TLS's. With rotation on, approve
-    the release for every candidacy as step 0 above describes. Then upgrade every member and standby while the
-    operator in effect still runs the earlier release; they keep following it. Upgrade the operator in effect last,
-    by [Upgrade to a new release](#upgrade-to-a-new-release), or with rotation on by
-    [Upgrade while you are the operator](operator-candidate.md#upgrade-while-you-are-the-operator). With rotation
-    on, every member and standby must run this release before any member on it takes a turn, so finish within one
-    turn: a member on the earlier release cannot follow one on it, nor take the turn from it, and the operator in
-    effect stops commands under Critical `liveness_unconfirmed` while too few members confirm.
-  - A release that crosses both this one and hybrid frames follows the bullet on hybrid frames: relaunch on new keys,
-    or accept the `liveness_unconfirmed` outage until every member has moved. Neither order avoids a stall then, since
-    hybrid frames need the operator first and this release needs the members first.
-  - Staging and the launch log start fresh on one release that carries both, so this order binds only later
-    upgrades. Do not plan a wave that crosses both by handover.
-  - Never start a release with the PQ-covered log directly on a log an earlier release wrote. With no journal MAC of
-    its own in the log, the start refuses under Critical `log_tail_unauthenticated` and changes nothing, unless a
-    checkpoint the vault holds stands in the log's newest segments: then it silently cuts every entry after that
-    checkpoint, the earlier release's acknowledged commands included, unless the posted log head names a later seq.
-    A log reaches it only through a handover, whose sealed keys name the final checkpoint the earlier release handed
-    over.
-  - A rollback to a release from before it cannot go by handover, since that release cannot read the log. It needs a
-    relaunch, as a protocol version rollback does.
-- **The release that brings in checkpoint v3 changes the log and the vault's interface.** Every command it seals
-  carries the `engine.command-origin.seal.v2` seal, and every checkpoint it signs is `engine.checkpoint.v3` and
-  posts to the vault's checkpoint store, which the vault deploys itself. An earlier release can read neither the
-  log nor a handover's tail once the later release has written either, so a rollback past it needs a fresh log
-  and goes through [New keys](key-recovery.md#new-keys), never a handover. The vault's interface changed too: a
-  vault deployed before it has no checkpoint store, and a node of this release reads none. The launch vault deploys
-  with the store, and staging redeploys its vaults. A checkpoint's post costs about 25,000 gas more than before,
-  since the store keeps every field the enclave signs (1,836,162 gas against 1,811,321 for a cold hybrid post, as
-  `contracts/snapshots/Vault.json` measured them at that release), so measure a post's gas with `cast receipt` on the first posts and set
-  `checkpoints.relayer_gas.min_balance` to match.
-- **The release that brings in the challenge window changes the vault's constructor and when the vault pays.** The
-  vault's last constructor argument becomes the checkpoint store's terms, and the store refuses a withdrawal or claim
-  proven against a checkpoint inside its window and caps withdrawals and distribution claims against young
-  checkpoints. Deploy the node release and such a vault together: a node of this release reads each payout's times
-  from the store's `payableFrom` and `uncappedFrom`, which a store from before it lacks, so against an earlier vault
-  its payouts read gives `null` times and its claim answers no `payable_from`, and it signs as before. The launch
-  vault deploys with the window and the cap, and staging redeploys its vaults. A rollback to the release before
-  keeps the vault, whose window and cap stay in force; that release's payouts read names no times. Every withdrawal
-  waits the window, and one past the cap up to a day. A post costs about 44,600 gas more, as the store indexes each
-  posting for the exit's search (1,880,770 gas for a cold hybrid post), and a withdrawal against a young checkpoint
-  about 86,200 more, as it reads the cap's 25 hourly buckets (1,850,285 for a cold hybrid one), both in
-  `contracts/snapshots/Vault.json`: set `checkpoints.relayer_gas.min_balance` from the first posts' receipts.
-- **The release that pairs the registry's admin keys (V111) changes the registry's and the schedule's interfaces
-  and events.** `register`, `installOperator`, `adopt`, `operatorInEffect`, `candidateOf` and the lens's rows take
-  or give the ML-DSA-65 key id, and `Elected`, `OperatorInstalled` and `RotationSetAdopted` carry it, so a node of
-  this release matches no event of a registry or schedule deployed from earlier code, and reads none of their
-  answers. Deploy the registry with its staking contract, the schedule and the lens from this release, with every
-  contract that names them, and point every configuration at them before a node of this release runs. The alpha and
-  staging deploy them fresh, as [Deploy the contracts](#deploy-the-contracts) describes.
+  ML-DSA-65 key is in use.**
+  - Its holder asks for an admission's ML-DSA-65 half in two cases. In the first, its configuration
+    names `operator.pq_public_key`. In the second, its configuration names an operator registry.
+    The second case holds from the release that pairs the registry's admin keys, which brings in
+    protocol version V111 ([version list](../../crates/core/src/protocol/versions.rs)).
+  - `engine admin` adds that half to an instruction, an admission or a secrets bundle only with
+    `--pq-key-file`.
+  - `deliver-secrets` on a Ledger signs the bundle as typed data, which the release before cannot
+    read either.
+  - Two conditions decide what the release before can still do:
+    - no configuration names the key;
+    - secrets are delivered from a key file without `--pq-key-file`.
+
+    While both hold, a member on the release before takes a turn from this one. A rollback to the
+    release before then follows [Roll back](#roll-back) as any other.
+  - Once a configuration names the key, the release before cannot read that holder's challenge, nor
+    a bundle or an admission that carries the ML-DSA-65 half. **A rollback to the release before
+    then goes through [New keys](key-recovery.md#new-keys), never a `predecessor` file**, with the
+    secrets delivered again by the release before's `engine admin`.
+
+    Once the log records the key's id, it activates protocol version V108
+    ([version list](../../crates/core/src/protocol/versions.rs)), which the release before cannot
+    replay, so no rollback to it is possible.
+- **The release that brings in the PQ-covered log writes `pq`, `mac` and `signer` entries into the
+  log.** A `pq` seal is a log entry in which the enclave signs, with ML-DSA-65, every command up to
+  and including the command whose sequence number it names. A journal MAC is a message
+  authentication code that the enclave writes into its own log at the end of every batch, under a
+  key that only it holds.
+  - A follower on an earlier release rejects each of them as a message that is no log entry, so it
+    stops following. An earlier release can read neither a log nor a handover's tail that holds
+    them.
+  - A release on it follows one on an earlier release. It treats that operator's tip as final until
+    its signing key's first seal, and receives the keys from one by handover.
+  - For a release that crosses this one alone, the order is the reverse of hybrid TLS's.
+    1. With rotation on, approve the release for every candidacy, as step 0 above describes.
+    2. Upgrade every member and standby while the current operator still runs the earlier release.
+       They keep following it.
+    3. Upgrade the current operator last, by [Upgrade to a new release](#upgrade-to-a-new-release),
+       or, with rotation on, by
+       [Upgrade while you are the operator](operator-candidate.md#upgrade-while-you-are-the-operator).
+
+    With rotation on, every member and standby must run this release before any member on it takes a
+    turn, so finish within one turn. A member on the earlier release cannot follow one on it, nor
+    take the turn from it. The current operator stops commands under Critical `liveness_unconfirmed`
+    while too few members confirm.
+  - A release that crosses both this one and hybrid frames follows the bullet on hybrid frames:
+    relaunch on new keys, or accept the `liveness_unconfirmed` outage until every member has moved.
+    Neither order avoids a stall then, since hybrid frames need the operator first and this release
+    needs the members first.
+  - Staging and the launch log start fresh on one release that carries both, so this order binds
+    only later upgrades. Do not plan a wave that crosses both by handover.
+  - **Never start a release with the PQ-covered log directly on a log that an earlier release
+    wrote.** The start finds no journal MAC of its own in such a log. What it does then depends on
+    the log's newest segments:
+    - When they hold no checkpoint that the vault holds, the start rejects the log under Critical
+      `log_tail_unauthenticated`, and changes nothing.
+    - When they hold such a checkpoint, the start silently cuts every entry after that checkpoint,
+      including the earlier release's acknowledged commands. When the posted log head names a later
+      sequence number, it cuts nothing and rejects the log in the same way.
+
+    A log reaches the release only through a handover, whose sealed keys name the final checkpoint
+    that the earlier release handed over.
+  - A rollback to a release from before it cannot go by handover, since that release cannot read the
+    log. It needs a relaunch, as a protocol version rollback does.
+- **The release that brings in checkpoint v3 changes the log and the vault's interface.**
+  - Every command that it seals carries the `engine.command-origin.seal.v2` seal. Every checkpoint
+    that it signs is `engine.checkpoint.v3`, and posts to the vault's checkpoint store, which the
+    vault deploys itself.
+  - An earlier release can read neither the log nor a handover's tail once the later release has
+    written either. A rollback past it therefore needs a fresh log, and goes through
+    [New keys](key-recovery.md#new-keys), never a handover.
+  - A vault deployed before it has no checkpoint store, and a trading server on this release reads
+    none. The launch vault deploys with the store, and staging redeploys its vaults.
+  - A checkpoint's post costs about 25,000 gas more than before, since the store keeps every field
+    that the enclave signs. That is 1,836,162 gas against 1,811,321 for a cold hybrid post, as
+    `contracts/snapshots/Vault.json` measured them at that release.
+  - Measure a post's gas with `cast receipt` on the first posts, and set
+    `checkpoints.relayer_gas.min_balance` to match.
+- **The release that brings in the challenge window changes the vault's constructor and when the
+  vault pays.**
+  - The vault's last constructor argument becomes the checkpoint store's terms. The store rejects a
+    withdrawal or claim proven against a checkpoint inside its window. It caps withdrawals and
+    distribution claims against young checkpoints.
+  - Deploy the trading server's release and such a vault together. A trading server on this release
+    reads each payout's times from the store's `payableFrom` and `uncappedFrom`, which a store from
+    before it lacks. Against an earlier vault, its payouts endpoint gives `null` times, its claim
+    answers give no `payable_from`, and it signs as before.
+  - The launch vault deploys with the window and the cap, and staging redeploys its vaults.
+  - A rollback to the release before keeps the vault, whose window and cap still apply. That
+    release's payouts endpoint names no times. Every withdrawal waits the window, and one past the
+    cap waits up to a day.
+  - A post costs about 44,600 gas more, as the store indexes each posting for the exit's search
+    (1,880,770 gas for a cold hybrid post).
+  - A withdrawal against a young checkpoint costs about 86,200 gas more, as it reads the cap's 25
+    hourly buckets (1,850,285 for a cold hybrid one). Both figures are in
+    `contracts/snapshots/Vault.json`.
+  - Set `checkpoints.relayer_gas.min_balance` from the first posts' receipts.
+- **The release that pairs the registry's admin keys, which brings in protocol version V111, changes
+  the registry's and the schedule's interfaces and events.** The
+  [version list](../../crates/core/src/protocol/versions.rs) describes each version.
+  - `register`, `installOperator`, `adopt`, `operatorInEffect`, `candidateOf` and the lens's rows
+    accept or give the ML-DSA-65 key id. `Elected`, `OperatorInstalled` and `RotationSetAdopted`
+    carry it.
+  - A trading server on this release therefore matches no event of a registry or schedule deployed
+    from earlier code, and reads none of their answers.
+  - Deploy the registry with its staking contract, the schedule and the lens from this release, with
+    every contract that names them. Point every configuration at them before a trading server on
+    this release runs. The alpha and staging deploy them fresh, as
+    [Deploy the contracts](#deploy-the-contracts) describes.
 - **Staging is not yet running.** [Staging](#staging) runs each release for 24 hours before
   production does, once its host is in place. Until then, run each procedure against a testnet vault
   first. The steps are the same.
@@ -263,52 +344,63 @@ from a tag of `main` and publishes them as a draft GitHub release, as
 [Release](../../image/README.md#release) in the image's README describes. None of the steps below
 touches a live system, but a tag and a published release need the owner's approval.
 
-1. **Set the configurations.** Through a pull request, set every value in
-   `config/release/production.toml`, staging's configurations in `config/release/` and
-   `config/production-genesis.toml` that carries an `OWNER` or `REPLACE` marker, and delete each
-   marker comment as you set its value. The release ships every
-   file in `config/release/`, an operator candidate's included. For a first deployment, the
-   contracts' addresses are the ones that [Deploy the contracts](#deploy-the-contracts) plans. CI
-   loads each configuration as a production build does. It also holds staging to production's
-   values, apart from its chain, its contracts, accounts and providers, its archive's bucket, its
-   domain, its CPU floor, the proxy in front of its guests' APIs and its rotation switch, as
-   [Staging](#staging) describes. It holds each staging member to `staging.toml` apart from its
-   admin key, API name and relayers. It holds production to
-   [production-node.toml](production-node.toml) in the same way, apart from the host's product
-   names, the rotation contracts and `[snapshots]`. A value decided for every operator, such as
-   `confirmations`, therefore changes in `production-node.toml` too, where it keeps its marker until
-   every operator has set it. The `[archive]` values name a bucket that the owner sets up first, as
-   [Log archive](log-archive.md) describes. Confirm that no marker is left on `main`:
+1. **Set the configurations.** Through a pull request, set every value that carries an `OWNER` or
+   `REPLACE` marker, and delete each marker comment as you set its value. The values are in
+   `config/release/production.toml`, staging's configurations in `config/release/`, and
+   `config/production-genesis.toml`.
+
+   - **What ships.** The release ships every file in `config/release/`, including an operator
+     candidate's. For a first deployment, the contracts' addresses are the ones that
+     [Deploy the contracts](#deploy-the-contracts) plans.
+   - **What CI checks.** CI loads each configuration as a production build does. It holds staging to
+     production's values, as [Staging](#staging) describes. The exceptions are staging's chain, its
+     contracts, accounts and providers, its archive's bucket, its domain, its CPU floor, the proxy
+     in front of its guests' APIs and its rotation switch.
+   - **Staging members.** CI holds each staging member to `staging.toml`, apart from its admin key,
+     API name and relayers.
+   - **Production.** CI holds production to [production-node.toml](production-node.toml) in the same
+     way, apart from the host's product names, the rotation contracts and `[snapshots]`.
+   - **Shared values.** A value decided for every operator, such as `confirmations`, therefore
+     changes in `production-node.toml` too. It keeps its marker there until every operator has set
+     it.
+   - **The archive.** The `[archive]` values name a bucket that the owner sets up first, as
+     [Log archive](log-archive.md) describes.
+
+   Confirm that no marker is left on `main`:
 
    ```shell
    grep -nE '# (OWNER|REPLACE)' config/release/*.toml config/production-genesis.toml
    ```
 
-   The command prints nothing when every value is set. The release workflow refuses a tag while any
+   The command prints nothing when every value is set. The release workflow rejects a tag while any
    marker is left.
 
    While production is not fully specified, a staging pre-release needs only staging's own
-   configuration files, `config/release/staging*.toml`, free of markers. Tag the commit
-   `v<MAJOR>.<MINOR>.<PATCH>-rc.<N>` instead of the plain version, as
-   [Make a staging pre-release](../../image/README.md#make-a-staging-pre-release) describes. It
+   configuration files, `config/release/staging*.toml`, free of markers.
+
+   Tag the commit `v<MAJOR>.<MINOR>.<PATCH>-rc.<N>` instead of the plain version, as
+   [Make a staging pre-release](../../image/README.md#make-a-staging-pre-release) describes. That
    publishes a draft pre-release with the image, the verifier and `release-staging.toml`, and no
    production files.
 
-   The release configurations leave `[snapshots]` out, because its `trusted_signers` names the
-   enclave's pair, its address and its ML-DSA-65 key id, which do not exist until a first release
-   starts. Unpinned, every start would replay the whole log and also rebuild the history index from it.
-   In each later release while rotation is off (`operator.rotation_enabled = false`), add the section
-   from [production-node.toml](production-node.toml) to each configuration, with `trusted_signers` set
-   to `[{ address = "$SIGNER", pq_key_id = "$PQ_KEY_ID" }]`, the pair that configuration's own running
-   release attests and the upgrade carries over, taken as
-   [The trading server's attested key and its pin](reference.md#the-trading-servers-attested-key-and-its-pin)
-   describes, so that the new release restarts from its caches. A recovery cache, history head or
-   catalog head counts only when both halves of its signature verify under a pinned pair. Staging's
-   pair differs from production's. A key that changes, by a promotion or new keys, needs a release
-   that pins the new pair.
+   The release configurations leave `[snapshots]` out. Its `trusted_signers` names the enclave's
+   pair, its address and its ML-DSA-65 key id, which do not exist until a first release starts.
+   Unpinned, every start would replay the whole log, and also rebuild the history index from it.
 
-   A configuration with `operator.rotation_enabled = true` leaves `[snapshots]` out: a rotation-set member
-   with it recovers from disk at its turn instead of starting from its replica
+   - **In each later release while rotation is off** (`operator.rotation_enabled = false`), add the
+     section from [production-node.toml](production-node.toml) to each configuration.
+   - **Set `trusted_signers`** to `[{ address = "$SIGNER", pq_key_id = "$PQ_KEY_ID" }]`. That is the
+     pair that the configuration's own running release attests, and that the upgrade carries over.
+     Take it as
+     [The trading server's attested key and its pin](reference.md#the-trading-servers-attested-key-and-its-pin)
+     describes. The new release then restarts from its caches.
+   - **A recovery cache, history head or catalog head** counts only when both halves of its
+     signature verify under a pinned pair.
+   - **Staging's pair differs from production's.** A key that changes, by a promotion or new keys,
+     needs a release that pins the new pair.
+
+   A configuration with `operator.rotation_enabled = true` leaves `[snapshots]` out. A rotation-set
+   member with `[snapshots]` recovers from disk at its turn instead of starting from its replica
    ([operator-candidate.md](operator-candidate.md)).
 
 2. **Soak the commit.** Choose the `main` commit you intend to release. Its CI run must have passed,
@@ -323,17 +415,17 @@ touches a live system, but a tag and a published release need the owner's approv
    longer than 10 seconds while connections are dropped. **If the soak fails, stop. The commit is
    not fit to release.**
 
-   Then run the node soak, eight hours at ten times launch flow on the launch book with each feed
-   fault in turn and a restart from the newest daily snapshot every two hours, in a quiet window, where
-   `<dir>` is a directory on a disk with room for its log:
+   Then run the trading server's soak in a quiet window. It runs for eight hours at ten times launch
+   flow on the launch book, with each feed fault in turn. It restarts from the newest daily snapshot
+   every two hours. `<dir>` is a directory on a disk with room for its log:
 
    ```shell
    SOAK_DIR=<dir> nice scripts/dev-soak.sh 2>&1 | tee soak-report.txt
    ```
 
    The soak passes when every interval's report ends `verdict PASS` and the run ends with
-   `test result: ok`. **If it fails, stop. The commit is not fit to release.** Keep the report for the
-   release notes, and delete `<dir>` once it is saved.
+   `test result: ok`. **If it fails, stop. The commit is not fit to release.** Keep the report for
+   the release notes, and delete `<dir>` once it is saved.
 
 3. **Run the release as a dry run** on the commit, where `<sha>` is the commit:
 
@@ -343,7 +435,7 @@ touches a live system, but a tag and a published release need the owner's approv
 
    The dry run builds the image and the browser verifier twice each, compares the builds, and writes
    the configurations and `release.toml`. It publishes nothing. The run passes when it succeeds and
-   reports no warning. A warning names what would refuse the tag, such as a marker left in a
+   reports no warning. A warning names what would reject the tag, such as a marker left in a
    configuration. The run's summary shows the manifest and the release notes, and its `release`
    artifact holds the files.
 
@@ -355,12 +447,13 @@ touches a live system, but a tag and a published release need the owner's approv
    git push origin v<version>
    ```
 
-   The release workflow refuses the tag unless it names a commit of `main` whose CI run passed, as
+   The release workflow rejects the tag unless it names a commit of `main` whose CI run passed, as
    step 2 describes, and the configurations carry no marker. It then builds and checks the files as
-   the dry run did, gives each one a GitHub artifact attestation, and creates a draft release. If it
-   refused the tag only because the commit's CI run had not finished, re-run the workflow once that
-   run has passed. For any other refusal, fix the cause on `main` and tag the fixed commit with the
-   next version.
+   the dry run did, gives each one a GitHub artifact attestation, and creates a draft release.
+
+   If the workflow rejected the tag only because the commit's CI run had not finished, re-run the
+   workflow once that run has passed. For any other rejection, fix the cause on `main`, and tag the
+   fixed commit with the next version.
 
 5. **Publish the release.** Review the draft's files and notes, add the soak report to the notes,
    and publish it.
@@ -399,7 +492,7 @@ touches a live system, but a tag and a published release need the owner's approv
 
    The command prints `on main`. **If any check fails, stop.**
 
-7. **Take the environment's configuration.** The procedures below call it `node.toml`: copy the
+7. **Take the environment's configuration.** The procedures below call it `node.toml`. Copy the
    release's `production.toml` to it, or in staging the member's own file, `staging.toml` for A,
    `staging-b.toml` for B or `staging-c.toml` for C. Its SHA-256 is the configuration's entry in
    the release's `release.toml`, or in staging's `release-staging.toml`, and is `$CONFIG_HASH`, the
@@ -414,7 +507,7 @@ touches a live system, but a tag and a published release need the owner's approv
 
 8. Before the new release goes live, ship a console build that pins the new `release.toml` beside
    the previous release's. The attestation binds the configuration, so a console that does not pin
-   the new manifest refuses the new trading server. Pin a previous release's manifest only if that
+   the new manifest rejects the new trading server. Pin a previous release's manifest only if that
    release has the hybrid identity.
 
 9. If a previous release is running, copy its log off it now, as
@@ -428,16 +521,29 @@ approve each deployment. The constructor values are in
 [production-deployment.toml](production-deployment.toml).
 
 **Plan the addresses after step 2, before step 3.** The first release's configuration names the
-vault, the minter, the registry, its staking contract, the registry lens and the contracts that
-[Deploy the rotation contracts](#deploy-the-rotation-contracts) deploys, so each address must be
-known before the release is prepared. The release itself does not exist when the registry deploys:
-step 5 gives the registry a placeholder release, and
-[Move the registry to the first release](#move-the-registry-to-the-first-release) replaces it.
-Deploy the nine contracts on Arbitrum from one deployer account that sends nothing else in between,
-in this order: the vault, the minter, the registry, the log heads, the seed receiver, the operator
-schedule, the parameter vote, the fault proof and the registry lens. `<deployer>` is that account's
-Foundry keystore name. Compute the nine addresses in that order from the account's address and its
-next nonce:
+vault, the minter, the registry, its staking contract, the registry lens, and the contracts that
+[Deploy the rotation contracts](#deploy-the-rotation-contracts) deploys. Each address must therefore
+be known before the release is prepared.
+
+The release itself does not exist when the registry deploys. Step 5 gives the registry a placeholder
+release, and [Move the registry to the first release](#move-the-registry-to-the-first-release)
+replaces it.
+
+Deploy the nine contracts on Arbitrum from one deployer account that sends nothing else in between.
+Deploy them in this order:
+
+1. the vault;
+2. the minter;
+3. the registry;
+4. the log heads;
+5. the seed receiver;
+6. the operator schedule;
+7. the parameter vote;
+8. the fault proof;
+9. the registry lens.
+
+`<deployer>` is that account's Foundry keystore name. Compute the nine addresses in that order from
+the account's address and its next nonce:
 
 ```shell
 DEPLOYER=$(cast wallet address --account <deployer>)
@@ -445,43 +551,47 @@ NONCE=$(cast nonce $DEPLOYER --rpc-url $RPC)
 for i in 0 1 2 3 4 5 6 7 8; do cast compute-address $DEPLOYER --nonce $((NONCE + i)); done
 ```
 
-The vault names the fault proof as a dispute contract in its constructor, so the fault proof's address, the
-eighth in that order, is needed before the vault deploys. Set `FAULT_PROOF` to it now.
+The vault names the fault proof as a dispute contract in its constructor. The vault's deployment
+therefore needs the fault proof's address, the eighth in that order. Set `FAULT_PROOF` to it now.
 
-The minter deploys the MONKEY token itself, at `cast compute-address <minter address> --nonce 1`, and
-the registry deploys its staking contract itself, at `cast compute-address <registry address> --nonce 1`. The seed relay is on Ethereum, at the address
-that [Deploy the relay and receiver](seed-relay.md#deploy-the-relay-and-receiver) computes. Write
-each address into `config/release/production.toml`, as step 1 of
-[Prepare a release](#prepare-a-release) describes, before the release is tagged. The release
-configuration names the schedule, the vote and the fault proof, since without them the release
-mirrors no turn.
+- **The MONKEY token.** The minter deploys the token itself, at
+  `cast compute-address <minter address> --nonce 1`.
+- **The staking contract.** The registry deploys its staking contract itself, at
+  `cast compute-address <registry address> --nonce 1`.
+- **The seed relay** is on Ethereum, at the address that
+  [Deploy the relay and receiver](seed-relay.md#deploy-the-relay-and-receiver) computes.
+
+Write each address into `config/release/production.toml` before the release is tagged, as step 1 of
+[Prepare a release](#prepare-a-release) describes. The release configuration names the schedule, the
+vote and the fault proof, since without them the release mirrors no turn.
 
 - `custody.vault`, `custody.evm.minter` and `custody.evm.staking.registry.contract`;
 - `custody.evm.staking.contract`, the staking contract;
 - `log_heads.contract`, and `seed_relay.receiver` and `seed_relay.relay`;
-- `custody.evm.staking.registry.lens`, the registry lens, through which `GET /v1/operators` reads the
-  operator list and without which that route answers 404;
+- `custody.evm.staking.registry.lens`, the registry lens, through which `GET /v1/operators` reads
+  the operator list and without which that route answers 404;
 - `custody.evm.staking.registry.schedule`;
 - `custody.evm.staking.registry.vote.contract`, with its `restriction_ttl`;
 - `custody.evm.staking.registry.fault_proof.contract`, with its `penalty`;
 - `custody.sub_accounts.factory` and `custody.sub_accounts.init_code_hash`, from step 7, beside the
   code hashes the release configurations already pin.
 
-After each deployment, check that the address it printed is the planned one. **If one differs, stop:
-the release's configuration names a contract that does not exist, and the release must be prepared
-again before the registry records it.**
+After each deployment, check that the address it printed is the planned one. **If one differs,
+stop.** The release's configuration names a contract that does not exist, and the release must be
+prepared again before the registry records it.
 
 1. Deploy an OpenZeppelin `TimelockController`, with `[timelock] min_delay` as its delay and the
    deployment's multisig as its proposer. The delay must not be zero. Grant the executor and
-   administrator roles deliberately, and once the timelock is set up, leave it administering
-   itself. **The vault checks only that the timelock has code and a delay above zero. That check
-   cannot show that the contract is the intended OpenZeppelin implementation, or that its roles
-   belong to the intended multisig, so verify both yourself.** Later changes to the delay or the
-   roles go through the timelock's own governance. Keep the intended delay and proposer policy.
+   administrator roles deliberately. Once the timelock is set up, leave it administering itself.
+
+   **The vault checks only that the timelock has code and a delay above zero. That check cannot show
+   that the contract is the intended OpenZeppelin implementation, or that its roles belong to the
+   intended multisig, so verify both yourself.** Later changes to the delay or the roles go through
+   the timelock's own governance. Keep the intended delay and proposer policy.
 
 2. Deploy the vault's ML-DSA-65 verifier, from any account but the deployer, whose nonces the plan
-   above fixes. The vault checks each checkpoint's and withdrawal's ML-DSA signature through it. From
-   `contracts/` in a checkout of the release's commit, deploy four contracts in this order:
+   above fixes. The vault checks each checkpoint's and withdrawal's ML-DSA signature through it.
+   From `contracts/` in a checkout of the release's commit, deploy four contracts in this order:
 
    - the Keccak-f[1600] helper, as its runtime stands, which the verifier binds by code hash
      (4,716,322 gas on Anvil):
@@ -493,86 +603,135 @@ again before the registry records it.**
      ```
 
      The hash is `0x4afb4435879cdf8e50474c7aab2bc3a679caed432550ad6dba64f509309a817b`;
-   - the verifier, ZKNoxHQ/ETHDILITHIUM's ML-DSA-65 verifier at `4c370bb`, vendored in `src/pq/zknox/`
-     (5,242,460 gas):
-     `forge create src/pq/zknox/ZKNOX_dilithium65.sol:ZKNOX_dilithium65 --constructor-args <helper address>`;
-   - the key store, which expands each key on chain into the blob the verifier reads (2,044,195 gas):
-     `forge create src/pq/PqKeyStore.sol:PqKeyStore --constructor-args <helper address>`;
-   - `PqVerifier` over the two (349,011 gas):
-     `forge create src/PqVerifier.sol:PqVerifier --constructor-args <verifier address> <key store address>`.
+   - the verifier, ZKNoxHQ/ETHDILITHIUM's ML-DSA-65 verifier at `4c370bb`, vendored in
+     `src/pq/zknox/` (5,242,460 gas):
 
-   Each `forge create` takes `--rpc-url $RPC --account <account> --broadcast`. The verifier and the key
-   store revert with `BadHelper` when the helper's code is not the pinned one. Set `PQ_KEY_STORE` to the
-   key store's address and `PQ_VERIFIER` to `PqVerifier`'s, and check them before step 3:
+     ```shell
+     forge create src/pq/zknox/ZKNOX_dilithium65.sol:ZKNOX_dilithium65 --rpc-url $RPC --account <account> --broadcast --constructor-args <helper address>
+     ```
+
+   - the key store, which expands each key on chain into the blob the verifier reads (2,044,195
+     gas):
+
+     ```shell
+     forge create src/pq/PqKeyStore.sol:PqKeyStore --rpc-url $RPC --account <account> --broadcast --constructor-args <helper address>
+     ```
+
+   - `PqVerifier` over the two (349,011 gas):
+
+     ```shell
+     forge create src/PqVerifier.sol:PqVerifier --rpc-url $RPC --account <account> --broadcast --constructor-args <verifier address> <key store address>
+     ```
+
+   The verifier and the key store revert with `BadHelper` when the helper's code is not the pinned
+   one. Set `PQ_KEY_STORE` to the key store's address and `PQ_VERIFIER` to `PqVerifier`'s, and check
+   them before step 3:
 
    ```shell
    cast call $PQ_VERIFIER 'keyStore()(address)' --rpc-url $RPC
    cast call $PQ_VERIFIER 'verifier()(address)' --rpc-url $RPC
    ```
 
-   The commands print `$PQ_KEY_STORE` and the verifier's address. Record each of the four parts' address and
-   the commit you built it from in `[pq_stack]` of [production-deployment.toml](production-deployment.toml): a
-   repoint's reviewer builds each part it keeps at that commit.
+   The commands print `$PQ_KEY_STORE` and the verifier's address. Record each of the four parts'
+   address and the commit you built it from in `[pq_stack]` of
+   [production-deployment.toml](production-deployment.toml). A repoint's reviewer builds each part
+   that it keeps at that commit.
 
-3. Deploy `Vault`, with these constructor arguments in this order: the USDC token; the signer pair,
-   an address and a PQ key id, which are placeholders until [First deployment](#first-deployment)
-   registers the enclave's; `$PQ_VERIFIER`; the timelock; the multisig as guardian; the
-   `[vault]` values `exit_period`, `claim_window` and `stale_after`; the checkpoint store's terms, the
-   tuple of the `[vault]` values `stamp_tolerance`, `challenge_window`, `young_cap_bps` and `young_for`,
-   written `(900,3600,1000,86400)` for `forge create`; and, last, the vault's dispute contracts, the list
-   holding the planned fault proof, written `"[$FAULT_PROOF]"`. **The placeholders must be an address whose private key nobody holds and a key id that
-   no ML-DSA key hashes to.** Until the enclave's pair replaces it, the placeholder pair is the only
-   one whose checkpoints the vault accepts, so its keys could post a root of their own, pay
-   themselves any USDC deposited, and, once the minter follows the vault, mint the MONKEY the
-   schedule has released and no claim has minted. Derive both from public phrases, so that nobody
-   can have chosen them with a key:
+3. Deploy `Vault`, with these constructor arguments in this order:
+
+   1. the USDC token;
+   2. the signing key pair, an address and a PQ key id, which are placeholders until
+      [First deployment](#first-deployment) registers the enclave's;
+   3. `$PQ_VERIFIER`;
+   4. the timelock;
+   5. the multisig, as guardian;
+   6. the `[vault]` values `exit_period`, `claim_window` and `stale_after`;
+   7. the checkpoint store's terms. They are the tuple of the `[vault]` values `stamp_tolerance`,
+      `challenge_window`, `young_cap_bps` and `young_for`, written `(900,3600,1000,86400)` for
+      `forge create`;
+   8. as the last argument, the vault's dispute contracts. The list holds the planned fault proof,
+      written `"[$FAULT_PROOF]"`.
+
+   **The placeholders must be an address whose private key nobody holds, and a key id that no ML-DSA
+   key hashes to.** Until the enclave's pair replaces it, the placeholder pair is the only one whose
+   checkpoints the vault accepts. Its keys could post a root of their own, and pay themselves any
+   USDC deposited. Once the minter follows the vault, they could also mint the MONKEY that the
+   schedule has released and no claim has minted.
+
+   Derive both from public phrases, so that nobody can have chosen them with a key:
 
    ```shell
    PLACEHOLDER=$(cast to-check-sum-address 0x$(cast keccak 'vault placeholder signer' | cut -c 27-66))
    PLACEHOLDER_PQ=$(cast keccak 'vault placeholder ML-DSA key')
    ```
 
-   Pass `$PLACEHOLDER` and `$PLACEHOLDER_PQ` as the signer pair. The vault deploys its exit verifier
-   and its checkpoint store itself, the store at the vault's CREATE nonce 2, so
-   `cast compute-address $VAULT --nonce 2` gives its address, and
-   `cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC` reads it. The store holds the
-   dispute contracts, which `cast call $VAULT 'isDisputeContract(address)(bool)' $FAULT_PROOF --rpc-url $RPC`
-   reads back through the vault as `true` from the vault's deployment on, whatever is deployed at that address.
-   Step 6 of [Deploy the rotation contracts](#deploy-the-rotation-contracts) checks the fault proof's address. The
-   store records every
-   checkpoint with its signer and the block time it was posted at, and refuses a checkpoint whose
-   stamp is more than `stamp_tolerance` seconds from the block's time, 900 at launch. A withdrawal,
-   a distribution claim or a MONKEY claim proven against a checkpoint pays only once
-   `challenge_window` seconds have passed since its posting, 3,600 at launch; withdrawals and
-   distribution claims against checkpoints younger than `young_for` seconds, 86,400 at launch, take
-   at most `young_cap_bps` of the vault's USDC per rolling 24 hours, each payment counting for 24 to 25
-   hours, 1,000 at launch; and the exit
-   takes the latest checkpoint whose window has passed. The
-   constructor reverts with `NoPqKey` for a zero key id, with `ZeroAddress` when `$PQ_VERIFIER` has
-   no code, and with `InvalidGovernance` when the timelock has no code or no delay. It reverts with
-   `InvalidExitSchedule` when the exit period is no longer than the delay, when the claim window or
-   the staleness limit is zero, when the staleness limit is longer than the exit period, or when the
-   exit period is no longer than the challenge window, with `InvalidStampTolerance` when the stamp
-   tolerance is under 60 seconds or over 2,592,000 (30 days), and with `InvalidChallengeTerms` when
-   the window is under 1 second or over 43,200 (12 hours), the share is 0 or over 10,000, or
-   `young_for` is not longer than the window or is over 604,800 (7 days).
+   Pass `$PLACEHOLDER` and `$PLACEHOLDER_PQ` as the signing key pair. The vault deploys its exit
+   verifier and its checkpoint store itself, the store at the vault's CREATE nonce 2.
+   `cast compute-address $VAULT --nonce 2` gives the store's address, and
+   `cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC` reads it.
+
+   The store holds the dispute contracts. This command reads them back through the vault, and
+   prints `true` from the vault's deployment on, whatever is deployed at that address:
+
+   ```shell
+   cast call $VAULT 'isDisputeContract(address)(bool)' $FAULT_PROOF --rpc-url $RPC
+   ```
+
+   Step 6 of [Deploy the rotation contracts](#deploy-the-rotation-contracts) checks the fault
+   proof's address.
+
+   - **The store's records.** The store records every checkpoint with its signing key, and the block
+     time at which it was posted.
+   - **The timestamp tolerance.** The store rejects a checkpoint whose timestamp is more than
+     `stamp_tolerance` seconds from the block's time, 900 at launch.
+   - **The challenge window.** A withdrawal, a distribution claim or a MONKEY claim proven against a
+     checkpoint pays only once `challenge_window` seconds have passed since its posting, 3,600 at
+     launch.
+   - **The cap on young checkpoints.** Withdrawals and distribution claims against checkpoints
+     younger than `young_for` seconds, 86,400 at launch, take at most `young_cap_bps` of the vault's
+     USDC per rolling 24 hours, 1,000 at launch. Each payment counts for 24 to 25 hours.
+   - **The exit** uses the latest checkpoint whose window has passed.
+
+   The constructor reverts in these cases:
+
+   - `NoPqKey`, for a zero key id;
+   - `ZeroAddress`, when `$PQ_VERIFIER` has no code;
+   - `InvalidGovernance`, when the timelock has no code or no delay;
+   - `InvalidExitSchedule`, when the exit period is no longer than the delay or the challenge
+     window;
+   - `InvalidExitSchedule` too, when the claim window or the staleness limit is zero, or when the
+     staleness limit is longer than the exit period;
+   - `InvalidStampTolerance`, when the timestamp tolerance is under 60 seconds or over 2,592,000 (30
+     days);
+   - `InvalidChallengeTerms`, when the window is under 1 second or over 43,200 (12 hours), or
+     when the share is 0 or over 10,000;
+   - `InvalidChallengeTerms` too, when `young_for` is not longer than the window, or is over 604,800
+     (7 days).
+
    A new vault starts empty. No balance, accepted root or used nonce carries over from another
-   vault, and the trading server reads the new vault's signer epoch and reconciles against it before
-   it releases any withdrawal authorisation.
+   vault. The trading server reads the new vault's signer epoch, the vault's numbered period under
+   one signing key pair, and reconciles against it before it releases any withdrawal authorisation.
 
 4. Deploy `MonkeyMinter`, MONKEY's only minter for good, with the timelock, the `[minter]` value
-   `period_budget`, and the file's `start` in seconds since the Unix epoch. It deploys the MONKEY
-   token, capped at `2 x 26,280 x period_budget`. It never mints more in total than the emission
-   schedule from `start` has released by the block's time: each ten-minute period's budget once the
-   period ends, halved every 26,280 periods. Neither value can change, and the trading server takes
-   only the emission schedule that step 9 of [First deployment](#first-deployment) signs with both.
-   **Settle the opening day before this step:** if `start` passes before step 9 is sequenced, emissions
-   can start only from a new deployment, as step 9 says. The constructor reverts with
-   `InvalidGovernance` when the timelock has no code or no delay, with `InvalidPeriodBudget` for a
-   budget of zero or one whose cap would not fit 128 bits, and with
-   `InvalidEmissionsStart` for a start after the year 9999, such as one in milliseconds. It mints
-   nothing until the timelock names the vault in step 6. From `contracts/` in a checkout of the
-   release's commit:
+   `period_budget`, and the file's `start` in seconds since the Unix epoch.
+
+   - **The token.** The minter deploys the MONKEY token, capped at `2 x 26,280 x period_budget`.
+   - **The schedule.** It never mints more in total than the emission schedule from `start` has
+     released by the block's time. The schedule releases each ten-minute period's budget once the
+     period ends, halved every 26,280 periods.
+   - **Neither value can change.** The trading server accepts only the emission schedule that step 9
+     of [First deployment](#first-deployment) signs with both.
+   - **Settle the opening day before this step.** If `start` passes before step 9 is sequenced,
+     emissions can start only from a new deployment, as step 9 says.
+   - **The constructor reverts** with `InvalidGovernance` when the timelock has no code or no delay.
+     It reverts with `InvalidPeriodBudget` for a budget of zero, or one whose cap would not fit 128
+     bits. It reverts with `InvalidEmissionsStart` for a start after the year 9999, such as one in
+     milliseconds.
+   - **It mints nothing** until the timelock names the vault in step 6.
+
+   Run this from `contracts/` in a checkout of the release's commit. `1798761600` is the proposed
+   opening day, 2027-01-01T00:00:00Z, which the owner has still to confirm. Use the file's `start`
+   once it is confirmed.
 
    ```shell
    forge create src/MonkeyMinter.sol:MonkeyMinter --rpc-url $RPC --account <deployer> --broadcast --constructor-args $TIMELOCK 100000000000000000000000 1798761600
@@ -585,30 +744,39 @@ again before the registry records it.**
    - the MONKEY token that the minter deployed in step 4, whose address
      `cast call $MINTER 'monkey()(address)' --rpc-url $RPC` prints;
    - the `[staking]` values `cooldown` and `epoch`, in seconds, as `cooldownSeconds_` and
-     `epochSeconds_`, with which the registry deploys the `Staking` contract (it also deploys `TurnHolding`,
-     which walks the turns for `holdsTurn`, and `RegistrationCheck`, which checks both halves of a
-     registration, and neither takes an argument);
+     `epochSeconds_`, with which the registry deploys the `Staking` contract. The registry also
+     deploys `TurnHolding`, which processes the turns for `holdsTurn`, and `RegistrationCheck`, which
+     checks both halves of a registration. Neither takes an argument;
    - the timelock;
-   - the initial operator, which is the operator's admin key pair: the address of the key that
-     `operator.public_key` names, and the PQ key id of the ML-DSA-65 key that `operator.pq_public_key`
-     names, `jq -r .key_id <operator pq key file>`, with a placeholder launch digest and configuration
-     hash, since the first release does not exist yet (see below);
-   - the parameters in force, which are the launch values that
-     [How the operator is chosen](operator-candidate.md#how-the-operator-is-chosen) lists, as the
-     tuple of `[registry.parameters]`: the epoch length and the finality margin in seconds, the
-     eligibility and the quorum in basis points, the candidate cap, the minimum self-bond in MONKEY
-     base units and the liveness timeout in seconds;
+   - the initial operator, which is the operator's admin key pair. The pair is the address of the
+     key that `operator.public_key` names, and the PQ key id of the ML-DSA-65 key that
+     `operator.pq_public_key` names, `jq -r .key_id <operator pq key file>`. Give it a placeholder
+     launch digest and configuration hash, since the first release does not exist yet (see below);
+   - the current parameters, which are the launch values that
+     [How the operator is chosen](operator-candidate.md#how-the-operator-is-chosen) lists. Give them
+     as the tuple of `[registry.parameters]`, in this order:
+     - the epoch length and the finality margin, in seconds;
+     - the eligibility and the quorum, in basis points, where a basis point is a hundredth of a
+       percent;
+     - the candidate cap;
+     - the minimum self-bond, in MONKEY base units;
+     - the liveness timeout, in seconds;
    - the lowest and the highest value that the timelock may later set for each parameter, as the
      tuples of `[registry.minimums]` and `[registry.maximums]`, in the same order. The owner decided
-     them on #360, and they cannot change once the registry is deployed. The self-bond's three values
-     are shares of MONKEY's maximum supply, `2 x 26,280 x` the minter's `period_budget`, so
-     5,256,000,000 MONKEY at the launch budget: 5,256,000 MONKEY in force, 525,600 as the lowest and
-     52,560,000 as the highest.
+     them, and they cannot change once the registry is deployed.
 
-   The constructor reverts with `InvalidGovernance` when the timelock has no code or no delay, with
-   `ZeroAddress` when the initial admin key is zero, and with `NoPqKey` when its PQ key id is zero. It reverts with `InvalidBounds` when the
-   bounds are not valid, and with `ParameterOutOfBounds` when a parameter lies outside them. It
-   reverts with `InvalidLaunchDigest` unless the launch digest is 48 bytes long.
+     The self-bond's three values are shares of MONKEY's maximum supply, `2 x 26,280 x` the minter's
+     `period_budget`. That supply is 5,256,000,000 MONKEY at the launch budget. The self-bond is
+     5,256,000 MONKEY at launch, 525,600 as the lowest and 52,560,000 as the highest.
+
+   The constructor reverts in these cases:
+
+   - `InvalidGovernance`, when the timelock has no code or no delay;
+   - `ZeroAddress`, when the initial admin key is zero;
+   - `NoPqKey`, when its PQ key id is zero;
+   - `InvalidBounds`, when the bounds are not valid;
+   - `ParameterOutOfBounds`, when a parameter lies outside them;
+   - `InvalidLaunchDigest`, unless the launch digest is 48 bytes long.
 
    The registry records the release of its initial operator, and its candidate identity is the admin
    key's own address. Give it a placeholder release that no enclave runs, derived from public
@@ -619,10 +787,10 @@ again before the registry records it.**
    PLACEHOLDER_CONFIG_HASH=$(cast keccak 'registry placeholder configuration')
    ```
 
-   The digest is 48 bytes, as a launch measurement is. Set `MONKEY` to the token's address, then deploy
-   the registry with the operator's admin key pair, the placeholder release and the values of
-   [production-deployment.toml](production-deployment.toml). The cooldown comes before the epoch, the
-   reverse of the order in `[staking]`:
+   The digest is 48 bytes, as a launch measurement is. Set `MONKEY` to the token's address, then
+   deploy the registry with the operator's admin key pair, the placeholder release and the values of
+   [production-deployment.toml](production-deployment.toml). The cooldown comes before the epoch,
+   the reverse of the order in `[staking]`:
 
    ```shell
    MONKEY=$(cast call $MINTER 'monkey()(address)' --rpc-url $RPC)
@@ -630,7 +798,7 @@ again before the registry records it.**
    ```
 
    Set `REGISTRY` to the address that the command prints, which must be the planned one, and check
-   the parameters in force and both bounds against the file:
+   the current parameters and both bounds against the file:
 
    ```shell
    cast call $REGISTRY 'parameters()(uint64,uint64,uint16,uint16,uint16,uint256,uint64)' --rpc-url $RPC
@@ -638,25 +806,29 @@ again before the registry records it.**
    cast call $REGISTRY 'maximums()(uint64,uint64,uint16,uint16,uint16,uint256,uint64)' --rpc-url $RPC
    ```
 
-   While rotation is off, the placeholder changes nothing: the vault names its own release, which
+   While rotation is off, the placeholder changes nothing. The vault names its own release, which
    [First deployment](#first-deployment) sets. The registry's operator release must equal the
    vault's before rotation turns on, and
    [Move the registry to the first release](#move-the-registry-to-the-first-release) makes it so.
 
-   `Staking` takes reservations and slashes only from a contract that the vault the registry follows names in
-   `isDisputeContract(address)`. This vault names the fault proof alone, so the fault proof is the only
-   contract that can slash stake while the registry follows the vault.
+   `Staking` takes reservations and slashes only from a contract that the vault the registry follows
+   names in `isDisputeContract(address)`. This vault names the fault proof alone. The fault proof is
+   therefore the only contract that can slash stake while the registry follows the vault.
 
 6. Through the timelock, set the vault's registry with `setRegistry(address)` and the minter's vault
    with `setVault(address)`, as
    [Calling a contract through the timelock](reference.md#calling-a-contract-through-the-timelock)
-   describes. The vault's registry can be set only once. The minter takes only a vault under the same
-   timelock, and moves to another vault only once the guardian has retired the current vault's signer. The registry names the vault with the schedule,
-   in step 4 of [Deploy the rotation contracts](#deploy-the-rotation-contracts).
+   describes.
 
-7. Deploy `SubAccountFactory` from any account but the deployer, whose nonces the plan above fixes. It
-   takes no constructor arguments and has no owner, and its sub-accounts' addresses depend only on its
-   own address and the clone init-code hash it reports:
+   - The vault's registry can be set only once.
+   - The minter accepts only a vault under the same timelock. It moves to another vault only once
+     the guardian has retired the current vault's signing key.
+   - The registry names the vault with the schedule, in step 4 of
+     [Deploy the rotation contracts](#deploy-the-rotation-contracts).
+
+7. Deploy `SubAccountFactory` from any account but the deployer, whose nonces the plan above fixes.
+   It takes no constructor arguments and has no owner, and its sub-accounts' addresses depend only
+   on its own address and the clone init-code hash it reports:
 
    ```shell
    forge create src/SubAccountFactory.sol:SubAccountFactory --rpc-url $RPC --account <account> --broadcast
@@ -668,30 +840,43 @@ again before the registry records it.**
    Write the address to `custody.sub_accounts.factory` and the hash to
    `custody.sub_accounts.init_code_hash`. The last two hashes must be `factory_code_hash` and
    `implementation_code_hash`, which the release configurations pin from
-   `contracts/test/fixtures/sub_account_code.json`. **If either differs, stop:** the factory was built from
-   other source or settings, and the trading server refuses to start on it. A release that names them opens
-   sub-accounts to customers:
-   the trading server records the factory in its log once protocol V98 is in force, and a log that has
-   recorded one refuses a configuration that names another.
+   `contracts/test/fixtures/sub_account_code.json`. **If either differs, stop.** The factory was
+   built from other source or settings, and the trading server will not start on it.
+
+   A release that names them opens sub-accounts to customers. In protocol version V98 and later
+   ([version list](../../crates/core/src/protocol/versions.rs)), the trading server records the
+   factory in its log. A log that has recorded one rejects a configuration that names another.
 
 ## Deploy the rotation contracts
 
 Use this procedure once, after [Deploy the contracts](#deploy-the-contracts) and before
-[First deployment](#first-deployment). Several operators take daily turns from launch, and the turns
-need six more contracts: the log heads, the seed receiver and relay, the operator schedule, the
-parameter vote and the fault proof. The registry lens follows them. **Changes the live system.** The
-owner must approve each deployment and each timelock call. The constructor values are in
-[production-deployment.toml](production-deployment.toml). Rotation stays off throughout, and the
-timelock turns it on later, as
+[First deployment](#first-deployment). Several operators take daily turns from launch. The turns
+need six more contracts:
+
+- the log heads;
+- the seed receiver;
+- the seed relay;
+- the operator schedule;
+- the parameter vote;
+- the fault proof.
+
+The registry lens follows them.
+
+**Changes the live system.** The owner must approve each deployment and each timelock call.
+
+The constructor values are in [production-deployment.toml](production-deployment.toml). Rotation
+stays off throughout. The timelock turns it on later, as
 [Register the incumbent before rotation is turned on](operator-candidate.md#register-the-incumbent-before-rotation-is-turned-on)
 describes.
 
-Run the commands from `contracts/` in a checkout of the release's commit, with `<deployer>` the
-keystore name of the account that deployed the vault, the minter and the registry. `$VAULT`,
-`$REGISTRY`, `$TIMELOCK` and `$RPC` are set as [Variables](reference.md#variables) describes, and
-`$L1_RPC` is an Ethereum provider. Each contract lands at the address that
-[Deploy the contracts](#deploy-the-contracts) planned for it, which the release's configuration
-already names.
+Run the commands from `contracts/` in a checkout of the release's commit.
+
+- `<deployer>` is the keystore name of the account that deployed the vault, the minter and the
+  registry.
+- `$VAULT`, `$REGISTRY`, `$TIMELOCK` and `$RPC` are set as [Variables](reference.md#variables)
+  describes. `$L1_RPC` is an Ethereum provider.
+- Each contract lands at the address that [Deploy the contracts](#deploy-the-contracts) planned for
+  it, which the release's configuration already names.
 
 1. **Deploy the log heads** on Arbitrum, naming the vault.
 
@@ -722,12 +907,17 @@ already names.
    forge create src/OperatorSchedule.sol:OperatorSchedule --rpc-url $RPC --account <deployer> --broadcast --constructor-args $REGISTRY $SEED_RECEIVER $LOG_HEADS "(140,40,3,200)" "(90,30,3,120)" "(140,60,5,256)" "(2,2,4)" 20 250
    ```
 
-   After the three addresses come the heartbeat rule in force, its minimums and its maximums, each
-   as the interval, the head tolerance, the missed slots and the held-head blocks. Then come the
-   take window as its slots, minimum and maximum, the switch budget in seconds, and Arbitrum's block
-   time in milliseconds. The constructor reverts with `InvalidLiveness` or `InvalidTakeWindow` when
-   the values break the schedule's limits. Set `SCHEDULE` to the address that the command prints,
-   which must be the planned one, and check it:
+   The arguments after the three addresses are these:
+
+   - the current heartbeat rule, its minimums and its maximums, each as the interval, the head
+     tolerance, the missed slots and the held-head blocks;
+   - the take window, as its slots, minimum and maximum;
+   - the switch budget, in seconds;
+   - Arbitrum's block time, in milliseconds.
+
+   The constructor reverts with `InvalidLiveness` or `InvalidTakeWindow` when the values break the
+   schedule's limits. Set `SCHEDULE` to the address that the command prints, which must be the
+   planned one, and check it:
 
    ```shell
    cast call $SCHEDULE 'registry()(address)' --rpc-url $RPC
@@ -760,19 +950,25 @@ already names.
    **Changes the live system.** The owner must approve this contract call, and the multisig signs
    the schedule and the execute.
 
-   The call reverts with `RotationActive` while rotation is on, with `TurnsPending` while a drawn
-   turn of the schedule the registry follows or of the one the call names runs, with
-   `EpochTooShort` while the election epoch is shorter than a day, with `ZeroAddress` for a vault
-   with no code, without a reason for a contract that does not answer
-   `checkpointSigner()`, with `VaultSignerLive` when it would change the vault or the schedule of a
-   registry whose vault's signer the guardian has not retired, other than to name a first schedule,
-   and with `InvalidSchedule` for a schedule built for another registry or
-   over log heads that follow another vault, or for no schedule once one is named. Once it executes,
-   `cast call $REGISTRY 'vault()(address)' --rpc-url $RPC` prints `$VAULT` and
-   `cast call $REGISTRY 'schedule()(address)' --rpc-url $RPC` prints `$SCHEDULE`. The timelock may
-   move the registry to another vault and schedule later, but only while rotation is off and no drawn
-   turn of either schedule runs, and only once the guardian has retired the signer of the vault the
-   registry follows.
+   The call reverts in these cases:
+
+   - `RotationActive`, while rotation is on;
+   - `TurnsPending`, while a drawn turn of the schedule that the registry follows, or of the one
+     that the call names, runs;
+   - `EpochTooShort`, while the election epoch is shorter than a day;
+   - `ZeroAddress`, for a vault with no code;
+   - without a reason, for a contract that does not answer `checkpointSigner()`;
+   - `VaultSignerLive`, when it would change the vault or the schedule of a registry whose vault's
+     signing key the guardian has not retired, other than to name a first schedule;
+   - `InvalidSchedule`, for a schedule built for another registry or over log heads that follow
+     another vault, or for no schedule once one is named.
+
+   Once it executes, `cast call $REGISTRY 'vault()(address)' --rpc-url $RPC` prints `$VAULT`, and
+   `cast call $REGISTRY 'schedule()(address)' --rpc-url $RPC` prints `$SCHEDULE`.
+
+   The timelock may move the registry to another vault and schedule later. It may do so only while
+   rotation is off and no drawn turn of either schedule runs. It may do so only once the guardian
+   has retired the signing key of the vault that the registry follows.
 
 5. **Deploy the parameter vote** on Arbitrum, over the schedule, with the `[parameter_vote]`
    windows.
@@ -805,34 +1001,43 @@ already names.
    cast call $VAULT 'isDisputeContract(address)(bool)' $FAULT_PROOF --rpc-url $RPC
    ```
 
-   The command prints `true`. **If the fault proof is at another address, the vault does not name it.
-   Deploy the vault, and every contract that names it, again.** The vault's list is fixed at deployment,
-   and a dispute contract can be added to it only through the timelock, as follows.
+   The command prints `true`. **If the fault proof is at another address, the vault does not name
+   it. Deploy the vault, and every contract that names the vault, again.** The vault's list is fixed
+   at deployment. A dispute contract can be added to it only through the timelock, as follows.
 
-   To name another dispute contract later, the timelock calls `addDisputeContract(address)` on the vault's
-   checkpoint store. The address must have code, and nothing removes a dispute contract once it is named.
-   Use [Calling several contracts in one timelock batch](reference.md#calling-several-contracts-in-one-timelock-batch)
-   when the call must take effect together with others, and
-   [Calling a contract through the timelock](reference.md#calling-a-contract-through-the-timelock)
-   for a call of its own, with these values:
+   To name another dispute contract later, the timelock calls `addDisputeContract(address)` on the
+   vault's checkpoint store. The address must have code, and nothing removes a dispute contract once
+   it is named. Set `NEW_DISPUTE` to the new dispute contract's deployed address, and use these
+   values:
 
    ```shell
    TARGET=$(cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC)
    DATA=$(cast calldata 'addDisputeContract(address)' $NEW_DISPUTE)
    ```
 
-   The batch form takes the same call as one entry:
+   - For a call of its own, follow
+     [Calling a contract through the timelock](reference.md#calling-a-contract-through-the-timelock).
+   - For a call that must take effect together with others, follow
+     [Calling several contracts in one timelock batch](reference.md#calling-several-contracts-in-one-timelock-batch).
+     The batch takes the same call as one entry:
+
+     ```shell
+     TARGETS="[$TARGET]"
+     VALUES="[0]"
+     PAYLOADS="[$DATA]"
+     ```
+
+   **Changes the live system.** The owner must approve this call. It reverts in these cases:
+
+   - with `NotGovernance`, unless the timelock makes it;
+   - with `NoCode`, for an address with no code;
+   - with `AlreadyDisputeContract`, for an address that the vault already names.
+
+   Once it executes, this command prints `true`:
 
    ```shell
-   TARGETS="[$TARGET]"
-   VALUES="[0]"
-   PAYLOADS="[$DATA]"
+   cast call $VAULT 'isDisputeContract(address)(bool)' $NEW_DISPUTE --rpc-url $RPC
    ```
-
-   **Changes the live system.** The owner must approve this call. It reverts with `NotGovernance` unless
-   the timelock makes it, with `NoCode` for an address with no code and with `AlreadyDisputeContract`
-   for one that the vault already names. Once it executes,
-   `cast call $VAULT 'isDisputeContract(address)(bool)' $NEW_DISPUTE --rpc-url $RPC` prints `true`.
 
 7. **Record the parameter vote and the fault proof in the schedule's governance record,** through
    the timelock, as
@@ -848,15 +1053,21 @@ already names.
    the schedule and the execute. The record is set once and never changes, so check both addresses
    against the release's configuration first.
 
-   The call reverts with `UnauthorizedGovernance` unless the timelock makes it, with
-   `GovernanceContractsRecorded` once the record is set, with `InvalidGovernanceContracts` for a vote
-   contract over another schedule or a fault proof contract over another vault, and without a reason
-   for an address with no code. Once it executes,
-   `cast call $RECORD 'vote()(address)' --rpc-url $RPC` prints `$VOTE` and
-   `cast call $RECORD 'faultProof()(address)' --rpc-url $RPC` prints `$FAULT_PROOF`. From then on a
-   trading server whose configuration names another vote or fault proof contract refuses to start, with
-   `governance_record_mismatch`, before it records either in its log, and a running one stalls its custody
-   watcher before it mirrors anything from either.
+   The call reverts in these cases:
+
+   - `UnauthorizedGovernance`, unless the timelock makes it;
+   - `GovernanceContractsRecorded`, once the record is set;
+   - `InvalidGovernanceContracts`, for a vote contract over another schedule, or a fault proof
+     contract over another vault;
+   - without a reason, for an address with no code.
+
+   Once it executes, `cast call $RECORD 'vote()(address)' --rpc-url $RPC` prints `$VOTE`, and
+   `cast call $RECORD 'faultProof()(address)' --rpc-url $RPC` prints `$FAULT_PROOF`.
+
+   From then on, a trading server whose configuration names another vote or fault proof contract
+   fails to start, with `governance_record_mismatch`. The start fails before the trading server
+   records either contract in its log. A running one stalls its custody watcher before it mirrors
+   anything from either.
 
 8. **Deploy the registry lens** on Arbitrum, naming the registry. The lens is a read-only view over
    the registry and its staking contract, with no owner and no state of its own. The trading server
@@ -879,43 +1090,74 @@ already names.
 
    The first command prints `$REGISTRY`, and the second prints `custody.evm.staking.contract`.
 
-**How to tell it is resolved.** The registry names the schedule, the schedule's governance record
-names the parameter vote and the fault proof, the lens names the registry, every contract is at the
-address that the release's configuration names, every check above prints what it should, and checks 2 to 5
-in [Variables and checks](seed-relay.md#variables-and-checks) pass. The relayer's checks there need
-a running trading server, so they wait for the first deployment.
+**How to tell it is resolved.** All of these hold:
+
+- the registry names the schedule;
+- the schedule's governance record names the parameter vote and the fault proof;
+- the lens names the registry;
+- every contract is at the address that the release's configuration names;
+- every check above prints what it should;
+- checks 2 to 5 in [Variables and checks](seed-relay.md#variables-and-checks) pass.
+
+The relayer's checks there need a running trading server, so they wait for the first deployment.
 
 ## Deploy the bond escrow
 
 Use this procedure for the launch vault only, in step 3 of
-[Move to a new vault](vault-move.md#3-deploy-the-launch-contracts). The escrow holds the USDC bonds that challenges of
-the vault's checkpoints post, and pays each dispute's winners from the bond the dispute forfeits. It takes a bond only
-from a dispute contract that its vault names in `isDisputeContract(address)`. The alpha's vault names none, so an
-escrow over it would take nothing. **Changes the live system.** The owner must approve the deployment. The constructor
-values are in [production-deployment.toml](production-deployment.toml).
+[Move to a new vault](vault-move.md#3-deploy-the-launch-contracts). The escrow holds the USDC bonds
+that challenges of the vault's checkpoints post. It pays each dispute's winners from the bond that
+the dispute forfeits.
 
-The escrow has no owner and nothing can change it once it is deployed: its token, its vault, each kind of dispute's
-base bond, the share of its bond that an inconclusive challenge forfeits, the most its multiplier reaches and the time
-after which the multiplier halves are fixed. Each kind's bond in force is its base bond times a multiplier. A lost or
-inconclusive challenge sets the multiplier to twice the one its bond was posted at, unless the one in force is higher,
-and restarts the halving period; the multiplier halves after each halving period with no lost or inconclusive
-challenge. The dispute contracts read the bond in force from the escrow.
+The escrow accepts a bond only from a dispute contract that its vault names in
+`isDisputeContract(address)`. The alpha's vault names none, so an escrow over it would accept
+nothing.
 
-Run the command from `contracts/` in a checkout of the release's commit, with `<deployer>` the keystore name of the
-account that deploys the launch contracts. The arguments are, in order: `$USDC`, the USDC token the launch vault holds;
-`$VAULT`, the launch vault; the `[bond_escrow]` values `availability_bond`, `price_bond` and `replay_bond`, in USDC
-base units; `inconclusive_forfeit_bps`; `max_multiple`; and `halving_period`, in seconds. The vault may be deployed
-after the escrow, at its planned address, because the escrow asks it about each bond only when the bond is posted.
+**Changes the live system.** The owner must approve the deployment. The constructor values are in
+[production-deployment.toml](production-deployment.toml).
+
+The escrow has no owner, and nothing can change it once it is deployed. These are fixed:
+
+- its token and its vault;
+- each kind of dispute's base bond;
+- the share of its bond that an inconclusive challenge forfeits;
+- the most that its multiplier reaches;
+- the time after which the multiplier halves.
+
+Each kind's current bond is its base bond times a multiplier.
+
+- A lost or inconclusive challenge sets the multiplier to twice the one that its bond was posted at,
+  unless the current one is higher. It also restarts the halving period.
+- The multiplier halves after each halving period with no lost or inconclusive challenge.
+- The dispute contracts read the current bond from the escrow.
+
+Run the command from `contracts/` in a checkout of the release's commit. `<deployer>` is the
+keystore name of the account that deploys the launch contracts. The arguments are, in order:
+
+1. `$USDC`, the USDC token that the launch vault holds;
+2. `$VAULT`, the launch vault;
+3. the `[bond_escrow]` values `availability_bond`, `price_bond` and `replay_bond`, in USDC base
+   units;
+4. `inconclusive_forfeit_bps`;
+5. `max_multiple`;
+6. `halving_period`, in seconds.
+
+The vault may be deployed after the escrow, at its planned address. The escrow asks the vault about
+each bond only when the bond is posted.
 
 ```shell
 forge create src/BondEscrow.sol:BondEscrow --rpc-url $RPC --account <deployer> --broadcast --constructor-args $USDC $VAULT 5000000000 25000000000 25000000000 2000 8 2592000
 ```
 
-The constructor reverts with `ZeroAddress` when the token has no code or the vault is the zero address, with
-`InvalidMaxMultiple` for a cap that is not a power of two from 2 to 2^64, with `InvalidBond` for a base bond of zero or one whose largest
-multiple would not fit, with `InvalidForfeit` for a share of zero or above 10,000 basis points, and with
-`InvalidHalvingPeriod` for a period of zero. Set
-`BOND_ESCROW` to the address that the command prints, which must be the planned one, and check it:
+The constructor reverts in these cases:
+
+- `ZeroAddress`, when the token has no code or the vault is the zero address;
+- `InvalidMaxMultiple`, for a cap that is not a power of two from 2 to 2^64;
+- `InvalidBond`, for a base bond of zero, or one whose largest multiple would not fit;
+- `InvalidForfeit`, for a share of zero or above 10,000 basis points;
+- `InvalidHalvingPeriod`, for a period of zero.
+
+Set `BOND_ESCROW` to the address that the command prints, which must be the planned one, and check
+it:
 
 ```shell
 cast call $BOND_ESCROW 'usdc()(address)' --rpc-url $RPC
@@ -928,22 +1170,27 @@ cast call $BOND_ESCROW 'maxMultiple()(uint256)' --rpc-url $RPC
 cast call $BOND_ESCROW 'halvingPeriod()(uint256)' --rpc-url $RPC
 ```
 
-The commands print `$USDC`, `$VAULT`, the availability, price and replay bonds, the forfeit share, the cap and the
-halving period of [production-deployment.toml](production-deployment.toml). **If the token or the vault differs, deploy the escrow
-again:** nothing refers to it until the launch vault's dispute contracts do.
+The commands print `$USDC`, `$VAULT`, the availability, price and replay bonds, the forfeit share,
+the cap and the halving period of [production-deployment.toml](production-deployment.toml). **If the
+token or the vault differs, deploy the escrow again.** Nothing refers to it until the launch vault's
+dispute contracts do.
 
 ## Move the registry to the first release
 
-Use this procedure once, after [Prepare a release](#prepare-a-release) has built the first release
-and before [First deployment](#first-deployment) names it on the vault. The registry deployed with
-the placeholder release of step 5 in [Deploy the contracts](#deploy-the-contracts), and before the
-timelock turns rotation on, the registry's operator release must be the first release's, the one the
-vault names. **Changes the live system.** The owner must approve the timelock call.
+Use this procedure once, after [Prepare a release](#prepare-a-release) has built the first release,
+and before [First deployment](#first-deployment) names it on the vault.
 
-The timelock installs the first release on the initial operator with `installOperator`. Registering
-the operator as a candidate and moving its candidacy with `setRelease` is the other way, and it
-needs a self-bond: `register` locks the candidate's staked MONKEY, which nobody holds before the
-first release emits it, unless the registry's minimum self-bond is zero, as staging's is. Use
+The registry deployed with the placeholder release of step 5 in
+[Deploy the contracts](#deploy-the-contracts). Before the timelock turns rotation on, the registry's
+operator release must be the first release's, the one that the vault names.
+
+**Changes the live system.** The owner must approve the timelock call.
+
+The timelock installs the first release on the initial operator with `installOperator`.
+
+The other way is to register the operator as a candidate, and move its candidacy with `setRelease`.
+That needs a self-bond. `register` locks the candidate's staked MONKEY, which nobody holds before
+the first release emits it, unless the registry's minimum self-bond is zero, as staging's is. Use
 `installOperator` for production.
 
 1. Take the first release's values from its manifest, as step 1 of
@@ -956,7 +1203,8 @@ first release emits it, unless the registry's minimum self-bond is zero, as stag
    ADMIN_PQ_KEY_ID=0x...                          # the id of operator.pq_public_key: jq -r .key_id <its file>
    ```
 
-   Confirm that the release belongs to no other candidate, which makes the call revert `ReleaseTaken`:
+   Confirm that the release belongs to no other candidate, which makes the call revert
+   `ReleaseTaken`:
 
    ```shell
    cast call $REGISTRY 'releaseOwner(bytes32)(address)' $(cast keccak $(cast concat-hex $DIGEST $CONFIG_HASH)) --rpc-url $RPC
@@ -964,10 +1212,10 @@ first release emits it, unless the registry's minimum self-bond is zero, as stag
 
    The command prints the zero address.
 
-2. Through the timelock, as
+2. Through the timelock, call `installOperator` on the registry, as
    [Calling a contract through the timelock](reference.md#calling-a-contract-through-the-timelock)
-   describes, call `installOperator` on the registry, with the admin key's own address as the
-   candidate, since that is the initial operator's candidate identity:
+   describes. Give the admin key's own address as the candidate, since that is the initial
+   operator's candidate identity:
 
    ```shell
    TARGET=$REGISTRY
@@ -977,12 +1225,18 @@ first release emits it, unless the registry's minimum self-bond is zero, as stag
    **Changes the live system.** The owner must approve this contract call, and the multisig signs
    the schedule and the execute.
 
-   The call reverts with `UnauthorizedGovernance` unless the timelock makes it, with `RotationActive`
-   while rotation is on, with `TurnsPending` while a drawn turn of the registry's schedule runs, with
-   `InvalidLaunchDigest` unless the digest is 48 bytes, with `ZeroAddress` for a zero candidate or
-   key, with `NoPqKey` for a zero PQ key id, and with `ReleaseTaken` for a release another candidate
-   owns. It keeps the initial operator's key pair. The engine mirrors an installation as a rotation only
-   when it names another pair than the one in effect.
+   The call reverts in these cases:
+
+   - `UnauthorizedGovernance`, unless the timelock makes it;
+   - `RotationActive`, while rotation is on;
+   - `TurnsPending`, while a drawn turn of the registry's schedule runs;
+   - `InvalidLaunchDigest`, unless the digest is 48 bytes;
+   - `ZeroAddress`, for a zero candidate or key;
+   - `NoPqKey`, for a zero PQ key id;
+   - `ReleaseTaken`, for a release that another candidate owns.
+
+   The call keeps the initial operator's key pair. The engine mirrors an installation as a rotation
+   only when it names another pair than the current one.
 
 3. Confirm the registry's release:
 
@@ -991,15 +1245,17 @@ first release emits it, unless the registry's minimum self-bond is zero, as stag
    cast keccak $(cast concat-hex $DIGEST $CONFIG_HASH)
    ```
 
-   The third field of the first command's output is `$ADMIN_PQ_KEY_ID`, and its fourth equals the second
-   command's output. Once step 1 of
-   [First deployment](#first-deployment) has named the release on the vault, it also equals the
-   vault's `currentRelease()`, which
-   [Register the incumbent before rotation is turned on](operator-candidate.md#register-the-incumbent-before-rotation-is-turned-on)
-   requires of every `setRotation(true)`.
+   The third field of the first command's output is `$ADMIN_PQ_KEY_ID`, and its fourth equals the
+   second command's output.
 
-The call waits out the timelock's delay like any other. To spend one delay instead of two, schedule it
-in one batch with step 1 of [First deployment](#first-deployment), as
+   Once step 1 of [First deployment](#first-deployment) has named the release on the vault, the
+   fourth field also equals the vault's `currentRelease()`. Every `setRotation(true)` requires the
+   registry's release to equal the vault's, as
+   [Register the incumbent before rotation is turned on](operator-candidate.md#register-the-incumbent-before-rotation-is-turned-on)
+   describes.
+
+The call waits out the timelock's delay like any other. To spend one delay instead of two, schedule
+it in one batch with step 1 of [First deployment](#first-deployment), as
 [Calling several contracts in one timelock batch](reference.md#calling-several-contracts-in-one-timelock-batch)
 describes.
 
@@ -1013,10 +1269,11 @@ Use this procedure to bring up the first release on a new vault.
 Before step 1, complete and check each of the following:
 
 - The contracts are deployed and wired as [Deploy the contracts](#deploy-the-contracts) and
-  [Deploy the rotation contracts](#deploy-the-rotation-contracts) describe, with the vault's signer
-  still a placeholder, and the registry names the first release, as
-  [Move the registry to the first release](#move-the-registry-to-the-first-release) describes. Check the values against the chain, where `$STAKING`
-  is `custody.evm.staking.contract`:
+  [Deploy the rotation contracts](#deploy-the-rotation-contracts) describe, with the vault's signing
+  key still a placeholder.
+- The registry names the first release, as
+  [Move the registry to the first release](#move-the-registry-to-the-first-release) describes.
+- Check the values against the chain, where `$STAKING` is `custody.evm.staking.contract`:
 
   ```shell
   cast call $VAULT 'exitPeriod()(uint64)' --rpc-url $RPC
@@ -1066,13 +1323,17 @@ Before step 1, complete and check each of the following:
    [Chain finality](reference.md#chain-finality) describes. The trading server reads the release at
    that block.
 
-2. **Boot with new keys.** Make the log disk, a second disk on the host's other NVMe drive than the
-   data disk's, which the image mounts at `/data/log`, as [the production template](production-node.toml)
-   says; a production build refuses a configuration whose log directory shares a device with the
-   history index, the recovery caches or the daily snapshots. Make the data disk with `config.toml`, which is the file you hashed,
-   renamed, and an empty file named `new-key`. Start the VM on the host with the launch flags in
-   `measurement.json`, as [Boot on an SEV-SNP host](../../image/README.md#boot-on-an-sev-snp-host)
-   describes, and forward `tee.sealing.secrets.listen` from the operator's addresses.
+2. **Boot with new keys.**
+   - **Make the log disk.** It is a second disk, on the host's other NVMe drive than the data
+     disk's, which the image mounts at `/data/log`, as
+     [the production template](production-node.toml) says. A production build rejects a
+     configuration whose log directory shares a device with the history index, the recovery caches
+     or the daily snapshots.
+   - **Make the data disk,** with `config.toml`, which is the file that you hashed, renamed, and an
+     empty file named `new-key`.
+   - **Start the VM** on the host with the launch flags in `measurement.json`, as
+     [Boot on an SEV-SNP host](../../image/README.md#boot-on-an-sev-snp-host) describes. Forward
+     `tee.sealing.secrets.listen` from the operator's addresses.
 
    **Changes the live system.** The owner must approve the deployment of this image and
    configuration.
@@ -1087,33 +1348,36 @@ Before step 1, complete and check each of the following:
    The delivery tool prints `sealed: version 1`. Then `curl -sk $API/v1/attestation` answers, while
    `/v1/markets` does not. The serial console shows `signer_unregistered`, which is expected because
    the vault does not yet name this key. If the console shows `secrets_start_failed` instead, a
-   provider refused a delivered key: see [Alerts](alerts.md).
+   provider rejected a delivered key. See [Alerts](alerts.md).
 
-4. **Verify the attestation** against `release.toml`, or in staging against
-   `release-staging.toml`, and take `$SIGNER` and `$PIN` from it, as
+4. **Verify the attestation** against `release.toml`, or in staging against `release-staging.toml`,
+   and take `$SIGNER` and `$PIN` from it, as
    [The trading server's attested key and its pin](reference.md#the-trading-servers-attested-key-and-its-pin)
-   describes. `verify-attestation` exits 0 and prints
-   `verified: release <name>, enclave 0x… and ML-DSA key 0x…, config production.toml`, or the
-   member's file, such as `config staging.toml`, in staging. The configuration it names is the `[config_hashes]` entry
-   whose hash is `$CONFIG_HASH`.
+   describes.
 
-5. **Register the signer.** Deploy the enclave's ML-DSA key blob, check it, and have the timelock call
-   `setSigner($SIGNER, $PQ_KEY_ID)`, as
+   `verify-attestation` exits 0, and prints
+   `verified: release <name>, enclave 0x… and ML-DSA key 0x…, config production.toml`. In staging,
+   it names the member's file, such as `config staging.toml`. The configuration that it names is the
+   `[config_hashes]` entry whose hash is `$CONFIG_HASH`.
+
+5. **Register the signing key.** Deploy the enclave's ML-DSA key blob, check it, and have the
+   timelock call `setSigner($SIGNER, $PQ_KEY_ID)`, as
    [Install a signer's ML-DSA key](reference.md#install-a-signers-ml-dsa-key) describes.
 
    **Changes the live system.** The owner must approve the blob's deployment and this contract call,
    and the multisig signs it. `setSigner` raises `signerEpoch`.
 
-   Confirm the signer pair:
+   Confirm the signing key pair:
 
    ```shell
    cast call $VAULT 'checkpointSigner()(address)' --rpc-url $RPC
    cast call $VAULT 'checkpointSignerPq()(bytes32)' --rpc-url $RPC
    ```
 
-   The commands print `$SIGNER` and `$PQ_KEY_ID`. Once the block is `finalized`, the trading server starts by itself.
-   It reads the vault every `checkpoints.retry_interval`, so `signer_unregistered` resolves within
-   seconds of finality, and `/v1/markets` answers once the trading server has recovered its log.
+   The commands print `$SIGNER` and `$PQ_KEY_ID`. Once the block is `finalized`, the trading server
+   starts by itself. It reads the vault every `checkpoints.retry_interval`, so `signer_unregistered`
+   resolves within seconds of finality, and `/v1/markets` answers once the trading server has
+   recovered its log.
 
 6. **Let the first start finish.** On its first trusted time sample from the Roughtime servers, the
    trading server activates the newest protocol version and sequences
@@ -1151,8 +1415,9 @@ Before step 1, complete and check each of the following:
    contracts were deployed with.
 
    **Changes the live system.** The owner must approve the exact command, including its values, and
-   a `$START` that is midnight UTC on the opening day. **Sign this instruction before `$START`, and
-   only once for each log. The schedule can never be reset.**
+   a `$START` that is midnight UTC on the opening day. The `$START` below is the proposed opening
+   day, which the owner has still to confirm. **Sign this instruction before `$START`, and only once
+   for each log. The schedule can never be reset.**
 
    ```shell
    START=2027-01-01T00:00:00Z   # production-deployment.toml: start
@@ -1163,18 +1428,23 @@ Before step 1, complete and check each of the following:
    at 5,256,000,000 MONKEY. `$START` and the budget must be the minter's, which
    `cast call $MINTER 'emissionsStart()(uint256)' --rpc-url $RPC` prints in seconds and
    `cast call $MINTER 'periodBudget()(uint256)' --rpc-url $RPC` in base units. The trading server
-   refuses any other value, naming both, and records nothing.
+   rejects any other value, naming both, and records nothing.
 
-   **If `$START` passes before this instruction is sequenced,** the engine refuses it as before its
-   sequenced time, and the trading server refuses every other start, so emissions cannot start on
-   this deployment. Stop and call the owner. Emissions then start only from a new deployment at a new
-   `start`, as [Replace staging's contracts](#staging) describes for staging: a new minter means a new
-   MONKEY token, so a new `OperatorRegistry` and staking contract, and, as the vault takes its
-   registry only once, a new vault and every contract that names the vault, the registry or the
-   schedule. Deploy them from step 2 of [Deploy the contracts](#deploy-the-contracts) on, from a
-   deployer key that has sent nothing so each address is planned again, and the rotation contracts
-   after them; name them in a new release configuration; and start the trading server on new data and
-   log disks, with a fresh log for the new vault.
+   **If `$START` passes before this instruction is sequenced,** the engine rejects it as before its
+   sequenced time. The trading server rejects every other start, so emissions cannot start on this
+   deployment. Stop, and call the owner.
+
+   Emissions then start only from a new deployment at a new `start`, as
+   [Replace staging's contracts](#staging) describes for staging.
+   - A new minter means a new MONKEY token, and therefore a new `OperatorRegistry` and staking
+     contract.
+   - The vault accepts its registry only once. A new registry therefore means a new vault, and every
+     contract that names the vault, the registry or the schedule.
+   - Deploy them from step 2 of [Deploy the contracts](#deploy-the-contracts) on, from a deployer
+     key that has sent nothing, so that each address is planned again. Deploy the rotation contracts
+     after them.
+   - Name them in a new release configuration. Start the trading server on new data and log disks,
+     with a fresh log for the new vault.
 
 10. **Record the staking configuration,** with the same `$START`.
 
@@ -1185,13 +1455,17 @@ Before step 1, complete and check each of the following:
     $ENGINE admin --config node.toml --node $API --pin $PIN init-staking --start $START --liquidity-floor 30500000 --epoch-ms 86400000 --cooldown-ms 2419200000 --secrets-file secrets.toml
     ```
 
-    The epoch is one day and the cooldown is 28 days. They are the staking contract's own `epoch()`
-    and `cooldown()`, in milliseconds. The liquidity floor is $30.5 million. The tool reads the
-    contract through the configuration's custody providers, only once the configuration's registry
-    records it as its `staking()`, and refuses another contract or a different value before it signs. The trading server reads the contract again, and refuses a different value before it
-    sequences the instruction. `--secrets-file` is the bundle delivered at step 3, whose keys fill
-    in the providers' URLs for that read. A refusal names both values. **Fix the command, never the
-    contract.**
+    The epoch is one day, and the cooldown is 28 days. They are the staking contract's own `epoch()`
+    and `cooldown()`, in milliseconds. The liquidity floor is $30.5 million.
+
+    - The tool reads the contract through the configuration's custody providers, only once the
+      configuration's registry records it as its `staking()`. It rejects another contract or a
+      different value before it signs.
+    - The trading server reads the contract again, and rejects a different value before it sequences
+      the instruction.
+    - `--secrets-file` is the bundle delivered at step 3, whose keys fill in the providers' URLs for
+      that read.
+    - A rejection names both values. **Fix the command, never the contract.**
 
     Confirm both instructions:
 
@@ -1216,17 +1490,20 @@ Before step 1, complete and check each of the following:
 Use this procedure to move to a new image, a new configuration, or both. The running release is
 `A`, and the new release is `B`.
 
-A release whose requests for the keys name the protocol version that its build reads cannot take
-the keys from a running release whose requests do not, because the running release cannot parse the
-request. That upgrade, with rotation on or off, goes through the timelock's new-key path, from the
-step that boots with new keys in [New keys](key-recovery.md#new-keys), instead of the `predecessor`
-file below.
+A release whose requests for the keys name the protocol version that its build reads cannot receive
+the keys from a running release whose requests do not. The running release cannot parse the request.
 
-A release whose trading server reads a function the deployed contracts lack, or whose contracts
-change ones that cannot be upgraded in place, needs those contracts replaced before `B` starts: in
-staging, as [Staging](#staging) step 4 describes, with the three staging configurations naming the
-new addresses. A trading server on a minter deployed before it had an emission start refuses to
-start with Critical `minter_outdated`, naming the minter.
+That upgrade, with rotation on or off, goes through the timelock's new-key path instead of the
+`predecessor` file below. Start it from the step that boots with new keys in
+[New keys](key-recovery.md#new-keys).
+
+A release may read a function that the deployed contracts lack, or change contracts that cannot be
+upgraded in place. It then needs those contracts replaced before `B` starts. In staging, replace
+them as [Staging](#staging) step 4 describes, with the three staging configurations naming the new
+addresses.
+
+A trading server on a minter deployed before it had an emission start does not start. It raises
+Critical `minter_outdated`, naming the minter.
 
 1. **Prepare `B`,** as [Prepare a release](#prepare-a-release) describes. Settle the protocol
    version check in [Know before you start](#know-before-you-start), so that you know whether the
@@ -1249,29 +1526,35 @@ start with Critical `minter_outdated`, naming the minter.
    alert, and keeps sequencing. The page is expected. It means that a restart of `A` would now find
    no keys.
 
-3. **Prepare `B`'s disk.** On the new host or disk, place `B`'s configuration as `config.toml`, a
-   file named `predecessor` that holds `A`'s handover address as `host:port`, which is
-   `tee.sealing.handover.listen`, and the log you copied at step 9 of
-   [Prepare a release](#prepare-a-release), in `/data/log`. Confirm that `A`'s handover port is
-   reachable from `B`'s network, and that `B`'s `[tee.sealing.handover]` and `[tee.sealing.secrets]`
-   are configured in the same way as `A`'s.
+3. **Prepare `B`'s disk.** On the new host or disk, place these:
+   - `B`'s configuration, as `config.toml`;
+   - a file named `predecessor` that holds `A`'s handover address as `host:port`, which is
+     `tee.sealing.handover.listen`;
+   - the log that you copied at step 9 of [Prepare a release](#prepare-a-release), in `/data/log`.
+
+   Confirm that `A`'s handover port is reachable from `B`'s network. Confirm that `B`'s
+   `[tee.sealing.handover]` and `[tee.sealing.secrets]` are configured in the same way as `A`'s.
 
 4. **Start `B`.**
 
    **Changes the live system.** The owner must approve the deployment of this image and
    configuration, and the handing of the enclave's keys to it.
 
-   `B` first asks `A` for the delivered secrets, without stopping `A`. `A` checks `B`'s quote
-   against the vendor's certificate chain and the release that the vault names, and checks that an
-   admission names the standby key that `B`'s enclave signs its requests with. Then it sends the
-   bundle encrypted to `B`. `B` accepts it only under the signature of the operator that `B`'s
-   configuration names. If the move fails, `B` raises `secret_missing`, and you deliver the secrets
-   to `B` yourself, as [Secrets](key-recovery.md#secrets) describes. `A` refuses to move the secrets
-   while rotation is on, and a bundle signed before an operator rotation does not move. When `B` is
-   the first release whose configuration names `operator.pq_public_key`, `B` refuses `A`'s bundle,
-   which the secp256k1 key alone signed, and `secret_missing` says so: deliver the bundle to `B`
-   again with `--pq-key-file`, as
-   [Name the key in a configuration](operator-pq-key.md#name-the-key-in-a-configuration) describes.
+   `B` first asks `A` for the delivered secrets, without stopping `A`.
+   - **`A`'s checks.** `A` checks `B`'s quote against the vendor's certificate chain and the release
+     that the vault names. It checks that an admission names the standby key that `B`'s enclave
+     signs its requests with. Then it sends the bundle encrypted to `B`.
+   - **`B`'s check.** `B` accepts the bundle only under the signature of the operator that `B`'s
+     configuration names.
+   - **A failed move.** If the move fails, `B` raises `secret_missing`. Deliver the secrets to `B`
+     yourself, as [Secrets](key-recovery.md#secrets) describes.
+   - **When nothing moves.** `A` will not move the secrets while rotation is on. A bundle signed
+     before an operator rotation does not move.
+   - **The first release with the ML-DSA key.** `B` may be the first release whose configuration
+     names `operator.pq_public_key`. `B` then rejects `A`'s bundle, which the secp256k1 key alone
+     signed, and `secret_missing` says so. Deliver the bundle to `B` again with `--pq-key-file`, as
+     [Name the key in a configuration](operator-pq-key.md#name-the-key-in-a-configuration)
+     describes.
 
    **Admit `B`'s enclave.** `A` hands `B` neither the secrets nor the keys until an admission of
    `B`'s standby key is in `B`'s sealing directory. With rotation off, the operator key that `A`'s
@@ -1291,8 +1574,8 @@ start with Critical `minter_outdated`, naming the minter.
         --release <release> --key <standby key> --pq-key-id <pq_key_id> --out handover-admission.json
       ```
 
-      Use `A`'s `engine admin` when `A` is from before hybrid member messages and `B` brings them in.
-      `A` reads only the admission that the earlier tool writes, without `--pq-key-id`, as
+      Use `A`'s `engine admin` when `A` is from before hybrid member messages and `B` brings them
+      in. `A` reads only the admission that the earlier tool writes, without `--pq-key-id`, as
       [Know before you start](#know-before-you-start) describes.
 
    3. Copy `handover-admission.json` into `B`'s `[tee.sealing]` directory.
@@ -1300,14 +1583,17 @@ start with Critical `minter_outdated`, naming the minter.
       **Changes the live system.** The owner must approve placing the admission, because it lets
       that enclave take the keys.
 
-   `B` asks again within 30 seconds and takes the secrets. If `B` instead stopped after `A` refused
+   `B` asks again within 30 seconds and takes the secrets. If `B` instead stopped after `A` rejected
    the keys, start `B` again once the file is in place. **An admission names one enclave's key.
    Never copy one to another host.**
 
-   `B` then connects to `A` for the keys. `A` checks `B`'s quote in the same way, stops sequencing,
-   signs a final checkpoint, and sends the keys and the log's tail encrypted to `B`. `B` writes the
-   log, checks that it reaches that checkpoint, seals the keys and confirms. `A` acknowledges and
-   powers off. With rotation on, `A` is a member of the rotation set, so it follows `B` instead of
+   `B` then connects to `A` for the keys.
+   1. `A` checks `B`'s quote in the same way, stops sequencing, and signs a final checkpoint.
+   2. `A` sends the keys and the log's tail encrypted to `B`.
+   3. `B` writes the log, checks that it reaches that checkpoint, seals the keys, and confirms.
+   4. `A` acknowledges, and powers off.
+
+   With rotation on, `A` is a member of the rotation set. It therefore follows `B` instead of
    powering off, and it opens none of its keys again. Once `B` serves, power `A`'s VM off if `A` is
    not standing for a later turn.
 
@@ -1325,7 +1611,7 @@ start with Critical `minter_outdated`, naming the minter.
    issues it.
 
 5. **Watch for a page that says the handover did not finish.** If `handover_unconfirmed`,
-   `handover_failed` or a refused start of `B` appears, follow
+   `handover_failed` or a rejected start of `B` appears, follow
    [If the handover does not finish](#if-the-handover-does-not-finish). **Do not stop anything.**
 
 6. **Update the companion processes.** Point the Certificate Transparency watcher at `B`'s
@@ -1338,7 +1624,7 @@ start with Critical `minter_outdated`, naming the minter.
 ## If the handover does not finish
 
 Use this section when `handover_unconfirmed` or `handover_failed` fires during an upgrade, or when
-`B` refuses to start. The handover moves the enclave's keys from `A` to `B`. While it is incomplete,
+`B` will not start. The handover moves the enclave's keys from `A` to `B`. While it is incomplete,
 sequencing may have stopped, and clients cannot trade. **Do not stop either release. Stopping `A`
 before a successor holds the keys loses the keys.**
 
@@ -1347,8 +1633,8 @@ before a successor holds the keys loses the keys.**
 | `handover_unconfirmed` on `A` | Sequencing has stopped, and no successor holds the keys yet. `A` keeps serving successors. | Start `B` again. |
 | `handover_unconfirmed` on `B` | `B` has sealed the keys, but `A` did not acknowledge, so `A` may still be running. | Wait until `A` has powered off, and then start `B` again. |
 | `handover_failed` on `A` | `A` stopped without a successor, and its keys no longer open. | Follow [The running release stopped](key-recovery.md#the-running-release-stopped). |
-| `B` holds with `secret_missing`, or refuses to start, saying that no admission names its standby key | `A` hands nothing to an enclave that the operator has not admitted. | Admit `B`'s enclave, as step 4 of [Upgrade to a new release](#upgrade-to-a-new-release) describes. |
-| `B` refuses to start, naming a log that does not reach the checkpoint | The log on `B`'s disk ends before `A`'s final checkpoint. | Copy the log again, as step 9 of [Prepare a release](#prepare-a-release) describes, and start `B` again. |
+| `B` holds with `secret_missing`, or will not start, saying that no admission names its standby key | `A` hands nothing to an enclave that the operator has not admitted. | Admit `B`'s enclave, as step 4 of [Upgrade to a new release](#upgrade-to-a-new-release) describes. |
+| `B` will not start, naming a log that does not reach the checkpoint | The log on `B`'s disk ends before `A`'s final checkpoint. | Copy the log again, as step 9 of [Prepare a release](#prepare-a-release) describes, and start `B` again. |
 
 **How to tell it is resolved.** `B` serves `/v1/markets`, `release_superseded` has resolved, and
 `latestSeq()` rises, as step 4 of [Upgrade to a new release](#upgrade-to-a-new-release) describes.
@@ -1375,7 +1661,7 @@ To call the upgrade off:
    The call starts another generation. `A`'s sealed keys belong to an earlier generation, so `A`
    keeps raising `release_superseded`.
 
-2. To make `A` safe to restart again, start a fresh copy of `A`'s image and configuration with a
+2. To make `A` safe to restart again, start a fresh copy of `A`'s image and configuration. Give it a
    `predecessor` file that points at the running `A`, as step 4 of
    [Upgrade to a new release](#upgrade-to-a-new-release) describes.
 
@@ -1392,13 +1678,17 @@ Rolling back is then another upgrade, to `A`'s release.
    activated a newer protocol version, no rollback is possible. Ship a fix as a further release,
    `C`.
 2. Follow [Upgrade to a new release](#upgrade-to-a-new-release) with `A`'s image and configuration
-   as the new release. The vault names it in a new generation, so `A` takes the keys afresh from
-   `B`. Give `A` a disk with the log alone, as that procedure's step 3 does, never `B`'s
-   `/data/snapshots`. A release refuses to start on a recovery cache in a format it does not read,
-   with `signed snapshot payload is malformed` or `unsupported paired recovery format`, and an
-   earlier release may not read the caches `B` wrote, such as one that carries unpaid withdrawals.
-   If `A` stops with that error, move `/data/snapshots` aside and start it again: it replays the
-   whole log and rebuilds its history index.
+   as the new release. The vault names it in a new generation, so `A` receives the keys afresh from
+   `B`.
+
+   Give `A` a disk with the log alone, as that procedure's step 3 does, never `B`'s
+   `/data/snapshots`. A release will not start on a recovery cache in a format that it does not
+   read, with `signed snapshot payload is malformed` or `unsupported paired recovery format`. An
+   earlier release may not read the caches that `B` wrote, such as one that carries unpaid
+   withdrawals.
+
+   If `A` stops with that error, move `/data/snapshots` aside, and start it again. It replays the
+   whole log, and rebuilds its history index.
 
 ### A configuration value in `B` is the problem
 
@@ -1413,19 +1703,23 @@ These processes run outside the enclave, and none of them holds the enclave's ke
 
 ### The benchmark worker
 
-With `[benchmarks]` in the configuration, the trading server charges no rollover after a start until a
-signed snapshot of the publishers' rates has applied. A start that finds a daily rollover unpaid waits
-for the snapshot before it sequences ordinary instructions, so the missed rollovers are charged at its
-rates. A start with every rollover paid, such as a turn's handover, sequences at once, and waits only
-if its next rollover comes before the snapshot does. The benchmark worker fetches and signs those
+With `[benchmarks]` in the configuration, the trading server charges no rollover after a start until
+a signed snapshot of the publishers' rates has applied. The benchmark worker fetches and signs those
 snapshots.
 
+- **A start that finds a daily rollover unpaid** waits for the snapshot before it sequences ordinary
+  instructions. The missed rollovers are then charged at its rates.
+- **A start with every rollover paid,** such as a turn's handover, sequences at once. It waits only
+  if its next rollover comes before the snapshot does.
+
 1. On a host of its own, with `OPERATOR_KEY_FILE` set for this process alone, start the worker.
+
    Once the configuration names `operator.pq_public_key`, also set `OPERATOR_PQ_KEY_FILE` to the
-   operator's ML-DSA-65 key file, and `OPERATOR_PQ_PASSPHRASE_FILE` to a file whose first line is
-   its passphrase, or `OPERATOR_PQ_PASSPHRASE` to the passphrase. The worker runs unattended, so it
-   cannot ask for the passphrase, and without the key file it signs nothing.
-   [Run the workers](operator-pq-key.md#run-the-workers) says how to keep these files.
+   operator's ML-DSA-65 key file. Set `OPERATOR_PQ_PASSPHRASE_FILE` to a file whose first line is
+   its passphrase, or `OPERATOR_PQ_PASSPHRASE` to the passphrase.
+
+   The worker runs unattended, so it cannot ask for the passphrase. Without the key file, it signs
+   nothing. [Run the workers](operator-pq-key.md#run-the-workers) says how to keep these files.
 
    **Changes the live system.** The worker signs benchmark rates with the operator's key and
    sequences them into the live engine, so the owner must approve starting it and the key that it
@@ -1440,42 +1734,54 @@ snapshots.
 
 2. Restart the worker after every restart of the trading server that changes the pin.
 
-With `--watch`, the worker fetches and signs every `benchmarks.interval`, which is hourly in the
-template, so that a failed fetch is retried and a late publication arrives before the rollover. It
-also signs before each rollover, and at once when the trading server's rollover schedule changes. A
-failed or refused submission is retried within 10 seconds. Without `--watch`, the worker signs one
-snapshot and exits. An administrative instruction signed while the worker fetches takes the
-worker's nonce, so that attempt is refused and the worker fetches and signs again, up to three times, which keeps a
-snapshot fetched under an older schedule out. The binary options worker signs with the same key and takes the same
-nonces.
+- **With `--watch`,** the worker fetches and signs every `benchmarks.interval`, which is hourly in
+  the template. A failed fetch is then retried, and a late publication arrives before the rollover.
+  It also signs before each rollover, and at once when the trading server's rollover schedule
+  changes.
+- **A failed or rejected submission** is retried within 10 seconds.
+- **Without `--watch`,** the worker signs one snapshot and exits.
+- **A shared nonce.** An administrative instruction signed while the worker fetches uses the
+  worker's nonce. The worker's pending submission is then rejected, and the worker fetches and signs again, up to three
+  times. That keeps out a snapshot fetched under an older schedule.
+- **The binary options worker** signs with the same key, and uses the same nonces.
 
-After a long outage, a snapshot carries every missed day, up to 16,384 observations. **If the
-trading server refuses the snapshot as too large, with status 413, a trading server waiting for a
-snapshot stays held until `api.max_body_bytes` is raised, which needs a new release.**
+After a long outage, a snapshot carries every missed day, up to 16,384 observations. **The trading
+server may reject the snapshot as too large, with status 413. A trading server waiting for a
+snapshot then stays held until `api.max_body_bytes` is raised, which needs a new release.**
 
 The worker raises `benchmark_sync_failed`, `benchmark_fetch_failed`, `benchmark_sync_pending` and
 `benchmark_rate_refused`. It reads a webhook's URL only from an environment variable that the
-configuration names with `url_env`, never from a delivered secret. The production template's
-`[alerts]` routes name delivered secrets with `url_secret`, and a production build refuses `url_env`
-in the trading server's configuration. **Under a production configuration, the worker therefore
-posts no alert, and its alerts appear only in its own log, so watch that log.**
+configuration names with `url_env`, never from a delivered secret.
+
+The production template's `[alerts]` routes name delivered secrets with `url_secret`. A production
+build rejects `url_env` in the trading server's configuration. **Under a production configuration,
+the worker therefore posts no alert. Its alerts appear only in its own log, so watch that log.**
 
 The worker keeps its own alert outbox beside the trading server's, in a directory named after the
 outbox directory with `-benchmark-worker` added. For the production template's `/data/alerts`, the
-directory is `/data/alerts-benchmark-worker`. The worker opens the outbox before it signs anything,
-so the path must be creatable, writable by the worker's user, and persistent on the worker's own
-host. **If it is not, the worker exits with an error naming the path and signs nothing, and a
-restarted trading server sequences no ordinary instruction until a snapshot arrives.**
+directory is `/data/alerts-benchmark-worker`.
+
+The worker opens the outbox before it signs anything. The path must therefore be creatable, writable
+by the worker's user, and persistent on the worker's own host. **If it is not, the worker exits with
+an error naming the path, and signs nothing. A restarted trading server then sequences no ordinary
+instruction until a snapshot arrives.**
 
 ### The binary options worker
 
-From protocol V107 binary options trade only while their underlyings' volatility levels are set, which a second
-worker of the same kind does: `engine admin sync-binary-vol --watch`, with `[binary_vol]` in the configuration, which
-`config/benchmark-publishers.toml` carries. Deploy it as the benchmark worker is deployed: a service of its own with
-`OPERATOR_KEY_FILE`, the trading server's pin, and its own alert outbox in a directory named after the outbox
-directory with `-binary-vol-worker` added. Once the configuration names `operator.pq_public_key`, it takes the
-ML-DSA-65 key file and its passphrase as the benchmark worker does. The owner approves the worker once, and not each
-level it signs. [Binary options](binary-options.md) gives what it does, its alerts and what to do when its source fails.
+In protocol version V107 and later ([version list](../../crates/core/src/protocol/versions.rs)),
+binary options trade only while their underlyings' volatility levels are set. A second worker of the
+same kind sets them: `engine admin sync-binary-vol --watch`, with `[binary_vol]` in the
+configuration, which `config/benchmark-publishers.toml` carries.
+
+- **Deploy it as the benchmark worker is deployed:** a service of its own with `OPERATOR_KEY_FILE`,
+  the trading server's pin, and its own alert outbox. The outbox is in a directory named after the
+  outbox directory with `-binary-vol-worker` added.
+- **Its ML-DSA-65 key.** Once the configuration names `operator.pq_public_key`, it uses the
+  ML-DSA-65 key file and its passphrase as the benchmark worker does.
+- **Approval.** The owner approves the worker once, and not each level that it signs.
+
+[Binary options](binary-options.md) gives what it does, its alerts, and what to do when its source
+fails.
 
 ### The Certificate Transparency watcher
 
@@ -1502,12 +1808,15 @@ $ENGINE ct-watch --config ct-watch.toml
 ## Staging
 
 Staging runs each release for 24 hours before production does. Three operator guests on the SEV-SNP
-host, A, B and C, take daily turns on Arbitrum Sepolia, with contracts of their own. Each guest has its
-own configuration in the release: `staging.toml` for A, the registry's initial operator,
-`staging-b.toml` for B and `staging-c.toml` for C. The three differ only in each member's admin key,
-API name and relayers, so all three start on the same log. They differ from `production.toml` in the
-chain, the contracts, accounts and providers, the domain, the CPU floor, the proxy in front of the
-guests' APIs and the rotation switch, which is on from staging's first release.
+host, A, B and C, take daily turns on Arbitrum Sepolia, with contracts of their own.
+
+- **Each guest has its own configuration in the release:** `staging.toml` for A, the registry's
+  initial operator, `staging-b.toml` for B and `staging-c.toml` for C.
+- **The three differ only** in each member's admin key, API name and relayers, so all three start on
+  the same log.
+- **They differ from `production.toml`** in the chain, the contracts, accounts and providers, the
+  domain, the CPU floor, the proxy in front of the guests' APIs and the rotation switch. The switch
+  is on from staging's first release.
 
 The SEV-SNP host's firmware reports TCB[SNP] 0x1C, one below AMD's floor for EPYC 8004, until its
 provider updates it. Staging's configurations take 0x1C and production's take 0x1D, so a release has
@@ -1517,85 +1826,107 @@ runbook and the ones it links, is `release-staging.toml`'s, and in production `r
 
 1. **Set staging up once.** Run [Deploy the contracts](#deploy-the-contracts) and
    [Deploy the rotation contracts](#deploy-the-rotation-contracts) against Arbitrum Sepolia, with
-   staging's own registry bounds in place of the file's (sub-step 1) and staging's own `$START` in place of
-   the file's `start` in the minter's deployment: a whole hour far enough ahead to reach and sign sub-step 6's
-   instructions before it. A trading server started with new keys refuses to start while the registry's rotation is off, and
-   staging's configurations turn rotation on, so turn it on before A's first start:
-   1. Give the registry staging's own parameters and bounds in step 5 of [Deploy the contracts](#deploy-the-contracts), in place of the
-      file's, since the bounds cannot change after the registry is deployed and production's forbid
-      them: a minimum self-bond of 0, since no candidate holds MONKEY before the engine emits it, a
-      one-day epoch, the shortest a schedule allows, so that the close that adopts the first rotation
-      set can be made a day after the registry's deployment, and a finality margin of 0, so that a
-      set takes effect seven days after its close. Staging's parameters are
-      `"(86400,0,100,2500,25,0,259200)"`, its lowest values `"(86400,0,0,0,1,0,3600)"` and its highest
+   two changes:
+   - staging's own registry bounds in place of the file's (sub-step 1);
+   - staging's own `$START` in place of the file's `start` in the minter's deployment. It is a whole
+     hour far enough ahead to reach and sign sub-step 6's instructions before it.
+
+   A configuration with `operator.rotation_enabled = true` is refused at start while the registry's
+   rotation is off. Staging's configurations turn rotation on, so turn it on before A's first start:
+   1. Give the registry staging's own parameters and bounds in step 5 of
+      [Deploy the contracts](#deploy-the-contracts), in place of the file's. The bounds cannot
+      change after the registry is deployed, and production's forbid these values:
+      - a minimum self-bond of 0, since no candidate holds MONKEY before the engine emits it;
+      - a one-day epoch, the shortest that a schedule allows. The registry's election period, its
+        epoch, can then be closed with `closeEpoch()` a day after the registry's deployment. Closing
+        it adopts the first rotation set;
+      - a finality margin of 0, so that a set takes effect seven days after the epoch's close
+        adopts it.
+
+      Staging's parameters are `"(86400,0,100,2500,25,0,259200)"`. Its lowest values are
+      `"(86400,0,0,0,1,0,3600)"`. Its highest are
       `"(2419200,604800,10000,10000,100,<MONKEY's maximum supply in base units>,1209600)"`.
    2. Have the timelock name A's release on the vault with `setCurrentRelease`, using the hash of
-      `staging.toml`, and approve each member's release for its candidate with
+      `staging.toml`. Have it approve each member's release for its candidate with
       `setReleaseApproval`, using the hash of its own file.
    3. Register each member as a candidate with steps 1 and 5 to 7 of
-      [Stand for election](operator-candidate.md#stand-for-election): its `$DIGEST` and its
-      `$CONFIG_HASH` from `release-staging.toml`, its admin key's authorisation, and the
-      registration with a bond of 0, its API name and its handover endpoint on the host's bridge.
+      [Stand for election](operator-candidate.md#stand-for-election). Use its `$DIGEST` and its
+      `$CONFIG_HASH` from `release-staging.toml`, and its admin key's authorisation. Register it
+      with a bond of 0, its API name, and its handover endpoint on the host's bridge.
+
       Sub-step 2 approved the releases, and the members stake in sub-step 8. A's candidate account
       is its admin key, which is the registry's initial operator.
-   4. Move A's candidacy to its release with `setRelease`, which replaces the placeholder release that
-      the registry deployed with. Check that the release in `operatorInEffect()` equals the vault's
-      `currentRelease()`.
+   4. Move A's candidacy to its release with `setRelease`, which replaces the placeholder release
+      that the registry deployed with. Check that the release in `operatorInEffect()` equals the
+      vault's `currentRelease()`.
    5. Have the timelock turn rotation on with `setRotation(true)`, then call the vault's
       `syncRelease()`.
    6. Run [First deployment](#first-deployment) for A from its step 2, with A's `staging.toml` as
-      `node.toml`, once the block of sub-step 5 is final. Sub-step 2 named A's release, and the vault
-      refuses `setCurrentRelease` while rotation is on. With rotation on, `setSigner` takes only the
-      enclave that the operator's candidacy names, so A's candidate account first calls the
-      registry's `setEnclave` with the enclave address that A's attestation names. For steps 9 and
-      10, `$START` is staging's own, the start its minter was deployed with, which
-      `cast call $MINTER 'emissionsStart()(uint256)'` prints in seconds, not
-      `production-deployment.toml`'s `start`. The engine refuses a start before its sequenced time, and
-      the trading server refuses an emission start other than the minter's. A refused instruction
-      records nothing. If the start passes before step 9 is sequenced, replace staging's contracts as
-      step 4 describes, with a later start. If it passes after step 9 but before step 10, choose a
-      later start for step 10 alone, and have the owner approve it again. Step 9's midnight start
-      applies to production alone. Staging's members earn their stake from staging's emissions. A
-      log records its schedule once. With production's start, the day mainnet trading opens, no
-      member could stake and no turn would rotate before that day.
+      `node.toml`, once the block of sub-step 5 is final.
+      - **The release and the signing key.** Sub-step 2 named A's release, and the vault rejects
+        `setCurrentRelease` while rotation is on. With rotation on, `setSigner` accepts only the
+        enclave that the operator's candidacy names. A's candidate account therefore first calls the
+        registry's `setEnclave` with the enclave address that A's attestation names.
+      - **The emission start.** For steps 9 and 10, `$START` is staging's own, the start that its
+        minter was deployed with. `cast call $MINTER 'emissionsStart()(uint256)'` prints it in
+        seconds. It is not `production-deployment.toml`'s `start`.
+      - **Refusals.** The engine rejects a start before its sequenced time. The trading server
+        rejects an emission start other than the minter's. A rejected instruction records nothing.
+      - **A start that passes.** If the start passes before step 9 is sequenced, replace staging's
+        contracts as step 4 describes, with a later start. If it passes after step 9 but before step
+        10, choose a later start for step 10 alone, and have the owner approve it again.
+      - **Why staging's start differs.** Step 9's midnight start applies to production alone.
+        Staging's members earn their stake from staging's emissions, and a log records its schedule
+        once. With production's start, the day that mainnet trading opens, no member could stake and
+        no turn would rotate before that day.
    7. Start B and C as members, as [Prepare a member](operator-candidate.md#prepare-a-member)
       describes, and deliver their secrets.
-   8. Give each member votes and a promotable standby key, without which a close does not adopt it.
-      A test trader earns MONKEY with a realised loss in an emission period after `init-emissions`,
-      and claims it from the minter once a checkpoint holds it. The trader gives each candidate an
-      equal share, which the candidate stakes and delegates to itself with steps 2 to 4 of
-      [Stand for election](operator-candidate.md#stand-for-election). Each member's enclave seals a
-      standby key and pages `standby_unregistered` with its registration, which its candidate sends,
-      as [Register your standby key](operator-candidate.md#register-your-standby-key) describes.
-   9. Once the registry's epoch has ended, call its `closeEpoch()`. The close adopts the three as a
-      rotation set, which takes effect seven days later, the registry's notice with a finality
-      margin of 0. Draw each turn from its draw deadline, as
+   8. Give each member votes and a promotable standby key. Closing the epoch does not adopt a member
+      without them.
+      - A test trader earns MONKEY with a realised loss in an emission period after
+        `init-emissions`. It claims the MONKEY from the minter once a checkpoint holds it.
+      - The trader gives each candidate an equal share. The candidate stakes it and delegates it to
+        itself with steps 2 to 4 of [Stand for election](operator-candidate.md#stand-for-election).
+      - Each member's enclave seals a standby key, and pages `standby_unregistered` with its
+        registration. Its candidate sends the registration, as
+        [Register your standby key](operator-candidate.md#register-your-standby-key) describes.
+   9. Once the registry's epoch has ended, call its `closeEpoch()`. Closing the epoch adopts the
+      three as a rotation set, which takes effect seven days later, the registry's notice with a
+      finality margin of 0. Draw each turn from its draw deadline, as
       [Draw a turn](operator-candidate.md#draw-a-turn) describes. The first turn that rotates is the
       first whose draw deadline falls after the set takes effect.
 2. **Run each release in staging first.** Follow
    [Upgrade to a new release](#upgrade-to-a-new-release) on staging's guests and vault. Upgrade
-   production only once the release has run in staging for 24 hours. A release whose trading server
-   reads a function staging's deployed contracts lack, or whose contracts change ones that cannot be
-   upgraded in place, such as the minter, the staking contract or the operator registry, runs there
-   only after step 4 has replaced staging's contracts and the three staging configurations name the
-   new addresses. The first release that reads the minter's emission start is one: on an older minter
-   its trading server refuses to start with Critical `minter_outdated`, naming the minter.
+   production only once the release has run in staging for 24 hours.
+
+   A release may read a function that staging's deployed contracts lack. Or it may change contracts
+   that cannot be upgraded in place, such as the minter, the staking contract or the operator
+   registry. It then runs in staging only after step 4 has replaced staging's contracts, and the
+   three staging configurations name the new addresses.
+
+   The first release that reads the minter's emission start is one such release. On an older minter,
+   its trading server does not start, and raises Critical `minter_outdated`, naming the minter.
 3. **Prove a rollback in staging** before you need one in production, with [Roll back](#roll-back).
-4. **Replace staging's contracts** when a fix cannot apply to the deployed ones. The vault takes its
-   registry once, so a new registry needs a new vault and every contract that names the vault, the
-   registry or the schedule. Keep the Safe, the timelock, the mock USDC, the seed relay and
-   receiver, the sub-account factory, and the vault's ML-DSA-65 verifier and key store. Deploy the rest from a deployer key that has sent nothing,
-   so that each address is known before its deployment, in this order: the vault, the minter, the
-   registry, the log heads, the operator schedule, the parameter vote, the fault proof, and the
-   registry lens, whose only constructor argument is the registry. The new vault names the new fault
-   proof's planned address as its dispute contract, as step 3 of [Deploy the contracts](#deploy-the-contracts)
-   describes. Check the deployed fault proof's address against it, as step 6 of
-   [Deploy the rotation contracts](#deploy-the-rotation-contracts) describes. Wire them in one timelock batch
-   with the calls in step 6 of [Deploy the contracts](#deploy-the-contracts) and steps 4 and 7 of
-   [Deploy the rotation contracts](#deploy-the-rotation-contracts). Name the new addresses in the
-   three configurations, list the new vault, log heads, schedule and registry in the host's
-   `relay.json` and the vault in `screen.json`, and run step 1 again with new data and log disks for
-   every guest.
+4. **Replace staging's contracts** when a fix cannot apply to the deployed ones. The vault accepts
+   its registry once. A new registry therefore needs a new vault, and every contract that names the
+   vault, the registry or the schedule.
+   - **Keep** the Safe, the timelock, the mock USDC, the seed relay and receiver, the sub-account
+     factory, and the vault's ML-DSA-65 verifier and key store.
+   - **Deploy the rest** from a deployer key that has sent nothing, so that each address is known
+     before its deployment. Deploy them in this order: the vault, the minter, the registry, the log
+     heads, the operator schedule, the parameter vote, the fault proof, and the registry lens. The
+     lens's only constructor argument is the registry.
+   - **Name the new fault proof in the new vault.** The new vault names the new fault proof's
+     planned address as its dispute contract, as step 3 of
+     [Deploy the contracts](#deploy-the-contracts) describes. Check the deployed fault proof's
+     address against it, as step 6 of
+     [Deploy the rotation contracts](#deploy-the-rotation-contracts) describes.
+   - **Wire them in one timelock batch,** with the calls in step 6 of
+     [Deploy the contracts](#deploy-the-contracts) and steps 4 and 7 of
+     [Deploy the rotation contracts](#deploy-the-rotation-contracts).
+   - **Name the new addresses** in the three configurations. List the new vault, log heads, schedule
+     and registry in the host's `relay.json`, and the vault in `screen.json`.
+   - **Run step 1 again,** with new data and log disks for every guest.
 
 Every step that changes staging needs its own approval, as the same step in production does. **An
 approval for a step in staging does not cover that step in production.**
@@ -1614,48 +1945,65 @@ configurations, so replacing one needs a new release.
 | Archive | No bucket. The archive keys are never delivered, so nothing is uploaded and each guest keeps every segment. `archive.57-128-216-240.sslip.io` answers 404 for every object. | The owner's R2 bucket |
 | Market data | Coinbase and Kraken need no key. The vendor keys are not delivered, so the FX, index, commodity and share markets have no price, and `secret_missing` pages for each key. | Staging's own vendor accounts |
 | Alert webhooks | None delivered. Each guest's pages appear only in its serial console log. | The owner's webhook URLs |
-| Beacon node | ChainSafe's public Lodestar node for Sepolia, `lodestar-sepolia.chainsafe.io`. When an epoch's first slot has no block, the finalized block is an earlier one, and the node answers 500 for its state until the next epoch finalizes, so `seed_relay_failed` can page for up to an epoch and then clear. | Each operator's own beacon node |
+| Beacon node | ChainSafe's public Lodestar node for Sepolia, `lodestar-sepolia.chainsafe.io`. When an epoch's first slot has no block, the finalized block is an earlier one. The node then answers 500 for its state until the next epoch finalizes. `seed_relay_failed` can therefore page for up to an epoch, and then clear. | Each operator's own beacon node |
 
 The signing endpoint and the screening source run on the host as the systemd units `staging-relay`
-and `staging-screen`, from `~/staging` (`relay.py` and `screen.py`, each with its JSON configuration).
-They listen on loopback, behind Caddy, which holds their certificates.
+and `staging-screen`, from `~/staging` (`relay.py` and `screen.py`, each with its JSON
+configuration). They listen on loopback, behind Caddy, which holds their certificates.
 
 The guests sit on a bridge of their own on the host, `snpbr0` at `10.77.0.1/24`, at `10.77.0.11`,
-`10.77.0.12` and `10.77.0.13`, so each guest sees every other member at its own address. Each
-member's registered handover endpoint is its bridge address and port 9471. HAProxy holds the host's
-port 443. It routes each guest's API name to that guest's API port by the TLS server name, without
-terminating TLS, so each enclave answers its own certificate authority's TLS-ALPN-01 validation.
-It sends each guest a PROXY protocol v2 header naming the client, which the configurations trust
-from the bridge's address alone. It routes every other name to Caddy.
+`10.77.0.12` and `10.77.0.13`. Each guest therefore sees every other member at its own address. Each
+member's registered handover endpoint is its bridge address and port 9471.
 
-- **The signing endpoint** holds each member's checkpoint, log-head, liveness and seed relayer keys in
-  `relayer-keys.json`. It signs an `eth_sendTransaction` only when the request's token is the
-  member's, `from` is one of that member's relayers and `to` is a staging contract. `relay.json` lists
-  those contracts for each chain, so a new contract that members send to, such as a replacement seed
-  relay or receiver, must be listed there before they send. It forwards a fixed list of reads to public
-  endpoints. Each member's token is in `relay-token-<member>`, delivered to that member's enclave as
-  both `checkpoint_rpc_key` and `seed_relay_rpc_key`.
+HAProxy holds the host's port 443, and does these things:
+
+- It routes each guest's API name to that guest's API port by the TLS server name, without
+  terminating TLS. Each enclave therefore answers its own certificate authority's TLS-ALPN-01
+  validation.
+- It sends each guest a PROXY protocol v2 header naming the client, which the configurations trust
+  from the bridge's address alone.
+- It routes every other name to Caddy.
+
+The two services on the host work as follows:
+
+- **The signing endpoint** holds each member's checkpoint, log-head, liveness and seed relayer keys
+  in `relayer-keys.json`.
+  - It signs an `eth_sendTransaction` only when the request's token is the member's, `from` is one
+    of that member's relayers, and `to` is a staging contract.
+  - `relay.json` lists those contracts for each chain. A new contract that members send to, such as
+    a replacement seed relay or receiver, must be listed there before they send.
+  - It forwards a fixed list of reads to public endpoints.
+  - Each member's token is in `relay-token-<member>`, delivered to that member's enclave as both
+    `checkpoint_rpc_key` and `seed_relay_rpc_key`.
 - **The screening source** signs each answer with staging's own key, `screen.key`, whose address is
-  `access.source`. It takes requests only with the token in `screen-token`, delivered to every member
-  as `screening_key`. **It screens nothing. Never name its key in a production configuration.**
+  `access.source`. It takes requests only with the token in `screen-token`, delivered to every
+  member as `screening_key`. **It screens nothing. Never name its key in a production
+  configuration.**
 
-To restart either, run `sudo systemctl restart staging-relay` or `sudo systemctl restart
-staging-screen`, and read its log with `sudo journalctl -u staging-relay`.
+To restart either, run `sudo systemctl restart staging-relay` or
+`sudo systemctl restart staging-screen`, and read its log with `sudo journalctl -u staging-relay`.
 
-A trading server keeps the token it started with until it restarts, as
-[Secrets](key-recovery.md#secrets) describes. To replace a member's relay token, add a file that
-holds the new token to `relay.json`'s `members`, with the same relayers as the old file's entry, and
-restart `staging-relay`, which then takes both. Deliver the new value to the member's enclave, restart the
-member, and then remove the old file from `relay.json` and restart `staging-relay`. The screening
-source takes one token, so a new `screen-token` refuses every member's screening until each member
-has the new value and has restarted.
+A trading server keeps the token that it started with until it restarts, as
+[Secrets](key-recovery.md#secrets) describes. To replace a member's relay token:
 
-The host's own setup is the systemd unit `staging-net`, which runs `~/staging/net-up.sh` at boot. It
-creates the bridge and the TAP devices `snp-a`, `snp-b` and `snp-c`, attached to it, sets up NAT
-from the bridge, and lets forwarding past Docker's `FORWARD` policy. The unit `staging-dhcp` runs
-dnsmasq on the bridge, which gives each guest its fixed address by its MAC address,
-`52:54:00:77:00:11`, `52:54:00:77:00:12` and `52:54:00:77:00:13`, and resolves names through the
-host. Launch each guest with `scripts/snp-launch.sh --tap snp-a,52:54:00:77:00:11`, and likewise for
-B and C, so that it keeps the address its registered handover endpoint names. HAProxy's
-configuration is `/etc/haproxy/haproxy.cfg`, with one backend for each guest, such as
-`server a 10.77.0.11:8080 send-proxy-v2`. `~/staging/README.md` lists every unit and its files.
+1. Add a file that holds the new token to `relay.json`'s `members`, with the same relayers as the
+   old file's entry.
+2. Restart `staging-relay`, which then accepts both.
+3. Deliver the new value to the member's enclave, and restart the member.
+4. Remove the old file from `relay.json`, and restart `staging-relay`.
+
+The screening source accepts one token. A new `screen-token` therefore rejects every member's
+screening until each member has the new value and has restarted.
+
+- **`staging-net`.** The host's own setup is the systemd unit `staging-net`, which runs
+  `~/staging/net-up.sh` at boot. It creates the bridge and the TAP devices `snp-a`, `snp-b` and
+  `snp-c`, attached to it. It sets up NAT from the bridge, and lets forwarding past Docker's
+  `FORWARD` policy.
+- **`staging-dhcp`** runs dnsmasq on the bridge. It gives each guest its fixed address by its MAC
+  address, `52:54:00:77:00:11`, `52:54:00:77:00:12` and `52:54:00:77:00:13`, and resolves names
+  through the host.
+- **Launch each guest** with `scripts/snp-launch.sh --tap snp-a,52:54:00:77:00:11`, and likewise for
+  B and C. It then keeps the address that its registered handover endpoint names.
+- **HAProxy's configuration** is `/etc/haproxy/haproxy.cfg`, with one backend for each guest, such
+  as `server a 10.77.0.11:8080 send-proxy-v2`.
+- **`~/staging/README.md`** lists every unit and its files.

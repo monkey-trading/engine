@@ -1,14 +1,17 @@
+<!-- prose-check -->
 # Runbooks
 
-The operator's procedures for running the trading server in production. Commands, configuration keys
-and output call a running trading server a node.
+These are the operator's procedures for running the trading server in production. Commands,
+configuration keys and output call a running trading server a node.
 
 Each runbook is written for an operator who has not read the code, and who may be in the middle of
 an incident. Each procedure starts from the alert, symptom or decision that brings you to it, and
 says what is happening and how it affects clients. Numbered steps follow, one action each, with the
 exact command and the output that shows it worked. The procedure ends with how to tell that the
-problem is resolved, and when to escalate. Start with [Reference](reference.md), which sets up the
-variables and the checks that the other runbooks use.
+problem is resolved, and when to escalate.
+
+Start with [Reference](reference.md), which sets up the variables and the checks that the other
+runbooks use.
 
 | To do this | Read |
 | --- | --- |
@@ -32,7 +35,7 @@ variables and the checks that the other runbooks use.
 | Tighten a market's `max_age_ms` | [Tightening `max_age_ms`](feed-and-custody-failures.md#tightening-max_age_ms) |
 | Act when the API certificate is missing or does not renew | [Certificate renewal failure](certificate-renewal-failure.md) |
 | Act when `unattested_certificate` fires | [`unattested_certificate`](unattested-certificate.md) |
-| Stand for election as the operator, take daily turns, or hand the trading server to or from the operator in effect | [Standing as an operator candidate](operator-candidate.md) |
+| Stand for election as the operator, take daily turns, or hand the trading server to or from the current operator | [Standing as an operator candidate](operator-candidate.md) |
 | Run a standby, take over after a promotion, or recover when no standby qualifies | [Running as a standby](standby.md) |
 | Run the seed relayer, or act when one of its alerts fires | [Seed relay](seed-relay.md) |
 | Set up the bucket that keeps the public log, or act when one of the archive's alerts fires | [Log archive](log-archive.md) |
@@ -41,9 +44,10 @@ variables and the checks that the other runbooks use.
 
 ## How the steps are marked
 
-- **Changes the live system.** A step that restarts or reconfigures a trading server, sends an
-  administrative instruction, calls a contract, moves house capital, or writes or hands over a key
-  says so, and names the approval that it needs. A step without that mark only reads.
+- **Changes the live system.** Some steps restart or reconfigure a trading server, send an
+  administrative instruction, call a contract, move house capital, or write or hand over a key. The
+  house is the account that takes the other side of every trade. Each such step says so, and names
+  the approval that it needs. A step without that mark only reads.
 - **One approval covers one action.** An approval to deploy is not an approval to change the
   configuration, and an approval for a test network is not one for mainnet. If you are unsure
   whether you have approval, you do not have it. Write down the exact command, and ask.
@@ -58,21 +62,23 @@ variables and the checks that the other runbooks use.
 
 ## What is not yet in place
 
-The runbooks describe the system as the code builds it today. A runbook that depends on one of the
+The runbooks describe the system as the code builds it. A runbook that depends on one of the
 following parts says so where it does:
 
 - **The image has run on SEV-SNP hardware only on a test host.** On an AMD EPYC 8224P, the `dev`
   variant's attestation report and launch measurement verify against a release with no firmware
-  floor, and a guest's sealed keys open again after a restart, as [SEV-SNP host](sev-snp-host.md)
-  records. That host's firmware is below the floor that production's configuration sets, and
-  staging's configurations take the host's own. The delivery of secrets and a handover between
-  enclaves have not yet run on a real host.
+  floor. A guest's sealed keys open again after a restart, as [SEV-SNP host](sev-snp-host.md)
+  records.
+- **The test host's firmware.** That host's firmware is below the floor that production's
+  configuration sets. Staging's configurations set their floor to the host's own level.
+- **Secrets and handovers on hardware.** The delivery of secrets and a handover between enclaves
+  have not yet run on a real host.
 - **Staging is not yet running.** Its three members' configurations are in
   [config/release/](../../config/release), `staging.toml`, `staging-b.toml` and `staging-c.toml`,
   but no host runs them. The deployment and rollback procedures have been checked against the parts
   that run locally, but not end to end.
 - **The values marked `OWNER` in [config/release/](../../config/release)** wait on the vendor
-  accounts and the screening source, and the senior notes' coupon, tier boosts and cut notice in
-  [production-genesis.toml](../../config/production-genesis.toml) wait on a study of the coupon.
-  The contracts' launch values are set in [production-deployment.toml](production-deployment.toml),
-  and only the opening day is still to be confirmed.
+  accounts and the screening source.
+- **The contracts' launch values** are set in
+  [production-deployment.toml](production-deployment.toml), and only the opening day is still to be
+  confirmed.
