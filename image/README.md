@@ -1,3 +1,4 @@
+<!-- prose-check -->
 # Enclave image
 
 The reproducible confidential virtual machine image in which the trading server runs on an AMD
@@ -10,12 +11,14 @@ measurement to a bundle of three values: the server's enclave address, the SHA-2
 configuration file, and the hash of its TLS key.
 
 The image boots as an SEV-SNP guest with Secure TSC on an AMD EPYC 8224P host, an OVHcloud
-Advance-5. There, each guest of the `dev` variant serves a hardware attestation report that carries
-the launch digest in that variant's `measurement.json` and binds the bundle that the server serves.
+Advance-5. There, each guest of the `dev` variant serves a hardware attestation report. The report
+carries the launch digest in that variant's `measurement.json`, and binds the bundle that the server
+serves.
+
 `engine verify-attestation` verifies each report up to AMD's root, against a release with no
 firmware floor. That host's firmware is below the floor that the release configurations set for its
-processor, so a release at that floor refuses its guests. The production variant launches on the
-same host and refuses the simulated providers before it serves a report.
+processor, so a release at that floor rejects its guests. The production variant launches on the
+same host, and rejects the simulated providers before it serves a report.
 [SEV-SNP host](../ops/runbooks/sev-snp-host.md) records what that host reports.
 
 ## Build
@@ -41,13 +44,19 @@ into the output directory:
 | `measurement.json` | The SEV-SNP launch digest, the guest shape it assumes (vCPU count and type, guest features, VMM and kernel command line), and the guest policy a verifier requires |
 | `SHA256SUMS` | The SHA-256 of the four files above |
 
-The [Dockerfile](Dockerfile) pins every input. Base images are pinned by digest, Debian packages by
-a snapshot date, the kernel source and the Rust musl standard library by SHA-256, edk2 by commit,
-Rust crates by `Cargo.lock`, and `sev-snp-measure` by hash in [requirements.txt](requirements.txt).
-Every download runs under [retry](retry), which repeats it up to five times over about four minutes,
-so a brief outage of a source does not fail the build. `scripts/check-image-retry.sh` checks that
-every download in the Dockerfile runs under `retry` and that the Rust build stays `--frozen`. CI
-builds the image twice on separate runners and fails if the two `SHA256SUMS` files differ.
+The [Dockerfile](Dockerfile) pins every input:
+
+- base images by digest;
+- Debian packages by a snapshot date;
+- the kernel source and the Rust musl standard library by SHA-256;
+- edk2 by commit;
+- Rust crates by `Cargo.lock`;
+- `sev-snp-measure` by hash, in [requirements.txt](requirements.txt).
+
+Every download runs under [retry](retry), which repeats it up to five times over about four minutes.
+A brief outage of a source therefore does not fail the build. `scripts/check-image-retry.sh` checks
+that every download in the Dockerfile runs under `retry`, and that the Rust build stays `--frozen`.
+CI builds the image twice, on separate runners, and fails if the two `SHA256SUMS` files differ.
 
 The commit time enters the kernel and every initramfs entry, so every release has its own launch
 digest, even one that changes only documentation. A verifier therefore takes the digest from that
@@ -55,7 +64,7 @@ release's own `measurement.json`.
 
 ## Variants
 
-The default `production` variant builds `engine` with the `production` feature. That build refuses
+The default `production` variant builds `engine` with the `production` feature. That build rejects
 a simulated enclave, custody or price feed, and an API without a certificate from an ACME authority,
 whatever the configuration says. The `dev` variant leaves the feature off, so it can run on
 simulated custody and prices without a chain or live venues. The `dev` variant has a different
@@ -68,7 +77,8 @@ keeps the host from altering the rate of its clock.
 
 `GET /v1/attestation` returns the attestation report, its 64 bytes of report data, the bundle that
 the report data commits to, and the enclave's ML-DSA-65 public key in base64. Bytes 0 to 32 of the
-report data are the SHA-256 of the bundle, and bytes 32 to 64 are zero. The bundle is 137 bytes long:
+report data are the SHA-256 of the bundle, and bytes 32 to 64 are zero. The bundle is 137 bytes
+long:
 
 | Bytes | Content |
 | --- | --- |
@@ -79,7 +89,7 @@ report data are the SHA-256 of the bundle, and bytes 32 to 64 are zero. The bund
 | 105..137 | The keccak-256 of the enclave's 1,952-byte ML-DSA-65 public key, whose signature every API answer carries |
 
 A release from before ML-DSA keys attests the first four rows alone, 105 bytes under the tag
-`engine.attestation.v1`, which `engine verify-attestation` refuses.
+`engine.attestation.v1`, which `engine verify-attestation` rejects.
 
 `engine verify-attestation` accepts a report only when all of the following hold:
 
@@ -88,8 +98,8 @@ A release from before ML-DSA keys attests the first four rows alone, 105 bytes u
 - the report's signature verifies against the chip's certificate (the VCEK), and that certificate's
   chain leads to an AMD root compiled into the binary;
 - the report's CPUID family, model and stepping, the VCEK's product name, and the product line that
-  AMD's root and intermediate are named for all identify one CPU model, and the release lists that
-  model, with `--processor` naming its product line;
+  AMD's root and intermediate are named for all identify one CPU model;
+- the release lists that model, and `--processor` names its product line;
 - the release's `guest_features` include SNPActive and SecureTSC;
 - the guest policy at offset `0x08` equals the release's `policy`, which keeps debugging and the
   migration agent disabled, and which the launch measurement does not cover;
@@ -100,14 +110,17 @@ A release from before ML-DSA keys attests the first four rows alone, 105 bytes u
 - the report data at offset `0x50` is the SHA-256 of the served bundle followed by 32 zero bytes,
   and the bundle names a configuration file that the release lists.
 
-A simulated report never verifies. A client that may call only the server's origin, such as a web
-page, cannot reach AMD's key distribution service. The server therefore relays the chip's
-certificate chain and revocation list at `GET /v1/attestation/collateral`, and
-`engine verify-attestation --collateral <file or URL>` verifies from them. The relay adds no
-trust, because the verifier checks every certificate up to the root it pins, and every date on its
-own clock. A server that relays other bytes can make a verifier refuse, but cannot make it accept
-a chain that AMD did not issue. The documentation of `crates/node/src/verify/refresh.rs` gives the
-relay's bounds and its refresh schedule.
+A simulated report never verifies.
+
+A client that may call only the server's origin, such as a web page, cannot reach AMD's key
+distribution service. The server therefore relays the chip's certificate chain and revocation list
+at `GET /v1/attestation/collateral`, and `engine verify-attestation --collateral <file or URL>`
+verifies from them.
+
+The relay adds no trust, because the verifier checks every certificate up to the root that it pins,
+and every date on its own clock. A server that relays other bytes can make a verifier reject the
+report, but cannot make it accept a chain that AMD did not issue. The documentation of
+`crates/node/src/verify/refresh.rs` gives the relay's limits and its refresh schedule.
 
 ## Boot on an SEV-SNP host
 
@@ -116,34 +129,38 @@ The host needs:
 - SEV-SNP enabled in its firmware, on a processor that reports Secure TSC (CPUID Fn8000_001F_EAX
   bit 8);
 - a KVM host kernel that offers Secure TSC to SNP guests, such as Linux 6.18;
-- a QEMU whose `sev-snp-guest` object has the `secure-tsc` property, which commit `a26f9b975d5c`
-  added. It is in QEMU's 11.2.0 release candidates and in no release up to 11.1.3.
+- a QEMU whose `sev-snp-guest` object has the `secure-tsc` property, which commit
+  [`a26f9b975d5c`](https://gitlab.com/qemu-project/qemu/-/commit/a26f9b975d5c) added. It is in QEMU's 11.2.0 release candidates and in no release up to 11.1.3.
 
 [SEV-SNP host](../ops/runbooks/sev-snp-host.md) sets up such a host, checks it with
 `scripts/snp-host-check.sh`, and launches the image with `scripts/snp-launch.sh`, which builds the
 command below from `measurement.json`.
 
-The launch flags must match `measurement.json`. The flags below, with 4 vCPUs of type `EPYC-v4` and
-`iommu_platform=on` on every virtio device, launch the image on an EPYC 8224P host under QEMU
-`v11.2.0-rc2`, and its report then carries `measurement.json`'s launch digest. `cbitpos` is 51 on
-Milan and later processors, and KVM sets the guest's TSC frequency to the host's unless
-`tsc-frequency` names another. The guest kernel refuses virtio devices without `iommu_platform=on`.
+The launch flags must match `measurement.json`. The flags below launch the image on an EPYC 8224P
+host under QEMU `v11.2.0-rc2`, with 4 vCPUs of type `EPYC-v4` and `iommu_platform=on` on every
+virtio device. The guest's report then carries `measurement.json`'s launch digest.
 
-The guest takes two disks. The data disk, the first, holds the configuration as `config.toml`, and the log
-disk, the second, is mounted at `/data/log` and holds the log alone, since the writes of the other stores
-on the data disk would otherwise hold the log's syncs. Configuration keys call a running trading
-server a node, as the first one below does. In that configuration:
+`cbitpos` is 51 on Milan and later processors. KVM sets the guest's TSC frequency to the host's,
+unless `tsc-frequency` names another. The guest kernel rejects virtio devices without
+`iommu_platform=on`.
+
+The guest takes two disks. The data disk, the first, holds the configuration as `config.toml`. The
+log disk, the second, is mounted at `/data/log` and holds the log alone. Otherwise, the writes of
+the other stores on the data disk would hold the log's syncs.
+
+Configuration keys call a running trading server a node, as the first key below does. In that
+configuration:
 
 - `node.listen` is `0.0.0.0:8080` and `tee.provider` is `"configfs_tsm"`;
 - `tee.processor` names the product under which AMD's key distribution service issues the host's
-  certificates (`"Milan"`, or `"Genoa"` for a Genoa, Bergamo or Siena host), and the server refuses
-  to start without it and relays no certificate for another product;
+  certificates: `"Milan"`, or `"Genoa"` for a Genoa, Bergamo or Siena host. The server does not
+  start without it, and relays no certificate for another product;
 - `[[tee.cpu_models]]` lists the release manifest's `cpu_models`, entry for entry. A successor, a
   standby key's vouch and a log check take a peer enclave's quote only from a model listed there,
   at that model's minimum;
-- `node.log_dir` is `/data/log`, the log disk's mount point; `history.dir`, `alerts.outbox.dir`,
-  `custody.evm.cursor_path` and
-  `tee.sealing.dir` are under `/data`;
+- `node.log_dir` is `/data/log`, the log disk's mount point;
+- `history.dir`, `alerts.outbox.dir`, `custody.evm.cursor_path` and `tee.sealing.dir` are under
+  `/data`;
 - for the production variant, `[api.tls.acme]` names the API's domain, and the host forwards its
   port 443 to the guest's port 8080 for the authority's validation. The `dev` variant accepts
   simulated custody and feeds and needs no `[api.tls.acme]`.
@@ -170,7 +187,8 @@ qemu-system-x86_64 -enable-kvm -cpu EPYC-v4 -smp 4 -m 4G -nographic -no-reboot \
 
 This forwards only the API's port. A node with `[tee.sealing.handover]` or `[tee.sealing.secrets]`
 needs those ports to reach the guest with each peer's own address, for example over a bridged tap
-device: their listeners count connections per address, and `hostfwd` shows every peer as one.
+device. Their listeners count connections per address, and `hostfwd` shows every peer as one
+address.
 
 The following commands read the policy, launch digest and report data from the server's report,
 without checking its signature:
@@ -190,18 +208,25 @@ prints the `launch_digest` from `measurement.json`, and the third prints the rep
 the report data.
 
 `scripts/check-image.sh out/image` runs the checks that need no SEV-SNP hardware, and needs
-`qemu-system-x86_64`. It boots the image under plain QEMU with `config/dev.toml` on its data disk and an empty log disk.
-A production image must refuse the simulated providers and power off. A `dev` image must serve an
-attestation whose bundle matches its report data, serve TLS under the key the bundle names, and
-refuse a log directory outside `/data`. The check boots QEMU's default firmware, because the
-`AmdSevX64` firmware loads a kernel only in an SEV-SNP launch.
+`qemu-system-x86_64`. It boots the image under plain QEMU, with `config/dev.toml` on its data disk
+and an empty log disk. It boots QEMU's default firmware, because the `AmdSevX64` firmware loads a
+kernel only in an SEV-SNP launch.
+
+A production image must reject the simulated providers and power off. A `dev` image must serve an
+attestation whose bundle matches its report data, and serve TLS under the key that the bundle names.
+It must also reject a log directory outside `/data`.
 
 ## Release
 
-A release is the image built from a tagged commit of `main`, the browser verifier built from the
-same commit, the configurations the trading server runs with, and a manifest that ties them
-together. The release workflow, [release.yaml](../.github/workflows/release.yaml), builds them and
-publishes them as a GitHub release. Its files are these:
+A release has four parts:
+
+- the image, built from a tagged commit of `main`;
+- the browser verifier, built from the same commit;
+- the configurations that the trading server runs with;
+- a manifest that ties them together.
+
+The release workflow, [release.yaml](../.github/workflows/release.yaml), builds them and publishes
+them as a GitHub release. Its files are these:
 
 | File | Contents |
 | --- | --- |
@@ -214,11 +239,12 @@ publishes them as a GitHub release. Its files are these:
 
 The configurations hold no credentials, only the names of the secrets that the operator delivers.
 Each operator candidate's configuration is a file of its own in `config/release/`, beside
-production's. Production runs on Arbitrum One. Staging runs each release for 24 hours before
-production does: three operator guests on the SEV-SNP host take daily turns on Arbitrum Sepolia,
-with contracts of their own, and each has its own configuration. A configuration whose CPU floor
-differs from production's is pinned by a manifest of its own, named after the first such
-configuration.
+production's.
+
+Production runs on Arbitrum One. Staging runs each release for 24 hours before production does.
+Three operator guests on the SEV-SNP host take daily turns on Arbitrum Sepolia, with contracts of
+their own, and each has its own configuration. A manifest of its own pins a configuration whose CPU
+floor differs from production's, named after the first such configuration.
 
 `release.toml` takes the launch digest, policy and guest features from `measurement.json`, the CPU
 models from the production configuration's `[[tee.cpu_models]]`, and the hash of each configuration
@@ -245,15 +271,16 @@ minimum_tcb = { boot_loader = 0, tee = 0, snp = 0x1D, microcode = 0x1B } # AMD's
 
 Set each model's `minimum_tcb` in the configurations' `[[tee.cpu_models]]` from AMD's latest
 security bulletins for that model only. A verifier and a peer enclave of one deployment then take
-the same models at the same floors, and the workflow refuses configurations of one vault whose
-tables differ. Accepting another CPU model is a new release, with that model's own floor.
+the same models at the same floors. The workflow rejects configurations of one vault whose tables
+differ. Accepting another CPU model is a new release, with that model's own floor.
+
 `--processor` takes the product under which AMD's key distribution service issues the host's
 certificates: `Milan`, or `Genoa` for a Genoa, Bergamo or Siena host. Turin is not supported.
 
 ### Make a release
 
 1. Set every value that the release's configurations still mark with `OWNER` or `REPLACE`, in
-   `config/release/` and `config/production-genesis.toml`. The workflow refuses a tag while any
+   `config/release/` and `config/production-genesis.toml`. The workflow rejects a tag while any
    marker is left.
 2. Choose a commit of `main` whose CI run passed. The run must be a push to `main`, the nightly run
    or a manual run, because only those run every job. On that commit, run
@@ -268,30 +295,33 @@ certificates: `Milan`, or `Genoa` for a Genoa, Bergamo or Siena host. Turin is n
 
    `<sha>` is the commit. The dry run builds and checks every file, and publishes nothing. It leaves
    the files in the run's `release` artifact and shows the manifest and the release notes in the
-   run's summary. It reports as warnings what would refuse a tag, such as a commit that is not on
+   run's summary. It reports as warnings what would reject a tag, such as a commit that is not on
    `main` or a marker left in a configuration. CI runs the same dry run on every pull request that
    changes the release's workflows or the script that writes the manifest.
 4. Tag the commit `v<MAJOR>.<MINOR>.<PATCH>`, starting at `v0.1.0`, and push the tag. Each tag needs
    the owner's approval. A tag runs the release workflow of its own commit, so the workflow's checks
-   bind only the tags that are allowed. The repository's tag ruleset must therefore limit `v*` tags to
-   the owner's account.
-5. The workflow refuses a tag that is not a `v` followed by three numbers, a commit that is not on
-   `main`, and a commit without a passing CI run of the kind step 2 names. It then builds the
-   production image and the browser verifier twice each, on separate runners, and stops if either
-   pair differs by a byte. It writes the configurations and the manifest, gives every file a GitHub
-   artifact attestation, and creates a draft release whose notes list the commits since the previous
-   tag. If the workflow refused a tag because its commit's CI run had not finished, re-run the
-   workflow once that CI run has passed.
+   bind only the tags that are allowed. The repository's tag ruleset must therefore limit `v*` tags
+   to the owner's account.
+5. The workflow rejects a tag that is not a `v` followed by three numbers. It also rejects a commit
+   that is not on `main`, and a commit without a passing CI run of the kind that step 2 names.
+
+   It then builds the production image and the browser verifier twice each, on separate runners,
+   and stops if either pair differs by a byte. It writes the configurations and the manifest, and
+   gives every file a GitHub artifact attestation. It creates a draft release whose notes list the
+   commits since the previous tag.
+
+   If the workflow rejected a tag because its commit's CI run had not finished, run the workflow
+   again once that CI run has passed.
 6. Review the draft, and publish it.
 
 ### Make a staging pre-release
 
-While production's configuration still carries markers, a tag `v<MAJOR>.<MINOR>.<PATCH>-rc.<N>`, such as
-`v0.1.0-rc.1`, publishes a draft pre-release for staging. It follows the steps above, with these
-differences:
+While production's configuration still carries markers, a tag `v<MAJOR>.<MINOR>.<PATCH>-rc.<N>`,
+such as `v0.1.0-rc.1`, publishes a draft pre-release for staging. It follows the steps above, with
+these differences:
 
 - The gate takes the tag under the same rules for the commit and its CI run.
-- The workflow refuses a marker left in a staging configuration's own file in `config/release/`
+- The workflow rejects a marker left in a staging configuration's own file in `config/release/`
   (`staging.toml`, `staging-b.toml`, `staging-c.toml`), and ignores the markers in `production.toml`
   and in `config/production-genesis.toml`, which every configuration appends.
 - The release holds the image, `measurement.json`, the browser verifier and their sums, each with an
@@ -301,7 +331,7 @@ differences:
 
 Staging runs it as it runs a release, and `gh attestation verify` checks its files as below, with
 `--source-ref refs/tags/v<version>-rc.<N>`. A tag without `-rc.<N>` keeps every rule above and
-refuses a marker anywhere.
+rejects a marker anywhere.
 
 ### Verify a release
 
@@ -326,7 +356,7 @@ git merge-base --is-ancestor v<version> origin/main && echo "on main"
 The second command prints `on main` when the tag's commit is on `main`.
 
 The attestation shows only where a file was built. Before you boot a release on a host, rebuild the
-image from the tag on that host, and refuse the release if the sums differ:
+image from the tag on that host, and reject the release if the sums differ:
 
 ```shell
 scripts/build-image.sh --ref v<version> --no-cache <dir>
@@ -350,30 +380,39 @@ The steps below change the live system, and each needs its own approval.
 
 1. Before the release goes live, publish a console build that pins this `release.toml`, beside the
    previous release's, and the verifier's SHA-256. The attestation binds the configuration file, so
-   a console that does not pin the new manifest refuses the new server.
-2. Have the deployment's multisig schedule, through its timelock, the vault's
-   `setCurrentRelease(<launch_digest>, <config_sha256>)`, with `measurement.json`'s 48-byte
-   `launch_digest` and the SHA-256 of the environment's configuration, which `release.toml` lists.
+   a console that does not pin the new manifest rejects the new server.
+2. Have the deployment's multisig schedule the vault's
+   `setCurrentRelease(<launch_digest>, <config_sha256>)` through its timelock. Use
+   `measurement.json`'s 48-byte `launch_digest`, and the SHA-256 of the environment's
+   configuration, which `release.toml` lists.
+
    Execute it once the timelock's delay has passed, and wait until the block that executed it is
-   final. From then on, the running release keeps processing commands but would refuse its own keys
-   after a restart. To call the upgrade off, have the timelock make the running release current
-   again. That starts a new generation, so the running release then hands its keys to a fresh boot
-   of itself through step 3.
+   final. From then on, the running release keeps processing commands, but would reject its own keys
+   after a restart.
+
+   To call the upgrade off, have the timelock make the running release current again. That starts a
+   new generation, so the running release then hands its keys to a fresh boot of itself through
+   step 3.
 3. Boot the new release's VM with the running release's `tee.sealing.handover.listen` address in
-   `/data/predecessor`. When an election names the new release, leave that file out, because the
-   new release finds the incumbent's endpoint in the registry and fetches the published log itself.
-   The running release checks the new release's report, stops processing commands, and hands over
-   the keys and every log segment past the new release's last entry. The new release writes them to
-   disk and confirms, and the running release then powers off. A failed transfer is refused before
-   the confirmation. In that case the running release stays stopped and serves the next attempt,
-   and the new release retries its start. **Do not shut the running release down at that point. Its
-   own copy of the keys no longer opens, so after a shutdown it could not serve the next attempt.**
+   `/data/predecessor`. When an election names the new release, leave that file out. The new
+   release then finds the incumbent's endpoint in the registry, and fetches the published log
+   itself.
+
+   The running release checks the new release's report, and stops processing commands. It hands
+   over the keys, and every log segment past the new release's last entry. The new release writes
+   them to disk and confirms, and the running release then powers off.
+
+   A failed transfer is rejected before the confirmation. In that case, the running release stays
+   stopped and serves the next attempt, and the new release retries its start. **Do not shut the
+   running release down at that point. Its own copy of the keys no longer opens, so after a
+   shutdown it could not serve the next attempt.**
+
    If the new release reports `handover_unconfirmed`, start it again only once the running release
    has powered off.
-4. The old release's sealed copy of the keys stays on its disk but never opens again, because a
-   server checks the vault's current release and its generation before it unseals its keys. An
-   upgrade that fixes a flaw in the old release still rotates the signing key, because the old
-   release has held it.
+4. The old release's sealed copy of the keys stays on its disk, but never opens again. A server
+   checks the vault's current release and its generation before it unseals its keys. An upgrade that
+   fixes a flaw in the old release still rotates the signing key, because the old release has held
+   it.
 
 A configuration change is also a new release. The same image under another configuration has
 another release identity, so it takes the keys through steps 2 and 3 with the new configuration's
@@ -386,8 +425,9 @@ before the timelock calls `setSigner`. The same applies after a compromise, once
 has been deleted.
 
 The attestation binds every byte of the configuration file, so the file holds no credentials. It
-names its secrets instead, and the operator delivers them into the attested enclave with
+names its secrets instead. The operator delivers them into the attested enclave with
 `engine admin deliver-secrets`, which first checks the enclave's report against the release's
 manifest. A first deployment waits on the delivery listener until the operator delivers them.
+
 [`ops/runbooks/key-recovery.md`](../ops/runbooks/key-recovery.md#secrets) gives the steps, and
 `crates/node/src/secrets/mod.rs` documents the design.
