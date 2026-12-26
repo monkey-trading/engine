@@ -2013,12 +2013,10 @@ The trading server never credits a booked surplus, because screening holds it pe
 never refunds a booked surplus either, because its record has no payer.
 
 The table below lists the figures that the exit terms contain. `GET /v1/accounts/{address}/exit`
-returns the exit terms with their proof, whatever account it names. Before the exit, it proves them
-against the latest checkpoint past its window, and after it against the exit's root.
-
-The response's `terms` object holds that proof, and its own `terms` field holds the figures. The
-table gives each figure's field there. It also gives the field in the `ExitTerms` structure that the
-vault's `startExit` function takes when anyone starts the exit.
+returns the exit terms with their proof, whatever account it names. The response's `terms` object
+holds that proof, and its own `terms` field holds the figures. The table gives each figure's field
+there. It also gives the field in the `ExitTerms` structure that the vault's `startExit` function
+takes when anyone starts the exit.
 
 | Figure | API field | Vault field | What it is |
 |---|---|---|---|
