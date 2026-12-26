@@ -7,7 +7,7 @@
 use crate::Fixed;
 use crate::account::Account;
 use crate::admin::walks::Walk;
-use crate::closeout::{BadDebt, CloseOut, Context, Site};
+use crate::closeout::{CloseOut, Context, Site};
 use crate::command::{Command, OrderKind};
 use crate::corporate::{Adjustment, BoundaryStage, DividendStage, MAX_CATCH_UP_BOUNDARIES, SplitStage, TimelineStage};
 use crate::engine::Engine;
@@ -405,16 +405,6 @@ impl Engine {
             marked && acct.is_some_and(|acct| acct.positions.get(market) == Some(pos))
         });
         context_fits && members && debt_fits
-    }
-
-    /// Whether `debt` is a settlement of `account`'s debt under way as a unit leaves it: `account`'s own, once it holds no
-    /// position and its bets' sale has tried a listed binary market (the sale's first unit names the market it tried,
-    /// which stays listed through the command).
-    fn debt_under_way(&self, debt: &BadDebt, account: AccountId) -> bool {
-        let flat = self.accounts.get(&account).is_some_and(|acct| acct.positions.is_empty());
-        let binary = |market| self.markets.get(&market).is_some_and(|state| state.spec.binary.is_some());
-        let begun = debt.sale.is_some_and(|sale| sale.after.is_some_and(binary));
-        debt.account == account && begun && flat
     }
 
     /// Whether `fire`'s firing, when under way, closes its account's position in its market through `child`'s booking,
