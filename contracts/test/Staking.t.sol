@@ -111,11 +111,17 @@ contract StakingTest is Test {
         vm.stopPrank();
     }
 
-    function test_ConstructorRefusesANullSetup() public {
+    function test_ConstructorRefusesAZeroToken() public {
         vm.expectRevert(Staking.ZeroAddress.selector);
         new Staking(IERC20(address(0)), COOLDOWN, EPOCH);
+    }
+
+    function test_ConstructorRefusesAZeroCooldown() public {
         vm.expectRevert(abi.encodeWithSelector(Staking.InvalidAmount.selector, 0));
         new Staking(monkey, 0, EPOCH);
+    }
+
+    function test_ConstructorRefusesACooldownBelowTheEpoch() public {
         vm.expectRevert(abi.encodeWithSelector(Staking.CooldownBelowEpoch.selector, EPOCH - 1, EPOCH));
         new Staking(monkey, EPOCH - 1, EPOCH);
     }

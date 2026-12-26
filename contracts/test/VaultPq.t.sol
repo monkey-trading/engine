@@ -16,7 +16,7 @@ import {
     pqSign,
     storePqVerifier
 } from "./mocks/MockPqVerifier.sol";
-import {checkpointTerms, nextCheckpoint, signCheckpoint} from "./helpers/CheckpointSigning.sol";
+import {nextCheckpoint, signCheckpoint, newVault} from "./helpers/CheckpointSigning.sol";
 
 /// @notice Stands in for the operator registry, naming `schedule` as the one contract that may promote.
 contract ScheduleOnlyRegistry {
@@ -155,38 +155,23 @@ contract VaultPqTest is WithdrawalTest {
         assertEq(address(vault.pqVerifier()), address(next));
     }
 
-    function test_theConstructorTakesThePairAndAVerifierWithCode() public {
-        PqVerifier accepting = acceptingPqVerifier();
-        vm.expectRevert(Vault.NoPqKey.selector);
-        new Vault(
-            usdc,
-            vm.addr(KEY),
-            0,
-            accepting,
-            governance,
-            multisig,
-            EXIT_PERIOD,
-            CLAIM_WINDOW,
-            STALE_AFTER,
-            checkpointTerms(),
-            new address[](0)
-        );
-        vm.expectRevert(Vault.ZeroAddress.selector);
-        new Vault(
-            usdc,
-            vm.addr(KEY),
-            TEST_PQ_KEY,
-            PqVerifier(makeAddr("no code")),
-            governance,
-            multisig,
-            EXIT_PERIOD,
-            CLAIM_WINDOW,
-            STALE_AFTER,
-            checkpointTerms(),
-            new address[](0)
-        );
+    function test_theVaultTakesThePair() public view {
         assertEq(vault.signerPqAtEpoch(1), TEST_PQ_KEY);
         assertEq(vault.checkpointSignerPq(), TEST_PQ_KEY);
+    }
+
+    function test_theVaultRefusesAZeroPqKey() public {
+        PqVerifier accepting = acceptingPqVerifier();
+        vm.expectRevert(Vault.NoPqKey.selector);
+        newVault(usdc, vm.addr(KEY), 0, accepting, governance, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER);
+    }
+
+    function test_theVaultRefusesAVerifierWithoutCode() public {
+        PqVerifier codeless = PqVerifier(makeAddr("no code"));
+        vm.expectRevert(Vault.ZeroAddress.selector);
+        newVault(
+            usdc, vm.addr(KEY), TEST_PQ_KEY, codeless, governance, multisig, EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER
+        );
     }
 
     /// @notice `setSigner` installs a pair in a new epoch and refuses a zero PQ key id; each epoch keeps its own.

@@ -40,33 +40,53 @@ contract ParameterVoteTest is ScheduleTest {
         assertEq(votes.proposalCount(), 0);
     }
 
-    function test_TheConstructorRefusesAScheduleWithoutCode() public {
+    function test_TheConstructorRefusesAZeroSchedule() public {
         vm.expectRevert(ParameterVote.ZeroAddress.selector);
         new ParameterVote(OperatorSchedule(address(0)), NORMAL, FAST);
+    }
+
+    function test_TheConstructorRefusesAScheduleWithoutCode() public {
         vm.expectRevert(ParameterVote.ZeroAddress.selector);
         new ParameterVote(OperatorSchedule(stranger), NORMAL, FAST);
     }
 
-    function test_TheConstructorBoundsBothWindows() public {
-        uint64 max = votes.MAX_WINDOW();
+    function test_TheConstructorRefusesAZeroNormalWindow() public {
         vm.expectRevert(ParameterVote.InvalidWindow.selector);
         new ParameterVote(schedule, 0, FAST);
+    }
+
+    function test_TheConstructorRefusesAZeroFastWindow() public {
         vm.expectRevert(ParameterVote.InvalidWindow.selector);
         new ParameterVote(schedule, NORMAL, 0);
+    }
+
+    function test_TheConstructorRefusesANormalWindowPastTheMaximum() public {
+        uint64 max = votes.MAX_WINDOW();
         vm.expectRevert(ParameterVote.InvalidWindow.selector);
         new ParameterVote(schedule, max + 1, FAST);
+    }
+
+    function test_TheConstructorRefusesAFastWindowPastTheMaximum() public {
+        uint64 max = votes.MAX_WINDOW();
         vm.expectRevert(ParameterVote.InvalidWindow.selector);
         new ParameterVote(schedule, NORMAL, max + 1);
+    }
+
+    function test_TheConstructorAcceptsTheWidestAndTheNarrowestWindows() public {
         ParameterVote widest = new ParameterVote(schedule, uint64(COOLDOWN), uint64(COOLDOWN));
         assertEq(widest.normalWindow(), COOLDOWN);
         ParameterVote narrowest = new ParameterVote(schedule, 1, 1);
         assertEq(narrowest.fastWindow(), 1);
     }
 
-    function test_TheConstructorRefusesAWindowAboveTheStakingCooldown() public {
+    function test_TheConstructorRefusesANormalWindowAboveTheStakingCooldown() public {
         uint64 above = uint64(COOLDOWN) + 1;
         vm.expectRevert(abi.encodeWithSelector(ParameterVote.WindowAboveCooldown.selector, above, COOLDOWN));
         new ParameterVote(schedule, above, FAST);
+    }
+
+    function test_TheConstructorRefusesAFastWindowAboveTheStakingCooldown() public {
+        uint64 above = uint64(COOLDOWN) + 1;
         vm.expectRevert(abi.encodeWithSelector(ParameterVote.WindowAboveCooldown.selector, above, COOLDOWN));
         new ParameterVote(schedule, NORMAL, above);
     }

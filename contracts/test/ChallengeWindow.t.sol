@@ -364,19 +364,38 @@ contract ChallengeWindowTest is WithdrawalTest {
 
     // ── The terms ──
 
-    function test_theTermsAreHeldWithinTheirBounds() public {
-        CheckpointStore.Terms[6] memory refused = [
-            CheckpointStore.Terms(STAMP_TOLERANCE, 0, CAP_BPS, YOUNG_FOR),
-            CheckpointStore.Terms(STAMP_TOLERANCE, 12 hours + 1, CAP_BPS, YOUNG_FOR),
-            CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, 0, YOUNG_FOR),
-            CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, 10_001, YOUNG_FOR),
-            CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, CAP_BPS, CHALLENGE_WINDOW),
-            CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, CAP_BPS, 7 days + 1)
-        ];
-        for (uint256 i; i < refused.length; ++i) {
-            vm.expectRevert(CheckpointStore.InvalidChallengeTerms.selector);
-            _deploy(usdc, refused[i]);
-        }
+    /// @dev A refused deployment ends its test, so each refused term set has a test of its own, with the deployment
+    /// as its last statement.
+    function _refuseTerms(CheckpointStore.Terms memory terms) internal {
+        vm.expectRevert(CheckpointStore.InvalidChallengeTerms.selector);
+        _deploy(usdc, terms);
+    }
+
+    function test_aChallengeWindowOfZeroIsRefused() public {
+        _refuseTerms(CheckpointStore.Terms(STAMP_TOLERANCE, 0, CAP_BPS, YOUNG_FOR));
+    }
+
+    function test_aChallengeWindowOverTwelveHoursIsRefused() public {
+        _refuseTerms(CheckpointStore.Terms(STAMP_TOLERANCE, 12 hours + 1, CAP_BPS, YOUNG_FOR));
+    }
+
+    function test_aYoungCapOfZeroIsRefused() public {
+        _refuseTerms(CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, 0, YOUNG_FOR));
+    }
+
+    function test_aYoungCapOverTenThousandBasisPointsIsRefused() public {
+        _refuseTerms(CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, 10_001, YOUNG_FOR));
+    }
+
+    function test_aYoungAgeNotPastTheWindowIsRefused() public {
+        _refuseTerms(CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, CAP_BPS, CHALLENGE_WINDOW));
+    }
+
+    function test_aYoungAgeOverSevenDaysIsRefused() public {
+        _refuseTerms(CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, CAP_BPS, 7 days + 1));
+    }
+
+    function test_theTermsAtTheirBoundsAreTaken() public {
         CheckpointStore.Terms[3] memory taken = [
             CheckpointStore.Terms(STAMP_TOLERANCE, 1, 1, 2),
             CheckpointStore.Terms(STAMP_TOLERANCE, 12 hours, 10_000, 7 days),
@@ -393,36 +412,14 @@ contract ChallengeWindowTest is WithdrawalTest {
     }
 
     function test_theExitPeriodMustOutlastTheWindow() public {
-        address[] memory roles = new address[](0);
-        TimelockController quick = new TimelockController(1 hours, roles, roles, address(0));
-        CheckpointStore.Terms memory terms = CheckpointStore.Terms(STAMP_TOLERANCE, 2 hours, CAP_BPS, YOUNG_FOR);
+        TimelockController quick = _quickTimelock();
         vm.expectRevert(Vault.InvalidExitSchedule.selector);
-        new Vault(
-            usdc,
-            vm.addr(KEY),
-            TEST_PQ_KEY,
-            acceptingPqVerifier(),
-            quick,
-            multisig,
-            2 hours,
-            1,
-            1,
-            terms,
-            new address[](0)
-        );
-        new Vault(
-            usdc,
-            vm.addr(KEY),
-            TEST_PQ_KEY,
-            acceptingPqVerifier(),
-            quick,
-            multisig,
-            2 hours + 1,
-            1,
-            1,
-            terms,
-            new address[](0)
-        );
+        _quickVault(quick, 2 hours);
+    }
+
+    function test_anExitPeriodPastTheWindowIsAccepted() public {
+        TimelockController quick = _quickTimelock();
+        assertEq(_quickVault(quick, 2 hours + 1).exitPeriod(), 2 hours + 1);
     }
 
     // ── The exit's checkpoint ──
@@ -493,6 +490,29 @@ contract ChallengeWindowTest is WithdrawalTest {
     }
 
     // ── Helpers ──
+
+    function _quickTimelock() internal returns (TimelockController) {
+        address[] memory roles = new address[](0);
+        return new TimelockController(1 hours, roles, roles, address(0));
+    }
+
+    /// @dev A vault under `quick` with a two-hour challenge window and `exitPeriod`.
+    function _quickVault(TimelockController quick, uint64 exitPeriod) internal returns (Vault) {
+        CheckpointStore.Terms memory terms = CheckpointStore.Terms(STAMP_TOLERANCE, 2 hours, CAP_BPS, YOUNG_FOR);
+        return new Vault(
+            usdc,
+            vm.addr(KEY),
+            TEST_PQ_KEY,
+            acceptingPqVerifier(),
+            quick,
+            multisig,
+            exitPeriod,
+            1,
+            1,
+            terms,
+            new address[](0)
+        );
+    }
 
     function _deploy(MockUSDC token, CheckpointStore.Terms memory terms) internal returns (Vault) {
         return new Vault(

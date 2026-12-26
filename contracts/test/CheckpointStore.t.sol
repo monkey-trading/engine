@@ -55,8 +55,14 @@ contract CheckpointStoreTest is WithdrawalTest {
     function test_theToleranceBoundsAreInclusive() public {
         assertEq(_deploy(60).checkpointStore().stampTolerance(), 60);
         assertEq(_deploy(30 days).checkpointStore().stampTolerance(), 30 days);
+    }
+
+    function test_aToleranceUnderTheMinimumIsRefused() public {
         vm.expectRevert(CheckpointStore.InvalidStampTolerance.selector);
         _deploy(59);
+    }
+
+    function test_aToleranceOverTheMaximumIsRefused() public {
         vm.expectRevert(CheckpointStore.InvalidStampTolerance.selector);
         _deploy(30 days + 1);
     }

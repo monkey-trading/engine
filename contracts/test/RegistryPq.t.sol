@@ -191,7 +191,7 @@ contract RegistryPqTest is RegistryTest {
         registry.register(registration, signature, pqSignature);
     }
 
-    function test_InstallOperatorAndTheDeploymentTakeAPairWithAnMlDsaKey() public {
+    function test_InstallOperatorTakesAPairWithAnMlDsaKey() public {
         vm.prank(address(governance));
         vm.expectRevert(OperatorRegistry.NoPqKey.selector);
         registry.installOperator(alice, _key(alice), bytes32(0), _digest(7), CONFIG);
@@ -204,7 +204,10 @@ contract RegistryPqTest is RegistryTest {
         OperatorRegistry.Operator memory installed = registry.operatorInEffect();
         assertEq(abi.encode(installed.adminKey, installed.adminPqKeyId), abi.encode(_key(alice), pqKeyId));
         assertEq(registry.inputHashAt(1), _installRecordHash(alice, _key(alice), pqKeyId, _release(7)));
+        assertEq(registry.namedOperator().adminPqKeyId, pqKeyId);
+    }
 
+    function test_TheDeploymentTakesAPairWithAnMlDsaKey() public {
         vm.expectRevert(OperatorRegistry.NoPqKey.selector);
         new OperatorRegistry(
             monkey,
@@ -216,7 +219,6 @@ contract RegistryPqTest is RegistryTest {
             _minimums(),
             _maximums()
         );
-        assertEq(registry.namedOperator().adminPqKeyId, pqKeyId);
     }
 
     // ── Helpers ──
