@@ -30,7 +30,8 @@ pub(crate) fn blueprint_deployer() -> Address {
 /// The initcode that deploys the blueprint: a wrapper returning the code after it, then the byte 0xfe and
 /// `ExitVerifier`'s creation code from the compiled contracts.
 pub(crate) fn blueprint_initcode() -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/out/ExitVerifier.sol/ExitVerifier.json");
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/out").join("ExitVerifier.sol/ExitVerifier.json");
     let compiled: Value = serde_json::from_slice(&std::fs::read(path).expect("forge build first")).unwrap();
     let creation = hex::decode(compiled["bytecode"]["object"].as_str().unwrap().trim_start_matches("0x")).unwrap();
     let blueprint = [&[0xfe][..], &creation].concat();
