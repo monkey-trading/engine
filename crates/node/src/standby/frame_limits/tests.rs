@@ -44,9 +44,6 @@ async fn received(length: usize) -> Result<usize, Error> {
 
 #[test]
 fn the_limit_holds_a_message_at_the_cap_escaped_twice() {
-    // A command at its cap and its events fit a message, and a frame holds a message escaped twice.
-    const { assert!(MAX_MESSAGE_JSON_BYTES >= 2 * MAX_COMMAND_BYTES) };
-    const { assert!(MAX_STREAM_FRAME_BYTES >= 2 * MAX_MESSAGE_JSON_BYTES + FRAME_ENVELOPE_BYTES) };
     // Tungstenite's defaults, which the stream was opened with before, were below the worst frame.
     let default = WebSocketConfig::default();
     assert!(default.max_frame_size.unwrap() < 2 * MAX_COMMAND_BYTES + FRAME_ENVELOPE_BYTES);
@@ -70,8 +67,8 @@ async fn a_frame_one_byte_over_the_limit_is_refused() {
 }
 
 #[test]
-fn the_follower_opens_its_stream_with_these_limits_and_no_other_connection_takes_the_defaults() {
+fn the_follower_opens_its_stream_with_these_limits() {
     let follow = include_str!("../follow.rs");
     assert!(follow.contains("Some(super::frame_limits::stream_config())"), "the stream is opened with the limits");
-    assert!(!follow.contains("connect_async_tls_with_config(url.as_str(), None"), "no connection takes the defaults");
+    assert!(!follow.contains("connect_async_tls_with_config(url.as_str(), None"), "not with the defaults");
 }

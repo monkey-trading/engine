@@ -57,7 +57,6 @@ pub use holds::{Hold, Holds};
 mod scan;
 pub(crate) use scan::{try_uncommanded, uncommanded};
 mod span;
-pub(crate) use segments::MAX_SEGMENT_BYTES;
 pub use segments::{LogWriter, MANIFEST, Manifest, SegmentInfo, SegmentedLog};
 pub(crate) mod points;
 pub(crate) use points::Points;
