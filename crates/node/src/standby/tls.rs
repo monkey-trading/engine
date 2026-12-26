@@ -1,7 +1,7 @@
 //! The TLS a standby or member reaches another trading server over: the X25519MLKEM768 key exchange alone, since
 //! every trading server offers it, so a peer without ML-KEM in its place is refused; and the public roots, or, in
 //! development only, no certificate check, since the operator's enclave-keyed frame signatures authenticate what
-//! it serves.
+//! it serves; and `read_bounded`, which reads a peer's body only up to a limit.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -48,11 +48,17 @@ pub(crate) fn node_client(danger_accept_invalid_certs: bool, deadline: Duration)
 pub(crate) async fn read_bounded(mut response: reqwest::Response, limit: usize, what: &str) -> anyhow::Result<Vec<u8>> {
     anyhow::ensure!(
         response.content_length().is_none_or(|declared| declared <= limit as u64),
-        "{what} declared more than {limit} bytes"
+        "{what} ({}) declared more than {limit} bytes",
+        response.status()
     );
+    let status = response.status();
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.with_context(|| format!("reading {what}"))? {
-        anyhow::ensure!(body.len().saturating_add(chunk.len()) <= limit, "{what} answered more than {limit} bytes");
+        anyhow::ensure!(
+            body.len().saturating_add(chunk.len()) <= limit,
+            "{what} ({}) answered more than {limit} bytes",
+            status
+        );
         body.extend_from_slice(&chunk);
     }
     Ok(body)

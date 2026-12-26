@@ -6,7 +6,7 @@ use tokio::net::TcpListener;
 
 use super::*;
 
-/// A body of `length` bytes served whole, with its length declared, from a loopback port.
+/// `body` served whole, with its length declared, from a loopback port.
 async fn serve(body: Vec<u8>) -> (String, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -45,13 +45,18 @@ async fn a_body_of_exactly_the_limit_is_taken_and_one_byte_more_is_refused() {
 async fn a_body_that_declares_no_length_is_cut_off_where_it_passes_the_limit() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
+    // Twice the limit in chunks, then the end: a read with no streaming check takes it whole and the test fails
+    // cleanly, where an endless body would fill memory.
     let task = tokio::spawn(async move {
         let (mut stream, _) = listener.accept().await.unwrap();
         let mut request = [0u8; 4096];
         let _ = stream.read(&mut request).await;
         let _ = stream.write_all(b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n").await;
         let chunk = format!("400\r\n{}\r\n", "1".repeat(1024));
-        while stream.write_all(chunk.as_bytes()).await.is_ok() {}
+        for _ in 0..8 {
+            let _ = stream.write_all(chunk.as_bytes()).await;
+        }
+        let _ = stream.write_all(b"0\r\n\r\n").await;
     });
     let error = format!("{:#}", read(&url, 4096).await.unwrap_err());
     task.abort();

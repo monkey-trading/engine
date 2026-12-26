@@ -84,8 +84,8 @@ impl Standby {
     }
 }
 
-/// The most bytes of a vouch reply: two addresses, a PQ key id and two signatures, the ML-DSA-65 one 3,309 bytes, in
-/// base64 JSON. 64 KiB is over ten times it.
+/// The most bytes of a vouch reply: an address, the voucher's ML-DSA-65 public key (1,952 bytes) and signature (3,309
+/// bytes) in base64 and an ECDSA signature in hex, about 7.3 KB of JSON. 64 KiB is about nine times it.
 const MAX_VOUCH_BYTES: usize = 64 * 1024;
 /// The most bytes of a refused vouch's text kept in an error.
 const EXCERPT_BYTES: usize = 1024;
