@@ -37,10 +37,11 @@ clock reads. On that host, each guest of the `dev` variant serves an attestation
 carries the launch digest in that variant's `measurement.json`, and binds the bundle that the server
 serves.
 
-A release is an image built from a tagged commit, with the configurations that it runs with, as
-[Release](#release) describes. `engine verify-attestation` verifies each report up to AMD's root,
-against a release with no firmware floor. A release's firmware floor is the lowest firmware and
-microcode security versions that it accepts for a processor.
+A release is the image built from a tagged commit, the browser verifier, the configurations that the
+trading server runs with and a manifest, as [Release](#release) describes. A release's firmware
+floor is the lowest firmware and microcode security versions that it accepts for a processor. On the
+EPYC 8224P host, `engine verify-attestation` verifies each `dev` guest's report up to AMD's root,
+against a release with no firmware floor.
 
 The EPYC 8224P host's firmware is below the floor that the release configurations set for its
 processor, so a release at that floor rejects its guests. The production variant launches on the
@@ -160,8 +161,8 @@ The host needs:
   bit 8);
 - a KVM host kernel that offers Secure TSC to SNP guests, such as Linux 6.18;
 - a QEMU whose `sev-snp-guest` object has the `secure-tsc` property. QEMU's 11.2.0 release
-  candidates have it, and no release up to 11.1.3 does. The property is QEMU's commit
-  [`a26f9b975d5c`](https://gitlab.com/qemu-project/qemu/-/commit/a26f9b975d5c).
+  candidates have it, and no release up to 11.1.3 does. QEMU's commit
+  [`a26f9b975d5c`](https://gitlab.com/qemu-project/qemu/-/commit/a26f9b975d5c) added the property.
 
 [SEV-SNP host](../ops/runbooks/sev-snp-host.md) sets up such a host, checks it with
 `scripts/snp-host-check.sh`, and launches the image with `scripts/snp-launch.sh`, which builds the
@@ -276,7 +277,7 @@ them as a GitHub release. Its files are these:
 | `vmlinuz`, `initramfs.cpio.gz`, `OVMF.fd`, `measurement.json`, `SHA256SUMS` | The production image, as [Build](#build) describes |
 | `engine_verify_bg.wasm`, `engine_verify.js`, `engine_verify.d.ts`, `engine_verify_bg.wasm.d.ts`, `package.json` | The browser verifier's npm package, which `scripts/build-wasm-verifier.sh` builds |
 | `engine-verify.SHA256SUMS` | The SHA-256 of the browser verifier's files |
-| `production.toml`, `staging.toml`, `staging-b.toml`, `staging-c.toml` | The configuration of each deployment and operator, one for each file in [config/release/](../config/release): that file followed by `config/benchmark-publishers.toml` and `config/production-genesis.toml` |
+| `production.toml`, `staging.toml`, `staging-b.toml`, `staging-c.toml` | The configuration of each deployment and operator. Each is a file in [config/release/](../config/release), followed by `config/benchmark-publishers.toml` and `config/production-genesis.toml`. |
 | `release.toml` | The manifest that `engine verify-attestation` checks a production attestation against |
 | `release-staging.toml` | The manifest for staging's configurations, whose CPU floor is lower than production's |
 
@@ -434,9 +435,9 @@ The steps below change the live system, and each needs its own approval.
    `setCurrentRelease(<launch_digest>, <config_sha256>)` through its timelock. Use
    `measurement.json`'s 48-byte `launch_digest`, and the SHA-256 of the environment's
    configuration, which `release.toml` lists.
-3. Execute it once the timelock's delay has passed, and wait until the block that executed it is
-   final. **From then on, the running release keeps processing commands, but would reject its own
-   keys after a restart.**
+3. Execute the scheduled call once the timelock's delay has passed, and wait until the block that
+   executed it is final. **From then on, the running release keeps processing commands, but would
+   reject its own keys after a restart.**
 4. Boot the new release's VM with the running release's `tee.sealing.handover.listen` address in
    `/data/predecessor`. When the new release takes office through an election in the operator
    registry, leave that file out. The new release then finds the outgoing operator's endpoint in the
@@ -445,10 +446,11 @@ The steps below change the live system, and each needs its own approval.
 5. The running release checks the new release's report, and stops processing commands. It hands
    over the keys, and every log segment past the new release's last entry. The new release writes
    them to disk and confirms, and the running release then powers off.
-6. If the transfer fails a check, the new release rejects it before it sends the confirmation. The
-   running release then stays stopped and serves the next attempt, and the new release retries its
-   start. **Do not shut the running release down at that point. Its own copy of the keys no longer
-   opens, so after a shutdown it could not serve the next attempt.**
+6. If the transfer fails for any reason before the new release confirms it, the running release
+   stays stopped and serves the next attempt, and the new release retries its start. The new release
+   rejects a transfer that fails its checks before it sends the confirmation. **Do not shut the
+   running release down at that point. Its own copy of the keys no longer opens, so after a shutdown
+   it could not serve the next attempt.**
 7. If the new release reports `handover_unconfirmed`, wait until the running release has powered
    off. Then start the new release again.
 8. The old release's sealed copy of the keys stays on its disk, but never opens again. A server

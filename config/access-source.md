@@ -15,12 +15,17 @@ This page has these sections:
 - [Screening slots and admission budgets](#screening-slots-and-admission-budgets)
 - [Promotion and rollback](#promotion-and-rollback)
 
+The engine is the part of the trading server that applies the trading rules. The trading server
+records each instruction that it processes as a command in a public log, which anyone can replay.
+The host is the machine that the trading server runs on, which controls its clock, disk and network.
+
 Under protocol version V24 and later, a trading account signs a professional or eligible-client
 declaration before the engine credits its first deposit or accepts an order. The
 [version list](../crates/core/src/protocol/versions.rs) describes each protocol version.
 
 A new account may deposit before it declares. The deposit stays pending until the account records a
-declaration. The engine then credits the deposit to the account. Declarations, orders,
+declaration, unless a confirmed sanction holds it first. The engine then credits the deposit to the
+account. Declarations, orders,
 withdrawals and withdrawal reissue requests each require a fresh screening decision about the
 account and the client's peer, the network address that the request came from.
 
@@ -138,7 +143,8 @@ Besides its other checks, the engine rejects evidence whose time is out of range
 records it in the log. The engine rejects evidence in either of these cases:
 
 - `observed_at` is more than one second after the command's timestamp (`MAX_EVIDENCE_LEAD_MS`).
-  Evidence may lead by up to one second, because the host clock that stamps commands may lag the
+  Evidence may lead by up to one second, because the host clock that gives commands their
+  timestamps may lag the
   source's clock. Venue quotes get the same lead.
 - The evidence is older than the recorded limit at the command's timestamp, including the time spent
   waiting in queues.
@@ -186,17 +192,19 @@ for a deposit can never be read as one for an account, or the reverse.
 
 A deposit's request hash binds the full deposit input, including its chain reference, amount and
 funding address. An API action's decision binds the account, and the source screens the peer that
-its query names. `crates/core/tests/fixtures/access-eip712.json` holds signing test vectors,
-generated apart from the engine. They give one decision of each form, and the declarations, with the
-test key that signs them.
+its query names.
+
+`crates/core/tests/fixtures/access-eip712.json` holds signing test vectors, generated apart from the
+engine. They give one decision of each form and a signed declaration request, with the test key that
+signs them.
 
 Each key that signs for an account has a nonce, a counter that each of its signed requests uses
 once.
 
 The engine also accepts, for one action, a decision that names the digest of that signed action,
 including its nonce and expiry. A log under protocol versions up to V84 accepts only that form. On
-such a log, the trading server queries the source that way, and keeps no decision, until it first
-sees the log at V85.
+such a log, the trading server queries the source that way, and keeps no decision. It starts keeping
+decisions once the log runs under protocol version V85 or later.
 
 ## Reused decisions
 
@@ -214,7 +222,7 @@ The server keeps a decision only when all of these hold:
 
 - the recorded source signed it, under the recorded domain;
 - it names the account, with no payer and no `request_hash`;
-- it is stamped no more than one second ahead of the server's clock.
+- its `observed_at` is no more than one second ahead of the server's clock.
 
 The server attaches a decision only while at least a tenth of the freshness limit remains. Under a
 30-second limit, that is while the decision is at most 27 seconds old. The engine's check at the
@@ -227,8 +235,11 @@ decision replaces an older one, never the reverse.
 The server refreshes a decision in the background for a pair that sent a request within the last
 freshness limit, such as the last 30 seconds. It refreshes early enough for two attempts before the
 decision stops being attached. Each attempt allows `access.timeout`, plus one turn of the refresh
-loop. The loop turns once every twentieth of the freshness limit, between 50 ms and 1 second. The
-server refreshes no sooner than halfway through the decision's attachable life.
+loop.
+
+The loop turns once every twentieth of the freshness limit, between 50 ms and 1 second. The server
+refreshes no sooner than halfway between the decision's arrival and the time that it stops being
+attached.
 
 A trader who keeps sending requests therefore does not wait for the source. With a 30-second limit
 and a 2-second timeout, a decision observed as it arrives is refreshed 21 seconds later. A refresh
@@ -282,15 +293,20 @@ engine records the declaration only on verified, fresh, allowed and clear eviden
 
 A declaration from the United States or a sanctioned jurisdiction is rejected. So is one with
 unknown, unavailable, stale, mismatched or forged evidence. The public log records the rejection
-with its reason (`eligibility_rejected`), and the declaration uses its nonce. Any deposit for the
-account stays pending until the account records a declaration.
+with its reason (`eligibility_rejected`), and the declaration uses its nonce.
 
-The account may declare again. Each attempt counts against its rate. Unless the account has a
-pending deposit, each attempt also counts against its client's share of fresh-account admissions,
-and against the shared budget.
+Any deposit for the account stays pending. If the worker's re-screen finds a confirmed sanction, it
+holds the deposit instead, as
+[Pending retries, holds, reconciliation and monitoring](#pending-retries-holds-reconciliation-and-monitoring)
+describes.
+
+The account may declare again. Each attempt counts against the account's request rate. Unless the
+account has a pending deposit, each attempt also counts against its client's share of fresh-account
+admissions, and against the shared budget.
 
 A deposit made after a recorded declaration is credited to the account at its first screening. A
-deposit made without one stays pending, so funds sent straight to the vault are never stuck. The
+deposit made without one stays pending, unless a confirmed sanction holds it, so funds sent straight
+to the vault are never stuck. The
 next retry after a recorded declaration credits it to the account.
 
 A session key is a short-lived key, registered by the account's wallet, that signs orders and
@@ -330,18 +346,22 @@ state, which it posts on chain.
 
 Screening at placement covers a working limit or stop order until it fills or is cancelled. The
 order is not screened again when it triggers. An order placed under protocol versions up to V23 was
-admitted under that version's rules, and is settled in the same way. Liquidation and client
-cancellation remain available.
+admitted under that version's rules, and is not screened again when it triggers either. Liquidation
+and client cancellation remain available.
 
-A withdrawal reissue request (`POST /v1/accounts/{address}/withdrawals/{nonce}/reissue`) signs an
-approved payout again without a command in the log. Its screening is therefore judged at the
-trading server's trusted time, and is not recorded in the log. Trusted time is the clock that the
-trading server checks against public time servers.
+In answer to a withdrawal reissue request
+(`POST /v1/accounts/{address}/withdrawals/{nonce}/reissue`), the trading server signs a new
+authorization for an approved payout, without a command in the log. Its screening is therefore
+judged at the trading server's trusted time, and is not recorded in the log. Trusted time is the
+clock that the trading server checks against public time servers.
 
 A rejected reissue gets a `403` that carries the same screening reason that a withdrawal would get.
 The approved amount stays deducted from the account, and its payout stays unpaid and held. The
-account may ask again once screening clears it. A signing key rotation, which has no client request
-to screen, replaces only an authorization that is still usable.
+account may ask again once screening clears it.
+
+After the signing key is replaced, the trading server reissues, without screening, only the
+withdrawal authorizations that are still usable. An expired authorization is reissued only when its
+account sends a reissue request, which is screened.
 
 ## Pending retries, holds, reconciliation and monitoring
 
@@ -370,8 +390,9 @@ screens at most eight, in a fair circular scan. It skips deposits whose account 
 screening that fails, or that still classifies a subject as unknown, changes nothing, and is not
 recorded in the log.
 
-About once a minute while retries are quiet, the worker also re-screens up to eight deposits whose
-account has not declared. It holds any of them with a confirmed sanction, and leaves the others
+Every twelfth turn, the worker also re-screens up to eight deposits whose account has not declared.
+That is about once a minute while turns run every five seconds, and less often while the wait has
+grown. It holds any of them with a confirmed sanction, and leaves the others
 pending.
 
 When a retry recorded in the log carries evidence that still fails verification, the turn ends and
@@ -499,8 +520,9 @@ are the only limit on what a wallet can add for free:
   `request_nonces` is kept permanently, so that a pruned key keeps its replay protection. Each later
   registration of a new address adds one.
 - All clients together therefore add at most `shared.per_minute` x 1,440 commands a day, plus the
-  burst. They add twice that in state entries, from fresh wallets that each declare and register
-  once. Declarations alone make at most twice as many calls to the source as there are commands.
+  burst. They add at most twice that in state entries, which wallets reach when each declares and
+  registers once. Declarations alone make at most twice as many calls to the source as there are
+  commands.
 - One client adds at most `per_client.per_minute` x 1,440 commands a day, plus its burst.
 
 When it loads the configuration, a production build rejects a budget whose rate or burst is above
@@ -516,14 +538,15 @@ At the production values, all clients together add at most 86,520 commands a day
 1,265 bytes a declaration and 896 a registration, that is about 93 MB of log when 43,260 wallets
 each declare and register once. If every command is a declaration, it is about 109 MB.
 
-They also add at most 173,040 state entries, from at most 43,260 wallets that each declare and
-register once. They make at most 173,040 calls to the source, when every command is a declaration.
-One client adds at most 17,286 commands a day.
+All clients together also add at most 173,040 state entries, from at most 43,260 wallets that each
+declare and register once. They make at most 173,040 calls to the source, when every command is a
+declaration. One client adds at most 17,286 commands a day.
 
-Five clients using their whole share take the shared refill, and 20 clients using their whole burst
-empty the shared burst. New wallets can then be rejected for as long as those clients keep going.
-Anyone rejected sees 429 `too many new wallets are being set up; try again later` with
-`Retry-After`. The request used no nonce, so it stays valid to send again until its expiry.
+Five clients using their whole share use tokens as fast as the shared budget refills, and 20 clients
+using their whole burst use up the shared burst. New wallets can then be rejected for as long as
+those clients keep going. Anyone rejected sees 429
+`too many new wallets are being set up; try again later` with `Retry-After`. The request used no
+nonce, so it stays valid to send again until its expiry.
 
 A wallet with a pending deposit has paid at least the vault's 10 USDC minimum for it. Its
 declaration therefore takes nothing from the client's share or the shared budget. The declaration
@@ -546,10 +569,10 @@ at most two calls to the source. These declarations, and their calls to the sour
 what the unpaid budgets allow.
 
 Each paid wallet costs a deposit of at least 10 USDC, which it recovers once it declares from an
-allowed region. Past any of the three paid buckets, a paid wallet gets the same 429 and is told to
-try again later. Only the budget that all paid declarations share raises an alert,
-`api_paid_declaration_budget_full`, a Warning raised at most once a minute. A paid wallet's
-session-key requests take from both unpaid budgets.
+allowed region. When any of the three paid buckets has no token left, a paid wallet gets the same
+429, `too many new wallets are being set up; try again later`. Only the budget that all paid
+declarations share raises an alert, `api_paid_declaration_budget_full`, a Warning raised at most
+once a minute. A paid wallet's session-key requests take from both unpaid budgets.
 
 While the shared budget is exhausted, a pending deposit's wallet can still declare and be credited,
 and credited accounts are unaffected. While the shared budget stays exhausted,
