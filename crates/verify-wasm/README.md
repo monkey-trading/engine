@@ -45,9 +45,10 @@ verifyResponse(expected, 'GET', '/v1/markets', new Uint8Array(), response.status
 | `verifyResponse(expected, method, pathAndQuery, requestBody, status, signature, pqSignature, time, seq, echoedChallenge, body)` | Checks a response from the request as sent, the status, the five `X-Engine-*` header values (`null` when absent) and the body as received. It checks the ECDSA signature first, then the ML-DSA-65 signature. |
 | `FrameVerifier(expected, pathAndQuery, heartbeatIntervalMs?)`, `.verifyFrame(text, nowMs)`, `.confirmPoint(text, nowMs)`, `.check(nowMs)`, `.confirmed`, `.confirmedOffset`, `.unconfirmedFrom` | Checks each frame's text in the order received, at `nowMs` on the page's monotonic clock (`performance.now()`), and returns the message. It checks each frame's ECDSA signature, and at chain points the ML-DSA-65 signature, under the expected identity. `confirmed` is the last frame that a chain point covered, which a page may hold as final. The rules that reject a connection follow the table. |
 
-A chain point is a frame, or a bare message, that carries an ML-DSA-65 signature over one frame's
-digest. The signature covers that frame and every frame before it on the connection, as the
-[wire README](../wire/README.md) describes.
+A bare message is one that the server sends on its own, outside any frame. A chain point is a frame,
+or a bare message, that carries an ML-DSA-65 signature over one frame's digest. The signature covers
+that frame and every frame before it on the connection, as the [wire README](../wire/README.md)
+describes.
 
 `FrameVerifier` rejects the connection in these cases:
 
@@ -56,8 +57,9 @@ digest. The signature covers that frame and every frame before it on the connect
   interval plus 2 s;
 - when 512 frames wait for a chain point.
 
-When the page gives no heartbeat interval, `FrameVerifier` takes 5,000 ms. `check` on the page's
-timer finds the second case too. Once one frame fails, every later frame fails too.
+When the page gives no heartbeat interval, `FrameVerifier` takes 5,000 ms. `check`, run on the
+page's timer, also detects a frame that has waited past the time limit. Once one frame fails, every
+later frame fails too.
 
 The server keeps trusted time, a time that it takes from signed Roughtime readings. It sends a bare
 chain point when it loses trusted time, and before a message of 64 KiB or more. A page passes each

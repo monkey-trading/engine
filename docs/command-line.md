@@ -3,23 +3,23 @@
 
 This page describes the options of the `engine` subcommands `run`, `replay`, `carry`, `flow-report`,
 `exit-proof` and `admin`. It also gives the metrics that an operator watches under load, and the
-secrets that a development build, one built without the `production` feature, may read from the
-environment.
+secrets that a development build may read from the environment. A development build is one built
+without the `production` feature.
 
 The [`engine-node` README](../crates/node/README.md) lists every subcommand, and
 `engine <command> --help` lists each command's options. Configuration keys and commands call a
 running trading server a node. The trading server runs inside an enclave, a virtual machine whose
-memory the host machine can neither read nor change.
+memory the host machine can neither read nor change. A log's genesis is the commands that start it.
 
 ## `engine run`
 
 `engine run` runs the trading server. It takes these options:
 
 - `--new-key` creates and seals new keys for a release that has none. Sealing encrypts a key so that
-  only the same release, running on the same processor, can open it. **The vault must then register
+  only the same release can open it, and only on the same processor. **The vault must then register
   the new signing key, so use `--new-key` only for a first deployment or after a compromise.**
-- `--predecessor <host:port>` takes the keys from the running release, once the vault makes this
-  release current.
+- `--predecessor <host:port>` makes the release being started take the keys from the running
+  release at that address. The vault must first make the release being started current.
 - `--standby` follows the current operator as a standby copy.
 - `--frozen` rejects every client `POST` and `DELETE` request with 503, while reads and the stream
   still answer. A move to a new vault starts a new log. Before the move, the old log's trading
@@ -59,9 +59,9 @@ log. `--log` names the log, in any of these forms:
 - a log directory, a downloaded archive or a single log file;
 - the archive at a trading server's URL, which the replay downloads through the server and the
   bucket that the server redirects to;
-- a log's place in the archive's bucket, which the replay reads from the bucket alone. `--seq` and
-  `--state-root` then give the vault's latest checkpoint, its `latestSeq` and `latestRoot`. The
-  replay reads the log from the bucket up to that checkpoint.
+- a log's URL in the archive's bucket, `<public origin>/log/<chain id>/<vault>/`, which the replay
+  reads from the bucket alone. `--seq` and `--state-root` then give the vault's latest checkpoint,
+  its `latestSeq` and `latestRoot`. The replay reads the log from the bucket up to that checkpoint.
 
 The enclave signs each command. A command's seal is the enclave's signature over a chained digest of
 the command, its timestamp and its events. A run is the longest stretch of consecutive commands,
@@ -85,9 +85,9 @@ The main options are these, and `engine replay --help` lists every option:
 - `--signer` pins one signing key, and `--pq-key` names that key's ML-DSA key file.
 - `--every-seal` checks every seal in full, on one thread per core, or on the number of threads that
   `--replay-workers` names.
-- `--snapshots <dir>` replays a log directory in ranges, several at once, from a directory of daily
-  snapshots. A trading server with `[daily_snapshots]` serves them at `/v1/archive/snapshots/`.
-  `--jobs` sets how many ranges run at once.
+- `--snapshots <dir>` replays a log directory in ranges that run in parallel, from a directory of
+  daily snapshots. A trading server with `[daily_snapshots]` serves them at
+  `/v1/archive/snapshots/`. `--jobs` sets how many ranges run at once.
 - `--snapshots` also takes the server's URL. The replay then downloads each listed snapshot through
   the server and the bucket that the server redirects to.
 - `--carry-source <log>` also checks a log whose genesis carried another log's state. It checks the
@@ -97,6 +97,9 @@ The main options are these, and `engine replay --help` lists every option:
   a server keeps on its host once its archive holds the rest. The option takes the segments from
   the bucket that the configuration's `[archive]` names.
 - `--carry-source-archive-config` does the same for the carry source.
+- `--custody-config <node config>` names a trading server's configuration, and checks the log's
+  signing keys against the history that its vault has finalized. It requires `--signer`, and does
+  not go with `--attestation`.
 - `--micro-steps` runs every command again unit by unit, as a replay dispute dissects it. It prints
   each command's units and the most entries that one of its units read. The paragraphs after this
   list describe disputes and units.
@@ -104,8 +107,8 @@ The main options are these, and `engine replay --help` lists every option:
   [protocol version](../crates/core/src/protocol/versions.rs) V116 and later.
 
 With `--snapshots`, each snapshot is checked against its checkpoint's signed root. With
-`--custody-config` too, each snapshot's hybrid signature is checked against the key pair that the
-vault records for its signer epoch. A hybrid signature is an ECDSA signature and an ML-DSA-65
+`--custody-config` as well, each snapshot's hybrid signature is checked against the key pair that
+the vault records for its signer epoch. A hybrid signature is an ECDSA signature and an ML-DSA-65
 signature over the same data. A signer epoch is a period in which the vault accepts one signing key
 pair.
 
@@ -113,11 +116,15 @@ Each range checks its seals as a whole replay does, against the keys that `--att
 `--signer` and `--pq-key` name. With `--every-seal`, each range uses `--replay-workers` threads of
 its own.
 
-A replay dispute is the way to challenge a checkpoint whose root the published commands do not
-produce. It narrows the disagreement to one command, and then to one unit of that command, a step
-that a proof can check. With `--micro-steps`, the units of each command must together release the
-events that the log holds for that command, and end at the command's digest in the log. The state at
-each checkpoint must have that checkpoint's root.
+A replay dispute would challenge a checkpoint whose root the published commands do not produce. It
+narrows the disagreement to one command, and then to one unit of that command, a step that a proof
+can check. No dispute contract or prover runs one yet, as
+[Replay disputes](security-model.md#replay-disputes) describes. `engine replay` makes the same
+checks on the replaying machine.
+
+With `--micro-steps`, the units of each command must together produce the events that the log holds
+for that command. Their chained digest must equal the command's digest in the log. The state at each
+checkpoint must have that checkpoint's root.
 
 A witness is the part of the state that a unit reads, proven against the state root. With
 `--witness`, the witness holds the state of the accounts that an honest side of a dispute lists. It
@@ -135,8 +142,8 @@ counts the rejected units, and prints how many there were.
 ## `engine carry`
 
 `engine carry` builds the carry file from a published log's checkpoint, and prints what it carries.
-A move to a new vault starts a new log. The new log's genesis, the commands that start it, takes
-from the carry file each account's MONKEY entitlement and every bug bounty award.
+A move to a new vault starts a new log. The new log's genesis takes from the carry file each
+account's MONKEY entitlement and every bug bounty award.
 
 The file also holds the source log's total amount staked, and the block up to which the source read
 the staking contract. The new log reads the contract's events again, from the contract's deployment
@@ -148,26 +155,30 @@ as `engine replay` does.
 
 ## `engine flow-report`
 
-`engine flow-report` measures how a research piece's trading ideas fared after publication. Each of
-the piece's legs is a market and a side. The report collects the trades on those legs from the
-piece's publication on, and compares them with the same legs' trades in the window before
-publication, the baseline. It names no account.
+`engine flow-report` measures how a research piece's trading ideas fared after publication. A
+research piece is a published market analysis. Each of the piece's legs is a market and a side. The
+report collects the trades on those legs from the piece's publication on, and compares them with the
+same legs' trades in the window before publication, the baseline. It names no account.
 
 The index is the price that the trading server computes from the venues' quotes. The report measures
 each trade's markout, which compares the index when the trade filled with the index at a later time.
-The horizon is how long after the fill that later time is. The report's horizons are 5 seconds, 1
-hour and 1 day, and it reads the index at the first command at or after each horizon.
+The horizon is how long after the fill that later time is, and the report's horizons are 5 seconds,
+1 hour and 1 day.
+
+The report settles each horizon at the first command, at or after the horizon, that measures
+markouts while the market has an index. That command's index sets the markout. If no such command
+comes within 5 seconds of the horizon, the report marks the market as unable to trade at the
+horizon.
 
 The trading server's toxicity score rates each account by the markouts of its fills at 5 seconds.
 The report computes each markout as the score does, and clamps it to 1,000 basis points either way.
-A basis point is a hundredth of a percent. Where the report cannot measure a markout, it
-says why:
+A basis point is a hundredth of a percent. Where the report cannot measure a markout, it says why:
 
 - the market could not trade at the horizon;
 - the log ends before the horizon;
 - for a trade before publication, the horizon ends after the piece was published;
-- for a trade before publication, the first command at or after the horizon, whose index sets the
-  markout, comes at or after publication.
+- for a trade before publication, the command that settles the horizon comes at or after
+  publication.
 
 In the last two cases, that horizon's markout is left out of the baseline's mean for that horizon.
 The trade's other horizons still count.
@@ -190,15 +201,17 @@ The report applies the log's commands, but does not check the log's signatures o
 ## `engine exit-proof`
 
 `engine exit-proof` builds, from a published log alone, the proofs and vault calls with which an
-account claims its funds through the vault's exit. If the trading server stops posting checkpoints
-for long enough, anyone can start the exit. Each account then registers its claim against the latest
-checkpoint past its challenge window. The vault pays the registered claims in proportion from the
-funds that it holds, clients' claims before distributions.
+account claims its funds through the vault's exit. The log can be a directory, a trading server's
+URL, or the archive's bucket alone.
 
-The log can be a directory, a trading server's URL, or the archive's bucket alone.
+If the trading server stops posting checkpoints for long enough, anyone can start the exit. A
+checkpoint's challenge window is the time in which anyone can dispute it. Each account then
+registers its claim against the latest checkpoint whose challenge window has passed. The vault pays
+the registered claims in proportion from the funds that it holds.
 
-A checkpoint's challenge window is the time in which anyone can dispute it. The checkpoint store is
-the vault's contract that keeps its checkpoints.
+Distributions are the USDC that the house owes its stakers and other recipients from its surplus.
+Clients' claims rank before distributions. The checkpoint store is the vault's contract that keeps
+its checkpoints.
 
 `--seq` names the exit's checkpoint. That is the vault's `exitSeq`, or, before the exit starts, the
 `seq` that the store's `latestPastWindow()` returns. Before the exit, that call must also return
@@ -208,10 +221,10 @@ root is the vault's `exitRoot`, or the `root` that `latestPastWindow()` returns.
 ## `engine admin`
 
 `engine admin` signs the operator's administrative instructions, and submits them over TLS pinned to
-the attested key. With `--ledger`, it signs on a Ledger, in a build with the `ledger` feature, which
-the release image does not include. Without `--ledger`, `engine admin` reads
-the key from `--key-file`, or else from the file that `OPERATOR_KEY_FILE` names, or else from
-`OPERATOR_KEY`.
+the attested key. With `--ledger`, `engine admin` signs on a Ledger. `--ledger` works only in a
+build with the `ledger` feature, and the release image is built without it. Without `--ledger`,
+`engine admin` reads the key from `--key-file`, or else from the file that `OPERATOR_KEY_FILE`
+names, or else from `OPERATOR_KEY`.
 
 When the configuration names `operator.pq_public_key`, `engine admin` also signs with the operator's
 ML-DSA-65 key. That key is in the passphrase-encrypted file that `--pq-key-file` or
