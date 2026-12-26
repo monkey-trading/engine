@@ -175,6 +175,7 @@ The watcher reads a posted checkpoint's or log head's signed form from the input
 that posted it. It takes that form only when both signatures verify as `FaultProof` verifies them.
 The ECDSA signature must recover the epoch's signing key. The vault's ML-DSA-65 verifier must accept
 the ML-DSA-65 signature. The watcher asks the verifier through a majority of its custody providers.
+
 If a reorganisation gives the epoch another signing key, or moves the posting to another block, the
 watcher reads the form again.
 
