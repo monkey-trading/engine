@@ -72,6 +72,7 @@ needs its own approval, and an approval for one step does not cover the next.
   offers none, so one on the new release cannot follow it. One on an earlier release still follows one on
   the new release, whose API serves a client without ML-KEM. Never stop the operator in effect to upgrade:
   its keys are sealed per release and pass only from a running predecessor.
+
   0. With rotation on, have the timelock approve the new release for every candidacy in the rotation set
      in one batch, at least the timelock's delay before step 1. Use one `setReleaseApproval` call for each
      candidacy, with that candidacy's own digest and configuration hash, as
