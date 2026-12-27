@@ -2042,7 +2042,7 @@ When an exit with a root starts, the vault does the following with the exit term
 4. It reserves the held principal, and refunds none of it.
 5. It reserves a refund for the deposit at each listed missing id below the cursor, if that deposit
    has a payer. The refund is the amount in the vault's own deposit record.
-6. It totals its own records of every deposit in the span, booked surpluses included. It subtracts
+6. It totals its own records of every deposit in the span, including booked surpluses. It subtracts
    the receipt principal, and the listed ids' principal as its own records hold it, from that total.
    What is left is the remainder.
 7. It reserves the larger of the remainder and the unlisted principal. The vault keeps that reserve
@@ -2211,7 +2211,9 @@ Known limits:
 - A faulty or compromised trading server could sign a root during the signing hold. If that root has
   more than 64 missing ids, the terms list only the lowest 64. A deposit at a missing id that they
   do not list is neither refunded nor paid as a claim. Its principal stays in the vault, in the
-  reserve that step 7 of [the exit terms](#the-exit-terms) sets.
+  reserve that step 7 of [the exit terms](#the-exit-terms) sets. That reserve can fall short when a
+  receipt in the root claims more than the vault's record at its id. It is made whole once anyone
+  proves that mismatch during the claim window.
 - During a daily turn whose set names two or more members, each withdrawal needs a check by another
   member. The enclave signs a withdrawal only after such a check covers its approval.
   [The log check before withdrawals](#the-log-check-before-withdrawals) describes it.
