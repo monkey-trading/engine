@@ -440,7 +440,9 @@ an index: load only the rule whose hint matches the current action.
   target included, by the decoder's unknown variant (`guest/version.rs`, `GuestError::VersionAhead`); `Inputs` gives the
   inputs of a log's selected units from a replay, each with its native statement (`guest/inputs.rs`),
   `tests/guest.rs` runs every unit of every reference log from `V116` through the guest's input to the whole replay's
-  claim, and `examples/guest_inputs.rs` writes each kind's input of a reference log for CI's guest job. `impl Engine` is split by area (`engine/mod.rs`
+  claim, and `examples/guest_inputs.rs` writes each kind's input of a reference log for CI's guest job; `tests/guest_budget.rs`
+  (ignored; `tests/guest_budget/`) writes the inputs of the guest's per-step budget, a state with the most markets at every size
+  cap and the most binary strikes, two families on it, and each kind's first unit on the launch book. `impl Engine` is split by area (`engine/mod.rs`
   for state and dispatch with house NAV and exposure caps in `engine/house.rs`, per-market state in
   `engine/market.rs`, `marks.rs`, `execution/`,
   `markouts.rs`, `closeout/` with, from any version, the derived close-out index in `closeout_index/` (a check site
@@ -1976,7 +1978,11 @@ an index: load only the rule whose hint matches the current action.
   TEE trading BTC, every checkpoint binding that release
   (`api/access_tests/guest_scenario.rs`), `engine guest-inputs --each-kind` over its log, each input run in SP1's
   executor to its native statement, and, unless `GUEST_PROVE=0`, three proved on the CPU and verified under the
-  program hash and the checkpoint's release, another release's program and another release refused;
+  program hash and the checkpoint's release, another release's program and another release refused; `guest-budget.sh`,
+  the guest's per-step budget on the SEV-SNP host: engine-core's ignored `guest_budget` tests write the worst fixed part's,
+  two families' and each kind's inputs, each run in SP1's executor for its cycles and proved for its time and memory,
+  against 250 million cycles and the design target of 125 million (`GUEST_BUDGET_PROVE=0`, `GUEST_BUDGET_ACCOUNTS`,
+  `GUEST_BUDGET_SCALE`);
   `dev-custody-indexes.sh`, the committed custody indexes from `V119` in two legs: a dev node on deterministic time holding
   5,000 receipts above the finalised frontier under `V118` restarts onto the latest version, whose activation builds the
   indexes one receipt a unit, a credit, a reversal and a replacement read only their own receipts by the read tracker's
@@ -2756,6 +2762,9 @@ Run from the repo root:
   its step natively: `cargo test -p engine-core --lib guest` and `cargo test -p engine-core --test guest`; its lockfile:
   `scripts/check-guest-deps.sh`; its dev scenario: `./scripts/dev-guest.sh` (`GUEST_PROVE=0` on a machine with less than
   about 28 GiB of memory, which runs every input in SP1's executor and proves none)
+- The guest's per-step budget (`guest/README.md`): `scripts/guest-budget.sh [out dir]` on the SEV-SNP host builds the guest, writes the
+  inputs with `cargo test --release -p engine-core --test guest_budget -- --ignored --nocapture` (`GUEST_BUDGET_DIR`,
+  `GUEST_BUDGET_ACCOUNTS`, `GUEST_BUDGET_SCALE`), executes and proves each, and prints a table against the budget
 - Committed custody indexes dev scenario: `./scripts/dev-custody-indexes.sh` (needs Cargo, Forge, Anvil and installed
   Soldeer dependencies; a dev node's activation over 5,000 receipts above the frontier and custody commands reading their
   own receipts, then an Anvil node's activation over its deposits and its API's exit proof against `previewClaim`)

@@ -4,6 +4,7 @@
 // Each test binary uses a different subset of these helpers.
 #![allow(dead_code)]
 
+pub mod at_caps;
 pub mod batch;
 pub mod binaries;
 mod client;

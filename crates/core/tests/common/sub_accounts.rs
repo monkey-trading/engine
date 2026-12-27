@@ -106,7 +106,7 @@ fn kind_as(
     kind: OrderKind,
     screened: AccountId,
 ) -> Vec<Event> {
-    let mut request = OrderRequest {
+    let request = OrderRequest {
         account,
         client_id: 7,
         market,
@@ -120,7 +120,12 @@ fn kind_as(
         trail_bps: None,
         guaranteed_stop: false,
     };
-    let nonce = h.engine.next_request_nonce(nonce_account(h, signer, account));
+    place_as(h, signer, request, screened)
+}
+
+/// `signer`'s signed, screened `request`, on the nonce sequence its account uses, with evidence naming `screened`.
+pub fn place_as(h: &mut Harness, signer: &Client, mut request: OrderRequest, screened: AccountId) -> Vec<Event> {
+    let nonce = h.engine.next_request_nonce(nonce_account(h, signer, request.account));
     let expires_at = h.ts + 60_000;
     let hash = eip712::order_hash(&signer.domain, &request, nonce, expires_at);
     request.auth = Some(auth(signer, hash, nonce, expires_at));

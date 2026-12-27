@@ -89,6 +89,62 @@ unit's statement must reach the state that running the whole log reaches. `scrip
 trading server, and runs the guest on each kind of unit of its log. It then proves three of the units and verifies each
 proof. With `GUEST_PROVE=0` it runs every unit but proves none.
 
+## Measuring the per-step budget
+
+A step's proof must fit in the dispute's time and the prover's memory. The guest therefore has a budget of 250 million
+SP1 cycles for any one unit of any instruction. The design target is half of that, 125 million cycles, which takes about 6
+hours to prove at 12,000 to 16,000 cycles a second. `scripts/guest-budget.sh` measures how close the most expensive
+units come to both.
+
+```shell
+scripts/guest-budget.sh out/budget
+```
+
+The script is for the SEV-SNP host, which has 24 cores and about 93 GiB of memory. It builds the guest and the host tool.
+It then runs engine-core's ignored `guest_budget` tests in release, which write three groups of inputs under
+`out/budget/inputs`:
+
+| Group | What its inputs measure |
+| --- | --- |
+| `fixed/` | The part of a step that every unit pays. A witness always carries each market's entries and the rest of the state, so this input is the first unit of a `Tick` on a state with 256 markets. Each market has every size cap filled, a pending listing notice and quotes from 16 sources. The engine also lists as many binary strikes as it allows. |
+| `families/` | The same state with two families, each an owner and ten sub-accounts. Every account holds a position in every market, with levels, working orders up to the 250 a top-tier account may rest, and bets on every strike the house takes. The unit's two lists name one family each, which is the largest pair of lists a step can be given. |
+| `kinds/<case>/` | The first unit of each kind of work in an order, a crash that closes out accounts, the end of an emission period, the end of a staking epoch and a daily rollover. These run on the launch book, which holds 100,000 accounts on 34 markets. |
+
+The tests print the number of strikes and the accounts that the state reached. A cap that the state does not reach
+appears there, for example when the engine lists fewer strikes than its limit of 2,000.
+
+The script then runs the guest on every input in SP1's executor for its cycle count. Proving every input would take days,
+so it proves the `fixed` and `families` inputs and the eight units of `kinds` with the most cycles. It proves them one
+after another under GNU `time`, which measures wall time, CPU time and peak memory. A proof's time follows its cycles.
+The worker settings default to one worker of each kind, as in `scripts/dev-guest.sh`, and the `SP1_WORKER_` variables
+override them.
+
+| Variable | Effect |
+| --- | --- |
+| `GUEST_BUDGET_PROVE=0` | Runs each input in the executor and proves none, which needs little memory. |
+| `GUEST_BUDGET_PROVE_TOP` | Sets how many of the `kinds` inputs with the most cycles are proved. The default is 8. |
+| `GUEST_BUDGET_ACCOUNTS` | Sets the launch book's size. The default is 100,000. |
+| `GUEST_BUDGET_SCALE` | Shrinks the fixed part and the families to a per cent of their size, for a check on a small machine. |
+
+The run takes about a day, because each proof takes hours at the speed that the table reports. The `fixed` and
+`families` proofs are the longest. Building the 100,000-account book for each case takes a few minutes and several
+gigabytes. A compressed proof needs about 28 GiB of memory with the default settings, and the inputs and the build need
+a few gigabytes of disk. These figures are estimates, so the table, not this page, is the measurement.
+
+The script writes one JSON line per input to `out/budget/results.jsonl`, and one per proof to `out/budget/proofs.jsonl`. It
+ends by printing a table, with the inputs that cost the most cycles first:
+
+```text
+input                          kind          cycles    prove_wall_s  cpu_s    peak_memory  proof_bytes  cycles_per_s  verdict
+fixed/tick.input               fixed         <cycles>  <seconds>     <cpu>    <MiB> MiB    <bytes>      <rate>        within target
+kinds/crash/12-3-prices.input  crash:prices  <cycles>  -             -        -            -            -             within budget
+```
+
+The verdict is `within target` at or under 125 million cycles, `within budget` at or under 250 million, and `OVER BUDGET`
+above that. The cycles of `families` less those of `fixed` are what two families add. A `kinds` input carries only the
+launch book's 34 markets. Its unit costs more on the largest state, by the difference between `fixed` and a `Tick` on the
+launch book.
+
 ## License
 
 Licensed under the Apache License, Version 2.0, whose text is in [LICENSE](../LICENSE).
