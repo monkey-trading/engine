@@ -12,29 +12,46 @@ use crate::vote::chain::{Opening, Quote};
 
 const CONTRACT: Address = Address::repeat_byte(0xaa);
 
-/// The contract's challenges, by id from 1, and whether the next challenge read fails.
+/// The contract's challenges, by id from 1, whether the next challenge read fails, and the challenges as the final block
+/// holds them, the latest's when `None`.
 #[derive(Default)]
 struct World {
     challenges: Vec<Challenge>,
     fail: bool,
+    finals: Option<Vec<Challenge>>,
 }
 
 #[derive(Clone, Default)]
 struct Fake(Arc<Mutex<World>>);
 
-struct Block(Arc<Mutex<World>>);
+/// A block: the latest, or the final one.
+struct Block(Arc<Mutex<World>>, bool);
 
 impl Pin for Fake {
     type Block<'a> = Block;
 
     async fn latest(&self) -> anyhow::Result<Block> {
-        Ok(Block(self.0.clone()))
+        Ok(Block(self.0.clone(), false))
+    }
+
+    async fn finalized(&self) -> anyhow::Result<Block> {
+        Ok(Block(self.0.clone(), true))
+    }
+}
+
+impl Block {
+    fn challenges(&self, world: &World) -> Vec<Challenge> {
+        match (self.1, &world.finals) {
+            (true, Some(finals)) => finals.clone(),
+            _ => world.challenges.clone(),
+        }
     }
 }
 
 impl Reads for Block {
     async fn count(&self, _: Address) -> anyhow::Result<u64> {
-        Ok(self.0.lock().unwrap().challenges.len() as u64)
+        let world = self.0.lock().unwrap();
+        Ok(self.challenges(&world).len() as u64)
     }
 
     async fn challenge(&self, contract: Address, id: u64) -> anyhow::Result<Challenge> {
@@ -42,7 +59,7 @@ impl Reads for Block {
         let mut world = self.0.lock().unwrap();
         anyhow::ensure!(!std::mem::take(&mut world.fail), "no quorum on the read");
         // The contract answers an id it holds no challenge at with an empty one.
-        Ok(world.challenges.get(id as usize - 1).cloned().unwrap_or_default())
+        Ok(self.challenges(&world).get(id as usize - 1).cloned().unwrap_or_default())
     }
 }
 
@@ -205,4 +222,35 @@ async fn a_challenge_that_ended_while_the_node_was_down_is_resolved_at_the_start
     assert!(drain(&mut alerts).is_empty(), "nothing raised for an ended challenge");
     restarted.step().await.unwrap();
     assert!(drain(&mut resolutions).is_empty(), "and it is resolved once");
+}
+
+#[tokio::test]
+async fn an_end_a_reorganisation_undoes_before_it_is_final_raises_the_alert_again() {
+    let (_guard, mut alerts, mut resolutions) = capture_alerts_and_resolutions();
+    let fake = Fake::default();
+    let id = fake.open(40, 0xc1);
+    let mut watch = watch(&fake);
+    watch.step().await.unwrap();
+    assert_eq!(drain(&mut alerts).len(), 1);
+    // The vote resolves at the latest block, while the final block still shows it open.
+    let open = fake.0.lock().unwrap().challenges.clone();
+    fake.0.lock().unwrap().finals = Some(open.clone());
+    fake.end(id, Some(REJECTED));
+    watch.step().await.unwrap();
+    assert_eq!(drain(&mut resolutions).len(), 1, "the end resolves the alert");
+    watch.step().await.unwrap();
+    assert!(drain(&mut resolutions).is_empty() && drain(&mut alerts).is_empty(), "a held end logs nothing again");
+    assert!(watch.ending.contains_key(&id), "and is read again until it is final");
+    // A reorganisation drops the resolution: the challenge is open again and holds the checkpoint again.
+    fake.0.lock().unwrap().challenges = open;
+    watch.step().await.unwrap();
+    let again = drain(&mut alerts);
+    assert_eq!(again.len(), 1, "{again:?}");
+    assert_eq!(again[0]["challenge"], "1");
+    // It ends again, and once the final block shows that, the end is forgotten.
+    fake.end(id, Some(REJECTED));
+    fake.0.lock().unwrap().finals = None;
+    watch.step().await.unwrap();
+    assert_eq!(drain(&mut resolutions).len(), 1);
+    assert!(watch.ending.is_empty(), "a final end is not read again");
 }

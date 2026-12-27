@@ -1097,7 +1097,8 @@ an index: load only the rule whose hint matches the current action.
   and checks a log against kept ranges, `engine replay --published`), the price vote watch (`price_challenges.rs`,
   `[price_vote]`: `PriceVote`'s challenges read through the custody quorum, a start's read reaching back over every
   challenge a page a poll, Warning `price_challenged` for every open one, resolved once it ends or a reorganisation undoes it,
-  or when read ended without being held, as after a restart;
+  or when read ended without being held, as after a restart; an end it saw read again until the final block shows it,
+  so a reorganisation undoing it raises the alert again;
   the node sends nothing), checkpoint posting
   and collateral reconciliation, distributions paid included (`checkpoints/`), every strike the store records read at
   the latest block, each read from `OVERLAP_BLOCKS`, or half its span when less, before the last one's end, and paged

@@ -14,8 +14,8 @@ import {PriceVoteTest} from "./helpers/PriceVoteTest.sol";
 /// Price challenges: a bonded challenge of a logged quote holds its checkpoint while MONKEY stakers commit and reveal
 /// whether the quote lay outside its tolerance, weighted at the block before the challenge, each commitment reserving
 /// what a loss slashes; an outside majority with quorum strikes the checkpoint, an inside majority forfeits the bond to
-/// the inside voters, and anything else forfeits the inconclusive share to every voter that revealed. Losers and silent
-/// voters are slashed into a pool the paid voters share.
+/// the inside voters, and anything else forfeits the inconclusive share: to every voter that revealed with quorum, to
+/// the vault without it. Losers and silent voters are slashed into a pool the paid voters share.
 contract PriceVoteChallengeTest is PriceVoteTest {
     // ── Opening a challenge ──
 

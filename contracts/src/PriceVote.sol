@@ -132,8 +132,9 @@ contract PriceVote {
     /// whose `subject` keys it. Commitments are taken until `commitEnds` and reveals until `revealEnds`, weighted at
     /// `snapshotBlock` by `staking`, against `totalWeight`, under rule set `rulesVersion`; the bond is escrow bond
     /// `bondId`, holding `bond`. Once resolved: the counted weight revealed for each answer and in all, the weight the
-    /// paid voters share by (`payoutWeight`), the USDC the bond forfeited to them, the MONKEY slashed for them so far
-    /// (`pool`), and the member the checkpoint names where an upheld outcome slashes it.
+    /// paid voters share by (`payoutWeight`), the USDC the bond forfeited, the MONKEY slashed so far (`pool`), and the
+    /// member the checkpoint names where an upheld outcome slashes it. Without quorum the forfeit goes to the vault and
+    /// the pool pays no one.
     struct Challenge {
         address challenger;
         uint64 checkpointSeq;
@@ -188,8 +189,11 @@ contract PriceVote {
     uint64 public constant MAX_PERIOD = 7 days;
     /// @notice The most a reference window's bound may be, in seconds.
     uint32 public constant MAX_WINDOW = 1 hours;
-    /// @notice The gas a strike that paused the vault keeps for the promotion it asks for, as `FaultProof` keeps.
-    uint256 public constant PROMOTION_GAS = 3_000_000;
+    /// @notice The gas a strike that paused the vault keeps for the promotion it asks for, as `FaultProof` keeps: the
+    /// schedule's scan of a turn's positions at the member limit, about 4.4M gas with every member read in full before
+    /// the one it promotes, with room to spare, so a caller's gas estimate cannot let the resolution land with its
+    /// promotion starved.
+    uint256 public constant PROMOTION_GAS = 6_000_000;
     /// @notice The most bytes a quote's source and contract code each take, and its mid.
     uint256 public constant MAX_SOURCE_BYTES = 32;
     uint256 public constant MAX_CONTRACT_BYTES = 32;
@@ -368,7 +372,8 @@ contract PriceVote {
 
     /// @notice Bonds a challenge of `quote`, which the command at `quote.seq` in checkpoint `checkpointSeq`'s range
     /// records, holding the checkpoint and every later one until it resolves. The caller pays the price bond in force,
-    /// approving this contract for it first, and is paid back unless the challenge is rejected or inconclusive.
+    /// approving this contract for it first. It is paid the whole bond back when the challenge is upheld or closed, the
+    /// bond less the escrow's inconclusive share when the vote is inconclusive, and nothing when it is rejected.
     /// @return id The challenge's id.
     /// @dev Reverts `NotChallengeable` unless the vault holds the checkpoint inside its window, `NotInRange` unless the
     /// quote's seq is after the checkpoint's parent and at most its own, `InvalidQuote` for a source of 1 to 32 bytes, a

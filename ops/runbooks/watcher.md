@@ -685,8 +685,13 @@ then polls the vote every `poll_interval`, 30 seconds by default.
 
   **The key file controls the whole stake.** Anyone who reads it can vote that stake and unstake it.
   Keep the file readable by the voter's user alone, on a host that runs nothing else of value.
-- **Ether for gas.** A vote takes a commit and a reveal, and a challenge may take a resolve, settles
-  and a claim. `vote_balance_low` fires below `min_balance`.
+- **Ether for gas.** Voting takes a commit transaction and a reveal transaction. A challenge may also
+  take transactions for resolving it, settling commitments and claiming a share. `vote_balance_low`
+  fires below `min_balance`.
+- **The current release's node config.** The voter finds each venue's product for a market in the
+  node config that `node_config` names. Replace that file with the current release's whenever the
+  release changes, and restart the voter. With an earlier release's file, the voter abstains from a
+  quote of a product that release did not list.
 - **The vendors' accounts.** Coinbase's and Kraken's histories need no key. FX, index, commodity
   and futures quotes need a Massive key on a paid plan, since only those plans serve quotes. US share
   quotes need an Alpaca key pair on a plan that serves the consolidated (SIP) feed. With the wrong
@@ -699,8 +704,8 @@ then polls the vote every `poll_interval`, 30 seconds by default.
 **What a staker risks.** A commitment reserves 10% of the voter's weight until the voter is
 settled. A losing answer loses that 10%. A commitment never revealed loses 1%, so the voter must run
 through the reveal window. `vote_unrevealed` fires when less than a quarter of the window is left. An
-inconclusive answer is neither slashed nor paid when the vote ends either way. A winning answer
-shares the losers' slashes, in MONKEY, and its side's share of the bond, in USDC.
+inconclusive answer is never slashed. It is paid only when the vote ends inconclusive with quorum. A
+winning answer shares the losers' slashes, in MONKEY, and its side's share of the bond, in USDC.
 
 ## Alerts
 

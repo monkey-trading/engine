@@ -38,6 +38,10 @@ the checkpoint while MONKEY stakers vote on the price. At launch, the vote takes
 [Price challenges](../docs/security-model.md#price-challenges) describes. A held checkpoint pays
 nothing, and neither does any later checkpoint.
 
+A challenge that succeeds strikes the checkpoint's signing key. The store then refuses that key's
+checkpoints whose window has not passed, and every later checkpoint. The vault retires the key and
+pauses payments until the next key's checkpoints pass their window.
+
 To limit what a false checkpoint can pay out in its first day, withdrawals and distribution claims
 against checkpoints younger than a day share a cap. At launch, the cap is a tenth of the vault's
 USDC per rolling 24 hours, and each payment counts against it for 24 to 25 hours. The vault rejects
@@ -69,7 +73,7 @@ deployed on a mainnet or holds real funds yet.
 | `ExitVerifier` | `previewClaim` | The verifier calculates the amount that an account could register as its exit claim, without registering anything. |
 | `MonkeyMinter` | `claimEmissions` | The minter mints the part of an account's proven MONKEY entitlement that it has not yet minted to that account. |
 | `Availability` | `challenge`, `publish`, `strike`, `close` | Anyone challenges a range of a checkpoint's instructions that it cannot get, which holds the checkpoint, and anyone answers by publishing the range. A challenge left unanswered at its deadline strikes the checkpoint's signer epoch. |
-| `PriceVote` | `challenge`, `commit`, `reveal`, `resolve`, `close`, `settle`, `claim` | Anyone challenges a price that one of a checkpoint's instructions used. The challenge holds the checkpoint. MONKEY stakers vote on whether the price was outside its tolerance. A vote that finds it outside strikes the checkpoint's signer epoch. Voters on the losing side lose part of their stake to the voters on the winning side. |
+| `PriceVote` | `challenge`, `commit`, `reveal`, `resolve`, `close`, `settle`, `claim` | Anyone challenges a price that one of a checkpoint's instructions used. The challenge holds the checkpoint. MONKEY stakers vote on whether the price was outside its tolerance. A vote that finds it outside strikes the checkpoint's signing key. Voters on the losing side lose part of their stake to the voters on the winning side. |
 | `Staking` | `stake`, `delegate`, `startUnstake`, `completeUnstake` | A staker stakes MONKEY, delegates the stake's votes to operator candidates, and unstakes it after the cooldown. |
 | `Sp1StepVerifier` | `open`, `advance`, `query`, `verified` | A replay dispute opens a session to verify a proof of one step of the engine. The SP1 zero-knowledge virtual machine makes that proof. Anyone submits the proof's parts and its queries, in many transactions: the tests' proof takes 69. A run is a sequence of those transactions from the session's start, each continuing from the state that the one before it gave. The session is verified once one run passes every check, and `verified` answers true only to the session's opener, though the outcome is public. |
 

@@ -307,7 +307,7 @@ contract PriceVoteInvariantTest is PriceVoteTest {
                 assertEq(uint8(status), uint8(BondEscrow.Status.Open));
             } else if (c.status == PriceVote.Status.Resolved && !c.quorum) {
                 assertEq(usdc, 0, "a vote without quorum pays no voter");
-                assertEq(unpaid, 0, "its forfeit goes whole to the member or the vault");
+                assertEq(unpaid, 0, "its forfeit goes whole to the vault");
             } else {
                 assertEq(uint8(status), uint8(BondEscrow.Status.Settled));
                 assertEq(unpaid, c.forfeited - usdc, "the escrow keeps the forfeit not yet paid");

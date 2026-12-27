@@ -3272,8 +3272,9 @@ challenge's role.
 - **Slashes.** A voter who revealed the losing answer loses 10% of its weight. A commitment never
   revealed loses 1% when the vote runs to its end. The winning voters share both slashes. In an
   inconclusive vote with quorum, every revealed voter shares them. Without quorum, the slashed MONKEY
-  stays in the `PriceVote` contract, so a member gains nothing by challenging its own quote. A voter
-  who answered inconclusive is neither slashed nor paid when the vote ends either way.
+  stays in the `PriceVote` contract, so a member gains nothing by challenging its own quote.
+- **An inconclusive answer.** A voter who answered inconclusive is never slashed. It is paid only
+  when the vote ends inconclusive with quorum.
 - **Closed.** A challenge whose checkpoint another dispute struck first closes. Its bond returns
   whole, and every voter's reservation is released without a slash.
 

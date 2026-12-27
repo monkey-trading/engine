@@ -1457,7 +1457,8 @@ cast call $PRICE_VOTE 'rulesOf(uint256)((uint32,uint16[8]))' 1 --rpc-url $RPC
 
 The commands print `true`, `$BOND_ESCROW`, and the terms and first rule of
 [production-deployment.toml](production-deployment.toml). **If the contract is at another address,
-deploy the launch vault again.** The vault's list of dispute contracts is fixed at deployment.
+deploy the launch vault again.** The vault's dispute contracts are set when it deploys. Only the
+timelock can add one later, after its delay.
 
 Voters run `engine vote` beside `engine watch`, as [Run a watcher](watcher.md) describes. The
 launch trading server needs no relayer for the vote. It only raises `price_challenged` while a

@@ -8,7 +8,8 @@
 //! newest first, a page a poll, since a challenge no one resolves holds its checkpoint for good. It raises Warning
 //! `price_challenged` for each open challenge and resolves it once the challenge is no longer open, or a reorganisation
 //! undid it or put another at its id; a challenge it reads ended without holding it, as one that ended while the node
-//! was down, is resolved too, which pages nothing where no episode is open.
+//! was down, is resolved too, which pages nothing where no episode is open. An end it saw is read again at each poll
+//! until the final block shows it, so a reorganisation that undoes it raises the alert again.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -37,6 +38,11 @@ pub(crate) trait Pin: Sync {
     /// Error cases:
     /// - no quorum on the block
     fn latest(&self) -> impl Future<Output = anyhow::Result<Self::Block<'_>>> + Send;
+
+    /// The highest block a strict majority holds final.
+    /// Error cases:
+    /// - as `latest`, or no final block yet
+    fn finalized(&self) -> impl Future<Output = anyhow::Result<Self::Block<'_>>> + Send;
 }
 
 impl<C: StandbyChain> Pin for C {
@@ -47,6 +53,10 @@ impl<C: StandbyChain> Pin for C {
 
     async fn latest(&self) -> anyhow::Result<C::Block<'_>> {
         StandbyChain::latest(self).await
+    }
+
+    async fn finalized(&self) -> anyhow::Result<C::Block<'_>> {
+        StandbyChain::finalized(self).await
     }
 }
 
@@ -85,6 +95,9 @@ pub(crate) struct Watch<C> {
     back: Option<(u64, u64)>,
     /// The open challenges `price_challenged` is raised for, by id, as they read when raised.
     open: BTreeMap<u64, Challenge>,
+    /// The challenges this run saw end whose end is not yet final, read again at each poll: a reorganisation can undo
+    /// an end and hold the checkpoint again.
+    ending: BTreeMap<u64, Challenge>,
 }
 
 /// Whether `a` and `b`, read at one id, are the same challenge: a reorganisation can put another there.
@@ -96,7 +109,7 @@ fn same_challenge(a: &Challenge, b: &Challenge) -> bool {
 impl<C: Pin> Watch<C> {
     /// A watch that has read nothing yet.
     pub(crate) fn new(chain: C, contract: Address, poll: Duration) -> Self {
-        Self { chain, contract, poll, next: None, back: None, open: BTreeMap::new() }
+        Self { chain, contract, poll, next: None, back: None, open: BTreeMap::new(), ending: BTreeMap::new() }
     }
 
     /// Watches until the task is dropped.
@@ -124,6 +137,30 @@ impl<C: Pin> Watch<C> {
         for (id, challenge) in read {
             self.judge(id, challenge);
         }
+        self.settle_ends().await
+    }
+
+    /// Forgets each end this run saw once the final block shows the same challenge ended; one the final block still
+    /// shows open is read again at the next poll.
+    /// Error cases:
+    /// - the final block cannot be read
+    async fn settle_ends(&mut self) -> anyhow::Result<()> {
+        if self.ending.is_empty() {
+            return Ok(());
+        }
+        let mut done = Vec::new();
+        {
+            let block = self.chain.finalized().await?;
+            for (id, ended) in &self.ending {
+                let at_final = block.challenge(self.contract, *id).await?;
+                if same_challenge(ended, &at_final) && at_final.opening.status != OPEN {
+                    done.push(*id);
+                }
+            }
+        }
+        for id in done {
+            self.ending.remove(&id);
+        }
         Ok(())
     }
 
@@ -150,7 +187,8 @@ impl<C: Pin> Watch<C> {
             }
             None => None,
         };
-        ids.extend(self.open.keys().copied().filter(|id| !ids.contains(id)).collect::<Vec<_>>());
+        let held: Vec<u64> = self.open.keys().chain(self.ending.keys()).copied().collect();
+        ids.extend(held.into_iter().filter(|id| !ids.contains(id)).collect::<Vec<_>>());
         let mut read = Vec::with_capacity(ids.len());
         for id in ids {
             read.push((id, block.challenge(self.contract, id).await?));
@@ -161,9 +199,18 @@ impl<C: Pin> Watch<C> {
     /// Raises `price_challenged` for challenge `id` while it is open, and resolves it once the challenge it was raised
     /// for is no longer open or no longer there.
     fn judge(&mut self, id: u64, challenge: Challenge) {
+        // An end this run saw, read again before it is final: still ended, it waits; open again, it is raised again.
+        if let Some(ended) = self.ending.remove(&id)
+            && same_challenge(&ended, &challenge)
+            && challenge.opening.status != OPEN
+        {
+            self.ending.insert(id, challenge);
+            return;
+        }
         let held = self.open.contains_key(&id);
         if let Some(held) = self.open.get(&id) {
-            let ended = match same_challenge(held, &challenge) {
+            let same = same_challenge(held, &challenge);
+            let ended = match same {
                 false => Some("a reorganisation undid it"),
                 true if challenge.opening.status == OPEN => None,
                 true => Some(ending(&challenge)),
@@ -172,6 +219,9 @@ impl<C: Pin> Watch<C> {
             let seq = held.opening.checkpointSeq;
             info!(alert_resolved = "price_challenged", challenge = id, seq, "the price challenge ended: {how}");
             self.open.remove(&id);
+            if same {
+                self.ending.insert(id, challenge.clone());
+            }
         }
         if challenge.opening.status != OPEN {
             // One that ended unheld, as while the node was down, may still have an episode an earlier run raised: a
