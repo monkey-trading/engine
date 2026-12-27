@@ -310,5 +310,5 @@ fn no_node_client_of_a_chain_provider_reads_an_answer_unbounded() {
         .collect();
     assert!(unbounded.is_empty(), "these build an RPC client that reads an answer whole: {unbounded:?}");
     let bounded = found.iter().filter(|(_, text)| text.contains("bounded_client(")).count();
-    assert!(bounded >= 6, "the five clients and the transport use the bound: {bounded}");
+    assert!(bounded >= 7, "the six clients and the transport use the bound: {bounded}");
 }
