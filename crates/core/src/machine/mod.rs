@@ -13,10 +13,12 @@
 //! (`stream`, `digest`); HALT finalises the digest, which is the command's identity in the log's command prefix, and
 //! a step from HALT is the identity. `Engine::claim_at` gives the (root, continuation hash) a dispute posts.
 
+mod checks;
 mod classes;
 mod digest;
 mod driver;
 mod early;
+mod horizon;
 mod input;
 mod program;
 mod reads;
@@ -26,6 +28,8 @@ pub(crate) mod work;
 pub use crate::admin::activation::MigrationStep;
 pub use classes::{TransientClass, classify_transients};
 pub use digest::{ENTRY_CHUNK, EntryDigest};
+pub(crate) use horizon::{Guard, Mode, RestoreStates, Standing, Unit};
+pub use horizon::{Horizon, TAIL_UNITS_PER_FILLED_ACCOUNT, TRACE_HORIZON, TRACE_RESERVE};
 pub use input::{CommandInput, INPUT_CHUNK, InputCommitment, verify_chunk};
 pub(crate) use program::is_admin;
 pub use reads::{Read, ReadMode, UnitReads};
@@ -40,17 +44,17 @@ use crate::Fixed;
 use crate::admin::activation::Migration;
 use crate::binary::BinarySettlement;
 use crate::command::{Command, Sequenced};
+use crate::corporate::TimelineWalk;
 use crate::emissions::EmissionClose;
 use crate::engine::SequenceError;
 use crate::event::{Event, Events};
 use crate::governance::VotedWalk;
-use crate::machine::stream::{Segment, Stream};
+use crate::machine::stream::Stream;
 use crate::machine::work::Work;
-use crate::notes::{MAX_PAYMENTS_PER_COMMAND, NotesSettle, TermsChange};
+use crate::notes::{NotesSettle, TermsChange};
 use crate::staking::StakingClose;
 use crate::stress::StressRefresh;
 use crate::types::{AccountId, MarketId, Millis};
-use crate::withdrawal::MAX_WITHDRAWAL_APPROVALS_PER_COMMAND;
 
 /// The phases of a command, in the order they run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -181,6 +185,14 @@ pub(crate) struct Locals {
     /// The settlement of the binaries past their expiry, under way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) binaries: Option<BinarySettlement>,
+    /// From `V120`, once the timeline's phase is done, how many boundaries it began and when the first was, which the
+    /// horizon guard reads (`horizon`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) timeline: Option<TimelineWalk>,
+    /// From `V120`, in `apply` alone, the boundary counted from one at whose start the horizon guard defers the
+    /// command, which the timeline takes as it begins (`horizon`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) defer_at: Option<u64>,
 }
 
 impl Locals {
@@ -298,6 +310,9 @@ pub struct Continuation {
     /// HALT's d: the entry's digest, once the command has halted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) halted: Option<B256>,
+    /// From `V120`, the horizon guard's restore points, from the command's first phase (`horizon`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) guard: Option<Guard>,
 }
 
 impl Continuation {
@@ -315,6 +330,7 @@ impl Continuation {
             migration: None,
             units: 0,
             halted: None,
+            guard: None,
         }
     }
 
@@ -350,68 +366,6 @@ impl Continuation {
     pub fn frames(&self) -> &[Frame] {
         &self.program.frames
     }
-
-    /// Whether a unit can resume from this continuation over `input`: one frame, the halt only at `Finish`, the
-    /// input read within its chunks, each pending input segment within the input, each walk's cursor of its phase's
-    /// kind and within what it walks, an emission close within its budget, each other walk under way only in its own
-    /// phase, an admin command's last event held back exactly from its first phase to the stress refresh, no fills
-    /// noted before the command begins, the phase's nested walks ones a unit resumes from (`work::Work::fits`), the
-    /// first the walk its command sets off (`work::Work::runs_for`) and none while a passed change's own walk is under
-    /// way, a multi-order's events held only while its legs are under way, an activation's migration alone and where
-    /// its command applies it (`Continuation::migration_fits`), and every count far from overflow.
-    fn well_formed(&self, input: &CommandInput) -> bool {
-        let [frame] = self.program.frames.as_slice() else { return false };
-        let bounded = |at: u64, bound: usize| at.checked_add(frame.left) == Some(bound as u64);
-        let cursor_fits = match (frame.phase, frame.cursor) {
-            (_, None) => true,
-            (Phase::EmissionWeigh | Phase::ToxicityClamp, Some(Cursor::Account(_))) => true,
-            (Phase::StressMarkets, Some(Cursor::Market(_))) => frame.left > 0,
-            (Phase::EmissionAllocate, Some(Cursor::Index(at))) => {
-                self.program.locals.emission.as_ref().is_some_and(|close| at <= close.weights.len() as u64)
-            }
-            (Phase::Withdrawals, Some(Cursor::Index(at))) => bounded(at, MAX_WITHDRAWAL_APPROVALS_PER_COMMAND),
-            (Phase::NotePayments, Some(Cursor::Index(at))) => bounded(at, MAX_PAYMENTS_PER_COMMAND),
-            _ => false,
-        };
-        let segments_fit = self.stream.pending.iter().all(|segment| match segment {
-            Segment::Bytes(_) => true,
-            Segment::Input { at, len } => at.checked_add(*len).is_some_and(|end| end <= input.bytes().len() as u64),
-        });
-        let read_fits = self.read < input.chunks() || (self.read == input.chunks() && frame.phase != Phase::Input);
-        // The allocation takes the weight at its cursor next, a position `cursor_fits` holds within the weights.
-        let next = (frame.phase == Phase::EmissionAllocate)
-            .then(|| frame.cursor.map_or(0, |cursor| if let Cursor::Index(at) = cursor { at as usize } else { 0 }));
-        let emission_fits = self.program.locals.emission.as_ref().is_none_or(|close| close.allocatable(next));
-        // An admin command holds its last event back from its first phase until the stress refresh takes it.
-        let earlier = &self.stream.earlier;
-        let held_back =
-            is_admin(&input.sequenced().cmd) && Phase::Begin < frame.phase && frame.phase <= Phase::StressBegin;
-        let hold_fits = earlier.hold_back == held_back && (earlier.held.is_none() || earlier.hold_back);
-        let fills_fit = self.filled_accounts.is_empty() || frame.phase > Phase::Begin;
-        let walks_fit = self.program.locals.walks_fit(frame.phase, &input.sequenced().cmd);
-        // The phase's walks are ones it starts, each waiting on the next, the last one a unit ends at; only a
-        // multi-order's command runs its legs.
-        let work = &self.program.work;
-        // A passed change's own walk runs before its action sets off any.
-        let work_fits = work.fits(frame.phase, earlier.group.is_some())
-            && work.runs_for(frame.phase, &input.sequenced().cmd)
-            && (self.program.locals.voted.is_none() || work.is_empty());
-        let migration_fits = self.migration_fits(frame.phase, input.sequenced());
-        // Every count a unit moves on stays far from overflow, and the open chunk within its 64 KiB.
-        let counts_fit = [self.units, self.stream.events, self.digest.len].iter().all(|count| *count < u64::MAX / 2)
-            && self.digest.in_chunk <= (ENTRY_CHUNK as u64).min(self.digest.len);
-        cursor_fits
-            && segments_fit
-            && read_fits
-            && emission_fits
-            && counts_fit
-            && hold_fits
-            && fills_fit
-            && walks_fit
-            && work_fits
-            && migration_fits
-            && (self.halted.is_none() || frame.phase == Phase::Finish)
-    }
 }
 
 /// What a dispute posts at a step: the state root and the continuation's hash.
@@ -433,6 +387,9 @@ pub struct UnitReport {
     pub events: Vec<Event>,
     /// The state the unit read.
     pub reads: UnitReads,
+    /// For the unit that returned to a horizon restore point, the events the command had released there: those
+    /// released after them are undone, and the command's events are the first this many and those from this unit on.
+    pub restored: Option<u64>,
 }
 
 /// Why a step was refused.
@@ -442,12 +399,18 @@ pub enum StepError {
     InputMismatch,
     #[error("the continuation names a place no unit resumes from")]
     Malformed,
+    #[error("the unit returns to a horizon restore point at which no state was kept")]
+    Unrestorable,
+    #[error("the next unit returns to no horizon restore point")]
+    NoRestorePoint,
+    #[error("the state given for a horizon restore point is not the one its root commits")]
+    WitnessMismatch,
     #[error(transparent)]
     Sequence(#[from] SequenceError),
 }
 
 /// Whether `n` is zero, for serde.
-fn is_zero(n: &u64) -> bool {
+pub(crate) fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 

@@ -194,6 +194,10 @@ pub struct Sequencer {
     handover_waits: Option<(tokio::sync::oneshot::Sender<anyhow::Result<()>>, Instant)>,
     /// The log's MACs, ML-DSA seals and signer keys (`journal`).
     journal: journal::Journal,
+    /// A catch-up the horizon guard stalled: nothing is stamped before a restart (`alerts::horizon`).
+    horizon_stalled: bool,
+    /// The passed changes the horizon guard refused, which this process sequences no more (`governance`).
+    horizon_held_proposals: BTreeSet<u64>,
 }
 
 impl Sequencer {
@@ -242,7 +246,7 @@ impl Sequencer {
     /// - the log cannot be written
     /// - the engine refuses the sequence, which means this sequencer is broken
     fn stamp_once(&mut self, ts: Millis, cmd: Command) -> anyhow::Result<Stamped> {
-        if self.stopped() {
+        if self.halted() {
             // The common per-command boundary: a rollback that froze sequencing, or a fence that
             // closed, while this request was admitted — mid catch-up, or before its own stamp —
             // refuses here, like an unadmitted stamp, with nothing logged.
@@ -280,6 +284,7 @@ impl Sequencer {
         self.log_check.applied(sequenced.seq, sequenced.ts, &events);
         self.next_seq += 1;
         self.last_ts = ts;
+        self.note_trace(&sequenced, &events);
         let stamped = self.log_command(sequenced, events, derived.as_ref().map(|(_, rows)| rows))?;
         let events: &[Event] = &stamped;
         if let Some((seq, derived)) = derived {

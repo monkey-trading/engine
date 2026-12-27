@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::admin::walks::AdminWalks;
 use crate::closeout::{CloseOut, CloseoutWalk, FilledCheck};
-use crate::corporate::{Boundary, CaptureWalk, DividendWalk, SplitWalk, Timeline};
+use crate::corporate::{Boundary, CaptureWalk, DividendWalk, SplitWalk, Timeline, TimelineWalk};
 use crate::engine::Engine;
 use crate::event::{Events, Fill, Reject};
 use crate::execution::{
@@ -107,8 +107,9 @@ pub(crate) enum Outcome {
     /// account's margin.
     Boundary(Option<bool>),
     /// The corporate timeline walked (`Task::Timeline`): whether the stamp's adjustments call for a check of every
-    /// account's margin, or none when the command is deferred.
-    CaughtUp(Option<bool>),
+    /// account's margin, or none when the command is deferred, and from `V120` what it walked, deferred or not, as the
+    /// horizon guard reads it.
+    CaughtUp(Option<bool>, Option<TimelineWalk>),
 }
 
 /// A phase's walks under way, innermost last.
@@ -138,9 +139,9 @@ impl Outcome {
     }
 
     /// What the corporate timeline handed back: whether the stamp's adjustments call for a margin check, or none when
-    /// the command is deferred; the deferral too from any other outcome.
-    pub(crate) fn caught_up(self) -> Option<bool> {
-        if let Outcome::CaughtUp(margin) = self { margin } else { None }
+    /// the command is deferred, the deferral too from any other outcome; and what it walked.
+    pub(crate) fn caught_up(self) -> (Option<bool>, Option<TimelineWalk>) {
+        if let Outcome::CaughtUp(margin, walked) = self { (margin, walked) } else { (None, None) }
     }
 }
 

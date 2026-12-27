@@ -165,15 +165,15 @@ fn fill_sets(engine: &mut Engine, given: &Given) -> Result<(), WitnessError> {
     Ok(())
 }
 
-/// Checks a witness's engine against its part of the tree and its lists.
+/// Checks a witness's engine against its part of the tree, which gives `root`, and its lists.
 /// Error cases:
-/// - the part does not give the claim's root, or does not hold a leaf the engine encodes
+/// - the part does not give `root`, or does not hold a leaf the engine encodes
 /// - a leaf a list's address, a market or the remaining state needs is off the part's paths, or in the root but not
 ///   the engine
 /// - the engine holds an address's entry that no list names, closed over families
-pub(super) fn check(engine: &Engine, witness: &Witness) -> Result<Checked, WitnessError> {
+pub(super) fn check(engine: &Engine, witness: &Witness, root: B256) -> Result<Checked, WitnessError> {
     let part = &witness.part;
-    if part.hash() != witness.claim.root {
+    if part.hash() != root {
         return Err(WitnessError::Root);
     }
     let leaves = engine

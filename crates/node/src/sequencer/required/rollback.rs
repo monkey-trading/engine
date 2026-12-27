@@ -13,6 +13,7 @@ use engine_core::protocol::ProtocolVersion;
 use tracing::{info, warn};
 
 use crate::sequencer::Sequencer;
+use crate::sequencer::genesis::HORIZON_REFUSAL;
 use crate::standby::Standing;
 
 /// The version from which the engine records a rollback.
@@ -89,10 +90,12 @@ pub(in crate::sequencer) fn resumption_due(engine: &Engine, cmd: &Command) -> bo
     !records(engine, rollback)
 }
 
-/// The reason `events` give for refusing a required command: an admin refusal or a resumption's.
+/// The reason `events` give for refusing a required command: an admin refusal, a resumption's or the dispute's
+/// horizon's.
 pub(in crate::sequencer) fn refusal(events: &[Event]) -> Option<&str> {
     events.iter().find_map(|event| match event {
         Event::AdminRejected { reason } | Event::RollbackRefused { reason } => Some(reason.as_str()),
+        Event::TraceHorizonRefused { .. } => Some(HORIZON_REFUSAL),
         _ => None,
     })
 }

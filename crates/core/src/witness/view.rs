@@ -269,6 +269,9 @@ impl Engine {
             fill_times: _,
             markouts_seq: _,
             admin_walks: _,
+            horizon: _,
+            restore_states: _,
+            trace_units: _,
         } = self;
         let given: BTreeMap<AccountId, Account> = keep
             .accounts

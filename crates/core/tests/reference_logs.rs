@@ -2,7 +2,9 @@
 //! state root it recorded after each command. One log is committed per protocol version and never
 //! regenerated, so a change that alters any root fails here, naming the first diverging seq. The
 //! replay checks the close-out index against a full assessment at every check site. Each log also
-//! replays unit by unit (`Engine::step`), to the same roots, events and entry digests.
+//! replays unit by unit (`Engine::step`), to the same roots, events and entry digests, and the latest also unit by unit
+//! on a live engine and, from `V120`, counted in place by `apply`, to the whole replay's events, roots, fill times,
+//! derived output and derived indexes.
 
 mod common;
 
@@ -15,6 +17,8 @@ use common::micro::{entry_digest, step_through};
 use common::reference::{ReferenceEntry, root_hex};
 use common::{BTC, Harness, acct};
 use engine_core::command::Command;
+use engine_core::machine::{Horizon, TAIL_UNITS_PER_FILLED_ACCOUNT};
+use engine_core::protocol::ProtocolVersion;
 use engine_core::types::Side;
 use engine_core::{CloseoutCoverage, CloseoutOracle, Engine, Fixed};
 
@@ -51,6 +55,46 @@ fn every_reference_log_replays_unit_by_unit() {
     });
     let failures = failures.into_inner().unwrap();
     assert!(failures.is_empty(), "reference logs diverge unit by unit:\n{}", failures.join("\n"));
+}
+
+/// `apply`'s in-place count runs a command's units on the engine itself, its transient fields kept between units and
+/// commands, as a step on a live engine does. The latest reference log, run so at every version and, from `V120`,
+/// through `apply` under a horizon whose floor no bound reaches, gives each command's events, root, fill times,
+/// derived output and derived indexes as the whole replay does, and from `V120` the copy's count.
+#[test]
+fn the_latest_reference_log_run_unit_by_unit_on_a_live_engine_replays_as_the_whole_log_does() {
+    let latest = reference_logs().into_iter().filter_map(|path| Some((version_of(&path)?, path))).max();
+    let (_, latest) = latest.expect("a reference log");
+    let (mut whole, mut live, mut in_place) = (Engine::new(), Engine::new(), Engine::new());
+    let mut counted = 0;
+    for entry in read(&latest) {
+        let seq = entry.sequenced.seq;
+        let events = whole.apply(&entry.sequenced).unwrap_or_else(|e| panic!("seq {seq} refused: {e}"));
+        let derived = whole.take_derived();
+        let stepped = step_through(&mut live, &entry.sequenced, None, false, false);
+        assert_eq!(stepped.events, events, "seq {seq}: a live engine's units");
+        let guarded = in_place.protocol_version() >= ProtocolVersion::V120;
+        let room = in_place.accounts().len() as u64 * TAIL_UNITS_PER_FILLED_ACCOUNT;
+        if guarded {
+            // A horizon a sixteenth of which the command's bound reaches, and whose floor, every account's room
+            // taken, it does not.
+            let bound = in_place.trace_bound(&entry.sequenced);
+            let horizon = Horizon { units: 4 * bound + room + 16, reserve: 16 };
+            in_place.set_horizon(horizon);
+            assert!(bound >= horizon.near() && bound < horizon.guard_at() - room, "seq {seq}: bound {bound}");
+        }
+        let units = guarded.then(|| in_place.count_units(&entry.sequenced));
+        assert_eq!(in_place.apply(&entry.sequenced).expect("in sequence"), events, "seq {seq}: counted in place");
+        assert_eq!(in_place.trace_units(), units, "seq {seq}: counted in place to the copy's units");
+        for (engine, path) in [(&mut live, "a live engine's units"), (&mut in_place, "counted in place")] {
+            assert_eq!(root_hex(engine.state_root()), entry.root, "seq {seq}: {path}");
+            assert_eq!(engine.fill_times(), whole.fill_times(), "seq {seq}: {path}");
+            assert_eq!(engine.take_derived(), derived, "seq {seq}: {path}");
+            assert!(engine.indexes_match_restore() && engine.trails_match_rebuild(), "seq {seq}: {path}'s indexes");
+        }
+        counted += usize::from(guarded);
+    }
+    assert!(counted > 0, "{} runs no command under V120", name(&latest));
 }
 
 /// The logs reach every part of the close-out index the oracle counts, so the replay's check of it
@@ -180,18 +224,28 @@ fn verify_roots(entries: &[ReferenceEntry]) -> Result<(), String> {
     })
 }
 
-/// Replays `entries` whole and unit by unit on fresh engines, comparing each command's events, root and entry digest.
+/// Replays `entries` whole and unit by unit on fresh engines, comparing each command's events, root and entry digest,
+/// and holding each command's units to the bound the live path decides from (`Engine::trace_bound`), at the command's
+/// own input, so the bound's part from the state is held to the count.
 /// Error cases:
 /// - a command's units release other events than the whole replay, reach another root, or halt at another digest
+/// - a command takes more units than its bound
 fn verify_units(entries: &[ReferenceEntry]) -> Result<(), String> {
     let (mut whole, mut stepped) = (Engine::new(), Engine::new());
     entries.iter().try_for_each(|entry| {
         let seq = entry.sequenced.seq;
         let events = whole.apply(&entry.sequenced).map_err(|e| format!("seq {seq} refused: {e}"))?;
         let chunked = seq % 2 == 1;
+        let bound = stepped.trace_bound_at_own_size(&entry.sequenced);
         let units =
             panic::catch_unwind(AssertUnwindSafe(|| step_through(&mut stepped, &entry.sequenced, None, chunked, true)))
                 .map_err(|payload| format!("seq {seq} panicked unit by unit: {}", panic_message(payload.as_ref())))?;
+        if units.units > bound {
+            return Err(format!(
+                "seq {seq}: {} units, past the bound of {bound} the live path counts from",
+                units.units
+            ));
+        }
         if units.events != events {
             return Err(format!("seq {seq}: units release {:?}, the whole replay {events:?}", units.events));
         }
@@ -261,6 +315,12 @@ fn panic_message(payload: &(dyn Any + Send)) -> &str {
         .copied()
         .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
         .unwrap_or("")
+}
+
+/// The protocol version a reference log's name gives, `v<N>.jsonl`; none for a log of another name, such as a
+/// carried genesis's.
+fn version_of(path: &Path) -> Option<u32> {
+    name(path).strip_prefix('v')?.strip_suffix(".jsonl")?.parse().ok()
 }
 
 /// The log's file name, which names its protocol version.

@@ -319,6 +319,24 @@ impl Engine {
         self.untracked(|engine| engine.index_account_trail_upkeep(account, market));
     }
 
+    /// Takes `account`'s trailing stop in `market`, if it holds one, out of the trail index, at the entry of the
+    /// market's record prices that covers it now.
+    pub(crate) fn unindex_account_trail(&mut self, account: AccountId, market: MarketId) {
+        self.untracked(|engine| engine.unindex_account_trail_upkeep(account, market));
+    }
+
+    /// `unindex_account_trail`'s work, which runs untracked.
+    fn unindex_account_trail_upkeep(&mut self, account: AccountId, market: MarketId) {
+        if self.protocol_version < ProtocolVersion::V96 || self.hot_indexes.is_none() {
+            return;
+        }
+        let held = self.accounts.get(&account).and_then(|acct| acct.levels.get(&market)).and_then(|l| l.trail);
+        let Some(trail) = held else { return };
+        let Some((seq, _)) = self.markets[&market].trail_peaks.covering(trail.long, trail.since) else { return };
+        let trails = &mut self.hot_indexes.as_mut().expect("checked above").levels.trails;
+        trails.remove(market, trail.long, seq, (trail.bps, account));
+    }
+
     /// `index_account_trail`'s work, which runs untracked.
     fn index_account_trail_upkeep(&mut self, account: AccountId, market: MarketId) {
         if self.protocol_version < ProtocolVersion::V96 || self.hot_indexes.is_none() {

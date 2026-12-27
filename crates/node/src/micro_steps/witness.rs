@@ -2,7 +2,8 @@
 //! witness (`engine_core::witness`), as a replay dispute's proof runs it, beside the whole replay. The witness gives
 //! the union of the list an honest side posts, from the unit's reads on the whole state, and a padding of genuine
 //! accounts and an address that holds none, which must not change what the unit does: the step from it must reach the
-//! claim, state root and continuation hash, the whole replay reaches.
+//! claim, state root and continuation hash, the whole replay reaches. A unit that returns to a restore point of the
+//! dispute's horizon reads, and is witnessed at, the state there.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -56,10 +57,15 @@ pub(crate) fn witness_command(
         let report;
         (ahead, report) = lead.step(ahead, &input).with_context(|| format!("seq {seq} refused a unit"))?;
         let claim = if whole.protocol_version() >= ProtocolVersion::V116 {
-            whole.state_root();
-            let (list, keep) = honest_lists(whole, command.sequenced.ts, &report.reads);
-            let padding = padding(whole, &list);
-            match Builder::new(whole).prove(&behind, &input, [list, padding], keep) {
+            let root = B256::from(whole.state_root());
+            let returned = report.restored.and_then(|_| whole.return_state(&behind));
+            let (stood, builder) = match &returned {
+                Some(point) => (point, Builder::returning(point, root)),
+                None => (&*whole, Builder::new(whole)),
+            };
+            let (list, keep) = honest_lists(stood, command.sequenced.ts, &report.reads);
+            let padding = padding(stood, &list);
+            match builder.prove(&behind, &input, [list, padding], keep) {
                 Ok((_, outcome)) => {
                     witnessed.proved += 1;
                     witnessed.widest = witnessed.widest.max(outcome.weights[0] + outcome.weights[1]);

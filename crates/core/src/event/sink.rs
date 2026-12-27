@@ -94,6 +94,12 @@ impl Events {
         self.group = Some(self.list.len());
     }
 
+    /// How many fills the events of the group hold.
+    pub(crate) fn group_fills(&self) -> usize {
+        let start = self.group.expect("a group is open");
+        self.list[start..].iter().filter(|event| matches!(event, Event::Fill(_))).count()
+    }
+
     /// Drops the events of the group.
     pub(crate) fn discard_group(&mut self) {
         let start = self.group.take().expect("a group is open");

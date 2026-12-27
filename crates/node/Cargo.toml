@@ -16,6 +16,9 @@ production = []
 # Five-minute operator turns, for development stacks only (`engine_core::turns::TURN_MS`); a
 # `production` build refuses to compile with it.
 short-turns = ["engine-core/short-turns"]
+# A horizon of 2^8 units a command, for development stacks only (`engine_core::machine::TRACE_HORIZON`); a
+# `production` build refuses to compile with it.
+short-horizon = ["engine-core/short-horizon"]
 # `engine admin --ledger`: the operator's ECDSA half on a Ledger, over USB HID. Off in the enclave's image, which
 # never signs as the operator.
 ledger = ["dep:coins-ledger"]

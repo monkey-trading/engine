@@ -1428,6 +1428,11 @@ signature verifies. A head whose signature fails freezes nothing, and raises `lo
 
 ### Known limits of the published log
 
+- **A stall passes through the rotation set.** A stall is deterministic, so every member stops at
+  the same instruction. With rotation on, the stopped member's log heads stop advancing, and the
+  liveness rule promotes the next member. That member stops at the same instruction. The rule
+  therefore promotes every member in turn, and each logs one more rejected instruction. Only a
+  release that raises the horizon ends the stall.
 - `engine replay` checks the seals between a run's first and last only for their form, since the
   chained digest leaves seals out. A log whose signatures there were altered, with their signing key
   and deployment kept, replays to the same state, events and roots. Its running digest, which reads
@@ -2363,6 +2368,70 @@ A hash commits to the data that it covers, because any change to that data chang
 therefore commits to its state root and to everything else that the command has kept. The state root
 commits to every leaf.
 
+### The dispute's horizon
+
+A command's trace is the sequence of steps it takes. Each round of a dispute splits a range of steps
+16 ways, and eight rounds reach one step. A command's trace must therefore fit 2^32 steps. That
+limit is the dispute's horizon.
+
+The engine keeps the last 4,096 steps of the horizon for a command's end. A check in the engine,
+called the guard, counts the steps a command takes. When a command reaches 2^32 less 4,096 steps,
+the guard returns it to a restore point. A restore point holds the state root and the event stream
+as they stood at that point.
+
+Every command has a restore point at its start. Before its own work, a command catches up on the
+rollovers, weekend closures and corporate actions that fell due since the command before it. That
+work is its catch-up, and each of those events is a boundary. The trading server also sends a tick
+on a timer, a command that moves the engine's time forward and catches up. A catch-up also has a
+restore point at the start of each boundary after its first.
+
+To defer a command, the engine stops its catch-up at a boundary, and the command does nothing more.
+The next tick continues the catch-up from that boundary.
+
+A deferred command first checks for close-out each account whose order filled in an earlier
+boundary. A boundary's restore point therefore keeps 4,096 steps of room for each such account. The
+engine keeps the point only where the steps taken so far leave that room below the guard's limit.
+While that point is the latest one, the guard returns the command that much earlier.
+
+A command that reaches the limit meets one of three outcomes:
+
+- **Deferred.** When its catch-up kept a boundary's restore point, the command returns to the
+  latest one, and the engine defers the command there.
+- **Rejected, naming the first boundary.** When its catch-up kept no boundary's restore point, the
+  rejection names the catch-up's first boundary in two cases:
+  - the command reached the limit inside the first boundary;
+  - the catch-up had begun a second boundary.
+
+  The first boundary also covers the search for the next boundary and the writing of the first
+  boundary's events to the event stream. No deferral can move a later command past the first
+  boundary.
+- **Rejected, naming no boundary.** Any other command is rejected without naming a boundary. That
+  includes a command that reached the limit in its own work after a catch-up of one boundary, and a
+  command with no catch-up.
+
+A rejected command returns to its start, so it changes nothing but the sequence number it takes.
+
+The trading server stops processing commands under Critical `trace_horizon_stalled` after a
+rejection that names a boundary, and after any rejected tick. In both cases every later command
+would meet the same work first. For any other rejection, it raises Critical `trace_horizon_refused`
+and goes on.
+
+After a stall, the trading server still seals and checkpoints the log it wrote, so a release that
+raises the horizon can take it over. With rotation on, a stall passes from member to member, as
+[Known limits of the published log](#known-limits-of-the-published-log) describes.
+
+The trading server counts a command's steps in two cases. The first is when a bound from the
+engine's full state could reach a sixteenth of the horizon. The second is when the bound could reach
+the fewest steps at which the guard can return the command.
+
+Where the bound keeps the guard from returning the command at all, the trading server counts the
+steps as it applies the command, one step at a time. Otherwise it counts them first on a copy of the
+engine. The bound therefore decides what a command costs to apply, and never its outcome.
+
+The guard counts the steps into which the engine's code divides a command. A change to that division
+therefore moves where a command near the horizon stops. Only a command under protocol `V120` or
+later meets the guard.
+
 ### What a witness gives
 
 Once the dispute has narrowed to one step, each side posts a list of the account addresses that the
@@ -2446,6 +2515,11 @@ When a step removes a leaf, the tree removes any branch left with a single leaf 
 leaf moves up. The witness gives a single-leaf subtree as its leaf, so the step moves the leaf up as
 the whole tree would. A leaf hashes differently from a branch, so a witness cannot give a single
 leaf as a pair of children's hashes.
+
+One kind of step proves its parts against another root. When the guard returns a command to a
+restore point, that step runs on the state saved there. Its witness therefore proves each part
+against the root saved with the restore point. The claim's continuation holds that root, so the
+witness cannot choose it.
 
 Every entry that a witness gives must be covered by a leaf under the root. A position and a bet
 share one kind of leaf, and the account leaf counts them together. A step therefore rejects a
@@ -2689,7 +2763,8 @@ Every witness gives every pending action, so such a step reads nothing that a li
 Tests check the property by running steps from witnesses beside the whole engine. Each step must
 reach the claim that the whole state reaches. The tests run every step of the latest reference log,
 and every step of each mass event's own commands on a book of 100 accounts. They also run an
-operator's change to a market whose holders no list names.
+operator's change to a market whose holders no list names. They also run every step of commands
+that reach a small horizon, including each step back to a restore point.
 
 Further tests pad the lists with genuine accounts below and above the true members, with addresses
 that hold no account, and with whole families. Others forge one part of an honest witness at a time,

@@ -26,8 +26,9 @@ mod hybrid;
 use hybrid::BEFORE_HYBRID;
 mod rollback;
 pub(crate) use hybrid::latest_for;
+pub(in crate::sequencer) use rollback::refusal;
+use rollback::resumption_due;
 pub(super) use rollback::runs_alone;
-use rollback::{refusal, resumption_due};
 
 impl Sequencer {
     /// Takes `sample` as the latest trusted time, and sequences any queued required commands it

@@ -9,7 +9,7 @@ use crate::account::Account;
 use crate::admin::walks::Walk;
 use crate::closeout::{CloseOut, Context, Site};
 use crate::command::{Command, OrderKind};
-use crate::corporate::{Adjustment, BoundaryStage, DividendStage, MAX_CATCH_UP_BOUNDARIES, SplitStage, TimelineStage};
+use crate::corporate::{Adjustment, BoundaryStage, DividendStage, SplitStage, TimelineStage};
 use crate::engine::Engine;
 use crate::execution::{Booking, TriggerStage};
 use crate::financing::RolloverStage;
@@ -19,7 +19,7 @@ use crate::machine::Phase;
 use crate::machine::work::{Task, Work};
 use crate::pre_open::{Awaiting, ReopenStage};
 use crate::protocol::ProtocolVersion;
-use crate::types::{AccountId, MAX_STAMP_MS, MarketId};
+use crate::types::{AccountId, MarketId};
 
 impl Work {
     /// Whether these walks' first, at dispatch, is the walk `cmd` sets off, with what it keeps of the command: a
@@ -105,10 +105,13 @@ fn waits_for(parent: &Task, child: &Task) -> bool {
         ),
         (Task::Timeline(timeline), Task::Boundary(boundary)) => {
             timeline.stage == TimelineStage::Boundary
+                && timeline.counts_fit()
                 && boundary.at <= timeline.target
                 && boundary.last == (boundary.at == timeline.target)
         }
-        (Task::Timeline(timeline), Task::FilledCheck(_)) => timeline.stage == TimelineStage::Deferred,
+        (Task::Timeline(timeline), Task::FilledCheck(_)) => {
+            timeline.stage == TimelineStage::Deferred && timeline.counts_fit()
+        }
         (Task::Boundary(boundary), child) => {
             let taken = boundary.taken.checked_sub(1);
             let named = |ids: &[String], id: &String| taken.and_then(|at| ids.get(at)) == Some(id);
@@ -178,10 +181,7 @@ fn rests(task: &Task) -> bool {
         }
         Task::Markouts(pass) => !pass.restoring || pass.attempted > 0,
         Task::Admin(walks) => walks.at <= walks.walks.len(),
-        Task::Timeline(timeline) => {
-            matches!(timeline.stage, TimelineStage::Discover { .. })
-                && timeline.walked <= MAX_CATCH_UP_BOUNDARIES as u64
-        }
+        Task::Timeline(timeline) => timeline.rests(),
         Task::Capture(capture) => capture.begun,
         Task::Dividend(dividend) => dividend.stage != DividendStage::Begin,
         Task::Split(split) => split.stage != SplitStage::Begin,
@@ -318,7 +318,7 @@ impl Engine {
                 Walk::Reprice(market) => listed(market),
                 Walk::Closeouts(site) => self.admits_site(site),
             }),
-            Task::Timeline(timeline) => timeline.target <= MAX_STAMP_MS && self.admits_discovery(&timeline.stage),
+            Task::Timeline(timeline) => self.admits_timeline(timeline),
             // From its first step, which runs in the unit that calls it, the boundary's time is the engine's.
             Task::Boundary(boundary) => self.now == boundary.at,
             Task::Capture(capture) => self
@@ -347,26 +347,6 @@ impl Engine {
                 RolloverStage::Closeouts => self.params.is_some(),
             },
         }
-    }
-
-    /// Whether the timeline's search for the next boundary, when under way, holds what it found: the actions due at
-    /// its earliest boundary in id order, none past the last it read, and the first of them pending, not failed and
-    /// next at that boundary, which is then an action's own, as the instruction bounds it, though after a deferral it
-    /// may precede the engine's time; none due before any is found. It reads that one action, among the unit's
-    /// reads: the boundary reads each of the others again as it takes it, passing over any not due there.
-    fn admits_discovery(&self, stage: &TimelineStage) -> bool {
-        let TimelineStage::Discover { after, earliest, due } = stage else { return true };
-        let in_order = due.windows(2).all(|pair| pair[0] < pair[1])
-            && due.last().is_none_or(|last| after.as_ref().is_some_and(|after| last <= after));
-        let first_due = match (earliest, due.first()) {
-            (Some(at), Some(id)) => self
-                .corporate_actions
-                .get(id)
-                .is_some_and(|pending| pending.failure.is_none() && pending.boundary() == *at),
-            (None, None) => true,
-            _ => false,
-        };
-        in_order && first_due
     }
 
     /// Whether the state holds what a close-out check at `site` reads: its market listed, the parameters set, and a

@@ -146,20 +146,25 @@ impl Engine {
     }
 
     /// From `V23` the corporate timeline to the command's stamp, one boundary a task (`corporate::Timeline`). From
-    /// `V33` a gap of more than `MAX_CATCH_UP_BOUNDARIES` boundaries defers the command, reporting the outcome of a
-    /// benchmark batch already applied, once the timeline has checked the accounts its boundaries' fills touched.
+    /// `V33` a gap of more than `MAX_CATCH_UP_BOUNDARIES` boundaries defers the command, and from `V120` so does the
+    /// horizon guard at the latest boundary's restore point kept (`machine::horizon`), reporting the outcome of a
+    /// benchmark batch already applied, once the timeline has checked the accounts its boundaries' fills touched. A
+    /// timeline that walked boundaries leaves how many and when the first was, which the guard reads after it.
     fn timeline(&mut self, run: &mut Run<'_>) -> Flow {
         if self.protocol_version < ProtocolVersion::V23 {
             return Flow::Next;
         }
         if run.program.work.is_empty() {
-            let timeline = self.begin_timeline(run.program.locals.last_now, run.cmd.ts);
+            let mut timeline = self.begin_timeline(run.program.locals.last_now, run.cmd.ts);
+            timeline.defer_at = run.program.locals.defer_at.take();
             run.program.work.tasks.push(Task::Timeline(timeline));
         }
         let Some(outcome) = self.finish_work(&mut run.program.work, &mut run.events, run.stepping) else {
             return Flow::More;
         };
-        let Some(margin) = outcome.caught_up() else {
+        let (margin, walked) = outcome.caught_up();
+        run.program.locals.timeline = walked;
+        let Some(margin) = margin else {
             run.events.extend(run.program.locals.early_outcome.take());
             return Flow::Done;
         };

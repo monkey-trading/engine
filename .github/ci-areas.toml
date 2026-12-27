@@ -24,7 +24,7 @@
 areas = [
   "contracts", "image", "agent_scripts", "merge_approval", "ci_changes", "snp_host", "prose", "release",
   "rust_sources", "reference_logs_frozen", "cargo_deny",
-  "vault_deposits", "sub_accounts", "daily_rotation", "short_turns", "metrics_alerts", "alert_outbox",
+  "vault_deposits", "sub_accounts", "daily_rotation", "short_turns", "trace_horizon", "metrics_alerts", "alert_outbox",
   "browser_origin", "dashboard_data", "proxy_protocol", "batch_orders", "ct_watch", "snapshot_restart", "signed_api",
   "production_secrets", "log_heads", "watch", "scenario_tests", "rwa_feeds", "toxicity", "venue_load", "node_load",
   "soak", "recovery_scale", "loss_trigger", "cme_feeds", "share_feeds", "attestation_verifier", "acme",
@@ -69,7 +69,7 @@ anvil = ["vault_deposits", "sub_accounts", "daily_rotation", "short_turns"]
 # The scenarios against loopback venues.
 feeds = ["toxicity", "loss_trigger", "rwa_feeds", "cme_feeds", "share_feeds", "venue_load", "node_load", "soak"]
 # Every scenario that runs engine-node's lib tests.
-lib_tests = ["@anvil", "@feeds", "scenario_tests", "attestation_verifier", "recovery_scale"]
+lib_tests = ["@anvil", "@feeds", "scenario_tests", "attestation_verifier", "recovery_scale", "trace_horizon"]
 # The scenarios that drive the API.
 api = [
   "signed_api", "browser_origin", "proxy_protocol", "batch_orders", "dashboard_data", "acme", "scenario_tests",
@@ -316,6 +316,11 @@ paths = ["crates/node/src/liveness/chain/tests.rs"]
 areas = ["short_turns"]
 
 [[rules]]
+# The trace horizon scenario's test, which only the short-horizon build compiles.
+paths = ["crates/node/src/sequencer/tests/trace_horizon.rs"]
+areas = ["trace_horizon"]
+
+[[rules]]
 # The hybrid TLS scenario's own test files, which the generic test-only rule below would give no scenario:
 # `dev-hybrid-tls.sh` names their tests, so a renamed one fails on its pull request.
 paths = [
@@ -498,6 +503,11 @@ areas = []
 
 # The parts of the engine that a scenario beyond those on deterministic time drives end to end. A change to the rest
 # of the engine runs its `scenarios` alone.
+
+[[rules]]
+# The dispute's horizon, whose short development horizon only the short-horizon build compiles.
+paths = ["crates/core/src/machine/horizon/*"]
+areas = ["@member", "trace_horizon"]
 
 [[rules]]
 # Daily turns, whose five-minute development length only the short-turns build compiles.
@@ -857,7 +867,7 @@ areas = ["scenario_tests", "dashboard_data", "production_secrets", "vault_deposi
 # engine-core's manifest, which also declares the short-turns feature, and what `cargo-deny` checks. Its dependencies
 # and features build into the image's node, which only the image job builds as a release does.
 paths = ["crates/core/Cargo.toml"]
-areas = ["@member", "short_turns", "cargo_deny", "image", "ci_changes"]
+areas = ["@member", "short_turns", "trace_horizon", "cargo_deny", "image", "ci_changes"]
 
 [[rules]]
 # A member's manifest, which also changes what `cargo-deny` checks. The manifests and the lockfile shape the crate
@@ -979,6 +989,10 @@ areas = ["daily_rotation"]
 [[rules]]
 paths = ["scripts/dev-short-turns.sh"]
 areas = ["short_turns"]
+
+[[rules]]
+paths = ["scripts/dev-trace-horizon.sh"]
+areas = ["trace_horizon"]
 
 [[rules]]
 paths = ["scripts/dev-sub-accounts.sh"]

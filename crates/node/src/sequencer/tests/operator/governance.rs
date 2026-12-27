@@ -1,9 +1,13 @@
 //! Parameter votes from `V56`: the config's vote contract recorded once, a log recording another
 //! refused, a passed change applied at the first stamp past its notice, its outcome found before the
-//! withdrawals its command pays, and the node's own access policy waiting for a vote while votes govern,
-//! decided at its stamp.
+//! withdrawals its command pays, a change refused at the dispute's horizon held while sequencing and the changes
+//! after it go on (`horizon`), and the node's own access policy waiting for a vote while votes govern, decided at its
+//! stamp.
 
 use super::*;
+
+#[path = "governance/horizon.rs"]
+mod horizon;
 
 use engine_core::access::AccessPolicy;
 use engine_core::governance::{GovernanceConfig, PassedProposal, command_hash};
@@ -89,8 +93,9 @@ fn a_passed_changes_outcome_is_found_before_the_withdrawals_its_command_pays() {
 #[test]
 fn a_refused_due_change_alerts_though_its_command_pays_queued_withdrawals() {
     // A house with no capital owes its trader about 900. The trader withdraws every deposited dollar,
-    // then queues forty requests of 10 that wait for cash, which the house pays in: each command pays
-    // sixteen, so the payment, the proposal's passing and the change's own command pay 16, 16 and 8.
+    // then queues fifty-six requests of 10 that wait for cash, which the house pays in: each command pays
+    // sixteen, so the payment, the proposal's passing, the tick that carries the rollovers due ahead of the
+    // change, and the change's own command pay 16, 16, 16 and 8.
     let (dir, clock) = staked_log_without_capital("vote-refused-pays", Some(FRONTIER), Some(access::policy()));
     let mut seq = recover_governed(&dir, clock.clone(), Some(config(3_600_000)), Some(access::policy())).unwrap();
     seq.activate_protocol().unwrap();
@@ -109,12 +114,12 @@ fn a_refused_due_change_alerts_though_its_command_pays_queued_withdrawals() {
     assert!(events.iter().any(|e| matches!(e, Event::Fill(_))), "{events:?}");
     let events = withdrawal(&mut seq, 1, "20000");
     assert!(events.iter().any(|e| matches!(e, Event::WithdrawalApproved { .. })), "{events:?}");
-    for _ in 0..40 {
+    for _ in 0..56 {
         let events = withdrawal(&mut seq, 1, "10");
         assert!(matches!(&events[..], [Event::WithdrawalQueued { .. }]), "{events:?}");
     }
     let payer = Some(access::account(1));
-    let capital = access::funding(&seq.engine, None, payer, Fixed::from_int(400), "0xhouse-in:1");
+    let capital = access::funding(&seq.engine, None, payer, Fixed::from_int(560), "0xhouse-in:1");
     let events = sequenced(&mut seq, capital);
     assert_eq!(events.iter().filter(|e| matches!(e, Event::WithdrawalApproved { .. })).count(), 16, "{events:?}");
 
@@ -131,7 +136,7 @@ fn a_refused_due_change_alerts_though_its_command_pays_queued_withdrawals() {
         chain_ref: "0x09:0".into(),
     };
     let events = sequenced(&mut seq, Command::PassProposal(Box::new(passed)));
-    // Its own command pays sixteen more, leaving eight for the change's.
+    // Its own command pays sixteen more, leaving the tick ahead of the change sixteen and the change eight.
     assert_eq!(events.iter().filter(|e| matches!(e, Event::WithdrawalApproved { .. })).count(), 16, "{events:?}");
     let applies_at = events.iter().find_map(|e| match e {
         Event::ProposalScheduled { applies_at, .. } => Some(*applies_at),
@@ -326,17 +331,22 @@ fn a_voted_ceiling_adoption_waiting_for_its_time_is_listed_with_it() {
 
 /// Mirrors a passed normal proposal doubling BTC's first margin band: when it applies and the bands.
 fn pass_raise(seq: &mut Sequencer) -> (Millis, Vec<Tier>) {
-    let spec = seq.engine.baseline_spec(1).expect("BTC is listed");
+    pass_raise_on(seq, 1, 7)
+}
+
+/// Passes `proposal`, doubling `market`'s first margin band, returning when it applies and the bands.
+fn pass_raise_on(seq: &mut Sequencer, market: u32, proposal: u64) -> (Millis, Vec<Tier>) {
+    let spec = seq.engine.baseline_spec(market).expect("the market is listed");
     let mut margin_tiers = spec.margin_tiers.clone();
     margin_tiers[0] = Tier { bps: margin_tiers[0].bps * 2, ..margin_tiers[0] };
     let raise = AdminCommand::UpsertMarket(MarketSpec { margin_tiers: margin_tiers.clone(), ..spec });
     let passed = PassedProposal {
-        proposal: 7,
+        proposal,
         fast: false,
         command_hash: command_hash(&raise),
         command: Some(raise),
         block: 12,
-        chain_ref: "0x07:0".into(),
+        chain_ref: format!("0x{proposal:02x}:0"),
     };
     let events = seq.sequence(Command::PassProposal(Box::new(passed))).unwrap().expect("admitted");
     let Some(Event::ProposalScheduled { applies_at, .. }) = events.last().cloned() else { panic!("{events:?}") };

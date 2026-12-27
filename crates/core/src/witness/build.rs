@@ -21,12 +21,20 @@ use crate::witness::{Given, Listed, Outcome, Witness, WitnessError};
 /// Builds a unit's witness from a whole engine whose inline tree holds the root of its state as it stands.
 pub struct Builder<'a> {
     engine: &'a Engine,
+    /// The claim's root, where the engine stands at the restore point the unit returns to and not at the claim.
+    claim_root: Option<B256>,
 }
 
 impl<'a> Builder<'a> {
     /// A builder over `engine`, whose last state root is of its state as it stands (`Engine::state_root`).
     pub fn new(engine: &'a Engine) -> Self {
-        Self { engine }
+        Self { engine, claim_root: None }
+    }
+
+    /// A builder for a unit that returns to a restore point (`machine::horizon`), over `engine` standing at that point
+    /// (`Engine::return_state`), for the claim at `claim_root`.
+    pub fn returning(engine: &'a Engine, claim_root: B256) -> Self {
+        Self { engine, claim_root: Some(claim_root) }
     }
 
     /// The witness of the unit `continuation` runs next, for `lists`, giving what `keep` names and the state the
@@ -91,7 +99,7 @@ impl<'a> Builder<'a> {
         }
         let wanted: Vec<B256> = wanted.into_iter().collect();
         let part = tree.part(version, &wanted);
-        let claim = Claim { root: version.root(), continuation: continuation.hash() };
+        let claim = Claim { root: self.claim_root.unwrap_or(version.root()), continuation: continuation.hash() };
         Witness { claim, continuation: continuation.clone(), lists, engine: encoding, given, part }
     }
 
@@ -112,7 +120,7 @@ impl<'a> Builder<'a> {
         let (mut lists, mut keys) = (lists, BTreeSet::new());
         loop {
             let witness = self.witness(continuation, lists.clone(), &keep, &keys);
-            match witness.clone().step(input) {
+            match witness.clone().step_under(input, self.engine.horizon) {
                 Ok(outcome) => return Ok((witness, outcome)),
                 Err(WitnessError::Undecided(key) | WitnessError::Unwritable(key)) if keys.insert(key) => {}
                 // An account whose count leaf the unit changes, as a markout of it leaves the queue.

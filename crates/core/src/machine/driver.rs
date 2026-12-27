@@ -6,10 +6,11 @@ use alloy_primitives::B256;
 use crate::command::{Command, Sequenced};
 use crate::engine::{Engine, SequenceError};
 use crate::event::{Event, Events};
+use crate::machine::horizon::{Foresight, Standing, Verdict};
 use crate::machine::work::Task;
 use crate::machine::{
-    Claim, CommandInput, Continuation, EVENT_BYTES_PER_UNIT, Flow, Phase, Program, Run, StepError, UnitReads,
-    UnitReport,
+    Claim, CommandInput, Continuation, EVENT_BYTES_PER_UNIT, Flow, Mode, Phase, Program, Run, StepError, Unit,
+    UnitReads, UnitReport,
 };
 use crate::protocol::ProtocolVersion;
 use crate::types::MAX_STAMP_MS;
@@ -24,6 +25,16 @@ impl Engine {
     pub fn apply(&mut self, sequenced: &Sequenced) -> Result<Vec<Event>, SequenceError> {
         self.check_sequence(sequenced)?;
         let mut program = Program::at(Phase::Begin);
+        // From `V120` a command the bound says could reach the units `Engine::counts` names is counted: in place where
+        // the guard cannot fall due, else first on a copy, then run as the count decides.
+        match self.foresee(sequenced) {
+            Foresight::InPlace => return Ok(self.apply_in_place(sequenced)),
+            Foresight::Copied(Some(Verdict::Refuse { boundary })) => {
+                return Ok(vec![self.refuse_trace(sequenced.seq, boundary)]);
+            }
+            Foresight::Copied(Some(Verdict::Defer { boundary })) => program.locals.defer_at = Some(boundary),
+            Foresight::Copied(None) | Foresight::Uncounted => {}
+        }
         let mut run = Run { cmd: sequenced, program: &mut program, events: Events::default(), stepping: false };
         loop {
             match self.run_phase(&mut run) {
@@ -43,18 +54,33 @@ impl Engine {
     /// root commits, and returns the continuation after it with what the unit did. A unit first puts pending event
     /// bytes into the entry's digest; otherwise it reads an input chunk, runs a unit of the command's phase, or halts.
     /// Every unit but a halted command's moves the continuation on (`units` counts them), so only a step from HALT is
-    /// the identity. The input is the one the continuation's I commits, so each chunk a unit reads is proven against
-    /// it; a step given one chunk proves it with `verify_chunk`. The engine's derived indexes must be the ones its
-    /// state gives, as `apply` needs them: after a decode, those `Engine::rebuild_resting` and
-    /// `Engine::restore_indexes` rebuild.
+    /// the identity. From `V120` a unit at which the horizon guard is due returns to a restore point (`horizon`) and
+    /// says so (`UnitReport::restored`); its reads are of the state at that point, whose root the continuation holds.
+    /// The input is the one the continuation's I commits, so each chunk a unit reads is proven against it; a step
+    /// given one chunk proves it with `verify_chunk`. The engine's derived indexes must be the ones its state gives,
+    /// as `apply` needs them: after a decode, those `Engine::rebuild_resting` and `Engine::restore_indexes` rebuild.
     /// Error cases:
     /// - `input` is not the command the continuation's INIT names
     /// - the continuation names a place no unit resumes from, such as a chunk past the input's last
     /// - at its first phase, the command's seq or stamp is one `apply` refuses
+    /// - the unit returns to a restore point at which the bound kept no state, and none was witnessed
     pub fn step(
+        &mut self,
+        continuation: Continuation,
+        input: &CommandInput,
+    ) -> Result<(Continuation, UnitReport), StepError> {
+        self.step_at(continuation, input, Standing::default())
+    }
+
+    /// `step`, knowing of the state what `standing` says: for a witness's state, the root before the unit and whether
+    /// it is already the state of the restore point the unit returns to.
+    /// Error cases:
+    /// - as `step`
+    pub(crate) fn step_at(
         &mut self,
         mut continuation: Continuation,
         input: &CommandInput,
+        standing: Standing,
     ) -> Result<(Continuation, UnitReport), StepError> {
         let sequenced = input.sequenced();
         if input.commitment() != continuation.input
@@ -71,7 +97,10 @@ impl Engine {
         self.start_reads();
         // A step from HALT is the identity: it counts no unit.
         let identity = continuation.halted.is_some();
-        let mut report = self.unit(&mut continuation, input);
+        let mut report = self.unit(&mut continuation, input, Mode::Prove, standing).map(|unit| match unit {
+            Unit::Ran(report) => report,
+            Unit::Due(_) => unreachable!("a proving unit takes the return itself"),
+        });
         let reads = self.take_reads();
         let ran = report
             .as_ref()
@@ -92,32 +121,79 @@ impl Engine {
         Ok((continuation, report))
     }
 
-    /// `step`'s unit once its reads are being recorded: refused for a continuation no unit can go on from, the
-    /// identity from HALT, else its events' bytes put into the digest, an input chunk read, a unit of its phase or
-    /// the halt. The report's reads are `step`'s to fill.
-    fn unit(&mut self, continuation: &mut Continuation, input: &CommandInput) -> Result<UnitReport, StepError> {
+    /// `step`'s unit once its reads are being recorded, or for `apply`'s count a unit counted (`horizon::Mode`), which
+    /// stops where the guard is due and hands back the verdict there: refused for a continuation no unit can go on
+    /// from, the identity from HALT, else, from `V120`, the return to a restore point where the guard is due, its
+    /// events' bytes put into the digest, an input chunk read, a unit of its phase or the halt. The report's reads
+    /// are `step`'s to fill, and the caller counts the unit.
+    pub(crate) fn unit(
+        &mut self,
+        continuation: &mut Continuation,
+        input: &CommandInput,
+        mode: Mode,
+        standing: Standing,
+    ) -> Result<Unit, StepError> {
         let sequenced = input.sequenced();
-        if !continuation.well_formed(input) || !self.admits(continuation, &sequenced.cmd) {
+        // An engine standing at the restore point the unit returns to holds that point's state, which the walks under
+        // way, all of which the return drops, need not belong to.
+        if !continuation.well_formed(input) || !(standing.at_point || self.admits(continuation, &sequenced.cmd)) {
             return Err(StepError::Malformed);
         }
-        let reads = UnitReads::default();
+        let reads = UnitReads::default;
         if continuation.halted.is_some() {
-            return Ok(UnitReport { phase: Phase::Finish, drain: false, events: Vec::new(), reads });
+            let report =
+                UnitReport { phase: Phase::Finish, drain: false, events: Vec::new(), reads: reads(), restored: None };
+            return Ok(Unit::Ran(report));
+        }
+        // At a catch-up boundary's start past the first, the guard's latest restore point moves here where there is
+        // room, before the guard is read.
+        if continuation.at_boundary_start() {
+            self.keep_boundary(continuation, mode, input, standing.root);
+        }
+        if standing.at_point && !continuation.guard_due(self.horizon) {
+            return Err(StepError::Malformed);
+        }
+        if continuation.guard_due(self.horizon) {
+            if mode == Mode::Count {
+                return Ok(Unit::Due(continuation.verdict().0));
+            }
+            let (restored, refusal) = self.return_to_restore_point(continuation, input, standing.at_point)?;
+            let mut report = match refusal {
+                Some(event) => {
+                    continuation.stream.absorb(&mut continuation.digest, input.bytes(), EVENT_BYTES_PER_UNIT);
+                    UnitReport {
+                        phase: Phase::Finish,
+                        drain: false,
+                        events: vec![event],
+                        reads: reads(),
+                        restored: None,
+                    }
+                }
+                None => self.compute(continuation, input),
+            };
+            report.restored = restored;
+            return Ok(Unit::Ran(report));
         }
         if !continuation.stream.pending.is_empty() {
             continuation.stream.absorb(&mut continuation.digest, input.bytes(), EVENT_BYTES_PER_UNIT);
-            return Ok(UnitReport { phase: continuation.program.phase(), drain: true, events: Vec::new(), reads });
+            let phase = continuation.program.phase();
+            let report = UnitReport { phase, drain: true, events: Vec::new(), reads: reads(), restored: None };
+            return Ok(Unit::Ran(report));
         }
-        Ok(match continuation.program.phase() {
+        Ok(Unit::Ran(match continuation.program.phase() {
             Phase::Input => read_chunk(continuation, input),
-            Phase::Finish => halt(continuation, input),
+            Phase::Finish => {
+                self.restore_states = Default::default();
+                halt(continuation, input)
+            }
             phase => {
                 if phase == Phase::Begin {
                     self.check_sequence(sequenced)?;
+                    self.open_guard(continuation, mode, input, standing.root);
                 }
                 self.compute(continuation, input)
             }
-        })
+        }))
     }
 
     /// The claim a dispute posts at `step` of the command `input` holds, from this engine's state before it: the
@@ -236,7 +312,7 @@ impl Engine {
         continuation.stream.absorb(&mut continuation.digest, input.bytes(), EVENT_BYTES_PER_UNIT);
         continuation.filled_accounts = std::mem::take(&mut self.filled_accounts);
         continuation.migration = self.migration.take();
-        UnitReport { phase, drain: false, events: released, reads: UnitReads::default() }
+        UnitReport { phase, drain: false, events: released, reads: UnitReads::default(), restored: None }
     }
 }
 
@@ -251,7 +327,7 @@ fn read_chunk(continuation: &mut Continuation, input: &CommandInput) -> UnitRepo
     if last {
         continuation.program.advance();
     }
-    UnitReport { phase: Phase::Input, drain: false, events: Vec::new(), reads: UnitReads::default() }
+    UnitReport { phase: Phase::Input, drain: false, events: Vec::new(), reads: UnitReads::default(), restored: None }
 }
 
 /// HALT: closes the entry's events, puts the seal's encoding and the closing brace into the digest and finalises
@@ -265,5 +341,5 @@ fn halt(continuation: &mut Continuation, input: &CommandInput) -> UnitReport {
     }
     continuation.digest.absorb(b"}");
     continuation.halted = Some(continuation.digest.clone().finalize());
-    UnitReport { phase: Phase::Finish, drain: false, events: Vec::new(), reads: UnitReads::default() }
+    UnitReport { phase: Phase::Finish, drain: false, events: Vec::new(), reads: UnitReads::default(), restored: None }
 }

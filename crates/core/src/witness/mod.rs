@@ -16,7 +16,9 @@
 //! checks each read against the classes of the kind of leaf it reads (`classes`), writes what the unit changed into the part, and gives the claim after it with
 //! each side's weight: how many addresses its list names once closed over families, and how many other keys. A step
 //! from a witness that lacks what a unit reads is refused: by an error, or for an entry the unit reads in place, a
-//! trailing-stop peak or a pending markout, by a panic whose payload names it (`Missing`).
+//! trailing-stop peak or a pending markout, by a panic whose payload names it (`Missing`). From `V120` a unit that
+//! returns to a restore point (`machine::horizon`) runs on the state at that point, which its witness proves against
+//! the root the continuation holds for it.
 //!
 //! The step is sound only while every genuine superset of what a unit reads, closed under families, gives the same
 //! result, which `docs/security-model.md` argues for each kind of unit. It refuses three kinds of unit: one under a
@@ -47,7 +49,7 @@ use alloy_primitives::B256;
 use serde::{Deserialize, Serialize};
 
 use crate::engine::{Markout, SequenceError};
-use crate::machine::{Claim, CommandInput, Continuation, StepError, UnitReport};
+use crate::machine::{Claim, CommandInput, Continuation, Horizon, Standing, StepError, UnitReport};
 use crate::merkle::SetCounts;
 use crate::types::{AccountId, MarketId};
 
@@ -319,18 +321,28 @@ impl Witness {
     }
 
     /// Runs one unit of the command `input` holds from the witness's claim, on the state it gives, and gives the claim
-    /// after it with each side's weight.
+    /// after it with each side's weight. From `V120` a unit that returns to a restore point (`machine::horizon`) runs on
+    /// the state at that point, which its witness gives against the root the continuation holds for it.
     /// Error cases:
-    /// - the witness does not decode, does not give the claim's root, or leaves out what its lists or the unit need
+    /// - the witness does not decode, does not give the claim's root, or the restore point's for a unit that returns
+    ///   to one, or leaves out what its lists or the unit need
     /// - a unit of an activation's walks, or under a version before `V116`
     /// - a unit read that the kind of leaf it reads does not allow, or whose answer the witness does not decide
     /// - a unit that changes custody state
     /// - as `Engine::step`
     pub fn step(self, input: &CommandInput) -> Result<Outcome, WitnessError> {
+        self.step_under(input, Horizon::RELEASE)
+    }
+
+    /// `step` under `horizon`: the release's, or a test's that its builder's engine runs to.
+    pub(crate) fn step_under(self, input: &CommandInput, horizon: Horizon) -> Result<Outcome, WitnessError> {
         if self.continuation.hash() != self.claim.continuation {
             return Err(WitnessError::Continuation);
         }
         let mut engine = state::sparse_engine(&self.engine, &self.given)?;
+        engine.horizon = horizon;
+        // A unit that returns to a restore point stands on the state there, at the root the continuation holds for it.
+        let returns = self.continuation.next_return(horizon, self.claim.root, input);
         // Nothing the root committed before the walk bounds an account's orders or markouts, so no witness shows the
         // ones it gives are all there are; an activation from before `V114` moves collections into leaves first, and
         // `V119`'s builds the custody indexes from every receipt after them. `V118`'s snapshot split, which runs before
@@ -339,9 +351,10 @@ impl Witness {
         if engine.counts_walk.is_some() || engine.relayout.is_some() || building {
             return Err(WitnessError::Activation);
         }
-        let checked = state::check(&engine, &self)?;
+        let checked = state::check(&engine, &self, returns.unwrap_or(self.claim.root))?;
         let (frontier, indexed) = (engine.custody_checkpoint, engine.custody_indexes.is_some());
-        let (continuation, report) = engine.step(self.continuation, input)?;
+        let standing = Standing { root: Some(self.claim.root), at_point: returns.is_some() };
+        let (continuation, report) = engine.step_at(self.continuation, input, standing)?;
         reads::check(&engine, &report.reads.reads, &checked, &self.part)?;
         // The exit terms count the finalised frontier's deposits too, and `V119`'s activation moves them from every
         // receipt to the committed custody indexes it starts.

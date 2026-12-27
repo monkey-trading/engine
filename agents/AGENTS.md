@@ -355,7 +355,27 @@ an index: load only the rule whose hint matches the current action.
   live path runs each to its end, every other walk one unit, among them before `V23` the rollovers, and
   from `V11` to `V53` a markout queued behind later ones moves those in its unit;
   derived index upkeep runs untracked (`Engine::untracked`); the close-out oracle also checks level rounds' candidates
-  and the trigger index against full scans; every field the root
+  and the trigger index against full scans;
+  from `V120` the horizon guard (`machine/horizon/`, #1876): every trace fits `TRACE_HORIZON` (2^32) units,
+  `TRACE_RESERVE` (2^12) kept for a command's end, the continuation's `Guard` holding the restore points (root, digest,
+  stream, place, filled accounts) at INIT and at the latest start of a boundary past the first, where the timeline
+  stops before the boundary it found (`TimelineStage::Next`, a unit of its own), each root the one the step knows
+  before its unit, a witness's claim root (`horizon::Standing`), and a unit at the horizon less its reserve returning
+  there (`horizon/continuation.rs`): a catch-up that kept a boundary's point deferred at the latest one kept
+  (`CatchUpDeferred`), one that kept none refused naming its first boundary when it reached the horizon inside it
+  (until a second begins, the timeline's search for it and the drains of its last unit's events included) or had
+  begun two or more, any other command undone and refused (`TraceHorizonRefused`);
+  a boundary's point keeps `TAIL_UNITS_PER_FILLED_ACCOUNT` (4,096) units of room for each
+  account its deferral checks, kept only where that room is left; `apply` counts a command only when
+  `Engine::trace_bound` (`machine/horizon/bound.rs`) reaches a sixteenth of the horizon or the fewest units the guard
+  can be due at (`guard_floor`): in place, unit by unit, where the bound keeps the guard from falling due whatever
+  accounts fills touch, else on a copy first, running the verdict (`horizon/count.rs`), `Engine::step` keeps the state at a restore point
+  only where the bound says the room could run out, a returning unit's witness gives the state at its point, proven
+  against the point's root (`Witness::step`, `Builder::returning`, `Engine::return_state`), `Engine::witness_restore`
+  takes that state for a step on a whole engine rebuilt from the root, and `catch_up_pending` asks for `Tick`s first
+  where a deferral could fall; the `short-horizon` feature takes 2^8 for development stacks, which a `production`
+  node build refuses (`tests/trace_horizon.rs`, `tests/trace_horizon/`, the bound held to every reference log's
+  count in `tests/reference_logs.rs` and to the mass cases' in `tests/mass_events_benchmark/`); every field the root
   leaves out classed in `machine/classes.rs`, whose `Engine::rebuild_transients` names every engine field; each unit's
   reads recorded by mode (`machine/reads.rs` over `tracked.rs`); events go to an append-only sink, `event/sink.rs`,
   whose declared buffers are an admin command's last event and a multi-order's group, held across its legs' units
@@ -2066,6 +2086,14 @@ an index: load only the rule whose hint matches the current action.
   fixed, taking orders once the first operator, started again as a member, confirms its log, its notice naming that
   rollback, its first checkpoint over it and its log replayed
   (`liveness/promoted/struck.rs`);
+  `dev-trace-horizon.sh`, the dispute's horizon (#1876) on a node's sequencer built with `short-horizon` (2^8 units,
+  2^4 kept), in three legs (`sequencer/tests/trace_horizon.rs`): clients hold BTC-USD and a quiet price there fits,
+  the node stops for 400 days and the ticks that catch up are deferred only where their counts reach the horizon less
+  its reserve, and a price at the end applies undeferred; a crash whose close-outs pass the horizon is refused under
+  Critical `trace_horizon_refused`, the next price applies, and every unit of the log runs again from its witness as
+  `engine replay --micro-steps --witness` runs it, the refusal's return among them; a rollover that alone passes the
+  horizon halts sequencing under Critical `trace_horizon_stalled`; each leg's restart and replay reach the same root,
+  and the engine's horizon unit tests run on the same build;
   `dev-short-turns.sh`, the short-turns scenario (#850) on a `short-turns` build, the node binary's own
   start for A, B and C on a chain running on true time with five-minute turns: two boundaries at which
   the turn's member takes the keys by itself, logs `TurnTaken` and its admin key signs while the previous
@@ -2313,7 +2341,7 @@ an index: load only the rule whose hint matches the current action.
   invariant tests on x86_64 and aarch64 Linux, the unchanged-reference-log check, `cargo-deny`,
   the contracts' `forge fmt --check` / build /
   test, each job installing the contract dependencies and fetching the pinned solc (by compiling `src/ArbSys.sol`) through `image/retry` (five attempts, a persistent failure still failing the job), the vault deposit and RPC quorum dev scenario with the checkpoint, MONKEY emissions, minter's released emissions and
-  deposit finality scenarios, the MONKEY staking, launch values, operator election, operator's share, stake slashing, bond escrow, staking reads, seed relay, standby and handover dev scenarios, the daily rotation, parameter votes, bug bounty awards, move to a new vault, operator faults, log watcher's proof and availability dev scenarios (`dev-daily-rotation`), the short-turns build's clippy, turn tests and dev scenario (`dev-short-turns`), the enclave key
+  deposit finality scenarios, the MONKEY staking, launch values, operator election, operator's share, stake slashing, bond escrow, staking reads, seed relay, standby and handover dev scenarios, the daily rotation, parameter votes, bug bounty awards, move to a new vault, operator faults, log watcher's proof and availability dev scenarios (`dev-daily-rotation`), the short-turns build's clippy, turn tests and dev scenario (`dev-short-turns`), the short-horizon build's refusal by a production build, clippy and dev scenario (`dev-trace-horizon`), the enclave key
   lifecycle dev scenario, the signed withdrawal and FIFO dev
   scenario, the exit dev scenario, the API and direct-vault access enforcement dev scenario, the sub-accounts dev scenario
   (`dev-sub-accounts`), the
@@ -2982,6 +3010,10 @@ Run from the repo root:
   parts' callers, head poster, rule and member links with handovers modelled by moving the keys)
 - Minute-scale liveness dev scenario: `./scripts/dev-liveness.sh` (Anvil, Forge and installed Soldeer
   dependencies; about thirty minutes of wall time; CI runs it in the `dev-daily-rotation` job)
+- Trace horizon dev scenario, development builds only: `./scripts/dev-trace-horizon.sh` (needs only Cargo; runs
+  the three `sequencer::tests::trace_horizon` legs and the engine's `machine::horizon` unit tests under
+  `--features short-horizon`); the guard's tests under small horizons a test sets, the `V33` bound's catch-up and the
+  bound's allowance for restarted level rounds among them: `cargo test -p engine-core --test trace_horizon`
 - Short turns, development builds only: `cargo test -p engine-core --features short-turns --test
   short_turns`, and the node's turn timings with `cargo test -p engine-node --features short-turns --lib
   -- seed_relay::schedule liveness::chain::tests custody::tests::staking the_handover_grace_windows
