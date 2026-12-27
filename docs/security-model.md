@@ -2209,11 +2209,10 @@ paid from other clients' funds.
 Known limits:
 
 - A faulty or compromised trading server could sign a root during the signing hold. If that root has
-  more than 64 missing ids, the terms list only the lowest 64. A deposit at a missing id that they
-  do not list is neither refunded nor paid as a claim. Its principal stays in the vault, in the
-  reserve that step 7 of [the exit terms](#the-exit-terms) sets. That reserve can fall short when a
-  receipt in the root claims more than the vault's record at its id. It is made whole once anyone
-  proves that mismatch during the claim window.
+  more than 64 missing ids, the terms list only the lowest 64. A deposit at an unlisted one is
+  neither refunded nor paid as a claim. Its principal stays in the vault, in the reserve of step 7 of
+  [the exit terms](#the-exit-terms). A receipt that claims more than the vault records at its id
+  lowers that reserve, until anyone proves the mismatch during the claim window.
 - During a daily turn whose set names two or more members, each withdrawal needs a check by another
   member. The enclave signs a withdrawal only after such a check covers its approval.
   [The log check before withdrawals](#the-log-check-before-withdrawals) describes it.
