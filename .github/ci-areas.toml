@@ -247,8 +247,13 @@ paths = ["contracts/test/fixtures/sub_account_code.json"]
 areas = ["contracts", "release"]
 
 [[rules]]
-# The committed reference logs, which must never change.
-paths = ["crates/core/tests/reference/*", "crates/node/tests/reference/*"]
+# The committed reference logs, which must never change; the guest job runs the latest of engine-core's.
+paths = ["crates/core/tests/reference/*"]
+areas = ["reference_logs_frozen", "guest"]
+
+[[rules]]
+# The node's committed reference logs, which must never change.
+paths = ["crates/node/tests/reference/*"]
 areas = ["reference_logs_frozen"]
 
 # Test-only modules (`tests`, `*_tests`, `scenario`, `*_scenario`, `*bench`, `test_support`) compile under `cfg(test)`

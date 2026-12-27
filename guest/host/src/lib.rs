@@ -127,24 +127,41 @@ pub fn verify(
     native: Option<&Path>,
 ) -> anyhow::Result<()> {
     let vk = verifying_key(elf)?;
-    let hash = program_hash(&vk);
-    ensure!(hash == program, "the guest's program hash is {hash}, not {program}, the one the release records");
+    held_to_program(program_hash(&vk), program)?;
     let proof = SP1ProofWithPublicValues::load(proof).context("loading the proof")?;
     LightProver::new().verify(&proof, &vk, None).context("the proof does not verify under the release's guest")?;
     let bytes = proof.public_values.to_vec();
-    let statement = Statement::decode(&bytes)?;
+    let expected = match native {
+        Some(native) => Some(std::fs::read(native).with_context(|| format!("reading {}", native.display()))?),
+        None => None,
+    };
+    let statement = held_to_checkpoint(&bytes, release, expected.as_deref())?;
+    println!("{}", describe(&statement));
+    Ok(())
+}
+
+/// Holds a guest whose program hash is `hash` to the program `program` a release records.
+/// Error cases:
+/// - another hash: a proof under the guest would be of another release's code
+fn held_to_program(hash: B256, program: B256) -> anyhow::Result<()> {
+    ensure!(hash == program, "the guest's program hash is {hash}, not {program}, the one the release records");
+    Ok(())
+}
+
+/// The statement a verified proof's public values `bytes` make, held to the checkpoint's `release` and to the
+/// statement computed natively, `native`, where given.
+/// Error cases:
+/// - the bytes are no statement, name another release than `release`, or are not `native`
+fn held_to_checkpoint(bytes: &[u8], release: Option<B256>, native: Option<&[u8]>) -> anyhow::Result<Statement> {
+    let statement = Statement::decode(bytes)?;
     if let Some(release) = release {
         let named = statement.binding.release;
         ensure!(named == release, "the proof's statement names release {named}, the checkpoint binds {release}");
     }
-    if let Some(native) = native {
-        let expected = std::fs::read(native).with_context(|| format!("reading {}", native.display()))?;
-        if expected != bytes {
-            bail!("the proof's statement is not the one computed natively at {}", native.display());
-        }
+    if native.is_some_and(|native| native != bytes) {
+        bail!("the proof's statement is not the one computed natively");
     }
-    println!("{}", describe(&statement));
-    Ok(())
+    Ok(statement)
 }
 
 /// The ELF at `path`.
@@ -197,6 +214,25 @@ fn describe(statement: &Statement) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_proof_is_held_to_the_releases_program_its_checkpoints_release_and_the_native_statement() {
+        let program = B256::repeat_byte(1);
+        assert!(held_to_program(program, program).is_ok());
+        let other = held_to_program(B256::repeat_byte(2), program).unwrap_err();
+        assert!(other.to_string().contains("the one the release records"), "{other}");
+        let release = B256::repeat_byte(3);
+        let mut statement = Statement::decode(&[0; 18 * 32]).expect("eighteen zero words decode as a statement");
+        statement.binding.release = release;
+        let bytes = statement.encode();
+        assert_eq!(held_to_checkpoint(&bytes, Some(release), Some(&bytes)).expect("held").binding.release, release);
+        assert!(held_to_checkpoint(&bytes, None, None).is_ok());
+        let elsewhere = held_to_checkpoint(&bytes, Some(B256::repeat_byte(4)), None).unwrap_err();
+        assert!(elsewhere.to_string().contains("the checkpoint binds"), "{elsewhere}");
+        let unlike = held_to_checkpoint(&bytes, Some(release), Some(&[0; 18 * 32])).unwrap_err();
+        assert!(unlike.to_string().contains("computed natively"), "{unlike}");
+        assert!(held_to_checkpoint(b"no statement", None, None).is_err());
+    }
 
     #[test]
     fn public_values_that_are_no_statement_fail_as_a_json_string_and_a_statement_fails_only_unlike_its_native_one() {

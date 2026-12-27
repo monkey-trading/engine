@@ -1,11 +1,11 @@
 //! Naming the refusal of a step whose pre-state or command names a protocol version newer than this build's latest.
 //! Such a state or command does not decode, since no version past `ProtocolVersion::LATEST` is a variant this build
 //! knows. Bytes that fail to decode are held to be ahead only when naming the latest version in place of each version
-//! past it, at a version field, makes them decode: bytes that fail for any other reason, an unknown variant elsewhere
-//! included, are not. The check runs only on that path, so it costs an honest step nothing.
+//! past it, at a version field as a compact encoding writes it, makes the bytes themselves decode: bytes that fail for
+//! any other reason, an unknown variant elsewhere or a field given twice included, are not. The check runs only on that
+//! path, so it costs an honest step nothing.
 
 use serde::de::DeserializeOwned;
-use serde_json::Value;
 
 use crate::guest::GuestError;
 use crate::protocol::ProtocolVersion;
@@ -23,32 +23,40 @@ pub(super) fn refusal<T: DeserializeOwned>(bytes: &[u8], reason: impl ToString) 
 }
 
 /// The first protocol version past the latest that `bytes` name at a version field, when naming the latest in its place
-/// and in every other such place makes them decode as a `T`.
+/// and in every other such place makes the bytes decode as a `T`. The bytes are edited, not parsed and written again,
+/// so a decode that fails for anything else still fails.
 pub(super) fn ahead<T: DeserializeOwned>(bytes: &[u8]) -> Option<String> {
-    let mut value: Value = serde_json::from_slice(bytes).ok()?;
-    let mut found = None;
-    name_latest(&mut value, &mut found);
+    let latest = format!("{:?}", ProtocolVersion::LATEST).to_lowercase();
+    let (mut edited, mut found, mut rest) = (Vec::with_capacity(bytes.len()), None, bytes);
+    while let Some((before, named, after)) = version_field(rest) {
+        edited.extend_from_slice(before);
+        if past_latest(named) {
+            found.get_or_insert_with(|| named.to_owned());
+            edited.extend_from_slice(latest.as_bytes());
+        } else {
+            edited.extend_from_slice(named.as_bytes());
+        }
+        rest = after;
+    }
+    edited.extend_from_slice(rest);
     let found = found?;
-    serde_json::from_value::<T>(value).ok().map(|_| found)
+    serde_json::from_slice::<T>(&edited).ok().map(|_| found)
 }
 
-/// Names the latest version at every version field of `value` that names one past it, keeping the first in `found`.
-fn name_latest(value: &mut Value, found: &mut Option<String>) {
-    match value {
-        Value::Object(map) => {
-            for (key, inner) in map.iter_mut() {
-                match inner {
-                    Value::String(named) if VERSION_FIELDS.contains(&key.as_str()) && past_latest(named) => {
-                        found.get_or_insert_with(|| named.clone());
-                        *named = format!("{:?}", ProtocolVersion::LATEST).to_lowercase();
-                    }
-                    _ => name_latest(inner, found),
-                }
-            }
-        }
-        Value::Array(items) => items.iter_mut().for_each(|item| name_latest(item, found)),
-        _ => {}
-    }
+/// The first version field's value in `bytes`, written `"version":"<name>"` or `"protocol_version":"<name>"`: the bytes
+/// before the name, the name, and the bytes from its closing quote on.
+fn version_field(bytes: &[u8]) -> Option<(&[u8], &str, &[u8])> {
+    let start = VERSION_FIELDS
+        .iter()
+        .filter_map(|field| {
+            let opening = format!("\"{field}\":\"");
+            let at = bytes.windows(opening.len()).position(|window| window == opening.as_bytes())?;
+            Some(at + opening.len())
+        })
+        .min()?;
+    let len = bytes[start..].iter().position(|&byte| byte == b'"')?;
+    let named = std::str::from_utf8(&bytes[start..start + len]).ok()?;
+    Some((&bytes[..start], named, &bytes[start + len..]))
 }
 
 /// Whether `named` is `v<n>` with `n` past the latest version's number.
@@ -86,6 +94,11 @@ mod tests {
         ] {
             assert!(matches!(refusal::<Sequenced>(other.as_bytes(), "e"), GuestError::Malformed(_)), "{other}");
         }
+        // A field given twice fails whatever its version names.
+        let twice = format!(
+            r#"{{"seq":9,"seq":9,"ts":0,"cmd":{{"type":"admin","action":"activate_protocol","version":"{next}"}}}}"#
+        );
+        assert!(matches!(refusal::<Sequenced>(twice.as_bytes(), "e"), GuestError::Malformed(_)), "{twice}");
         assert!(matches!(refusal::<Sequenced>(activation("v1").as_bytes(), "e"), GuestError::Malformed(_)));
         assert!(matches!(refusal::<Sequenced>(b"not json", "e"), GuestError::Malformed(_)));
     }

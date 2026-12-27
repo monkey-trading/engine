@@ -5,12 +5,14 @@
 #   2. a dev node, its keys sealed for a release under the mock TEE, trades BTC, and every checkpoint its log holds
 #      binds that release;
 #   3. `engine guest-inputs` writes the guest's input for the first micro-step of each kind of the log, each beside its
-#      statement computed natively, and the guest runs on each in SP1's executor to that statement;
+#      statement computed natively, and the guest runs on each in SP1's executor to that statement; the guest is
+#      refused under another release's program;
 #   4. the guest proves the three micro-steps the dev node names, an order's dispatch, a price's and the unit that
 #      halts the order, each verified natively under the program hash and the release the checkpoint binds;
 #   5. a proof checked against another release's program, or against another release, is refused.
-# With GUEST_PROVE=0 it runs the guest on every input but proves none (steps 4 and 5): a compressed proof needs more
-# memory than a small machine or a CI runner holds. SP1's prover reads its worker settings from the environment
+# GUEST_PROOF_DIR keeps the proofs, each `<seq>-<unit>-<kind>.proof` beside its input and statement, with the ELF and
+# its program hash. With GUEST_PROVE=0 it runs the guest on every input but proves none (steps 4 and 5): a compressed
+# proof needs more memory than a small machine or a CI runner holds. SP1's prover reads its worker settings from the environment
 # (`SP1_WORKER_*`); the defaults below hold one worker of each kind and small buffers.
 # Passes with `PASS: the guest proved and verified three micro-steps of a dev node's log under its release's program`,
 # or with GUEST_PROVE=0 `PASS: the guest ran every kind of micro-step of a dev node's log to its native statement`.
@@ -44,6 +46,12 @@ release="$(cat "$work/node/release")"
 echo "==> 3. each kind's input, run in SP1's executor to its native statement"
 cargo run -p engine-node --locked -- guest-inputs --log "$work/node/log" --each-kind --out "$work/inputs"
 "$host" execute "$elf" "$work"/inputs/*.input
+# The program check runs before any proof is read, so it needs none.
+other_program="0x$(printf '%064x' 1)"
+if "$host" verify "$elf" "$work/no.proof" --program "$other_program" 2> "$work/refused"; then
+  echo "the guest verified under another release's program" >&2; exit 1
+fi
+grep -q "not $other_program, the one the release records" "$work/refused" || { cat "$work/refused"; exit 1; }
 
 if [[ "$prove" == 0 ]]; then
   echo "PASS: the guest ran every kind of micro-step of a dev node's log to its native statement"
@@ -69,9 +77,15 @@ for input in "${inputs[@]}"; do
   "$host" verify "$elf" "$proof" --program "$program" --release "$release" --statement "$input.statement"
   proved+=("$proof")
 done
+if [[ -n "${GUEST_PROOF_DIR:-}" ]]; then
+  # The proofs, each beside its input and statement, with the guest and its program hash, for a verifier's tests.
+  mkdir -p "$GUEST_PROOF_DIR"
+  cp "$work"/named/* "$elf" "$GUEST_PROOF_DIR"/
+  echo "$program" > "$GUEST_PROOF_DIR/engine-guest.program"
+  echo "    the proofs are in $GUEST_PROOF_DIR"
+fi
 
 echo "==> 5. a proof against another release's program, or another release, is refused"
-other_program="0x$(printf '%064x' 1)"
 if "$host" verify "$elf" "${proved[0]}" --program "$other_program" 2> "$work/refused"; then
   echo "a proof verified under another release's program" >&2; exit 1
 fi

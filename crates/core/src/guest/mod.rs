@@ -32,7 +32,7 @@ use crate::command::Sequenced;
 use crate::engine::Engine;
 use crate::machine::{CommandInput, Continuation, Hashed, StepError};
 use crate::protocol::ProtocolVersion;
-use crate::witness::{Class, Listed, Witness, WitnessError, collection_kind, leaf_key, sparse_engine};
+use crate::witness::{Class, Listed, Witness, WitnessError, collection_kind, leaf_key};
 
 /// What a dispute names of the step it proves, which the guest passes into its statement unchanged but for the step
 /// index, which it holds to the claim before the step.
@@ -195,13 +195,13 @@ pub fn run(bytes: &[u8]) -> Result<Statement, GuestError> {
     }
     let (pre, list_hashes) = (witness.claim(), lists.map(keccak256));
     let malformed = || Statement::malformed(binding, commitment, pre, list_hashes);
+    witness.lists = lists.map(posted_list);
     let Some(sequenced) = canonical(command, &witness.continuation)? else {
-        // A command is stated malformed only over a state the step would take.
+        // A command is stated malformed only over the claim's state, proven, and one the step would take.
         taken_state(&witness)?;
         return Ok(malformed());
     };
     let input = CommandInput::encoded(sequenced, command.to_vec(), seal.map(<[u8]>::to_vec), hashed);
-    witness.lists = lists.map(posted_list);
     let outcome = match witness.step(&input) {
         Ok(outcome) => outcome,
         // A canonical command its state cannot sequence, at a seq or a stamp `apply` refuses, is the poster's fault.
@@ -273,13 +273,15 @@ fn shares_a_leaf(collection: &str, key: &str) -> bool {
     collection == "held_deposits" && serde_json::from_str::<String>(key).is_ok_and(|reference| reference.len() == 8)
 }
 
-/// Refuses the witness's state before the step as the step would refuse it, one naming a version past the latest by
-/// name (`version::refusal`), so no command is stated malformed over a state this build cannot read.
+/// Refuses the witness's state before the step as the step would refuse it (`Witness::check_state`), one naming a
+/// version past the latest by name (`version::refusal`), so no command is stated malformed over a state that is not
+/// the claim's or that this build cannot read.
 /// Error cases:
-/// - the state does not decode, names a version before `V116`, or is not one the step takes (`sparse_engine`)
+/// - the state does not decode, names a version before `V116`, is not one the step takes, or does not prove against
+///   the claim's root
 fn taken_state(witness: &Witness) -> Result<(), GuestError> {
-    match sparse_engine(&witness.engine, &witness.given) {
-        Ok(_) => Ok(()),
+    match witness.check_state() {
+        Ok(()) => Ok(()),
         Err(WitnessError::Malformed(reason)) => Err(version::refusal::<Engine>(&witness.engine, reason)),
         Err(other) => Err(other.into()),
     }

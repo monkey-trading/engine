@@ -14,10 +14,10 @@ which the timelock records for the release (`ReleasePrograms`), and the ELF's SH
 It refuses a measurement of an image other than the production variant, or one whose guest features
 lack SNPActive and SecureTSC, a program hash that is not 32 bytes of hex, configurations of one vault
 whose [[tee.cpu_models]] differ, since the members of a deployment check each other's quotes, and a
-configuration whose [custody.sub_accounts]
-pins other runtime code than contracts/test/fixtures/sub_account_code.json holds for this tree's
-contracts. With --final, for a tag, it also refuses a configuration that still carries an owner or
-replace marker; without it, it prints each as a warning.
+configuration whose [custody.sub_accounts] pins other runtime code than
+contracts/test/fixtures/sub_account_code.json holds for this tree's contracts. With --final, for a tag,
+it also refuses a configuration that still carries an owner or replace marker; without it, it prints
+each as a warning.
 
 With --staging, for a pre-release, it writes only the configurations other than production's, and the
 manifests that pin them, never release.toml. Production's configuration is still read, to hold a staging

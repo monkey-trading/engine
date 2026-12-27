@@ -246,7 +246,8 @@ These options set the inputs:
 - `--out` names the directory to write, which must be new or empty.
 - `--at SEQ:UNIT` names a step by the command's sequence number and the step's index within the
   command. Repeat it for each step.
-- `--each-kind` writes the first step of each kind of work instead, under protocol version V116 and later.
+- `--each-kind` writes the first step of each kind of work instead, under protocol version V116
+  and later.
 - `--game` names the dispute game that the statements bind, the zero address by default.
 
 Each statement binds the chain, the vault and the release that the checkpoint covering the step

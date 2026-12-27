@@ -232,8 +232,13 @@ fn a_command_or_a_state_naming_a_version_past_the_latest_is_refused_by_name() {
     assert_eq!(run(&stated.encode()), named(&ahead));
     // A command that is no canonical encoding is stated malformed only over a state this build reads.
     let garbage = b"not a command".to_vec();
-    let unread = GuestInput { command: garbage.clone(), witness: reseated(&later, &garbage).encode(), ..guest };
+    let unread = GuestInput { command: garbage.clone(), witness: reseated(&later, &garbage).encode(), ..guest.clone() };
     assert_eq!(run(&unread.encode()), named(&ahead), "a malformed command over a state ahead");
+    // Nor over a state that is not the claim's: a readable one under another root.
+    let mut elsewhere = reseated(&witness, &garbage);
+    elsewhere.claim.root = B256::repeat_byte(9);
+    let unproven = GuestInput { command: garbage, witness: elsewhere.encode(), ..guest };
+    assert!(matches!(run(&unproven.encode()), Err(GuestError::Witness(_))), "a malformed command over another state");
 }
 
 #[test]

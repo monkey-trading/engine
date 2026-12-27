@@ -129,19 +129,22 @@ fn kinds(case: &str, mut book: Book, cmd: Command) {
 }
 
 /// The first unit of each kind of `input`'s command and the unit of each kind that reads the most entries, the first
-/// of them on a tie, from a run of the command on a copy of `engine`.
+/// of them on a tie, from a run of the command on a copy of `engine`: a kind is a drain unit's (`None`) or its phase's,
+/// as `Selection::EachKind` counts them.
 fn picked(engine: &Engine, input: &CommandInput) -> BTreeSet<(u64, u64)> {
     let mut run = copy(engine);
     let (seq, ts) = (input.sequenced().seq, input.sequenced().ts);
     let mut continuation = Continuation::init(seq, ts, input.commitment(), true);
-    let (mut first, mut most): (BTreeMap<Phase, u64>, BTreeMap<Phase, (u64, u64)>) = Default::default();
+    // Each kind's first unit, and its unit with the most entries read and how many.
+    let mut first: BTreeMap<Option<Phase>, u64> = BTreeMap::new();
+    let mut most: BTreeMap<Option<Phase>, (u64, u64)> = BTreeMap::new();
     while continuation.halted().is_none() {
         let unit = continuation.units();
         let report;
         (continuation, report) = run.step(continuation, input).expect("a unit of the case's command steps");
-        let entries = report.reads.entries();
-        first.entry(report.phase).or_insert(unit);
-        let held = most.entry(report.phase).or_insert((entries, unit));
+        let (entries, kind) = (report.reads.entries(), (!report.drain).then_some(report.phase));
+        first.entry(kind).or_insert(unit);
+        let held = most.entry(kind).or_insert((entries, unit));
         if entries > held.0 {
             *held = (entries, unit);
         }

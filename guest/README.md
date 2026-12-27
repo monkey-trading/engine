@@ -105,7 +105,9 @@ running the whole log reaches. The third runs the host tool's own tests, after
 
 `scripts/dev-guest.sh` builds the guest, runs a dev trading server, and runs the guest on each kind
 of unit of its log. It then proves three units that the trading server names and verifies each
-proof. With `GUEST_PROVE=0` it runs every unit but proves none.
+proof. With `GUEST_PROVE=0` it runs the first unit of each kind and proves none. `GUEST_PROOF_DIR`
+names a directory that keeps the proofs, each beside its input and statement, with the guest and its
+program hash.
 
 ## Measuring the per-step budget
 

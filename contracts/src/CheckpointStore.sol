@@ -48,8 +48,8 @@ contract CheckpointStore {
     /// is the digest of the input counters it consumed; `epoch` is the vault signer epoch it was signed
     /// under; `turn`, `position`, `release` and `generation` are the turn assignment the enclave held, while
     /// no turn runs a zero turn and position beside the release and generation its keys are sealed in;
-    /// `prefix` is the cumulative command prefix after `seq`, `sealLink` the
-    /// command seal chain's link at `seq`, and `points` the root over the interval's prefix points.
+    /// `prefix` is the cumulative command prefix after `seq`, `sealLink` the command seal chain's link at
+    /// `seq`, and `points` the root over the interval's prefix points.
     struct Checkpoint {
         uint64 seq;
         bytes32 root;

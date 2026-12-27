@@ -433,8 +433,8 @@ an index: load only the rule whose hint matches the current action.
   `run` decodes it, holds the index to the units the claim before the step counts (from HALT, no more), refuses command
   and seal bytes that do not hash to the continuation's I (`InputCommitment::of`), states bytes that hash to it but are
   no canonical encoding of a command at its seq and stamp, or a command its state cannot sequence there
-  (`StepError::Sequence`), `malformed` (the claim after, d and the weights zero), only over a state the step takes
-  (`witness::sparse_engine`, a state past `LATEST` refused by name), takes each posted list that does not
+  (`StepError::Sequence`), `malformed` (the claim after, d and the weights zero), only over the claim's state, proven
+  against its root and one the step takes (`Witness::check_state`, a state past `LATEST` refused by name), takes each posted list that does not
   decode as listing nothing and keeps of its keys only those an honest list names, a walked member
   (`Class::CountedWalk`) of a collection that is not account-keyed (`Class::AccountKeyed`) whose leaf no other
   collection's entries take (a held deposit's 8-byte reference hashes to a queued withdrawal's leaf), and no other key,
@@ -443,7 +443,8 @@ an index: load only the rule whose hint matches the current action.
   commits, `abi.encode` of `StepStatement` (`guest/statement.rs`: the binding, I, the claims before and after, the
   defender's and the challenger's list's keccak-256 as posted and weight, `postHalt`, HALT's d once the step halts the
   command, and `malformed`, in the order #1698's game reads); it refuses a state or command naming a version past `LATEST`, an activation's
-  target included, when only its `version` or `protocol_version` fields keep it from decoding (`guest/version.rs`,
+  target included, when only its `version` or `protocol_version` fields, as a compact encoding writes them, keep it from
+  decoding, the bytes edited in place so a duplicate field still fails (`guest/version.rs`,
   `GuestError::VersionAhead`); `Inputs` gives the inputs of a log's selected units from a replay, each with its native
   statement, a unit named at or past HALT the identity step from HALT (kind `halted`) (`guest/inputs.rs`), each
   command's bytes hashed once into its leaves and I (`machine::input::Hashed`),
@@ -1999,7 +2000,8 @@ an index: load only the rule whose hint matches the current action.
   checkpoint covering its step (`api/access_tests/guest_scenario.rs`), `engine guest-inputs --each-kind` over its log,
   each input run in SP1's executor to its native statement, and, unless `GUEST_PROVE=0`, the three steps the dev node
   names, an order's dispatch, a price's and the unit halting the order, proved on the CPU and verified under the
-  program hash and the checkpoint's release, another release's program and another release refused; `guest-budget.sh`,
+  program hash and the checkpoint's release, another release's program and another release refused, the program's
+  refusal also with `GUEST_PROVE=0`, needing no proof; `guest-budget.sh`,
   the guest's per-step budget on the SEV-SNP host: engine-core's ignored `guest_budget` tests write the worst fixed part's,
   two families' and each kind's inputs, each run in SP1's executor for its cycles and proved for its time and memory,
   against 250 million cycles and the design target of 125 million (`GUEST_BUDGET_PROVE=0`, `GUEST_BUDGET_ACCOUNTS`,

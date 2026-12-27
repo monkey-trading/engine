@@ -184,7 +184,7 @@ case_ pull_request "guest rust_sources" guest/host/src/main.rs
 # The example that writes the inputs the guest job runs.
 case_ pull_request "$core_tests guest" crates/core/examples/guest_inputs.rs
 case_ pull_request "reference_logs_frozen" scripts/check-reference-logs.sh
-case_ pull_request "$core_tests reference_logs_frozen engine_node test_rest" crates/core/tests/reference/v999.jsonl
+case_ pull_request "$core_tests reference_logs_frozen engine_node test_rest guest" crates/core/tests/reference/v999.jsonl
 case_ pull_request "$node_code reference_logs_frozen" crates/node/tests/reference/v999.jsonl
 case_ pull_request "rust_sources clippy test_rest engine_node wasm_verifier" crates/wire/tests/vectors.json
 packages pull_request "engine-node engine-verify-wasm engine-wire" "engine-node engine-verify-wasm engine-wire" \

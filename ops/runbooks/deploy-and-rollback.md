@@ -454,10 +454,10 @@ touches a live system, but a tag and a published release need the owner's approv
    ```
 
    The dry run builds the image, the browser verifier and the replay dispute's guest twice each,
-   compares the builds, and writes the configurations and `release.toml`. It publishes nothing. The run passes when it succeeds and
-   reports no warning. A warning names what would reject the tag, such as a marker left in a
-   configuration. The run's summary shows the manifest and the release notes, and its `release`
-   artifact holds the files.
+   compares the builds, and writes the configurations and `release.toml`. It publishes nothing. The
+   run passes when it succeeds and reports no warning. A warning names what would reject the tag,
+   such as a marker left in a configuration. The run's summary shows the manifest and the release
+   notes, and its `release` artifact holds the files.
 
 4. **Tag the commit.** The owner must approve the tag and its version, `v<MAJOR>.<MINOR>.<PATCH>`,
    starting at `v0.1.0`:
@@ -547,39 +547,51 @@ touches a live system, but a tag and a published release need the owner's approv
 
 ## Record the release's guest
 
-A replay dispute proves a step of a checkpoint's commands with the guest of the release that made the
-checkpoint. The operator registry's `ReleasePrograms` contract holds each release's guest program
-hash, and the timelock records it once for each release.
+Use this procedure when a release is named, approved or installed, and when
+`release_program_missing` fires.
 
-Record it in the same timelock batch as the call that names, approves or installs the release, as
-[Calling several contracts in one timelock batch](reference.md#calling-several-contracts-in-one-timelock-batch)
-describes. The batch's other call is `setCurrentRelease`, `setReleaseApproval` or `installOperator`.
+A replay dispute proves a step of a checkpoint's commands with the guest of the release that made
+the checkpoint. The operator registry's `ReleasePrograms` contract holds each release's guest
+program hash. The timelock records it once for each release, and a recorded program never changes.
 
-For a release that is already named, for example after `release_program_missing`, schedule the
-call alone, as [Calling a contract through the timelock](reference.md#calling-a-contract-through-the-timelock)
-describes. `$DIGEST` is the launch digest in the release's `measurement.json`, and `$CONFIG_HASH`
-is the SHA-256 of the release's node configuration. `$PROGRAM` is the program hash that the release
-manifest's `[guest]` table names.
+1. Set the release's values and the call. `$DIGEST` is the launch digest in the release's
+   `measurement.json`, and `$CONFIG_HASH` is the SHA-256 of the release's node configuration.
+   `$PROGRAM` is the program hash that the release manifest's `[guest]` table names.
 
-```shell
-PROGRAMS=$(cast call $REGISTRY 'releasePrograms()(address)' --rpc-url $RPC)
-TARGET=$PROGRAMS
-DATA=$(cast calldata 'recordProgram(bytes,bytes32,bytes32)' $DIGEST $CONFIG_HASH $PROGRAM)
-```
+   ```shell
+   PROGRAMS=$(cast call $REGISTRY 'releasePrograms()(address)' --rpc-url $RPC)
+   TARGET=$PROGRAMS
+   DATA=$(cast calldata 'recordProgram(bytes,bytes32,bytes32)' $DIGEST $CONFIG_HASH $PROGRAM)
+   ```
 
-**Changes the live system.** The owner must approve this contract call, and the multisig signs the
-schedule and the execute.
+   The first command prints the address of the `ReleasePrograms` contract.
 
-The call reverts with `ProgramRecorded` for a release that already has another program, and a
-recorded program never changes. Recording the program that a release already has changes nothing, so
-a later batch for the same release may carry the call again. A program recorded in error therefore
-needs a new release, which a new configuration hash makes. Confirm the record:
+2. Schedule the call. When the release is being named, approved or installed, add the call to
+   that batch, as
+   [Calling several contracts in one timelock batch](reference.md#calling-several-contracts-in-one-timelock-batch)
+   describes. The batch's other call is `setCurrentRelease`, `setReleaseApproval` or
+   `installOperator`.
 
-```shell
-cast call $PROGRAMS 'programOf(bytes32)(bytes32)' $(cast keccak $(cast concat-hex $DIGEST $CONFIG_HASH)) --rpc-url $RPC
-```
+   For a release that is already named, schedule the call alone, as
+   [Calling a contract through the timelock](reference.md#calling-a-contract-through-the-timelock)
+   describes.
 
-The command prints `$PROGRAM`.
+   **Changes the live system.** The owner must approve this contract call, and the multisig signs
+   the schedule and the execute.
+
+3. After the execute, confirm the record:
+
+   ```shell
+   cast call $PROGRAMS 'programOf(bytes32)(bytes32)' $(cast keccak $(cast concat-hex $DIGEST $CONFIG_HASH)) --rpc-url $RPC
+   ```
+
+   The command prints `$PROGRAM`. `release_program_missing` resolves at the trading server's next
+   read of the record, within 10 minutes.
+
+Recording the program that a release already has changes nothing, so a later batch for the same
+release may carry the call again. If the call reverts with `ProgramRecorded`, the release already
+has another program. A program recorded in error needs a new release, which a new configuration
+hash makes. Stop and tell the owner.
 
 ## Deploy the contracts
 
