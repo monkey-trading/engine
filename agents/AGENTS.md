@@ -430,10 +430,13 @@ an index: load only the rule whose hint matches the current action.
   `witness/classes/tests.rs` (every kind byte in `merkle/` classed); the step the replay dispute's SP1 guest proves
   (`guest/`, #1878): a `GuestInput` of the `Binding` (chain id, vault, game, the release the checkpoint binds and the
   step's index), each side's list as posted, the command's canonical encoding and its seal's, and the step's witness;
-  `run` decodes it, holds the index to the units the claim before the step counts (from HALT, no more), takes each
-  posted list that does not decode as listing nothing, runs `Witness::step` and gives the `Statement` a proof commits,
-  `abi.encode` of `StepStatement` (`guest/statement.rs`: the binding, I, the claims before and after, each list's
-  keccak-256 as posted and its weight); it refuses a state or command naming a version past `LATEST`, an activation's
+  `run` decodes it, holds the index to the units the claim before the step counts (from HALT, no more), refuses command
+  and seal bytes that do not hash to the continuation's I (`InputCommitment::of`), states bytes that hash to it but are
+  no canonical encoding of a command at its seq and stamp `malformed` (the claim after, d and the weights zero), takes
+  each posted list that does not decode as listing nothing, runs `Witness::step` and gives the `Statement` a proof
+  commits, `abi.encode` of `StepStatement` (`guest/statement.rs`: the binding, I, the claims before and after, the
+  defender's and the challenger's list's keccak-256 as posted and weight, `postHalt`, HALT's d once the step halts the
+  command, and `malformed`, in the order #1698's game reads); it refuses a state or command naming a version past `LATEST`, an activation's
   target included, by the decoder's unknown variant (`guest/version.rs`, `GuestError::VersionAhead`); `Inputs` gives the
   inputs of a log's selected units from a replay, each with its native statement (`guest/inputs.rs`),
   `tests/guest.rs` runs every unit of every reference log from `V116` through the guest's input to the whole replay's

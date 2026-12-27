@@ -220,8 +220,10 @@ fn describe(statement: &Statement) -> String {
         "input": statement.input,
         "pre": statement.pre,
         "post": statement.post,
+        "halt": statement.halt,
         "lists": statement.lists,
         "weights": statement.weights,
+        "malformed": statement.malformed,
     })
     .to_string()
 }

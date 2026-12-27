@@ -37,6 +37,48 @@ fn the_guest_reaches_the_witness_steps_claim_and_states_the_binding_input_lists_
     assert_eq!(statement.lists, [keccak256(&guest.lists[0]), keccak256(&guest.lists[1])]);
     assert_eq!(statement.weights, outcome.weights);
     assert!(statement.weights[0] > 0, "the order's account is listed");
+    assert_eq!((statement.halt, statement.malformed), (None, false), "the dispatch leaves the command running");
+}
+
+#[test]
+fn the_step_that_halts_a_command_states_its_digest() {
+    let (witness, input, outcome) = unit_of(|unit| unit.outcome.continuation.halted().is_some());
+    let statement = run(&GuestInput::new(binding(witness.continuation.units()), &witness, &input).encode()).unwrap();
+    assert_eq!(statement.post, outcome.claim);
+    assert!(statement.halt.is_some() && statement.halt == outcome.continuation.halted(), "{statement:?}");
+}
+
+#[test]
+fn command_or_seal_bytes_that_do_not_hash_to_the_claims_i_are_refused() {
+    let (witness, input, _) = order_unit();
+    let guest = GuestInput::new(binding(witness.continuation.units()), &witness, &input);
+    let spaced = GuestInput { command: [b" ".as_slice(), &guest.command].concat(), ..guest.clone() };
+    assert_eq!(run(&spaced.encode()), Err(GuestError::InputMismatch));
+    let sealed = GuestInput { seal: Some(b"a seal I names no hash of".to_vec()), ..guest };
+    assert_eq!(run(&sealed.encode()), Err(GuestError::InputMismatch));
+}
+
+#[test]
+fn bytes_i_commits_to_that_are_no_canonical_command_at_the_claims_place_are_stated_malformed() {
+    let (witness, input, _) = order_unit();
+    let guest = GuestInput::new(binding(witness.continuation.units()), &witness, &input);
+    let elsewhere = Sequenced { seq: input.sequenced().seq + 1, ..input.sequenced().clone() };
+    let later = Sequenced { ts: input.sequenced().ts + 1, ..input.sequenced().clone() };
+    for command in [
+        b"not a command".to_vec(),
+        [b" ".as_slice(), &guest.command].concat(),
+        serde_json::to_vec(&elsewhere).unwrap(),
+        serde_json::to_vec(&later).unwrap(),
+    ] {
+        let reseated = reseated(&witness, &command);
+        let posted = GuestInput { command: command.clone(), witness: reseated.encode(), ..guest.clone() };
+        let statement = run(&posted.encode()).expect("a malformed command is stated");
+        let zero = Claim { root: B256::ZERO, continuation: B256::ZERO };
+        assert!(statement.malformed, "{}", String::from_utf8_lossy(&command));
+        assert_eq!((statement.post, statement.halt, statement.weights), (zero, None, [0, 0]));
+        assert_eq!((statement.input, statement.pre), (InputCommitment::of(&command, None), reseated.claim()));
+        assert_eq!(statement.lists, [keccak256(&guest.lists[0]), keccak256(&guest.lists[1])]);
+    }
 }
 
 #[test]
@@ -71,7 +113,8 @@ fn a_command_or_a_state_naming_a_version_past_the_latest_is_refused_by_name() {
     let named = |found: &str| Err(GuestError::VersionAhead { found: found.into(), latest: ProtocolVersion::LATEST });
     let activation =
         format!(r#"{{"seq":9,"ts":0,"cmd":{{"type":"admin","action":"activate_protocol","version":"{ahead}"}}}}"#);
-    let commanded = GuestInput { command: activation.into_bytes(), ..guest.clone() };
+    let witnessed = reseated(&witness, activation.as_bytes()).encode();
+    let commanded = GuestInput { command: activation.into_bytes(), witness: witnessed, ..guest.clone() };
     assert_eq!(run(&commanded.encode()), named(&ahead));
     let mut later = Witness::decode(&guest.witness).expect("decodes");
     let latest = format!(r#""protocol_version":"{}""#, format!("{:?}", ProtocolVersion::LATEST).to_lowercase());
@@ -95,18 +138,25 @@ fn a_statement_encodes_as_its_abi_tuple_and_decodes_back() {
         input: InputCommitment { root: B256::repeat_byte(0x44), len: 1_000, seal: Some(B256::repeat_byte(0x55)) },
         pre: Claim { root: B256::repeat_byte(0x66), continuation: B256::repeat_byte(0x77) },
         post: Claim { root: B256::repeat_byte(0x88), continuation: B256::repeat_byte(0x99) },
+        halt: Some(B256::repeat_byte(0xcc)),
         lists: [B256::repeat_byte(0xaa), B256::repeat_byte(0xbb)],
         weights: [3, 0],
+        malformed: false,
     };
     let bytes = statement.encode();
-    assert_eq!(bytes.len(), 16 * 32);
+    assert_eq!(bytes.len(), 18 * 32);
     let word = |at: usize| &bytes[at * 32..(at + 1) * 32];
     assert_eq!(word(0)[24..], 42_161u64.to_be_bytes());
     assert_eq!(word(1)[12..], [0x11; 20]);
     assert_eq!(word(4)[24..], 7u64.to_be_bytes());
     assert_eq!(word(7), [0x55; 32]);
     assert_eq!(word(15)[24..], 0u64.to_be_bytes());
+    assert_eq!(word(16), [0xcc; 32]);
+    assert_eq!(word(17), [0; 32]);
     assert_eq!(Statement::decode(&bytes), Ok(statement));
+    let malformed = Statement { halt: None, malformed: true, ..statement };
+    assert_eq!(malformed.encode()[17 * 32 + 31], 1);
+    assert_eq!(Statement::decode(&malformed.encode()), Ok(malformed));
     let unsealed = Statement { input: InputCommitment { seal: None, ..statement.input }, ..statement };
     assert_eq!(Statement::decode(&unsealed.encode()), Ok(unsealed));
     assert!(matches!(Statement::decode(&bytes[..100]), Err(GuestError::Malformed(_))));
@@ -116,6 +166,20 @@ fn a_statement_encodes_as_its_abi_tuple_and_decodes_back() {
 
 /// The witness, input and outcome of the first unit of a BTC order's dispatch at the latest version.
 fn order_unit() -> (Witness, CommandInput, Outcome) {
+    unit_of(|unit| unit.outcome.report.phase == Phase::Dispatch)
+}
+
+/// `witness` with its claim's continuation holding the I of the command bytes `command`, as a defender that posted
+/// them would have made it.
+fn reseated(witness: &Witness, command: &[u8]) -> Witness {
+    let mut reseated = witness.clone();
+    reseated.continuation.input = InputCommitment::of(command, None);
+    reseated.claim.continuation = reseated.continuation.hash();
+    reseated
+}
+
+/// The witness, input and outcome of the first unit of a BTC order at the latest version that `wanted` picks.
+fn unit_of(wanted: impl Fn(&crate::common::witness::Unit<'_>) -> bool) -> (Witness, CommandInput, Outcome) {
     let mut h = Harness::emitting_at(ProtocolVersion::LATEST, 1_000_000);
     let client = Client::new(11);
     attest(&mut h, &client);
@@ -125,11 +189,11 @@ fn order_unit() -> (Witness, CommandInput, Outcome) {
     let mut found = None;
     prove_log(&h.log, |unit| {
         let order = matches!(unit.input.sequenced().cmd, crate::command::Command::AccessOrder { .. });
-        if found.is_none() && order && unit.outcome.report.phase == Phase::Dispatch {
+        if found.is_none() && order && wanted(unit) {
             found = Some((unit.witness.clone(), unit.input.clone(), unit.outcome.clone()));
         }
     });
-    found.expect("the order's dispatch proves from its witness")
+    found.expect("the order's unit proves from its witness")
 }
 
 fn binding(step: u64) -> Binding {

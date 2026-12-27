@@ -2803,8 +2803,15 @@ following:
 - the chain, the vault and the dispute game;
 - the release that the checkpoint names, and the step's index in the command's trace;
 - the commitment to the command's input;
-- the claims before and after the step;
-- the hash of each side's list as posted, and the list's weight once closed over families.
+- the claims before and after the step, and the command's digest when the step ends the command;
+- the hash of the defending side's list and of the challenger's, each as posted, and each list's
+  weight once closed over families;
+- whether the command's bytes are malformed.
+
+The command's bytes must hash to the input commitment that the claim before the step holds, or the
+guest refuses. Bytes that hash to it but are not the command's canonical encoding, at the claim's
+sequence number and timestamp, are malformed. The statement then says so, with no claim after the
+step, so the side that posted the commitment loses.
 
 The guest checks that the step's index is the number of steps that the claim before it counts.
 After the command ends, the index may be larger, because each further step changes nothing. A list

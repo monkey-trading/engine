@@ -4,14 +4,18 @@
 //! The guest program (`guest/program`) reads a `GuestInput`, runs `run` and commits the `Statement`'s encoding; a side
 //! of a dispute runs the same natively to know what its proof will say. The statement names what the dispute names of
 //! the step (`Binding`: the deployment, the game, the checkpoint's release and the step's index), the command's input
-//! commitment I, the claims before and after the step, the hash of each side's list as posted and each list's weight
-//! once closed over families. The program hash a release records selects the guest, so a proof is of the release's
-//! own code; the statement's release is the one the disputed checkpoint binds.
+//! commitment I, the claims before and after the step, HALT's d once the step leaves the command halted, the hash of
+//! the defender's and the challenger's list as posted and each list's weight once closed over families. The program
+//! hash a release records selects the guest, so a proof is of the release's own code; the statement's release is the
+//! one the disputed checkpoint binds.
 //!
-//! The guest refuses, proving nothing: an input that does not decode; a pre-state or a command naming a protocol
-//! version its build does not know, which is any version newer than its `ProtocolVersion::LATEST`, an activation's
-//! target included (`GuestError::VersionAhead`); a step index other than the units the claim before it counts; and
-//! whatever the witness's step refuses, as a pre-state before `V116`.
+//! Command bytes that hash to I but are no canonical encoding of a command at the claim's seq and stamp make a
+//! statement of their own, `malformed`, so the defender that posted I loses rather than leaving the dispute
+//! inconclusive. The guest refuses, proving nothing: an input that does not decode; command bytes that do not hash to
+//! the I the claim's continuation holds; a pre-state or a command naming a protocol version its build does not know,
+//! which is any version newer than its `ProtocolVersion::LATEST`, an activation's target included
+//! (`GuestError::VersionAhead`); a step index other than the units the claim before it counts; and whatever the
+//! witness's step refuses, as a pre-state before `V116`.
 
 mod inputs;
 mod statement;
@@ -23,7 +27,7 @@ use alloy_primitives::{Address, B256, keccak256};
 use serde::{Deserialize, Serialize};
 
 use crate::command::Sequenced;
-use crate::machine::{CommandInput, Continuation};
+use crate::machine::{CommandInput, Continuation, InputCommitment};
 use crate::protocol::ProtocolVersion;
 use crate::witness::{Listed, Witness, WitnessError};
 
@@ -49,8 +53,8 @@ pub struct Binding {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GuestInput {
     pub binding: Binding,
-    /// Each side's list as posted: the JSON of its `Listed` entries, or bytes that do not decode as such, which list
-    /// nothing, as a side that posts nothing lists nothing.
+    /// The defender's list and then the challenger's, each as posted: the JSON of its `Listed` entries, or bytes that
+    /// do not decode as such, which list nothing, as a side that posts nothing lists nothing.
     pub lists: [Vec<u8>; 2],
     /// The command's canonical `Sequenced` encoding.
     pub command: Vec<u8>,
@@ -69,6 +73,8 @@ pub enum GuestError {
     VersionAhead { found: String, latest: ProtocolVersion },
     #[error("the claim before the step has taken {units} units, so it is not step {step}")]
     StepIndex { step: u64, units: u64 },
+    #[error("the command and seal bytes do not hash to the I the claim's continuation holds")]
+    InputMismatch,
     #[error(transparent)]
     Witness(#[from] WitnessError),
 }
@@ -164,32 +170,64 @@ impl<'a> Parts<'a> {
 }
 
 /// Runs the guest on its input's encoding: the witness's step with the posted lists, from the claim the witness names,
-/// and the statement a proof of it makes public.
+/// and the statement a proof of it makes public; or, for command bytes that hash to the claim's I but are no canonical
+/// encoding of a command at its seq and stamp, the statement that says so.
 /// Error cases:
-/// - the input, its command or its witness does not decode, or names a protocol version this build does not know
+/// - the input or its witness does not decode, or the witness's continuation does not hash to its claim's
+/// - the command and seal bytes do not hash to the continuation's I, or name a protocol version this build does not know
 /// - the step index is not the units the claim before the step counts, or, from HALT, fewer
 /// - the step refuses its witness (`Witness::step`)
 pub fn run(bytes: &[u8]) -> Result<Statement, GuestError> {
     let Parts { binding, lists, command, seal, witness } = Parts::read(bytes)?;
-    let sequenced: Sequenced = serde_json::from_slice(command).map_err(version::refusal)?;
-    let input = CommandInput::new(sequenced, seal.map(<[u8]>::to_vec));
     let mut witness = Witness::decode(witness)?;
+    if witness.continuation.hash() != witness.claim.continuation {
+        return Err(WitnessError::Continuation.into());
+    }
     check_step(&binding, &witness.continuation)?;
-    let list_hashes = lists.map(keccak256);
+    let commitment = InputCommitment::of(command, seal);
+    if commitment != witness.continuation.input {
+        return Err(GuestError::InputMismatch);
+    }
+    let (pre, list_hashes) = (witness.claim(), lists.map(keccak256));
+    let Some(sequenced) = canonical(command, &witness.continuation)? else {
+        return Ok(Statement::malformed(binding, commitment, pre, list_hashes));
+    };
+    let input = CommandInput::encoded(sequenced, command.to_vec(), seal.map(<[u8]>::to_vec));
     witness.lists = lists.map(posted_list);
-    let pre = witness.claim();
     let outcome = witness.step(&input).map_err(|e| match e {
         WitnessError::Malformed(reason) => version::refusal(reason),
         other => GuestError::Witness(other),
     })?;
     Ok(Statement {
         binding,
-        input: input.commitment(),
+        input: commitment,
         pre,
         post: outcome.claim,
+        halt: outcome.continuation.halted(),
         lists: list_hashes,
         weights: outcome.weights,
+        malformed: false,
     })
+}
+
+/// The command `bytes` encode, when they are its canonical encoding and it is at the seq and stamp `continuation`
+/// names; none otherwise.
+/// Error cases:
+/// - bytes naming a protocol version this build does not know
+fn canonical(bytes: &[u8], continuation: &Continuation) -> Result<Option<Sequenced>, GuestError> {
+    let sequenced: Sequenced = match serde_json::from_slice(bytes) {
+        Ok(sequenced) => sequenced,
+        Err(e) => {
+            return match version::refusal(e) {
+                ahead @ GuestError::VersionAhead { .. } => Err(ahead),
+                _ => Ok(None),
+            };
+        }
+    };
+    // Every command is a struct of encodable fields.
+    let encoded = serde_json::to_vec(&sequenced).expect("a sequenced command encodes");
+    let placed = (sequenced.seq, sequenced.ts) == (continuation.seq, continuation.ts);
+    Ok((encoded == bytes && placed).then_some(sequenced))
 }
 
 /// The entries a side's posted list names: none for bytes that do not decode as a list.

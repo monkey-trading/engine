@@ -48,6 +48,7 @@ fn through_the_guest(name: &str, log: &[Sequenced]) {
         assert_eq!(statement.binding, binding, "{at}");
         assert_eq!(statement.lists, input.lists.clone().map(keccak256), "{at}");
         assert_eq!(statement.weights, unit.outcome.weights, "{at}");
+        assert_eq!((statement.halt, statement.malformed), (unit.outcome.continuation.halted(), false), "{at}");
         assert_eq!(Statement::decode(&statement.encode()), Ok(statement), "{at}");
         stepped += 1;
     });
