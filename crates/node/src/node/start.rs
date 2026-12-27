@@ -193,10 +193,7 @@ pub(super) async fn serve_node(
             archive.send_replace(Some(manifest_rx.clone()));
         }
         let (signing_tx, signing_rx) = watch::channel(true);
-        // Only a rotating node with sealed keys holds a release the schedule can name; reading the vault,
-        // it takes each turn once the keys are sealed in the generation the schedule holds for it.
-        let turn_store = store.clone().filter(|_| cfg.operator.rotation_enabled);
-        let turn_vault = if turn_store.is_some() { crate::handover::vault_reader(cfg)? } else { None };
+        let (turn_store, turn_vault) = turn_keys::turn_parts(cfg, store.as_ref())?;
         let (turn_generations, generations) = watch::channel(Default::default());
         let (log_check_setup, log_check_due) = log_check::setup(turn_store.as_ref());
         let mut seq_cfg = SequencerConfig {
