@@ -18,7 +18,10 @@
 //! take the elections waiting behind the last, which its first phase takes one a unit; for a custody command, the
 //! receipts above the finalised frontier, which its advance covers one a unit, and the missing runs, recorded
 //! principals and gaps the exit terms' refresh forgets, crosses or names, by the committed custody indexes' counts;
-//! and the kept deposits a credit's repayment walks, by those of the accounts the command credits.
+//! and the kept deposits a credit's repayment walks, by those of the accounts the command credits, and for a
+//! reorganisation's move also one for each earlier move crediting the same account, which may keep its deposit there.
+
+use std::collections::BTreeMap;
 
 use crate::bounds::{MAX_COMMAND_BYTES, encoded_len};
 use crate::command::{Command, Sequenced};
@@ -29,7 +32,7 @@ use crate::machine::{INPUT_CHUNK, changes_receipts};
 use crate::merkle::MAX_EXIT_GAPS;
 use crate::notes::{MAX_NOTE_EPOCHS_PER_COMMAND, MAX_PAYMENTS_PER_COMMAND};
 use crate::protocol::ProtocolVersion;
-use crate::types::Millis;
+use crate::types::{AccountId, Millis};
 use crate::withdrawal::MAX_WITHDRAWAL_APPROVALS_PER_COMMAND;
 
 /// The units one member of the state may take in one pass: its walk's units and the drains of its events.
@@ -165,18 +168,25 @@ impl Engine {
         ((custody + elections) as u64).saturating_add(self.repayment_members(cmd))
     }
 
-    /// The kept deposits `cmd`'s repayments may walk, three times each, to find, repay and move them: those of the
-    /// account its credit credits, or of each account a reorganisation's moves credit again.
+    /// The kept deposits `cmd`'s repayments may walk, three times each, to find, repay and move them: those the account
+    /// its credit credits keeps; or for each move of a reorganisation, those the account it credits kept before the
+    /// command and one for each earlier move crediting that account, which keeps its deposit there when it loses its
+    /// credit (`Engine::keep_reversed_principal`) before the later move's repayment walks them.
     fn repayment_members(&self, cmd: &Command) -> u64 {
-        let kept = |receipt: &DepositReceipt| match receipt.beneficiary {
-            DepositBeneficiary::Trader { account } => {
-                self.reversed_deposits.get(&account).map_or(0, |reversed| reversed.deposits.len() as u64)
-            }
-            DepositBeneficiary::House => 0,
+        let kept = |account: AccountId| {
+            self.reversed_deposits.get(&account).map_or(0, |reversed| reversed.deposits.len() as u64)
         };
         let walked: u64 = match cmd {
-            Command::CustodyReorganisation { moves } => moves.iter().map(|walk| kept(&walk.replacement)).sum(),
-            _ => self.repaying_receipt(cmd).map_or(0, |receipt| kept(&receipt)),
+            Command::CustodyReorganisation { moves } => {
+                let mut earlier = BTreeMap::<AccountId, u64>::new();
+                moves.iter().filter_map(|walk| trader(&walk.replacement)).fold(0, |walked, account| {
+                    let before = earlier.entry(account).or_default();
+                    let charged = kept(account).saturating_add(*before);
+                    *before += 1;
+                    walked.saturating_add(charged)
+                })
+            }
+            _ => self.repaying_receipt(cmd).as_ref().and_then(trader).map_or(0, kept),
         };
         walked.saturating_mul(3)
     }
@@ -218,5 +228,13 @@ impl Engine {
         let staking =
             self.staking.as_ref().map_or(0, |staking| staking.config.epochs_elapsed(ts).saturating_sub(staking.epoch));
         staking + self.note_epochs_behind(ts).min(MAX_NOTE_EPOCHS_PER_COMMAND)
+    }
+}
+
+/// The trader `receipt` credits; none for the house, which keeps no deposits.
+fn trader(receipt: &DepositReceipt) -> Option<AccountId> {
+    match receipt.beneficiary {
+        DepositBeneficiary::Trader { account } => Some(account),
+        DepositBeneficiary::House => None,
     }
 }

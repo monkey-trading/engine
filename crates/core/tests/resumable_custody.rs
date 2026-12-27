@@ -2,7 +2,9 @@
 //! frontier run one receipt, move or kept deposit a unit through `Engine::step`, whole and unit by unit to the same
 //! events, roots and entry digests: a frontier advance covers each receipt, then forgets each missing run and recorded
 //! principal below its new base; a reorganisation checks, plans and applies each move; a credit repays the write-offs
-//! kept against its deposit one kept deposit a unit. A continuation no unit can go on from is refused.
+//! kept against its deposit one kept deposit a unit. A continuation no unit can go on from is refused, and the
+//! horizon's bound stays at or above the units of a reorganisation whose later repayments walk what its earlier moves
+//! keep.
 
 mod common;
 #[allow(dead_code)]
@@ -20,6 +22,8 @@ mod malformed;
 mod naming;
 #[path = "resumable_custody/reorganisation.rs"]
 mod reorganisation;
+#[path = "resumable_custody/repayment_bound.rs"]
+mod repayment_bound;
 
 use alloy_primitives::B256;
 use common::{Client, Harness, f};
