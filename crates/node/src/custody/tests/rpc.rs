@@ -490,6 +490,7 @@ async fn rpc_wire_keeps_tags_batches_filters_quantities_and_canonical_hash_calls
 
 mod availability;
 mod faults;
+mod oversized;
 mod record;
 mod redaction;
 mod registry;

@@ -170,7 +170,7 @@ impl CheckpointRpc {
             // A redirect would leave the origin the attested config fixes, carrying the key with it.
             .redirect(Policy::none())
             .build()?;
-        let client = RpcClient::new_http_with_client(http, cfg.rpc_url.expose()?);
+        let client = crate::rpc_transport::bounded_client(http, cfg.rpc_url.expose()?);
         Ok(Self {
             client,
             redactions: cfg.rpc_url.redactions()?,

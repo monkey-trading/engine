@@ -47,6 +47,7 @@ mod paced;
 mod replay_audit;
 mod root_worker;
 mod roughtime;
+mod rpc_transport;
 pub use replay_audit::{audit, replay_path_with_custody, replay_ranges_with_custody, replay_signer};
 mod secrets;
 pub mod seed_relay;

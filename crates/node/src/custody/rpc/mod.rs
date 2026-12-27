@@ -427,7 +427,7 @@ impl VaultRpc {
             .redirect(Policy::none())
             .build()
             .context("building the RPC client")?;
-        let client = RpcClient::new_http_with_client(http, url);
+        let client = crate::rpc_transport::bounded_client(http, url);
         Ok(VaultRpc {
             client,
             redactions: rpc_url.redactions()?,
