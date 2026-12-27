@@ -371,9 +371,16 @@ SIGNER_KEY=$(jq -r .private_key crates/core/tests/fixtures/eip712.json) \
   "$(jq -c '.requests[0].body' crates/core/tests/fixtures/eip712.json)"
 ```
 
-The five arguments before the body are the fixture's chain ID, vault address, nonce, expiry and
-request kind. A request to another trading server takes that server's chain ID and vault address,
-and the account's next nonce.
+The arguments before the body are the fixture's values, in this order:
+
+1. the chain ID;
+2. the vault's address;
+3. the nonce;
+4. the expiry, in milliseconds since the Unix epoch;
+5. the kind of request.
+
+A request to another trading server takes that server's chain ID and vault address, the signing
+key's next nonce, and an expiry at most five minutes ahead.
 
 The command prints the request body with its `auth` object added. The signature in the output
 equals the fixture's `signature` for that request.
