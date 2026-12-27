@@ -11,6 +11,8 @@ mod common;
 mod in_place;
 #[path = "trace_horizon/restarts.rs"]
 mod restarts;
+#[path = "trace_horizon/rounds.rs"]
+mod rounds;
 #[path = "trace_horizon/stall.rs"]
 mod stall;
 #[path = "trace_horizon/support.rs"]

@@ -9,8 +9,11 @@
 //! before its stamp, each staking epoch it may close and each epoch the senior notes may accrue to. In each pass a
 //! level round, a price's or a reopening's, takes its candidates again, a few units each, each time a fill moves its
 //! market's stress level: with a cooldown, at most once a level at one time, and with none after each fill. Its
-//! candidates are the positions held and those the resting orders open in the command. The input's entries, which a
-//! custody or carry command walks, are bounded by its encoded size.
+//! candidates are the positions held and those the resting orders open in the command. An admin command may walk a
+//! market's prices up to twice more in the pass its own action takes (`Advance`), as a listing it forces and as a
+//! market converting at an FX market it walks, each walk at most two rounds past the moves the command shares; every
+//! command makes at least three passes, whose allowance covers them. The input's entries, which a custody or carry
+//! command walks, are bounded by its encoded size.
 
 use crate::bounds::{MAX_COMMAND_BYTES, encoded_len};
 use crate::command::{Command, Sequenced};
@@ -25,12 +28,15 @@ use crate::withdrawal::MAX_WITHDRAWAL_APPROVALS_PER_COMMAND;
 /// The units one member of the state may take in one pass: its walk's units and the drains of its events.
 const UNITS_PER_MEMBER: u64 = 16;
 /// The units a level round takes for a candidate: one to take it and one to visit it, a round's only units for each;
-/// a candidate's fill is its member's.
+/// a candidate's fill is its member's (`tests/trace_horizon/rounds.rs` holds the take and the visit to a unit each).
 const UNITS_PER_ROUND_CANDIDATE: u64 = 2;
-/// The candidates' worth of units a market's round takes of its own, to begin and to end: two.
+/// The candidates' worth of units a market's round takes of its own, to begin and to end: two. In a reopening it also
+/// covers the reopening's own units outside its rounds: its start, the end of its order taking and the end of its
+/// other orders.
 const ROUND_CANDIDATES_PER_MARKET: u64 = 2;
 /// The level rounds a pass may take past those its stress moves begin: a reopening's guaranteed stops' round, its
-/// first round of closes and its round after its last order, where a price's round takes one.
+/// first round of closes and its round after its last order; a price takes two of them in a market holding guaranteed
+/// stops, its guarantees round and its round after its resting orders, and one in any other.
 const EXTRA_LEVEL_ROUNDS: u64 = 3;
 /// The units of the phases, the halt and the walks a constant bounds, past the walks over the state.
 const FIXED_UNITS: u64 = 1_024;
@@ -87,7 +93,8 @@ impl Engine {
     /// `EXTRA_LEVEL_ROUNDS`. A stress level steps down only after the cooldown from its last move, so with one each
     /// market's level moves at most once down and then once a level up at one time, at most as many times as there are
     /// levels; with none it may move after each fill, a level's or an order's, and an order's fill may attach a level
-    /// that fills in turn, two a candidate.
+    /// that fills in turn, two a candidate. An admin command's further walks of a market's prices in one pass, a
+    /// forced listing's and its FX market's, take rounds past these, which the passes after the first cover.
     pub(super) fn level_rounds(&self, candidates: u64) -> u64 {
         let moves = match self.params.as_ref() {
             Some(params) if params.stress_cooldown_ms > 0 => params.stress_levels.len() as u64,
