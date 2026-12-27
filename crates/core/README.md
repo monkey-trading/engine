@@ -47,6 +47,34 @@ The other entry points are on `Engine` too:
   tree that proves it against the claim's root. The step checks the witness, runs the unit and gives the claim
   after it. `witness::Builder` builds a witness from a whole engine.
 
+Every command must fit the dispute's horizon of 2^32 units, and the engine keeps the last 4,096 of
+them for a command's end. Before its own work, a command catches up on the rollovers, weekend
+closures and corporate actions due since the command before it. Each of those is a catch-up
+boundary.
+
+A restore point saves the state root and the event stream at one place in a command. The engine
+keeps one before the command starts, and can keep one at the start of each catch-up boundary after
+the first.
+
+A command that reaches 2^32 less 4,096 units goes back to a restore point (`src/machine/horizon/`).
+When its catch-up kept a boundary's restore point, the command goes back to the latest one and is
+deferred there. The next command goes on from that boundary. Any other command goes back to its
+start and is rejected.
+
+A deferred command first checks each account whose order filled in an earlier boundary. A boundary's
+restore point therefore keeps 4,096 units of room for each such account. The engine keeps the point
+only where the units taken so far leave that room. While that point is the latest, the command goes
+back that much earlier.
+
+The trading server stops at a rejected tick. It also stops at a rejected command whose catch-up no
+deferral can move past its first boundary. Every later command would meet the same work first.
+
+`apply` counts a command's units when `Engine::trace_bound` says they could reach a sixteenth of the
+horizon. It also counts them when the bound could reach the fewest units at which the command can go
+back, where that is lower. Where the bound keeps the command from going back at all, `apply` counts
+the units as it runs them. Otherwise it counts them first on a copy of the engine. The bound decides
+what a command costs, never its outcome.
+
 The rules are versioned. A log activates each protocol version at a recorded sequence number, and
 each command applies under the version in force at that point. An old log therefore replays under
 the rules that applied when it was written. [`src/protocol/versions.rs`](src/protocol/versions.rs)
@@ -96,11 +124,14 @@ protocol version.
 ## Configuration
 
 The crate reads no configuration, and the `sign_request` example reads the account's private key
-from `SIGNER_KEY`. The crate has two features:
+from `SIGNER_KEY`. The crate has three features:
 
 - `short-turns` makes an operator's turn five minutes long instead of a day, for development
   stacks. A log written under this feature replays only under it, and a production build of the
   trading server refuses it.
+- `short-horizon` sets the dispute's horizon at 2^8 units instead of 2^32, for development stacks.
+  A log written under this feature replays only under it, and a production build of the trading
+  server refuses it.
 - `closeout-oracle` adds test hooks that check the close-out index, the level index and the
   trigger index against a full scan. The crate's own tests turn it on.
 

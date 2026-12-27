@@ -372,13 +372,18 @@ pub(crate) fn sequenced_genesis(
     (0..).zip(cmds).map(|(seq, cmd)| Sequenced { seq, ts, cmd }).collect()
 }
 
-/// The reason the engine gave for rejecting an admin or house capital command, if it did.
+/// The reason the engine gave for rejecting an admin or house capital command, if it did, a refusal at the dispute's
+/// horizon included.
 pub(crate) fn rejection(events: &[Event]) -> Option<&str> {
     events.iter().find_map(|e| match e {
         Event::AdminRejected { reason } => Some(reason.as_str()),
+        Event::TraceHorizonRefused { .. } => Some(HORIZON_REFUSAL),
         _ => None,
     })
 }
+
+/// The reason a command refused at the dispute's horizon gives (`Event::TraceHorizonRefused`).
+pub(crate) const HORIZON_REFUSAL: &str = "refused at the dispute's horizon: its trace passes the units it may take";
 
 /// The config entry a genesis command comes from, for an error that names it.
 fn config_entry(cmd: &Command) -> String {

@@ -349,6 +349,8 @@ impl Sequencer {
                 gate
             }),
             accounting,
+            horizon_stalled: false,
+            horizon_held_proposals: BTreeSet::new(),
             benchmark_sync: false,
             benchmark_sync_enabled: false,
             benchmark_sync_skipped: true,

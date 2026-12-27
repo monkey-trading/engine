@@ -246,6 +246,10 @@ impl Engine {
             filled_accounts: _,
             admin_walks: _,
             migration: _,
+            // The machine's horizon and what its guard keeps, which no state holds.
+            horizon: _,
+            restore_states: _,
+            trace_units: _,
         } = self;
         // Each part holds the entries of its collections `V114`'s activation has still to move (`merkle::relayout`).
         let operator_election = self.election_part();

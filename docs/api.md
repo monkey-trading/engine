@@ -878,6 +878,7 @@ server first saw it, `since_ms`. The causes are as follows:
 | `trusted_time` | The server has no recent signed time reading, or its clock is further from the latest reading than the drift limit allows. |
 | `log_sync_held` | Writing a batch of commands to storage has taken more than 5 seconds. |
 | `log_rollback` | A log head posted on chain is ahead of, or differs from, the server's own log, so the server has stopped processing until it restarts. |
+| `trace_horizon_stalled` | The server rejected a tick, or an instruction whose catch-up it could not pause after the catch-up's first event. A catch-up is the scheduled work, such as daily rollovers, that an instruction first runs for the time since the instruction before it. The rejection came at the limit on one instruction's work, which lets a dispute over the server's log check any instruction. The limit is 2^32 steps, less 4,096 kept for the instruction's end. After a restart the server rejects the next tick in the same way and stops again, until a release raises the limit. |
 
 A market that is reduce-only, closed or without a price rejects some orders, as `GET /v1/markets`
 shows. Those rejections affect only that market's orders. None of these is a hold.
@@ -3059,6 +3060,10 @@ Its body is `{"command": {…}, "auth": {…}}`, where `command` is an administr
 `action`, and `auth` holds the operator key's signature over the `AdminRequest` type, its nonce and
 its expiry. The answer is the command's events, ending in `admin_applied` or `admin_rejected` with
 the reason.
+
+A command can reach the limit on one instruction's work that the `trace_horizon_stalled` hold
+describes. The server then rejects it. The command takes its sequence number and changes nothing
+else. Its answer is a single `trace_horizon_refused` event.
 
 The server refuses these requests, and none of them reaches the log:
 

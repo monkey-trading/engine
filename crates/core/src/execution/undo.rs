@@ -149,6 +149,10 @@ impl Engine {
     /// over the account's positions and levels in its markets from the state it leaves.
     pub(crate) fn restore_parts(&mut self, parts: &Parts) {
         let account = parts.account;
+        // Each stop the state holds now leaves the trail index first, since `parts` may hold none there.
+        for kept in &parts.markets {
+            self.unindex_account_trail(account, kept.id);
+        }
         *self.accounts.get_mut(&account).expect("the account was credited when the order began") = parts.acct.clone();
         self.house_cash = parts.house_cash;
         self.next_order_id = parts.next_order_id;

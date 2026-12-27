@@ -1,0 +1,72 @@
+//! Whether a continuation is one a unit resumes from (`Continuation::well_formed`).
+
+use crate::machine::stream::Segment;
+use crate::machine::{CommandInput, Continuation, Cursor, ENTRY_CHUNK, Phase, is_admin};
+use crate::notes::MAX_PAYMENTS_PER_COMMAND;
+use crate::withdrawal::MAX_WITHDRAWAL_APPROVALS_PER_COMMAND;
+
+impl Continuation {
+    /// Whether a unit can resume from this continuation over `input`: one frame, the halt only at `Finish`, the
+    /// input read within its chunks, each pending input segment within the input, each walk's cursor of its phase's
+    /// kind and within what it walks, an emission close within its budget, each other walk under way only in its own
+    /// phase, an admin command's last event held back exactly from its first phase to the stress refresh, no fills
+    /// noted before the command begins, the phase's nested walks ones a unit resumes from (`work::Work::fits`), the
+    /// first the walk its command sets off (`work::Work::runs_for`) and none while a passed change's own walk is under
+    /// way, a multi-order's events held only while its legs are under way, an activation's migration alone and where
+    /// its command applies it (`Continuation::migration_fits`), every count far from overflow, and from `V120` the
+    /// horizon guard's part (`Continuation::horizon_fits`).
+    pub(in crate::machine) fn well_formed(&self, input: &CommandInput) -> bool {
+        let [frame] = self.program.frames.as_slice() else { return false };
+        let bounded = |at: u64, bound: usize| at.checked_add(frame.left) == Some(bound as u64);
+        let cursor_fits = match (frame.phase, frame.cursor) {
+            (_, None) => true,
+            (Phase::EmissionWeigh | Phase::ToxicityClamp, Some(Cursor::Account(_))) => true,
+            (Phase::StressMarkets, Some(Cursor::Market(_))) => frame.left > 0,
+            (Phase::EmissionAllocate, Some(Cursor::Index(at))) => {
+                self.program.locals.emission.as_ref().is_some_and(|close| at <= close.weights.len() as u64)
+            }
+            (Phase::Withdrawals, Some(Cursor::Index(at))) => bounded(at, MAX_WITHDRAWAL_APPROVALS_PER_COMMAND),
+            (Phase::NotePayments, Some(Cursor::Index(at))) => bounded(at, MAX_PAYMENTS_PER_COMMAND),
+            _ => false,
+        };
+        let segments_fit = self.stream.pending.iter().all(|segment| match segment {
+            Segment::Bytes(_) => true,
+            Segment::Input { at, len } => at.checked_add(*len).is_some_and(|end| end <= input.bytes().len() as u64),
+        });
+        let read_fits = self.read < input.chunks() || (self.read == input.chunks() && frame.phase != Phase::Input);
+        // The allocation takes the weight at its cursor next, a position `cursor_fits` holds within the weights.
+        let next = (frame.phase == Phase::EmissionAllocate)
+            .then(|| frame.cursor.map_or(0, |cursor| if let Cursor::Index(at) = cursor { at as usize } else { 0 }));
+        let emission_fits = self.program.locals.emission.as_ref().is_none_or(|close| close.allocatable(next));
+        // An admin command holds its last event back from its first phase until the stress refresh takes it.
+        let earlier = &self.stream.earlier;
+        let held_back =
+            is_admin(&input.sequenced().cmd) && Phase::Begin < frame.phase && frame.phase <= Phase::StressBegin;
+        let hold_fits = earlier.hold_back == held_back && (earlier.held.is_none() || earlier.hold_back);
+        let fills_fit = self.filled_accounts.is_empty() || frame.phase > Phase::Begin;
+        let walks_fit = self.program.locals.walks_fit(frame.phase, &input.sequenced().cmd);
+        // The phase's walks are ones it starts, each waiting on the next, the last one a unit ends at; only a
+        // multi-order's command runs its legs.
+        let work = &self.program.work;
+        // A passed change's own walk runs before its action sets off any.
+        let work_fits = work.fits(frame.phase, earlier.group.is_some())
+            && work.runs_for(frame.phase, &input.sequenced().cmd)
+            && (self.program.locals.voted.is_none() || work.is_empty());
+        let migration_fits = self.migration_fits(frame.phase, input.sequenced());
+        // Every count a unit moves on stays far from overflow, and the open chunk within its 64 KiB.
+        let counts_fit = [self.units, self.stream.events, self.digest.len].iter().all(|count| *count < u64::MAX / 2)
+            && self.digest.in_chunk <= (ENTRY_CHUNK as u64).min(self.digest.len);
+        cursor_fits
+            && segments_fit
+            && read_fits
+            && emission_fits
+            && counts_fit
+            && hold_fits
+            && fills_fit
+            && walks_fit
+            && work_fits
+            && migration_fits
+            && self.horizon_fits(frame.phase)
+            && (self.halted.is_none() || frame.phase == Phase::Finish)
+    }
+}

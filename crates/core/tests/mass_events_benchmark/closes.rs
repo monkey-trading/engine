@@ -10,8 +10,7 @@ use engine_core::notes::MAX_NOTE_EPOCHS_PER_COMMAND;
 
 use crate::common::launch_book::{Book, Mix, NamedCounts, Origin, build};
 use crate::common::micro::copy;
-use crate::report::timed;
-use crate::support::{accounts, count, finish, held, report, unit_reads};
+use crate::support::{accounts, bounded_apply, count, finish, held, report, unit_reads};
 
 const NAMED: NamedCounts = NamedCounts { adders: 1, openers: 0, closeouts: 0 };
 const STAKERS: usize = 10_000;
@@ -39,7 +38,7 @@ pub(crate) fn mass_emission_period_close_measured() {
     book.h.advance_to(end - 1);
     book.apply(Command::Tick);
     book.h.advance_to(end);
-    let (events, us) = timed(|| book.apply(Command::Tick));
+    let (events, us) = bounded_apply(&mut book, Command::Tick);
     let allocated = count(&events, |e| matches!(e, Event::EmissionAllocated { .. }));
     assert_eq!(allocated, accounts() - book.named_total(), "every account that lost is allocated");
     assert!(book.h.engine.period_results().is_empty());
@@ -106,7 +105,7 @@ fn staking_epoch_close(units: bool) {
         assert_eq!(stepped, book.apply(Command::Tick), "its units release the events the whole command emits");
         return;
     }
-    let (events, us) = timed(|| book.apply(Command::Tick));
+    let (events, us) = bounded_apply(&mut book, Command::Tick);
     let paid = count(&events, |e| matches!(e, Event::DistributionAllocated { .. }));
     assert!(events.iter().any(|e| matches!(e, Event::DistributionEpochClosed { .. })), "{}", events.len());
     assert_eq!(paid, stakers, "the close distributes to every staker");
@@ -146,7 +145,7 @@ pub(crate) fn accrual_after(name: &str, epochs: u64) {
     let (mut book, holders, claims) = accrual_book(epochs);
     let (mut commands, mut slowest, mut emitted) = (0, 0, Vec::new());
     loop {
-        let (events, us) = timed(|| book.apply(Command::Tick));
+        let (events, us) = bounded_apply(&mut book, Command::Tick);
         let deferred = events.iter().any(|e| matches!(e, Event::CatchUpDeferred { .. }));
         (commands, slowest) = (commands + 1, slowest.max(us));
         emitted.extend(events);

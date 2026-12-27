@@ -66,10 +66,16 @@ pub fn prove_command(
         let report;
         (ahead, report) = lead.step(ahead, &input).unwrap_or_else(|e| panic!("{}: {e}", at(unit)));
         let claim = if whole.protocol_version() >= ProtocolVersion::V116 {
-            whole.state_root();
-            let (list, keep) = honest_lists(whole, sequenced.ts, &report.reads);
+            let root = B256::from(whole.state_root());
+            // A unit that returns to a restore point reads, and is witnessed at, the state there.
+            let returned = report.restored.and_then(|_| whole.return_state(&behind));
+            let (stood, builder) = match &returned {
+                Some(point) => (point, Builder::returning(point, root)),
+                None => (&*whole, Builder::new(whole)),
+            };
+            let (list, keep) = honest_lists(stood, sequenced.ts, &report.reads);
             let lists = [list, Vec::new()];
-            match Builder::new(whole).prove(&behind, &input, lists, keep.clone()) {
+            match builder.prove(&behind, &input, lists, keep.clone()) {
                 Err(WitnessError::Custody) => {
                     proved.custody += 1;
                     None
@@ -101,6 +107,10 @@ pub fn prove_command(
         };
         let report;
         (behind, report) = whole.step(behind, &input).unwrap_or_else(|e| panic!("{}: {e}", at(unit)));
+        if let Some(kept) = report.restored {
+            // The events released after the restore point are undone.
+            events.truncate(kept as usize);
+        }
         events.extend(report.events);
         if let Some((claim, phase, continuation)) = claim {
             let after = Claim { root: B256::from(whole.state_root()), continuation: behind.hash() };

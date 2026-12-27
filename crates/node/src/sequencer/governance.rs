@@ -9,7 +9,7 @@ use alloy::primitives::Address;
 use anyhow::bail;
 use engine_core::command::Command;
 use engine_core::event::Event;
-use engine_core::governance::VotedChange;
+use engine_core::governance::{PendingChange, VotedChange};
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::Millis;
 use tracing::{error, info, warn};
@@ -21,7 +21,8 @@ use crate::sequencer::required::SUB_ACCOUNTS_FROM;
 impl Sequencer {
     /// Sequences `ApplyProposal` at `ts` for each passed change due by then, in the order mirrored,
     /// ahead of `next`, unless `next` is a benchmark snapshot or one is awaited: a change runs the
-    /// catch-up a snapshot must precede, so it waits for the next command after the snapshot.
+    /// catch-up a snapshot must precede, so it waits for the next command after the snapshot. A change
+    /// refused at the dispute's horizon stays due, and this process passes over it to the changes after it.
     /// Then, once `V70` is in force, records the config's fault proof contract if the log has none, and once
     /// `SUB_ACCOUNTS_FROM` is, its sub-account factory.
     /// Error cases:
@@ -33,19 +34,30 @@ impl Sequencer {
         if self.benchmark_sync || next.is_benchmark_batch() {
             return Ok(());
         }
-        while let Some(due) = self.engine.due_change(ts) {
-            let voted = VotedChange { proposal: due.proposal, command: due.command.clone() };
+        while let Some(due) = self.due_unheld_change(ts) {
+            let voted = VotedChange { proposal: due.proposal, command: due.command };
             self.record_before_vote(ts, &voted.command)?;
             let proposal = voted.proposal;
-            let Some(events) = self.stamp(ts, Command::ApplyProposal(Box::new(voted)))? else { return Ok(()) };
+            let cmd = Command::ApplyProposal(Box::new(voted));
+            // A mass event due goes in a `Tick` first, so the horizon measures the change's own work.
+            if !cmd.is_activation() && self.engine.mass_event_due(ts) && self.stamp(ts, Command::Tick)?.is_none() {
+                return Ok(());
+            }
+            let Some(events) = self.stamp(ts, cmd)? else { return Ok(()) };
             match admin_outcome(&events) {
                 Some(Event::AdminApplied) => info!(proposal, "a passed change applied"),
                 Some(Event::AdminRejected { reason }) => {
                     warn!(alert = "proposal_rejected", proposal, "a passed change did not apply: {reason}");
                 }
+                // Refused at the dispute's horizon, under `trace_horizon_refused`: the change stays due, and this
+                // process sequences it no more, the changes due after it still.
+                Some(Event::TraceHorizonRefused { .. }) => {
+                    self.horizon_held_proposals.insert(proposal);
+                    continue;
+                }
                 _ => warn!(proposal, "a passed change had no admin outcome: {events:?}"),
             }
-            if self.engine.due_change(ts).is_some_and(|due| due.proposal == proposal) {
+            if self.engine.governance().pending.iter().any(|pending| pending.proposal == proposal) {
                 bail!("the engine kept proposal {proposal} due after it was sequenced");
             }
         }
@@ -69,6 +81,14 @@ impl Sequencer {
         Ok(())
     }
 
+    /// The first passed change due by `ts`, in the order mirrored, that this process has not held at the horizon.
+    fn due_unheld_change(&self, ts: Millis) -> Option<PendingChange> {
+        let pending = &self.engine.governance().pending;
+        let due =
+            pending.iter().find(|due| due.applies_at <= ts && !self.horizon_held_proposals.contains(&due.proposal));
+        due.cloned()
+    }
+
     /// Refuses to record the config's vote or fault proof contract while the schedule's governance record, as
     /// last read through the custody quorum at the start or by the custody watcher, names another: that log
     /// would refuse every start that names the recorded one.
@@ -88,7 +108,9 @@ impl Sequencer {
 }
 
 /// An admin command's outcome among its `events`: `AdminApplied` or `AdminRejected`, which the
-/// withdrawals the queue pays after the command follow.
+/// withdrawals the queue pays after the command follow, or its refusal at the dispute's horizon.
 pub(super) fn admin_outcome(events: &[Event]) -> Option<&Event> {
-    events.iter().find(|event| matches!(event, Event::AdminApplied | Event::AdminRejected { .. }))
+    events.iter().find(|event| {
+        matches!(event, Event::AdminApplied | Event::AdminRejected { .. } | Event::TraceHorizonRefused { .. })
+    })
 }

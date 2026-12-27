@@ -123,6 +123,10 @@ impl Engine {
             Legs::More => Step::Yield,
             Legs::Refused(leg, reason) => {
                 walk.overlay = Overlay::default();
+                // The legs' fills were timed on the engine, though what they wrote stayed in the overlay; a rebuilt
+                // engine timed none of the earlier units' fills.
+                let timed = self.fill_times.len().saturating_sub(events.group_fills());
+                self.fill_times.truncate(timed);
                 events.discard_group();
                 events.push(Event::MultiOrderRejected { account, leg, reason });
                 Step::Return(Outcome::Done)

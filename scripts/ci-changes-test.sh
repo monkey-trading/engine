@@ -39,7 +39,7 @@ feeds="toxicity loss_trigger rwa_feeds cme_feeds share_feeds venue_load node_loa
 anvil="vault_deposits sub_accounts daily_rotation short_turns"
 prebuilt="metrics_alerts alert_outbox browser_origin dashboard_data proxy_protocol batch_orders ct_watch \
   snapshot_restart signed_api production_secrets log_heads watch"
-node="$prebuilt $anvil $feeds scenario_tests attestation_verifier recovery_scale acme engine_build"
+node="$prebuilt $anvil $feeds scenario_tests attestation_verifier recovery_scale trace_horizon acme engine_build"
 api="signed_api browser_origin proxy_protocol batch_orders dashboard_data acme scenario_tests node_load soak sub_accounts engine_build"
 # The Rust areas: a change to engine-node's code, which no crate depends on; to engine-core's code, which engine-node
 # also builds; to engine-core's tests alone; and to a file outside the crates that engine-node's tests read.
@@ -132,6 +132,8 @@ case_ pull_request "$core_code scenario_tests" crates/core/src/levels/tests.rs
 case_ pull_request "$node_code scenario_tests watch engine_build" crates/node/src/watch/tests/late.rs
 case_ pull_request "$node_code vault_deposits" crates/node/src/sequencer/tests/operator/size_caps.rs
 case_ pull_request "$node_code short_turns" crates/node/src/liveness/chain/tests.rs
+case_ pull_request "$node_code trace_horizon" crates/node/src/sequencer/tests/trace_horizon.rs
+case_ pull_request "$core_code scenario_tests recovery_scale image trace_horizon" crates/core/src/machine/horizon/mod.rs
 case_ pull_request "$node_code scenario_tests recovery_scale soak" crates/node/src/sequencer/recovery_scale/daily.rs
 # The node's shared code runs every scenario and the image.
 for foundation in crates/node/src/sequencer/pipeline.rs crates/node/src/config/mod.rs crates/node/src/node/mod.rs \
@@ -169,7 +171,8 @@ each pull_request "$core_code scenario_tests recovery_scale image rwa_feeds shar
   crates/core/src/futures.rs
 case_ pull_request "$core_code scenario_tests recovery_scale image" crates/core/src/session_keys.rs
 # The manifests and the lockfile shape the crate graph this test's answers rest on, so they run it too.
-case_ pull_request "$core_code scenario_tests recovery_scale image short_turns cargo_deny ci_changes" crates/core/Cargo.toml
+case_ pull_request "$core_code scenario_tests recovery_scale image short_turns trace_horizon cargo_deny ci_changes" \
+  crates/core/Cargo.toml
 case_ pull_request "$node_code image $node wasm_verifier cargo_deny ci_changes" crates/node/Cargo.toml
 # The workspace's manifest runs every lane, and `fmt`, which formats to its edition.
 case_ pull_request "$lanes rust_sources image $node wasm_verifier cargo_deny ci_changes" Cargo.toml
@@ -290,7 +293,8 @@ case_ pull_request "$node_code metrics_alerts alert_outbox ct_watch production_s
 case_ pull_request \
   "$node_code scenario_tests dashboard_data production_secrets vault_deposits ct_watch signed_api short_turns engine_build" \
   crates/node/src/admin/mod.rs
-case_ pull_request "$node_code $anvil $feeds scenario_tests attestation_verifier recovery_scale" crates/node/src/test_support/mod.rs
+case_ pull_request "$node_code $anvil $feeds scenario_tests attestation_verifier recovery_scale trace_horizon" \
+  crates/node/src/test_support/mod.rs
 each pull_request "$node_code $anvil" crates/node/src/custody/tests/election_scenario.rs crates/node/src/log_check/tests.rs
 each pull_request "$node_code scenario_tests" crates/node/src/api/access_tests/spreads.rs crates/node/src/stats/launch_bench.rs \
   crates/node/src/sequencer/wait_bench/mass.rs crates/node/src/stats/bench.rs
@@ -303,6 +307,7 @@ case_ pull_request "scenario_tests" scripts/dev-activation-steps.sh
 each pull_request "$node_code scenario_tests" crates/node/src/flow_report/mod.rs crates/node/src/flow_report/tests.rs \
   crates/node/src/api/access_tests/flow_report.rs
 case_ pull_request "scenario_tests" scripts/dev-flow-report.sh
+case_ pull_request "trace_horizon" scripts/dev-trace-horizon.sh
 # The files outside the crates that both engine-core's and engine-node's tests read run both lanes.
 for launch_input in config/production-genesis.toml research/cap-calibration/data/derived/market_mix.csv; do
   case_ pull_request "$lanes scenario_tests node_load soak recovery_scale" "$launch_input"

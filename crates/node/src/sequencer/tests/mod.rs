@@ -429,3 +429,5 @@ mod replay;
 mod rollback;
 mod rotation;
 mod toxicity;
+#[cfg(feature = "short-horizon")]
+mod trace_horizon;

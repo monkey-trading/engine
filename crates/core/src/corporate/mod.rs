@@ -19,7 +19,7 @@ pub(crate) use holdings::holders_of;
 mod split;
 pub(crate) use split::{SplitStage, SplitWalk};
 mod timeline;
-pub(crate) use timeline::{Timeline, TimelineStage};
+pub(crate) use timeline::{Timeline, TimelineStage, TimelineWalk};
 
 use std::collections::{BTreeMap, btree_map};
 

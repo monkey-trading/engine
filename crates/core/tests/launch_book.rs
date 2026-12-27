@@ -1,14 +1,17 @@
 //! The launch book's own properties (#905), on a small book: it is what `Mix` says, at the latest
-//! protocol on the production genesis's markets, and a price moving only the mark trades nothing. The
+//! protocol on the production genesis's markets, a price moving only the mark trades nothing, and the
+//! trace bound, grown to the launch book's 100k accounts, leaves an ordinary command uncounted. The
 //! benchmarks that use it are `launch_book_benchmark`.
 
 mod common;
 
 use common::f;
 use common::launch_book::{Mix, NamedCounts, build, price_command};
+use engine_core::Engine;
 use engine_core::account::Account;
-use engine_core::command::OrderKind;
+use engine_core::command::{Command, OrderKind, Sequenced};
 use engine_core::event::Event;
+use engine_core::machine::Horizon;
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::Side;
 
@@ -79,6 +82,18 @@ fn the_book_is_the_mix_on_the_production_genesis() {
         let events = book.apply(cmd);
         assert!(!events.iter().any(|e| matches!(e, Event::Fill(_) | Event::OrderCancelled { .. })), "{id}: {events:?}");
     }
+}
+
+#[test]
+fn at_the_launch_books_size_an_ordinary_command_stays_under_the_bound_from_which_apply_counts() {
+    let book = build(&Mix::proposal(ACCOUNTS), NAMED);
+    let engine = &book.h.engine;
+    let tick = Sequenced { seq: engine.last_seq().map_or(0, |seq| seq + 1), ts: book.h.ts, cmd: Command::Tick };
+    assert!(!engine.mass_event_due(tick.ts), "a command that carries no mass event");
+    // The bound is the input's and the fixed units, which an empty engine's is, and a part that grows with the book.
+    let fixed = Engine::new().trace_bound(&tick);
+    let grown = (engine.trace_bound(&tick) - fixed) * (100_000 / ACCOUNTS as u64) + fixed;
+    assert!(grown < Horizon::RELEASE.near(), "{grown} at 100k accounts, against {}", Horizon::RELEASE.near());
 }
 
 #[test]

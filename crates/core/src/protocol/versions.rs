@@ -706,4 +706,13 @@ pub enum ProtocolVersion {
     /// commands that change a receipt or the frontier and carried forward by every other root. The activation builds
     /// the indexes from the state one item a unit. Nothing a command does or emits changes.
     V119,
+    /// The dispute's horizon (`machine::horizon`): a command whose trace reaches 2^32 micro-steps less 2^12 kept for
+    /// its end returns to a restore point. A catch-up that kept a boundary's restore point is deferred at the latest
+    /// one kept (`CatchUpDeferred`), and the next command goes on from there; any other command is undone and refused
+    /// (`TraceHorizonRefused`), naming the catch-up's first boundary when it reached the horizon inside that boundary,
+    /// which runs until a second begins and includes the timeline's search for it and the drains of its last unit's
+    /// events, or had begun two or more with no point kept. From a command's first phase on, its continuation carries
+    /// the guard's restore points, which every claim after them commits to, and each catch-up boundary past the first
+    /// starts a unit of its own.
+    V120,
 }

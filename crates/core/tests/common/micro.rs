@@ -35,6 +35,11 @@ pub struct Stepped {
     pub largest_read_in: BTreeMap<Phase, u64>,
     /// The units but a drain unit that started at each step of an activation's migration.
     pub migration_units: BTreeMap<MigrationStep, u64>,
+    /// Each unit's phase, as its report names it, and whether it only drained, in order.
+    pub trace: Vec<(Phase, bool)>,
+    /// For the unit that returned to a horizon restore point, its place in the trace and the events kept from before
+    /// the point.
+    pub restored: Option<(usize, u64)>,
 }
 
 impl Stepped {
@@ -68,6 +73,8 @@ pub fn step_through(
         drains: 0,
         largest_read_in: BTreeMap::new(),
         migration_units: BTreeMap::new(),
+        trace: vec![],
+        restored: None,
     };
     while continuation.halted().is_none() {
         let encoded = continuation.encode();
@@ -84,6 +91,12 @@ pub fn step_through(
             stepped.largest_read = report.reads.entries();
             stepped.largest = Some((report.phase, report.reads.clone()));
         }
+        if let Some(kept) = report.restored {
+            // The events released after the restore point are undone.
+            stepped.events.truncate(kept as usize);
+            stepped.restored = Some((stepped.trace.len(), kept));
+        }
+        stepped.trace.push((report.phase, report.drain));
         if report.drain {
             stepped.drains += 1;
         } else {
