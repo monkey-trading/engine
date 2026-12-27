@@ -180,6 +180,8 @@ pub(crate) struct Watcher<'a, C> {
     head_unread: Option<EpochHead>,
     /// What the vault's checkpoint store keeps of each posting not yet matched, read before it is judged.
     stored: BTreeMap<(u64, B256), crate::checkpoints::store::StoredCheckpoint>,
+    /// The finalized block of the poll each record in `stored` was read at, none for a poll with no finalized block.
+    stored_final: BTreeMap<(u64, B256), u64>,
     /// The postings whose stored record a poll reads again though it holds one, first asked first: those a gap leaves
     /// unauthenticated, which a strike or a replacement at the same seq and root may change.
     reread: VecDeque<(u64, B256)>,
@@ -353,6 +355,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             head_checked: None,
             head_unread: None,
             stored: BTreeMap::new(),
+            stored_final: BTreeMap::new(),
             reread: VecDeque::new(),
             prover,
             inputs,

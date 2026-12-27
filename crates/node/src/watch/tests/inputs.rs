@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use alloy::primitives::{Address, B256, Bytes, address};
+use alloy::primitives::{Address, B256, Bytes, U256, address};
 use alloy::sol_types::{SolCall, SolValue};
 use engine_core::command::Command;
 use engine_core::types::AccountId;
@@ -19,15 +19,20 @@ use crate::test_support::{TestSequencer, capture_alerts_and_resolutions, scratch
 use crate::watch::chain::{HeadVerdict, WatchChain};
 use crate::watch::following::{Deployment, Following};
 use crate::watch::inputs::Inputs;
-use crate::watch::inputs::abi::sourceOfCall;
+use crate::watch::inputs::abi::{epochStruckCall, inputCountCall, inputHashAtCall, inputTimeAtCall, sourceOfCall};
+use crate::watch::inputs::rules::Kind;
 
 const INPUT_PROOF: Address = address!("0x00000000000000000000000000000000000000f1");
+const COUNTER: Address = address!("0x00000000000000000000000000000000000000d1");
+const LAG: u64 = 3_600;
 
 /// `Scripted`, with a store that keeps what a test sets and an input proof that resolves no source, so a judgment
-/// reads nothing more and finds nothing.
+/// reads nothing more and finds nothing; or, with `emitted` set, resolves the vault source to a contract that counts
+/// one event, emitted at that time in seconds.
 struct Counting {
     inner: Scripted,
     stored: BTreeMap<u64, StoredCheckpoint>,
+    emitted: Option<u64>,
 }
 
 impl WatchChain for Counting {
@@ -61,9 +66,32 @@ impl WatchChain for Counting {
     }
 
     async fn view(&self, _: BlockRef, _: &'static str, to: Address, data: Bytes) -> anyhow::Result<Bytes> {
-        assert_eq!(to, INPUT_PROOF);
-        sourceOfCall::abi_decode(&data)?;
-        Ok(Address::ZERO.abi_encode().into())
+        if let Ok(call) = sourceOfCall::abi_decode(&data) {
+            assert_eq!(to, INPUT_PROOF);
+            let source = if call.source == 0 && self.emitted.is_some() { COUNTER } else { Address::ZERO };
+            return Ok(source.abi_encode().into());
+        }
+        if inputHashAtCall::abi_decode(&data).is_ok() {
+            return Ok(B256::ZERO.abi_encode().into());
+        }
+        if inputTimeAtCall::abi_decode(&data).is_ok() {
+            return Ok(self.emitted.unwrap_or_default().abi_encode().into());
+        }
+        if epochStruckCall::abi_decode(&data).is_ok() {
+            return Ok(false.abi_encode().into());
+        }
+        anyhow::bail!("an unscripted read: {data}")
+    }
+
+    async fn view_or_revert(
+        &self,
+        _: BlockRef,
+        _: &'static str,
+        to: Address,
+        data: Bytes,
+    ) -> anyhow::Result<Option<Bytes>> {
+        assert_eq!((to, data), (COUNTER, Bytes::from(inputCountCall {}.abi_encode())), "only the count is read so");
+        Ok(Some(U256::from(u64::from(self.emitted.is_some())).abi_encode().into()))
     }
 }
 
@@ -90,7 +118,7 @@ async fn a_checkpoint_posted_after_the_head_at_its_seq_was_replaced_is_held_and_
     let cfg = config(&dir);
     let (_guard, mut alerts, _resolved) = capture_alerts_and_resolutions();
     let scripted = Scripted { observed, verdict: None, asked: Default::default(), events: Vec::new() };
-    let mut watcher = watcher(&cfg, &operator, Counting { inner: scripted, stored: BTreeMap::new() }, 0);
+    let mut watcher = watcher(&cfg, &operator, Counting { inner: scripted, stored: BTreeMap::new(), emitted: None }, 0);
     let deployment = (DOMAIN.chain_id, Address::from(DOMAIN.vault.0));
     watcher.inputs = Some(Inputs::open(&cfg.data_dir, deployment, INPUT_PROOF, 3_600).unwrap());
 
@@ -118,8 +146,9 @@ async fn a_checkpoint_posted_after_the_head_at_its_seq_was_replaced_is_held_and_
     };
     assert!(held(&watcher), "held, on the counters the copy kept past the seq's release");
 
-    // Once its block is final, it is judged and lets its posting settle.
+    // Once its block is final and its record read again, it is judged and lets its posting settle.
     observed.finalized = Some(block(20));
+    watcher.read_stored(&observed).await;
     watcher.judge_inputs(&observed).await.unwrap();
     assert!(!held(&watcher), "judged once final");
     let paged: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).collect();
@@ -173,7 +202,7 @@ async fn a_checkpoint_a_gap_lacks_is_compared_and_judged_on_the_proved_inputs_on
     let (_guard, mut alerts, _resolved) = capture_alerts_and_resolutions();
     let events = vec![posted(seq, root, 5)];
     let scripted = Scripted { observed, verdict: None, asked: Default::default(), events };
-    let mut watcher = watcher(&cfg, &operator, Counting { inner: scripted, stored: BTreeMap::new() }, 0);
+    let mut watcher = watcher(&cfg, &operator, Counting { inner: scripted, stored: BTreeMap::new(), emitted: None }, 0);
     let deployment = Deployment { chain_id: DOMAIN.chain_id, vault: DOMAIN.vault };
     watcher.following = Following::over(follower, deployment, cfg.follow.clone());
     let vault = (DOMAIN.chain_id, Address::from(DOMAIN.vault.0));
@@ -197,6 +226,7 @@ async fn a_checkpoint_a_gap_lacks_is_compared_and_judged_on_the_proved_inputs_on
     assert_eq!(mismatch["field"], "inputs", "{paged:?}");
 
     // A record of the proved digest is held while its block is not final, and judged once it is.
+    watcher.chain.stored.insert(seq, record(proved.inputs));
     watcher.stored.insert((seq, root), record(proved.inputs));
     watcher.judge_inputs(&observed).await.unwrap();
     let pending = |watcher: &crate::watch::Watcher<'_, Counting>| {
@@ -204,9 +234,130 @@ async fn a_checkpoint_a_gap_lacks_is_compared_and_judged_on_the_proved_inputs_on
     };
     assert!(pending(&watcher), "held on the counters the gap's edge proved");
     observed.finalized = Some(block(20));
+    watcher.read_stored(&observed).await;
     watcher.judge_inputs(&observed).await.unwrap();
     assert!(!pending(&watcher), "judged once final");
     let paged: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).collect();
     assert!(!paged.iter().any(|alert| alert["alert"].starts_with("watch_inputs")), "{paged:?}");
     assert!(!paged.iter().any(|alert| alert["alert"] == "watch_checkpoint_mismatch"), "{paged:?}");
+}
+
+/// A poll of the watcher: the walk, the store's records, the input judgment, then the other judgments.
+async fn poll(watcher: &mut crate::watch::Watcher<'_, Counting>, observed: &Observed) {
+    watcher.scan.read(&watcher.chain, block(20), 1_000).await.unwrap();
+    watcher.read_stored(observed).await;
+    watcher.judge_inputs(observed).await.unwrap();
+    watcher.judge(observed).unwrap();
+}
+
+/// A posting whose root the copy does not hold, whose record the store keeps with the copy's inputs digest and stamped
+/// in time, replaced by a reorganisation at the same seq, root and digest with a stamp past the allowed lag: the
+/// posting is read again at every poll, so its final judgment, which a record read before its block was final cannot
+/// make, finds the stale fault.
+#[tokio::test]
+async fn a_posting_replaced_while_its_root_differs_is_judged_final_on_the_record_read_once_its_block_is_final() {
+    let (operator, dir) = (scratch_dir("watch-inputs-replaced-operator"), scratch_dir("watch-inputs-replaced-data"));
+    ticks(&operator, 24).await;
+    let (seq, _) = checkpoints(&operator)[0];
+    let digest = open(&operator).replica().inputs_at(seq).expect("the digest at the checkpoint entry");
+    // The root the copy does not hold at the seq, so each poll pages the posting as `watch_root_mismatch`.
+    let root = B256::repeat_byte(0x55);
+    let emitted = 6_000;
+    let record = |secs: u64| StoredCheckpoint {
+        root,
+        inputs: digest,
+        signer: Address::from(signer().0),
+        epoch: 1,
+        stamp: secs * 1_000 + 999,
+        ..StoredCheckpoint::absent()
+    };
+    let mut observed = Observed {
+        at: block(20),
+        time: 0,
+        signer: signer(),
+        epoch: 1,
+        latest: None,
+        head: None,
+        finalized: Some(block(4)),
+    };
+    let cfg = config(&dir);
+    let (_guard, mut alerts, _resolved) = capture_alerts_and_resolutions();
+    let events = vec![posted(seq, root, 5)];
+    let scripted = Scripted { observed, verdict: None, asked: Default::default(), events };
+    let mut watcher =
+        watcher(&cfg, &operator, Counting { inner: scripted, stored: BTreeMap::new(), emitted: Some(emitted) }, 0);
+    let deployment = (DOMAIN.chain_id, Address::from(DOMAIN.vault.0));
+    watcher.inputs = Some(Inputs::open(&cfg.data_dir, deployment, INPUT_PROOF, LAG).unwrap());
+    let faults = |watcher: &crate::watch::Watcher<'_, Counting>| watcher.inputs.as_ref().unwrap().faults();
+    let pending =
+        |watcher: &crate::watch::Watcher<'_, Counting>| watcher.inputs.as_ref().unwrap().pending(&(seq, root));
+
+    // Block 5 is not final: the record is in time, so nothing is found, and the root's page does not hold the posting
+    // from being judged again.
+    watcher.chain.stored.insert(seq, record(emitted + LAG));
+    poll(&mut watcher, &observed).await;
+    assert!(faults(&watcher).is_empty(), "in time");
+    assert!(pending(&watcher), "held until its block is final");
+
+    // A reorganisation replaces it with the same seq, root and digest, stamped a second later. Once its block is final
+    // a judgment on the record read before then is not the final one.
+    watcher.chain.stored.insert(seq, record(emitted + LAG + 1));
+    observed.finalized = Some(block(20));
+    watcher.judge_inputs(&observed).await.unwrap();
+    assert!(pending(&watcher), "a record read at a block where its posting was not final does not settle it");
+    assert!(faults(&watcher).is_empty());
+
+    // The poll reads the record again at the block that shows its posting final.
+    poll(&mut watcher, &observed).await;
+    let found = faults(&watcher);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!((found[0].kind(), found[0].checkpoint.stamp), (Kind::Stale, (emitted + LAG + 1) * 1_000 + 999));
+    assert!(!pending(&watcher), "judged once final");
+    let paged: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).collect();
+    assert!(paged.iter().any(|alert| alert["alert"] == "watch_inputs_false" && alert["kind"] == "stale"), "{paged:?}");
+}
+
+/// A posting the input judgment holds on a record read before its block was final is queued to be read again, whatever
+/// its root's verdict, and the record read at a poll whose finalized block holds its block's replaces it.
+#[tokio::test]
+async fn a_posting_held_on_a_record_not_read_final_is_read_again_until_it_is() {
+    let (operator, dir) = (scratch_dir("watch-inputs-reread-operator"), scratch_dir("watch-inputs-reread-data"));
+    ticks(&operator, 24).await;
+    let (seq, _) = checkpoints(&operator)[0];
+    let digest = open(&operator).replica().inputs_at(seq).expect("the digest at the checkpoint entry");
+    let root = B256::repeat_byte(0x55);
+    let record = |stamp| StoredCheckpoint {
+        root,
+        inputs: digest,
+        stamp,
+        signer: Address::from(signer().0),
+        epoch: 1,
+        ..StoredCheckpoint::absent()
+    };
+    let mut observed = Observed {
+        at: block(20),
+        time: 0,
+        signer: signer(),
+        epoch: 1,
+        latest: None,
+        head: None,
+        finalized: Some(block(4)),
+    };
+    let cfg = config(&dir);
+    let (_guard, _alerts, _resolved) = capture_alerts_and_resolutions();
+    let scripted = Scripted { observed, verdict: None, asked: Default::default(), events: vec![posted(seq, root, 5)] };
+    let mut watcher = watcher(&cfg, &operator, Counting { inner: scripted, stored: BTreeMap::new(), emitted: None }, 0);
+    let deployment = (DOMAIN.chain_id, Address::from(DOMAIN.vault.0));
+    watcher.inputs = Some(Inputs::open(&cfg.data_dir, deployment, INPUT_PROOF, LAG).unwrap());
+    watcher.chain.stored.insert(seq, record(1));
+    poll(&mut watcher, &observed).await;
+    assert_eq!(watcher.stored_final.get(&(seq, root)), Some(&4), "read at a poll whose finalized block is 4");
+    assert!(watcher.reread.contains(&(seq, root)), "block 5 is not final there, so the record is read again");
+
+    // Once block 5 is final, the record read at that poll replaces it, and no more is asked.
+    watcher.chain.stored.insert(seq, record(2));
+    observed.finalized = Some(block(20));
+    poll(&mut watcher, &observed).await;
+    assert_eq!((watcher.stored[&(seq, root)].stamp, watcher.stored_final.get(&(seq, root))), (2, Some(&20)));
+    assert!(!watcher.reread.contains(&(seq, root)), "a record read final is judged on, and read no more");
 }

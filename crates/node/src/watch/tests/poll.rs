@@ -10,14 +10,13 @@ use engine_core::types::AccountId;
 use super::copy::{DOMAIN, checkpoints, open, signer};
 use crate::custody::{BlockRef, Observed, PostedCheckpoint};
 use crate::test_support::{TestSequencer, capture_alerts_and_resolutions, scratch_dir};
-use crate::watch::WatchConfig;
 use crate::watch::chain::{HeadVerdict, Scan, WatchChain};
 use crate::watch::check::{Checks, Held};
 use crate::watch::evidence::Heads;
 use crate::watch::following::{Deployment, Following};
 use crate::watch::judge::Seen;
 use crate::watch::state::StateFile;
-use crate::watch::{Watcher, note_readable, note_unreadable};
+use crate::watch::{WatchConfig, Watcher, note_readable, note_unreadable};
 use engine_wire::PqPublicKey;
 
 pub(super) const FALSE_ROOT: B256 = B256::new([0x66; 32]);
@@ -106,6 +105,7 @@ pub(super) fn watcher<'a, C: WatchChain>(
     Watcher {
         cfg,
         stored: Default::default(),
+        stored_final: Default::default(),
         reread: Default::default(),
         scan: Scan::after(settled),
         checks: Checks::new(cfg.log_grace),
