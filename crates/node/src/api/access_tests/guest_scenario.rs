@@ -6,6 +6,7 @@
 //! `engine guest-inputs`, proves them on the CPU and verifies each natively under the release's program.
 
 use alloy::primitives::Address;
+use engine_core::deposits::CustodyCheckpoint;
 use engine_core::eip712::B256;
 use engine_core::guest::{Selection, Statement};
 use engine_core::machine::{Continuation, Phase};
@@ -45,6 +46,10 @@ async fn dev_scenario_a_dev_nodes_log_whose_checkpoints_bind_its_release() {
         lifecycle: None,
     };
     node.state.tx.send(healthy).await.unwrap();
+    // A finalised custody frontier, as the custody watcher records one, so the gate may sign over the deposits after it.
+    let frontier = CustodyCheckpoint { block: 1, block_hash: B256::repeat_byte(0x10), deposit_count: 0 };
+    let events = node.state.submit(Command::CustodyFinalised(frontier)).await.unwrap();
+    assert!(!events.iter().any(|event| matches!(event, Event::AdminRejected { .. })), "{events:?}");
 
     println!("==> a wallet opens and closes a BTC long across two prices");
     let trader = key(0x91);

@@ -33,6 +33,7 @@ pub use classes::{TransientClass, classify_transients};
 pub use digest::{ENTRY_CHUNK, EntryDigest};
 pub(crate) use horizon::{Guard, Mode, RestoreStates, Standing, Unit};
 pub use horizon::{Horizon, TAIL_UNITS_PER_FILLED_ACCOUNT, TRACE_HORIZON, TRACE_RESERVE};
+pub(crate) use input::Hashed;
 pub use input::{CommandInput, INPUT_CHUNK, InputCommitment, verify_chunk};
 pub(crate) use locals::Locals;
 use locals::changes_receipts;

@@ -139,11 +139,11 @@ case_ pull_request "$node_code scenario_tests recovery_scale soak" crates/node/s
 for foundation in crates/node/src/sequencer/pipeline.rs crates/node/src/config/mod.rs crates/node/src/node/mod.rs \
   crates/node/src/tee/keys.rs crates/node/src/trusted_time/mod.rs crates/node/src/log/mod.rs \
   crates/node/src/sequencer/quotes.rs; do
-  case_ pull_request "$node_code image $node wasm_verifier" "$foundation"
+  case_ pull_request "$node_code image $node wasm_verifier guest" "$foundation"
 done
 packages pull_request "engine-node" "engine-node" crates/node/src/sequencer/pipeline.rs
 # engine-wire, which every other crate but engine-core builds, does too.
-case_ pull_request "$node_code image $node wasm_verifier" crates/wire/src/lib.rs
+case_ pull_request "$node_code image $node wasm_verifier guest" crates/wire/src/lib.rs
 packages pull_request "engine-node engine-verify engine-verify-wasm engine-wire" \
   "engine-node engine-verify engine-verify-wasm engine-wire" crates/wire/src/lib.rs
 # The engine runs the scenarios on deterministic time, the recovery scenario and the image, and a part of it that a
@@ -173,14 +173,16 @@ case_ pull_request "$core_code scenario_tests recovery_scale image guest" crates
 # The manifests and the lockfile shape the crate graph this test's answers rest on, so they run it too.
 case_ pull_request "$core_code scenario_tests recovery_scale image guest short_turns trace_horizon cargo_deny ci_changes" \
   crates/core/Cargo.toml
-case_ pull_request "$node_code image $node wasm_verifier cargo_deny ci_changes" crates/node/Cargo.toml
+case_ pull_request "$node_code image $node wasm_verifier guest cargo_deny ci_changes" crates/node/Cargo.toml
 # The workspace's manifest runs every lane, and `fmt`, which formats to its edition.
-case_ pull_request "$lanes rust_sources image $node wasm_verifier cargo_deny ci_changes" Cargo.toml
+case_ pull_request "$lanes rust_sources image $node wasm_verifier guest cargo_deny ci_changes" Cargo.toml
 each pull_request "rust_sources" rustfmt.toml scripts/check-file-loc.sh
 case_ pull_request "cargo_deny" deny.toml
 # The guest's workspaces, which the cargo-deny job checks beside the guest's builds.
 each pull_request "guest cargo_deny" guest/deny.toml guest/program/Cargo.lock guest/host/Cargo.toml
 case_ pull_request "guest" guest/host/src/main.rs
+# The example that writes the inputs the guest job runs.
+case_ pull_request "$core_tests guest" crates/core/examples/guest_inputs.rs
 case_ pull_request "reference_logs_frozen" scripts/check-reference-logs.sh
 case_ pull_request "$core_tests reference_logs_frozen engine_node test_rest" crates/core/tests/reference/v999.jsonl
 case_ pull_request "$node_code reference_logs_frozen" crates/node/tests/reference/v999.jsonl
@@ -379,7 +381,7 @@ case_ pull_request "watch engine_build" scripts/dev-watch-load.sh
 case_ pull_request "watch engine_build" scripts/dev-watch-load-test.sh
 case_ pull_request "ct_watch engine_build" scripts/dev-ct-log.py
 case_ pull_request "contracts $anvil production_secrets log_heads watch engine_build" contracts/test/mocks/MockUSDC.sol
-case_ pull_request "$node wasm_verifier" scripts/dev-unlisted.sh
+case_ pull_request "$node wasm_verifier guest" scripts/dev-unlisted.sh
 case_ pull_request "image acme release guest" image/retry
 case_ pull_request "image guest" image/Dockerfile
 case_ pull_request "image guest $node_input" scripts/pinned-rust.sh
@@ -436,7 +438,7 @@ for event in pull_request merge_group; do
   packages "$event" "engine-node engine-verify engine-verify-wasm" "engine-node engine-verify engine-verify-wasm" Cargo.lock
 done
 changed_lock axum
-case_ merge_group "cargo_deny ci_changes clippy test_rest engine_node image $node wasm_verifier" Cargo.lock
+case_ merge_group "cargo_deny ci_changes clippy test_rest engine_node image $node wasm_verifier guest" Cargo.lock
 packages merge_group "engine-node" "engine-node" Cargo.lock
 cp "$BASE_LOCK" "$HEAD_LOCK"
 case_ pull_request "cargo_deny image ci_changes" Cargo.lock

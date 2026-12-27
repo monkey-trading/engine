@@ -1,9 +1,8 @@
 # Supply-chain checks via cargo-deny for the replay dispute guest's two workspaces, `guest/program` and `guest/host`:
 # the workspace's `deny.toml`, with each change it needs said where it is made. Keep the two in step.
 #
-# Run locally from the repository's root with
-# `cargo deny --manifest-path guest/<program|host>/Cargo.toml --config guest/deny.toml check`. CI's cargo-deny job runs
-# the same commands.
+# Run locally from this directory with `cargo deny --manifest-path <program|host>/Cargo.toml check`, which reads this
+# file from the directory it runs in. CI's cargo-deny job runs the same commands.
 
 [graph]
 all-features = true

@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use engine_core::protocol::ProtocolVersion;
 
@@ -39,6 +39,36 @@ fn named_micro_steps_are_written_and_one_the_log_does_not_hold_is_refused() {
     let missing = Selection::At(BTreeSet::from([(u64::MAX, 0)]));
     let refused = write(&log, &made(scratch_dir("guest-inputs-missing")), missing, game);
     assert!(refused.is_err_and(|e| e.to_string().contains("no micro-step")));
+}
+
+#[test]
+fn a_step_binds_the_first_checkpoint_at_or_after_it_and_a_named_step_past_the_last_is_refused() {
+    let (a, b) =
+        ((1, Address::repeat_byte(1), B256::repeat_byte(1)), (2, Address::repeat_byte(2), B256::repeat_byte(2)));
+    let checkpoints = BTreeMap::from([(5, a), (9, b)]);
+    for (seq, covering) in [(3, Some(a)), (5, Some(a)), (6, Some(b)), (9, Some(b)), (10, None)] {
+        assert_eq!(covering_of(&checkpoints, seq), covering, "seq {seq}");
+    }
+    // The latest reference log cut before its last checkpoint, which leaves its last commands uncovered.
+    let lines: Vec<String> =
+        fs::read_to_string(latest_reference_log()).expect("read").lines().map(str::to_owned).collect();
+    let entry = |line: &String| serde_json::from_str::<LogEntry>(line).expect("an entry");
+    let last = lines.iter().rposition(|line| matches!(entry(line), LogEntry::Checkpoint(_))).expect("a checkpoint");
+    let uncovered = lines[..last]
+        .iter()
+        .rev()
+        .find_map(|line| match entry(line) {
+            LogEntry::Command(command) => Some(command.sequenced.seq),
+            LogEntry::Checkpoint(_) => panic!("no command between the last two checkpoints"),
+            _ => None,
+        })
+        .expect("a command before the last checkpoint");
+    let dir = made(scratch_dir("guest-inputs-uncovered"));
+    let cut = dir.join("cut.jsonl");
+    fs::write(&cut, lines[..last].join("\n") + "\n").expect("write");
+    let named = Selection::At(BTreeSet::from([(uncovered, 0)]));
+    let refused = write(&cut, &made(dir.join("out")), named, Address::ZERO).expect_err("no checkpoint covers it");
+    assert!(format!("{refused:#}").contains(&format!("no checkpoint covers seq {uncovered}")), "{refused:#}");
 }
 
 #[test]

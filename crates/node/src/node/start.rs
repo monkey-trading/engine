@@ -194,7 +194,6 @@ pub(super) async fn serve_node(
         }
         let (signing_tx, signing_rx) = watch::channel(true);
         let (turn_store, turn_vault) = turn_keys::turn_parts(cfg, store.as_ref())?;
-        super::release_program::watch(cfg, store.as_deref())?;
         let (turn_generations, generations) = watch::channel(Default::default());
         let (log_check_setup, log_check_due) = log_check::setup(turn_store.as_ref());
         let mut seq_cfg = SequencerConfig {
@@ -329,6 +328,7 @@ pub(super) async fn serve_node(
         let final_signer = promoted.map(|_| AccountId(key.address()));
         let struck = liveness::spawn_checkpoints(&mut tasks, checkpoint_setup, &tx, recovery, final_signer);
         crate::availability::spawn(cfg, manifest_rx.clone(), &mut tasks)?;
+        super::release_program::spawn(cfg, store.as_deref(), &mut tasks)?;
         let released = log_heads_setup.as_ref().map(|setup| setup.released.subscribe());
         if let Some(setup) = log_heads_setup {
             tasks.spawn(setup.spawn(tx.clone(), trusted()));

@@ -75,9 +75,10 @@ api = [
   "signed_api", "browser_origin", "proxy_protocol", "batch_orders", "dashboard_data", "acme", "scenario_tests",
   "node_load", "soak", "sub_accounts",
 ]
-# Every scenario that runs the node, and every scenario.
+# Every scenario that runs the node, and every scenario: the guest's dev scenario runs a dev node and `engine
+# guest-inputs`.
 node = ["@prebuilt", "@lib_tests", "acme"]
-scenarios = ["@node", "wasm_verifier"]
+scenarios = ["@node", "wasm_verifier", "guest"]
 
 # Each member's scenarios, and the files outside its directory that its build or its tests read: `build-inputs` run
 # its lane and every lane above it, `test-inputs` its lane alone.
@@ -368,8 +369,9 @@ paths = ["crates/node/src/api/access_tests/sub_accounts/*"]
 areas = ["sub_accounts"]
 
 [[rules]]
-# `engine guest-inputs`, which the guest job's dev scenario writes its inputs with.
-paths = ["crates/node/src/guest_inputs/*"]
+# `engine guest-inputs`, which the guest job's dev scenario writes its inputs with, and engine-core's example that
+# writes the inputs the guest job runs from the latest reference log.
+paths = ["crates/node/src/guest_inputs/*", "crates/core/examples/guest_inputs.rs"]
 areas = ["guest"]
 
 [[rules]]

@@ -2816,8 +2816,9 @@ so the side that posted the commitment loses.
 
 The guest checks that the step's index is the number of steps that the claim before it counts.
 After the command ends, the index may be larger, because each further step changes nothing. A list
-that does not decode lists nothing, and the guest drops from a list each key that no entry of the
-state can be stored under. The hash of any bytes a side posts therefore still gives a statement.
+that does not decode lists nothing. The guest drops from a list each key that no entry of the
+state can be stored under. It also drops each key of an account's entries, since a list names an
+account by its address. The hash of any bytes a side posts therefore still gives a statement.
 
 The guest refuses a state or a command that names a protocol version newer than its own code
 knows, including the target of an activation. A release therefore never proves a state that only a

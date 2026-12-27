@@ -87,7 +87,7 @@ pub fn run(args: GuestInputsArgs) -> anyhow::Result<()> {
 pub(crate) fn write(path: &Path, out: &Path, selection: Selection, game: Address) -> anyhow::Result<Vec<StepInput>> {
     let covering = checkpoints(path)?;
     let named: Vec<u64> = match &selection {
-        Selection::At(steps) => steps.iter().map(|(seq, _)| *seq).collect(),
+        Selection::At(steps) | Selection::Sampled(steps) => steps.iter().map(|(seq, _)| *seq).collect(),
         Selection::EachKind => Vec::new(),
     };
     let mut inputs = Inputs::new(selection);
@@ -95,7 +95,7 @@ pub(crate) fn write(path: &Path, out: &Path, selection: Selection, game: Address
     visit(path, |entry| {
         let LogEntry::Command(command) = entry else { return Ok(()) };
         let seq = command.sequenced.seq;
-        let Some((_, &(chain_id, vault, release))) = covering.range(seq..).next() else {
+        let Some((chain_id, vault, release)) = covering_of(&covering, seq) else {
             if named.contains(&seq) {
                 bail!("no checkpoint covers seq {seq}, so no dispute names its steps");
             }
@@ -112,6 +112,12 @@ pub(crate) fn write(path: &Path, out: &Path, selection: Selection, game: Address
     })?;
     inputs.finish()?;
     Ok(written)
+}
+
+/// The chain id, vault and release of the checkpoint covering `seq` in `checkpoints`, the first at or after it, which
+/// is the one a dispute over the command at `seq` names; `None` past the last.
+fn covering_of(checkpoints: &BTreeMap<u64, (u64, Address, B256)>, seq: u64) -> Option<(u64, Address, B256)> {
+    checkpoints.range(seq..).next().map(|(_, covering)| *covering)
 }
 
 /// The chain id, vault and release each checkpoint of the log at `path` names, by its seq: zero for a checkpoint that

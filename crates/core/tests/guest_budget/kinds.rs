@@ -1,16 +1,21 @@
-//! The first unit of each kind of micro-step of the commands that reach the costly phases, on the launch book: an
-//! order, a price that closes accounts out, the ends of an emission period and of a staking epoch, and a daily
-//! rollover. Each case runs on a book of its own, as the mass events' do, and everything before its command is applied
-//! whole; only the command is run unit by unit, for the input of each kind's first unit (`Selection::EachKind`).
+//! The first unit of each kind of micro-step, and the unit of each kind that reads the most entries, of the commands
+//! that reach the costly phases, on the launch book: an order, a price that closes accounts out, the ends of an
+//! emission period and of a staking epoch, and a daily rollover. A phase's later units can do other work than its first,
+//! as the staking close's first unit only starts the walk its later units take, so each kind's costliest unit by its
+//! reads stands beside its first. Each case runs on a book of its own, as the mass events' do, and everything before
+//! its command is applied whole; only the command is run unit by unit, once to find those units and once for their
+//! inputs (`Selection::Sampled`, which passes over a custody change and an activation's walk).
 //!
 //! A binary expiry's settlement is left out: its units are the cheapest of the kinds, and its book needs days of
 //! sequenced time on 360,000 holdings.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use alloy_primitives::B256;
 use engine_core::Engine;
 use engine_core::command::{Command, Sequenced};
 use engine_core::guest::{Binding, Inputs, Selection};
-use engine_core::machine::CommandInput;
+use engine_core::machine::{CommandInput, Continuation, Phase};
 use engine_core::types::{MarketId, Side};
 
 use crate::common::close_spread::order_command;
@@ -103,21 +108,43 @@ fn rollover(accounts: usize) {
     kinds("rollover", book, Command::Tick);
 }
 
-/// Runs `cmd`, the next command of `book` at its clock, unit by unit from the book's state, and writes the input of the
-/// first unit of each kind under `kinds/<case>/`.
+/// Runs `cmd`, the next command of `book` at its clock, unit by unit from the book's state, and writes the inputs of
+/// the first unit of each kind and the unit of each kind that reads the most entries under `kinds/<case>/`.
 fn kinds(case: &str, mut book: Book, cmd: Command) {
     let ts = book.h.ts;
     let mut engine = std::mem::replace(&mut book.h.engine, Engine::new());
     drop(book);
     engine.state_root();
-    let lead = copy(&engine);
     let seq = engine.last_seq().map_or(0, |seq| seq + 1);
     let input = CommandInput::new(Sequenced { seq, ts, cmd }, None);
-    let mut inputs = Inputs::from_engines(lead, engine, Selection::EachKind);
+    let picked = picked(&engine, &input);
+    let lead = copy(&engine);
+    let mut inputs = Inputs::from_engines(lead, engine, Selection::Sampled(picked));
     let steps = inputs.command(&input, true, Binding::default()).unwrap_or_else(|e| panic!("{case}: {e}"));
     assert!(!steps.is_empty(), "{case}: no unit of a kind");
     for step in &steps {
         save(&format!("kinds/{case}"), step.name().trim_end_matches(".input"), &step.input, &step.statement);
     }
-    println!("GUEST case {case}: {} kinds", steps.len());
+    println!("GUEST case {case}: {} inputs", steps.len());
+}
+
+/// The first unit of each kind of `input`'s command and the unit of each kind that reads the most entries, the first
+/// of them on a tie, from a run of the command on a copy of `engine`.
+fn picked(engine: &Engine, input: &CommandInput) -> BTreeSet<(u64, u64)> {
+    let mut run = copy(engine);
+    let (seq, ts) = (input.sequenced().seq, input.sequenced().ts);
+    let mut continuation = Continuation::init(seq, ts, input.commitment(), true);
+    let (mut first, mut most): (BTreeMap<Phase, u64>, BTreeMap<Phase, (u64, u64)>) = Default::default();
+    while continuation.halted().is_none() {
+        let unit = continuation.units();
+        let report;
+        (continuation, report) = run.step(continuation, input).expect("a unit of the case's command steps");
+        let entries = report.reads.entries();
+        first.entry(report.phase).or_insert(unit);
+        let held = most.entry(report.phase).or_insert((entries, unit));
+        if entries > held.0 {
+            *held = (entries, unit);
+        }
+    }
+    first.into_values().chain(most.into_values().map(|(_, unit)| unit)).map(|unit| (seq, unit)).collect()
 }

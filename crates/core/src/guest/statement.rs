@@ -11,7 +11,8 @@ sol! {
     /// for an unsealed command), the claims before and after the step, the defender's (first) and the challenger's
     /// (second) list's keccak-256 as posted and its weight, HALT's d when the step leaves the command halted (zero
     /// otherwise), and whether the command bytes I commits to are no canonical encoding of a command at the claim's
-    /// seq and stamp, which zeroes the claim after, d and the weights.
+    /// seq and stamp, or a command the state before it cannot sequence there, which zeroes the claim after, d and the
+    /// weights.
     struct StepStatement {
         uint64 chainId;
         address vault;
@@ -51,8 +52,9 @@ pub struct Statement {
     /// Each side's weight: the addresses its list names once closed over families, and the other keys it names; zero
     /// for a malformed command.
     pub weights: [u64; 2],
-    /// Whether the bytes I commits to are no canonical encoding of a command at the claim's seq and stamp: they do not
-    /// decode, encode back to other bytes, or name another seq or stamp.
+    /// Whether the bytes I commits to are no canonical encoding of a command at the claim's seq and stamp, or a command
+    /// the state before it cannot sequence there: they do not decode, encode back to other bytes, name another seq or
+    /// stamp, or name one the state refuses to sequence (`StepError::Sequence`).
     pub malformed: bool,
 }
 

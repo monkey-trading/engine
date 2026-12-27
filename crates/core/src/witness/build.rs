@@ -54,6 +54,12 @@ impl<'a> Builder<'a> {
             Listed::Key { .. } => None,
         });
         keep.accounts.extend(family(engine, addresses));
+        // A listed key's leaf, which the step needs decided whether or not the unit reads it.
+        for listed in lists.iter().flatten() {
+            if let Listed::Key { collection, key } = listed {
+                point(&mut keep, collection, key);
+            }
+        }
         for account in keep.accounts.clone() {
             keep.markouts.extend(engine.markouts_of(account));
             // A trailing stop's index entry reads its market's peaks as the step rebuilds the indexes.

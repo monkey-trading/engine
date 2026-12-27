@@ -5,7 +5,7 @@ use crate::common::witness::{Unit, prove_log};
 use crate::common::{BTC, Client, Harness};
 use crate::machine::{Claim, InputCommitment, Phase};
 use crate::types::Side;
-use crate::witness::Outcome;
+use crate::witness::{Builder, Outcome};
 
 #[test]
 fn an_input_decodes_to_what_was_encoded_and_one_cut_short_does_not_decode() {
@@ -90,6 +90,42 @@ fn a_posted_key_no_leaf_is_keyed_by_lists_nothing() {
         assert_eq!((statement.post, statement.weights), (outcome.claim, [outcome.weights[0], 0]));
         assert_eq!(statement.lists[1], keccak256(&guest.lists[1]));
     }
+}
+
+#[test]
+fn a_posted_key_of_an_entry_the_unit_does_not_read_is_given_and_a_key_of_an_accounts_entries_lists_nothing() {
+    let log = order_log();
+    let mut proved = 0;
+    prove_log(&log, |unit| {
+        let order = matches!(unit.input.sequenced().cmd, Command::AccessOrder { .. });
+        if proved > 0 || !order || unit.outcome.report.phase != Phase::Dispatch {
+            return;
+        }
+        let credited = (*unit.engine.credited_refs).iter().next().expect("a credited deposit").clone();
+        let deposit =
+            Listed::Key { collection: "credited_refs".into(), key: serde_json::to_string(&credited).unwrap() };
+        let bystander = Client::new(12).account;
+        assert!(!unit.list.contains(&Listed::Account(bystander)), "the order reads no bystander");
+        let by_account = ["accounts", "volumes", "sub_accounts", "request_nonces"].map(|collection| Listed::Key {
+            collection: collection.into(),
+            key: serde_json::to_string(&bystander).unwrap(),
+        });
+        // The witness an honest side builds for what the guest keeps of the challenger's list.
+        let lists = [unit.list.to_vec(), vec![deposit.clone()]];
+        let (witness, outcome) = Builder::new(unit.engine)
+            .prove(unit.continuation, unit.input, lists, unit.keep.clone())
+            .expect("a listed key's entry is given whether or not the unit reads it");
+        assert_eq!(outcome.claim, unit.outcome.claim);
+        let mut guest = GuestInput::new(binding(witness.continuation.units()), &witness, unit.input);
+        let mut posted = vec![deposit];
+        posted.extend(by_account);
+        guest.lists[1] = serde_json::to_vec(&posted).unwrap();
+        let statement = run(&guest.encode()).expect("the keys of a bystander's entries keep no witness from proving");
+        assert_eq!((statement.post, statement.weights), (outcome.claim, outcome.weights));
+        assert_eq!(statement.weights[1], 1, "the deposit's key alone weighs");
+        proved += 1;
+    });
+    assert_eq!(proved, 1);
 }
 
 #[test]
@@ -236,12 +272,16 @@ fn reseated(witness: &Witness, command: &[u8]) -> Witness {
     reseated
 }
 
-/// A log at the latest version that ends with a BTC order.
+/// A log at the latest version, with a funded bystander, that ends with a BTC order.
 fn order_log() -> Vec<Sequenced> {
     let mut h = Harness::emitting_at(ProtocolVersion::LATEST, 1_000_000);
     let client = Client::new(11);
     attest(&mut h, &client);
     fund(&mut h, &client, "50000");
+    // An account the order reads nothing of.
+    let bystander = Client::new(12);
+    attest(&mut h, &bystander);
+    fund(&mut h, &bystander, "1000");
     h.price(BTC, "100000");
     trade(&mut h, &client, BTC, Side::Buy, "0.1", "100000");
     h.log

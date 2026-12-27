@@ -3,7 +3,7 @@
 //! block, the program hash the registry's `ReleasePrograms` records for that release, and pages Warning
 //! `release_program_missing` while it records none, since a replay dispute over the release's checkpoints then has no
 //! program to prove a step with. A recorded program never changes, so the first read that finds one resolves the
-//! episode and ends the reads.
+//! episode and ends the reads. The task runs in the serve's supervised set, which ends it with the serve.
 
 use std::future::Future;
 use std::time::Duration;
@@ -12,8 +12,10 @@ use alloy::primitives::{Address, B256, Bytes};
 use alloy::sol;
 use alloy::sol_types::SolCall;
 use anyhow::Context;
+use tokio::task::JoinSet;
 use tracing::{info, warn};
 
+use super::shutdown::TaskResult;
 use crate::config::NodeConfig;
 use crate::custody::ContractQuorum;
 use crate::tee::sealing::KeyStore;
@@ -26,32 +28,32 @@ sol! {
     function programOf(bytes32 release) external view returns (bytes32);
 }
 
-/// Starts the reads for the release `store`'s keys are sealed for, under a config with EVM custody and an operator
-/// registry; starts nothing otherwise.
+/// Starts the reads in `tasks` for the release `store`'s keys are sealed for, under a config with EVM custody and an
+/// operator registry; starts nothing otherwise.
 /// Error cases:
 /// - the custody quorum cannot be built (`ContractQuorum::connect`)
-pub(super) fn watch(cfg: &NodeConfig, store: Option<&KeyStore>) -> anyhow::Result<()> {
+pub(super) fn spawn(cfg: &NodeConfig, store: Option<&KeyStore>, tasks: &mut JoinSet<TaskResult>) -> anyhow::Result<()> {
     let registry = cfg.custody.evm.as_ref().and_then(|evm| Some(evm.staking.as_ref()?.registry.contract));
     let (Some(registry), Some(store)) = (registry, store) else { return Ok(()) };
     let release = B256::from(store.release().id());
     let quorum = ContractQuorum::connect(&cfg.custody, "release_program")?;
-    tokio::spawn(async move {
-        let mut missing = false;
-        loop {
-            let read = |to, data: Bytes| {
-                let quorum = &quorum;
-                async move {
-                    let (_, mut answers) = quorum.read(to, |_| vec![("release_program", data)]).await?;
-                    answers.pop().context("one call answers one value")
-                }
-            };
-            if observe(&mut missing, release, recorded(read, registry, release).await) {
-                return;
-            }
-            tokio::time::sleep(INTERVAL).await;
-        }
-    });
+    tasks.spawn(async move { ("release program", watch(&quorum, registry, release).await) });
     Ok(())
+}
+
+/// Reads the program until one is recorded, then holds, since the supervisor stops the node at any task's end.
+async fn watch(quorum: &ContractQuorum, registry: Address, release: B256) -> anyhow::Result<()> {
+    let mut missing = false;
+    loop {
+        let read = |to, data: Bytes| async move {
+            let (_, mut answers) = quorum.read(to, |_| vec![("release_program", data)]).await?;
+            answers.pop().context("one call answers one value")
+        };
+        if observe(&mut missing, release, recorded(read, registry, release).await) {
+            return std::future::pending().await;
+        }
+        tokio::time::sleep(INTERVAL).await;
+    }
 }
 
 /// The program `registry`'s `ReleasePrograms` records for `release`, zero for none, each call made by `read`.

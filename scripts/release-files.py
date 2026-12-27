@@ -7,13 +7,14 @@ launch digest, policy and guest features from its measurement.json, the producti
 [[tee.cpu_models]], and the SHA-256 of each configuration that takes those models. A verifier and a
 peer enclave must take the same models at the same floors, so configurations whose [[tee.cpu_models]]
 differ from production's get a manifest of their own, release-<name>.toml, named after the first of them:
-staging's, while its host's firmware is below production's floor. Every manifest names the release's replay dispute
-guest in [guest]: the program hash `engine-guest program` printed for the guest's ELF, which the timelock records for
-the release (`ReleasePrograms`), and the ELF's SHA-256.
+staging's, while its host's firmware is below production's floor. Every manifest names the release's
+replay dispute guest in [guest]: the program hash `engine-guest program` printed for the guest's ELF,
+which the timelock records for the release (`ReleasePrograms`), and the ELF's SHA-256.
 
 It refuses a measurement of an image other than the production variant, or one whose guest features
-lack SNPActive and SecureTSC, a program hash that is not 32 bytes of hex, configurations of one vault whose [[tee.cpu_models]] differ, since the
-members of a deployment check each other's quotes, and a configuration whose [custody.sub_accounts]
+lack SNPActive and SecureTSC, a program hash that is not 32 bytes of hex, configurations of one vault
+whose [[tee.cpu_models]] differ, since the members of a deployment check each other's quotes, and a
+configuration whose [custody.sub_accounts]
 pins other runtime code than contracts/test/fixtures/sub_account_code.json holds for this tree's
 contracts. With --final, for a tag, it also refuses a configuration that still carries an owner or
 replace marker; without it, it prints each as a warning.

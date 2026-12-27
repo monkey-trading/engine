@@ -1,30 +1,33 @@
 <!-- prose-check -->
 # guest
 
-The replay dispute's step as an SP1 program, built from each release's own source, and the tool that runs it on the
-CPU.
+The replay dispute's step as an SP1 program, built from each release's own source, and the tool that
+runs it on the CPU.
 
-A dispute over a checkpoint narrows a disagreement down to one micro-step of one command. A micro-step is one bounded
-unit of a command's work, such as one account or one position. The trading server's engine runs each command as a
-sequence of these units. The dispute's final step is a zero-knowledge proof that one unit takes the agreed state to the
-claimed one. The proof is made by SP1 6.10, a zero-knowledge virtual machine, on CPUs.
+A dispute over a checkpoint narrows a disagreement down to one micro-step of one command. A
+micro-step is one bounded unit of a command's work, such as one account or one position. The trading
+server's engine runs each command as a sequence of these units. The dispute's final step is a
+zero-knowledge proof that one unit takes the agreed state to the claimed one. The proof is made by
+SP1 6.10, a zero-knowledge virtual machine, on CPUs.
 
-The program, `engine-guest`, reads the unit's input and runs the unit with `engine-core`, the same code the trading
-server runs. It then commits a statement, which names the vault, the dispute game, the release the checkpoint binds and
-the unit's index, and the state before and after the unit. A release records its guest's program hash, so a proof is
-always of the release's own code. Each checkpoint names the release it was made under, and the game selects the guest
-by that release. A checkpoint made before an upgrade therefore proves under the earlier release's guest.
+The program, `engine-guest`, reads the unit's input and runs the unit with `engine-core`, the same
+code the trading server runs. It then commits a statement, which names the vault, the dispute game,
+the release the checkpoint names and the unit's index, and the state before and after the unit.
 
-The guest refuses, and so proves nothing, when the state or the command names a protocol version newer than its own
-code knows. It also refuses a state under protocol versions up to V115, whose state root does not commit what a unit
-reads.
+A release records its guest's program hash, so a proof is always of the release's own code. Each
+checkpoint names the release it was made under, and the game selects the guest by that release. A
+checkpoint made before an upgrade therefore proves under the earlier release's guest.
+
+The guest refuses, and so proves nothing, when the state or the command names a protocol version
+newer than its own code knows. It also refuses a state under protocol versions up to V115, whose
+state root does not commit what a unit reads.
 
 ## Usage
 
-The guest builds for SP1's `riscv64im-succinct-zkvm-elf` target with SP1's Rust toolchain. The build script downloads
-the toolchain once at a pinned tag and checks it against its SHA-256. It is pinned for Linux on x86_64 and macOS on
-Apple silicon. The script also needs rustup with the image's pinned Rust release, which `scripts/pinned-rust.sh`
-prints.
+The guest builds for SP1's `riscv64im-succinct-zkvm-elf` target with SP1's Rust toolchain. The build
+script downloads the toolchain once at a pinned tag and checks it against its SHA-256. It is pinned
+for Linux on x86_64 and macOS on Apple silicon. The script also needs rustup with the image's pinned
+Rust release, which `scripts/pinned-rust.sh` prints.
 
 ```shell
 rustup toolchain install "$(scripts/pinned-rust.sh)" --profile minimal
@@ -32,12 +35,14 @@ scripts/build-guest.sh out/guest
 scripts/build-guest-host.sh target/guest-host
 ```
 
-A commit builds to the same bytes from any checkout path. The script reads the checkout through a link at
-`/tmp/engine-guest-checkout`, because Cargo puts the path of `engine-core`, which sits outside the guest's workspace, into
-the program's symbol names. Run one guest build at a time on a machine.
+A commit builds to the same bytes from any checkout path. The script reads the checkout through a
+link at `/tmp/engine-guest-checkout`, because Cargo puts the path of `engine-core`, which sits
+outside the guest's workspace, into the program's symbol names. Run one guest build at a time on a
+machine.
 
-The host tool's build compiles SP1's protobuf definitions with `protoc`. `scripts/build-guest-host.sh` downloads
-`protoc` once at a pinned release and checks it against its SHA-256.
+The host tool's build compiles SP1's protobuf definitions with `protoc`.
+`scripts/build-guest-host.sh` downloads `protoc` once at a pinned release and checks it against its
+SHA-256.
 
 The host tool, `engine-guest`, prints the program hash and runs the guest:
 
@@ -48,10 +53,11 @@ The host tool, `engine-guest`, prints the program hash and runs the guest:
 | `engine-guest prove <elf> <input> <proof>` | Proves the unit with a compressed proof, verifies it and saves it. |
 | `engine-guest verify <elf> <proof> --program <hash>` | Verifies a proof under the guest that a release records. |
 
-The program hash is SP1's hash of the guest's verifying key, in the form that SP1's verifiers take a program's key. `execute` holds
-each input to the statement saved beside it as `<input>.statement`, where there is one. `verify` takes `--release` to
-hold the statement to the release that the checkpoint binds, and `--statement` to hold it to a statement computed
-natively.
+The program hash is SP1's hash of the guest's verifying key, in the form that SP1's verifiers take a
+program's key. `execute` checks that each input's statement matches the one saved beside it as
+`<input>.statement`, where there is one. `verify` takes `--release` to check that the statement
+names the release that the checkpoint names, and `--statement` to check that it matches a statement
+computed natively.
 
 The trading server's `engine guest-inputs` command writes the inputs from a published log:
 
@@ -60,14 +66,14 @@ engine guest-inputs --log <log directory> --each-kind --out kinds
 engine guest-inputs --log <log directory> --at 120:3 --at 121:0 --out named
 ```
 
-The first command writes the first unit of each kind of work. The second writes the units it names, each as a sequence
-number and a unit index within that command. A unit index past the command's end names a step that changes nothing.
-Each input goes to `<seq>-<unit>-<kind>.input` in the directory that `--out` names, beside the statement that its proof
-must make.
+The first command writes the first unit of each kind of work. The second writes the units it names,
+each as a sequence number and a unit index within that command. A unit index past the command's end
+names a step that changes nothing. Each input goes to `<seq>-<unit>-<kind>.input` in the directory
+that `--out` names, beside the statement that its proof must make.
 
-**A compressed proof needs about 28 GiB of memory** with one prover worker of each kind. SP1's prover reads its worker
-settings from the environment, in variables that start with `SP1_WORKER_`. Proving on a smaller machine fails partway
-through, so run `execute` there instead.
+**A compressed proof needs about 28 GiB of memory** with one prover worker of each kind. SP1's
+prover reads its worker settings from the environment, in variables that start with `SP1_WORKER_`.
+Proving on a smaller machine fails partway through, so run `execute` there instead.
 
 ## Layout
 
@@ -77,9 +83,10 @@ through, so run `execute` there instead.
 | `host/` | The `engine-guest` tool, over SP1's SDK. |
 | `deny.toml` | The supply-chain policy that `cargo deny` checks both workspaces against. It is the workspace's own, with the changes that SP1's code needs, each with its reason. |
 
-Each is a workspace of its own, with its own lockfile, so the trading server's build never takes SP1's SDK. The
-program's lockfile takes every dependency of `engine-core` at the version the workspace's lockfile names, apart from
-SP1's patches. `scripts/check-guest-deps.sh` holds it to that.
+Each is a workspace of its own, with its own lockfile, so the trading server's build never takes
+SP1's SDK. The program's lockfile takes every dependency of `engine-core` at the version the
+workspace's lockfile names, apart from SP1's patches. `scripts/check-guest-deps.sh` holds it to
+that.
 
 ## Testing
 
@@ -90,40 +97,43 @@ scripts/check-guest-deps.sh
 scripts/dev-guest.sh
 ```
 
-The first runs the step's own tests natively. The second runs every unit of every reference log of protocol version
-V116 and later natively, and each unit's statement must reach the state that running the whole log reaches. `scripts/dev-guest.sh` builds the guest, runs a dev
-trading server, and runs the guest on each kind of unit of its log. It then proves three units that the trading server
-names and verifies each proof. With `GUEST_PROVE=0` it runs every unit but proves none.
+The first runs the step's own tests natively. The second runs every unit of every reference log of
+protocol version V116 and later natively, and each unit's statement must reach the state that
+running the whole log reaches. `scripts/dev-guest.sh` builds the guest, runs a dev trading server,
+and runs the guest on each kind of unit of its log. It then proves three units that the trading
+server names and verifies each proof. With `GUEST_PROVE=0` it runs every unit but proves none.
 
 ## Measuring the per-step budget
 
-A step's proof must fit in the dispute's time and the prover's memory. A dispute allows 6 hours for the proof, and the
-SEV-SNP host proves 12,000 to 16,000 SP1 cycles a second. The guest therefore has a budget of 250 million cycles for any
-one unit of any command, and a design target of half that, 125 million cycles. `scripts/guest-budget.sh` measures how
-close the most expensive units come to both.
+A step's proof must fit in the dispute's time and the prover's memory. A dispute allows 6 hours for
+the proof, and the SEV-SNP host proves 12,000 to 16,000 SP1 cycles a second. The guest therefore has
+a budget of 250 million cycles for any one unit of any command, and a design target of half that,
+125 million cycles. `scripts/guest-budget.sh` measures how close the most expensive units come to
+both.
 
 ```shell
 scripts/guest-budget.sh out/budget
 ```
 
-The script is for the SEV-SNP host, which has 24 cores and about 93 GiB of memory. It builds the guest and the host tool.
-It then runs engine-core's ignored `guest_budget` tests in release, which write three groups of inputs under
-`out/budget/inputs`:
+The script is for the SEV-SNP host, which has 24 cores and about 93 GiB of memory. It builds the
+guest and the host tool. It then runs engine-core's ignored `guest_budget` tests in release, which
+write three groups of inputs under `out/budget/inputs`:
 
 | Group | What its inputs measure |
 | --- | --- |
 | `fixed/` | The part of a step that every unit pays. A witness always carries each market's entries and the rest of the state, so this input is the first unit of a `Tick` on a state with 256 markets. Each market has every size cap filled, a pending listing notice and quotes from 16 sources. The engine also lists as many binary strikes as it allows. |
-| `families/` | The same state with two families, each an owner and ten sub-accounts. Every account holds a position in every market, with take-profit and stop-loss levels, the 250 working orders a top-tier account may hold, and binary bets on every strike. The unit's two lists name one family each, which is the largest pair of lists a step can be given. |
-| `kinds/<case>/` | The first unit of each kind of work in an order, a crash that closes out accounts, the end of an emission period, the end of a staking epoch and a daily rollover. These run on the launch book, which holds 100,000 accounts on 34 markets. |
+| `families/` | The same state with two families, each an owner and ten sub-accounts. Every account holds a position in every market, with take-profit and stop-loss levels, the 250 working orders a top-tier account may hold, and binary bets on every strike. The unit's two lists name one family each. The guest does not bound the length of a list that a side posts, so the dispute game's bound on it sets the largest pair of lists, and the budget needs measuring again at that bound. |
+| `kinds/<case>/` | The first unit of each kind of work, and the unit of each kind that reads the most entries, in an order, a crash that closes out accounts, the end of an emission period, the end of a staking epoch and a daily rollover. These run on the launch book, which holds 100,000 accounts on 34 markets. |
 
-The tests print the number of strikes and the accounts that the state reached. A cap that the state does not reach
-appears there, for example when the engine lists fewer strikes than its limit of 2,000.
+The tests print the number of strikes and the accounts that the state reached. A cap that the state
+does not reach appears there, for example when the engine lists fewer strikes than its limit of
+2,000.
 
-The script then runs the guest on every input in SP1's executor for its cycle count. Proving every input would take days,
-so it proves the `fixed` and `families` inputs and the eight units of `kinds` with the most cycles. It proves them one
-after another under GNU `time`, which measures wall time, CPU time and peak memory. A proof's time follows its cycles.
-The worker settings default to one worker of each kind, as in `scripts/dev-guest.sh`, and the `SP1_WORKER_` variables
-override them.
+The script then runs the guest on every input in SP1's executor for its cycle count. Proving every
+input would take days, so it proves the `fixed` and `families` inputs and the eight units of `kinds`
+with the most cycles. It proves them one after another under GNU `time`, which measures wall time,
+CPU time and peak memory. A proof's time follows its cycles. The worker settings default to one
+worker of each kind, as in `scripts/dev-guest.sh`, and the `SP1_WORKER_` variables override them.
 
 | Variable | Effect |
 | --- | --- |
@@ -132,13 +142,15 @@ override them.
 | `GUEST_BUDGET_ACCOUNTS` | Sets the launch book's size. The default is 100,000. |
 | `GUEST_BUDGET_SCALE` | Shrinks the fixed part and the families to a per cent of their size, for a check on a small machine. |
 
-The run takes about a day, because each proof takes hours at the speed that the table reports. The `fixed` and
-`families` proofs are the longest. Building the 100,000-account book for each case takes a few minutes and several
-gigabytes. A compressed proof needs about 28 GiB of memory with the default settings, and the inputs and the build need
-a few gigabytes of disk. These figures are estimates, so the table, not this page, is the measurement.
+The run takes about a day, because each proof takes hours at the speed that the table reports. The
+`fixed` and `families` proofs are the longest. Building the 100,000-account book for each case takes
+a few minutes and several gigabytes. A compressed proof needs about 28 GiB of memory with the
+default settings, and the inputs and the build need a few gigabytes of disk. These figures are
+estimates, so the table, not this page, is the measurement.
 
-The script writes one JSON line per input to `out/budget/results.jsonl`, and one per proof to `out/budget/proofs.jsonl`. It
-ends by printing a table, with the inputs that cost the most cycles first:
+The script writes one JSON line per input to `out/budget/results.jsonl`, and one per proof to
+`out/budget/proofs.jsonl`. It ends by printing a table, with the inputs that cost the most cycles
+first:
 
 ```text
 input                          kind          cycles    prove_wall_s  cpu_s    peak_memory  proof_bytes  cycles_per_s  verdict
@@ -146,10 +158,10 @@ fixed/tick.input               fixed         <cycles>  <seconds>     <cpu>    <M
 kinds/crash/12-3-prices.input  crash:prices  <cycles>  -             -        -            -            -             within budget
 ```
 
-The verdict is `within target` at or under 125 million cycles, `within budget` at or under 250 million, and `OVER BUDGET`
-above that. The cycles of `families` less those of `fixed` are what two families add. A `kinds` input carries only the
-launch book's 34 markets. Its unit costs more on the largest state, by the difference between `fixed` and a `Tick` on the
-launch book.
+The verdict is `within target` at or under 125 million cycles, `within budget` at or under 250
+million, and `OVER BUDGET` above that. The cycles of `families` less those of `fixed` are what two
+families add. A `kinds` input carries only the launch book's 34 markets. Its unit costs more on the
+largest state, by the difference between `fixed` and a `Tick` on the launch book.
 
 ## License
 

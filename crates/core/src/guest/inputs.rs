@@ -24,6 +24,9 @@ pub enum Selection {
     At(BTreeSet<(u64, u64)>),
     /// The first micro-step from `V116` on of each kind: a drain unit's, or its phase's.
     EachKind,
+    /// These, as `At` names them, where the step proves them: a custody change and an activation's walk are passed
+    /// over, as for a sample of a command's units.
+    Sampled(BTreeSet<(u64, u64)>),
 }
 
 /// A micro-step's input, with the statement a proof of it makes, as the guest's output computed natively.
@@ -101,7 +104,7 @@ impl Inputs {
             (ahead, report) = self.lead.step(ahead, input).map_err(refused)?;
             let kind = if report.drain { "drain".to_owned() } else { snake(&format!("{:?}", report.phase)) };
             let wanted = match &self.selection {
-                Selection::At(left) => left.contains(&(seq, unit)),
+                Selection::At(left) | Selection::Sampled(left) => left.contains(&(seq, unit)),
                 Selection::EachKind => !self.kinds.contains(&kind),
             };
             let mut stated = None;
@@ -119,7 +122,7 @@ impl Inputs {
                         stated = Some(post);
                         given.push(step);
                         match &mut self.selection {
-                            Selection::At(left) => {
+                            Selection::At(left) | Selection::Sampled(left) => {
                                 left.remove(&(seq, unit));
                             }
                             Selection::EachKind => {
@@ -128,8 +131,9 @@ impl Inputs {
                         }
                     }
                     // Each kind's first unit is the first the step proves: a custody change and an activation's walk
-                    // wait for a later unit of their kind.
-                    Err(WitnessError::Custody | WitnessError::Activation) if self.selection == Selection::EachKind => {}
+                    // wait for a later unit of their kind, and a sample passes them over.
+                    Err(WitnessError::Custody | WitnessError::Activation)
+                        if !matches!(self.selection, Selection::At(_)) => {}
                     Err(e) => return Err(InputsError::Unproved { seq, unit, kind, reason: e.to_string() }),
                 }
             }

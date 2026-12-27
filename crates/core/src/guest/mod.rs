@@ -9,13 +9,15 @@
 //! hash a release records selects the guest, so a proof is of the release's own code; the statement's release is the
 //! one the disputed checkpoint binds.
 //!
-//! Command bytes that hash to I but are no canonical encoding of a command at the claim's seq and stamp make a
-//! statement of their own, `malformed`, so the defender that posted I loses rather than leaving the dispute
-//! inconclusive. The guest refuses, proving nothing: an input that does not decode; command bytes that do not hash to
-//! the I the claim's continuation holds; a pre-state or a command naming a protocol version its build does not know,
-//! which is any version newer than its `ProtocolVersion::LATEST`, an activation's target included
-//! (`GuestError::VersionAhead`); a step index other than the units the claim before it counts; and whatever the
-//! witness's step refuses, as a pre-state before `V116`.
+//! Command bytes that hash to I but are no canonical encoding of a command at the claim's seq and stamp, or a canonical
+//! command the state before it cannot sequence there, make a statement of their own, `malformed`, so the defender that
+//! posted I loses rather than leaving the dispute inconclusive. The guest refuses, proving nothing: an input that does
+//! not decode; command bytes that do not hash to the I the claim's continuation holds; a pre-state's `protocol_version`
+//! or a command's `version` naming a protocol version its build does not know, which is any version newer than its
+//! `ProtocolVersion::LATEST`, an activation command's target included (`GuestError::VersionAhead`), while a witness
+//! that fails to decode elsewhere, as a continuation part way through an activation to such a version does, refuses
+//! as malformed; a step index other than the units the claim before it counts; and whatever the witness's step
+//! refuses, as a pre-state before `V116`.
 
 mod inputs;
 mod statement;
@@ -28,9 +30,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::command::Sequenced;
 use crate::engine::Engine;
-use crate::machine::{CommandInput, Continuation, InputCommitment, StepError};
+use crate::machine::{CommandInput, Continuation, Hashed, StepError};
 use crate::protocol::ProtocolVersion;
-use crate::witness::{Listed, Witness, WitnessError, leaf_key};
+use crate::witness::{Class, Listed, Witness, WitnessError, collection_kind, leaf_key};
 
 /// What a dispute names of the step it proves, which the guest passes into its statement unchanged but for the step
 /// index, which it holds to the claim before the step.
@@ -185,14 +187,15 @@ pub fn run(bytes: &[u8]) -> Result<Statement, GuestError> {
         return Err(WitnessError::Continuation.into());
     }
     check_step(&binding, &witness.continuation)?;
-    let commitment = InputCommitment::of(command, seal);
+    let hashed = Hashed::of(command, seal);
+    let commitment = hashed.commitment;
     if commitment != witness.continuation.input {
         return Err(GuestError::InputMismatch);
     }
     let (pre, list_hashes) = (witness.claim(), lists.map(keccak256));
     let malformed = || Statement::malformed(binding, commitment, pre, list_hashes);
     let Some(sequenced) = canonical(command, &witness.continuation)? else { return Ok(malformed()) };
-    let input = CommandInput::encoded(sequenced, command.to_vec(), seal.map(<[u8]>::to_vec));
+    let input = CommandInput::encoded(sequenced, command.to_vec(), seal.map(<[u8]>::to_vec), hashed);
     witness.lists = lists.map(posted_list);
     let outcome = match witness.step(&input) {
         Ok(outcome) => outcome,
@@ -236,15 +239,21 @@ fn canonical(bytes: &[u8], continuation: &Continuation) -> Result<Option<Sequenc
     Ok((encoded == bytes && placed).then_some(sequenced))
 }
 
-/// The entries a side's posted list names that a witness can give: none for bytes that do not decode as a list, and
-/// no key of a collection or form no leaf is keyed by, which would otherwise keep any witness from proving the step.
+/// The entries a side's posted list names that a witness can give: none for bytes that do not decode as a list, no key
+/// of a collection or form no leaf is keyed by, and no key of an account's entries, which a list names by the account
+/// and whose leaf a witness gives only for an account its lists close over. Either would otherwise keep any witness
+/// from proving the step.
 fn posted_list(posted: &[u8]) -> Vec<Listed> {
     let listed: Vec<Listed> = serde_json::from_slice(posted).unwrap_or_default();
     listed
         .into_iter()
         .filter(|entry| match entry {
             Listed::Account(_) => true,
-            Listed::Key { collection, key } => leaf_key(collection, key).is_some(),
+            Listed::Key { collection, key } => {
+                let by_account =
+                    collection_kind(collection).is_none_or(|kind| kind.classes().contains(&Class::AccountKeyed));
+                leaf_key(collection, key).is_some() && !by_account
+            }
         })
         .collect()
 }

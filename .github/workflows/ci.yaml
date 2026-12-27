@@ -385,11 +385,12 @@ jobs:
           "$dir/cargo-deny" --version
       - run: cargo-deny --log-level warn --manifest-path ./Cargo.toml --all-features check
       # The replay dispute guest's two workspaces, under the workspace's policy but for the changes their own file
-      # names.
+      # names, `guest/deny.toml`, which cargo-deny reads from the directory it runs in.
       - name: Check the guest's workspaces
+        working-directory: guest
         run: |
-          cargo-deny --log-level warn --manifest-path guest/program/Cargo.toml --config guest/deny.toml check
-          cargo-deny --log-level warn --manifest-path guest/host/Cargo.toml --config guest/deny.toml check
+          cargo-deny --log-level warn --manifest-path program/Cargo.toml check
+          cargo-deny --log-level warn --manifest-path host/Cargo.toml check
 
   contracts:
     needs: changes
@@ -1409,9 +1410,10 @@ jobs:
           prefix: wasm-verifier
 
   # Builds the replay dispute's SP1 guest and its program hash through the action the release's builds also use,
-  # writes the guest's input for the first micro-step of each kind of the latest reference log, from V116 on, beside
-  # the statement each must make, computed natively, and runs the guest on each in SP1's executor, which must commit
-  # that statement. It then runs the guest's dev scenario, proving nothing. A pull request and a merge group build it once; a push to main, the nightly run and a manual run
+  # checks the guest's workspaces' formatting and lints its host, writes the guest's input for the first micro-step of
+  # each kind of the latest reference log, from V116 on, beside the statement each must make, computed natively, and
+  # runs the guest on each in SP1's executor, which must commit that statement. It then runs the guest's dev scenario,
+  # proving nothing. A pull request and a merge group build it once; a push to main, the nightly run and a manual run
   # build it twice, the second from another checkout path, and `guest-compare` fails if the two differ.
   guest:
     name: guest (${{ matrix.run }})

@@ -8,8 +8,9 @@
 #        notice on each, and binary strikes up to the engine's cap, which every witness carries;
 #      - `families/`, the same state and two families of an owner and ten sub-accounts, each account holding every
 #        market, levels, 250 resting orders and bets, in a unit whose two lists name one family each;
-#      - `kinds/<case>/`, the first unit of each kind of micro-step of an order, a crash, the close of an emission
-#        period, the close of a staking epoch and a rollover, on the launch book of GUEST_BUDGET_ACCOUNTS accounts;
+#      - `kinds/<case>/`, the first unit of each kind of micro-step, and the unit of each kind that reads the most
+#        entries, of an order, a crash, the close of an emission period, the close of a staking epoch and a rollover,
+#        on the launch book of GUEST_BUDGET_ACCOUNTS accounts;
 #   3. runs the guest on each input in SP1's executor for its cycles (<out dir>/results.jsonl), then proves the most
 #      expensive ones, compressed, one at a time under `/usr/bin/time -v` (<out dir>/proofs.jsonl);
 #   4. prints a table of each input's cycles, prove wall time, CPU time, peak memory, proof size, cycles per wall second

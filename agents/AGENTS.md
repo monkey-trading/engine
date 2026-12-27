@@ -434,17 +434,22 @@ an index: load only the rule whose hint matches the current action.
   and seal bytes that do not hash to the continuation's I (`InputCommitment::of`), states bytes that hash to it but are
   no canonical encoding of a command at its seq and stamp, or a command its state cannot sequence there
   (`StepError::Sequence`), `malformed` (the claim after, d and the weights zero), takes each posted list that does not
-  decode as listing nothing and drops from it each key no leaf is keyed by, runs `Witness::step` and gives the `Statement` a proof
+  decode as listing nothing and drops from it each key no leaf is keyed by and each key of an account-keyed
+  collection (`Class::AccountKeyed`), which a list names by its account (`witness::Builder` giving each listed key's
+  leaf), runs `Witness::step` and gives the `Statement` a proof
   commits, `abi.encode` of `StepStatement` (`guest/statement.rs`: the binding, I, the claims before and after, the
   defender's and the challenger's list's keccak-256 as posted and weight, `postHalt`, HALT's d once the step halts the
   command, and `malformed`, in the order #1698's game reads); it refuses a state or command naming a version past `LATEST`, an activation's
   target included, when only its `version` or `protocol_version` fields keep it from decoding (`guest/version.rs`,
   `GuestError::VersionAhead`); `Inputs` gives the inputs of a log's selected units from a replay, each with its native
-  statement, a unit named at or past HALT the identity step from HALT (kind `halted`) (`guest/inputs.rs`),
+  statement, a unit named at or past HALT the identity step from HALT (kind `halted`) (`guest/inputs.rs`), each
+  command's bytes hashed once into its leaves and I (`machine::input::Hashed`),
   `tests/guest.rs` runs every unit of every reference log from `V116` through the guest's input to the whole replay's
   claim, and `examples/guest_inputs.rs` writes each kind's input of a reference log for CI's guest job; `tests/guest_budget.rs`
   (ignored; `tests/guest_budget/`) writes the inputs of the guest's per-step budget, a state with the most markets at every size
-  cap and the most binary strikes, two families on it, and each kind's first unit on the launch book. `impl Engine` is split by area (`engine/mod.rs`
+  cap and the most binary strikes, two families on it, and each kind's first unit and the unit of each kind that reads
+  the most entries on the launch book (`Selection::Sampled`, which passes over a custody change and an activation's
+  walk); the guest does not bound a posted list's length, which the dispute game's bound sets. `impl Engine` is split by area (`engine/mod.rs`
   for state and dispatch with house NAV and exposure caps in `engine/house.rs`, per-market state in
   `engine/market.rs`, `marks.rs`, `execution/`,
   `markouts.rs`, `closeout/` with, from any version, the derived close-out index in `closeout_index/` (a check site
@@ -490,7 +495,7 @@ an index: load only the rule whose hint matches the current action.
   lockfile): `program <elf>` prints the program hash a release records (the verifying key's hash as SP1's verifiers
   take a program's key, `HashableKey::bytes32`), `execute` runs inputs in SP1's executor and holds each to its `<input>.statement`, `prove` makes a
   compressed proof on the CPU (about 28 GiB at one worker of each kind) and `verify` checks one under the program hash a
-  release records, `--release` and `--statement` holding its statement. `deny.toml` is the workspace's cargo-deny
+  release records, `--release` and `--statement` checking its statement. `deny.toml` is the workspace's cargo-deny
   policy for both, with SP1's `sha3` patches' repository allowed and two advisories in SP1's host tree ignored, each
   with its reason. `README.md` covers building and running it.
 - **crates/wire/** — `engine-wire`: the signed answers the node and its clients share. The
@@ -1087,7 +1092,8 @@ an index: load only the rule whose hint matches the current action.
   sealed in, while no turn runs no turn beside the release and generation the sealed keys are in (`sealed_keys`), so
   every checkpoint binds the release whose replay dispute guest the game selects, all zero with no sealed keys, and
   `node/release_program.rs` pages Warning `release_program_missing` while the registry's `ReleasePrograms` records no
-  program for the sealed keys' release, read every 10 minutes through its own custody quorum until one is recorded; `log/points.rs`: the prefix points, and the prefixes the walk keeps at an anchor the log holds no entry for and at
+  program for the sealed keys' release, read every 10 minutes through its own custody quorum until one is recorded,
+  a task of the serve's supervised set that then holds; `log/points.rs`: the prefix points, and the prefixes the walk keeps at an anchor the log holds no entry for and at
   the end of each seal signer's run, none of them a point, which a recovery cache carries from its finalized base, a
   checkpoint whose points cannot be computed withheld under Critical `checkpoint_points_unavailable`, and
   their root; `tee/digests.rs`) and checked in replay against the replay's prefix, points, stamp, seal link, epoch and

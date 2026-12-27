@@ -40,13 +40,14 @@ impl CommandInput {
     pub fn new(sequenced: Sequenced, seal: Option<Vec<u8>>) -> Self {
         // Every command is a struct of encodable fields.
         let bytes = serde_json::to_vec(&sequenced).expect("a sequenced command encodes");
-        Self::encoded(sequenced, bytes, seal)
+        let hashed = Hashed::of(&bytes, seal.as_deref());
+        Self::encoded(sequenced, bytes, seal, hashed)
     }
 
-    /// The input of `sequenced`, whose canonical encoding the caller has checked `bytes` is, sealed by `seal`.
-    pub(crate) fn encoded(sequenced: Sequenced, bytes: Vec<u8>, seal: Option<Vec<u8>>) -> Self {
-        let leaves: Vec<B256> = bytes.chunks(INPUT_CHUNK).map(leaf).collect();
-        let commitment = InputCommitment::of(&bytes, seal.as_deref());
+    /// The input of `sequenced`, whose canonical encoding the caller has checked `bytes` is, sealed by `seal`, which
+    /// `hashed` hashes.
+    pub(crate) fn encoded(sequenced: Sequenced, bytes: Vec<u8>, seal: Option<Vec<u8>>, hashed: Hashed) -> Self {
+        let Hashed { leaves, commitment } = hashed;
         Self { sequenced, bytes, leaves, seal, commitment }
     }
 
@@ -98,8 +99,23 @@ impl CommandInput {
 impl InputCommitment {
     /// I of the bytes `encoding` with the seal's encoding `seal`, whatever the bytes decode as.
     pub fn of(encoding: &[u8], seal: Option<&[u8]>) -> Self {
+        Hashed::of(encoding, seal).commitment
+    }
+}
+
+/// Bytes and a seal as an input hashes them, once: each chunk's leaf, and I.
+pub(crate) struct Hashed {
+    leaves: Vec<B256>,
+    pub(crate) commitment: InputCommitment,
+}
+
+impl Hashed {
+    /// The leaves and I of the bytes `encoding` with the seal's encoding `seal`, whatever the bytes decode as.
+    pub(crate) fn of(encoding: &[u8], seal: Option<&[u8]>) -> Self {
         let leaves: Vec<B256> = encoding.chunks(INPUT_CHUNK).map(leaf).collect();
-        Self { root: root_of(&leaves), len: encoding.len() as u64, seal: seal.map(keccak256) }
+        let commitment =
+            InputCommitment { root: root_of(&leaves), len: encoding.len() as u64, seal: seal.map(keccak256) };
+        Self { leaves, commitment }
     }
 }
 

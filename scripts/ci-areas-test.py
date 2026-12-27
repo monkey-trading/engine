@@ -1282,13 +1282,13 @@ class RepositoryTest(unittest.TestCase):
         self.assertFalse(result["engine_core"])
         self.assertEqual(result["test_rest_packages"], "engine-node")
 
-    def test_an_engine_core_change_runs_the_node_the_scenarios_on_deterministic_time_and_the_image(self):
+    def test_an_engine_core_change_runs_the_node_the_scenarios_on_deterministic_time_the_image_and_the_guest(self):
         result = ci_areas.outputs(ci_areas.select(["crates/core/src/spread_tier.rs"], self.table, self.workspace),
                                   self.table, self.workspace)
         self.assertTrue(result["engine_core"] and result["engine_node"])
         self.assertEqual(result["clippy_packages"], "engine-core engine-node")
         scenarios = {name for name in self.table.expand(["@scenarios", "image"], None) if result[name]}
-        self.assertEqual(scenarios, {"scenario_tests", "recovery_scale", "image"})
+        self.assertEqual(scenarios, {"scenario_tests", "recovery_scale", "image", "guest"})
 
 
 if __name__ == "__main__":

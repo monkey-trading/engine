@@ -341,13 +341,16 @@ new one.
   and the checkpoints.**
   - The registry deploys a `ReleasePrograms` contract, which holds each release's guest program
     hash. A registry deployed from earlier code has none, so
-    [Record the release's guest](#record-the-releases-guest) cannot run against it. The launch
-    contracts deploy with it, and staging redeploys its contracts.
+    [Record the release's guest](#record-the-releases-guest) cannot run against it.
+  - The launch keeps the alpha's registry, as [the vault move](vault-move.md) describes. The
+    alpha's registry must therefore be deployed from this release's contracts or a later release's.
+    Staging redeploys its contracts.
   - The release manifest carries a `[guest]` table, which an earlier `engine-verify` rejects as an
     unknown key. Move `engine ct-watch` and the console's browser verifier to this release first.
   - While no turn is current, every checkpoint names the sealed keys' release. A release before
-    this one refuses such a checkpoint when it replays the log. Members and standbys therefore move
-    to this release before the operator does.
+    this one refuses such a checkpoint when it replays the log. Members, standbys and `engine
+    watch` log watchers therefore move to this release before the operator does. Anyone who
+    replays the public log with `engine replay` needs this release or a later one.
   - A rollback past this release needs a fresh log, and goes through
     [New keys](key-recovery.md#new-keys), never a handover.
 - **Staging is not yet running.** [Staging](#staging) runs each release for 24 hours before
@@ -551,6 +554,12 @@ hash, and the timelock records it once for each release.
 Record it in the same timelock batch as the call that names, approves or installs the release, as
 [Calling several contracts in one timelock batch](reference.md#calling-several-contracts-in-one-timelock-batch)
 describes. The batch's other call is `setCurrentRelease`, `setReleaseApproval` or `installOperator`.
+
+For a release that is already named, for example after `release_program_missing`, schedule the
+call alone, as [Calling a contract through the timelock](reference.md#calling-a-contract-through-the-timelock)
+describes. `$DIGEST` is the launch digest in the release's `measurement.json`, and `$CONFIG_HASH`
+is the SHA-256 of the release's node configuration. `$PROGRAM` is the program hash that the release
+manifest's `[guest]` table names.
 
 ```shell
 PROGRAMS=$(cast call $REGISTRY 'releasePrograms()(address)' --rpc-url $RPC)
