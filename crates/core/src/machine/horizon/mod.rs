@@ -8,7 +8,8 @@
 //!   past, when it reached the horizon inside that boundary, which runs until a second begins and includes the
 //!   timeline's search for it and the drains of its last unit's events, or had begun two or more, and the node halts
 //!   sequencing;
-//! - any other command returns to INIT and is refused (`Event::TraceHorizonRefused`).
+//! - any other command returns to INIT and is refused (`Event::TraceHorizonRefused`), taking its seq and changing
+//!   nothing else.
 //!
 //! The continuation holds the restore points, the root and the continuation's stream, digest, place and filled
 //! accounts at INIT and at the latest boundary's start (`Guard`), and the guard reads only them and the units, so

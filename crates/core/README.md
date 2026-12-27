@@ -48,26 +48,20 @@ let root = engine.state_root();
 | `Engine::exit_proof` | It builds the proof that an account presents to the vault's exit. [The trading rules](../../docs/trading-rules.md#deposits-withdrawals-and-the-exit) say when the exit starts and how it pays. |
 | `Engine::step` | It runs one unit of a command, such as closing one position after a price move. A unit starts from the state that the root commits to, and from a `Continuation` that holds everything else that a later unit reads. `apply` runs every unit in one call. Several commands process one record per unit. Examples are those that finalise deposits, apply a chain reorganisation to deposits, apply an operator election that has come due, or carry another log's state. [`src/machine/`](src/machine/mod.rs) lists the work that processes one record per unit. |
 | `Engine::claim_at` | It gives the state root and the continuation's hash after a given number of units. A replay dispute, in which two sides disagree about a command, posts this pair as a claim. |
-| `Engine::trace_bound` | It gives the most units that a command could take. Every command must fit a horizon of 2^32 units, because a replay dispute divides its units 16 ways at each of eight levels. `apply` counts a command's units only when this figure could reach a threshold. The threshold is the lower of two figures: a sixteenth of the horizon, and the earliest unit at which the command could stop short of the horizon. The count tells `apply` whether the command stops there. [`src/machine/horizon/`](src/machine/horizon/mod.rs) gives the exact rule. The figure never changes the command's outcome. |
+| `Engine::trace_bound` | It gives the most units that a command could take. `apply` uses the figure only to decide whether to count a command's units, as [`src/machine/horizon/mod.rs`](src/machine/horizon/mod.rs) describes. The figure never changes the command's outcome. |
 | `witness::Witness::step` | It runs one unit from a witness. A witness is the part of the state that the unit reads, with a proof of that part against the claim's root. `witness::Builder` builds a witness from a whole engine. [`src/witness/`](src/witness/mod.rs) says what the step checks and returns. |
 | The `sign_request` example | It signs a client request as a wallet would, and reads the account's private key from `SIGNER_KEY`. [Signing requests](../../docs/api.md#signing-requests) says how clients sign each request. The [Typed data](../../docs/api.md#typed-data) section of the API reference shows the example's command and describes the example's output. |
 | The [`verify_proof`](examples/verify_proof.rs) example | It checks an account proof from a trading server against a root taken from a signed checkpoint, without trusting the server. |
 
 Before its own work, a command catches up on each rollover, weekend closure and corporate action due
-since the previous command. Each of these is a catch-up boundary.
+since the previous command. Each of these is a catch-up boundary. Every command's units must fit a
+fixed horizon of 2^32. The engine either defers a command that would pass it at a catch-up boundary,
+for the next command to continue, or rejects it.
+[`src/machine/horizon/mod.rs`](src/machine/horizon/mod.rs) states the rules.
 
-A command goes back to its latest restore point when its units reach the horizon less a reserve of
-4,096 units. It goes back sooner while that point keeps room for the accounts that its catch-up
-filled. A restore point saves the state root and the event stream. The engine keeps one at the
-command's start, and one at the start of each catch-up boundary after the first while room remains.
-
-A command that goes back to a boundary is deferred there, and the next command continues from that
-boundary. A command that goes back to its start is rejected, and the engine records only its
-sequence number. [`src/machine/horizon/`](src/machine/horizon/mod.rs) gives the exact rules.
-
-**The trading server stops sequencing at a tick that the engine rejects in this way. It also stops
-at a rejected command whose catch-up cannot be deferred past its first boundary. In both cases,
-every later command would have to do the same work first.**
+**The trading server stops sequencing when the engine rejects a tick at the horizon, or a command
+whose catch-up cannot be deferred past its first boundary. In both cases, every later command would
+have to do the same work first.**
 
 The rules are versioned. A log activates each protocol version at a recorded sequence number, and
 each command applies under the version then current. An old log therefore replays under the rules of
