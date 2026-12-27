@@ -361,8 +361,9 @@ typed data and signature of each client request type for a published test key, a
 [`crates/core/examples/sign_request.rs`](../crates/core/examples/sign_request.rs) signs a request
 body as a client does. The example's documentation lists the kinds of request that it signs.
 
-From the repository root, with Cargo and `jq` 1.6 or later, this command signs the fixture's first
-request with the fixture's key:
+The example reads the account's private key from the environment variable `SIGNER_KEY`. From the
+repository root, with Cargo and `jq` 1.6 or later, this command puts the fixture's key there and
+signs the fixture's first request:
 
 ```shell
 SIGNER_KEY=$(jq -r .private_key crates/core/tests/fixtures/eip712.json) \
