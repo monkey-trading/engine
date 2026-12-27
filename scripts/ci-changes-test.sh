@@ -178,6 +178,9 @@ case_ pull_request "$node_code image $node wasm_verifier cargo_deny ci_changes" 
 case_ pull_request "$lanes rust_sources image $node wasm_verifier cargo_deny ci_changes" Cargo.toml
 each pull_request "rust_sources" rustfmt.toml scripts/check-file-loc.sh
 case_ pull_request "cargo_deny" deny.toml
+# The guest's workspaces, which the cargo-deny job checks beside the guest's builds.
+each pull_request "guest cargo_deny" guest/deny.toml guest/program/Cargo.lock guest/host/Cargo.toml
+case_ pull_request "guest" guest/host/src/main.rs
 case_ pull_request "reference_logs_frozen" scripts/check-reference-logs.sh
 case_ pull_request "$core_tests reference_logs_frozen engine_node test_rest" crates/core/tests/reference/v999.jsonl
 case_ pull_request "$node_code reference_logs_frozen" crates/node/tests/reference/v999.jsonl
@@ -377,9 +380,9 @@ case_ pull_request "watch engine_build" scripts/dev-watch-load-test.sh
 case_ pull_request "ct_watch engine_build" scripts/dev-ct-log.py
 case_ pull_request "contracts $anvil production_secrets log_heads watch engine_build" contracts/test/mocks/MockUSDC.sol
 case_ pull_request "$node wasm_verifier" scripts/dev-unlisted.sh
-case_ pull_request "image acme release" image/retry
-case_ pull_request "image" image/Dockerfile
-case_ pull_request "image $node_input" scripts/pinned-rust.sh
+case_ pull_request "image acme release guest" image/retry
+case_ pull_request "image guest" image/Dockerfile
+case_ pull_request "image guest $node_input" scripts/pinned-rust.sh
 case_ pull_request "ci_changes" scripts/ci-changes-test.sh
 case_ pull_request "ci_changes clippy engine_core" scripts/test-core.sh
 for snp in scripts/snp-host-check.sh scripts/snp-host-check-test.sh scripts/snp-launch.sh scripts/snp-launch-test.sh; do

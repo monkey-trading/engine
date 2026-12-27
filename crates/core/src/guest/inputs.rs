@@ -8,15 +8,19 @@ use std::collections::BTreeSet;
 use alloy_primitives::B256;
 
 use crate::engine::Engine;
-use crate::guest::{Binding, GuestInput, run};
-use crate::machine::{Claim, CommandInput, Continuation};
+use crate::guest::{Binding, GuestError, GuestInput, run};
+use crate::machine::{Claim, CommandInput, Continuation, StepError, UnitReads};
 use crate::protocol::ProtocolVersion;
 use crate::witness::{Builder, WitnessError, honest_lists};
+
+/// The kind of a step named past its command's HALT, each the identity.
+const HALTED: &str = "halted";
 
 /// Which micro-steps to give inputs for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Selection {
-    /// These, each a (seq, unit) pair, the unit counted from the command's first.
+    /// These, each a (seq, unit) pair, the unit counted from the command's first; a unit past the command's HALT is
+    /// the identity from its halted continuation.
     At(BTreeSet<(u64, u64)>),
     /// The first micro-step from `V116` on of each kind: a drain unit's, or its phase's.
     EachKind,
@@ -92,7 +96,7 @@ impl Inputs {
         let mut given = Vec::new();
         while behind.halted().is_none() {
             let unit = behind.units();
-            let refused = |e: crate::machine::StepError| InputsError::Refused { seq, unit, reason: e.to_string() };
+            let refused = |e: StepError| InputsError::Refused { seq, unit, reason: e.to_string() };
             let report;
             (ahead, report) = self.lead.step(ahead, input).map_err(refused)?;
             let kind = if report.drain { "drain".to_owned() } else { snake(&format!("{:?}", report.phase)) };
@@ -109,20 +113,11 @@ impl Inputs {
                     Some(point) => (point, Builder::returning(point, root)),
                     None => (whole, Builder::new(whole)),
                 };
-                let (list, keep) = honest_lists(stood, ts, &report.reads);
-                let unproved = |reason: String| InputsError::Unproved { seq, unit, kind: kind.clone(), reason };
-                match builder.prove(&behind, input, [list, Vec::new()], keep) {
-                    Ok((witness, _)) => {
-                        let bytes = GuestInput::new(Binding { step: unit, ..binding }, &witness, input).encode();
-                        let statement = run(&bytes).map_err(|e| unproved(e.to_string()))?;
-                        stated = Some(statement.post);
-                        given.push(StepInput {
-                            seq,
-                            unit,
-                            kind: kind.clone(),
-                            input: bytes,
-                            statement: statement.encode(),
-                        });
+                match give(stood, &builder, (&behind, input, &report.reads), Binding { step: unit, ..binding }, &kind)?
+                {
+                    Ok((step, post)) => {
+                        stated = Some(post);
+                        given.push(step);
                         match &mut self.selection {
                             Selection::At(left) => {
                                 left.remove(&(seq, unit));
@@ -135,7 +130,7 @@ impl Inputs {
                     // Each kind's first unit is the first the step proves: a custody change and an activation's walk
                     // wait for a later unit of their kind.
                     Err(WitnessError::Custody | WitnessError::Activation) if self.selection == Selection::EachKind => {}
-                    Err(e) => return Err(unproved(e.to_string())),
+                    Err(e) => return Err(InputsError::Unproved { seq, unit, kind, reason: e.to_string() }),
                 }
             }
             behind = self.whole.step(behind, input).map_err(refused)?.0;
@@ -145,6 +140,39 @@ impl Inputs {
                     return Err(InputsError::Diverged { seq, unit });
                 }
             }
+        }
+        given.extend(self.halted(&behind, input, binding)?);
+        Ok(given)
+    }
+
+    /// The inputs of the steps named past the command's HALT, each the identity from the halted continuation `behind`.
+    /// Error cases:
+    /// - a step from HALT is refused, or reaches another claim than the one it starts from
+    fn halted(
+        &mut self,
+        behind: &Continuation,
+        input: &CommandInput,
+        binding: Binding,
+    ) -> Result<Vec<StepInput>, InputsError> {
+        let Selection::At(left) = &mut self.selection else { return Ok(Vec::new()) };
+        let seq = input.sequenced().seq;
+        let named: Vec<u64> = left.range((seq, behind.units())..=(seq, u64::MAX)).map(|(_, unit)| *unit).collect();
+        let mut given = Vec::new();
+        for unit in named {
+            let refused = |e: StepError| InputsError::Refused { seq, unit, reason: e.to_string() };
+            let (_, report) = self.lead.step(behind.clone(), input).map_err(refused)?;
+            let pre = Claim { root: B256::from(self.whole.state_root()), continuation: behind.hash() };
+            let builder = Builder::new(&self.whole);
+            let unproved =
+                |e: WitnessError| InputsError::Unproved { seq, unit, kind: HALTED.into(), reason: e.to_string() };
+            let (step, post) =
+                give(&self.whole, &builder, (behind, input, &report.reads), Binding { step: unit, ..binding }, HALTED)?
+                    .map_err(unproved)?;
+            if post != pre {
+                return Err(InputsError::Diverged { seq, unit });
+            }
+            given.push(step);
+            left.remove(&(seq, unit));
         }
         Ok(given)
     }
@@ -158,6 +186,31 @@ impl Inputs {
             _ => Ok(()),
         }
     }
+}
+
+/// The input of the unit `continuation` runs next of the command `input` holds, from `builder`, over `stood`, for the
+/// list an honest side posts from the unit's `reads`, under `binding`, with its statement and the claim after it; or
+/// why the witness's step refused it.
+/// Error cases:
+/// - the guest refuses an input its step proves (`run`)
+fn give(
+    stood: &Engine,
+    builder: &Builder<'_>,
+    (continuation, input, reads): (&Continuation, &CommandInput, &UnitReads),
+    binding: Binding,
+    kind: &str,
+) -> Result<Result<(StepInput, Claim), WitnessError>, InputsError> {
+    let (seq, unit) = (input.sequenced().seq, binding.step);
+    let (list, keep) = honest_lists(stood, input.sequenced().ts, reads);
+    let witness = match builder.prove(continuation, input, [list, Vec::new()], keep) {
+        Ok((witness, _)) => witness,
+        Err(e) => return Ok(Err(e)),
+    };
+    let bytes = GuestInput::new(binding, &witness, input).encode();
+    let unproved = |e: GuestError| InputsError::Unproved { seq, unit, kind: kind.into(), reason: e.to_string() };
+    let statement = run(&bytes).map_err(unproved)?;
+    let step = StepInput { seq, unit, kind: kind.into(), input: bytes, statement: statement.encode() };
+    Ok(Ok((step, statement.post)))
 }
 
 /// `CamelCase` in snake case.

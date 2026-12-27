@@ -1,7 +1,7 @@
 //! `engine-guest`: runs the replay dispute's SP1 guest (`guest/program`) on the CPU.
 //!
-//! - `program <elf>` prints the program hash a release records for the guest: the eight 32-bit words of its
-//!   verifying key's digest (`HashableKey::hash_u32`), big-endian.
+//! - `program <elf>` prints the program hash a release records for the guest: its verifying key's hash as SP1's
+//!   verifiers take a program's key (`HashableKey::bytes32`).
 //! - `execute <elf> <input>...` runs the guest on each step's input without proving, one JSON line each with its
 //!   cycles and statement, and holds the statement to the one a side computed natively, `<input>.statement` beside
 //!   the input, where there is one.
@@ -60,7 +60,7 @@ fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
         Run::Program { elf } => {
             let vk = verifying_key(&read_elf(&elf)?)?;
-            println!("0x{}", hex::encode(program_hash(&vk)));
+            println!("{}", program_hash(&vk));
         }
         Run::Execute { elf, inputs } => execute(&read_elf(&elf)?, &inputs)?,
         Run::Prove { elf, input, proof } => prove(read_elf(&elf)?, &input, &proof)?,
@@ -71,13 +71,10 @@ fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The program hash a release records: the verifying key's digest as eight big-endian 32-bit words.
-fn program_hash(vk: &SP1VerifyingKey) -> [u8; 32] {
-    let mut out = [0u8; 32];
-    for (at, word) in vk.hash_u32().iter().enumerate() {
-        out[at * 4..at * 4 + 4].copy_from_slice(&word.to_be_bytes());
-    }
-    out
+/// The program hash a release records: the verifying key's hash as SP1's verifiers take a program's key.
+fn program_hash(vk: &SP1VerifyingKey) -> B256 {
+    // SP1 prints the hash as 32 bytes of hex after `0x`.
+    vk.bytes32().parse().expect("a verifying key's hash is 32 bytes of hex")
 }
 
 /// The guest's verifying key, which SP1's light prover derives from the ELF without proving.
@@ -144,9 +141,9 @@ fn prove(elf: Elf, input: &Path, out: &Path) -> anyhow::Result<()> {
     proof.save(out).context("saving the proof")?;
     let statement = Statement::decode(proof.public_values.as_slice())?;
     println!(
-        "{{\"input\":{},\"program\":\"0x{}\",\"setup_s\":{setup_s:.1},\"prove_s\":{prove_s:.1},\"proof_bytes\":{},\"statement\":{}}}",
+        "{{\"input\":{},\"program\":\"{}\",\"setup_s\":{setup_s:.1},\"prove_s\":{prove_s:.1},\"proof_bytes\":{},\"statement\":{}}}",
         serde_json::to_string(&input.display().to_string())?,
-        hex::encode(program_hash(pk.verifying_key())),
+        program_hash(pk.verifying_key()),
         std::fs::metadata(out)?.len(),
         describe(&statement),
     );
@@ -161,7 +158,7 @@ fn prove(elf: Elf, input: &Path, out: &Path) -> anyhow::Result<()> {
 ///   native one at `native`
 fn verify(elf: &Elf, proof: &Path, program: B256, release: Option<B256>, native: Option<&Path>) -> anyhow::Result<()> {
     let vk = verifying_key(elf)?;
-    let hash = B256::from(program_hash(&vk));
+    let hash = program_hash(&vk);
     ensure!(hash == program, "the guest's program hash is {hash}, not {program}, the one the release records");
     let proof = SP1ProofWithPublicValues::load(proof).context("loading the proof")?;
     LightProver::new().verify(&proof, &vk, None).context("the proof does not verify under the release's guest")?;

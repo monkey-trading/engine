@@ -58,7 +58,8 @@ impl FromStr for At {
 /// `engine guest-inputs`: writes the inputs and prints each one's name.
 /// Error cases:
 /// - the log cannot be read, or the output directory is not new or empty
-/// - a named micro-step is not in the log, is under a version before `V116`, or is one a step refuses
+/// - a named micro-step is not in the log, is past the log's last checkpoint, is under a version before `V116`, or is
+///   one a step refuses
 /// - a step from its witness reaches another claim than the whole replay
 pub fn run(args: GuestInputsArgs) -> anyhow::Result<()> {
     if args.out.exists() && fs::read_dir(&args.out)?.next().is_some() {
@@ -79,17 +80,27 @@ pub fn run(args: GuestInputsArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Replays the log at `path` unit by unit and writes the selected micro-steps' inputs and statements into `out`.
+/// Replays the log at `path` unit by unit and writes the selected micro-steps' inputs and statements into `out`, each
+/// bound to the checkpoint covering it; the commands past the last checkpoint, which no checkpoint covers, give none.
 /// Error cases:
 /// - as `run`
-fn write(path: &Path, out: &Path, selection: Selection, game: Address) -> anyhow::Result<Vec<StepInput>> {
+pub(crate) fn write(path: &Path, out: &Path, selection: Selection, game: Address) -> anyhow::Result<Vec<StepInput>> {
     let covering = checkpoints(path)?;
+    let named: Vec<u64> = match &selection {
+        Selection::At(steps) => steps.iter().map(|(seq, _)| *seq).collect(),
+        Selection::EachKind => Vec::new(),
+    };
     let mut inputs = Inputs::new(selection);
     let mut written = Vec::new();
     visit(path, |entry| {
         let LogEntry::Command(command) = entry else { return Ok(()) };
         let seq = command.sequenced.seq;
-        let (chain_id, vault, release) = covering.range(seq..).next().map(|(_, cover)| *cover).unwrap_or_default();
+        let Some((_, &(chain_id, vault, release))) = covering.range(seq..).next() else {
+            if named.contains(&seq) {
+                bail!("no checkpoint covers seq {seq}, so no dispute names its steps");
+            }
+            return Ok(());
+        };
         let binding = Binding { chain_id, vault, game, release, step: 0 };
         let (input, chunked) = input_of(&command)?;
         for step in inputs.command(&input, chunked, binding)? {

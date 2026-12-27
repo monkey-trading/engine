@@ -27,9 +27,10 @@ use alloy_primitives::{Address, B256, keccak256};
 use serde::{Deserialize, Serialize};
 
 use crate::command::Sequenced;
-use crate::machine::{CommandInput, Continuation, InputCommitment};
+use crate::engine::Engine;
+use crate::machine::{CommandInput, Continuation, InputCommitment, StepError};
 use crate::protocol::ProtocolVersion;
-use crate::witness::{Listed, Witness, WitnessError};
+use crate::witness::{Listed, Witness, WitnessError, leaf_key};
 
 /// What a dispute names of the step it proves, which the guest passes into its statement unchanged but for the step
 /// index, which it holds to the claim before the step.
@@ -178,8 +179,8 @@ impl<'a> Parts<'a> {
 /// - the step index is not the units the claim before the step counts, or, from HALT, fewer
 /// - the step refuses its witness (`Witness::step`)
 pub fn run(bytes: &[u8]) -> Result<Statement, GuestError> {
-    let Parts { binding, lists, command, seal, witness } = Parts::read(bytes)?;
-    let mut witness = Witness::decode(witness)?;
+    let Parts { binding, lists, command, seal, witness: encoded } = Parts::read(bytes)?;
+    let mut witness = Witness::decode(encoded)?;
     if witness.continuation.hash() != witness.claim.continuation {
         return Err(WitnessError::Continuation.into());
     }
@@ -189,15 +190,20 @@ pub fn run(bytes: &[u8]) -> Result<Statement, GuestError> {
         return Err(GuestError::InputMismatch);
     }
     let (pre, list_hashes) = (witness.claim(), lists.map(keccak256));
-    let Some(sequenced) = canonical(command, &witness.continuation)? else {
-        return Ok(Statement::malformed(binding, commitment, pre, list_hashes));
-    };
+    let malformed = || Statement::malformed(binding, commitment, pre, list_hashes);
+    let Some(sequenced) = canonical(command, &witness.continuation)? else { return Ok(malformed()) };
     let input = CommandInput::encoded(sequenced, command.to_vec(), seal.map(<[u8]>::to_vec));
     witness.lists = lists.map(posted_list);
-    let outcome = witness.step(&input).map_err(|e| match e {
-        WitnessError::Malformed(reason) => version::refusal(reason),
-        other => GuestError::Witness(other),
-    })?;
+    let outcome = match witness.step(&input) {
+        Ok(outcome) => outcome,
+        // A canonical command its state cannot sequence, at a seq or a stamp `apply` refuses, is the poster's fault.
+        Err(WitnessError::Step(StepError::Sequence(_))) => return Ok(malformed()),
+        Err(WitnessError::Malformed(reason)) => {
+            let engine = Witness::decode(encoded).map(|witness| witness.engine).unwrap_or_default();
+            return Err(version::refusal::<Engine>(&engine, reason));
+        }
+        Err(other) => return Err(other.into()),
+    };
     Ok(Statement {
         binding,
         input: commitment,
@@ -213,12 +219,12 @@ pub fn run(bytes: &[u8]) -> Result<Statement, GuestError> {
 /// The command `bytes` encode, when they are its canonical encoding and it is at the seq and stamp `continuation`
 /// names; none otherwise.
 /// Error cases:
-/// - bytes naming a protocol version this build does not know
+/// - bytes that fail to decode only for naming a protocol version this build does not know
 fn canonical(bytes: &[u8], continuation: &Continuation) -> Result<Option<Sequenced>, GuestError> {
     let sequenced: Sequenced = match serde_json::from_slice(bytes) {
         Ok(sequenced) => sequenced,
         Err(e) => {
-            return match version::refusal(e) {
+            return match version::refusal::<Sequenced>(bytes, e) {
                 ahead @ GuestError::VersionAhead { .. } => Err(ahead),
                 _ => Ok(None),
             };
@@ -230,9 +236,17 @@ fn canonical(bytes: &[u8], continuation: &Continuation) -> Result<Option<Sequenc
     Ok((encoded == bytes && placed).then_some(sequenced))
 }
 
-/// The entries a side's posted list names: none for bytes that do not decode as a list.
+/// The entries a side's posted list names that a witness can give: none for bytes that do not decode as a list, and
+/// no key of a collection or form no leaf is keyed by, which would otherwise keep any witness from proving the step.
 fn posted_list(posted: &[u8]) -> Vec<Listed> {
-    serde_json::from_slice(posted).unwrap_or_default()
+    let listed: Vec<Listed> = serde_json::from_slice(posted).unwrap_or_default();
+    listed
+        .into_iter()
+        .filter(|entry| match entry {
+            Listed::Account(_) => true,
+            Listed::Key { collection, key } => leaf_key(collection, key).is_some(),
+        })
+        .collect()
 }
 
 /// Holds the binding's step index to the claim before the step: the units it has taken, or from HALT, whose steps are

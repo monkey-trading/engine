@@ -46,8 +46,7 @@ impl CommandInput {
     /// The input of `sequenced`, whose canonical encoding the caller has checked `bytes` is, sealed by `seal`.
     pub(crate) fn encoded(sequenced: Sequenced, bytes: Vec<u8>, seal: Option<Vec<u8>>) -> Self {
         let leaves: Vec<B256> = bytes.chunks(INPUT_CHUNK).map(leaf).collect();
-        let commitment =
-            InputCommitment { root: root_of(&leaves), len: bytes.len() as u64, seal: seal.as_deref().map(keccak256) };
+        let commitment = InputCommitment::of(&bytes, seal.as_deref());
         Self { sequenced, bytes, leaves, seal, commitment }
     }
 

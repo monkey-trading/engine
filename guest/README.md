@@ -32,6 +32,10 @@ scripts/build-guest.sh out/guest
 scripts/build-guest-host.sh target/guest-host
 ```
 
+A commit builds to the same bytes from any checkout path. The script reads the checkout through a link at
+`/tmp/engine-guest-checkout`, because Cargo puts the path of `engine-core`, which sits outside the guest's workspace, into
+the program's symbol names. Run one guest build at a time on a machine.
+
 The host tool's build compiles SP1's protobuf definitions with `protoc`. `scripts/build-guest-host.sh` downloads
 `protoc` once at a pinned release and checks it against its SHA-256.
 
@@ -44,7 +48,7 @@ The host tool, `engine-guest`, prints the program hash and runs the guest:
 | `engine-guest prove <elf> <input> <proof>` | Proves the unit with a compressed proof, verifies it and saves it. |
 | `engine-guest verify <elf> <proof> --program <hash>` | Verifies a proof under the guest that a release records. |
 
-The program hash is the digest of the guest's verifying key, as eight 32-bit words in big-endian order. `execute` holds
+The program hash is SP1's hash of the guest's verifying key, in the form that SP1's verifiers take a program's key. `execute` holds
 each input to the statement saved beside it as `<input>.statement`, where there is one. `verify` takes `--release` to
 hold the statement to the release that the checkpoint binds, and `--statement` to hold it to a statement computed
 natively.
@@ -52,13 +56,14 @@ natively.
 The trading server's `engine guest-inputs` command writes the inputs from a published log:
 
 ```shell
-engine guest-inputs --log <log directory> --each-kind --out inputs
-engine guest-inputs --log <log directory> --at 120:3 --at 121:0 --out inputs
+engine guest-inputs --log <log directory> --each-kind --out kinds
+engine guest-inputs --log <log directory> --at 120:3 --at 121:0 --out named
 ```
 
 The first command writes the first unit of each kind of work. The second writes the units it names, each as a sequence
-number and a unit index within that command. Each input goes to `inputs/<seq>-<unit>-<kind>.input`, beside the
-statement that its proof must make.
+number and a unit index within that command. A unit index past the command's end names a step that changes nothing.
+Each input goes to `<seq>-<unit>-<kind>.input` in the directory that `--out` names, beside the statement that its proof
+must make.
 
 **A compressed proof needs about 28 GiB of memory** with one prover worker of each kind. SP1's prover reads its worker
 settings from the environment, in variables that start with `SP1_WORKER_`. Proving on a smaller machine fails partway
@@ -70,6 +75,7 @@ through, so run `execute` there instead.
 | --- | --- |
 | `program/` | The SP1 program, a thin entry point over `engine_core::guest`, with SP1's patches of `sha3` that run keccak-256 on SP1's precompile. |
 | `host/` | The `engine-guest` tool, over SP1's SDK. |
+| `deny.toml` | The supply-chain policy that `cargo deny` checks both workspaces against. It is the workspace's own, with the changes that SP1's code needs, each with its reason. |
 
 Each is a workspace of its own, with its own lockfile, so the trading server's build never takes SP1's SDK. The
 program's lockfile takes every dependency of `engine-core` at the version the workspace's lockfile names, apart from
@@ -84,10 +90,10 @@ scripts/check-guest-deps.sh
 scripts/dev-guest.sh
 ```
 
-The first two run the step natively, on every unit of every reference log of protocol version V116 and later. Each
-unit's statement must reach the state that running the whole log reaches. `scripts/dev-guest.sh` builds the guest, runs a dev
-trading server, and runs the guest on each kind of unit of its log. It then proves three of the units and verifies each
-proof. With `GUEST_PROVE=0` it runs every unit but proves none.
+The first runs the step's own tests natively. The second runs every unit of every reference log of protocol version
+V116 and later natively, and each unit's statement must reach the state that running the whole log reaches. `scripts/dev-guest.sh` builds the guest, runs a dev
+trading server, and runs the guest on each kind of unit of its log. It then proves three units that the trading server
+names and verifies each proof. With `GUEST_PROVE=0` it runs every unit but proves none.
 
 ## Measuring the per-step budget
 
@@ -107,7 +113,7 @@ It then runs engine-core's ignored `guest_budget` tests in release, which write 
 | Group | What its inputs measure |
 | --- | --- |
 | `fixed/` | The part of a step that every unit pays. A witness always carries each market's entries and the rest of the state, so this input is the first unit of a `Tick` on a state with 256 markets. Each market has every size cap filled, a pending listing notice and quotes from 16 sources. The engine also lists as many binary strikes as it allows. |
-| `families/` | The same state with two families, each an owner and ten sub-accounts. Every account holds a position in every market, with levels, working orders up to the 250 a top-tier account may rest, and bets on every strike the house takes. The unit's two lists name one family each, which is the largest pair of lists a step can be given. |
+| `families/` | The same state with two families, each an owner and ten sub-accounts. Every account holds a position in every market, with take-profit and stop-loss levels, the 250 working orders a top-tier account may hold, and binary bets on every strike. The unit's two lists name one family each, which is the largest pair of lists a step can be given. |
 | `kinds/<case>/` | The first unit of each kind of work in an order, a crash that closes out accounts, the end of an emission period, the end of a staking epoch and a daily rollover. These run on the launch book, which holds 100,000 accounts on 34 markets. |
 
 The tests print the number of strikes and the accounts that the state reached. A cap that the state does not reach

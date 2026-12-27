@@ -32,14 +32,16 @@ contract ReleasePrograms {
     }
 
     /// @notice Records `program` as the guest of the release with SEV-SNP launch measurement `launchDigest`, running
-    /// the config whose SHA-256 is `configHash`. Only the timelock records, and only once a release: reverts
-    /// `ProgramRecorded` for a release that has one.
+    /// the config whose SHA-256 is `configHash`. Only the timelock records, and a release's program never changes:
+    /// reverts `ProgramRecorded` for a release that has another, and recording the one it has changes nothing, so
+    /// every batch that names, approves or installs the release may carry the call.
     function recordProgram(bytes calldata launchDigest, bytes32 configHash, bytes32 program) external {
         if (msg.sender != governance) revert UnauthorizedGovernance();
         if (launchDigest.length != 48) revert InvalidLaunchDigest();
         if (program == 0) revert ZeroProgram();
         bytes32 release = keccak256(abi.encodePacked(launchDigest, configHash));
         bytes32 recorded = programOf[release];
+        if (recorded == program) return;
         if (recorded != 0) revert ProgramRecorded(recorded);
         programOf[release] = program;
         emit ReleaseProgramRecorded(release, program, launchDigest, configHash);

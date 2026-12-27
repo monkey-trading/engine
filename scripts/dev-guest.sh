@@ -6,8 +6,8 @@
 #      binds that release;
 #   3. `engine guest-inputs` writes the guest's input for the first micro-step of each kind of the log, each beside its
 #      statement computed natively, and the guest runs on each in SP1's executor to that statement;
-#   4. the guest proves three of them on the CPU, an order's dispatch, a price and a command's halt, each verified
-#      natively under the program hash and the release the checkpoint binds;
+#   4. the guest proves the three micro-steps the dev node names, an order's dispatch, a price's and the unit that
+#      halts the order, each verified natively under the program hash and the release the checkpoint binds;
 #   5. a proof checked against another release's program, or against another release, is refused.
 # With GUEST_PROVE=0 it runs the guest on every input but proves none (steps 4 and 5): a compressed proof needs more
 # memory than a small machine or a CI runner holds. SP1's prover reads its worker settings from the environment
@@ -56,11 +56,15 @@ echo "==> 4. three micro-steps proved on the CPU and verified under the release'
 : "${SP1_WORKER_RECURSION_PROVER_BUFFER_SIZE:=1}"
 export SP1_WORKER_NUM_CORE_WORKERS SP1_WORKER_CORE_BUFFER_SIZE SP1_WORKER_NUM_SPLICING_WORKERS \
   SP1_WORKER_SPLICING_BUFFER_SIZE SP1_WORKER_NUM_RECURSION_PROVER_WORKERS SP1_WORKER_RECURSION_PROVER_BUFFER_SIZE
+steps=()
+while read -r step; do steps+=(--at "$step"); done < "$work/node/steps"
+[[ ${#steps[@]} == 6 ]] || { echo "the dev node named ${#steps[@]} arguments, not three steps" >&2; exit 1; }
+cargo run -p engine-node --locked -- guest-inputs --log "$work/node/log" "${steps[@]}" --out "$work/named"
+inputs=("$work"/named/*.input)
+[[ ${#inputs[@]} == 3 ]] || { echo "guest-inputs wrote ${#inputs[@]} inputs for three steps" >&2; exit 1; }
 proved=()
-for kind in dispatch prices finish; do
-  inputs=("$work"/inputs/*-"$kind".input)
-  input="${inputs[0]}"
-  proof="$work/$kind.proof"
+for input in "${inputs[@]}"; do
+  proof="${input%.input}.proof"
   "$host" prove "$elf" "$input" "$proof"
   "$host" verify "$elf" "$proof" --program "$program" --release "$release" --statement "$input.statement"
   proved+=("$proof")

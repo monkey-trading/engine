@@ -337,6 +337,19 @@ new one.
     every contract that names them. Point every configuration at them before a trading server on
     this release runs. The alpha and staging deploy them fresh, as
     [Deploy the contracts](#deploy-the-contracts) describes.
+- **The release that brings in the replay dispute's guest changes the registry, the release manifest
+  and the checkpoints.**
+  - The registry deploys a `ReleasePrograms` contract, which holds each release's guest program
+    hash. A registry deployed from earlier code has none, so
+    [Record the release's guest](#record-the-releases-guest) cannot run against it. The launch
+    contracts deploy with it, and staging redeploys its contracts.
+  - The release manifest carries a `[guest]` table, which an earlier `engine-verify` rejects as an
+    unknown key. Move `engine ct-watch` and the console's browser verifier to this release first.
+  - While no turn is current, every checkpoint names the sealed keys' release. A release before
+    this one refuses such a checkpoint when it replays the log. Members and standbys therefore move
+    to this release before the operator does.
+  - A rollback past this release needs a fresh log, and goes through
+    [New keys](key-recovery.md#new-keys), never a handover.
 - **Staging is not yet running.** [Staging](#staging) runs each release for 24 hours before
   production does, once its host is in place. Until then, run each procedure against a testnet vault
   first. The steps are the same.
@@ -548,9 +561,10 @@ DATA=$(cast calldata 'recordProgram(bytes,bytes32,bytes32)' $DIGEST $CONFIG_HASH
 **Changes the live system.** The owner must approve this contract call, and the multisig signs the
 schedule and the execute.
 
-The call reverts with `ProgramRecorded` for a release that already has a program, and a recorded
-program never changes. A program recorded in error therefore needs a new release, which a new
-configuration hash makes. Confirm the record:
+The call reverts with `ProgramRecorded` for a release that already has another program, and a
+recorded program never changes. Recording the program that a release already has changes nothing, so
+a later batch for the same release may carry the call again. A program recorded in error therefore
+needs a new release, which a new configuration hash makes. Confirm the record:
 
 ```shell
 cast call $PROGRAMS 'programOf(bytes32)(bytes32)' $(cast keccak $(cast concat-hex $DIGEST $CONFIG_HASH)) --rpc-url $RPC

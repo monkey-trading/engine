@@ -384,6 +384,12 @@ jobs:
           echo "$dir" >> "$GITHUB_PATH"
           "$dir/cargo-deny" --version
       - run: cargo-deny --log-level warn --manifest-path ./Cargo.toml --all-features check
+      # The replay dispute guest's two workspaces, under the workspace's policy but for the changes their own file
+      # names.
+      - name: Check the guest's workspaces
+        run: |
+          cargo-deny --log-level warn --manifest-path guest/program/Cargo.toml --config guest/deny.toml check
+          cargo-deny --log-level warn --manifest-path guest/host/Cargo.toml --config guest/deny.toml check
 
   contracts:
     needs: changes
@@ -1434,6 +1440,18 @@ jobs:
         with:
           artifact: guest-${{ matrix.run }}
           path: ${{ matrix.run == 'second' && 'elsewhere/engine copy' || '.' }}
+      # The program is a few lines over engine-core, which the workspace's jobs lint; clippy reads it only for SP1's
+      # target, which the pinned toolchain lacks, so its formatting is checked and the host is linted.
+      - name: Format and lint the guest's workspaces
+        if: matrix.run == 'first'
+        run: |
+          set -euo pipefail
+          toolchain="$(./scripts/pinned-rust.sh)"
+          rustup component add --toolchain "$toolchain" clippy rustfmt
+          cargo "+$toolchain" fmt --manifest-path guest/program/Cargo.toml -- --check
+          cargo "+$toolchain" fmt --manifest-path guest/host/Cargo.toml -- --check
+          PROTOC="$PWD/target/guest-protoc/bin/protoc" cargo "+$toolchain" clippy --manifest-path guest/host/Cargo.toml \
+            --locked --release --target-dir target/guest-host -- -D warnings
       - name: Write each kind's input from the latest reference log
         if: matrix.run == 'first'
         run: |
@@ -1505,7 +1523,10 @@ jobs:
         if: matrix.run == 'first'
         run: |
           set -euo pipefail
-          python3 -I scripts/release-files.py ci out/image/measurement.json out/release-files
+          # The guest builds in its own job; a stand-in ELF and program hash take their place here.
+          printf 'a stand-in for the guest' > "$RUNNER_TEMP/engine-guest"
+          python3 -I scripts/release-files.py --guest "$RUNNER_TEMP/engine-guest" \
+            --guest-program "0x$(printf '%064x' 1)" ci out/image/measurement.json out/release-files
           while read -r _ file; do
             [[ ! -e "out/release-files/$file" ]] || { echo "::error::the release's files and the image both write $file"; exit 1; }
           done < out/image/SHA256SUMS

@@ -13,10 +13,11 @@ inputs:
 runs:
   using: composite
   steps:
-    # scripts/build-guest.sh builds with the image's pinned toolchain's cargo (`scripts/pinned-rust.sh`).
-    - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
-      with:
-        toolchain: 1.99.1
+    # The scripts build with the image's pinned toolchain's cargo (`scripts/pinned-rust.sh`).
+    - name: Install the pinned toolchain
+      shell: bash
+      working-directory: ${{ inputs.path }}
+      run: rustup toolchain install "$(./scripts/pinned-rust.sh)" --profile minimal
     - name: Build the guest
       shell: bash
       working-directory: ${{ inputs.path }}

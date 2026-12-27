@@ -132,7 +132,7 @@ fn keyed(kind: LeafKind, collection: &str, key: &str, checked: &Checked, part: &
 }
 
 /// The key of the leaf a read of `collection` at `key`, a key's JSON as a read names it, is of.
-pub(super) fn leaf_key(collection: &str, key: &str) -> Option<B256> {
+pub(crate) fn leaf_key(collection: &str, key: &str) -> Option<B256> {
     let account = || parse::<AccountId>(key);
     let text = || parse::<String>(key);
     let number = || parse::<u64>(key);

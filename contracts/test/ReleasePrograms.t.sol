@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.36;
 
+import {Vm} from "forge-std/Vm.sol";
+
 import {OperatorRegistry} from "../src/OperatorRegistry.sol";
 import {ReleasePrograms} from "../src/ReleasePrograms.sol";
 import {RegistryTest} from "./helpers/RegistryTest.sol";
@@ -47,9 +49,17 @@ contract ReleaseProgramsTest is RegistryTest {
         vm.prank(address(governance));
         vm.expectRevert(abi.encodeWithSelector(ReleasePrograms.ProgramRecorded.selector, PROGRAM));
         programs.recordProgram(launchDigest, CONFIG, later);
-        vm.prank(address(governance));
-        vm.expectRevert(abi.encodeWithSelector(ReleasePrograms.ProgramRecorded.selector, PROGRAM));
-        programs.recordProgram(launchDigest, CONFIG, PROGRAM);
+        assertEq(programs.programOf(_release(CONFIG)), PROGRAM);
+    }
+
+    function test_RecordingAReleasesOwnProgramAgainChangesNothing() public {
+        _govern(address(programs), abi.encodeCall(ReleasePrograms.recordProgram, (launchDigest, CONFIG, PROGRAM)));
+        vm.recordLogs();
+        _govern(address(programs), abi.encodeCall(ReleasePrograms.recordProgram, (launchDigest, CONFIG, PROGRAM)));
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i; i < logs.length; ++i) {
+            assertTrue(logs[i].emitter != address(programs), "a second record of the same program emits nothing");
+        }
         assertEq(programs.programOf(_release(CONFIG)), PROGRAM);
     }
 

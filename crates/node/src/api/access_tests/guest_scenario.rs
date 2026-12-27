@@ -1,15 +1,21 @@
 //! The guest dev scenario's dev node (`scripts/dev-guest.sh`): a dev node on deterministic time, its keys sealed for a
 //! release under the mock TEE, trades BTC through the signed order route, and every checkpoint its log holds binds that
-//! release beside no turn. With `GUEST_SCENARIO_DIR` set, the log and the release are kept there for the script, which
-//! writes its micro-steps' guest inputs with `engine guest-inputs`, proves three on the CPU and verifies each natively
-//! under the release's program.
+//! release beside no turn. `guest_inputs::write` binds each step's statement to the deployment and release of the
+//! checkpoint covering it. With `GUEST_SCENARIO_DIR` set, the log, the release and three steps to prove, the order's
+//! dispatch, the BTC price and the order's halt, are kept there for the script, which writes their guest inputs with
+//! `engine guest-inputs`, proves them on the CPU and verifies each natively under the release's program.
 
+use alloy::primitives::Address;
 use engine_core::eip712::B256;
+use engine_core::guest::{Selection, Statement};
+use engine_core::machine::{Continuation, Phase};
 use engine_core::types::MarketId;
 
 use super::earned_leverage::wait;
 use super::spreads::{fill_event, price};
 use super::*;
+use crate::log::CommandEntry;
+use crate::micro_steps::{input_of, step_command};
 use crate::tee::keys::KeySet;
 use crate::tee::sealing::{KeyStore, MockSealer};
 
@@ -41,19 +47,40 @@ async fn dev_scenario_a_dev_nodes_log_whose_checkpoints_bind_its_release() {
     fill_event(&node, &trader, BTC, Side::Sell, "0.5", "100100").await;
 
     println!("==> every checkpoint binds the release {release} beside no turn");
-    let checkpoints: Vec<_> = node
-        .entries()
-        .into_iter()
+    let entries = covered(&node).await;
+    let checkpoints: Vec<_> = entries
+        .iter()
         .filter_map(|entry| match entry {
-            LogEntry::Checkpoint(checkpoint) => checkpoint.v3,
+            LogEntry::Checkpoint(checkpoint) => Some((checkpoint.seq, checkpoint.v3?)),
             _ => None,
         })
         .collect();
     assert!(!checkpoints.is_empty(), "the log holds checkpoints");
-    for v3 in &checkpoints {
+    for (_, v3) in &checkpoints {
         let assignment = v3.assignment;
         assert_eq!((assignment.turn, assignment.release, assignment.generation), (0, release, GENERATION));
     }
+
+    println!("==> each step's statement binds the deployment and the release of the checkpoint covering it");
+    let inputs = scratch_dir("guest-dev-scenario-inputs");
+    std::fs::create_dir_all(&inputs).unwrap();
+    let written = crate::guest_inputs::write(&node.dir, &inputs, Selection::EachKind, Address::ZERO).unwrap();
+    assert!(written.iter().any(|step| step.kind == "dispatch"), "{} inputs", written.len());
+    for step in &written {
+        let binding = Statement::decode(&step.statement).unwrap().binding;
+        assert_eq!((binding.chain_id, binding.vault, binding.release), (31_337, Address::from(VAULT.0), release));
+    }
+    let commands: Vec<&CommandEntry> = entries
+        .iter()
+        .filter_map(|entry| if let LogEntry::Command(command) = entry { Some(command) } else { None })
+        .collect();
+    let order = commands.iter().find(|c| matches!(c.sequenced.cmd, Command::AccessOrder { .. })).unwrap();
+    let quote = commands.iter().find(|c| matches!(c.sequenced.cmd, Command::Prices { .. })).unwrap();
+    let units = units_of(&commands, order.sequenced.seq);
+    let dispatch = units.iter().find(|(_, phase)| *phase == Phase::Dispatch).unwrap().0;
+    let halt = units.last().unwrap().0;
+    let priced = units_of(&commands, quote.sequenced.seq).iter().find(|(_, phase)| *phase == Phase::Prices).unwrap().0;
+    let steps = [(order.sequenced.seq, dispatch), (quote.sequenced.seq, priced), (order.sequenced.seq, halt)];
 
     let Some(out) = kept else { return };
     let log = out.join("log");
@@ -65,9 +92,40 @@ async fn dev_scenario_a_dev_nodes_log_whose_checkpoints_bind_its_release() {
         }
     }
     std::fs::write(out.join("release"), release.to_string()).unwrap();
-    println!(
-        "PASS: the dev node's log, {} checkpoints binding release {release}, is in {}",
-        checkpoints.len(),
-        log.display()
-    );
+    let named: String = steps.iter().map(|(seq, unit)| format!("{seq}:{unit}\n")).collect();
+    std::fs::write(out.join("steps"), named).unwrap();
+    println!("PASS: the dev node's log, {} checkpoints binding {release}, is in {}", checkpoints.len(), log.display());
+}
+
+/// The log's entries once it holds a checkpoint at or past the last command the trading left, the clock moved a
+/// millisecond at a time until the sequencer writes one.
+async fn covered(node: &Node) -> Vec<LogEntry> {
+    let last = node.state.query(Engine::last_seq).await.unwrap().expect("commands");
+    loop {
+        let entries = node.entries();
+        if entries.iter().any(|entry| matches!(entry, LogEntry::Checkpoint(checkpoint) if checkpoint.seq >= last)) {
+            return entries;
+        }
+        node.move_time(1).await;
+    }
+}
+
+/// Each unit of the command at `seq` of `commands`, from the first, with the phase it runs in, from a replay of the
+/// commands before it.
+fn units_of(commands: &[&CommandEntry], seq: u64) -> Vec<(u64, Phase)> {
+    let mut engine = Engine::new();
+    for command in commands.iter().take_while(|command| command.sequenced.seq < seq) {
+        step_command(&mut engine, command).unwrap();
+    }
+    let command = commands.iter().find(|command| command.sequenced.seq == seq).unwrap();
+    let (input, chunked) = input_of(command).unwrap();
+    let mut continuation = Continuation::init(seq, command.sequenced.ts, input.commitment(), chunked);
+    let mut units = Vec::new();
+    while continuation.halted().is_none() {
+        let unit = continuation.units();
+        let report;
+        (continuation, report) = engine.step(continuation, &input).unwrap();
+        units.push((unit, report.phase));
+    }
+    units
 }

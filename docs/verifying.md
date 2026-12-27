@@ -140,6 +140,7 @@ Anyone can rebuild the guest from the release's tag and print its program hash:
 
 ```shell
 git checkout v<version>
+rustup toolchain install "$(scripts/pinned-rust.sh)" --profile minimal
 scripts/build-guest.sh out/guest
 scripts/build-guest-host.sh target/guest-host
 target/guest-host/release/engine-guest program out/guest/engine-guest

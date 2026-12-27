@@ -368,6 +368,11 @@ paths = ["crates/node/src/api/access_tests/sub_accounts/*"]
 areas = ["sub_accounts"]
 
 [[rules]]
+# `engine guest-inputs`, which the guest job's dev scenario writes its inputs with.
+paths = ["crates/node/src/guest_inputs/*"]
+areas = ["guest"]
+
+[[rules]]
 # The guest scenario's dev node, whose log the guest job's dev scenario proves from.
 paths = ["crates/node/src/api/access_tests/guest_scenario.rs"]
 areas = ["scenario_tests", "guest"]
@@ -1145,6 +1150,14 @@ paths = ["scripts/dev-wasm-verifier.sh", "scripts/dev-wasm-verifier.mjs", "scrip
 areas = ["wasm_verifier"]
 
 [[rules]]
+# The guest's manifests, lockfiles and supply-chain policy, which the cargo-deny job checks beside the guest's builds.
+paths = [
+  "guest/deny.toml", "guest/program/Cargo.toml", "guest/program/Cargo.lock", "guest/host/Cargo.toml",
+  "guest/host/Cargo.lock",
+]
+areas = ["guest", "cargo_deny"]
+
+[[rules]]
 # The replay dispute's guest: its program and host, apart from the workspace, the scripts that build and check it, and
 # its dev scenario.
 paths = [
@@ -1161,12 +1174,13 @@ areas = ["@scenarios"]
 [[rules]]
 # The ACME scenario downloads its test CA, and the release checks actionlint, under image/retry.
 paths = ["image/retry"]
-areas = ["image", "acme", "release"]
+areas = ["image", "acme", "release", "guest"]
 
 [[rules]]
-# The reader of the image's pinned toolchain, which the image job runs and `test-production` takes its toolchain from.
-paths = ["scripts/pinned-rust.sh"]
-areas = ["image"]
+# The reader of the image's pinned toolchain, which the image job runs and `test-production` and the guest's builds take
+# their toolchain from, and the Dockerfile it reads the toolchain from.
+paths = ["scripts/pinned-rust.sh", "image/Dockerfile"]
+areas = ["image", "guest"]
 
 [[rules]]
 paths = ["image/*", "scripts/build-image.sh", "scripts/check-image.sh", "scripts/check-image-retry.sh"]

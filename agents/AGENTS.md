@@ -432,13 +432,15 @@ an index: load only the rule whose hint matches the current action.
   step's index), each side's list as posted, the command's canonical encoding and its seal's, and the step's witness;
   `run` decodes it, holds the index to the units the claim before the step counts (from HALT, no more), refuses command
   and seal bytes that do not hash to the continuation's I (`InputCommitment::of`), states bytes that hash to it but are
-  no canonical encoding of a command at its seq and stamp `malformed` (the claim after, d and the weights zero), takes
-  each posted list that does not decode as listing nothing, runs `Witness::step` and gives the `Statement` a proof
+  no canonical encoding of a command at its seq and stamp, or a command its state cannot sequence there
+  (`StepError::Sequence`), `malformed` (the claim after, d and the weights zero), takes each posted list that does not
+  decode as listing nothing and drops from it each key no leaf is keyed by, runs `Witness::step` and gives the `Statement` a proof
   commits, `abi.encode` of `StepStatement` (`guest/statement.rs`: the binding, I, the claims before and after, the
   defender's and the challenger's list's keccak-256 as posted and weight, `postHalt`, HALT's d once the step halts the
   command, and `malformed`, in the order #1698's game reads); it refuses a state or command naming a version past `LATEST`, an activation's
-  target included, by the decoder's unknown variant (`guest/version.rs`, `GuestError::VersionAhead`); `Inputs` gives the
-  inputs of a log's selected units from a replay, each with its native statement (`guest/inputs.rs`),
+  target included, when only its `version` or `protocol_version` fields keep it from decoding (`guest/version.rs`,
+  `GuestError::VersionAhead`); `Inputs` gives the inputs of a log's selected units from a replay, each with its native
+  statement, a unit named at or past HALT the identity step from HALT (kind `halted`) (`guest/inputs.rs`),
   `tests/guest.rs` runs every unit of every reference log from `V116` through the guest's input to the whole replay's
   claim, and `examples/guest_inputs.rs` writes each kind's input of a reference log for CI's guest job; `tests/guest_budget.rs`
   (ignored; `tests/guest_budget/`) writes the inputs of the guest's per-step budget, a state with the most markets at every size
@@ -483,11 +485,14 @@ an index: load only the rule whose hint matches the current action.
   committing its statement, with SP1's `sha3` 0.10 and 0.11 patches so every keccak-256 runs on SP1's precompile, its
   own lockfile holding engine-core's dependencies at the workspace's versions, `scripts/check-guest-deps.sh`), built by
   `scripts/build-guest.sh` with SP1's toolchain pinned by SHA-256 and the image's pinned cargo, paths mapped so a
-  commit builds to the same bytes from any checkout; and `host/` (`engine-guest`, over `sp1-sdk` 6.10, its own
-  lockfile): `program <elf>` prints the program hash a release records (the verifying key's `hash_u32` words,
-  big-endian), `execute` runs inputs in SP1's executor and holds each to its `<input>.statement`, `prove` makes a
+  commit builds to the same bytes from any checkout, read through a link at `/tmp/engine-guest-checkout` since Cargo
+  hashes engine-core's path, outside the guest's workspace, into its symbol names; and `host/` (`engine-guest`, over `sp1-sdk` 6.10, its own
+  lockfile): `program <elf>` prints the program hash a release records (the verifying key's hash as SP1's verifiers
+  take a program's key, `HashableKey::bytes32`), `execute` runs inputs in SP1's executor and holds each to its `<input>.statement`, `prove` makes a
   compressed proof on the CPU (about 28 GiB at one worker of each kind) and `verify` checks one under the program hash a
-  release records, `--release` and `--statement` holding its statement. `README.md` covers building and running it.
+  release records, `--release` and `--statement` holding its statement. `deny.toml` is the workspace's cargo-deny
+  policy for both, with SP1's `sha3` patches' repository allowed and two advisories in SP1's host tree ignored, each
+  with its reason. `README.md` covers building and running it.
 - **crates/wire/** — `engine-wire`: the signed answers the node and its clients share. The
   digests the enclave key signs over each API response (`engine.response.v1`) and stream frame
   (`engine.frame.v1`), `verify_response`, `verify_received` (a response from its header values as
@@ -663,8 +668,8 @@ an index: load only the rule whose hint matches the current action.
   as a replay dispute dissects it, to its logged events, its entry's digest and each checkpoint's root, each command's
   units and largest read printed), `engine guest-inputs` (`guest_inputs/`: the replay dispute guest's inputs for a
   published log's micro-steps, `--at SEQ:UNIT` or `--each-kind`, through `engine_core::guest::Inputs`, each statement
-  binding the chain id, vault and release of the checkpoint covering its step and `--game`, written as
-  `<seq>-<unit>-<kind>.input` beside its native statement), `engine flow-report` (`flow_report/`: a static JSON report from a published log of the fills a research
+  binding the chain id, vault and release of the checkpoint covering its step and `--game`, a named step no
+  checkpoint covers refused, written as `<seq>-<unit>-<kind>.input` beside its native statement), `engine flow-report` (`flow_report/`: a static JSON report from a published log of the fills a research
   piece's legs, each a market, by id or by the symbol it had when the piece was published, and a fill side, drew from its publication on, against the same legs' fills in the window
   before it, each fill marked at 5 s, 1 h and 1 d against the index the engine held then, each fill timed at its booking (`Engine::fill_times`, derived data no log carries: a catch-up over a boundary books at the boundary's time, not the command's stamp), with the toxicity score's own
   `index_markout_bps` against the index at the first command at or after the horizon, that command a pass that marks fills (`Engine::markouts_processed`, `Engine::markout_index`), a market that could not deal at a horizon, a horizon past the log's end and a baseline horizon ending, or settled by a command, at or after publication marked as such; it names no
@@ -1080,7 +1085,9 @@ an index: load only the rule whose hint matches the current action.
   checkpoint's verdict (`replay_audit/pq.rs`), a checkpoint signed as `engine.checkpoint.v3` (`log/v3.rs`: the
   entry's `v3` fields, the epoch and the assignment, the taken turn under the release and generation the keys are
   sealed in, while no turn runs no turn beside the release and generation the sealed keys are in (`sealed_keys`), so
-  every checkpoint binds the release whose replay dispute guest the game selects, all zero with no sealed keys; `log/points.rs`: the prefix points, and the prefixes the walk keeps at an anchor the log holds no entry for and at
+  every checkpoint binds the release whose replay dispute guest the game selects, all zero with no sealed keys, and
+  `node/release_program.rs` pages Warning `release_program_missing` while the registry's `ReleasePrograms` records no
+  program for the sealed keys' release, read every 10 minutes through its own custody quorum until one is recorded; `log/points.rs`: the prefix points, and the prefixes the walk keeps at an anchor the log holds no entry for and at
   the end of each seal signer's run, none of them a point, which a recovery cache carries from its finalized base, a
   checkpoint whose points cannot be computed withheld under Critical `checkpoint_points_unavailable`, and
   their root; `tee/digests.rs`) and checked in replay against the replay's prefix, points, stamp, seal link, epoch and
@@ -1477,8 +1484,8 @@ an index: load only the rule whose hint matches the current action.
   `src/RegistrationCheck.sol` (which checks a registration's two halves, apart from the registry for EIP-170) and
   `src/ReleasePrograms.sol` (#1878: each release's replay dispute guest, `programOf(release)`, which the registry's
   timelock records once a release with `recordProgram(launchDigest, configHash, program)`, in the batch that approves,
-  installs or names the release, and never changes, so a dispute game selects the guest by the release a checkpoint
-  binds; apart from the registry for EIP-170, `test/ReleasePrograms.t.sol`); the
+  installs or names the release, and never changes, recording the same program again changing nothing, so a
+  dispute game selects the guest by the release a checkpoint binds; apart from the registry for EIP-170, `test/ReleasePrograms.t.sol`); the
   registry qualifies a candidate by the self-bond `Staking` locks now and elects the operator key: candidates register a
   self-bond, an admin key pair (its address and ML-DSA-65 public key, whose keccak-256, the PQ key id, the registry
   stores, `AdminPqKeyRegistered` emitting the key), API hostname, handover endpoint and release — the registration
@@ -1975,9 +1982,10 @@ an index: load only the rule whose hint matches the current action.
   `build-guest.sh`, the replay dispute's SP1 guest built reproducibly (`guest/README.md`), and `check-guest-deps.sh`,
   the guest's lockfile held to the workspace's for engine-core's dependencies but SP1's `sha3` patches; `dev-guest.sh`,
   the guest's dev scenario: the guest and its host built, a dev node with its keys sealed for a release under the mock
-  TEE trading BTC, every checkpoint binding that release
-  (`api/access_tests/guest_scenario.rs`), `engine guest-inputs --each-kind` over its log, each input run in SP1's
-  executor to its native statement, and, unless `GUEST_PROVE=0`, three proved on the CPU and verified under the
+  TEE trading BTC, every checkpoint binding that release and each statement the deployment and release of the
+  checkpoint covering its step (`api/access_tests/guest_scenario.rs`), `engine guest-inputs --each-kind` over its log,
+  each input run in SP1's executor to its native statement, and, unless `GUEST_PROVE=0`, the three steps the dev node
+  names, an order's dispatch, a price's and the unit halting the order, proved on the CPU and verified under the
   program hash and the checkpoint's release, another release's program and another release refused; `guest-budget.sh`,
   the guest's per-step budget on the SEV-SNP host: engine-core's ignored `guest_budget` tests write the worst fixed part's,
   two families' and each kind's inputs, each run in SP1's executor for its cycles and proved for its time and memory,
@@ -2450,7 +2458,8 @@ an index: load only the rule whose hint matches the current action.
   bond escrow deployments to the file.
 - **.github/workflows/** — `ci.yaml`: fmt, the file line cap, clippy (and of the node with its `ledger` feature, on libudev), tests in parallel jobs, `engine-core`'s in `scripts/test-core.sh`'s groups (`test-core`, a matrix with a timeout about 1.6 times each group's median time on `main` and at least 1.4 times its longest) and every other crate's whose lane runs (`test-rest`), and the node's
   production-build tests, the reference-log examples' tests, the reference-log replay and
-  invariant tests on x86_64 and aarch64 Linux, the unchanged-reference-log check, `cargo-deny`,
+  invariant tests on x86_64 and aarch64 Linux, the unchanged-reference-log check, `cargo-deny` (also over the guest's two
+  workspaces, under `guest/deny.toml`),
   the contracts' `forge fmt --check` / build /
   test, each job installing the contract dependencies and fetching the pinned solc (by compiling `src/ArbSys.sol`) through `image/retry` (five attempts, a persistent failure still failing the job), the vault deposit and RPC quorum dev scenario with the checkpoint, MONKEY emissions, minter's released emissions and
   deposit finality scenarios, the MONKEY staking, launch values, operator election, operator's share, stake slashing, bond escrow, staking reads, seed relay, standby and handover dev scenarios, the daily rotation, parameter votes, bug bounty awards, move to a new vault, operator faults, log watcher's proof and availability dev scenarios (`dev-daily-rotation`), the short-turns build's clippy, turn tests and dev scenario (`dev-short-turns`), the short-horizon build's refusal by a production build, clippy and dev scenario (`dev-trace-horizon`), the enclave key
@@ -2472,7 +2481,7 @@ an index: load only the rule whose hint matches the current action.
   second from another checkout path, and its first run also runs `dev-wasm-verifier.sh` on that
   package; `wasm-verifier-compare` fails if the builds differ), the replay dispute's guest (`guest`, through
   `.github/actions/build-guest` as the release builds it: `scripts/check-guest-deps.sh`, the guest and its program hash,
-  then `engine-core`'s `guest_inputs` example writing each kind's input of the latest reference log, which
+  the two workspaces' formatting and the host's clippy on the pinned toolchain, then `engine-core`'s `guest_inputs` example writing each kind's input of the latest reference log, which
   `engine-guest execute` runs in SP1's executor to its native statement; on pushes to `main`, nightly and manual runs it
   builds a second time from another checkout path and `guest-compare` fails if the ELF or the program hash differ), and the enclave image (`image`
   checks its download retries, builds it twice, and boots it under QEMU, `image-compare` fails if

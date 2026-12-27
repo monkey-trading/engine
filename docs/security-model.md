@@ -2810,12 +2810,14 @@ following:
 
 The command's bytes must hash to the input commitment that the claim before the step holds, or the
 guest refuses. Bytes that hash to it but are not the command's canonical encoding, at the claim's
-sequence number and timestamp, are malformed. The statement then says so, with no claim after the
-step, so the side that posted the commitment loses.
+sequence number and timestamp, are malformed. So is a command that the state before it cannot take
+at that sequence number and timestamp. The statement then says so, with no claim after the step,
+so the side that posted the commitment loses.
 
 The guest checks that the step's index is the number of steps that the claim before it counts.
 After the command ends, the index may be larger, because each further step changes nothing. A list
-that does not decode lists nothing, so the hash of any bytes a side posts still gives a statement.
+that does not decode lists nothing, and the guest drops from a list each key that no entry of the
+state can be stored under. The hash of any bytes a side posts therefore still gives a statement.
 
 The guest refuses a state or a command that names a protocol version newer than its own code
 knows, including the target of an activation. A release therefore never proves a state that only a

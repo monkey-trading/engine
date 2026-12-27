@@ -1718,7 +1718,6 @@ dependencies = [
  "anyhow",
  "clap",
  "engine-core",
- "hex",
  "serde_json",
  "sp1-sdk",
 ]

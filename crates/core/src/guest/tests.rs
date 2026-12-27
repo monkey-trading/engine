@@ -1,6 +1,7 @@
 use super::*;
+use crate::command::Command;
 use crate::common::close_spread::{attest, fund, trade};
-use crate::common::witness::prove_log;
+use crate::common::witness::{Unit, prove_log};
 use crate::common::{BTC, Client, Harness};
 use crate::machine::{Claim, InputCommitment, Phase};
 use crate::types::Side;
@@ -46,6 +47,63 @@ fn the_step_that_halts_a_command_states_its_digest() {
     let statement = run(&GuestInput::new(binding(witness.continuation.units()), &witness, &input).encode()).unwrap();
     assert_eq!(statement.post, outcome.claim);
     assert!(statement.halt.is_some() && statement.halt == outcome.continuation.halted(), "{statement:?}");
+}
+
+#[test]
+fn a_step_from_halt_is_the_identity_at_any_index_from_the_halted_units_and_refused_below_them() {
+    let (witness, input, outcome) = unit_of(|unit| unit.outcome.continuation.halted().is_some());
+    let (seq, halted) = (input.sequenced().seq, outcome.continuation.units());
+    let log = order_log();
+    let mut inputs = Inputs::new(Selection::At([(seq, halted), (seq, halted + 5)].into()));
+    let given: Vec<StepInput> = log
+        .iter()
+        .flat_map(|sequenced| {
+            inputs.command(&CommandInput::new(sequenced.clone(), None), sequenced.seq % 2 == 1, binding(0)).unwrap()
+        })
+        .collect();
+    inputs.finish().expect("both steps past HALT are given");
+    assert_eq!(
+        given.iter().map(|step| (step.unit, step.kind.as_str())).collect::<Vec<_>>(),
+        [(halted, "halted"), (halted + 5, "halted")]
+    );
+    for step in &given {
+        let statement = Statement::decode(&step.statement).unwrap();
+        assert_eq!((statement.pre, statement.binding.step), (statement.post, step.unit), "the identity");
+        assert_eq!(statement.halt, outcome.continuation.halted());
+        assert_eq!(run(&step.input), Ok(statement));
+    }
+    let mut below = GuestInput::decode(&given[0].input).unwrap();
+    below.binding.step = halted - 1;
+    assert_eq!(run(&below.encode()), Err(GuestError::StepIndex { step: halted - 1, units: halted }));
+    assert!(witness.continuation.halted().is_none(), "the unit before HALT runs");
+}
+
+#[test]
+fn a_posted_key_no_leaf_is_keyed_by_lists_nothing() {
+    let (witness, input, outcome) = order_unit();
+    let mut guest = GuestInput::new(binding(witness.continuation.units()), &witness, &input);
+    let bogus = [Listed::Key { collection: "bogus".into(), key: "0".into() }];
+    let malformed_account = [Listed::Key { collection: "accounts".into(), key: "not an address".into() }];
+    for listed in [&bogus[..], &malformed_account[..]] {
+        guest.lists[1] = serde_json::to_vec(listed).unwrap();
+        let statement = run(&guest.encode()).expect("the honest list proves the step beside the uninterpretable key");
+        assert_eq!((statement.post, statement.weights), (outcome.claim, [outcome.weights[0], 0]));
+        assert_eq!(statement.lists[1], keccak256(&guest.lists[1]));
+    }
+}
+
+#[test]
+fn a_canonical_command_its_state_cannot_sequence_is_stated_malformed() {
+    let (witness, input, _) = unit_of(|unit| unit.outcome.report.phase == Phase::Begin);
+    let guest = GuestInput::new(binding(witness.continuation.units()), &witness, &input);
+    let earlier = Sequenced { ts: 0, ..input.sequenced().clone() };
+    let command = serde_json::to_vec(&earlier).unwrap();
+    let mut reseated = reseated(&witness, &command);
+    reseated.continuation.ts = 0;
+    reseated.claim.continuation = reseated.continuation.hash();
+    let posted = GuestInput { command, witness: reseated.encode(), ..guest };
+    let statement = run(&posted.encode()).expect("stated");
+    assert!(statement.malformed, "a stamp before the state's clock: {statement:?}");
 }
 
 #[test]
@@ -178,17 +236,23 @@ fn reseated(witness: &Witness, command: &[u8]) -> Witness {
     reseated
 }
 
-/// The witness, input and outcome of the first unit of a BTC order at the latest version that `wanted` picks.
-fn unit_of(wanted: impl Fn(&crate::common::witness::Unit<'_>) -> bool) -> (Witness, CommandInput, Outcome) {
+/// A log at the latest version that ends with a BTC order.
+fn order_log() -> Vec<Sequenced> {
     let mut h = Harness::emitting_at(ProtocolVersion::LATEST, 1_000_000);
     let client = Client::new(11);
     attest(&mut h, &client);
     fund(&mut h, &client, "50000");
     h.price(BTC, "100000");
     trade(&mut h, &client, BTC, Side::Buy, "0.1", "100000");
+    h.log
+}
+
+/// The witness, input and outcome of the first unit of a BTC order at the latest version that `wanted` picks.
+fn unit_of(wanted: impl Fn(&Unit<'_>) -> bool) -> (Witness, CommandInput, Outcome) {
+    let log = order_log();
     let mut found = None;
-    prove_log(&h.log, |unit| {
-        let order = matches!(unit.input.sequenced().cmd, crate::command::Command::AccessOrder { .. });
+    prove_log(&log, |unit| {
+        let order = matches!(unit.input.sequenced().cmd, Command::AccessOrder { .. });
         if found.is_none() && order && wanted(unit) {
             found = Some((unit.witness.clone(), unit.input.clone(), unit.outcome.clone()));
         }

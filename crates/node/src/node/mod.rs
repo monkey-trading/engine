@@ -47,6 +47,7 @@ pub(crate) mod required;
 #[cfg(test)]
 use recovery::read_log_and_history_authorities;
 mod registration;
+mod release_program;
 mod signer_history;
 mod wiring;
 pub(crate) use preflight::governance_preflight;

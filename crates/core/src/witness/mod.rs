@@ -41,6 +41,8 @@ pub use classes::{Class, LeafKind, collection_kind};
 pub use part::{OffPath, Part};
 pub use view::Keep;
 
+pub(crate) use reads::leaf_key;
+
 pub use crate::tracked::Missing;
 
 use std::collections::BTreeSet;

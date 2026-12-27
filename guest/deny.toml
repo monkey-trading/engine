@@ -1,0 +1,79 @@
+# Supply-chain checks via cargo-deny for the replay dispute guest's two workspaces, `guest/program` and `guest/host`:
+# the workspace's `deny.toml`, with each change it needs said where it is made. Keep the two in step.
+#
+# Run locally from the repository's root with
+# `cargo deny --manifest-path guest/<program|host>/Cargo.toml --config guest/deny.toml check`. CI's cargo-deny job runs
+# the same commands.
+
+[graph]
+all-features = true
+
+[advisories]
+db-urls = ["https://github.com/RustSec/advisory-db"]
+yanked = "warn"
+# Unmaintained notices on transitive crates surface in the log but do not gate CI. Promote to
+# "transitive" once the dependency tree allows it.
+unmaintained = "none"
+# Every entry needs a reason, a removal condition, and an `expires YYYY-MM-DD` on its own line, so
+# an ignore can't quietly become permanent.
+ignore = [
+    # rsa: the Marvin timing attack recovers a private key from decryption or signing timings.
+    # Outside tests, engine-verify only verifies RSASSA-PSS signatures with the vendor's public keys,
+    # so no private key is loaded; its tests sign with throwaway keys. Remove when a patched rsa
+    # release ships, or if non-test code starts using an rsa private key.
+    # expires 2027-04-30
+    { id = "RUSTSEC-2023-0071", reason = "rsa is used only to verify signatures with public keys" },
+    # The guest only. crypto-bigint 0.5: timings of operations meant to run in constant time vary. SP1's executor
+    # and prover take it through `sp1-curves`' k256, for the guest host alone, which proves and verifies public
+    # statements and holds no secret. Remove when SP1 moves to a patched crypto-bigint (0.7.6 or later).
+    # expires 2027-06-30
+    { id = "RUSTSEC-2026-0387", reason = "the guest host holds no secret for a timing to leak" },
+    # The guest only. curve25519-dalek 4: on the AVX-512 backend, an Edwards or Ristretto computation with an
+    # attacker-chosen point can be wrong. SP1's executor and prover take it through `sp1-curves`, for the guest host
+    # alone, whose ed25519 precompile the guest never calls. Remove when SP1 moves to curve25519-dalek 5.1 or later.
+    # expires 2027-06-30
+    { id = "RUSTSEC-2026-0620", reason = "the guest never calls the ed25519 precompile" },
+]
+
+[licenses]
+# SPDX expressions allowed workspace-wide. Add entries with a comment saying which crate needs it,
+# so reviewers don't have to re-derive why each was accepted.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    # webpki-roots: Mozilla's CA bundle, compiled in so venue feeds and alert webhooks never trust the
+    # host's roots.
+    # webpki-root-certs: the same bundle as certificates, compiled in as the only TLS roots for the
+    # custody RPC; reqwest's rustls-platform-verifier also pulls it.
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.93
+
+[bans]
+# Wildcard semver from crates.io auto-picks any version; workspace path deps carry an explicit
+# version instead.
+wildcards = "deny"
+allow-wildcard-paths = true
+# Duplicate transitive versions are mostly outside our control: visible, not gating.
+multiple-versions = "warn"
+deny = []
+skip = []
+skip-tree = []
+
+[sources]
+# Only crates.io. Anything else is a supply-chain surface nobody has reviewed.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# The guest only: SP1's patched sha3 releases, which the guest's `[patch.crates-io]` names by commit.
+allow-git = ["https://github.com/sp1-patches/RustCrypto-hashes"]

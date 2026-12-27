@@ -7,7 +7,9 @@
 # target/guest-toolchain); it is pinned for Linux on x86_64 and macOS on Apple silicon only. Cargo is the image's
 # pinned toolchain's (`scripts/pinned-rust.sh`), so its unit hashes do not follow the caller's. The build maps the
 # checkout, Cargo's home and the toolchain to fixed names, so a commit builds to the same bytes from any checkout path
-# on one platform; the release builds it twice and fails if the two differ.
+# on one platform; the release builds it twice and fails if the two differ. Cargo hashes the path of a dependency
+# outside the workspace, engine-core's, into each crate's symbol names, so the build reads the checkout through a link
+# at one fixed path, /tmp/engine-guest-checkout, which one build at a time holds.
 #
 # Needs curl, tar and rustup with the pinned toolchain (`rustup toolchain install "$(scripts/pinned-rust.sh)"
 # --profile minimal`).
@@ -46,6 +48,12 @@ if [[ "$(cat "$toolchain/.sha256" 2>/dev/null)" != "$sha256" ]]; then
 fi
 
 cargo_toolchain="$("$root/scripts/pinned-rust.sh")"
+fixed=/tmp/engine-guest-checkout
+if [[ -e "$fixed" && ! -L "$fixed" ]]; then
+  echo "build-guest: $fixed is not a link; remove it so the build can read the checkout through it" >&2
+  exit 1
+fi
+ln -sfn "$root" "$fixed"
 # The flags `sp1-build` sets: atomics lowered to plain loads and stores, SP1's image base
 # (`sp1_primitives::consts::STACK_TOP`, 0x7800_0000), a panic that aborts, the custom `getrandom` backend the engine
 # never calls, and its scheduling. Then the path maps. CARGO_ENCODED_RUSTFLAGS separates flags with 0x1f, so a path
@@ -54,11 +62,16 @@ sep=$'\x1f'
 flags="-C${sep}passes=lower-atomic${sep}-C${sep}link-arg=--image-base=2013265920${sep}-C${sep}panic=abort"
 flags+="${sep}--cfg${sep}getrandom_backend=\"custom\""
 flags+="${sep}-C${sep}llvm-args=-misched-prera-direction=bottomup${sep}-C${sep}llvm-args=-misched-postra-direction=bottomup"
-flags+="${sep}--remap-path-prefix=$root=/engine${sep}--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+flags+="${sep}--remap-path-prefix=$fixed=/engine${sep}--remap-path-prefix=$root=/engine"
+flags+="${sep}--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
 flags+="${sep}--remap-path-prefix=$toolchain=/toolchain"
 RUSTC="$toolchain/bin/rustc" RUSTC_BOOTSTRAP=1 CARGO_ENCODED_RUSTFLAGS="$flags" \
-  cargo "+$cargo_toolchain" build --manifest-path "$root/guest/program/Cargo.toml" --release --locked \
+  cargo "+$cargo_toolchain" build --manifest-path "$fixed/guest/program/Cargo.toml" --release --locked \
   --target riscv64im-succinct-zkvm-elf --target-dir "$target_dir"
+if [[ "$(readlink "$fixed")" != "$root" ]]; then
+  echo "build-guest: another build moved $fixed to $(readlink "$fixed") during this one; build again" >&2
+  exit 1
+fi
 
 mkdir -p "$out"
 cp "$target_dir/riscv64im-succinct-zkvm-elf/release/engine-guest" "$out/engine-guest"
