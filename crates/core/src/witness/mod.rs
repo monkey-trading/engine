@@ -25,10 +25,10 @@
 //! version before `V116`, whose root commits no count; a unit of an activation's walks, `V116`'s, which writes each
 //! account's first count leaf from orders and markouts that no earlier root bounds, `V114`'s, which an activation from
 //! before `V114` runs before it, and `V119`'s, which builds the custody indexes from every receipt once any `V118`
-//! snapshot split the activation also runs is done; and a unit that changes custody state, `V119`'s activation among
-//! them: before `V119` the exit terms read every receipt, and from it a step cannot yet show that the custody indexes'
-//! entries a custody command walks are all there are, though one that moves only a withdrawal's queue tickets and head
-//! is proven.
+//! snapshot split the activation also runs is done; and a unit that changes custody state or the exit terms, `V119`'s
+//! activation among them: before `V119` the exit terms read every receipt, and from it a step cannot yet show that the
+//! custody indexes' entries a custody command walks are all there are, though one that moves only a withdrawal's queue
+//! tickets and head is proven.
 
 mod build;
 mod classes;
@@ -328,7 +328,7 @@ impl Witness {
     ///   to one, or leaves out what its lists or the unit need
     /// - a unit of an activation's walks, or under a version before `V116`
     /// - a unit read that the kind of leaf it reads does not allow, or whose answer the witness does not decide
-    /// - a unit that changes custody state
+    /// - a unit that changes custody state or the exit terms
     /// - as `Engine::step`
     pub fn step(self, input: &CommandInput) -> Result<Outcome, WitnessError> {
         self.step_under(input, Horizon::RELEASE)
@@ -353,12 +353,15 @@ impl Witness {
         }
         let checked = state::check(&engine, &self, returns.unwrap_or(self.claim.root))?;
         let (frontier, indexed) = (engine.custody_checkpoint, engine.custody_indexes.is_some());
+        let terms = engine.custody_indexes.as_ref().map(|custody| custody.terms.clone());
         let standing = Standing { root: Some(self.claim.root), at_point: returns.is_some() };
         let (continuation, report) = engine.step_at(self.continuation, input, standing)?;
         reads::check(&engine, &report.reads.reads, &checked, &self.part)?;
-        // The exit terms count the finalised frontier's deposits too, and `V119`'s activation moves them from every
-        // receipt to the committed custody indexes it starts.
-        if engine.custody_checkpoint != frontier || engine.custody_indexes.is_some() != indexed {
+        // The exit terms count the finalised frontier's deposits too, `V119`'s activation moves them from every receipt
+        // to the committed custody indexes it starts, and the exit terms' refresh sets them in a unit of its own, which
+        // changes no receipt: the part writes none of the exit terms leaf.
+        let refreshed = engine.custody_indexes.as_ref().map(|custody| &custody.terms) != terms.as_ref();
+        if engine.custody_checkpoint != frontier || engine.custody_indexes.is_some() != indexed || refreshed {
             return Err(WitnessError::Custody);
         }
         let mut part = self.part;

@@ -272,6 +272,10 @@ async fn dev_scenario_the_launch_log_carries_monkey_and_awards_and_mirrors_the_s
     node.stop().await;
     let replayed = replay_path(&launch_dir).expect("the launch log replays");
     assert_eq!(replayed.engine.carried_from(), Some(file.source));
+    // `engine replay --micro-steps` runs every command of both logs again unit by unit, each carried part one entry a
+    // unit.
+    crate::micro_steps::replay_scenario(&alpha_dir).expect("every alpha command replays unit by unit");
+    crate::micro_steps::replay_scenario(&launch_dir).expect("every launch command replays unit by unit");
     let from = crate::carry::check_carried(&launch_dir, &alpha_dir).expect("the launch log carried the alpha's state");
     assert_eq!(from.source, file.source);
     let mut raised = file.clone();

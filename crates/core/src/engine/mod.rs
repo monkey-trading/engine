@@ -35,7 +35,7 @@ use crate::binary::BinaryBook;
 use crate::carry::{CarryProgress, CarrySource};
 use crate::close_spread::PendingCeiling;
 use crate::corporate::{CorporateEntitlement, SnapshotSplit};
-use crate::deposits::{CustodyCheckpoint, LegacyDeposit, RecordedDeposit, ReversedDeposits};
+use crate::deposits::{CustodyCheckpoint, LegacyDeposit, RecordedDeposit, Repayment, ReversedDeposits};
 use crate::election::OperatorElection;
 use crate::emissions::{EmissionLedger, Emissions, PeriodResult, TokenUnits};
 use crate::governance::Governance;
@@ -297,6 +297,14 @@ pub struct Engine {
     /// (`admin::activation`).
     #[serde(skip)]
     pub(crate) migration: Option<Migration>,
+    /// From `V83`, the repayment a credit just started, which its command does last: its dispatch walks it
+    /// (`Engine::custody_tail`), so between units it is the continuation's.
+    #[serde(skip)]
+    pub(crate) deferred_repayment: Option<Repayment>,
+    /// From `V119`, whether the command changed a receipt or the frontier, so its dispatch refreshes the exit terms at
+    /// its end (`Engine::refresh_terms`): between units it is the continuation's.
+    #[serde(skip)]
+    pub(crate) terms_stale: bool,
     /// The state tree as of the last root under `V9`, or what remains of it once a node has taken it.
     #[serde(skip)]
     pub(crate) tree: Tree,

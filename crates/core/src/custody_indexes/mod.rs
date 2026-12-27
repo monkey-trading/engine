@@ -18,6 +18,8 @@ pub(crate) mod coverage;
 pub(crate) use coverage::{ReceiptCoverage, TermsFrontier};
 mod naming;
 pub(crate) use naming::Naming;
+mod refresh;
+pub(crate) use refresh::TermsRefresh;
 mod touched;
 pub(crate) use touched::CustodyTouched;
 
@@ -90,8 +92,9 @@ impl Engine {
         }
     }
 
-    /// From `V119`, after a receipt or the frontier changed, refreshes the exit terms' frontier the root commits; a
-    /// build under way names it in its last units.
+    /// From `V119`, refreshes the exit terms' frontier the root commits, whole, as the activation's build starts; the
+    /// build's last units name it, and a command that changes a receipt or the frontier refreshes it in its walk
+    /// (`refresh_terms`).
     pub(crate) fn refresh_exit_frontier(&mut self) {
         let base = self.custody_checkpoint.map_or(0, |checkpoint| checkpoint.deposit_count);
         let version = self.protocol_version;

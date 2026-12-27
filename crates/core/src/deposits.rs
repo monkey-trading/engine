@@ -12,12 +12,16 @@ use crate::event::{Event, Events};
 use crate::types::AccountId;
 mod cash;
 mod conflicts;
+mod frontier;
 mod legacy;
 mod reorganisation;
 mod replacement;
 mod write_offs;
+pub(crate) use frontier::FrontierAdvance;
 pub use legacy::{LegacyDeposit, legacy_chain_reference};
 pub use reorganisation::ReceiptMove;
+pub(crate) use reorganisation::Reorganisation;
+pub(crate) use write_offs::Repayment;
 pub use write_offs::{ReversedDeposit, ReversedDeposits};
 
 /// The recipient of a vault deposit.
@@ -173,30 +177,6 @@ impl Engine {
         checkpoint.deposit_count.checked_add(above)
     }
 
-    /// Records the finalised frontier after every receipt below it has settled.
-    pub(crate) fn advance_custody_checkpoint(&mut self, checkpoint: CustodyCheckpoint, events: &mut Events) {
-        let pending_below = self.coverage_now().pending.first().cloned().is_some_and(|reference| {
-            self.deposits.get(&reference).expect("indexed receipt exists").receipt.block <= checkpoint.block
-        });
-        let invalid = !self.deposit_finality_enabled()
-            || checkpoint.block == u64::MAX
-            || checkpoint.block_hash == B256::ZERO
-            || self.custody_checkpoint.is_some_and(|old| {
-                checkpoint.block < old.block
-                    || checkpoint.deposit_count < old.deposit_count
-                    || (checkpoint.block == old.block && checkpoint != old)
-            })
-            || pending_below;
-        if invalid {
-            events.push(Event::AdminRejected { reason: "invalid custody finalised frontier".into() });
-            return;
-        }
-        let seq = self.last_seq.expect("custody frontiers are sequenced");
-        self.coverage_mut().cover_deposits_through(checkpoint.block, seq);
-        self.custody_checkpoint = Some(checkpoint);
-        self.refresh_exit_frontier();
-    }
-
     /// The recorded exact receipt, including terminal dispositions.
     pub fn recorded_deposit(&self, reference: &str) -> Option<&RecordedDeposit> {
         self.deposits.get(reference)
@@ -290,7 +270,7 @@ impl Engine {
             }
             self.move_deposit_cash(receipt, true, true)?;
             self.record_deposit(receipt, DepositStatus::Unfinalised, receipt.amount, None, events)?;
-            self.repay_write_off(receipt, events);
+            self.repay_write_off(receipt);
             return Ok(());
         }
         if let DepositUpdate::Credit { .. } = update {
@@ -315,7 +295,7 @@ impl Engine {
             }
             self.move_deposit_cash(receipt, true, true)?;
             self.record_deposit(receipt, DepositStatus::Unfinalised, receipt.amount, None, events)?;
-            self.repay_write_off(receipt, events);
+            self.repay_write_off(receipt);
             return Ok(());
         }
         let recorded = recorded.ok_or(DepositReject::UnknownReceipt)?;
@@ -362,7 +342,7 @@ impl Engine {
     /// - a zero block or transaction hash, or the last block number
     /// - an amount outside the protocol's input bounds
     /// - a different receipt recorded under its reference
-    fn check_subject(&self, receipt: &DepositReceipt) -> Result<(), DepositReject> {
+    pub(super) fn check_subject(&self, receipt: &DepositReceipt) -> Result<(), DepositReject> {
         if receipt.block_hash == B256::ZERO || receipt.tx_hash == B256::ZERO || receipt.block == u64::MAX {
             return Err(DepositReject::InvalidReceipt);
         }
@@ -428,7 +408,8 @@ impl Engine {
             principal_delta,
             uncredited: uncredited.map(|uncredited| uncredited.reason),
         });
-        self.refresh_exit_frontier();
+        // The command's dispatch refreshes the exit terms once its changes are done (`Engine::refresh_terms`).
+        self.note_terms_stale();
         Ok(())
     }
 }

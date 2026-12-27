@@ -105,4 +105,58 @@ fn the_parts_carry_at_most_the_batch_bound_each_in_increasing_order() {
     let events = carry(&mut h, &parts);
     assert_eq!(events[0], Event::StateCarried(totals));
     assert_eq!(h.engine.staked_balances(), alpha.engine.staked_balances());
+    // Unit by unit, each entry is checked in a unit, then added in one.
+    let stepped = common::micro::replay_both_ways(&h.log);
+    let dispatch = stepped.iter().map(|command| command.units_in(engine_core::machine::Phase::Dispatch)).max();
+    assert!(dispatch >= Some(2 * MAX_CARRY_ENTRIES), "{dispatch:?}");
+}
+
+/// A carried part's entries naming a place no unit can go on from are refused before they change anything, and the
+/// walk the part starts steps.
+#[test]
+fn a_carried_part_no_unit_can_go_on_from_is_refused() {
+    use common::micro::{at_phase, copy, with_walk};
+    use engine_core::command::{AdminCommand, Command, Sequenced};
+    use engine_core::machine::{CommandInput, Phase, StepError};
+    use serde_json::json;
+    let alpha = source();
+    let (parts, _) = alpha.engine.carry_parts(ProtocolVersion::V90).expect("the source carries");
+    let mut h = destination(&alpha);
+    carry(&mut h, &parts[..1]);
+    let CarryPart::Entitlements { entries } = &parts[1] else { panic!("entitlements follow Begin: {:?}", parts[1]) };
+    let entitled = h.engine.carry_progress().expect("a carry under way").emissions.entitled;
+    let cmd = Command::Admin(AdminCommand::CarryState(parts[1].clone()));
+    let mut engine = copy(&h.engine);
+    let input = CommandInput::new(Sequenced { seq: h.log.len() as u64, ts: h.ts, cmd }, None);
+    let honest = at_phase(&mut engine, &input, Phase::Dispatch);
+    let root = engine.state_root();
+    // Once every entry is checked, the walk holds the last account and the sum of them all.
+    let last = entries.last().map(|entry| entry.account);
+    let sum = entries.iter().map(|entry| entry.amount.0).sum::<u128>().to_string();
+    let checked = json!({ "at": 0, "checked": true, "last": last, "total": sum });
+    let cases = [
+        (
+            "a walk past the part's entries",
+            json!({ "at": entries.len() + 1, "checked": true, "last": last, "total": sum }),
+        ),
+        ("a sum other than its entries'", json!({ "at": 0, "total": (entitled.0 + 1).to_string() })),
+    ];
+    for (case, walk) in cases {
+        let refused = engine.step(with_walk(&honest, "carry", &walk), &input).map(|(_, report)| report);
+        assert_eq!(refused, Err(StepError::Malformed), "{case}");
+        assert_eq!(engine.state_root(), root, "{case} changes nothing");
+    }
+    engine.step(with_walk(&honest, "carry", &json!({ "at": 0 })), &input).expect("a walk a unit can go on from");
+    let mut engine = copy(&h.engine);
+    let honest = at_phase(&mut engine, &input, Phase::Dispatch);
+    engine.step(with_walk(&honest, "carry", &checked), &input).expect("a checked walk a unit can go on from");
+    // The same checked walk of a part whose first entry's proof fails: its first unit would refuse the part.
+    let mut forged = entries.clone();
+    forged[0].siblings.push(B256::repeat_byte(0x99));
+    let cmd = Command::Admin(AdminCommand::CarryState(CarryPart::Entitlements { entries: forged }));
+    let input = CommandInput::new(Sequenced { seq: h.log.len() as u64, ts: h.ts, cmd }, None);
+    let mut engine = copy(&h.engine);
+    let honest = at_phase(&mut engine, &input, Phase::Dispatch);
+    let refused = engine.step(with_walk(&honest, "carry", &checked), &input).map(|(_, report)| report);
+    assert_eq!(refused, Err(StepError::Malformed), "a checked walk adding an entry that does not prove");
 }

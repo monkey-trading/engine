@@ -2,10 +2,12 @@
 //! (`program`), each one unit but a walk, which takes one member a unit: an account of the emission close's passes,
 //! a market of the stress refresh, a withdrawal approval, a note payment, a holding of the notes' accrual, an account,
 //! award or staker of a staking epoch close, an award an approval compares, an account of the toxicity history's clamp
-//! a `SetParams` makes, a holder, debtor's bet or strike of the binary settlement, and a holder of a snapshot `V118`'s
-//! activation splits. A phase's price walks, fills, close-outs, orders and admin commands' walks are tasks on a stack
-//! instead, each taking one member a unit (`work`). The live path runs every unit of a command in one call and keeps
-//! nothing between them but the phase, `apply`'s locals, which hold the walks under way, and the stack.
+//! a `SetParams` makes, a holder, debtor's bet or strike of the binary settlement, a holder of a snapshot `V118`'s
+//! activation splits, a receipt a finalised frontier covers, a move of a reorganisation, a missing run, recorded
+//! principal or gap the exit terms' refresh takes, a deposit a repayment walks, an election due before the command,
+//! and an entry of a carried part. A phase's price walks, fills, close-outs, orders and admin commands' walks are tasks
+//! on a stack instead, each taking one member a unit (`work`). The live path runs every unit of a command in one call
+//! and keeps nothing between them but the phase, `apply`'s locals, which hold the walks under way, and the stack.
 //!
 //! `Engine::step` runs one unit from a committed machine state: the state the root commits and a `Continuation`,
 //! which holds everything else a later unit reads, under the latest version's root (`classes`). A command starts at INIT(seq, ts, I) and reads its input in
@@ -20,6 +22,7 @@ mod driver;
 mod early;
 mod horizon;
 mod input;
+mod locals;
 mod program;
 mod reads;
 mod stream;
@@ -31,6 +34,8 @@ pub use digest::{ENTRY_CHUNK, EntryDigest};
 pub(crate) use horizon::{Guard, Mode, RestoreStates, Standing, Unit};
 pub use horizon::{Horizon, TAIL_UNITS_PER_FILLED_ACCOUNT, TRACE_HORIZON, TRACE_RESERVE};
 pub use input::{CommandInput, INPUT_CHUNK, InputCommitment, verify_chunk};
+pub(crate) use locals::Locals;
+use locals::changes_receipts;
 pub(crate) use program::is_admin;
 pub use reads::{Read, ReadMode, UnitReads};
 pub use stream::EVENT_BYTES_PER_UNIT;
@@ -42,18 +47,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
 use crate::admin::activation::Migration;
-use crate::binary::BinarySettlement;
-use crate::command::{Command, Sequenced};
-use crate::corporate::TimelineWalk;
-use crate::emissions::EmissionClose;
+use crate::command::Sequenced;
 use crate::engine::SequenceError;
 use crate::event::{Event, Events};
-use crate::governance::VotedWalk;
 use crate::machine::stream::Stream;
 use crate::machine::work::Work;
-use crate::notes::{NotesSettle, TermsChange};
-use crate::staking::StakingClose;
-use crate::stress::StressRefresh;
 use crate::types::{AccountId, MarketId, Millis};
 
 /// The phases of a command, in the order they run.
@@ -144,67 +142,6 @@ pub struct Frame {
     pub cursor: Option<Cursor>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub left: u64,
-}
-
-/// What `apply` keeps across its phases.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Locals {
-    /// The engine's time before the command, which the phases after `Begin` measure from.
-    #[serde(default)]
-    pub(crate) last_now: Millis,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) notes_behind: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) staking_activation: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) corporate_margin: bool,
-    /// A benchmark batch's or an activation's outcome, applied before the catch-up and reported by the dispatch.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) early_outcome: Option<Event>,
-    /// The emission close under way: the weights, their total and what is allocated.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) emission: Option<EmissionClose>,
-    /// The stress refresh under way: its NAV and the admin outcome it re-appends.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) stress: Option<StressRefresh>,
-    /// The notes' accrual to the epochs' ends passed and the change of terms due, under way before the command acts.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) notes: Option<NotesSettle>,
-    /// The staking epochs' closes under way: before the command acts, or after the activation that changes their
-    /// reserves.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) staking: Option<StakingClose>,
-    /// A passed change's walk under way in its dispatch: its award's search for the advisory, or the accrual before
-    /// its terms are set at once.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) voted: Option<VotedWalk>,
-    /// The change of the notes' terms due after the command, under way.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) note_terms: Option<TermsChange>,
-    /// The settlement of the binaries past their expiry, under way.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) binaries: Option<BinarySettlement>,
-    /// From `V120`, once the timeline's phase is done, how many boundaries it began and when the first was, which the
-    /// horizon guard reads (`horizon`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) timeline: Option<TimelineWalk>,
-    /// From `V120`, in `apply` alone, the boundary counted from one at whose start the horizon guard defers the
-    /// command, which the timeline takes as it begins (`horizon`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) defer_at: Option<u64>,
-}
-
-impl Locals {
-    /// Whether each walk under way is one of `phase`, `cmd`'s: the staking closes' in an activation's early phase too.
-    fn walks_fit(&self, phase: Phase, cmd: &Command) -> bool {
-        let activation_close = phase == Phase::Early && self.staking_activation;
-        (self.notes.is_none() || phase == Phase::NotesSettle)
-            && (self.staking.is_none() || phase == Phase::StakingClose || activation_close)
-            && (self.voted.is_none() || (phase == Phase::Dispatch && matches!(cmd, Command::ApplyProposal(_))))
-            && (self.note_terms.is_none() || phase == Phase::NoteTerms)
-            && (self.binaries.is_none() || phase == Phase::Binaries)
-    }
 }
 
 /// How a resumable walk's unit left it: with members left, or done with what it yields.
@@ -423,6 +360,7 @@ pub(crate) fn far_from_overflow(amount: Fixed) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::command::Command;
     use crate::engine::Engine;
 
     #[test]

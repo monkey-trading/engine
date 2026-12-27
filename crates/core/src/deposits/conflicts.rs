@@ -29,7 +29,7 @@ impl Engine {
     /// by id, which two live receipts at one id would alias. A settled (finalised) conflict refuses
     /// the new receipt: finality is final, and the custody adapter must resolve the collision. From
     /// `V83` any conflict refuses it: a receipt still canonical at another id moves there in the same
-    /// reorganisation (`reorganise_deposits`), and one the chain dropped reverses by its own `Reverse`,
+    /// reorganisation (`reorganise`), and one the chain dropped reverses by its own `Reverse`,
     /// so none is reversed for holding an id another claims.
     /// Error cases:
     /// - a conflicting receipt is finalised, or its credited principal can no longer be removed

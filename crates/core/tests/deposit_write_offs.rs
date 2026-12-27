@@ -79,8 +79,13 @@ fn a_deposit_reversed_at_the_head_and_included_again_repays_the_write_off() {
 
 #[test]
 fn every_credit_that_returns_the_deposit_repays_the_write_off_once() {
-    for path in ["credit", "reinstate", "retry", "replace", "reorganise"] {
-        let (mut h, second, second_old, written_off, (cash, house)) = reversed_at_a_loss(V83);
+    // Each repays a kept deposit a unit (`replays_repaying`), but for a reorganisation before `V119`, whose moves,
+    // its repayment among them, take one unit until the custody indexes are committed.
+    for (path, version) in ["credit", "reinstate", "retry", "replace", "reorganise"]
+        .into_iter()
+        .flat_map(|path| [(path, V83), (path, ProtocolVersion::LATEST)])
+    {
+        let (mut h, second, second_old, written_off, (cash, house)) = reversed_at_a_loss(version);
         let events = match path {
             // The deposit returns in another block while the source is down, waits uncredited, and moves
             // again, screened clear, to a third block: alone, or as a reorganisation's move.
@@ -128,6 +133,29 @@ fn every_credit_that_returns_the_deposit_repays_the_write_off_once() {
         let finalise = DepositUpdate::Finalise { receipt: live.receipt, observed_at_seq: live.updated_at_seq };
         let events = h.cmd(Command::CustodyDeposit(Box::new(finalise)));
         assert_eq!((repaid(&events), h.balance(second.account)), (None, cash), "{path}");
+        replays_repaying(&h, path != "reorganise" || version == ProtocolVersion::LATEST);
+    }
+}
+
+/// Replays `h`'s log whole and unit by unit to the same events, roots and digests: each command that repays a
+/// write-off takes more than one unit at its dispatch when `split`, and none reads more than every listed market
+/// and 64 entries.
+fn replays_repaying(h: &Harness, split: bool) {
+    let stepped = common::micro::replay_both_ways(&h.log);
+    let bound = h.engine.markets().len() as u64 + 64;
+    let repaying: Vec<_> = stepped
+        .iter()
+        .filter(|command| command.events.iter().any(|event| matches!(event, Event::WriteOffRepaid { .. })))
+        .collect();
+    assert!(!repaying.is_empty(), "a credit repays the write-off");
+    for command in repaying {
+        let dispatch = engine_core::machine::Phase::Dispatch;
+        assert!(
+            !split || command.units_in(dispatch) > 1,
+            "the repayment walks the kept deposits: {:?}",
+            command.phases
+        );
+        assert!(command.largest_read_in[&dispatch] <= bound, "{:?}", command.largest_read_in);
     }
 }
 
@@ -288,6 +316,7 @@ fn a_write_off_across_two_deposits_that_lose_their_credit_together_is_repaid_by_
     }
     assert_eq!(repaid_total, written_off[0]);
     assert_eq!(h.balance(client.account), cash);
+    replays_repaying(&h, true);
 }
 
 #[test]

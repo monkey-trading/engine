@@ -188,6 +188,8 @@ async fn dev_scenario_stakers_elect_the_key_that_signs_from_the_effective_time()
     let replayed = replay_path(&dir).expect("the log replays");
     assert_eq!(replayed.engine.operator().copied(), operator);
     assert_eq!(replayed.engine.operator_election().last, Some(election));
+    // `engine replay --micro-steps` runs every command again unit by unit, the elections a command takes one a unit.
+    crate::micro_steps::replay_scenario(&dir).expect("every command replays unit by unit");
 }
 
 /// The scenario's development registry parameters, which #360 replaces for production, and the

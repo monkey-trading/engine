@@ -20,9 +20,11 @@
 use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
-use crate::deposits::{DepositBeneficiary, DepositReceipt};
+use crate::command::Command;
+use crate::deposits::{DepositBeneficiary, DepositReceipt, DepositStatus, DepositUpdate};
 use crate::engine::Engine;
 use crate::event::{Event, Events};
+use crate::machine::{Progress, far_from_overflow};
 use crate::merkle::Relaid;
 use crate::protocol::ProtocolVersion;
 use crate::types::AccountId;
@@ -34,6 +36,26 @@ use crate::types::AccountId;
 #[serde(deny_unknown_fields)]
 pub struct ReversedDeposits {
     pub deposits: Vec<ReversedDeposit>,
+}
+
+/// A kept deposit's repayment under way, from its credit of `principal` in `transaction`: where the walk is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Repayment {
+    pub(crate) account: AccountId,
+    pub(crate) transaction: String,
+    pub(crate) principal: Fixed,
+    pub(crate) step: RepayStep,
+}
+
+/// Where a repayment is: finding the kept deposit, repaying from it on with what it has paid and has left, or
+/// moving each deposit after it down a place with what the released deposit's count kept.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum RepayStep {
+    Find { at: u64 },
+    Repay { index: u64, at: u64, paid: Fixed, left: Fixed },
+    Shift { index: u64, at: u64, paid: Fixed, released: Fixed },
 }
 
 /// One deposit whose principal a reversal took, and what the house has written off against it since.
@@ -68,8 +90,11 @@ impl Engine {
                 principal: receipt.amount,
                 written_off: Fixed::ZERO,
             };
-            self.reversed_deposits.entry(account).or_default().deposits.push(kept);
-            self.record_reversed(account);
+            let kept_deposits = &mut self.reversed_deposits.entry(account).or_default().deposits;
+            kept_deposits.push(kept);
+            // Only the new place's leaf changes, beside the count its account's leaf holds.
+            let at = kept_deposits.len() as u64 - 1;
+            self.record_relaid(Relaid::Reversed(account, at));
         }
         Some(account)
     }
@@ -90,38 +115,160 @@ impl Engine {
     /// From `V83`, after `receipt`'s principal is credited: if it is a kept deposit of its account, with
     /// the same amount, releases it and repays the house the write-offs counted against it and the
     /// deposits kept after it, oldest first, up to its principal, taking that back out of the account's
-    /// emission result. What is left of its own count passes to the deposit kept before it.
-    pub(crate) fn repay_write_off(&mut self, receipt: &DepositReceipt, events: &mut Events) {
-        let DepositBeneficiary::Trader { account } = receipt.beneficiary else { return };
-        if self.protocol_version < ProtocolVersion::V83 {
-            return;
+    /// emission result. What is left of its own count passes to the deposit kept before it. The repayment
+    /// is the last thing its command does, so it waits for the dispatch to walk it (`Engine::custody_tail`).
+    pub(crate) fn repay_write_off(&mut self, receipt: &DepositReceipt) {
+        if let Some(repayment) = self.start_repayment(receipt) {
+            assert!(self.deferred_repayment.is_none(), "a command credits one receipt that may repay");
+            self.deferred_repayment = Some(repayment);
         }
-        let transaction = receipt.transaction_reference();
-        let is_kept =
-            |deposit: &ReversedDeposit| deposit.transaction == transaction && deposit.principal == receipt.amount;
-        let kept = self.reversed_deposits.get(&account).and_then(|reversed| reversed.deposits.iter().position(is_kept));
-        let Some(index) = kept else { return };
-        // Each deposit from `index` on moves down a place, the last place emptying.
-        self.record_reversed(account);
-        let deposits = &mut self.reversed_deposits.get_mut(&account).expect("found above").deposits;
-        let (mut amount, mut left) = (Fixed::ZERO, receipt.amount);
-        for later in &mut deposits[index..] {
-            let paid = left.min(later.written_off);
-            later.written_off -= paid;
-            (amount, left) = (amount + paid, left - paid);
+    }
+
+    /// The repayment `receipt`'s credit starts, if its account keeps any deposit: from `V83`, a trader's.
+    pub(crate) fn start_repayment(&self, receipt: &DepositReceipt) -> Option<Repayment> {
+        let DepositBeneficiary::Trader { account } = receipt.beneficiary else { return None };
+        if self.protocol_version < ProtocolVersion::V83 || !self.reversed_deposits.contains_key(&account) {
+            return None;
         }
-        let released = deposits.remove(index);
-        if let Some(earlier) = index.checked_sub(1).map(|earlier| &mut deposits[earlier]) {
-            earlier.written_off += released.written_off;
+        let (transaction, principal) = (receipt.transaction_reference(), receipt.amount);
+        Some(Repayment { account, transaction, principal, step: RepayStep::Find { at: 0 } })
+    }
+
+    /// Walks `repayment`: finds the kept deposit, repays from it on and moves each deposit after it down a place,
+    /// each one a unit when `stepping`. Done once the house is repaid, or at once when the deposit is not kept.
+    pub(crate) fn repay(&mut self, repayment: &mut Repayment, events: &mut Events, stepping: bool) -> Progress<()> {
+        let account = repayment.account;
+        loop {
+            let held = self.reversed_deposits.get(&account).map_or(0, |reversed| reversed.deposits.len());
+            match &mut repayment.step {
+                RepayStep::Find { at } => {
+                    let Some(deposit) = self.kept_deposit(account, *at) else { return Progress::Done(()) };
+                    if deposit.transaction == repayment.transaction && deposit.principal == repayment.principal {
+                        let (index, left) = (*at, repayment.principal);
+                        repayment.step = RepayStep::Repay { index, at: index, paid: Fixed::ZERO, left };
+                        continue;
+                    }
+                    *at += 1;
+                }
+                RepayStep::Repay { at, paid, left, .. } if *at < held as u64 => {
+                    let deposit = self.kept_deposit_mut(account, *at);
+                    let repaid = (*left).min(deposit.written_off);
+                    deposit.written_off -= repaid;
+                    (*paid, *left) = (*paid + repaid, *left - repaid);
+                    self.record_relaid(Relaid::Reversed(account, *at));
+                    *at += 1;
+                }
+                RepayStep::Repay { index, paid, .. } => {
+                    let released = self.kept_deposit(account, *index).expect("the kept deposit is held").written_off;
+                    let (index, paid) = (*index, *paid);
+                    repayment.step = RepayStep::Shift { index, at: index, paid, released };
+                    continue;
+                }
+                RepayStep::Shift { at, .. } if *at + 1 < held as u64 => {
+                    let later = self.kept_deposit(account, *at + 1).expect("a later deposit is held").clone();
+                    *self.kept_deposit_mut(account, *at) = later;
+                    self.record_relaid(Relaid::Reversed(account, *at));
+                    *at += 1;
+                }
+                RepayStep::Shift { index, paid, released, .. } => {
+                    self.release_kept(account, *index, *released);
+                    if paid.is_positive() {
+                        self.accounts.get_mut(&account).expect("a credited receipt's account exists").balance -= *paid;
+                        self.house_cash += *paid;
+                        self.record_period_result(account, Fixed::ZERO, -*paid);
+                        events.push(Event::WriteOffRepaid { account, amount: *paid });
+                    }
+                    return Progress::Done(());
+                }
+            }
+            if stepping {
+                return Progress::More;
+            }
         }
-        if deposits.is_empty() {
+    }
+
+    /// Drops `account`'s last kept deposit, each before it moved down a place, and passes `released`, what the
+    /// released deposit's count kept, to the deposit kept before it, at `index - 1`.
+    fn release_kept(&mut self, account: AccountId, index: u64, released: Fixed) {
+        let reversed = self.reversed_deposits.get_mut(&account).expect("the account keeps deposits");
+        reversed.deposits.pop();
+        let emptied = reversed.deposits.len() as u64;
+        if let Some(earlier) = index.checked_sub(1) {
+            reversed.deposits[earlier as usize].written_off += released;
+            self.record_relaid(Relaid::Reversed(account, earlier));
+        }
+        self.record_relaid(Relaid::Reversed(account, emptied));
+        if self.reversed_deposits.get(&account).is_some_and(|reversed| reversed.deposits.is_empty()) {
             self.reversed_deposits.remove(&account);
         }
-        if amount.is_positive() {
-            self.accounts.get_mut(&account).expect("a credited receipt's account exists").balance -= amount;
-            self.house_cash += amount;
-            self.record_period_result(account, Fixed::ZERO, -amount);
-            events.push(Event::WriteOffRepaid { account, amount });
+    }
+
+    /// `account`'s deposit kept at `at`, if any.
+    fn kept_deposit(&self, account: AccountId, at: u64) -> Option<&ReversedDeposit> {
+        self.reversed_deposits.get(&account).and_then(|reversed| reversed.deposits.get(usize::try_from(at).ok()?))
+    }
+
+    /// `account`'s deposit kept at `at`, for change.
+    fn kept_deposit_mut(&mut self, account: AccountId, at: u64) -> &mut ReversedDeposit {
+        let reversed = self.reversed_deposits.get_mut(&account).expect("the account keeps deposits");
+        &mut reversed.deposits[at as usize]
+    }
+
+    /// The receipt whose credit `cmd` may repay a write-off from: a credit's, reinstatement's or replacement's, or the
+    /// receipt a screening retry credits.
+    pub(crate) fn repaying_receipt(&self, cmd: &Command) -> Option<DepositReceipt> {
+        let updated = |update: &DepositUpdate| match update {
+            DepositUpdate::Credit { receipt } | DepositUpdate::Reinstate { receipt, .. } => Some(receipt.clone()),
+            DepositUpdate::Replace { replacement, .. } => Some(replacement.clone()),
+            DepositUpdate::Finalise { .. } | DepositUpdate::Reverse { .. } => None,
+        };
+        match cmd {
+            Command::CustodyDeposit(update) | Command::AccessCustodyReplacement { update, .. } => updated(update),
+            Command::AccessCustodyDeposit { receipt, .. } => Some(receipt.clone()),
+            Command::RetryDepositScreening { chain_ref, .. } => {
+                self.deposits.get(chain_ref).map(|recorded| recorded.receipt.clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether a repayment under way can go on here, for `receipt`, the receipt whose credit started it: its
+    /// account, transaction and principal are the receipt's, recorded as itself, live and credited; found, the kept
+    /// deposit is still where it was found, unless every deposit after it has moved down; past the first deposit it
+    /// repays from or moves, since a unit takes that one before it yields; and what it has repaid and has left sum to
+    /// its principal.
+    pub(crate) fn admits_repayment(&self, repayment: &Repayment, receipt: &DepositReceipt) -> bool {
+        let credited = self.deposits.get(&receipt.reference()).is_some_and(|recorded| {
+            recorded.receipt == *receipt && recorded.status != DepositStatus::Reversed && recorded.uncredited.is_none()
+        });
+        let started = self.start_repayment(receipt).is_some_and(|started| {
+            (started.account, &started.transaction, started.principal)
+                == (repayment.account, &repayment.transaction, repayment.principal)
+        });
+        if !credited || !started {
+            return false;
+        }
+        let account = repayment.account;
+        let held = self.reversed_deposits.get(&account).map_or(0, |reversed| reversed.deposits.len()) as u64;
+        let is_kept = |at: u64| {
+            self.kept_deposit(account, at).is_some_and(|deposit| {
+                deposit.transaction == repayment.transaction && deposit.principal == repayment.principal
+            })
+        };
+        let sums = |paid: Fixed, rest: Fixed| {
+            !paid.is_negative()
+                && !rest.is_negative()
+                && paid.raw().checked_add(rest.raw()) == Some(repayment.principal.raw())
+        };
+        match &repayment.step {
+            RepayStep::Find { at } => *at <= held,
+            RepayStep::Repay { index, at, paid, left } => {
+                is_kept(*index) && index < at && *at <= held && sums(*paid, *left)
+            }
+            RepayStep::Shift { index, at, paid, released } => {
+                let paid_fits = !paid.is_negative() && *paid <= repayment.principal;
+                index < at && *at < held && paid_fits && !released.is_negative() && far_from_overflow(*released)
+            }
         }
     }
 }

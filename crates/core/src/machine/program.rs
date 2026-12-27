@@ -54,24 +54,32 @@ impl Engine {
     /// drops.
     fn begin(&mut self, run: &mut Run<'_>) -> Flow {
         let sequenced = run.cmd;
-        // Each command checks the accounts its fills touched before it returns, on every path that may follow a fill.
-        assert!(self.filled_accounts.is_empty(), "each command checks the accounts its fills touched");
-        if is_admin(&sequenced.cmd) {
-            run.events.start_hold();
+        if run.program.locals.elections.is_none() {
+            // Each command checks the accounts its fills touched before it returns, on every path that may follow a
+            // fill.
+            assert!(self.filled_accounts.is_empty(), "each command checks the accounts its fills touched");
+            if is_admin(&sequenced.cmd) {
+                run.events.start_hold();
+            }
+            self.ensure_hot_indexes();
+            self.derived = DerivedOutput::default();
+            self.fill_times.clear();
+            self.last_seq = Some(sequenced.seq);
+            run.program.locals.last_now = self.now;
+            self.now = sequenced.ts;
+            self.command_ms = sequenced.ts;
+            // From `V50` the time since the last command was served under the office it left, before
+            // this command's handover moves it.
+            self.accrue_time_in_office(run.program.locals.last_now);
         }
-        self.ensure_hot_indexes();
-        self.derived = DerivedOutput::default();
-        self.fill_times.clear();
-        self.last_seq = Some(sequenced.seq);
-        let last_now = self.now;
-        run.program.locals.last_now = last_now;
-        self.now = sequenced.ts;
-        self.command_ms = sequenced.ts;
-        // From `V50` the time since the last command was served under the office it left, before
-        // this command's handover moves it.
-        self.accrue_time_in_office(last_now);
-        // From `V35` a rotation whose notice has run hands over before the command is authorised.
-        self.apply_due_rotation(sequenced.ts, &mut run.events);
+        // From `V35` a rotation whose notice has run hands over before the command is authorised, and from `V88` the
+        // elections waiting behind the last whose time has come, one a unit (`Engine::take_due_handover`).
+        let walk = &mut run.program.locals.elections;
+        let Progress::Done(()) = self.take_due_handover(sequenced.ts, walk, &mut run.events, run.stepping) else {
+            return Flow::More;
+        };
+        run.program.locals.elections = None;
+        let last_now = run.program.locals.last_now;
         // From `V51` a turn whose time has come hands over after any rotation, before authorisation.
         self.apply_due_turn(sequenced.ts, &mut run.events);
         // From `V47` the candidate seated moves with the key, before any distribution closes.
@@ -215,44 +223,29 @@ impl Engine {
     }
 
     /// The command's own action: at once, or for an order, a fill, an admin command or a price before `V12` as a
-    /// walk; a passed change's own walk one member a unit before its action's (`Engine::apply_voted`); and an
-    /// activation that applies here, its migration's steps from the unit that starts it, then its outcome.
+    /// walk; a passed change's own walk one member a unit before its action's (`Engine::apply_voted`), and a custody
+    /// command's or a carried part's instead of any (`Engine::custody_dispatch`); then the exit terms' refresh and a
+    /// credit's repayment (`Engine::custody_tail`); and an activation that applies here, its migration's steps from the
+    /// unit that starts it, then its outcome.
     fn dispatch(&mut self, run: &mut Run<'_>) -> Flow {
+        // A refresh or a repayment under way is the last thing its command does.
+        if run.program.locals.terms.is_some() || run.program.locals.repayment.is_some() {
+            return self.custody_tail(run);
+        }
         if self.migration.is_none() {
             if let Some(flow) = self.voted_dispatch(run) {
                 return flow;
             }
-            let flow = self.walk_phase(run, |engine, run| engine.dispatch_command(run));
+            let flow = match self.custody_dispatch(run) {
+                Some(flow) => flow,
+                None => self.walk_phase(run, |engine, run| engine.dispatch_command(run)),
+            };
             if self.migration.is_none() {
-                return flow;
+                let Flow::Next = flow else { return flow };
+                return self.custody_tail(run);
             }
         }
         self.dispatch_activation(run)
-    }
-
-    /// A passed change's own walk, one member a unit (`Engine::apply_voted`), then the walks its action set off before
-    /// its outcome; `None` for any other command, for one answered or refused before it acts, and once its action's
-    /// walks are under way.
-    fn voted_dispatch(&mut self, run: &mut Run<'_>) -> Option<Flow> {
-        let Command::ApplyProposal(voted) = &run.cmd.cmd else { return None };
-        let refused = self.protocol_version >= ProtocolVersion::V114 && run.cmd.cmd.input_breach().is_some();
-        if !run.program.work.is_empty() || run.program.locals.early_outcome.is_some() || refused {
-            return None;
-        }
-        let (walk, events, stepping) = (&mut run.program.locals.voted, &mut run.events, run.stepping);
-        let (progress, walks) = self.collecting_walks(|engine| engine.apply_voted(voted, walk, events, stepping));
-        let Progress::Done(result) = progress else {
-            assert!(walks.is_empty(), "a passed change's action applies once its walk is done");
-            return Some(Flow::More);
-        };
-        run.program.locals.voted = None;
-        // An activation's outcome follows its migration's steps (`Engine::dispatch_activation`).
-        if self.migration.is_some() {
-            return Some(self.dispatch_activation(run));
-        }
-        let Some(task) = self.admin_outcome(result, walks, true, &mut run.events) else { return Some(Flow::Next) };
-        run.program.work.tasks.push(task);
-        Some(self.walk_phase(run, |_, _| None))
     }
 
     /// The command's own action, handing back the walk it sets off.
@@ -280,9 +273,9 @@ impl Engine {
             Command::Prices { market, quotes } => return self.on_prices(*market, quotes, events),
             Command::Tick => self.refresh_all_sessions(events),
             Command::Deposit { account, amount, chain_ref } => self.deposit(*account, *amount, chain_ref, events),
-            Command::CustodyFinalised(checkpoint) => self.advance_custody_checkpoint(*checkpoint, events),
+            // Their walks run first, from `dispatch` (`Engine::custody_dispatch`).
+            Command::CustodyFinalised(_) | Command::CustodyReorganisation { .. } => {}
             Command::CustodyDeposit(update) => self.update_deposit(update, CreditScreening::default(), events),
-            Command::CustodyReorganisation { moves } => self.reorganise_deposits(moves, events),
             Command::Withdraw { account, amount, auth } => {
                 self.withdraw(*account, *amount, auth.as_ref(), None, events)
             }

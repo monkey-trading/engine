@@ -10,16 +10,20 @@
 //! `Reverse`, which the custody watcher sequences before the moves.
 
 use std::collections::BTreeSet;
+use std::ops::Bound;
 
 use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
 use crate::access::{AccessEvidence, CreditScreening, UncreditedReceipt};
-use crate::deposits::{DepositReceipt, DepositReject, DepositStatus, DepositUpdate};
+use crate::deposits::{DepositReceipt, DepositReject, DepositStatus, DepositUpdate, Repayment};
 use crate::engine::Engine;
 use crate::event::{Event, Events};
+use crate::machine::Progress;
 use crate::protocol::ProtocolVersion;
 use crate::types::AccountId;
+
+mod admit;
 
 /// A live receipt whose transaction-local deposit is canonical again in another block, possibly at
 /// another vault id, with the same beneficiary and amount: a `DepositUpdate::Replace` with the
@@ -55,129 +59,294 @@ impl ReceiptMove {
     }
 }
 
-/// A move that has not applied yet, with what keeps the orphan's and the replacement's principal out of
-/// cash.
-struct Planned<'a> {
-    move_: &'a ReceiptMove,
+/// A reorganisation under way (`Engine::reorganise`): what its checks have gathered, the moves that apply with what
+/// keeps each one's principal out of cash, the accounts that lost a credit, and where it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Reorganisation {
+    /// The orphans' references, from which alone a replacement may take a vault id.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    orphans: BTreeSet<String>,
+    /// The replacements' references, vault ids and transaction-local deposits, each named once.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    replacements: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    ids: BTreeSet<u64>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    transactions: BTreeSet<String>,
+    /// The places of the moves that apply, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pending: Vec<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    plans: Vec<Plan>,
+    /// The accounts that lost a credit, closed out once every move has applied.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    debited: BTreeSet<AccountId>,
+    step: ReorganisationStep,
+}
+
+/// A move that applies, by its place, with what keeps its orphan's and its replacement's principal out of cash.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Plan {
+    at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     old: Option<UncreditedReceipt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     new: Option<UncreditedReceipt>,
+}
+
+impl Plan {
+    /// Whether the move changes its deposit's credit, so moves cash, and whether it credits.
+    fn cash(&self) -> Option<bool> {
+        (self.old.is_none() != self.new.is_none()).then_some(self.new.is_none())
+    }
+}
+
+/// Where a reorganisation is: each stage walks the moves, the pending ones or the plans from `at`, one a unit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum ReorganisationStep {
+    /// Checking each move.
+    Check { at: u64 },
+    /// Refusing a replacement whose vault id a receipt that does not move holds.
+    Conflicts { at: u64 },
+    /// Reading what keeps each pending move's principal out of cash.
+    Plan { at: u64 },
+    /// Moving cash where a move changes its deposit's credit.
+    Cash { at: u64 },
+    /// Undoing the cash the plans before `at` moved, then refusing the move at `failed` for `reason`.
+    Rollback { at: u64, failed: u64, reason: DepositReject },
+    /// Reversing each orphan.
+    Orphans { at: u64 },
+    /// Recording each replacement.
+    Replacements { at: u64 },
+    /// Repaying or keeping each deposit whose credit changed.
+    Settle {
+        at: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repayment: Option<Repayment>,
+    },
+    /// Closing out each account that lost a credit, after the last.
+    CloseOuts {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<AccountId>,
+    },
+}
+
+impl Default for ReorganisationStep {
+    fn default() -> Self {
+        Self::Check { at: 0 }
+    }
 }
 
 impl Engine {
     /// Applies a reorganisation's moves together, or none of them, reporting a refusal against the move
     /// that failed its checks.
+    #[cfg(test)]
     pub(crate) fn reorganise_deposits(&mut self, moves: &[ReceiptMove], events: &mut Events) {
-        let Some(first) = moves.first() else {
-            events.push(Event::AdminRejected { reason: "a reorganisation moves at least one receipt".into() });
-            return;
+        let Progress::Done(()) = self.reorganise(moves, &mut None, events, false) else {
+            unreachable!("the live path applies every move in one call")
         };
-        let result = if self.protocol_version < ProtocolVersion::V83 {
-            Err((first, DepositReject::ProtocolNotActive))
-        } else {
-            self.apply_reorganisation(moves, events)
-        };
-        if let Err((move_, reason)) = result {
-            events.push(Event::CustodyDepositRejected { receipt: move_.receipt.clone(), reason });
-        }
     }
 
-    /// Checks every move, then reverses every orphan and records every replacement, moving cash only
-    /// where screening changes a deposit's credit. A move that has already applied is skipped.
-    /// Error cases:
+    /// Applies a reorganisation's moves together, or none of them, the reorganisation kept in `walk`: from `V119` one
+    /// move, pending move, plan or account a unit when `stepping`. Checks every move, then reverses every orphan and
+    /// records every replacement, moving cash only where screening changes a deposit's credit. A move that has
+    /// already applied is skipped.
+    /// Error cases, each refusing the move and changing nothing:
     /// - a move fails a `Replace`'s checks (`check_replacement`), from `V88` its id below the finalised
     ///   frontier's deposit count among them
     /// - two moves name the same orphan, replacement, vault id or transaction-local deposit
     /// - a replacement's vault id is held by a live receipt that does not move in this command
     /// - a change in credited principal cannot be represented
-    fn apply_reorganisation<'a>(
+    pub(crate) fn reorganise(
         &mut self,
-        moves: &'a [ReceiptMove],
+        moves: &[ReceiptMove],
+        walk: &mut Option<Reorganisation>,
         events: &mut Events,
-    ) -> Result<(), (&'a ReceiptMove, DepositReject)> {
-        let refused = |move_: &'a ReceiptMove, reason| (move_, reason);
-        let mut pending = Vec::new();
-        let (mut orphans, mut replacements, mut ids, mut transactions) =
-            (BTreeSet::new(), BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
-        for move_ in moves {
-            self.check_subject(&move_.receipt).map_err(|reason| refused(move_, reason))?;
-            let (orphan, replacement) = (&move_.receipt, &move_.replacement);
-            let applies = self
-                .check_replacement(orphan, move_.observed_at_seq, replacement, move_.replacement_reversed_at_seq)
-                .map_err(|reason| refused(move_, reason))?;
-            let distinct = orphans.insert(orphan.reference())
-                && replacements.insert(replacement.reference())
-                && ids.insert(replacement.deposit_id)
-                && transactions.insert(orphan.transaction_reference());
-            if !distinct {
-                return Err(refused(move_, DepositReject::InvalidReceipt));
-            }
-            if applies {
-                pending.push(move_);
-            }
+        stepping: bool,
+    ) -> Progress<()> {
+        let Some(first) = moves.first() else {
+            events.push(Event::AdminRejected { reason: "a reorganisation moves at least one receipt".into() });
+            return Progress::Done(());
+        };
+        if self.protocol_version < ProtocolVersion::V83 {
+            events.push(Event::CustodyDepositRejected {
+                receipt: first.receipt.clone(),
+                reason: DepositReject::ProtocolNotActive,
+            });
+            return Progress::Done(());
         }
-        let coverage = self.coverage_now();
-        if let Some(move_) = pending.iter().find(|move_| {
-            let replacement = &move_.replacement;
-            coverage.conflicts_at(replacement.deposit_id, &replacement.reference()).iter().any(|r| !orphans.contains(r))
-        }) {
-            return Err(refused(move_, DepositReject::ConflictingReceipt));
-        }
-        let planned: Vec<Planned<'_>> = pending
-            .into_iter()
-            .map(|move_| {
-                let old = self.deposits.get(&move_.receipt.reference()).expect("checked above").uncredited;
-                let screening = CreditScreening { payer: move_.payer, evidence: move_.evidence.as_ref() };
-                let new = self.replacement_refusal(&move_.receipt, &move_.replacement, screening);
-                Planned { move_, old, new }
-            })
-            .collect();
-        // Cash first, so a refusal leaves every balance as it was.
-        let mut moved: Vec<(&DepositReceipt, bool)> = Vec::new();
-        for plan in planned.iter().filter(|plan| plan.old.is_none() != plan.new.is_none()) {
-            let (replacement, credit) = (&plan.move_.replacement, plan.new.is_none());
-            if let Err(reason) = self.move_deposit_cash(replacement, credit, true) {
-                for (receipt, credit) in moved.into_iter().rev() {
-                    self.move_deposit_cash(receipt, !credit, true).expect("restores the cash moved above");
+        // Only the committed coverage keeps between units what a reorganisation under way has moved.
+        let stepping = stepping && self.custody_indexes.is_some();
+        let reorganisation = walk.get_or_insert_with(Reorganisation::default);
+        loop {
+            match self.reorganise_one(moves, reorganisation, events) {
+                Ok(false) => {}
+                Ok(true) => return Progress::Done(()),
+                Err((at, reason)) => {
+                    let receipt = moves[at as usize].receipt.clone();
+                    events.push(Event::CustodyDepositRejected { receipt, reason });
+                    return Progress::Done(());
                 }
-                return Err(refused(plan.move_, reason));
             }
-            moved.push((replacement, credit));
-        }
-        // Every orphan leaves its id before any replacement takes one.
-        for plan in &planned {
-            let orphan = &plan.move_.receipt;
-            let delta = if plan.old.is_none() { -orphan.amount } else { Fixed::ZERO };
-            self.record_deposit(orphan, DepositStatus::Reversed, delta, plan.old, events)
-                .expect("a reversal displaces no receipt");
-            if let Some(old) = plan.old {
-                self.track_uncredited(orphan, old, false);
+            if stepping {
+                return Progress::More;
             }
         }
-        for plan in &planned {
-            let replacement = &plan.move_.replacement;
-            let delta = if plan.new.is_none() { replacement.amount } else { Fixed::ZERO };
-            self.record_deposit(replacement, DepositStatus::Unfinalised, delta, plan.new, events)
-                .expect("checked above: only receipts that moved away held the id");
-            self.deposits.get_mut(&replacement.reference()).expect("replacement recorded").payer = plan.move_.payer;
-            if let Some(new) = plan.new {
-                self.track_uncredited(replacement, new, true);
-                self.announce_uncredited(replacement, new, events);
+    }
+
+    /// One step of `reorganisation`: true once it is done, or the place of the move it refuses and why.
+    /// Error cases:
+    /// - as `reorganise`
+    fn reorganise_one(
+        &mut self,
+        moves: &[ReceiptMove],
+        reorganisation: &mut Reorganisation,
+        events: &mut Events,
+    ) -> Result<bool, (u64, DepositReject)> {
+        let r = reorganisation;
+        let move_at = |at: u64| &moves[at as usize];
+        match r.step.clone() {
+            ReorganisationStep::Check { at } if (at as usize) < moves.len() => {
+                let move_ = move_at(at);
+                let refused = |reason| (at, reason);
+                self.check_subject(&move_.receipt).map_err(refused)?;
+                let (orphan, replacement) = (&move_.receipt, &move_.replacement);
+                let applies = self
+                    .check_replacement(orphan, move_.observed_at_seq, replacement, move_.replacement_reversed_at_seq)
+                    .map_err(refused)?;
+                let distinct = r.orphans.insert(orphan.reference())
+                    && r.replacements.insert(replacement.reference())
+                    && r.ids.insert(replacement.deposit_id)
+                    && r.transactions.insert(orphan.transaction_reference());
+                if !distinct {
+                    return Err(refused(DepositReject::InvalidReceipt));
+                }
+                if applies {
+                    r.pending.push(at);
+                }
+                r.step = ReorganisationStep::Check { at: at + 1 };
+            }
+            ReorganisationStep::Check { .. } => {
+                (r.replacements, r.ids, r.transactions) = Default::default();
+                r.step = ReorganisationStep::Conflicts { at: 0 };
+            }
+            ReorganisationStep::Conflicts { at } if (at as usize) < r.pending.len() => {
+                let replacement = &move_at(r.pending[at as usize]).replacement;
+                let held = self.coverage_now().conflicts_at(replacement.deposit_id, &replacement.reference());
+                if held.iter().any(|reference| !r.orphans.contains(reference)) {
+                    return Err((r.pending[at as usize], DepositReject::ConflictingReceipt));
+                }
+                r.step = ReorganisationStep::Conflicts { at: at + 1 };
+            }
+            ReorganisationStep::Conflicts { .. } => {
+                r.orphans = BTreeSet::new();
+                r.step = ReorganisationStep::Plan { at: 0 };
+            }
+            ReorganisationStep::Plan { at } if (at as usize) < r.pending.len() => {
+                let place = r.pending[at as usize];
+                r.plans.push(self.plan_move(place, move_at(place)));
+                r.step = ReorganisationStep::Plan { at: at + 1 };
+            }
+            ReorganisationStep::Plan { .. } => {
+                r.pending = Vec::new();
+                r.step = ReorganisationStep::Cash { at: 0 };
+            }
+            // Cash first, so a refusal leaves every balance as it was.
+            ReorganisationStep::Cash { at } if (at as usize) < r.plans.len() => {
+                let plan = r.plans[at as usize];
+                r.step = ReorganisationStep::Cash { at: at + 1 };
+                if let Some(credit) = plan.cash()
+                    && let Err(reason) = self.move_deposit_cash(&move_at(plan.at).replacement, credit, true)
+                {
+                    r.step = ReorganisationStep::Rollback { at, failed: plan.at, reason };
+                }
+            }
+            ReorganisationStep::Cash { .. } => r.step = ReorganisationStep::Orphans { at: 0 },
+            ReorganisationStep::Rollback { at, failed, reason } => {
+                let Some(undo) = at.checked_sub(1) else { return Err((failed, reason)) };
+                let plan = r.plans[undo as usize];
+                if let Some(credit) = plan.cash() {
+                    self.move_deposit_cash(&move_at(plan.at).replacement, !credit, true)
+                        .expect("restores the cash moved above");
+                }
+                r.step = ReorganisationStep::Rollback { at: undo, failed, reason };
+            }
+            // Every orphan leaves its id before any replacement takes one.
+            ReorganisationStep::Orphans { at } if (at as usize) < r.plans.len() => {
+                let plan = r.plans[at as usize];
+                let orphan = &move_at(plan.at).receipt;
+                let delta = if plan.old.is_none() { -orphan.amount } else { Fixed::ZERO };
+                self.record_deposit(orphan, DepositStatus::Reversed, delta, plan.old, events)
+                    .expect("a reversal displaces no receipt");
+                if let Some(old) = plan.old {
+                    self.track_uncredited(orphan, old, false);
+                }
+                r.step = ReorganisationStep::Orphans { at: at + 1 };
+            }
+            ReorganisationStep::Orphans { .. } => r.step = ReorganisationStep::Replacements { at: 0 },
+            ReorganisationStep::Replacements { at } if (at as usize) < r.plans.len() => {
+                let plan = r.plans[at as usize];
+                let move_ = move_at(plan.at);
+                let replacement = &move_.replacement;
+                let delta = if plan.new.is_none() { replacement.amount } else { Fixed::ZERO };
+                self.record_deposit(replacement, DepositStatus::Unfinalised, delta, plan.new, events)
+                    .expect("checked above: only receipts that moved away held the id");
+                self.deposits.get_mut(&replacement.reference()).expect("replacement recorded").payer = move_.payer;
+                if let Some(new) = plan.new {
+                    self.track_uncredited(replacement, new, true);
+                    self.announce_uncredited(replacement, new, events);
+                }
+                r.step = ReorganisationStep::Replacements { at: at + 1 };
+            }
+            ReorganisationStep::Replacements { .. } => r.step = ReorganisationStep::Settle { at: 0, repayment: None },
+            // Each account that lost a credit keeps every such principal before its one close-out, so the
+            // write-off they leave counts against all of them.
+            ReorganisationStep::Settle { at, repayment } if (at as usize) < r.plans.len() => {
+                let plan = r.plans[at as usize];
+                let replacement = &move_at(plan.at).replacement;
+                let next = ReorganisationStep::Settle { at: at + 1, repayment: None };
+                match (plan.old, plan.new, repayment) {
+                    (Some(_), None, Some(mut repayment)) => {
+                        r.step = match self.repay(&mut repayment, events, true) {
+                            Progress::More => ReorganisationStep::Settle { at, repayment: Some(repayment) },
+                            Progress::Done(()) => next,
+                        };
+                    }
+                    (Some(_), None, None) => {
+                        r.step = match self.start_repayment(replacement) {
+                            Some(repayment) => ReorganisationStep::Settle { at, repayment: Some(repayment) },
+                            None => next,
+                        };
+                    }
+                    (None, Some(_), _) => {
+                        r.debited.extend(self.keep_reversed_principal(replacement));
+                        r.step = next;
+                    }
+                    _ => r.step = next,
+                }
+            }
+            ReorganisationStep::Settle { .. } => r.step = ReorganisationStep::CloseOuts { after: None },
+            ReorganisationStep::CloseOuts { after } => {
+                let from = after.map_or(Bound::Unbounded, Bound::Excluded);
+                let Some(account) = r.debited.range((from, Bound::Unbounded)).next().copied() else {
+                    return Ok(true);
+                };
+                self.close_out_after_balance_change(account, events);
+                r.step = ReorganisationStep::CloseOuts { after: Some(account) };
             }
         }
-        // Each account that lost a credit keeps every such principal before its one close-out, so the
-        // write-off they leave counts against all of them.
-        let mut debited = BTreeSet::new();
-        for plan in &planned {
-            match (plan.old, plan.new) {
-                (Some(_), None) => self.repay_write_off(&plan.move_.replacement, events),
-                (None, Some(_)) => debited.extend(self.keep_reversed_principal(&plan.move_.replacement)),
-                _ => {}
-            }
-        }
-        for account in debited {
-            self.close_out_after_balance_change(account, events);
-        }
-        Ok(())
+        Ok(false)
+    }
+
+    /// What keeps the orphan's and the replacement's principal of `move_`, at `at`, out of cash.
+    fn plan_move(&self, at: u64, move_: &ReceiptMove) -> Plan {
+        let old = self.deposits.get(&move_.receipt.reference()).expect("checked above").uncredited;
+        let screening = CreditScreening { payer: move_.payer, evidence: move_.evidence.as_ref() };
+        let new = self.replacement_refusal(&move_.receipt, &move_.replacement, screening);
+        Plan { at, old, new }
     }
 }
 

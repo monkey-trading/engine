@@ -22,6 +22,7 @@ use crate::protocol::ProtocolVersion;
 pub(crate) mod activation;
 mod listing;
 mod quote_currency;
+mod unsigned;
 pub(crate) mod walks;
 
 impl Engine {
@@ -250,46 +251,6 @@ impl Engine {
             AdminCommand::InitNotes(terms) => self.init_notes(terms, events)?,
         }
         Ok(())
-    }
-
-    /// Applies an admin command the node sequences unsigned: client auth, the operator, toxicity
-    /// notional weighting, and protocol activation at any time, and genesis, which credits its house
-    /// capital last.
-    /// Error cases:
-    /// - a corporate instruction, which only the signed operator channel accepts
-    /// - from `V8`, an operator command once any deposit or house capital is credited
-    /// - the emission schedule, which only the operator's signature initialises
-    /// - a parameter, markup or listing notice or an operator rotation, which only the operator's signature
-    ///   records
-    /// - from `V56`, while rotation is on, a command only a vote applies (see
-    ///   `Engine::refused_outside_vote`)
-    /// - any error case of `admin`
-    pub(crate) fn unsigned_admin(&mut self, cmd: &AdminCommand, events: &mut Events) -> Result<(), String> {
-        if self.refused_outside_vote(cmd) {
-            return Err("while rotation is on, only a passed vote applies this command".into());
-        }
-        if matches!(cmd, AdminCommand::ScheduleCorporateAction(_)) {
-            return Err("corporate instructions require the signed operator channel".into());
-        }
-        if self.protocol_version >= ProtocolVersion::V8
-            && cmd.is_operator_command()
-            && (!self.credited_refs.is_empty() || !self.deposits.is_empty())
-        {
-            return Err("from protocol V8 the operator signs this command once funds are credited".into());
-        }
-        if matches!(cmd, AdminCommand::InitEmissions(_)) {
-            return Err("the operator signs the emission schedule".into());
-        }
-        if matches!(
-            cmd,
-            AdminCommand::AnnounceParams(_)
-                | AdminCommand::AnnounceMarkup { .. }
-                | AdminCommand::AnnounceListing { .. }
-                | AdminCommand::RotateOperator { .. }
-        ) {
-            return Err("the operator signs a parameter notice or a rotation".into());
-        }
-        self.admin(cmd, false, events)
     }
 
     /// Applies an admin command the operator signed. A command whose signature and nonce pass uses

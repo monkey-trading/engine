@@ -263,6 +263,8 @@ impl Engine {
             closeout_index: _,
             filled_accounts: _,
             migration: _,
+            deferred_repayment: _,
+            terms_stale: _,
             tree: _,
             command_ms: _,
             derived: _,

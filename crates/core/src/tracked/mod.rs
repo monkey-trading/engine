@@ -362,6 +362,13 @@ impl<K: Ord + Serialize, V> TrackedMap<K, V> {
         first
     }
 
+    /// The entry with the greatest key, recorded with that key.
+    pub fn last_key_value(&self) -> Option<(&K, &V)> {
+        let last = self.map.last_key_value();
+        self.reads.record(ReadMode::Last, || last.and_then(|(key, _)| key_of(key)), 1);
+        last
+    }
+
     /// The map's read log.
     pub(crate) fn read_log(&self) -> &ReadLog {
         &self.reads

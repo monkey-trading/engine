@@ -3,7 +3,7 @@
 
 use alloy_primitives::B256;
 
-use crate::command::{Command, Sequenced};
+use crate::command::{AdminCommand, Command, Sequenced};
 use crate::engine::{Engine, SequenceError};
 use crate::event::{Event, Events};
 use crate::machine::horizon::{Foresight, Standing, Verdict};
@@ -187,9 +187,12 @@ impl Engine {
                 halt(continuation, input)
             }
             phase => {
-                if phase == Phase::Begin {
+                if phase == Phase::Begin && continuation.program.locals.elections.is_none() {
                     self.check_sequence(sequenced)?;
                     self.open_guard(continuation, mode, input, standing.root);
+                } else if phase == Phase::Begin && (self.last_seq, self.now) != (Some(sequenced.seq), sequenced.ts) {
+                    // A `Begin` taking waiting elections has had its first unit, which took the command's seq.
+                    return Err(StepError::Malformed);
                 }
                 self.compute(continuation, input)
             }
@@ -221,9 +224,10 @@ impl Engine {
     /// Whether this engine's state is one `continuation`'s locals can belong to, for `cmd`: an activation under way only
     /// as `Engine::admits_migration` admits it; an emission close under way only of the engine's open period, at its
     /// budget, closing to the later period the command's stamp is in; each other walk under way one its next unit can
-    /// take from here (`Engine::admits_notes_settle`, `admits_staking_close`, `admits_voted_walk`, `admits_terms_change`
-    /// and `admits_binary_settlement`); nested walks that name only what the state holds where they read it
-    /// (`Engine::admits_work`); and a corporate timeline to the command's stamp.
+    /// take from here (`Engine::admits_notes_settle`, `admits_staking_close`, `admits_voted_walk`, `admits_terms_change`,
+    /// `admits_binary_settlement`, `admits_due_elections`, `admits_frontier_advance`, `admits_reorganisation`,
+    /// `admits_terms_refresh`, `admits_repayment` and `admits_carry_walk`); nested walks that name only what the state
+    /// holds where they read it (`Engine::admits_work`); and a corporate timeline to the command's stamp.
     fn admits(&self, continuation: &Continuation, cmd: &Command) -> bool {
         if continuation.migration.as_ref().is_some_and(|migration| !self.admits_migration(migration)) {
             return false;
@@ -258,8 +262,38 @@ impl Engine {
             Command::ApplyProposal(voted) => self.admits_voted_walk(voted, walk, now),
             _ => false,
         });
+        let frontier_fits = locals.frontier.as_ref().is_none_or(|advance| match cmd {
+            Command::CustodyFinalised(checkpoint) => self.admits_frontier_advance(advance, *checkpoint),
+            _ => false,
+        });
+        let reorganisation_fits = locals.reorganisation.as_ref().is_none_or(|walk| match cmd {
+            Command::CustodyReorganisation { moves } => self.admits_reorganisation(moves, walk),
+            _ => false,
+        });
+        let carry_fits = locals.carry.as_ref().is_none_or(|walk| match cmd {
+            Command::Admin(admin @ AdminCommand::CarryState(part)) => self.admits_carry_walk(admin, part, walk),
+            _ => false,
+        });
+        let committed = self.custody_indexes.as_ref().is_some_and(|custody| custody.build.is_none());
+        let terms_fit = locals.terms.as_ref().is_none_or(|refresh| self.admits_terms_refresh(refresh))
+            && (!locals.terms_stale || (committed && locals.reorganisation.is_some()));
+        let repayment_fits = locals.repayment.as_ref().is_none_or(|repayment| {
+            self.repaying_receipt(cmd).is_some_and(|receipt| self.admits_repayment(repayment, &receipt))
+        });
+        // The first unit of a `Begin` taking waiting elections opened the horizon guard from `V120`, which no later unit
+        // of the command reaches before the walk is done.
+        let elections_fit = locals.elections.as_ref().is_none_or(|walk| {
+            self.admits_due_elections(walk, now)
+                && continuation.guard.is_some() == (self.protocol_version >= ProtocolVersion::V120)
+        });
         emission_fits
+            && elections_fit
             && voted_fits
+            && frontier_fits
+            && reorganisation_fits
+            && terms_fit
+            && repayment_fits
+            && carry_fits
             && locals.notes.as_ref().is_none_or(|settle| self.admits_notes_settle(settle, now))
             && locals.staking.as_ref().is_none_or(|close| self.admits_staking_close(close, now))
             && locals.note_terms.as_ref().is_none_or(|change| self.admits_terms_change(change, now))

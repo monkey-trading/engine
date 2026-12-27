@@ -6,19 +6,13 @@ use alloy_primitives::B256;
 use serde::Deserialize;
 
 use crate::auth::ClientAuth;
-use crate::awards::Award;
-use crate::carry::{
-    AbsenceProof, CarriedAward, CarriedBalance, CarryProgress, CarrySource, CarryStage, MAX_CARRY_ENTRIES, StateCarried,
-};
+use crate::carry::{CarryProgress, CarrySource, CarryStage, StateCarried};
 use crate::emissions::{Emissions, MAX_PERIOD_BUDGET, TokenUnits};
 use crate::engine::Engine;
 use crate::event::{Event, Events};
-use crate::merkle::{
-    award_key, entitlement_hash, entitlement_key, globals_key, json_hash, keccak, staked_hash, staked_key, verify,
-    verify_absent,
-};
+use crate::merkle::{globals_key, keccak, verify};
 use crate::protocol::ProtocolVersion;
-use crate::staking::{Remirror, Staking, UsdcUnits};
+use crate::staking::{Remirror, Staking};
 use crate::types::AccountId;
 
 /// The parts of a source's remaining-state leaf a carried genesis reads; it ignores the rest.
@@ -177,7 +171,7 @@ impl Engine {
     /// - no carry begun
     /// - a part that is not the command after the carry's last
     /// - a part of a stage the carry has passed
-    fn carry_at(&self, stage: CarryStage) -> Result<&CarryProgress, String> {
+    pub(super) fn carry_at(&self, stage: CarryStage) -> Result<&CarryProgress, String> {
         let progress = self.carry.as_ref().ok_or("no carried genesis has begun")?;
         if self.last_seq != Some(progress.seq + 1) {
             return Err(format!(
@@ -189,134 +183,6 @@ impl Engine {
             return Err(format!("a {stage:?} part comes after the carry reached {:?}", progress.stage));
         }
         Ok(progress)
-    }
-
-    /// An entitlements part: each entry the source root's entitlement leaf for its account.
-    /// Error cases:
-    /// - any error case of `carry_balances`
-    pub(super) fn carry_entitlements(&mut self, entries: &[CarriedBalance]) -> Result<(), String> {
-        self.carry_balances(CarryStage::Entitlements, entries)
-    }
-
-    /// A stakes part, before `V93`: each entry the source root's staked-balance leaf for its account, and positive.
-    /// Error cases:
-    /// - from `V93`, any: the stakes are mirrored again from the staking contract (`staking::remirror`)
-    /// - a zero stake, which no staked-balance leaf holds
-    /// - any error case of `carry_balances`
-    pub(super) fn carry_stakes(&mut self, entries: &[CarriedBalance]) -> Result<(), String> {
-        if self.protocol_version >= ProtocolVersion::V93 {
-            return Err("from V93 a carried genesis carries no stakes: they are mirrored again".into());
-        }
-        if let Some(entry) = entries.iter().find(|entry| entry.amount.0 == 0) {
-            return Err(format!("a carried stake is positive, and {}'s is zero", entry.account));
-        }
-        self.carry_balances(CarryStage::Stakes, entries)
-    }
-
-    /// Carries `entries` as entitlements or stakes, by `stage`, adding each to this log's balances.
-    /// Error cases:
-    /// - any error case of `carry_at`
-    /// - no entries, or more than `MAX_CARRY_ENTRIES`
-    /// - an account not after the last this stage carried
-    /// - an entry whose leaf does not prove against the source root
-    /// - a running sum past the source's total entitled or staked
-    fn carry_balances(&mut self, stage: CarryStage, entries: &[CarriedBalance]) -> Result<(), String> {
-        let progress = self.carry_at(stage)?;
-        if entries.is_empty() || entries.len() > MAX_CARRY_ENTRIES {
-            return Err(format!("a carried part holds 1 to {MAX_CARRY_ENTRIES} entries, not {}", entries.len()));
-        }
-        let mut last = if progress.stage == stage { progress.last_account } else { None };
-        let (what, key, carried, limit): (&str, fn(AccountId) -> B256, TokenUnits, TokenUnits) = match stage {
-            CarryStage::Entitlements => {
-                ("entitlement", entitlement_key, progress.entitled, progress.emissions.entitled)
-            }
-            _ => ("stake", staked_key, progress.staked, progress.staked_total),
-        };
-        let mut total = carried.0;
-        for entry in entries {
-            if last.is_some_and(|last| entry.account <= last) {
-                return Err(format!(
-                    "carried {what}s are in strictly increasing account order, and {} is not",
-                    entry.account
-                ));
-            }
-            last = Some(entry.account);
-            // Entitlement and staked-balance leaves hash their amount alike.
-            let hash = if stage == CarryStage::Entitlements {
-                entitlement_hash(entry.amount)
-            } else {
-                staked_hash(entry.amount)
-            };
-            if !verify(progress.source.root, key(entry.account), hash, &entry.siblings) {
-                return Err(format!("the source root does not hold {} as {}'s {what}", entry.amount, entry.account));
-            }
-            total = total
-                .checked_add(entry.amount.0)
-                .filter(|total| *total <= limit.0)
-                .ok_or_else(|| format!("the carried {what}s pass the source's total of {limit}"))?;
-        }
-        for entry in entries {
-            match stage {
-                CarryStage::Entitlements => {
-                    self.entitlements.insert(entry.account, entry.amount);
-                }
-                _ => {
-                    self.staked.insert(entry.account, entry.amount);
-                }
-            }
-        }
-        let next = self.carry.as_mut().expect("checked above");
-        match stage {
-            CarryStage::Entitlements => next.entitled = TokenUnits(total),
-            _ => {
-                next.staked = TokenUnits(total);
-                let staking = self.staking.as_mut().expect("Begin checked staking");
-                // `Begin` found it at zero, and the stakes' sum is checked below the source's total.
-                staking.staked_total = Some(TokenUnits(total));
-            }
-        }
-        (next.stage, next.last_account, next.seq) = (stage, last, next.seq + 1);
-        Ok(())
-    }
-
-    /// An awards part: each award the source root's leaf for its id, from the next id in order, and with `next`,
-    /// the proof the source holds no award at the id after them. Each carried award owes its whole amount.
-    /// Error cases:
-    /// - any error case of `carry_at`
-    /// - more than `MAX_CARRY_ENTRIES` awards, or none without `next`
-    /// - an id other than the next in order
-    /// - an award, or the absence at the next id, that does not prove against the source root
-    pub(super) fn carry_awards(&mut self, awards: &[CarriedAward], next: Option<&AbsenceProof>) -> Result<(), String> {
-        let progress = self.carry_at(CarryStage::Awards)?;
-        if awards.len() > MAX_CARRY_ENTRIES || (awards.is_empty() && next.is_none()) {
-            return Err(format!(
-                "an awards part holds up to {MAX_CARRY_ENTRIES} awards, or none with the next id's proof"
-            ));
-        }
-        let root = progress.source.root;
-        let mut id = progress.next_award;
-        for carried in awards {
-            if carried.id != id {
-                return Err(format!("carried awards run from id 0 in order: {} where {id} is next", carried.id));
-            }
-            if !verify(root, award_key(id), json_hash(&carried.award), &carried.siblings) {
-                return Err(format!("the source root does not hold the carried award {id}"));
-            }
-            id += 1;
-        }
-        if let Some(absence) = next
-            && !verify_absent(root, award_key(id), absence.other, &absence.siblings)
-        {
-            return Err(format!("the proof does not show the source root holds no award at id {id}"));
-        }
-        for carried in awards {
-            let unpaid = Award { paid: UsdcUnits(0), ..carried.award.clone() };
-            self.awards.insert(carried.id, unpaid);
-        }
-        let progress = self.carry.as_mut().expect("checked above");
-        progress.stage = if next.is_some() { CarryStage::AwardsClosed } else { CarryStage::Awards };
-        (progress.next_award, progress.last_account, progress.seq) = (id, None, progress.seq + 1);
-        Ok(())
     }
 
     /// `End`: checks every total, then takes the source's emissions and staking frontier and records the source;

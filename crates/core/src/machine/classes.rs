@@ -107,6 +107,8 @@ pub fn classify_transients() -> Vec<(&'static str, TransientClass)> {
         custody_indexes: _,
         filled_accounts: _,
         migration: _,
+        deferred_repayment: _,
+        terms_stale: _,
         command_ms: _,
         changed: _,
         tree: _,
@@ -123,6 +125,8 @@ pub fn classify_transients() -> Vec<(&'static str, TransientClass)> {
     vec![
         ("filled_accounts", Committed),
         ("migration", Committed),
+        ("deferred_repayment", Committed),
+        ("terms_stale", Committed),
         ("command_ms", Committed),
         ("changed", Irrelevant),
         ("tree", Irrelevant),
@@ -225,6 +229,8 @@ impl Engine {
             // Committed: between units they are the continuation's.
             filled_accounts,
             migration,
+            deferred_repayment,
+            terms_stale,
             command_ms,
             // Irrelevant.
             changed,
@@ -245,6 +251,8 @@ impl Engine {
         } = self;
         assert!(filled_accounts.is_empty(), "the accounts a fill touched are the continuation's between units");
         assert!(migration.is_none(), "an activation under way is the continuation's between units");
+        assert!(deferred_repayment.is_none(), "a repayment under way is the continuation's between units");
+        assert!(!*terms_stale, "a refresh under way is the continuation's between units");
         *command_ms = 0;
         // A detached tree is its owner's; tests keep theirs inline.
         assert!(!matches!(tree, Tree::Detached(_)), "only an engine that computes its own roots drops its tree");

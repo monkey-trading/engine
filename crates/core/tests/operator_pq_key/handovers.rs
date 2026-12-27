@@ -96,6 +96,8 @@ fn a_waiting_election_and_the_one_behind_it_are_each_refused_at_their_time() {
     // Each refused once: nothing is left to hand over.
     assert!(h.engine.operator_bounds().rotation.is_none());
     assert!(!h.cmd(Command::Tick).iter().any(|event| matches!(event, Event::ElectionRefused { .. })));
+    // Unit by unit, each refusal is emitted as its election is read.
+    crate::common::micro::replay_both_ways(&h.log);
 }
 
 #[test]

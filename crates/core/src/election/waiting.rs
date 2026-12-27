@@ -59,6 +59,12 @@ impl Engine {
         for election in std::mem::replace(&mut self.operator_election.waiting, left) {
             self.record_relaid(Relaid::Election(election.epoch));
         }
+        self.leave_next_handover(ts);
+    }
+
+    /// Leaves the next election's handover pending once those taken by `ts` have left: the next waiting election's,
+    /// else the last's, unless it is cancelled, its key is the one in effect or, its time come, its handover refused.
+    pub(super) fn leave_next_handover(&mut self, ts: Millis) {
         let next = self.operator_election.waiting.first().copied().or(self.operator_election.last);
         let refused = |next: &Election| {
             self.refuses_handover_to(next.admin_key, next.admin_pq_key_id) && self.taken_effect_by(next, ts)
@@ -138,7 +144,7 @@ impl Engine {
 
     /// Whether `election`'s time has come by `ts` and the staking mirror's finalised frontier has
     /// reached its registry time, as `due_rotation` requires of an elected key.
-    fn taken_effect_by(&self, election: &Election, ts: Millis) -> bool {
+    pub(super) fn taken_effect_by(&self, election: &Election, ts: Millis) -> bool {
         election.effective_at <= ts && self.finalised_chain_time() >= Some(election.registry_effective_at)
     }
 }
