@@ -103,6 +103,7 @@ async fn a_custody_audit_takes_an_anchor_the_log_lacks_where_the_range_ends() {
     assert_eq!(replayed.engine.last_seq(), Some(anchor.seq));
     assert_eq!(B256::from(replayed.engine.state_root()), anchor.root);
     assert_eq!(replayed.gaps[0].checkpoints, [anchor.seq], "the gap names the anchor's missing entry");
+    super::gaps_anchor::held_to_the_store(&fixture, &replayed.proved, (anchor.seq, anchor.root)).await;
 }
 
 /// With the vault's anchor at the fixture's first checkpoint, a checkpoint after it that names as its parent the
