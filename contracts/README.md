@@ -25,8 +25,8 @@ withdrawal.
 The trading server publishes every instruction that it processes in a public log. A watcher replays
 that log, applying its instructions again in order, and checks each checkpoint against the state
 roots it rebuilds. Nothing proven against a checkpoint is paid during its
-[challenge window](../docs/security-model.md#the-challenge-window-and-the-cap), 60 minutes at
-launch, so a watcher has time to have a false checkpoint stopped.
+[challenge window](../docs/security-model.md#the-challenge-window-and-the-cap), which is 60 minutes
+at launch. A watcher therefore has time to have a false checkpoint stopped.
 
 To limit what a false checkpoint can pay out in its first day, withdrawals and distribution claims
 against checkpoints younger than a day share a cap. At launch, the cap is a tenth of the vault's
@@ -48,7 +48,7 @@ deployed on a mainnet or holds real funds yet.
 
 | Contract | Call | What it does |
 | --- | --- | --- |
-| `Vault` | `deposit`, `depositFor` | The vault takes a deposit of 10 to 1,000,000,000 USDC for the caller's account, or for a named one. **The account must sign with its own key. A balance credited to a contract account can be recovered only through the exit, so a contract wallet deposits with `depositFor`.** |
+| `Vault` | `deposit`, `depositFor` | The vault takes a deposit of 10 to 1,000,000,000 USDC for the caller's account, or for a named one. **The account must sign with its own key, or be a registered sub-account of an account that does. A balance credited to any other contract account can be recovered only through the exit, so a contract wallet deposits with `depositFor`.** |
 | `Vault` | `withdraw`, `claimDistribution` | The vault pays a withdrawal that the enclave signed, or an account's distribution, proven against a checkpoint. |
 | `Vault` | `latestSeq`, `latestRoot` | The vault reads out the latest checkpoint that the store has accepted. |
 | `Vault` | `startExit`, `registerExit`, `claimExit` | Anyone starts the exit and registers an account's claim. The vault pays the claim once the period for registering claims has closed. |
@@ -95,14 +95,14 @@ the last instruction that the checkpoint covers, and the second prints its 32-by
 | `src/`, sub-accounts | [`SubAccountFactory`](src/SubAccountFactory.sol) deploys a trader's sub-account, a [`SubAccount`](src/SubAccount.sol) clone that pays only its owner. |
 | `src/`, Arbitrum | [`ArbSys`](src/ArbSys.sol) is the interface to Arbitrum's system contract. |
 | `src/pq/` | [`PqKeyStore`](src/pq/PqKeyStore.sol) stores expanded ML-DSA-65 public keys. `src/pq/zknox/` holds `ZKNOX_dilithium65`, ZKNox's ML-DSA-65 verifier from the `mldsa-65` branch of ZKNoxHQ/ETHDILITHIUM at [`4c370bb`](https://github.com/ZKNoxHQ/ETHDILITHIUM/commit/4c370bb). `src/pq/f1600/` holds the Keccak-f[1600] helper that the verifier binds by code hash. Both are vendored unchanged, with their licences. **The vendored verifier is unaudited, so the vault also requires the ECDSA signature.** |
-| `sstore2/`, `InterfaceVerifier/` | The vendored verifier's two dependencies, which sit at the project root so that no remapping is needed. |
-| `test/` | A test file for each contract or area, with unit, fuzz and invariant tests. |
-| `test/helpers/` | Shared test bases, a builder for state trees and a helper that signs checkpoints. |
-| `test/mocks/` | Stand-ins such as tokens, a contract wallet, an inbox, an `ArbSys`, a vault whose roots for claims anyone sets, and a minter without `emissionsStart()`. |
-| `test/fixtures/` | Withdrawal and hybrid signature vectors shared with the engine, ML-DSA-65 vectors, and recorded mainnet and Sepolia data for the seed relay. The tests may read only this directory, `src/pq/f1600/` and the engine's `crates/core/tests/fixtures/`. The engine's fixtures hold the values on which the engine and the contracts must agree, such as the total MONKEY that the emission schedule has released by each time. |
-| `test/pq/` | The vendored verifier's gas probe, and the scripts that measured it on Anvil and Arbitrum. |
-| [`foundry.toml`](foundry.toml) | The compiler and build settings, whose comments give the reason for each. |
-| `snapshots/` | The gas of the hybrid-signature paths, each measured from a cold start, which CI compares the tests' gas with. |
+| `sstore2/`, `InterfaceVerifier/` | They hold the vendored verifier's two dependencies, which sit at the project root so that no remapping is needed. |
+| `test/` | It holds a test file for each contract or area, with unit, fuzz and invariant tests. |
+| `test/helpers/` | It holds shared test bases, a builder for state trees and a helper that signs checkpoints. |
+| `test/mocks/` | It holds stand-ins such as tokens, a contract wallet, an inbox, an `ArbSys`, a vault whose roots for claims anyone sets, and a minter without `emissionsStart()`. |
+| `test/fixtures/` | It holds withdrawal and hybrid signature vectors shared with the engine, ML-DSA-65 vectors, and recorded mainnet and Sepolia data for the seed relay. The tests may read only this directory, `src/pq/f1600/` and the engine's `crates/core/tests/fixtures/`. The engine's fixtures hold the values on which the engine and the contracts must agree, such as the total MONKEY that the emission schedule has released by each time. |
+| `test/pq/` | It holds the vendored verifier's gas probe, and the scripts that measured it on Anvil and Arbitrum. |
+| [`foundry.toml`](foundry.toml) | It holds the compiler and build settings, and its comments give the reason for each. Foundry compiles the vendored verifier through the intermediate representation (IR) pipeline at 1,000,000 optimiser runs, under which the verifier fits the contract size limit of 24,576 bytes. |
+| `snapshots/` | It holds the gas of the hybrid-signature paths, each measured from a cold start. CI compares the tests' gas with these figures. |
 
 ## Testing
 
@@ -136,9 +136,9 @@ until the timelock installs a new key.
 
 While rotation is on, anyone can close an election period once it has ended, and that call adopts
 the next rotation set. A member's weight in the set sets its chance of being drawn for a turn. A
-member with no standby key ready, as while it moves to a new release, is kept from the previous set.
-A close that misses its quorum keeps the previous set's members that still qualify. Each kept
-member's weight is no more than its votes at the close.
+member that still qualifies but has no standby key ready, as while it moves to a new release, can be
+kept from the previous set for a limited time. A close that misses its quorum keeps the previous
+set's members that still qualify. Each kept member's weight is no more than its votes at the close.
 
 [The vault's governance](../docs/security-model.md#the-vaults-governance),
 [Elections and daily turns](../docs/security-model.md#elections-and-daily-turns) and
