@@ -379,8 +379,11 @@ The arguments before the body are the fixture's values, in this order:
 4. the expiry, in milliseconds since the Unix epoch;
 5. the kind of request.
 
-A request to another trading server takes that server's chain ID and vault address, the signing
-key's next nonce, and an expiry at most five minutes ahead.
+To sign a request for a running trading server, pass that server's chain ID and vault address. Pass
+the next nonce of the account that the request names, which for a sub-account is the sub-account's
+own nonce. A request that a session key signs takes the session key's own next nonce instead, as
+[Nonces](#nonces) describes. Pass an expiry no more than five minutes after the time at which the
+server will process the request.
 
 The command prints the request body with its `auth` object added. The signature in the output
 equals the fixture's `signature` for that request.
