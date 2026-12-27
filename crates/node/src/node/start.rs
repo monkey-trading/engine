@@ -320,7 +320,7 @@ pub(super) async fn serve_node(
         let marks_live = marks::live(marks_rx);
         let catch_up = crate::history::marks::run::CatchUp { prior, folded };
         let marks_task = marks::task(marks_store, tx.downgrade(), marks_backfill, marks_sources, marks_live, catch_up);
-        let recovery = seq.take_recovery_checkpoints();
+        let (recovery, history_rx) = (seq.take_recovery_checkpoints(), seq.history());
         let from_seq = seq.last_seq().map_or(1, |seq| seq.saturating_add(1));
         let sequencer = crate::sequencer_thread::Worker::start(seq.run(rx), cpu)?;
         let mut tasks: JoinSet<TaskResult> = JoinSet::new();
@@ -461,7 +461,7 @@ pub(super) async fn serve_node(
             archive_objects: crate::archive::Bucket::for_config(cfg)?,
             operators: ticker::start_operators(&cfg.custody, &cfg.api, &mut tasks)?,
             operator_hostname,
-            signing: Arc::new(serving.signing(signing)),
+            signing: Arc::new(serving.signing(signing).with_history(history_rx)),
         });
         info!(listen = %listener.local_addr()?, "api up over TLS");
         // After the bind, so the CA's validation connections find the listener.

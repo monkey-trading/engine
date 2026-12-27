@@ -143,6 +143,8 @@ struct CopyState {
     /// Where every signed head the stream carried is also sent, whole and in order (`deliver_heads`), for a reader
     /// that keeps them all and not only the newest.
     delivered: Option<tokio::sync::mpsc::UnboundedSender<SignedHead>>,
+    /// Where each v2 frame a chain point signed is sent, once a reader asks for them (`deliver_frames`).
+    frames: frames::Frames,
     /// The cumulative prefix after each of the copy's latest commands, by seq, and the key that sealed
     /// the command, if known.
     links: BTreeMap<u64, (B256, Option<AccountId>)>,
@@ -485,6 +487,7 @@ impl<C: StandbyChain + Send + 'static> Server<C> {
 mod ask;
 mod attested;
 mod entries;
+pub(crate) mod frames;
 mod heads;
 mod state;
 pub(crate) use ask::{Asking, Tcp, describe, verified_status};

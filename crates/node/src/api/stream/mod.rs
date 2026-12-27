@@ -22,7 +22,6 @@ use axum::response::Response;
 use engine_wire::Connection;
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use prometheus_client::metrics::histogram::Histogram;
-use serde::Deserialize;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast, watch};
 use tokio::task::coop::consume_budget;
@@ -36,11 +35,13 @@ use crate::sequencer::StreamMsg;
 mod backfill;
 use backfill::{read_batch, read_holding};
 mod notice;
+mod params;
 mod quotes;
 mod signed;
 mod start;
 mod status;
 use notice::NoticeFeed;
+use params::StreamParams;
 use quotes::Quotes;
 use signed::{Framed, Framing, close_signed, halted, next_heartbeat};
 use status::StatusFeed;
@@ -48,31 +49,6 @@ use status::StatusFeed;
 /// Subscribers reading a batch from disk at once, each holding one checked chunk of a segment while
 /// it reads. A subscriber keeps up to `BACKFILL_BATCH` decoded messages after it reads them.
 pub const MAX_BACKFILLS: usize = 16;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct StreamParams {
-    /// Start right after this offset: the last one the subscriber received.
-    after: Option<Offset>,
-    /// Start at the first message of this seq; `0` is the whole log.
-    from: Option<u64>,
-    /// `1` sends each message in a frame the enclave key signs, with a heartbeat at least every
-    /// `api.heartbeat_interval`.
-    signed: Option<u8>,
-    /// With `signed=1`, and only with it, the client's fresh 64 hex characters, which every frame
-    /// is signed under.
-    challenge: Option<String>,
-    /// With `signed=1`, `1` also sends each log head the enclave signs under the liveness rule as a
-    /// `log_head` message, a member's follower's way to relay them: framed, or bare while trusted time
-    /// does not bound the host clock, when the connection stays open for them.
-    heads: Option<u8>,
-    /// With `signed=1`, `1` also sends the server's operating state as a signed `status` frame at the
-    /// start and on each change.
-    status: Option<u8>,
-    /// With `signed=1`, `1` also sends the operator's status notice as a signed `notice` frame at the
-    /// start and on each change.
-    notice: Option<u8>,
-}
 
 /// What a signed connection subscribes to besides the log: its quotes with the inbox they read, its
 /// status frames and its notice frames.
@@ -190,6 +166,7 @@ impl Feed {
 /// - `signed` is not `1`, it comes without a `challenge` or a `challenge` without it, or the
 ///   challenge is not 64 hex characters
 /// - `heads`, `status` or `notice` is not `1`, or comes without `signed=1`
+/// - `version` is not `1` or `2`, or is `2` without `signed=1`
 /// - `after` or `from` is before the first segment this host holds, which only the log's archive does
 /// - every subscriber place is taken
 pub async fn stream(
@@ -199,25 +176,8 @@ pub async fn stream(
     ws: WebSocketUpgrade,
 ) -> Result<Response, ApiError> {
     let start = start::offset(params.after, params.from)?;
-    let heads = match (params.heads, params.signed) {
-        (None, _) => false,
-        (Some(1), Some(1)) => true,
-        (Some(1), _) => return Err(ApiError::BadRequest("heads=1 needs signed=1".into())),
-        (Some(_), _) => return Err(ApiError::BadRequest("heads must be 1".into())),
-    };
-    let status = match (params.status, params.signed) {
-        (None, _) => false,
-        (Some(1), Some(1)) => true,
-        (Some(1), _) => return Err(ApiError::BadRequest("status=1 needs signed=1".into())),
-        (Some(_), _) => return Err(ApiError::BadRequest("status must be 1".into())),
-    };
+    let params::Wants { heads, status, notice, v2 } = params.wants()?;
     let status = status.then(|| StatusFeed::new(&s, s.limits.quote_interval));
-    let notice = match (params.notice, params.signed) {
-        (None, _) => false,
-        (Some(1), Some(1)) => true,
-        (Some(1), _) => return Err(ApiError::BadRequest("notice=1 needs signed=1".into())),
-        (Some(_), _) => return Err(ApiError::BadRequest("notice must be 1".into())),
-    };
     let notice = notice.then(|| NoticeFeed::new(&s, s.limits.quote_interval));
     let signed = match (params.signed, params.challenge.as_deref()) {
         (None, None) => None,
@@ -228,6 +188,7 @@ pub async fn stream(
             let request = uri.path_and_query().map_or(uri.path(), |request| request.as_str());
             let connection = Connection::new(challenge, request);
             let framing = Framing::new(s.signing.clone(), connection, s.manifest.clone(), heads);
+            let framing = if v2 { framing.v2() } else { framing };
             let (inbox, requests) = watch::channel(String::new());
             let quotes = Quotes::new(
                 s.tx.downgrade(),

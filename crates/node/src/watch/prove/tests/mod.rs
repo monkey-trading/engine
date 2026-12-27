@@ -318,7 +318,7 @@ fn section(dir: &std::path::Path) -> ProveSection {
     let key_file = dir.join("watcher.key");
     std::fs::write(&key_file, format!("0x{}", "55".repeat(32))).unwrap();
     let min_balance = U256::from(10u64).pow(U256::from(16u64));
-    ProveSection { fault_proof: FAULT_PROOF, key_file, recipient: RECIPIENT, min_balance }
+    ProveSection { fault_proof: FAULT_PROOF, key_file, recipient: RECIPIENT, min_balance, client: None }
 }
 
 /// A prover over `dir`.

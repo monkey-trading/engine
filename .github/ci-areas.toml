@@ -109,7 +109,7 @@ test-inputs = [
   "contracts/test/fixtures/hybrid.json", "contracts/test/fixtures/log-heads-hybrid.json",
   "contracts/test/fixtures/standby-vouch-hybrid.json", "contracts/test/fixtures/withdrawal.json",
   "contracts/test/fixtures/sub_account_code.json", "contracts/test/fixtures/availability-range.json",
-  "contracts/src/pq/f1600/f1600_170.hex",
+  "contracts/test/fixtures/signed-answer-v2.json", "contracts/src/pq/f1600/f1600_170.hex",
   "scripts/release-files.py", "scripts/snp-node-config.py", "scripts/dev-rpc-proxy.py",
   # `test-production` takes the image's pinned toolchain from it.
   "scripts/pinned-rust.sh",
@@ -223,14 +223,14 @@ areas = []
 
 [[rules]]
 # The contracts' tests read the engine's proof vectors, its released emission vectors, the sub-account derivation
-# vectors, the mirrored input records, the withdrawal, log-head and standby vouch signature vectors and the ML-DSA-65
-# keys' blob code hashes, which the engine's, the node's and engine-wire's tests also read.
+# vectors, the mirrored input records, the withdrawal, log-head, standby vouch and signed answer signature vectors and
+# the ML-DSA-65 keys' blob code hashes, which the engine's, the node's and engine-wire's tests also read.
 paths = [
   "crates/core/tests/fixtures/emissions.json", "crates/core/tests/fixtures/emissions_released.json",
   "crates/core/tests/fixtures/exit.json", "crates/core/tests/fixtures/sub_accounts.json",
   "crates/core/tests/fixtures/input_records.json", "contracts/test/fixtures/withdrawal.json",
   "contracts/test/fixtures/log-heads-hybrid.json", "contracts/test/fixtures/standby-vouch-hybrid.json",
-  "contracts/test/fixtures/ml-dsa-65/keys.json",
+  "contracts/test/fixtures/ml-dsa-65/keys.json", "contracts/test/fixtures/signed-answer-v2.json",
 ]
 areas = ["contracts"]
 

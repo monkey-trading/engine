@@ -44,6 +44,7 @@ pub(crate) mod artefact;
 mod consider;
 pub(crate) mod copy;
 mod gather;
+mod intake;
 pub(in crate::watch) use gather::deployment_keys;
 mod outcome;
 pub(crate) mod posted;
@@ -53,6 +54,7 @@ mod send;
 pub(crate) mod state;
 #[cfg(test)]
 mod tests;
+mod v2;
 
 /// A strike's least gas limit: two ML-DSA verifications of about 1.6M gas each, the strike, the slash and the promotion
 /// a strike that pauses asks for, which `FaultProof` keeps `PROMOTION_GAS` (6M) for, and room for a chain's own charge,

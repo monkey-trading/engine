@@ -167,3 +167,59 @@ fn a_revert_is_named_by_the_error_it_decodes_as() {
         "0x12345678"
     );
 }
+
+/// A v2 answer or frame of `epoch` at `seq` naming the prefix `prefix`, with an ML-DSA half when `hybrid`.
+fn v2(kind: Kind, epoch: u64, seq: u64, prefix: u8, hybrid: bool) -> Signed {
+    let head = engine_wire::Head { epoch, turn: 7, position: 1, seq, prefix: [prefix; 32] };
+    let pq = if hybrid { Bytes::from(vec![5; 3309]) } else { Bytes::new() };
+    Signed::v2(kind, (&head, B256::repeat_byte(0x99)), (Bytes::from(vec![6; 65]), pq), Source::Client)
+}
+
+#[test]
+fn a_v2_answer_or_frame_is_the_fault_proofs_answer_or_frame() {
+    assert_eq!((Kind::Answer.code(), Kind::Frame.code()), (4, 5));
+    let answer = v2(Kind::Answer, 2, 10, 0xa1, true);
+    let fields = <(u64, u64, u16, u64, B256, B256)>::abi_decode_params(&answer.fields).unwrap();
+    assert_eq!(fields, (2, 7, 1, 10, B256::repeat_byte(0xa1), B256::repeat_byte(0x99)));
+    // Its digest is the one the trading server signs.
+    let (chain_id, vault) = (31_337, Address::repeat_byte(0x11));
+    let head = engine_wire::Head { epoch: 2, turn: 7, position: 1, seq: 10, prefix: [0xa1; 32] };
+    let deployment = engine_wire::Deployment { chain_id, vault: vault.into_array() };
+    let digest = engine_wire::digest_of_inner(engine_wire::RESPONSE_TAG_V2, &deployment, &head, &[0x99; 32]);
+    assert_eq!(answer.v2_digest(chain_id, vault), Some(digest));
+    let frame = v2(Kind::Frame, 2, 10, 0xa1, true);
+    assert_ne!(frame.v2_digest(chain_id, vault), Some(digest), "a frame's tag is another");
+    assert_eq!(checkpoint(2, 10, (1, 1, 1)).v2_digest(chain_id, vault), None);
+}
+
+#[test]
+fn a_v2_answer_conflicts_by_its_prefix_and_pays_only_with_both_halves() {
+    let honest = checkpoint(2, 10, (1, 1, 1));
+    assert!(conflicts(&honest, &v2(Kind::Answer, 2, 10, 9, true)), "another prefix");
+    assert!(!conflicts(&honest, &v2(Kind::Answer, 2, 10, 1, true)), "the same prefix");
+    assert!(!conflicts(&honest, &v2(Kind::Answer, 3, 10, 9, true)), "another epoch");
+    assert!(!conflicts(&seal(2, 10, 1), &v2(Kind::Answer, 2, 10, 9, true)), "a seal names no prefix");
+    assert!(pays(&honest, &v2(Kind::Answer, 2, 10, 9, true)));
+    let between = v2(Kind::Frame, 2, 10, 9, false);
+    assert!(!between.hybrid() && !pays(&honest, &between), "a frame between chain points only strikes");
+    assert!(v2(Kind::Frame, 2, 10, 9, true).hybrid(), "a chain point carries both halves");
+}
+
+#[test]
+fn a_stream_frame_at_a_chain_point_is_kept_as_a_frame() {
+    let head = engine_wire::Head { epoch: 2, turn: 0, position: 0, seq: 10, prefix: [0xa1; 32] };
+    let pq = engine_wire::encode_pq_signature(&[7; engine_wire::PQ_SIGNATURE_BYTES]);
+    let kept = crate::liveness::link::frames::KeptFrame {
+        head,
+        inner: [0x99; 32],
+        sig: format!("0x{}", "11".repeat(65)),
+        pq: pq.clone(),
+    };
+    let signed = Signed::stream_frame(&kept).expect("both halves decode");
+    assert_eq!(
+        (signed.kind, signed.source, signed.prefix),
+        (Kind::Frame, Source::Stream, Some(B256::repeat_byte(0xa1)))
+    );
+    assert_eq!(signed.pq_signature.len(), engine_wire::PQ_SIGNATURE_BYTES);
+    assert!(Signed::stream_frame(&crate::liveness::link::frames::KeptFrame { pq: "x".into(), ..kept }).is_none());
+}

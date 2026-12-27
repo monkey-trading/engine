@@ -113,6 +113,7 @@ async fn verified(node: &Node, answers: &mut u8, account: AccountId) -> Value {
         chain_id: cfg.custody.chain_id,
         vault: cfg.custody.vault.parse().unwrap(),
         challenge: parse_challenge_arg(&challenge).unwrap(),
+        version: 1,
     };
     let request = SentRequest { method: "GET", path_and_query: &path, body: &[] };
     verify_response_files(&expected, &request, &header_file, &body_file).expect("the answer verifies");

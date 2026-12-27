@@ -78,13 +78,15 @@ impl Sequencer {
         let directory = withdrawals || !batch.syncs.is_empty() || !after.is_empty();
         let job = Arc::new(self.log.begin_sync(directory)?);
         let charge = job.appended_bytes() + BATCH_CHARGE;
+        let head = self.released_head();
         Ok(Release {
             job,
             batch,
             last_seq,
             staged: tokio::time::Instant::now(),
             charge,
-            head: self.released_head(),
+            head,
+            history: head.map(|released| self.history_at(released.head)),
             outbox: std::mem::take(&mut self.outbox),
             marks,
             house,
@@ -99,7 +101,7 @@ impl Sequencer {
     /// last command a clean `pq` seal names, so a posted head, the liveness rule's tip and a member's confirmation all
     /// stand where the log is covered by ML-DSA and a promotion can go on from it, or `None` before the first. A
     /// sequencer that writes no journal, a release from before it, stands at its last command.
-    fn released_head(&self) -> Option<crate::liveness::Released> {
+    pub(in crate::sequencer) fn released_head(&self) -> Option<crate::liveness::Released> {
         let stamp = |ts: engine_core::types::Millis| u64::try_from(ts).unwrap_or(0);
         if !self.journal.writes() {
             let head =
@@ -111,5 +113,17 @@ impl Sequencer {
             self.journal.past().map(|(first, last)| crate::liveness::Past { first: stamp(first), last: stamp(last) });
         let head = crate::log_heads::Head { seq: sealed.seq, link: sealed.prefix };
         Some(crate::liveness::Released { head, stamp: stamp(sealed.ts), past })
+    }
+
+    /// The history a v2 answer or frame names at `head`: the epoch this key signs under and the assignment the engine
+    /// names, after the batch being staged, under the release and generation the keys are sealed in, as a checkpoint
+    /// signs them (`checkpoint_v3`). `head` may be earlier than the batch's last command, as a v2 log head's is: both
+    /// name the assignment held as they are signed.
+    pub(in crate::sequencer) fn history_at(&self, head: crate::log_heads::Head) -> engine_wire::Head {
+        let keys = self.turn_release.zip(self.turn_sealing.as_ref().map(|sealing| sealing.generation()));
+        let assignment = crate::log::Assignment::of(&self.engine, keys);
+        let epoch = self.tip_seal_epoch.unwrap_or(self.signer_epoch);
+        let (turn, position, seq, prefix) = (assignment.turn, assignment.position, head.seq, head.link.0);
+        engine_wire::Head { epoch, turn, position, seq, prefix }
     }
 }

@@ -3,6 +3,9 @@
 //! and body as sent (`engine_wire::response_digest`), with both halves of the hybrid signature:
 //! ECDSA in `X-Engine-Signature` and ML-DSA-65 in `X-Engine-Signature-PQ`. A stream frame carries
 //! ECDSA, and at a chain point the ML-DSA half too, over the frame chain (`engine_wire::frames`).
+//! A client that sends `X-Engine-Version: 2`, or opens the stream with `version=2`, gets v2 answers and
+//! frames, which also name the history they come from (`engine_wire::Head`, `Signing::history`); every
+//! other client gets v1.
 //! Health, the attestation and its collateral,
 //! and the archive stay unsigned: the attestation and the archive's catalog authenticate
 //! themselves, and health carries nothing to rely on. This layer sits inside the browser origin
@@ -28,12 +31,16 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use engine_core::types::AccountId;
 use engine_wire::{
-    CHALLENGE_HEADER, Connection, Deployment, PQ_SIGNATURE_HEADER, SEQ_HEADER, SIGNATURE_HEADER, TIME_HEADER,
-    frame_digest_of_hash, parse_challenge, response_digest,
+    CHALLENGE_HEADER, Connection, Deployment, EPOCH_HEADER, HISTORY_SEQ_HEADER, Head, POSITION_HEADER,
+    PQ_SIGNATURE_HEADER, PREFIX_HEADER, SEQ_HEADER, SIGNATURE_HEADER, TIME_HEADER, TURN_HEADER, VERSION_2,
+    VERSION_HEADER, frame_digest_of_hash, frame_digest_v2_of_hash, parse_challenge, prefix_hex, response_digest,
+    response_digest_v2,
 };
+use tokio::sync::watch;
 use tracing::{debug, error};
 
 use crate::api::{ApiError, ApiState};
+use crate::liveness::operator::Signing as Rule;
 use crate::tee::{EnclaveKey, HybridSignature};
 use crate::trusted_time::TrustedClock;
 
@@ -56,6 +63,10 @@ pub(crate) struct Signing {
     vault_signer: Option<tokio::sync::watch::Receiver<Option<crate::liveness::VaultSigner>>>,
     /// The enclave key's vouches for candidates' standby keys, with the rule's chain access.
     vouching: Option<Arc<Vouching>>,
+    /// The sequencer's history at its newest durable released head (`with_history`).
+    history: Option<watch::Receiver<Option<Head>>>,
+    /// Where the liveness rule lets the poster sign a log head, while the rule runs (`with_rule`).
+    rule: Option<watch::Receiver<Rule>>,
 }
 
 /// A frame's signatures: its digest, which the next frame chains to, the ECDSA signature over it, and
@@ -79,8 +90,46 @@ impl Signing {
         time: TrustedClock,
     ) -> Self {
         let deployment = Deployment { chain_id, vault: vault.0 };
-        let (gate, heads, vault_signer, vouching) = (Default::default(), None, None, None);
-        Self { key, deployment, time, heartbeat_interval, gate, heads, vault_signer, vouching }
+        let (gate, heads, vault_signer, vouching, history, rule) = (Default::default(), None, None, None, None, None);
+        Self { key, deployment, time, heartbeat_interval, gate, heads, vault_signer, vouching, history, rule }
+    }
+
+    /// This signing, naming in v2 answers and frames the history the sequencer publishes on `history`.
+    pub(crate) fn with_history(self, history: watch::Receiver<Option<Head>>) -> Self {
+        Self { history: Some(history), ..self }
+    }
+
+    /// This signing, naming in v2 answers and frames only a head the liveness rule lets the poster sign at.
+    pub(crate) fn with_rule(self, rule: watch::Receiver<Rule>) -> Self {
+        Self { rule: Some(rule), ..self }
+    }
+
+    /// The history a v2 answer or frame names now, or `None` while there is none to name, when a v2 client's
+    /// answer goes out unsigned and its stream closes. The head is one the enclave could sign a log head at, as the
+    /// poster's own checks allow it (`log_heads::marks`): while the liveness rule runs, the newest seq a member
+    /// confirmed under this epoch, or the tip where the rule lets the poster sign there, and none before the rule's
+    /// first read or start check, nor once trusted time may have reached the boundary from which another set than
+    /// the one the permission was given under may apply; otherwise the newest durable released head. So no evidence a
+    /// client holds names a seq that a signed head could not, and a log a host rolls back below a confirmed seq
+    /// exposes the operator no further than its heads do. The epoch and assignment are those the sequencer holds at its
+    /// newest durable batch, the ones it signs under, as a v2 log head binds the assignment the enclave holds when it
+    /// signs, whatever the head's seq.
+    pub(crate) fn history(&self) -> Option<Head> {
+        let tip = (*self.history.as_ref()?.borrow())?;
+        let Some(rule) = &self.rule else { return Some(tip) };
+        let signing = *rule.borrow();
+        if !self.gate.start_checked() || !self.gate.before(signing.until()) {
+            return None;
+        }
+        let this_epoch = |scope: Option<(u64, u32)>| scope.is_none_or(|(epoch, _)| epoch == tip.epoch);
+        match signing {
+            Rule::Tip(scope, _) if this_epoch(scope) => Some(tip),
+            Rule::Confirmed(confirmed) if this_epoch(confirmed.scope) => {
+                let head = confirmed.released.head;
+                Some(Head { seq: head.seq, prefix: head.link.0, ..tip })
+            }
+            Rule::Nothing | Rule::Tip(..) | Rule::Confirmed(_) => None,
+        }
     }
 
     /// This signing, stopped while `gate` fences, with the signed heads `heads` carries on every
@@ -135,6 +184,17 @@ impl Signing {
         self.key.sign_hybrid(response_digest(&self.deployment, response))
     }
 
+    /// The enclave's hybrid signature over the v2 `response` naming `head`.
+    /// Error cases:
+    /// - the ML-DSA half cannot be signed (see `EnclaveKey::sign_hybrid`)
+    pub(crate) fn sign_response_v2(
+        &self,
+        head: &Head,
+        response: &engine_wire::Response<'_>,
+    ) -> anyhow::Result<HybridSignature> {
+        self.key.sign_hybrid(response_digest_v2(&self.deployment, head, response))
+    }
+
     /// The digest of frame `n` of `connection`, chained to `previous`, and the enclave key's
     /// signatures over it: ECDSA, and at a chain point (`point`) ML-DSA too.
     /// Error cases:
@@ -149,7 +209,8 @@ impl Signing {
         point: bool,
     ) -> anyhow::Result<FrameSignature> {
         use sha2::{Digest, Sha256};
-        self.sign_frame_of_hash(connection, previous, (n, time_ms), &Sha256::digest(msg.as_bytes()).into(), point)
+        let sha256 = Sha256::digest(msg.as_bytes()).into();
+        self.sign_frame_of_hash(connection, previous, (n, time_ms), (&sha256, None), point)
     }
 
     /// The enclave's ML-DSA signature over `digest`, a frame already sent, as a bare chain point: signed
@@ -161,7 +222,7 @@ impl Signing {
         self.gate.signs().then(|| self.key.sign_pq(digest))
     }
 
-    /// `sign_frame` for a message whose SHA-256 is already known.
+    /// `sign_frame` for a message whose SHA-256 is already known, a v2 frame naming `head` when it is one.
     /// Error cases:
     /// - at a chain point, the ML-DSA half cannot be signed (see `EnclaveKey::sign_hybrid`)
     pub(crate) fn sign_frame_of_hash(
@@ -169,10 +230,13 @@ impl Signing {
         connection: &Connection,
         previous: &[u8; 32],
         (n, time_ms): (u64, u64),
-        msg_sha256: &[u8; 32],
+        (msg_sha256, head): (&[u8; 32], Option<&Head>),
         point: bool,
     ) -> anyhow::Result<FrameSignature> {
-        let digest = frame_digest_of_hash(&self.deployment, connection, previous, n, time_ms, msg_sha256);
+        let digest = match head {
+            Some(head) => frame_digest_v2_of_hash(&self.deployment, head, connection, previous, n, time_ms, msg_sha256),
+            None => frame_digest_of_hash(&self.deployment, connection, previous, n, time_ms, msg_sha256),
+        };
         let (sig, pq) = match point {
             true => {
                 let HybridSignature { ecdsa, pq } = self.key.sign_hybrid(digest)?;
@@ -194,8 +258,10 @@ impl Signing {
 /// two signatures, the time, the log head's seq, and the challenge they cover as `X-Engine-*` headers,
 /// and marks every answer `Cache-Control: no-store`. A
 /// request without `X-Engine-Challenge` is answered under 32 zero bytes; one with a challenge that
-/// is not 64 hex characters gets an unsigned 400, since there is no challenge to sign it under. While
-/// trusted time does not bound the host clock, the response goes out as it is, unsigned.
+/// is not 64 hex characters gets an unsigned 400, since there is no challenge to sign it under. A request
+/// with `X-Engine-Version: 2` gets a v2 answer, which also carries the history it names; one with another
+/// version gets an unsigned 400. While trusted time does not bound the host clock, or a v2 answer has no
+/// history to name, the response goes out as it is, unsigned.
 pub(super) async fn sign_responses(State(s): State<ApiState>, req: Request, next: Next) -> Response {
     let path = req.uri().path();
     if !path.starts_with("/v1/") || UNSIGNED_ROUTES.contains(&path) || path.starts_with(ARCHIVE) {
@@ -210,6 +276,11 @@ pub(super) async fn sign_responses(State(s): State<ApiState>, req: Request, next
                 return ApiError::BadRequest(refusal).into_response();
             }
         },
+    };
+    let v2 = match req.headers().get(VERSION_HEADER).map(HeaderValue::as_bytes) {
+        None | Some(b"1") => false,
+        Some(version) if version == VERSION_2.as_bytes() => true,
+        Some(_) => return ApiError::BadRequest(format!("{VERSION_HEADER} must be 1 or 2")).into_response(),
     };
     let method = req.method().clone();
     let target = req.uri().path_and_query().map_or(path, |target| target.as_str()).to_owned();
@@ -233,6 +304,18 @@ pub(super) async fn sign_responses(State(s): State<ApiState>, req: Request, next
         debug!(status = parts.status.as_u16(), "answer unsigned: trusted time does not bound the host clock");
         return Response::from_parts(parts, Body::from(body));
     };
+    // The history before the flushed seq: the sequencer publishes a batch as flushed before it publishes the
+    // history at it, so the head named is never past the seq the answer signs.
+    let history = match v2 {
+        false => None,
+        true => match s.signing.history() {
+            Some(history) => Some(history),
+            None => {
+                debug!(status = parts.status.as_u16(), "v2 answer unsigned: no history to name");
+                return Response::from_parts(parts, Body::from(body));
+            }
+        },
+    };
     let head_seq = s.manifest.borrow().flushed.map_or(0, |head| head.seq);
     let response = engine_wire::Response {
         challenge,
@@ -245,7 +328,11 @@ pub(super) async fn sign_responses(State(s): State<ApiState>, req: Request, next
         // The router drops a HEAD response's body after this layer, so none is sent.
         body: if method == Method::HEAD { &[] } else { &body },
     };
-    let signature = match s.signing.sign_response(&response) {
+    let signed = match &history {
+        Some(history) => s.signing.sign_response_v2(history, &response),
+        None => s.signing.sign_response(&response),
+    };
+    let signature = match signed {
         Ok(signature) => signature,
         Err(e) => {
             error!(alert = "response_signing_failed", "signing an answer: {e:#}");
@@ -258,6 +345,15 @@ pub(super) async fn sign_responses(State(s): State<ApiState>, req: Request, next
     headers.insert(TIME_HEADER, HeaderValue::from(time_ms));
     headers.insert(SEQ_HEADER, HeaderValue::from(head_seq));
     headers.insert(CHALLENGE_HEADER, HeaderValue::from_str(&hex::encode(challenge)).expect("hex is a header value"));
+    if let Some(history) = history {
+        headers.insert(VERSION_HEADER, HeaderValue::from_static(VERSION_2));
+        headers.insert(EPOCH_HEADER, HeaderValue::from(history.epoch));
+        headers.insert(TURN_HEADER, HeaderValue::from(history.turn));
+        headers.insert(POSITION_HEADER, HeaderValue::from(history.position));
+        headers.insert(HISTORY_SEQ_HEADER, HeaderValue::from(history.seq));
+        let prefix = HeaderValue::from_str(&prefix_hex(&history.prefix)).expect("0x hex is a header value");
+        headers.insert(PREFIX_HEADER, prefix);
+    }
     Response::from_parts(parts, Body::from(body))
 }
 

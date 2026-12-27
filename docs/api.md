@@ -142,7 +142,7 @@ says so. The status code tells the client what kind of refusal it is.
 
 | Status | Meaning |
 | --- | --- |
-| 400 | The path, query or body holds a value the route does not accept, the request's expiry has passed, or the `X-Engine-Challenge` header is malformed. |
+| 400 | The path, query or body holds a value the route does not accept, or the request's expiry has passed. The server also answers 400 when the `X-Engine-Challenge` header is malformed, or when `X-Engine-Version` is neither `1` nor `2`. |
 | 401 | The signature is missing, or it is not the account's or a live session key's. A revoked session key gets `session key revoked`, and an expired one `session key expired`. |
 | 403 | The account may not make this request yet, for example because it has never been credited. A payout reissue that screening refuses carries `{"error": "access refused", "reason": "<reason>"}`. A stream connection from a browser origin that is not allowed is also refused with 403. |
 | 404 | No such resource. That covers an account that has never been credited, a proof that no checkpoint holds yet, and a route that this server does not offer. A path that matches no route gets 404 with an empty body. |
@@ -507,6 +507,67 @@ Against a live server, take the address and the key from an attestation that you
 `engine verify-attestation`. Take the chain id and the vault from the deployment you trade on.
 `engine verify-frames` takes the key in the same two ways, as [Signed frames](#signed-frames)
 describes.
+
+### Version 2 answers
+
+A client that sends `X-Engine-Version: 2` gets a version 2 answer. It carries the headers above and
+also names the history it comes from: the vault's signer epoch, the operator turn the enclave holds,
+and a log head. A request without the header, or with `1`, gets a version 1 answer.
+
+| Header | Content |
+| --- | --- |
+| `X-Engine-Version` | `2`. |
+| `X-Engine-Epoch` | The vault's signer epoch that the enclave signs under. |
+| `X-Engine-Turn` | The daily operator turn that the enclave holds, or 0 while no turn runs. |
+| `X-Engine-Position` | The enclave's position in that turn, or 0 while no turn runs. |
+| `X-Engine-History-Seq` | The sequence number of the log head that the answer names. |
+| `X-Engine-Prefix` | The cumulative command prefix after the command at that sequence number, as `0x` and 64 hexadecimal characters. A checkpoint's `prefix` and a log head's link hold the same value. |
+
+Both signatures cover the keccak-256 hash of the following values, concatenated in this order at the
+widths given:
+
+1. The ASCII text `engine.response.v2`.
+2. The chain id, as an unsigned 64-bit big-endian integer.
+3. The vault's address, 20 bytes.
+4. The signer epoch, as an unsigned 64-bit big-endian integer.
+5. The turn, as an unsigned 64-bit big-endian integer.
+6. The position, as an unsigned 16-bit big-endian integer.
+7. The log head's sequence number, as an unsigned 64-bit big-endian integer.
+8. The cumulative command prefix, 32 bytes.
+9. The keccak-256 hash of values 4 to 10 of the version 1 digest, concatenated in that order.
+
+The fields that a fault proof reads come first. A contract can therefore compute the digest from
+them and the final hash alone.
+
+The log head is one at which the enclave could also sign a log head of its own. During an operator
+turn with other members, it is the newest sequence number that a member has confirmed. The server
+stops taking commands one heartbeat interval of the operator schedule after it timestamped the first
+command past that head. That interval is 140 seconds at launch. After a pause in sequencing, the
+head can be older.
+
+Otherwise the head is the newest command with an ML-DSA-65 seal right after it. The server places
+such a seal at least every 5 seconds, so the head trails `X-Engine-Seq` by at most about that. While
+there is no such head, a version 2 answer goes out unsigned.
+
+A client that asked for version 2 refuses an answer without these headers, so a server cannot answer
+it in version 1. The headers are on the CORS expose list, and a page may send `X-Engine-Version`.
+`engine verify-response --answer-version 2` checks a saved version 2 answer. It prints the line
+above, followed by the history and the inner hash:
+
+```text
+, naming signer epoch <e>, turn <t> position <p>, prefix 0x… at seq <s>, inner 0x…
+```
+
+The inner value is the hash of values 4 to 10, which a fault proof takes beside the history.
+
+**What a version 2 answer proves.** The enclave's key signed the history that the answer names. A
+checkpoint, a log head, or another version 2 answer or frame of the same signer epoch may name
+another prefix at the same sequence number. The two then prove that the key signed two histories.
+
+Anyone can submit such a pair to the vault's fault proof contract, which strikes the epoch, as
+[Fault proofs](security-model.md#fault-proofs) describes. A version 2 answer proves nothing when its
+body is false but it names the true history. It proves a conflict only against a signed artefact at
+the same sequence number. A version 1 answer names no history and proves no conflict.
 
 ### When an answer is unsigned
 
@@ -2823,6 +2884,7 @@ can also carry signed frames, executable quotes, the operating status and the st
 | `status` | `1` also sends the operating status. It requires `signed=1`. |
 | `notice` | `1` also sends the status notice. It requires `signed=1`. |
 | `heads` | `1` also sends each log head that the enclave signs while it holds a daily operator turn. It requires `signed=1`. |
+| `version` | `2` sends version 2 frames, which name the history they come from. `1`, the default, sends version 1 frames. `2` requires `signed=1`. |
 
 Without `from` or `after`, the stream starts with the next message. With either, it reads the log
 from storage from that point, then continues live. `from` and `after` together are refused with 400,
@@ -2960,6 +3022,30 @@ that offset with what the new connection sends, and treats a resent message that
 one it showed as a failed connection. A client that resumed after the last message it showed would
 never see the unconfirmed ones again, so none of them would ever be confirmed or contradicted.
 
+**Version 2 frames.** With `version=2`, every frame is a version 2 frame, which names the history it
+comes from as a [version 2 answer](#version-2-answers) does:
+
+```json
+{"v": 3, "n": 0, "time": 1792504804200,
+ "head": {"epoch": 1, "turn": 0, "position": 0, "seq": 905, "prefix": "0x…"},
+ "msg": "<the message as a JSON string>", "sig": "0x…", "pq": "…"}
+```
+
+`head` gives the signer epoch, the turn and position, and the log head's sequence number and
+prefix, chosen as for an answer. Its digest is the keccak-256 hash of the following values:
+
+1. The ASCII text `engine.frame.v2`.
+2. The chain id, the vault, and the five fields of `head`, as values 2 to 8 of the answer's digest.
+3. The keccak-256 hash of values 4 to 9 of the version 1 frame digest, concatenated in that order.
+
+Chain points, bare points and deadlines work as for version 1 frames. A client that opened the
+connection with `version=2` refuses any frame that is not version 2 or names no `head`. While the
+server has no head to name, it signs no frame and closes the connection, as it does when its time
+stops being trustworthy.
+
+A version 2 frame is evidence in the same way as a version 2 answer. A frame between chain points
+carries only its ECDSA signature. A conflict that it shows strikes the epoch but pays nothing.
+
 `engine verify-frames` checks a saved connection, one frame or bare point a line, under the key from
 `--attestation` or `--pq-key`. `--arrivals <file>` gives the arrival of each saved line, frame or
 bare point, in milliseconds on one monotonic clock. The file holds one arrival a line, in the order
@@ -2971,6 +3057,9 @@ Without `--arrivals`, only the chain points and the 512-frame budget are checked
 `verified: <count> frames, n 0 to <last>, signed by 0x… and ML-DSA key 0x…; confirmed through n <c>`,
 followed by `, n <first> to <last> unconfirmed` when the saved connection ends after its last chain
 point.
+
+With `--answer-version 2`, `engine verify-frames` takes only version 2 frames. It ends its line with
+`; the last names` and the history that the last frame names, with that frame's inner hash.
 
 The server sends a heartbeat frame when the connection opens, and then at least every
 `api.heartbeat_interval`. The interval is 5 seconds by default, never less than 1 second, and never

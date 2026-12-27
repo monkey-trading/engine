@@ -39,17 +39,20 @@ pub(super) struct Wiring {
     vault_signer: watch::Sender<Option<crate::liveness::VaultSigner>>,
 }
 
-/// What the API keeps of the rule: its gate, the signed heads and the vault's signer.
+/// What the API keeps of the rule: its gate, the signed heads, the vault's signer, and where the poster may
+/// sign, which bounds the head v2 answers name.
 pub(super) struct Shared {
     gate: Gate,
     signed: watch::Receiver<Option<SignedHead>>,
     vault_signer: watch::Receiver<Option<crate::liveness::VaultSigner>>,
+    signing: watch::Receiver<Signable>,
 }
 
 impl Wiring {
     /// What the API keeps.
     pub(super) fn shares(&self) -> Shared {
-        Shared { gate: self.gate.clone(), signed: self.signed.clone(), vault_signer: self.vault_signer.subscribe() }
+        let (gate, signed, vault_signer) = (self.gate.clone(), self.signed.clone(), self.vault_signer.subscribe());
+        Shared { gate, signed, vault_signer, signing: self.signing.subscribe() }
     }
 }
 
@@ -88,7 +91,9 @@ impl Serving {
     pub(super) fn signing(self, signing: Signing) -> Signing {
         let signing = signing.with_vouching(self.vouching);
         match self.shared {
-            Some(shared) => signing.with_liveness(shared.gate, shared.signed, shared.vault_signer),
+            Some(shared) => {
+                signing.with_liveness(shared.gate, shared.signed, shared.vault_signer).with_rule(shared.signing)
+            }
             None => signing,
         }
     }

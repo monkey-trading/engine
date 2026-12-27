@@ -366,6 +366,7 @@ impl Sequencer {
             signer_epoch: cfg.signer_epoch,
             tip_seal_epoch: tip_seal.filter(|(sealer, _)| *sealer == own).and_then(|(_, epoch)| epoch),
             derived: watch::channel(derived).0,
+            history: watch::channel(None).0,
             snapshot_base: recovery_base,
             snapshot_work: recovery_work.clone(),
             snapshot_anchor_work: recovery_anchor_work.clone(),
@@ -394,6 +395,9 @@ impl Sequencer {
             };
             checking.spawn(check).context("starting the check of the log before the daily snapshot")?;
         }
+        // v2 answers name the recovered head from the start, as the posted log head's watch starts at it.
+        let history = sequencer.released_head().map(|released| sequencer.history_at(released.head));
+        sequencer.history.send_replace(history);
         sequencer.marks.take_recovered(replayed_last_marks);
         {
             let _span = info_span!("command", id = sequencer.engine.last_seq()).entered();

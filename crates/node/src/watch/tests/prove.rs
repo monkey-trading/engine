@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use alloy::consensus::TxEnvelope;
 use alloy::eips::Decodable2718;
@@ -35,15 +35,37 @@ const FAULT_PROOF: Address = address!("0x00000000000000000000000000000000000000f
 
 /// A chain on which nothing a proof sends lands, whose agreed block and events a test scripts: what a poll's proving
 /// sends is kept.
-struct Proving {
-    observed: Observed,
-    events: Vec<PostedCheckpoint>,
-    sent: Mutex<Vec<Bytes>>,
+pub(super) struct Proving {
+    pub observed: Observed,
+    pub events: Vec<PostedCheckpoint>,
+    pub sent: Mutex<Vec<Bytes>>,
     /// The posting transactions' inputs, and whether the vault names the test key as the signer of every epoch.
-    inputs: Vec<(Option<Address>, Bytes)>,
-    signs: bool,
+    pub inputs: Vec<(Option<Address>, Bytes)>,
+    pub signs: bool,
     /// Whether every strike's simulation reverts.
-    reverts: AtomicBool,
+    pub reverts: AtomicBool,
+    /// Whether the vault's and its verifier's reads have no quorum, and how many of them were asked.
+    pub unreadable: AtomicBool,
+    pub reads: AtomicUsize,
+    /// The first block at which the vault names the test key for each epoch: before it, no signer.
+    pub begun_at: u64,
+}
+
+impl Proving {
+    /// A chain at `observed` with nothing posted, on which the vault names the test key, as `signs` says.
+    pub(super) fn new(observed: Observed, signs: bool) -> Self {
+        Self {
+            observed,
+            events: Vec::new(),
+            sent: Mutex::new(Vec::new()),
+            inputs: Vec::new(),
+            signs,
+            reverts: AtomicBool::new(false),
+            unreadable: AtomicBool::new(false),
+            reads: AtomicUsize::new(0),
+            begun_at: 0,
+        }
+    }
 }
 
 impl WatchChain for Proving {
@@ -76,11 +98,15 @@ impl WatchChain for Proving {
         anyhow::bail!("no head is checked")
     }
 
-    async fn view(&self, _: BlockRef, _: &'static str, _: Address, data: Bytes) -> anyhow::Result<Bytes> {
-        // The vault's signer of each epoch, its key id and its verifier, which accepts every ML-DSA half.
+    async fn view(&self, at: BlockRef, _: &'static str, _: Address, data: Bytes) -> anyhow::Result<Bytes> {
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        anyhow::ensure!(!self.unreadable.load(Ordering::Relaxed), "no quorum");
+        // The vault's signer of each epoch from `begun_at`, its key id and its verifier, which accepts every ML-DSA half.
         if self.signs {
             if signerAtEpochCall::abi_decode(&data).is_ok() {
-                return Ok(Address::from(EnclaveKey::test_key().address()).abi_encode().into());
+                let signer =
+                    if at.number < self.begun_at { Address::ZERO } else { EnclaveKey::test_key().address().into() };
+                return Ok(signer.abi_encode().into());
             }
             if signerPqAtEpochCall::abi_decode(&data).is_ok() {
                 return Ok(B256::repeat_byte(0x99).abi_encode().into());
@@ -133,7 +159,7 @@ impl WatchChain for Proving {
 }
 
 /// The agreed block 2,000, for signer epoch 1, whose latest checkpoint is `latest`.
-fn observed(latest: Option<(u64, B256)>) -> Observed {
+pub(super) fn observed(latest: Option<(u64, B256)>) -> Observed {
     Observed {
         at: block(2_000),
         time: 0,
@@ -146,7 +172,7 @@ fn observed(latest: Option<(u64, B256)>) -> Observed {
 }
 
 /// A prover for the watcher configured by `cfg`, with a fresh key file in its data directory.
-fn prover(cfg: &WatchConfig) -> Prover {
+pub(super) fn prover(cfg: &WatchConfig) -> Prover {
     let key_file = cfg.data_dir.join("watcher.key");
     std::fs::write(&key_file, format!("0x{}", "55".repeat(32))).unwrap();
     let section = ProveSection {
@@ -154,13 +180,14 @@ fn prover(cfg: &WatchConfig) -> Prover {
         key_file,
         recipient: Address::repeat_byte(0xaa),
         min_balance: U256::ZERO,
+        client: None,
     };
     let deployment = (DOMAIN.chain_id, Address::from(DOMAIN.vault.0), Address::ZERO);
     Prover::open(&section, deployment, (1_000, 0), &cfg.data_dir, &[]).unwrap()
 }
 
 /// A v2 head of signer epoch 1 at `seq` whose link is `link`.
-fn head(seq: u64, link: u8) -> SignedHead {
+pub(super) fn head(seq: u64, link: u8) -> SignedHead {
     turn_head(seq, link, 7)
 }
 
@@ -190,14 +217,7 @@ async fn two_kept_heads_that_conflict_past_the_copys_tip_are_proven_without_wait
     ticks(&operator, 4).await;
     let tip = open(&operator).last_seq().unwrap();
     let cfg = config(&dir);
-    let chain = Proving {
-        observed: observed(None),
-        events: Vec::new(),
-        sent: Mutex::new(Vec::new()),
-        inputs: Vec::new(),
-        signs: false,
-        reverts: AtomicBool::new(false),
-    };
+    let chain = Proving::new(observed(None), false);
     let mut watcher = watcher(&cfg, &operator, chain, 0);
     watcher.prover = Some(prover(&cfg));
     // A signer that withholds its commands past the copy's tip signed two links at one seq there.
@@ -221,14 +241,7 @@ async fn a_false_checkpoint_whose_posting_no_transaction_carries_pages_once_a_se
     let events = vec![posted(false_seq, FALSE_ROOT, 10)];
     let cfg = config(&dir);
     let (_guard, mut alerts, _) = capture_alerts_and_resolutions();
-    let chain = Proving {
-        observed,
-        events,
-        sent: Mutex::new(Vec::new()),
-        inputs: Vec::new(),
-        signs: false,
-        reverts: AtomicBool::new(false),
-    };
+    let chain = Proving { events, ..Proving::new(observed, false) };
     let mut watcher = watcher(&cfg, &operator, chain, 0);
     watcher.prover = Some(prover(&cfg));
     for _ in 0..3 {
@@ -288,12 +301,9 @@ async fn a_posting_past_the_copys_tip_that_conflicts_with_a_kept_head_is_proven_
     let store = crate::checkpoints::store::address(DOMAIN.vault);
     let cfg = config(&dir);
     let chain = Proving {
-        observed: observed(None),
         events: vec![posted(seq, forged.checkpoint.root, 10)],
-        sent: Mutex::new(Vec::new()),
         inputs: vec![(Some(store), forged.abi_encode().into())],
-        signs: true,
-        reverts: AtomicBool::new(false),
+        ..Proving::new(observed(None), true)
     };
     let mut watcher = watcher(&cfg, &operator, chain, 0);
     watcher.prover = Some(prover(&cfg));
@@ -314,14 +324,7 @@ async fn a_pair_set_aside_is_taken_again_after_a_restart_whose_evidence_holds_ne
     ticks(&operator, 4).await;
     let tip = open(&operator).last_seq().unwrap();
     let cfg = config(&dir);
-    let chain = || Proving {
-        observed: observed(None),
-        events: Vec::new(),
-        sent: Mutex::new(Vec::new()),
-        inputs: Vec::new(),
-        signs: false,
-        reverts: AtomicBool::new(true),
-    };
+    let chain = || Proving { reverts: AtomicBool::new(true), ..Proving::new(observed(None), false) };
     tokio::time::pause();
     let mut watcher = watcher(&cfg, &operator, chain(), 0);
     watcher.prover = Some(prover(&cfg));
@@ -355,20 +358,14 @@ async fn a_start_refuses_a_challenger_that_shares_the_proofs_account() {
         key_file: key_file.clone(),
         recipient: Address::repeat_byte(0xaa),
         min_balance: U256::ZERO,
+        client: None,
     });
     cfg.availability = Some(crate::watch::availability::AvailabilityWatch {
         contract: Address::repeat_byte(0xa1),
         grace: std::time::Duration::from_secs(300),
         challenger: Some(crate::watch::availability::ChallengerSection { key_file: key_file.clone() }),
     });
-    let chain = Proving {
-        observed: observed(None),
-        events: Vec::new(),
-        sent: Mutex::new(Vec::new()),
-        inputs: Vec::new(),
-        signs: false,
-        reverts: AtomicBool::new(false),
-    };
+    let chain = Proving::new(observed(None), false);
     let opened = tokio::time::timeout(std::time::Duration::from_secs(10), crate::watch::Watcher::open(&cfg, chain));
     let refused = match opened.await.expect("refused before the start reads the chain") {
         Ok(_) => panic!("a start whose challenger shares the proofs' account"),

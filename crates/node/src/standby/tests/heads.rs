@@ -8,7 +8,7 @@ use crate::log_heads::{Head, HeadV2, Hold, SignedHead};
 use crate::standby::follow::signed_head;
 
 /// A head the test key signs under signer epoch 2, as the operator's poster signs one.
-fn head_v2() -> HeadV2 {
+pub(super) fn head_v2() -> HeadV2 {
     HeadV2 {
         head: Head { seq: 7, link: B256::repeat_byte(7) },
         parent: None,
@@ -26,7 +26,7 @@ fn head_v2() -> HeadV2 {
 }
 
 /// `head` signed with both halves by the test key under signer epoch 2, as the stream's `log_head` message.
-fn message(cfg: &NodeConfig, head: HeadV2) -> (SignedHead, serde_json::Value) {
+pub(super) fn message(cfg: &NodeConfig, head: HeadV2) -> (SignedHead, serde_json::Value) {
     let vault = Address::from(cfg.custody.vault.parse::<AccountId>().unwrap().0);
     let signature = EnclaveKey::test_key().sign_log_head(head.digest(cfg.custody.chain_id, vault, 2)).unwrap();
     let signed = SignedHead { epoch: 2, head, signature: signature.ecdsa, pq_signature: signature.pq };

@@ -108,6 +108,8 @@ pub struct TestSequencer {
     pub stats: crate::stats::Stats,
     /// The newest commands' derived rows the sequencer keeps.
     pub derived: watch::Receiver<crate::history::derived::DerivedRows>,
+    /// The history at the sequencer's newest durable released head, which v2 answers name.
+    pub history: watch::Receiver<Option<engine_wire::Head>>,
     task: JoinHandle<anyhow::Result<()>>,
 }
 
@@ -235,7 +237,7 @@ impl TestSequencer {
         prepare(&mut seq);
         let stats = stats();
         seq.track_stats(stats.clone());
-        let derived = seq.derived_rows();
+        let (derived, history) = (seq.derived_rows(), seq.history());
         seq.pipeline_log_syncs().expect("log sync thread");
         // As the node does: older parameters take the config's notional weighting first.
         let weighting = dev_config().genesis.params.toxicity.notional.expect("the dev config weighs by notional");
@@ -253,7 +255,7 @@ impl TestSequencer {
         seq.track_marks(marks_tx);
         let (tx, rx) = mpsc::channel(64);
         let task = tokio::spawn(seq.run(rx));
-        Self { tx, stream, manifest, withdrawals, metrics, marks_rx: Some(marks_rx), stats, derived, task }
+        Self { tx, stream, manifest, withdrawals, metrics, marks_rx: Some(marks_rx), stats, derived, history, task }
     }
 
     pub fn take_marks(&mut self) -> mpsc::Receiver<crate::history::marks::Report> {

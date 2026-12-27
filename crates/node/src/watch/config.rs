@@ -63,6 +63,18 @@ pub struct ProveSection {
     /// The balance below which `watch_balance_low` fires, in ether, e.g. `"0.05"`.
     #[serde(deserialize_with = "crate::config::ether")]
     pub min_balance: U256,
+    /// Present, the watcher reads v2 answers and frames clients hand it from a file; absent, it takes none.
+    #[serde(default)]
+    pub client: Option<ClientSection>,
+}
+
+/// Where clients hand a watcher that proves their v2 answers and frames.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClientSection {
+    /// The file clients append their v2 answers and frames to, one JSON line each (`watch::client`), read at every
+    /// poll.
+    pub answers: PathBuf,
 }
 
 /// Whose log is followed.

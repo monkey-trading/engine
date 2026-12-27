@@ -193,7 +193,7 @@ fn frame(
     let sig = key.sign_hybrid(digest).unwrap().ecdsa;
     let pq = point.map(|point| point.sign_hybrid(digest).unwrap().pq);
     *previous = digest;
-    serde_json::to_string(&SignedFrame { v: FRAME_VERSION, n, time, msg, sig, pq }).unwrap()
+    serde_json::to_string(&SignedFrame { v: FRAME_VERSION, n, time, head: None, msg, sig, pq }).unwrap()
 }
 
 #[tokio::test]
@@ -451,6 +451,7 @@ fn the_stint_alert_decision_keeps_the_two_alerts_apart() {
 mod connect;
 mod cut_back;
 mod durable;
+mod frames;
 mod heads;
 mod points;
 mod takeover;

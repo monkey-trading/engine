@@ -169,6 +169,8 @@ pub struct Sequencer {
     tip_seal_epoch: Option<u64>,
     /// The newest commands' derived rows, for the history index and the financing read.
     derived: watch::Sender<crate::history::derived::DerivedRows>,
+    /// The history at the newest durable released head, which v2 answers and frames name (`api::signing`).
+    history: watch::Sender<Option<engine_wire::Head>>,
     snapshot_base: Option<RecoveryBase>,
     snapshot_work: Vec<crate::checkpoints::Work>,
     snapshot_anchor_work: Option<crate::checkpoints::Work>,

@@ -239,6 +239,7 @@ impl Node {
             chain_id: CHAIN_ID,
             vault: answers.vault,
             challenge: crate::verify::parse_challenge_arg(&challenge).unwrap(),
+            version: 1,
         };
         let request = SentRequest { method: "GET", path_and_query: path, body: &[] };
         verify_response_files(&expected, &request, &header_file, &body_file).expect("the answer verifies");

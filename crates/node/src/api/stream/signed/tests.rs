@@ -29,7 +29,7 @@ use crate::trusted_time::TrustedClock;
 
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
-const CHALLENGE: &str = "8f0e5c2a9b7d41e6a3c0f19d2e84b7c65a1d0e3f9b2c7a48e6d1f05b3a9c2e71";
+pub(super) const CHALLENGE: &str = "8f0e5c2a9b7d41e6a3c0f19d2e84b7c65a1d0e3f9b2c7a48e6d1f05b3a9c2e71";
 
 #[tokio::test]
 async fn a_signed_stream_frames_every_message_from_zero_under_the_challenge() {
@@ -185,6 +185,8 @@ async fn the_stream_refuses_a_signed_flag_other_than_1_or_a_missing_or_malformed
         format!("signed=1&challenge=0x{}", &CHALLENGE[2..]),
         "heads=1".to_owned(),
         format!("signed=1&heads=2&challenge={CHALLENGE}"),
+        "version=2".to_owned(),
+        format!("signed=1&version=3&challenge={CHALLENGE}"),
     ] {
         let err = connect_async(format!("ws://{addr}/v1/stream?{query}")).await.err().unwrap();
         let tokio_tungstenite::tungstenite::Error::Http(response) = err else { panic!("{query}: {err}") };
@@ -220,7 +222,7 @@ pub(super) fn held(seq: u64) -> crate::log_heads::SignedHead {
 }
 
 /// Serves the API for `node` on a free local port, with signed heartbeats every `heartbeat`.
-async fn serve(node: &TestSequencer, dir: &std::path::Path, heartbeat: Duration) -> SocketAddr {
+pub(super) async fn serve(node: &TestSequencer, dir: &std::path::Path, heartbeat: Duration) -> SocketAddr {
     serve_at(node, dir, heartbeat, trusted(Arc::new(TestClock::default()))).await
 }
 
@@ -230,7 +232,8 @@ async fn serve_at(node: &TestSequencer, dir: &std::path::Path, heartbeat: Durati
     let mut state = state(node, dir, &cfg.api);
     let vault = cfg.custody.vault.parse().unwrap();
     let key = Arc::new(EnclaveKey::test_key());
-    state.signing = Arc::new(Signing::new(key, cfg.custody.chain_id, vault, heartbeat, time));
+    let signing = Signing::new(key, cfg.custody.chain_id, vault, heartbeat, time);
+    state.signing = Arc::new(signing.with_history(node.history.clone()));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let app = router(state).into_make_service_with_connect_info::<SocketAddr>();
@@ -238,12 +241,12 @@ async fn serve_at(node: &TestSequencer, dir: &std::path::Path, heartbeat: Durati
     addr
 }
 
-async fn connect(addr: SocketAddr, query: &str) -> Ws {
+pub(super) async fn connect(addr: SocketAddr, query: &str) -> Ws {
     connect_async(format!("ws://{addr}/v1/stream?{query}")).await.unwrap().0
 }
 
 /// The next text message, failing the test if none comes within ten seconds.
-async fn next_text(ws: &mut Ws) -> String {
+pub(super) async fn next_text(ws: &mut Ws) -> String {
     loop {
         let msg = timeout(Duration::from_secs(10), ws.next()).await.expect("a message in time");
         if let WsMessage::Text(text) = msg.expect("stream open").unwrap() {
@@ -263,7 +266,7 @@ async fn next_text_or_end(ws: &mut Ws) -> Option<String> {
     }
 }
 
-fn is_heartbeat(frame: &SignedFrame) -> bool {
+pub(super) fn is_heartbeat(frame: &SignedFrame) -> bool {
     frame.msg.starts_with(r#"{"type":"heartbeat","#)
 }
 
@@ -273,12 +276,12 @@ pub(super) fn signer() -> Signer {
 }
 
 /// The connection `GET /v1/stream?<query>` opens under `CHALLENGE`.
-fn opened(query: &str) -> Connection {
+pub(super) fn opened(query: &str) -> Connection {
     Connection::new(parse(CHALLENGE), &format!("/v1/stream?{query}"))
 }
 
 /// The dev config's deployment.
-fn deployment() -> Deployment {
+pub(super) fn deployment() -> Deployment {
     let cfg = dev_config();
     Deployment { chain_id: cfg.custody.chain_id, vault: cfg.custody.vault.parse::<AccountId>().unwrap().0 }
 }
@@ -294,7 +297,7 @@ fn reference_frame(
 ) -> (String, [u8; 32]) {
     let time = signing.time_ms().unwrap();
     let signed = signing.sign_frame(connection, previous, (n, time), msg, false).unwrap();
-    let frame = SignedFrame { v: FRAME_VERSION, n, time, msg: msg.to_owned(), sig: signed.sig, pq };
+    let frame = SignedFrame { v: FRAME_VERSION, n, time, head: None, msg: msg.to_owned(), sig: signed.sig, pq };
     (serde_json::to_string(&frame).unwrap(), signed.digest)
 }
 

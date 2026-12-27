@@ -18,18 +18,24 @@
 //! resumes a connection after the offset of the last log message a point confirmed
 //! (`FrameVerifier::confirmed_offset`), and takes what the new connection sends again in place of what it
 //! showed after it. Every identity holds an ML-DSA key, so a point is required whatever the frames carry.
+//!
+//! A connection opened with `version=2` carries v2 frames (`FRAME_VERSION_V2`), each naming the history it comes from
+//! in its `head` and signed over the v2 digest (`history`); a verifier made with `FrameVerifier::new_v2` takes no
+//! other.
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use sha3::{Digest, Keccak256};
 
 use crate::hybrid::{check_ecdsa, verify_pq};
-use crate::{Deployment, Error, Signer, request_hash};
+use crate::{Deployment, Error, FRAME_TAG_V2, Head, Signer, digest_of_inner, frame_inner, request_hash};
 
 /// The frame digest's domain tag.
 pub const FRAME_TAG: &[u8] = b"engine.frame.v1";
-/// The envelope version this server's frames carry in `v`, with `pq` at chain points.
+/// The envelope version this server's v1 frames carry in `v`, with `pq` at chain points.
 pub const FRAME_VERSION: u8 = 2;
+/// The envelope version of a v2 frame, which names its history in `head` and is signed over the v2 digest.
+pub const FRAME_VERSION_V2: u8 = 3;
 /// The longest heartbeat interval a server may run: a verifier that does not know a deployment's
 /// interval assumes it.
 pub const MAX_HEARTBEAT_INTERVAL_MS: u64 = 5_000;
@@ -64,13 +70,16 @@ pub struct Connection {
 
 /// One message on a signed stream connection. `msg` is the unsigned stream's message as a JSON
 /// string, so the bytes the signature covers survive a JSON round trip. `pq`, on a chain point, is
-/// the ML-DSA-65 signature over `engine.hybrid.v1` and the frame's digest, in standard base64.
+/// the ML-DSA-65 signature over `engine.hybrid.v1` and the frame's digest, in standard base64. `head`, on a v2 frame,
+/// is the history it names.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SignedFrame {
     pub v: u8,
     pub n: u64,
     pub time: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<Head>,
     pub msg: String,
     pub sig: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -109,6 +118,8 @@ enum PointKind {
 /// frame fails, every later one does too: a connection that has dropped, repeated, altered, or spliced
 /// in a frame, or held one past its deadline, is closed, not trusted again.
 pub struct FrameVerifier {
+    /// The envelope version every frame on the connection carries: `FRAME_VERSION`, or `FRAME_VERSION_V2`.
+    version: u8,
     signer: Signer,
     deployment: Deployment,
     connection: Connection,
@@ -127,6 +138,10 @@ pub struct FrameVerifier {
     waiting: Option<(u64, u64)>,
     /// The offset of the newest log message verified, and of the newest a chain point confirmed.
     offsets: (Option<String>, Option<String>),
+    /// The history the last frame verified names, and the hash of everything else it binds (`frame_inner`), which a
+    /// fault proof takes beside the history; `None` on a v1 connection.
+    head: Option<Head>,
+    inner: Option<[u8; 32]>,
 }
 
 /// Why a received frame's text does not verify.
@@ -167,6 +182,7 @@ impl FrameVerifier {
     /// not know the deployment's.
     pub fn new(signer: Signer, deployment: Deployment, connection: Connection, heartbeat_interval_ms: u64) -> Self {
         Self {
+            version: FRAME_VERSION,
             signer,
             deployment,
             connection,
@@ -177,7 +193,14 @@ impl FrameVerifier {
             confirmed: None,
             waiting: None,
             offsets: (None, None),
+            head: None,
+            inner: None,
         }
+    }
+
+    /// `new`, for a connection opened with `version=2`, whose frames are all v2 frames: a v1 frame fails it.
+    pub fn new_v2(signer: Signer, deployment: Deployment, connection: Connection, heartbeat_interval_ms: u64) -> Self {
+        Self { version: FRAME_VERSION_V2, ..Self::new(signer, deployment, connection, heartbeat_interval_ms) }
     }
 
     /// Checks the connection's next frame, which arrived at `now_ms` on the caller's monotonic clock:
@@ -185,7 +208,7 @@ impl FrameVerifier {
     /// chain point, the signer's ML-DSA signature, which confirms it and every frame before it.
     /// Error cases:
     /// - an earlier frame failed, or the oldest unconfirmed frame's deadline passed before `now_ms`
-    /// - the frame's version is not `FRAME_VERSION`
+    /// - the frame's version is not the connection's, or a v2 frame names no head or a v1 frame one
     /// - its `n` is not the next place: a frame was dropped, repeated, or reordered
     /// - its ECDSA signature is malformed, or not the signer's over this deployment, connection,
     ///   previous frame, place, time, and message
@@ -194,13 +217,24 @@ impl FrameVerifier {
     pub fn verify(&mut self, frame: &SignedFrame, now_ms: u64) -> Result<(), Error> {
         self.check(now_ms)?;
         let expected = self.next.take().ok_or(Error::ConnectionFailed)?;
-        if frame.v != FRAME_VERSION {
-            return Err(Error::UnsupportedVersion(frame.v));
+        if frame.v != self.version {
+            return Err(Error::UnsupportedVersion { got: frame.v, want: self.version });
         }
         if frame.n != expected {
             return Err(Error::OutOfSequence { expected, got: frame.n });
         }
-        let digest = frame_digest(&self.deployment, &self.connection, &self.previous, frame.n, frame.time, &frame.msg);
+        let (deployment, connection, previous) = (&self.deployment, &self.connection, &self.previous);
+        let (digest, inner) = match (self.version, &frame.head) {
+            (FRAME_VERSION_V2, Some(head)) => {
+                let msg = Sha256::digest(frame.msg.as_bytes()).into();
+                let inner = frame_inner(connection, previous, frame.n, frame.time, &msg);
+                (digest_of_inner(FRAME_TAG_V2, deployment, head, &inner), Some(inner))
+            }
+            (FRAME_VERSION, None) => {
+                (frame_digest(deployment, connection, previous, frame.n, frame.time, &frame.msg), None)
+            }
+            _ => return Err(Error::FrameHead),
+        };
         check_ecdsa(&self.signer.address(), &digest, &frame.sig)?;
         match &frame.pq {
             Some(pq) => {
@@ -214,7 +248,7 @@ impl FrameVerifier {
                 }
             }
         }
-        (self.previous, self.last) = (digest, Some(frame.n));
+        (self.previous, self.last, self.head, self.inner) = (digest, Some(frame.n), frame.head, inner);
         if let Some(offset) = offset_of(&frame.msg) {
             self.offsets.0 = Some(offset.to_owned());
         }
@@ -319,6 +353,18 @@ impl FrameVerifier {
     /// showed after it; `None` before one.
     pub fn confirmed_offset(&self) -> Option<&str> {
         self.offsets.1.as_deref()
+    }
+
+    /// The history the last frame verified names: its signer epoch, turn assignment and log head; `None` on a v1
+    /// connection or before a frame.
+    pub fn head(&self) -> Option<Head> {
+        self.head
+    }
+
+    /// The hash of everything but its history that the last frame verified binds (`frame_inner`), which a fault proof
+    /// takes beside its history; `None` on a v1 connection or before a frame.
+    pub fn inner(&self) -> Option<[u8; 32]> {
+        self.inner
     }
 }
 

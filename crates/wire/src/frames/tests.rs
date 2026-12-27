@@ -83,8 +83,8 @@ fn a_frame_with_an_altered_message_time_or_version_fails() {
     for (what, altered, error) in [
         ("message", SignedFrame { msg: frame.msg.replace("0:0", "0:1"), ..frame.clone() }, Error::WrongSigner),
         ("time", SignedFrame { time: frame.time + 1, ..frame.clone() }, Error::WrongSigner),
-        ("version 1", SignedFrame { v: 1, ..frame.clone() }, Error::UnsupportedVersion(1)),
-        ("version 3", SignedFrame { v: 3, ..frame.clone() }, Error::UnsupportedVersion(3)),
+        ("version 1", SignedFrame { v: 1, ..frame.clone() }, Error::UnsupportedVersion { got: 1, want: 2 }),
+        ("version 3", SignedFrame { v: 3, ..frame.clone() }, Error::UnsupportedVersion { got: 3, want: 2 }),
     ] {
         assert_eq!(verifier(&key).verify(&altered, 0), Err(error), "an altered {what}");
     }
@@ -306,7 +306,7 @@ fn signed(
             let digest = frame_digest(&deployment, &connection, &previous, n, time, &msg);
             previous = digest;
             let pq = point(n).then(|| key.sign_pq(digest));
-            SignedFrame { v: FRAME_VERSION, n, time, msg, sig: key.sign_ecdsa(digest), pq }
+            SignedFrame { v: FRAME_VERSION, n, time, head: None, msg, sig: key.sign_ecdsa(digest), pq }
         })
         .collect()
 }
@@ -339,7 +339,15 @@ fn signed_messages(key: &TestKey, msgs: &[&str], points: &[bool]) -> Vec<SignedF
             let digest = frame_digest(&DEPLOYMENT, &connection(), &previous, n, time, msg);
             previous = digest;
             let pq = point.then(|| key.sign_pq(digest));
-            SignedFrame { v: FRAME_VERSION, n, time, msg: (*msg).to_owned(), sig: key.sign_ecdsa(digest), pq }
+            SignedFrame {
+                v: FRAME_VERSION,
+                n,
+                time,
+                head: None,
+                msg: (*msg).to_owned(),
+                sig: key.sign_ecdsa(digest),
+                pq,
+            }
         })
         .collect()
 }

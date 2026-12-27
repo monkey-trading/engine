@@ -459,7 +459,15 @@ an index: load only the rule whose hint matches the current action.
   received), `FrameVerifier` (`verify_text` for a frame's JSON at its arrival on the caller's monotonic
   clock, `check` on the caller's timer, `confirm_text` for a `BarePoint`, `confirmed`, `confirmed_offset`
   to resume after and `unconfirmed`), the `SignedFrame` envelope (`v: 2`, `pq` on a chain point), and known-answer vectors (`tests/vectors.json`, connections with each frame's
-  arrival) the browser verifier replays. No IO and no runtime. `frames.rs` holds the chain points: ECDSA on
+  arrival) the browser verifier replays. No IO and no runtime. From #1695 `history.rs` holds v2 answers and frames,
+  which a client asks for (`X-Engine-Version: 2`, the stream's `version=2`) and which name their history
+  (`Head`: signer epoch, turn, position, a log head's seq and cumulative command prefix): `engine.response.v2` and
+  `engine.frame.v2` digests pack the tag, chain, vault and the head's fields before an inner hash of what v1 binds,
+  so `FaultProof` recomputes them; `verify_received_v2` requires the v2 headers (`X-Engine-History-Seq`,
+  `X-Engine-Prefix` and the rest) and returns the answer's `inner` hash, `FrameVerifier::new_v2` takes only `v: 3`
+  frames naming a `head`, its `inner` the last one's, which a fault proof takes beside the head, and the vectors'
+  `responses_v2` and `connections_v2` are made again by `tests/vectors/v2.rs` from the file's keys. `frames.rs` holds
+  the chain points: ECDSA on
   every frame, ML-DSA-65 over a frame's digest at a chain point, covering every frame before it; a hybrid
   verifier refuses a failed point and an unconfirmed frame still waiting after the heartbeat interval plus
   `PQ_GRACE_MS` (2 s), or `PQ_FRAME_BUDGET` (512) frames, the server's heartbeat at most
@@ -497,7 +505,9 @@ an index: load only the rule whose hint matches the current action.
   each returning the address, `pqPublicKey` and `pqKeyId`, a v1 bundle refused;
   `ExpectedSigner`, which takes the ML-DSA-65 key; `verifyResponse`, which takes the
   `X-Engine-Signature-PQ` value; `FrameVerifier`, whose `verifyFrame`, `confirmPoint` and `check` take
-  the page's monotonic `nowMs`, with `confirmed`, `confirmedOffset` and `unconfirmedFrom`); `scripts/build-wasm-verifier.sh` packages it as an
+  the page's monotonic `nowMs`, with `confirmed`, `confirmedOffset` and `unconfirmedFrom`; and, in `v2.rs`,
+  `verifyResponseV2` and `FrameVerifier.newV2`, whose `history` is what an answer or frame names and `inner` the hash
+  a fault proof takes beside it); `scripts/build-wasm-verifier.sh` packages it as an
   npm package and prints its gzipped size.
 - **crates/node/** — `engine-node`, binary `engine` (`main.rs` over `lib.rs`). Contains delivered
   secrets (`secrets/`, `tee/secrets.rs`, `node/secrets.rs`, `config/secrets.rs`, `admin/secrets.rs`,
@@ -669,13 +679,21 @@ an index: load only the rule whose hint matches the current action.
   signed `close` frame before a close the server makes while it can sign, and a message frame once a
   second, 128 frames or 64 KiB of messages have passed since the last, and a bare point over the last
   frame as trusted time halts the frames and before a message of 64 KiB or more, which goes alone, with
-  `api.heartbeat_interval` from 1 s to 5 s;
+  `api.heartbeat_interval` from 1 s to 5 s; from #1695 v2 answers and frames for a client that asks
+  (`X-Engine-Version: 2`, `version=2`, `api/stream/params.rs`), naming `Signing::history`: the sequencer's epoch and
+  assignment with the head the liveness rule lets the poster sign at (the newest confirmed seq in a turn of two or
+  more members, the tip where it signs there, none before its first read) or, with no rule, the newest durable
+  released head (`Sequencer::history`, the recovered one from a start and published as each batch is released); none
+  to name leaves the answer unsigned
+  and closes the stream, and every v1 client is answered as before;
   `api/stream/quotes/`: a signed connection's executable quote subscription, read from
   `Engine::quote` at most every `api.quote_interval`, naming the toxicity add-on its prices include)
   and their offline checks, `engine
   verify-response`, which takes the ML-DSA key from `--pq-key` or `--attestation` (`PqKeyArgs`), and
   `engine verify-frames` (`verify/answers.rs`), which takes
-  the same key options and `--arrivals` and `--heartbeat-interval-ms` for the chain points' deadline, the account history index (SQLite, derived from the log, with each command's derived rows after its logged
+  the same key options and `--arrivals` and `--heartbeat-interval-ms` for the chain points' deadline, both
+  `--answer-version 2` for a v2 client, printing the history named and its inner hash, the account history index
+  (SQLite, derived from the log, with each command's derived rows after its logged
   events: `history/derived.rs`, a `V80` rollover's per-position financing, the newest sixteen commands' kept in memory
   by the sequencer, recovery's replay and a member's replica, each command's stored by the index as it takes them, and by a member's replica as it follows, for its
   retention (`history/derived/store.rs`, checked against the logged root when read), and the rest re-derived by a
@@ -1210,8 +1228,20 @@ an index: load only the rule whose hint matches the current action.
   through the quorum, the pair kept once read at a final block (`posted.rs`) and each form held with the pair it
   verified under, let go when its epoch's pair on the chain differs (`evict_stale`, read at the finalized block once
   the epoch has begun there), the copy's checkpoint entry and v2 seal,
-  the seal chain walked from the last checkpoint entry before it (`copy.rs`), and the kept heads; the local conflict
-  rule and every pair in order, those that can pay (both hybrid, one naming a turn) first, visited lazily
+  the seal chain walked from the last checkpoint entry before it (`copy.rs`), and the kept heads; from #1695 the v2
+  answers and frames a client hands it, kept in `evidence/answers.jsonl` (`evidence.rs`'s `Kept`, one store per kind,
+  each file read a line at a time at a start, `lines.rs`, and retried every poll), the stream's chain points, which a
+  proving watcher's follower asks for with `version=2` through the member link, held apart in memory one for each
+  history (`evidence::Frames`, `Evidence::covers`), a frame between chain points handed on once a bare point over it
+  brings its ML-DSA half, the follower following on version 1 for ten minutes after a stream that ends having given no
+  verified frame, however it ends, though not one held open on bare heads (`liveness/link/frames.rs`), and a client's
+  file of answers and frames (`[prove.client]`, `watch/client.rs`: read as bytes, 16 lines that parse, 1,024 in all
+  and 4 MiB a poll, how far kept in `client.json`, never past an answer not yet written), each line kept only once the
+  halves it carries verify under the vault's signer of its epoch (`prove/v2.rs`), a line naming what is held, or older
+  than every answer held once they are full, not checked, a line naming the copy's link held in memory as the stream's
+  frames are and written only at a poll that finds another history at its seq, any other written at once, after the
+  memory-held partners of a conflict it makes (`prove/intake.rs`), as `Kind::Answer` and `Kind::Frame`; the local
+  conflict rule and every pair in order, those that can pay (both hybrid, one naming a turn) first, visited lazily
   (`artefact.rs`); a pair that pays committed under a commitment computed locally, so no provider sees the proof first,
   and struck once a voted read shows the commitment in an agreed block and a later transaction reads a later
   `block.number` than the commitment's (the Ethereum block's on Arbitrum, `next_block_number`), one that cannot pay
@@ -1516,7 +1546,12 @@ an index: load only the rule whose hint matches the current action.
   office naming no one), claims the epoch's reward for a recipient committed from an earlier block (`commit`,
   `commitmentOf`): the first claim slashes the member's whole self-bond into the contract (`Staking.slashBond`), a
   later claim naming the member with an earlier commitment takes it over for one challenge window, and `settle` pays
-  it from then (`rewards`, `RewardPaid`); a seal's conflict pays nothing (`test/FaultProofStrike.t.sol`).
+  it from then (`rewards`, `RewardPaid`); a seal's conflict pays nothing (`test/FaultProofStrike.t.sol`). From #1695
+  it takes a v2 answer (`Kind.Answer`) and a v2 stream frame (`Kind.Frame`), `(epoch, turn, position, seq, prefix,
+  inner)` whose `engine.response.v2` or `engine.frame.v2` digest (`answerDigest`) the ECDSA half signs, hybrid only
+  with an ML-DSA half, so a frame between chain points strikes and pays nothing (`test/FaultProofAnswers.t.sol`, and
+  `test/SignedAnswerVector.t.sol` over `test/fixtures/signed-answer-v2.json`, which the node's
+  `api/signing_v2_tests.rs` writes).
   `src/SeedSchedule.sol` fixes each operator turn's seed epoch, for the `turnLength` fixed at deployment (a day
   in production; a divisor of a day of at least five minutes for a development stack, whose turns `OperatorSchedule`
   takes from its receiver)

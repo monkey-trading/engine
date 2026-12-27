@@ -167,4 +167,9 @@ impl Sequencer {
     pub(crate) fn derived_rows(&self) -> watch::Receiver<DerivedRows> {
         self.derived.subscribe()
     }
+
+    /// A receiver of the history at the newest durable released head, which v2 answers and frames name.
+    pub(crate) fn history(&self) -> watch::Receiver<Option<engine_wire::Head>> {
+        self.history.subscribe()
+    }
 }

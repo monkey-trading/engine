@@ -443,15 +443,7 @@ fn main() -> anyhow::Result<()> {
             let request_body = request_body.as_deref().unwrap_or_default();
             let request = SentRequest { method: &method, path_and_query: &path, body: request_body };
             let expected = answer.expected(pq.signer(answer.signer)?);
-            let verified = verify_response_files(&expected, &request, &headers, &body)?;
-            println!(
-                "verified: status {}, signed by {} and ML-DSA key 0x{} at {} ms, log head seq {}",
-                verified.status,
-                answer.signer,
-                hex::encode(expected.signer.pq_key().key_id()),
-                verified.time_ms,
-                verified.head_seq
-            );
+            println!("{}", verify_response_files(&expected, &request, &headers, &body)?.summary(&expected));
             Ok(())
         }
         Cmd::VerifyFrames { answer, pq, path, frames, arrivals, heartbeat_interval_ms } => {

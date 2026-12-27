@@ -13,7 +13,7 @@ import {PqCheck} from "./PqVerifier.sol";
 import {Staking} from "./Staking.sol";
 import {Vault} from "./Vault.sol";
 
-/// @title FaultProof (monkey-trading/engine#597, #1691)
+/// @title FaultProof (monkey-trading/engine#597, #1691, #1695)
 /// @notice Proves that a signer epoch's key signed two histories, in two ways.
 /// @notice `prove` takes two `engine.log-head.v2` heads, both signed by one signer epoch's key pair, that bind the
 /// same turn, position and release and name different links at the same seq. Each head carries both halves of the
@@ -26,16 +26,19 @@ import {Vault} from "./Vault.sol";
 /// epoch's key was in force while the member held it. `FaultProven` names that member, and the engine
 /// cuts its operator share by a haircut that decays back to nothing. Each assignment is proven once, so one
 /// rollback's many conflicting seqs restart the haircut once, not once per seq.
-/// @notice `strike` takes two artefacts of one signer epoch that cannot both be true and strikes the epoch through
-/// the vault's checkpoint store (`CheckpointStore.strike`): the epoch's checkpoints that are not settled, inside their
+/// @notice `strike` takes two artefacts of one signer epoch that cannot both be true and strikes the epoch through the
+/// vault's checkpoint store (`CheckpointStore.strike`): the epoch's checkpoints that are not settled, inside their
 /// challenge window or held, are refused with every later one, the latest moves back, and when the key is the vault's
 /// current signer, or the strike refused any checkpoint, the vault retires its signer, withdrawals and claims pause,
-/// and the schedule promotes the next member at once. The artefacts are a signed `engine.checkpoint.v3` checkpoint,
-/// posted to the vault or not, an `engine.log-head.v1` or `v2` head, or an `engine.command-origin.seal.v2` command
-/// seal, every field a strike reads signed. Two of them at one seq conflict when they name a
-/// different state root, a different command prefix (a checkpoint's prefix and a head's link) or a different seal
-/// link; a seal is never compared with a prefix. Checkpoints and heads carry both halves of the epoch's signature,
-/// each checked; a seal carries ECDSA alone.
+/// and the strike asks the schedule to promote the next member at once, which it can only while a member's standby key
+/// is promotable. The artefacts are a signed `engine.checkpoint.v3` checkpoint, posted to the vault or not, an
+/// `engine.log-head.v1` or `v2` head, an `engine.command-origin.seal.v2` command seal, or a signed API answer
+/// (`engine.response.v2`) or stream frame (`engine.frame.v2`) of the trading server, which names the history it comes
+/// from: its signer epoch, turn assignment, and a log head's seq and command prefix. Every field a strike reads is
+/// signed. Two of them at one seq conflict when they name a different state root, a different command prefix (a
+/// checkpoint's prefix, a head's link, an answer's or frame's prefix) or a different seal link; a seal is never
+/// compared with a prefix. Checkpoints, heads and answers carry both halves of the epoch's signature, each checked; a
+/// frame carries its ML-DSA-65 half only when a chain point signs it, and a seal carries ECDSA alone.
 /// @notice A strike whose artefacts all carry both halves pays, once per epoch. The first such proof of an epoch from a
 /// recipient committed to it in an earlier block (`commit`) slashes the whole self-bond of the member the artefacts'
 /// turn assignments name into this contract, through `Staking.slashBond`, as the epoch's reward. The reward goes to the
@@ -43,11 +46,12 @@ import {Vault} from "./Vault.sol";
 /// vault's challenge window has passed since the first, and `settle` pays it from then. An artefact names the member
 /// of the assignment at the turn and position it signs, if that assignment held office under the epoch; one that did
 /// not names no one. Two assignments naming two members, a member with no self-bond, and a proof that includes a seal
-/// pay nothing. A copy of
+/// or an artefact with no ML-DSA-65 half, as a frame between chain points, pay nothing. A copy of
 /// another's proof commits after the proof was shown, so a recipient committed before it takes the reward.
 /// @notice Artefacts under different signer epochs prove nothing: a promotion starts a new epoch and discards the
 /// outgoing epoch's unposted history by design. Neither do censorship and delay, which leave no two signed
-/// histories, nor a false root over the true history, which conflicts with no signature (a replay dispute's).
+/// histories, nor a false root over the true history, which conflicts with no signature (a replay dispute's), nor an
+/// answer whose body is false but which names the true history.
 /// A key of an epoch an assignment never held office under names no one. Handovers pass one epoch's key from
 /// member to member, so that key can name any member that held office under its epoch.
 /// @notice Anyone may submit a proof. There is no admin: the vault reference is immutable, and the schedule and
@@ -76,14 +80,19 @@ contract FaultProof {
         Checkpoint,
         HeadV1,
         HeadV2,
-        Seal
+        Seal,
+        Answer,
+        Frame
     }
 
     /// @notice One artefact of a strike. `fields` is `abi.encode` of: for `Checkpoint`, a `CheckpointStore.Checkpoint`,
     /// posted to the vault or not; for `HeadV1`, `(uint64 epoch, uint64 seq, bytes32 link, uint64 parentSeq, bytes32
     /// parentLink)`; for `HeadV2`, `(uint64 epoch, LogHeads.HeadV2 head)`; for `Seal`, `(uint64 seq, uint64 epoch,
-    /// bytes32 link)`. `signature` is the ECDSA half and `pqSignature` the ML-DSA-65 half, as the vault and `LogHeads`
-    /// take them; a seal has none. Every field a strike reads is signed.
+    /// bytes32 link)`; for `Answer` and `Frame`, `(uint64 epoch, uint64 turn, uint16 position, uint64 seq, bytes32
+    /// prefix, bytes32 inner)`, `inner` hashing the rest of the answer or frame (`answerDigest`). `signature` is the
+    /// ECDSA half and `pqSignature` the ML-DSA-65 half, as the vault and `LogHeads` take them; a seal has none, and a
+    /// frame between chain points none. An answer's or frame's ECDSA half signs its digest itself. Every field a strike
+    /// reads is signed.
     struct Artefact {
         Kind kind;
         bytes fields;
@@ -92,7 +101,7 @@ contract FaultProof {
     }
 
     /// @dev What an artefact says of its signer epoch's history at its seq, and the turn assignment it names, `turn`
-    /// zero for none. `hybrid` when it carries both halves; `digest` is what its ML-DSA half signs, zero for a seal.
+    /// zero for none. `hybrid` when it carries both halves; `digest` is what its ML-DSA half signs, zero for none.
     struct Claim {
         uint64 epoch;
         uint64 seq;
@@ -166,6 +175,8 @@ contract FaultProof {
     error NoAssignment(uint64 turn, uint16 position);
     error ReleaseNotAssigned(bytes32 release, uint64 generation);
     error EpochNotBound(uint64 epoch, uint64 turn, uint16 position);
+    /// @notice `answerDigest` was asked for a kind that is neither an answer nor a frame.
+    error NotAnAnswer(Kind kind);
     /// @notice A strike that paused the vault had less than `PROMOTION_GAS` left for its promotion.
     error PromotionGasShort(uint256 left);
     /// @notice No proof of signer epoch `epoch` has paid.
@@ -235,11 +246,12 @@ contract FaultProof {
     /// @return epoch The signer epoch struck.
     /// @return member The member the artefacts name, zero for none.
     /// @return taken The MONKEY this proof slashed into the epoch's reward.
-    /// @dev Reverts unless each artefact decodes as its kind, each artefact's ECDSA half recovers the vault's signer of its epoch (`InvalidSigner`), both
-    /// name one epoch and seq and conflict there (`NotConflicting`), each checkpoint's and head's ML-DSA-65 half
-    /// verifies under the epoch's PQ key (`InvalidPqSignature`), and the vault names this contract among its dispute
-    /// contracts (`CheckpointStore.NotDisputeContract`). The ECDSA halves and the reads come before the ML-DSA
-    /// verifications, about 1.6M gas each. A failed slash or promotion does not revert the strike: a slash that fails,
+    /// @dev Reverts unless each artefact decodes as its kind, each artefact's ECDSA half recovers the vault's signer of
+    /// its epoch (`InvalidSigner`), both name one epoch and seq and conflict there (`NotConflicting`), each
+    /// checkpoint's and head's ML-DSA-65 half, and each answer's and frame's that has one, verifies under the epoch's
+    /// PQ key (`InvalidPqSignature`), and the vault names this contract among its dispute contracts
+    /// (`CheckpointStore.NotDisputeContract`). The ECDSA halves and the reads come before the ML-DSA verifications,
+    /// about 1.6M gas each. A failed slash or promotion does not revert the strike: a slash that fails,
     /// as once the registry follows another vault, claims nothing and leaves the epoch's reward to a later proof. A
     /// strike that paused the vault reverts `PromotionGasShort` unless `PROMOTION_GAS` is left for its promotion.
     function strike(Artefact calldata a, Artefact calldata b, address recipient)
@@ -306,6 +318,29 @@ contract FaultProof {
         return candidate;
     }
 
+    /// @notice The digest the trading server signs for an answer (`Kind.Answer`) or a frame (`Kind.Frame`) with
+    /// `fields` as `Artefact` encodes them: keccak-256 over its tag, `engine.response.v2` or `engine.frame.v2`, the
+    /// chain id, this vault, and the fields in order, `inner` last, each packed at its width.
+    /// @dev Reverts `NotAnAnswer` for any other kind.
+    function answerDigest(Kind kind, bytes calldata fields) public view returns (bytes32) {
+        if (kind != Kind.Answer && kind != Kind.Frame) revert NotAnAnswer(kind);
+        (uint64 epoch, uint64 turn, uint16 position, uint64 seq, bytes32 prefix, bytes32 inner) =
+            abi.decode(fields, (uint64, uint64, uint16, uint64, bytes32, bytes32));
+        return keccak256(
+            abi.encodePacked(
+                kind == Kind.Answer ? bytes("engine.response.v2") : bytes("engine.frame.v2"),
+                uint64(block.chainid),
+                address(vault),
+                epoch,
+                turn,
+                position,
+                seq,
+                prefix,
+                inner
+            )
+        );
+    }
+
     /// @dev What `artefact` says, once its ECDSA half recovers the vault's signer of its epoch.
     function _claim(Artefact calldata artefact) private view returns (Claim memory claim) {
         Kind kind = artefact.kind;
@@ -334,7 +369,7 @@ contract FaultProof {
             claim.digest = _digest(epoch, head);
             _requireSigner(epoch, hybridHeadDigest(claim.digest, keccak256(artefact.pqSignature)), artefact.signature);
             (claim.turn, claim.position) = (head.turn, head.position);
-        } else {
+        } else if (kind == Kind.Seal) {
             (uint64 seq, uint64 epoch, bytes32 link) = abi.decode(artefact.fields, (uint64, uint64, bytes32));
             (claim.epoch, claim.seq, claim.hasSealLink, claim.sealLink) = (epoch, seq, true, link);
             _requireSigner(
@@ -346,6 +381,14 @@ contract FaultProof {
                 ),
                 artefact.signature
             );
+        } else {
+            (claim.epoch, claim.turn, claim.position, claim.seq, claim.prefix,) =
+                abi.decode(artefact.fields, (uint64, uint64, uint16, uint64, bytes32, bytes32));
+            bytes32 digest = answerDigest(kind, artefact.fields);
+            _requireSigner(claim.epoch, digest, artefact.signature);
+            claim.hasPrefix = true;
+            // A frame between chain points carries ECDSA alone; with an ML-DSA half, the strike verifies it.
+            if (artefact.pqSignature.length != 0) (claim.hybrid, claim.digest) = (true, digest);
         }
     }
 

@@ -465,6 +465,8 @@ mod signing_bench;
 #[cfg(test)]
 mod signing_tests;
 #[cfg(test)]
+mod signing_v2_tests;
+#[cfg(test)]
 mod stats_tests;
 #[cfg(test)]
 pub(crate) mod tests;

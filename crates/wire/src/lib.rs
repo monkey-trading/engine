@@ -32,15 +32,25 @@
 //! of a state-changing request can therefore answer a second copy after the first ran, so a client
 //! confirms it with a signed read of the account, under a fresh challenge, before showing it. The
 //! node signs the host's clock only while it is within its drift bound of trusted time.
+//!
+//! Version 2 answers and frames (`history`) also bind the signer epoch, the turn assignment and the released log head,
+//! so one that names another history than the published log is evidence against the key that signed it. A client
+//! asks for them, and the node answers v1 to a client that does not.
 
 use sha2::{Digest as _, Sha256};
 use sha3::{Digest, Keccak256};
 
 mod frames;
 pub use frames::{
-    BarePoint, Connection, FRAME_TAG, FRAME_VERSION, FrameError, FrameVerifier, MAX_HEARTBEAT_INTERVAL_MS,
-    PQ_FRAME_BUDGET, PQ_GRACE_MS, PQ_POINT_BYTES, PQ_POINT_FRAMES, PQ_POINT_INTERVAL_MS, SignedFrame, frame_digest,
-    frame_digest_of_hash,
+    BarePoint, Connection, FRAME_TAG, FRAME_VERSION, FRAME_VERSION_V2, FrameError, FrameVerifier,
+    MAX_HEARTBEAT_INTERVAL_MS, PQ_FRAME_BUDGET, PQ_GRACE_MS, PQ_POINT_BYTES, PQ_POINT_FRAMES, PQ_POINT_INTERVAL_MS,
+    SignedFrame, frame_digest, frame_digest_of_hash,
+};
+mod history;
+pub use history::{
+    EPOCH_HEADER, FRAME_TAG_V2, HISTORY_SEQ_HEADER, Head, POSITION_HEADER, PREFIX_HEADER, RESPONSE_TAG_V2, TURN_HEADER,
+    VERSION_2, VERSION_HEADER, VerifiedResponseV2, digest_of_inner, frame_digest_v2, frame_digest_v2_of_hash,
+    frame_inner, parse_prefix, prefix_hex, response_digest_v2, response_inner, verify_received_v2, verify_response_v2,
 };
 mod hybrid;
 pub mod pq_blob;
@@ -96,7 +106,7 @@ pub struct SentRequest<'a> {
 
 /// A response as the client received it: its status, the value of each `X-Engine-*` header it
 /// carried (`None` when absent), and its body as sent.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Received<'a> {
     pub status: u16,
     pub signature: Option<&'a str>,
@@ -105,6 +115,13 @@ pub struct Received<'a> {
     pub seq: Option<&'a str>,
     /// The challenge the response echoes.
     pub challenge: Option<&'a str>,
+    /// A v2 answer's `X-Engine-Epoch`, `X-Engine-Turn`, `X-Engine-Position`, `X-Engine-History-Seq` and
+    /// `X-Engine-Prefix`; a v1 answer has none.
+    pub epoch: Option<&'a str>,
+    pub turn: Option<&'a str>,
+    pub position: Option<&'a str>,
+    pub history_seq: Option<&'a str>,
+    pub prefix: Option<&'a str>,
     pub body: &'a [u8],
 }
 
@@ -123,8 +140,10 @@ pub enum Error {
     MalformedSignature,
     #[error("the signature is not the attested key's over these bytes")]
     WrongSigner,
-    #[error("frame version {0} is not {FRAME_VERSION}")]
-    UnsupportedVersion(u8),
+    #[error("frame version {got} is not {want}")]
+    UnsupportedVersion { got: u8, want: u8 },
+    #[error("a version {FRAME_VERSION_V2} frame names no head, or a version {FRAME_VERSION} frame names one")]
+    FrameHead,
     #[error("frame {got} arrived where frame {expected} was due")]
     OutOfSequence { expected: u64, got: u64 },
     #[error("an earlier frame on this connection failed")]
@@ -155,6 +174,9 @@ pub enum ReceivedError {
     OtherChallenge,
     #[error("{0} is not a decimal number")]
     Malformed(&'static str),
+    /// A v2 header that is not what it must be: the header, and what it must be.
+    #[error("{0} is not {1}")]
+    Invalid(&'static str, &'static str),
     #[error(transparent)]
     Signature(#[from] Error),
 }
