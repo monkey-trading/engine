@@ -109,7 +109,12 @@ pub(super) async fn follow_until(
         format!("/v1/stream?signed=1&heads=1&challenge={}&from={}", hex::encode(challenge), copied.resume_seq());
     let url = stream_url(&followed.origin, &path_and_query)?;
     let connector = tokio_tungstenite::Connector::Rustls(tls(followed.danger_accept_invalid_certs)?);
-    let connect = tokio_tungstenite::connect_async_tls_with_config(url.as_str(), None, false, Some(connector));
+    let connect = tokio_tungstenite::connect_async_tls_with_config(
+        url.as_str(),
+        Some(super::frame_limits::stream_config()),
+        false,
+        Some(connector),
+    );
     let connect = timeout(FETCH_TIMEOUT, connect);
     // The budget runs from here, so the handshake spends it too; a stint that `until` or the budget ends
     // while it still connects ends there, with nothing appended.

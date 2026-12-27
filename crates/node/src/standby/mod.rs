@@ -46,6 +46,7 @@ pub(crate) use cut::{Standing, clear_rollback, keep_rollback, kept_rollback, rol
 pub(crate) use cut::{keep_seal_rollback, named_rollback, unnamed};
 pub(crate) mod deployment;
 mod follow;
+pub(crate) mod frame_limits;
 use chain::{Chain, rollback_of};
 #[cfg(test)]
 pub(crate) use cut::{cut_rollback, mark_rollback, provisional_from};
