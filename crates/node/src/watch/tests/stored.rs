@@ -167,3 +167,54 @@ async fn a_match_stays_provisional_until_its_postings_block_is_final() {
     watcher.judge(&observed(30)).unwrap();
     assert!(watcher.matched.contains(&(seq, root)));
 }
+
+/// The postings whose records a poll reads again take turns: a poll reads the queue's front up to its budget, and the
+/// judge puts each it asks for again at the back, so a posting past one poll's budget is read at the next, and one no
+/// longer judged leaves the queue.
+#[test]
+fn every_posting_read_again_gets_its_turn() {
+    use std::collections::{BTreeSet, VecDeque};
+
+    use crate::watch::reads::rereads;
+    let postings: BTreeSet<(u64, engine_core::eip712::B256)> =
+        (0..20).map(|seq| (seq, engine_core::eip712::B256::ZERO)).collect();
+    let seqs = |read: &[(u64, engine_core::eip712::B256)]| read.iter().map(|posting| posting.0).collect::<Vec<_>>();
+    let mut queue: VecDeque<_> = postings.iter().copied().collect();
+    let first = rereads(&mut queue, &postings, 16);
+    assert_eq!(seqs(&first), (0..16).collect::<Vec<_>>());
+    queue.extend(first);
+    let second = rereads(&mut queue, &postings, 16);
+    assert_eq!(seqs(&second[..4]), [16, 17, 18, 19], "those past the first poll's budget come first");
+    queue.extend(second);
+    let judged: BTreeSet<_> = postings.iter().copied().filter(|posting| posting.0 != 5).collect();
+    assert!(!seqs(&rereads(&mut queue, &judged, 20)).contains(&5), "a posting no longer judged leaves the queue");
+}
+
+/// First reads leave the postings read again up to half of a poll's reads: with more postings unread than one poll
+/// reads, the record of a posting the Warning asked for again is still read.
+#[tokio::test]
+async fn first_reads_leave_the_postings_read_again_their_share() {
+    let (operator, dir) = (scratch_dir("watch-stored-share-operator"), scratch_dir("watch-stored-share-data"));
+    ticks(&operator, 3).await;
+    let root = |seq: u64| engine_core::eip712::B256::from([seq as u8 + 1; 32]);
+    let events = (1..=crate::watch::chain::MAX_WINDOWS_PER_POLL as u64 + 4).map(|seq| posted(seq, root(seq), 5));
+    let observed = Observed {
+        at: block(20),
+        time: 0,
+        signer: signer(),
+        epoch: 1,
+        latest: None,
+        head: None,
+        finalized: Some(block(20)),
+    };
+    let cfg = config(&dir);
+    let chain = Scripted { observed, verdict: None, asked: Default::default(), events: events.collect() };
+    let mut watcher = watcher(&cfg, &operator, chain, 0);
+    watcher.scan.read(&watcher.chain, block(20), 1_000).await.unwrap();
+    let warned = (1, root(1));
+    let held = StoredCheckpoint { signer: Address::repeat_byte(9), ..StoredCheckpoint::absent() };
+    watcher.stored.insert(warned, held);
+    watcher.reread.push_back(warned);
+    watcher.read_stored(&observed).await;
+    assert!(watcher.stored[&warned].signer.is_zero(), "the warned posting's record is read again");
+}

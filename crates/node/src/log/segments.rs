@@ -224,6 +224,17 @@ impl SegmentedLog {
         Self::open_listed(dir, list_segments(dir)?, true, None, by_entry(visit))
     }
 
+    /// `open_while_writing`, pairing the listings with the files as `pairing` says (`local::pair`).
+    /// Error cases:
+    /// - as `open_while_writing`
+    pub(crate) fn open_while_writing_paired(
+        dir: &Path,
+        pairing: crate::log::Pairing,
+        visit: impl FnMut(LogEntry) -> anyhow::Result<()>,
+    ) -> anyhow::Result<Self> {
+        Self::open_paired(dir, list_segments(dir)?, (true, pairing), None, by_entry(visit))
+    }
+
     /// Whether the log's last segment is unlisted and holds entries: a follower's own tail,
     /// which no archive listing may extend across.
     pub fn has_open_tail(&self) -> bool {

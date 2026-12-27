@@ -81,10 +81,12 @@ impl LiveReplay {
     }
 
     /// The state root after the command at `seq`: the root a checkpoint entry of the copy holds there, whose
-    /// replay checked it, or the one `want_root` took.
+    /// replay checked it, the one `want_root` took, or the one a gap's edge proved a checkpoint entry the copy lacks
+    /// stood at (`Replay::proved_checkpoint`).
     pub(crate) fn root_at(&self, seq: u64) -> Option<B256> {
         let entry = self.rooted.entries.get(&seq).copied();
-        entry.or_else(|| self.rooted.taken.get(&seq).copied())
+        let taken = entry.or_else(|| self.rooted.taken.get(&seq).copied());
+        taken.or_else(|| self.replay.proved_checkpoint(seq))
     }
 
     /// The first v3 checkpoint entry the replica verified at `seq`, without its signatures.

@@ -274,6 +274,7 @@ impl Follower {
             replays,
             rows_before,
             keys: None,
+            gaps: None,
         })
     }
 }

@@ -42,6 +42,9 @@ pub(crate) struct Chain {
     /// The ranges published on chain the copy is held to, a watcher's: a command at a published seq that differs
     /// from the published one does not extend the copy.
     published: Option<Ranges>,
+    /// At a gap's edge in a watcher's copy, the link a checkpoint entry the copy lacks there restarts the chain at,
+    /// which the next command may chain from instead of the last command's link (`gap_edge`).
+    edge: Option<B256>,
 }
 
 /// What an entry the operator streams is to the copy.
@@ -86,7 +89,20 @@ impl Chain {
             operator_head: None,
             clean: None,
             published: None,
+            edge: None,
         }
+    }
+
+    /// Notes that the copy stands at a gap's edge, a range published on chain taken in place of the log's entries:
+    /// the next command may chain from `restart`, the link a checkpoint entry the copy lacks there restarts at.
+    pub(super) fn gap_edge(&mut self, restart: B256) {
+        self.edge = Some(restart);
+    }
+
+    /// Takes `link` as the link after the copy's last entry, the one its replica's seal checks hold to, for a copy
+    /// whose files a gap leaves without a checkpoint entry `record` would restart the chain at.
+    pub(super) fn relink(&mut self, link: B256) {
+        self.link = link;
     }
 
     /// Holds the copy to `ranges` from now on.
@@ -121,6 +137,10 @@ impl Chain {
     pub(super) fn extend(&mut self, offset: Offset, entry: LogEntry, link: B256) {
         if matches!(entry, LogEntry::Command(_)) {
             self.tail.clear();
+        }
+        // A command or checkpoint the copy takes moves it past a gap's edge; one it refuses leaves the edge in place.
+        if matches!(entry, LogEntry::Command(_) | LogEntry::Checkpoint(_)) {
+            self.edge = None;
         }
         if let (LogEntry::Pq(seal), Some((_, LogEntry::Command(command)))) = (&entry, self.tail.first())
             && command.sequenced.seq == seal.seq
@@ -158,6 +178,11 @@ impl Chain {
     /// Starts a connection, which repeats the tail before anything new.
     pub(super) fn begin(&mut self) {
         self.repeat = Some(0);
+    }
+
+    /// Takes the next entries from outside a connection, a range published on chain: nothing is repeated first.
+    pub(super) fn take_new(&mut self) {
+        self.repeat = None;
     }
 
     /// Starts a tail that follows the copy's entry at `after`, its last command or a later entry at
@@ -231,6 +256,8 @@ impl Chain {
         if offset_of(head, entry).ok() != Some(offset) {
             return Err(self.rollback(format!("its entry at {offset} does not follow the copy's head")));
         }
+        // At a gap's edge, a checkpoint entry the copy lacks may have restarted the chain before this command.
+        let edge = if matches!(entry, LogEntry::Command(_)) { self.edge } else { None };
         let not_next = |why: String| self.rollback(format!("its entry at {offset} does not extend the copy: {why}"));
         match entry {
             LogEntry::Command(command) => {
@@ -251,7 +278,12 @@ impl Chain {
                         seal.signer
                     )));
                 }
-                let link = command_link(self.link, command).map_err(|e| not_next(format!("{e:#}")))?;
+                let mut link = command_link(self.link, command).map_err(|e| not_next(format!("{e:#}")))?;
+                if let Some(restart) = edge
+                    && seal.verify(command.sequenced.seq, link).is_err()
+                {
+                    link = command_link(restart, command).map_err(|e| not_next(format!("{e:#}")))?;
+                }
                 seal.verify(command.sequenced.seq, link)
                     .map_err(|_| not_next("its seal does not chain onto the copy's history".into()))?;
                 if let Some(published) = self.published.as_ref().and_then(|ranges| ranges.at(next))

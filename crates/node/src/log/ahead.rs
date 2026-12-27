@@ -15,7 +15,7 @@ use anyhow::Context;
 use tracing::warn;
 
 use crate::log::segments::list_segments;
-use crate::log::{LogEntry, SegmentedLog, Stop, read_file, span};
+use crate::log::{LogEntry, Pairing, SegmentedLog, Stop, read_file, span};
 
 /// How many entries the reading thread may hold that the caller has not taken.
 const AHEAD: usize = 1024;
@@ -29,11 +29,23 @@ impl SegmentedLog {
     /// Error cases:
     /// - as `SegmentedLog::open`
     pub fn open_ahead(dir: &Path, visit: impl FnMut(LogEntry) -> anyhow::Result<()>) -> anyhow::Result<Self> {
+        Self::open_ahead_paired(dir, Pairing::Whole, visit)
+    }
+
+    /// `open_ahead`, pairing the listings with the files as `pairing` says (`local::pair`).
+    /// Error cases:
+    /// - as `open_ahead`
+    pub(crate) fn open_ahead_paired(
+        dir: &Path,
+        pairing: Pairing,
+        visit: impl FnMut(LogEntry) -> anyhow::Result<()>,
+    ) -> anyhow::Result<Self> {
         let files = list_segments(dir)?;
         let paths: Vec<_> = files.iter().map(|(_, path)| path.clone()).collect();
         let dir = dir.to_owned();
-        let read: Read<Self> = Box::new(move |each| SegmentedLog::open_listed(&dir, files, false, None, each));
-        // `open_listed` gives an error from reading a segment this context.
+        let read: Read<Self> =
+            Box::new(move |each| SegmentedLog::open_paired(&dir, files, (false, pairing), None, each));
+        // `open_paired` gives an error from reading a segment this context.
         ahead(read, visit, |at| format!("segment {}", paths[at].display()))
     }
 }

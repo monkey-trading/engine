@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::Context;
 
-use crate::log::local::{first_read, pair};
+use crate::log::local::{Pairing, first_read, pair};
 use crate::log::segments::list_segments;
 use crate::log::{LogEntry, MANIFEST, Manifest};
 
@@ -30,27 +30,29 @@ pub(super) const COMMAND_LINE: &[u8] = br#"{"entry":"command","#;
 ///   (`local::pair`), the log's oldest segments are not here (`NotLocal`), or a segment cannot be read
 /// - a segment the manifest lists is of another length than its listing, or ends with no break
 /// - a line that does not begin as a command's is not a valid entry
+#[cfg(test)]
 pub(crate) fn uncommanded<T: Send>(
     dir: &Path,
     jobs: NonZeroUsize,
     keep: impl Fn(LogEntry) -> Option<T> + Sync,
 ) -> anyhow::Result<Vec<T>> {
-    try_uncommanded(dir, jobs, |entry| Ok(keep(entry)))
+    try_uncommanded(dir, (jobs, Pairing::Whole), |entry| Ok(keep(entry)))
 }
 
 /// `uncommanded` with a `keep` that may refuse an entry: its first refusal in log order fails the scan, as a segment
-/// that cannot be read does, and no segment after it is read.
+/// that cannot be read does, and no segment after it is read; the listings paired with the files as `pairing` says
+/// (`local::pair`).
 /// Error cases:
 /// - as `uncommanded`'s, or `keep` refuses an entry
 pub(crate) fn try_uncommanded<T: Send>(
     dir: &Path,
-    jobs: NonZeroUsize,
+    (jobs, pairing): (NonZeroUsize, Pairing),
     keep: impl Fn(LogEntry) -> anyhow::Result<Option<T>> + Sync,
 ) -> anyhow::Result<Vec<T>> {
     // Listed before the manifest is read: a listing past the files is of a segment completed since.
     let segments = list_segments(dir)?;
     let (mut manifest, _) = Manifest::read(dir)?;
-    let segments = pair(dir, &mut manifest, segments, true)?;
+    let segments = pair(dir, &mut manifest, segments, (true, pairing))?;
     first_read(&manifest, &segments, None)?;
     let (files, listings): (Vec<PathBuf>, Vec<Option<u64>>) =
         segments.into_iter().map(|(_, path, listed)| (path, listed.map(|listing| listing.bytes))).unzip();

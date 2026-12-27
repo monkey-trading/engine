@@ -25,6 +25,7 @@ use crate::test_support::{capture_alerts, scratch_dir};
 mod answers;
 mod challenges;
 mod reads;
+mod standing;
 
 const CONTRACT: Address = Address::repeat_byte(0xaa);
 const ESCROW: Address = Address::repeat_byte(0xe5);

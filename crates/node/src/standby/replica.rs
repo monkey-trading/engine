@@ -48,6 +48,8 @@ pub(crate) struct Follower {
     /// Where the followed operator's ML-DSA key comes from (`with_operator_keys`); a follower with none
     /// follows nothing.
     keys: Option<OperatorKeys>,
+    /// A watcher's copy's gaps, which only a follower that fills them from chain keeps (`fill_gaps_into`).
+    gaps: Option<crate::availability::gaps::GapLog>,
 }
 
 impl Follower {
@@ -118,13 +120,8 @@ impl Follower {
         snapshot: Option<crate::daily_snapshots::Signed>,
         observe: impl FnMut(&LogEntry) -> anyhow::Result<()>,
     ) -> anyhow::Result<Self> {
-        let fresh = || {
-            let mut replica = LiveReplay::new(domain, signers.clone());
-            keep.iter().for_each(|seq| replica.keep_rooted(*seq));
-            recording_from(replica, &records, None)
-        };
-        let (copy, ids) = ((dir, segment_commands, workers), (domain, enclave, signers.clone()));
-        Self::open_starting(copy, ids, fresh, &records, (posted, keep), snapshot, observe)
+        let (copy, ids) = ((dir, segment_commands, workers), (domain, enclave, signers));
+        Self::open_with_gaps(copy, ids, records, (posted, keep), snapshot, observe, &[])
     }
 
     /// The manifest the copy's writer publishes.
@@ -396,31 +393,13 @@ impl Follower {
             if let Step::Extends(link) = self.copied.check(offset, &entry)? {
                 self.replica.apply(&entry).map_err(|e| e.context(ReplicaRefused))?;
                 self.writer.append(&entry).context("appending a tail entry to the copy")?;
-                match &self.link {
-                    Some(link) => {
-                        link.appended(offset, &entry);
-                        if let LogEntry::Command(command) = &entry {
-                            link.linked(
-                                command.sequenced.seq,
-                                self.replica.head_link(),
-                                command.seal.as_ref().map(|seal| seal.signer),
-                            );
-                        }
-                        // A page confirms what the stream does (`final_head`).
-                        if let Some(head) = super::follow::final_head(&self.replica, &entry) {
-                            last = Some(head);
-                        }
-                    }
-                    None => self.forget_opened(),
-                }
+                last = self.note_taken(offset, &entry).or(last);
                 self.copied.extend(offset, entry, link);
                 taken += 1;
             }
         }
         self.writer.sync().context("syncing the copy")?;
-        if let (Some(link), Some((head, sealer))) = (&self.link, last) {
-            link.durable(head, sealer);
-        }
+        self.note_durable(last);
         Ok(taken)
     }
 
@@ -487,6 +466,8 @@ impl Follower {
 }
 
 mod build;
+mod gaps;
+pub(crate) use gaps::OutOfStep;
 mod held;
 mod keys;
 mod records;
@@ -495,5 +476,6 @@ pub(crate) use records::{Expect, Records};
 mod rows;
 #[cfg(test)]
 mod seeded;
+mod taken;
 #[cfg(test)]
 mod tests;

@@ -67,7 +67,11 @@ impl Replay {
         {
             let signed = cp.parent.expect("the outstanding checkpoint names its parent");
             if signed != parent {
-                supersede_outstanding(&mut self.recovery_work, self.recovery_origin, signed, signer)?;
+                // An outstanding checkpoint a gap's edge proved, which the log lacks, may be the parent a replacement
+                // names.
+                let origin = (self.recovery_origin, self.outstanding_proved(signed));
+                supersede_outstanding(&mut self.recovery_work, origin, signed, signer)?;
+                self.supersede_proved_after(signed.seq);
             }
             self.recovery_work.push(Work::capture(cp.clone(), self.accounting, &self.engine));
             self.recovery_parent =
@@ -124,19 +128,21 @@ impl Replay {
 }
 
 /// Takes an outstanding checkpoint `signer` signed over `signed`, which is not the last outstanding one: over the
-/// anchor `origin` or an earlier outstanding one in `work`, it supersedes those after its parent, which leave `work`,
+/// anchor `origin`, an earlier outstanding one in `work`, or an outstanding one a gap's edge proved when `proved`, it
+/// supersedes those after its parent, which leave `work`,
 /// as the vault refused one of them for good and the node signed the next over its parent. Only the key that signed
 /// them supersedes them: another key's chain beside them breaks.
 /// Error cases:
 /// - `signed` is neither the anchor nor an outstanding checkpoint, or another key signed one it would supersede
 pub(super) fn supersede_outstanding(
     work: &mut Vec<Work>,
-    origin: Option<crate::log::CheckpointParent>,
+    (origin, proved): (Option<crate::log::CheckpointParent>, bool),
     signed: crate::log::CheckpointParent,
     signer: AccountId,
 ) -> anyhow::Result<()> {
     let root = signed.root.to_string();
     let earlier = origin == Some(signed)
+        || proved
         || work.iter().any(|work| (work.checkpoint.seq, &work.checkpoint.root) == (signed.seq, &root));
     let superseded = work.iter().filter(|work| work.checkpoint.seq > signed.seq);
     let own = superseded.into_iter().all(|work| work.checkpoint.signer.parse::<AccountId>().ok() == Some(signer));

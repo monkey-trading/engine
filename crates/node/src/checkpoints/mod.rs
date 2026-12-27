@@ -11,7 +11,7 @@
 pub(crate) mod accounting;
 pub(crate) mod history;
 pub(crate) mod minter_schedule;
-pub(crate) use history::accepted_history;
+pub(crate) use history::{accepted_history, accepted_history_over_gaps};
 mod lifecycle;
 pub(crate) use lifecycle::{APPROVAL_PAGE_SIZE, AcceptedCheckpoint, ApprovalRegistry, Observation, SignerHistory};
 pub use lifecycle::{ApprovalId, ApprovalStatus, LifecycleEvidence};

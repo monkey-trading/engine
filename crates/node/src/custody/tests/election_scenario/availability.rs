@@ -11,7 +11,13 @@
 //! 4. a second challenge of the same range is refused;
 //! 5. the watcher reads the range back from the chain and keeps it, it is the node's log, and `engine replay
 //!    --published`'s check holds the node's log to it;
-//! 6. a checkpoint the scenario forges with the node's key, over a history its log does not hold, is challenged by the
+//! 6. a watcher's copy that nothing else served the range takes it from chain, then the node's later entries without
+//!    the checkpoint entry the node withheld at the range's end, and its roots are the vault's at that checkpoint and
+//!    the next, and it opens again through its gap;
+//! 7. `engine replay` over the node's log without the range's whole segments, which end with that checkpoint entry,
+//!    does not replay alone, and replays to the whole log's state with the range from the watcher's files or read from
+//!    chain, naming the gap and the missing checkpoint entry;
+//! 8. a checkpoint the scenario forges with the node's key, over a history its log does not hold, is challenged by the
 //!    watcher at the doubled bond and goes unanswered; past its window the hold keeps it from giving a claim root, and
 //!    once the deadline passes the watcher strikes it: the forged checkpoint is refused, the signer retired, and the
 //!    watcher's bond returned.
@@ -38,8 +44,10 @@ use crate::config::{AvailabilitySection, CheckpointSection, CustodySection};
 use crate::custody::{StandbyReader, WatchReader};
 use crate::log::{CheckpointDomain, CheckpointParent, CheckpointV3, LogEntry};
 use crate::tee::EnclaveKey;
-use crate::test_support::{scratch_dir, wait_for};
+use crate::test_support::{SEGMENT_COMMANDS, scratch_dir, wait_for};
 use crate::watch::availability::{Account, AvailabilityWatch, ChallengerSection, CopyView, Posting, Watch};
+
+mod gap;
 
 // The reads and errors the scenario checks, as `contracts/src/` declares them.
 sol! {
@@ -87,11 +95,15 @@ async fn dev_scenario_a_challenged_range_is_published_and_an_unanswered_one_stri
 
     // 2. The node posts a later checkpoint, whose first range the watcher's copy lacks: the watcher challenges it, and
     //    the challenge holds it.
-    // A checkpoint whose first range holds several commands, so its publication takes several transactions.
+    // A checkpoint whose first range holds several commands, so its publication takes several transactions, and a
+    // whole log segment ending at it, which step 7 withholds: the node's segments hold `SEGMENT_COMMANDS` commands
+    // each from seq 0.
+    let ends_segment = |seq: u64| (seq + 1).is_multiple_of(SEGMENT_COMMANDS);
     let later = wait_for("a later checkpoint over several commands", async {
         loop {
             let latest = chain.view(chain.vault, latestSeqCall {}).await;
-            if latest > earlier && parent_in_log(&node.dir, latest).is_some_and(|parent| latest >= parent + 3) {
+            let over = |parent| latest >= parent + SEGMENT_COMMANDS;
+            if latest > earlier && ends_segment(latest) && parent_in_log(&node.dir, latest).is_some_and(over) {
                 break latest;
             }
             tick(&mut node).await;
@@ -152,12 +164,22 @@ async fn dev_scenario_a_challenged_range_is_published_and_an_unanswered_one_stri
     assert_eq!(check_log(&node.dir, &watcher.dir.join("published")).unwrap(), logged.len());
     println!("PASS: the watcher read back the range, the node's log, {} commands", logged.len());
 
-    // 6. A forged checkpoint goes unanswered and strikes once the deadline passes.
+    // 6. A watcher's copy that nothing else served the range takes it from chain, and the node's later entries.
+    let signer = AccountId(signing.address());
+    let after = gap::next_checkpoint(&chain, &mut node, later).await;
+    gap::copy_fills((&chain, store), (&node, &watcher), signer, (published.firstSeq, later, after)).await;
+
+    // 7. `engine replay` over the node's log without the range's whole segments takes the range from the watcher's
+    //    files and from chain.
+    gap::replay_fills((&chain, contracts), (&node, &watcher), signer, (published.firstSeq, later)).await;
+
+    // 8. A forged checkpoint goes unanswered and strikes once the deadline passes.
     let forged = forge(&chain, &signing, store).await;
     let bond = chain.view(contracts.escrow, bondOfCall { kind: 0 }).await;
     assert_eq!(bond, U256::from(2 * super::chain::availability::BOND), "the lost challenge doubled the bond");
-    let copy = CopyView { head: Some(later), ..copy };
-    watcher.step(&chain, store, &[earlier, later, forged], &copy).await;
+    let copy = CopyView { head: Some(after), ..copy };
+    let seqs = [earlier, later, after, forged];
+    watcher.step(&chain, store, &seqs, &copy).await;
     let forged_id = 2;
     assert_eq!(challenge(&chain, contracts.availability, forged_id).await.seq, forged, "the watcher's challenge");
     responder.step().await.unwrap();
@@ -169,7 +191,7 @@ async fn dev_scenario_a_challenged_range_is_published_and_an_unanswered_one_stri
     let due = challenge(&chain, contracts.availability, forged_id).await.dueAt;
     chain.mine_at(due).await;
     // The watcher strikes its own challenge, unanswered at the deadline.
-    watcher.step(&chain, store, &[earlier, later, forged], &copy).await;
+    watcher.step(&chain, store, &seqs, &copy).await;
     assert_eq!(challenge(&chain, contracts.availability, forged_id).await.status, STRUCK);
     assert!(!chain.view(store, hasCheckpointAtCall { seq: forged }).await, "the forged checkpoint is refused");
     assert_eq!(chain.view(chain.vault, checkpointSignerCall {}).await, Address::ZERO, "the signer retired");

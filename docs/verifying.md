@@ -22,6 +22,22 @@ The log calls each recorded instruction a command. Replay prints
 checkpoints. With `--attestation`, `--release` and `--processor`, as in [The enclave](#the-enclave),
 replay also requires every checkpoint to be signed by a key that the verified attestation names.
 
+A log can lack instructions that its operator published on chain, in answer to a watcher's
+challenge. Its directory may then lack whole segments that its manifest still lists.
+
+Replay takes those instructions from the ranges that a watcher kept, with
+`--published <the watcher's data directory>/published`. With `--custody-config <config>` and
+`--signer`, it reads them from chain instead, when the config has an `[availability]` section. From
+chain, it takes only the ranges whose checkpoint the vault still holds.
+
+Replay prints a `gap:` line for each span that it took in this way. A span can lack a checkpoint
+entry at either edge: just before its first instruction, or right after its last. The line names
+each such entry that the instruction after that edge proves.
+
+The span's instructions are checked by their seals and by any checkpoint after them. The span's
+other entries, such as its post-quantum seals, stay missing. Replay in ranges from daily snapshots
+takes no such span, so it needs a log that lacks no segment.
+
 ## The archive
 
 A running server publishes its log's archive, so the whole log can be replayed from the server's
@@ -69,8 +85,11 @@ It raises the Critical alert `watch_head_mismatch` when one does not match.
 
 A watcher can also hold two signed records from one signing key that cannot both be true. If its
 config names an account of its own, it submits them on chain as a proof. The proof can pause the
-vault's withdrawals, and it can pay a reward to a recipient that the config names. The watcher does
-not yet start a challenge. To run a watcher, use this command:
+vault's withdrawals, and it can pay a reward to a recipient that the config names.
+
+With an account for challenges, the watcher also challenges a range of the log that nobody has
+served it. Its copy of the log then takes the range that the operator publishes on chain. To run a
+watcher, use this command:
 
 ```shell
 cargo run -p engine-node -- watch --config <config>

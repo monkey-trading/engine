@@ -429,3 +429,27 @@ fn a_resumed_replay_adopts_a_candidate_its_snapshot_carries() {
     log.seal().unwrap();
     assert_eq!(log.cover.keys().get(&log.signer()), Some(log.key.pq_public_key()));
 }
+
+/// In a gap, the commands a range published on chain holds and none of the log's other entries, a run that ends there
+/// needs no seal, and the next seal may name a previous seal in it, which the gap lacks; outside a gap a seal naming a
+/// previous the log never held is still refused.
+#[test]
+fn a_gaps_missing_seals_are_let_pass_and_no_others() {
+    let mut log = Log::new(required());
+    log.command().unwrap();
+    log.seal().unwrap();
+    log.cover.gap(1, 2);
+    log.command().unwrap();
+    log.command().unwrap();
+    // The seal of seq 2 and the checkpoint after it are missing with the gap.
+    log.cover.checkpoint().unwrap();
+    log.previous = Some(2);
+    log.command().unwrap();
+    log.seal().unwrap();
+    log.command().unwrap();
+    // A seal of seq 4, outside any gap, was removed.
+    log.previous = Some(4);
+    log.command().unwrap();
+    let refused = log.seal().unwrap_err();
+    assert!(format!("{refused:#}").contains("a seal was removed or added"), "{refused:#}");
+}

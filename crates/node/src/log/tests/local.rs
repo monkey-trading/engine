@@ -150,6 +150,36 @@ fn a_segment_missing_after_the_first_here_is_refused() {
     }
 }
 
+/// A segment missing between two here, as an operator that withheld it leaves a copy of its log, is passed over by a
+/// read and a scan that pair for withheld segments, as a replay that fills it from chain reads, and refused by a whole
+/// read; a listing past the last segment here is refused by either.
+#[test]
+fn a_withheld_read_passes_over_a_segment_missing_between_two_here() {
+    let dir = scratch_dir("local-withheld");
+    let (manifest, _) = watch::channel(Manifest::default());
+    let mut writer = SegmentedLog::open(&dir, |_| Ok(())).unwrap().into_writer(2, manifest).unwrap();
+    for seq in 0..8 {
+        writer.append(&cmd(seq)).unwrap();
+    }
+    writer.flush().unwrap();
+    drop(writer);
+    fs::remove_file(dir.join(SEG_4)).unwrap();
+    let mut read = Vec::new();
+    SegmentedLog::open_ahead_paired(&dir, crate::log::Pairing::Withheld, |entry| {
+        read.push(entry);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(read.iter().filter_map(command_seq).collect::<Vec<_>>(), [0, 1, 2, 3, 6, 7]);
+    let scan = (NonZeroUsize::MIN, crate::log::Pairing::Withheld);
+    crate::log::try_uncommanded(&dir, scan, |_| Ok(Some(()))).expect("the scan passes over it");
+    let whole = SegmentedLog::open_ahead_paired(&dir, crate::log::Pairing::Whole, |_| Ok(())).err().expect("refused");
+    assert!(format!("{whole:#}").contains("a listed segment after the first on this host is missing"), "{whole:#}");
+    fs::remove_file(dir.join("00000000000000000006.jsonl")).unwrap();
+    let tail = SegmentedLog::open_ahead_paired(&dir, crate::log::Pairing::Withheld, |_| Ok(())).err().expect("refused");
+    assert!(format!("{tail:#}").contains("segments past the last"), "{tail:#}");
+}
+
 /// Reads `log::read_from` from seq `from` to the end.
 fn read_from_seq(dir: &Path, from: u64) -> anyhow::Result<()> {
     super::read_from(dir, from, |_| Ok(()))

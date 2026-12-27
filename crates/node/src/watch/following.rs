@@ -13,6 +13,8 @@ use engine_core::types::AccountId;
 use tracing::{error, info, warn};
 
 use crate::archive::{Bucket, log_prefix};
+use crate::availability::gaps::GapLog;
+use crate::availability::published::Ranges;
 use crate::liveness::link::Copy as Link;
 use crate::log::{CheckpointDomain, ReplayWorkers};
 use crate::log_heads::SignedHead;
@@ -20,7 +22,7 @@ use crate::sequencer::{Expected, Identities};
 use crate::standby::archive::ArchiveClient;
 use crate::standby::backfill::{self, Trust};
 use crate::standby::deployment::Deployed;
-use crate::standby::{Followed, Follower, OperatorKeys, ReplicaRefused, rollback_evidence};
+use crate::standby::{Followed, Follower, OperatorKeys, OutOfStep, ReplicaRefused, rollback_evidence};
 use crate::watch::bucket;
 use crate::watch::config::FollowSection;
 
@@ -72,8 +74,14 @@ pub(super) struct Following {
     next: usize,
     failures: u32,
     paged: Option<String>,
-    /// Why following stopped for good: the replay refused an entry the operator sealed.
+    /// Why following stopped for good: the replay refused an entry the operator sealed, or the copy could not keep
+    /// what its replica took.
     refused: Option<String>,
+    /// The challenge and first seq of a range published on chain the copy did not take, while that is paged.
+    untaken: Option<(u64, u64)>,
+    /// The challenge and first seq of the last range published on chain that did not extend the copy's history, which
+    /// paged Critical `watch_published_mismatch`.
+    diverged: Option<(u64, u64)>,
 }
 
 impl Following {
@@ -144,24 +152,26 @@ impl Following {
                     Vec::new()
                 }
             };
+        // The gaps the copy took from chain, which its replica holds as such from the start; it forgets any past the
+        // copy's last command once it knows it (`Follower::fill_gaps_into`).
+        let gaps = GapLog::open(&dir.with_file_name("gaps.json"))?;
+        let spans = gaps.spans(Some(u64::MAX));
         let (dir_owned, signers_owned) = (dir.to_path_buf(), signers.clone());
         let follower = tokio::task::block_in_place(|| {
-            Follower::open_pinned(
-                &dir_owned,
-                SEGMENT_COMMANDS,
-                workers,
-                domain,
-                enclave,
-                signers_owned,
+            Follower::open_with_gaps(
+                (&dir_owned, SEGMENT_COMMANDS, workers),
+                (domain, enclave, signers_owned),
                 (None, None, None, None, expect, None),
                 (None, &keep),
                 None,
                 |_| Ok(()),
+                &spans,
             )
         })
         .context("building the replica of the copy")?;
         let link = Link::default();
         let mut follower = follower.with_operator_keys(keys);
+        follower.fill_gaps_into(gaps)?;
         follower.link_with(link.clone());
         let heads = link.deliver_heads();
         info!(tip = ?follower.tip(), "the copy is open");
@@ -177,6 +187,8 @@ impl Following {
             failures: 0,
             paged: None,
             refused: None,
+            untaken: None,
+            diverged: None,
         };
         Ok((following, heads))
     }
@@ -199,6 +211,8 @@ impl Following {
             failures: 0,
             paged: None,
             refused: None,
+            untaken: None,
+            diverged: None,
         }
     }
 
@@ -262,6 +276,70 @@ impl Following {
     /// The follower, for the checks to read, while it follows.
     pub(super) fn follower(&mut self) -> Option<&mut Follower> {
         self.follower.as_mut()
+    }
+
+    /// Takes into the copy the part of a range published on chain that holds the seq right after the copy's last
+    /// command, where the step's following left the copy short of it and the judge holds its posting, at a seq of
+    /// `missing`, as one whose commands the copy cannot get: neither the operator's stream nor its archive gave those
+    /// seqs (`Follower::fill`). A replica that refuses one of its commands, or a copy that cannot keep what
+    /// its replica took, stops the copy, as a step's refusal does. A range whose commands do not extend the copy's
+    /// sealed history pages Critical `watch_published_mismatch` once: the checkpoint it answers commits to another
+    /// history than the copy holds. Any other range the copy does not take pages Warning `watch_published_untaken` until
+    /// it takes one, or no longer lacks it.
+    pub(super) fn fill(&mut self, ranges: &Ranges, missing: &BTreeSet<u64>) {
+        let Some(follower) = self.follower.as_mut() else { return };
+        let next = follower.tip().map_or(0, |(seq, _)| seq + 1);
+        let Some(range) = ranges.from(next).filter(|range| missing.contains(&range.origin.seq)) else {
+            self.resolve_untaken("the copy no longer lacks a range published on chain");
+            return;
+        };
+        match tokio::task::block_in_place(|| follower.fill(&range)) {
+            Ok(true) => self.resolve_untaken("the copy took the range published on chain"),
+            Ok(false) => {}
+            Err(e) if e.downcast_ref::<ReplicaRefused>().is_some() || e.downcast_ref::<OutOfStep>().is_some() => {
+                let why = format!("{e:#}");
+                error!(
+                    "the copy stopped taking a range published on chain, so following ends until the watcher starts \
+                     again: {why}"
+                );
+                self.refused = Some(why);
+                self.follower = None;
+                self.resolve_untaken("following ended");
+            }
+            Err(e) => {
+                let (challenge, first) = (range.challenge, range.first_seq);
+                if let Some(evidence) = rollback_evidence(&e) {
+                    self.resolve_untaken("a range published on chain does not extend the copy");
+                    if self.diverged.replace((challenge, first)) != Some((challenge, first)) {
+                        error!(
+                            alert = "watch_published_mismatch",
+                            seq = first,
+                            challenge,
+                            "the range challenge {challenge} published on chain from seq {first} does not extend the \
+                             copy's history, so the checkpoint it answers commits to another history than the \
+                             operator served: {evidence}"
+                        );
+                    }
+                } else if self.untaken != Some((challenge, first)) {
+                    self.resolve_untaken("the copy does not take another range published on chain");
+                    warn!(
+                        alert = "watch_published_untaken",
+                        challenge,
+                        first,
+                        "the copy does not take the range published on chain for challenge {challenge} from seq \
+                         {first}: {e:#}"
+                    );
+                    self.untaken = Some((challenge, first));
+                }
+            }
+        }
+    }
+
+    /// Resolves the page for a range the copy did not take, if one is open, saying why.
+    fn resolve_untaken(&mut self, why: &str) {
+        if let Some((challenge, first)) = self.untaken.take() {
+            info!(alert_resolved = "watch_published_untaken", challenge, first, "{why}");
+        }
     }
 
     /// Why the replay refused the operator's log, once it has.

@@ -10,6 +10,7 @@ mod client_held;
 mod config;
 mod copy;
 mod evidence;
+mod gap;
 mod heads;
 mod late;
 mod poll;

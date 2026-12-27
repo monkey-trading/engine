@@ -283,16 +283,16 @@ async fn a_custody_audit_checks_the_snapshots_its_ranges_went_on_from() {
     let key = fixture.current.pq_public_key().clone();
     let verified = Some(pq::Snapshots { verified: 1, classical: 0, earlier: 0 });
 
-    let checks = custody_checks(path, chain, domain, (signer, key.clone()), snapshots).await.unwrap();
+    let checks = custody_checks(path, chain, domain, (signer, key.clone()), (snapshots, &[])).await.unwrap();
     assert!(checks.log.is_some(), "the log's halves under the signer's key");
     assert_eq!(checks.snapshots, verified);
     let shown = checks.to_string();
     assert!(shown.contains("ML-DSA halves: ") && shown.contains("daily snapshots: 1 verified under the vault's keys"));
-    let whole = custody_checks(path, chain, domain, (signer, key.clone()), &[]).await.unwrap();
+    let whole = custody_checks(path, chain, domain, (signer, key.clone()), (&[], &[])).await.unwrap();
     assert!(whole.snapshots.is_none() && !whole.to_string().contains("daily snapshots"), "no snapshot, no report");
 
     crate::daily_snapshots::alter_pq_signature(&snapshot, false);
-    let refused = custody_checks(path, chain, domain, (signer, key), snapshots).await.unwrap_err();
+    let refused = custody_checks(path, chain, domain, (signer, key), (snapshots, &[])).await.unwrap_err();
     let said = format!("daily snapshot {}'s signature verifies under none", snapshot.display());
     assert!(format!("{refused:#}").contains(&said), "{refused:#}");
 }

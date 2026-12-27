@@ -65,11 +65,17 @@ impl Write for KeccakWriter<'_> {
 /// - the checkpoint root is malformed
 pub(crate) fn checkpoint_link(checkpoint: &Checkpoint) -> anyhow::Result<B256> {
     let root: B256 = checkpoint.root.parse().context("command origin checkpoint root")?;
+    Ok(checkpoint_link_of(checkpoint.seq, root))
+}
+
+/// The link the command chain restarts at after a checkpoint at `seq` with state root `root`: what a checkpoint entry's
+/// link is, from what any replay of the commands before it computes, for an entry a log lacks.
+pub(crate) fn checkpoint_link_of(seq: u64, root: B256) -> B256 {
     let mut hash = Keccak256::new();
     hash.update(b"engine.command-origin.checkpoint.v1");
-    hash.update(checkpoint.seq.to_be_bytes());
+    hash.update(seq.to_be_bytes());
     hash.update(root.0);
-    Ok(B256::from(<[u8; 32]>::from(hash.finalize())))
+    B256::from(<[u8; 32]>::from(hash.finalize()))
 }
 
 /// Builds a journal digest that neither Vault checkpoint nor withdrawal entry points accept.

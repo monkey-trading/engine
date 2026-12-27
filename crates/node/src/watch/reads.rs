@@ -1,14 +1,48 @@
-//! What a poll reads beside the walk of the vault's events: the ML-DSA half of the head `LogHeads` holds, and what the
-//! checkpoint store keeps of each posting.
+//! What a poll does with its read of the chain: the posted head's ML-DSA half, what the checkpoint store keeps of each
+//! posting, and a failed read, after which nothing acts on the block the last poll read.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 
-use alloy::primitives::B256;
+use engine_core::eip712::B256;
 use tracing::warn;
 
+use super::chain::{self, WatchChain};
+use super::{Watcher, note_readable, note_unreadable};
 use crate::custody::Observed;
-use crate::watch::Watcher;
-use crate::watch::chain::{self, WatchChain};
+
+impl<C: WatchChain> Watcher<'_, C> {
+    /// Takes a poll's `read` of the chain: on a read, catches a trailing copy up from the bucket, checks the posted
+    /// head, reads what the store keeps, judges and proves; on a failure, lets go of the last poll's block (`unread`).
+    /// Error cases:
+    /// - the progress, a head or the proofs' progress cannot be written
+    pub(super) async fn take_read(&mut self, read: anyhow::Result<Observed>) -> anyhow::Result<()> {
+        match read {
+            Ok(observed) => {
+                note_readable(&mut self.unreadable);
+                self.signer = observed.signer;
+                self.observed = Some((observed.at, observed.time));
+                // With no operator serving, a copy that trails what the vault accepted catches up from the bucket.
+                let posted: Vec<(u64, B256)> = self
+                    .scan
+                    .events()
+                    .iter()
+                    .map(|event| (event.seq, event.root))
+                    .chain(observed.latest)
+                    .chain(self.open_postings.keys().copied())
+                    .collect();
+                self.following.catch_up_from_bucket(&posted).await;
+                self.check_head(&observed).await;
+                self.read_stored(&observed).await;
+                self.judge(&observed)?;
+                self.prove(&observed).await
+            }
+            Err(e) => {
+                self.unread(&e);
+                Ok(())
+            }
+        }
+    }
+}
 
 impl<C: WatchChain> Watcher<'_, C> {
     /// Checks the ML-DSA half of the head `LogHeads` holds, once per head, when the copy does not hold its link, under
@@ -38,21 +72,49 @@ impl<C: WatchChain> Watcher<'_, C> {
 }
 
 impl<C: WatchChain> Watcher<'_, C> {
-    /// Reads what the checkpoint store keeps of each posting not yet matched or read, at most
-    /// `chain::MAX_WINDOWS_PER_POLL` a poll, at the agreed block of `observed`; a read that fails is tried at the next
-    /// poll, its posting judged only then. What a posting no longer judged had is let go.
+    /// Notes a poll whose chain read failed (`note_unreadable`), and lets go of the block the last poll read: nothing
+    /// acts on it until a poll reads again, as a range filling the copy on a posting's standing there.
+    pub(super) fn unread(&mut self, e: &anyhow::Error) {
+        note_unreadable(&mut self.unreadable, self.cfg.log_grace, e);
+        self.observed = None;
+    }
+
+    /// Reads what the checkpoint store keeps of each posting not yet matched or read, then again of each the judge
+    /// asked to (`reread`), which keep up to half of the poll's reads: at most `chain::MAX_WINDOWS_PER_POLL` a poll, at
+    /// the agreed block of `observed`. A read that fails is tried at the next poll, its posting judged only then on what
+    /// it holds. What a posting no longer judged had is let go.
     pub(super) async fn read_stored(&mut self, observed: &Observed) {
         let mut postings: BTreeSet<(u64, B256)> =
             self.scan.events().iter().map(|event| (event.seq, event.root)).chain(observed.latest).collect();
         postings.extend(self.open_postings.keys().copied());
         self.stored.retain(|posting, _| postings.contains(posting));
-        let unread =
-            postings.iter().filter(|posting| !self.matched.contains(*posting) && !self.stored.contains_key(*posting));
-        for posting in unread.copied().take(chain::MAX_WINDOWS_PER_POLL).collect::<Vec<_>>() {
+        // The postings read again keep up to half the budget, so first reads that keep failing hold none of them back.
+        let kept = self.reread.len().min(chain::MAX_WINDOWS_PER_POLL / 2);
+        let unread: Vec<(u64, B256)> = postings
+            .iter()
+            .filter(|posting| !self.matched.contains(*posting) && !self.stored.contains_key(*posting))
+            .copied()
+            .take(chain::MAX_WINDOWS_PER_POLL - kept)
+            .collect();
+        // A record read again replaces the one held only once the read succeeds.
+        let again = rereads(&mut self.reread, &postings, chain::MAX_WINDOWS_PER_POLL - unread.len());
+        for posting in unread.into_iter().chain(again) {
             match self.chain.stored(observed.at, posting.0).await {
                 Ok(stored) => _ = self.stored.insert(posting, stored),
                 Err(e) => warn!(seq = posting.0, "what the checkpoint store keeps could not be read: {e:#}"),
             }
         }
     }
+}
+
+/// Takes from the front of `queue` up to `budget` postings still among `postings`, and lets go of those no longer
+/// judged: a posting read again goes to the back when the judge asks again, so each gets its turn however many wait.
+pub(super) fn rereads(
+    queue: &mut VecDeque<(u64, B256)>,
+    postings: &BTreeSet<(u64, B256)>,
+    budget: usize,
+) -> Vec<(u64, B256)> {
+    queue.retain(|posting| postings.contains(posting));
+    let take = budget.min(queue.len());
+    queue.drain(..take).collect()
 }

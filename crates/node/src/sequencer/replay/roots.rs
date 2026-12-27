@@ -203,7 +203,8 @@ impl Replay {
     /// Has this replay check the seals of the log at `path` as `seals` says, ahead of it on workers or at
     /// the end of each run (`check_seals_ahead`, `check_run_ends`), and compute its roots on a thread of
     /// their own (`check_roots_ahead`), as a whole replay does. The caller settles its read (`settled`)
-    /// before it finishes it.
+    /// before it finishes it. A read ahead of a log that lacks commands a fill takes parts from the replay at the
+    /// first, after which each seal is checked in place.
     pub(in crate::sequencer) fn check_ahead(&mut self, path: &std::path::Path, seals: SealChecks) {
         match seals {
             SealChecks::Every(workers) => self.check_seals_ahead(path, workers),
@@ -225,6 +226,9 @@ impl Replay {
     /// Error cases:
     /// - as `before` and `apply_entry`
     pub(in crate::sequencer) fn apply(&mut self, entry: &LogEntry) -> anyhow::Result<()> {
+        if let LogEntry::Command(command) = entry {
+            self.fill_before(command.sequenced.seq)?;
+        }
         if let Err(failed) = self.before(entry) {
             self.origin.drop_run();
             return Err(self.roots.check_due().err().unwrap_or(failed));

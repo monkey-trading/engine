@@ -61,7 +61,7 @@ mod tls;
 use tls::tls;
 pub(crate) use tls::{node_client, read_bounded};
 mod replica;
-pub(crate) use replica::{Expect, Follower};
+pub(crate) use replica::{Expect, Follower, OutOfStep};
 
 use crate::config::{CustodyProvider, NodeConfig, StandbySection};
 use crate::log::{

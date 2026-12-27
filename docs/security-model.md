@@ -2916,6 +2916,44 @@ binds nothing and the watcher drops it. A publication that stands but holds an e
 instruction pages Critical `watch_published_unparsable`. `engine replay --published` holds a log to
 the ranges a watcher kept.
 
+A watcher's copy can stop short of a checkpoint whose instructions neither the stream nor the
+archive serves. Once the watcher finds that the operator has stopped serving them, it takes them
+from the range published on chain. When the copy already holds the range's first instructions, it
+takes the remaining ones.
+
+Each instruction must extend the copy's chain of seals. A checkpoint entry restarts that chain. The
+operator's log can hold a checkpoint entry that the copy lacks at either edge of the range: just
+before the range's first instruction, or right after its last. The instruction after that edge then
+chains from the checkpoint entry. The watcher accepts that link only for the state root that its own
+replay reached there.
+
+A gap is a span of the copy that holds the instructions of a published range and nothing else. Each
+instruction keeps its enclave seal. The ML-DSA seal entries, MACs, signer entries, signed
+withdrawals and checkpoint entries between the instructions are missing, and nothing is made up for
+them. The watcher records the sequence numbers of each gap in `gaps.json`, beside its copy. Each
+time the watcher starts, it reads `gaps.json` and replays each recorded span as a gap.
+
+`engine replay` takes the same instructions where the log that it reads lacks them. The log may lack
+a whole segment that its manifest still lists.
+
+Replay reads the instructions from a watcher's kept ranges with `--published`. With
+`--custody-config`, it reads them from chain alone, from the `Availability` contract that the
+config's `[availability]` section names. It takes only the ranges whose checkpoint the vault still
+holds.
+
+Replay prints each gap. A log that lacks instructions that no range holds is rejected.
+
+The instruction after either edge of a gap can prove that a checkpoint entry stood at that edge. The
+gap's line then names the checkpoint. The replay counts the missing entry as that checkpoint, but
+for the entry itself. A later checkpoint may name that checkpoint as its parent. A payment may be
+signed against it.
+
+With `--custody-config`, the vault's record of the checkpoint stands in for the entry. The replay's
+root there must match that record. So must its cumulative command prefix and timestamp, where the
+checkpoint store keeps them. This holds for every such checkpoint up to the vault's finalized one,
+and for a vault anchor where a gap ends the log. The replay rejects a log that lacks a checkpoint
+the vault holds when no gap's edge proves that checkpoint and it is not the anchor.
+
 The watcher challenges a range that neither the operator's stream nor the archive has served. It
 challenges only a checkpoint that its missing-log check finds its copy has stopped short of. It
 waits a grace after the checkpoint is posted, and after the poll that first found its copy short.
@@ -2950,10 +2988,23 @@ Known limits:
   challenge of a range is open at a time, so no watcher can challenge them. The strike at the
   deadline then slashes the member's self-bond to the member's own address, and no watcher is paid.
   The member still loses its qualification until it bonds again.
-- After one of its challenges is answered, a watcher challenges nothing more until its copy moves,
-  and a published range never fills a gap in its copy. An operator that answers a watcher's
-  challenge and keeps withholding its log is therefore not challenged again by that watcher. That
-  lasts until the stream or the archive serves the gap.
+- Inside a gap, each instruction is checked by its enclave seal, and the checkpoints after the gap
+  commit to all of them. The ML-DSA seals and MACs that the gap lacks cannot be checked. The next
+  ML-DSA seal after the gap still covers every instruction before it.
+- A withdrawal that an instruction in a gap approves has no signed entry in the gap. Its payment can
+  still be signed later in the log.
+- `engine replay --published` does not check a watcher's kept ranges against the chain. The seals
+  and later checkpoints check their instructions. A gap at the end of the log has no later
+  checkpoint, so only its seals check it, as they check the log's own instructions after its last
+  checkpoint. `--custody-config` reads the ranges from chain instead.
+- A replay names a checkpoint entry that a gap lacks in two places only. One is where the next
+  instruction's seal proves the entry. The other is the vault anchor, where a gap ends the log.
+- With `--custody-config`, a replay holds each checkpoint that it names this way to the vault's
+  record, up to the vault's finalized checkpoint.
+- A range that the chain holds but that cannot be read back, as one published through another
+  contract, fills nothing. A replay that needs its instructions is rejected.
+- Only a watcher's copy takes a gap. A member's copy can hand over keys, upload the archive and be
+  promoted, so it still waits for the operator's own entries.
 - The watcher reads at most 64 MiB of a publication's logs and calls from each provider, for at
   most a minute. A range whose publication takes more is not read back, and the watcher pages
   `watch_published_unread` until the range's checkpoint is settled. Nothing bounds the events of the
@@ -2969,8 +3020,6 @@ Known limits:
 - A hold is kept by sequence number. A challenge whose checkpoint another dispute struck keeps
   covering whatever the vault posts at that sequence number and after, until it closes. Until then,
   payments against those checkpoints wait.
-- A published range fills no gap in a copy of the log. A watcher whose copy lacks a range still
-  waits for the stream or the archive to serve it, and a replay of a log missing it stops there.
 - While the vault's first checkpoint is held, no checkpoint is settled. An exit that starts then
   takes no root, and every deposit is refunded.
 - A vault deployed without holds settles every checkpoint whose window has passed, and the
@@ -5782,7 +5831,8 @@ account that challenges ranges of the log. That account approves a challenge's b
 range, and strikes or closes its own challenge once that challenge can no longer be answered.
 
 The watcher follows the current operator's signed stream and public archive into a copy of the
-log, as a standby does.
+log, as a standby does. Where neither serves a range published on chain, the copy takes the range,
+as [Holds and availability challenges](#holds-and-availability-challenges) describes.
 
 A frame verifies under the enclave that the vault names, with its ML-DSA chain points under the key
 whose id the watcher's config names. Each command must carry the enclave's seal, and extend the
@@ -5804,6 +5854,15 @@ sequence number and the field, in two cases:
 
 A promotion can leave the outgoing key's last checkpoint with no entry. A missing entry for a
 checkpoint of an ended epoch therefore only logs a warning.
+
+A gap that the copy took from chain can lack a checkpoint entry too. The watcher still compares the
+root, the cumulative command prefix and the timestamp there. A root that differs raises Critical
+`watch_root_mismatch`, and a prefix or timestamp that differs raises Critical
+`watch_checkpoint_mismatch`.
+
+No entry stands for the seal link, points root, epoch and assignment. For those, the watcher raises
+Warning `watch_checkpoint_unauthenticated`, naming the gap. It reads the vault's record again at
+each poll, so a strike resolves the Warning.
 
 The watcher raises Critical `watch_root_mismatch` and `watch_head_mismatch` where the roots or heads
 differ. It raises Warning `watch_log_missing` where a posting names commands that the copy cannot
@@ -5927,6 +5986,13 @@ Known limits:
   fault. So does a copy fed only by an operator that withholds its log.
 - A copy that cannot get the commands raises only the Warning `watch_log_missing`, after
   `log_grace`.
+- Inside a gap that the copy took from chain, a checkpoint whose entry the gap lacks has an
+  unauthenticated seal link, points root, epoch and assignment. The copy can take that entry only
+  while its last instruction is at the checkpoint's sequence number. Once the copy has passed it, the
+  Warning stays open while the vault holds the checkpoint.
+- After a gap, the copy asks the operator's stream to start at the gap's last instruction, as after
+  any other. An operator that will not serve that instruction leaves the copy to its archive and to
+  further challenges.
 - A history that the signing key publishes, and that replays to its own roots, is a log like any
   other. The watcher replays it, and finds nothing to compare it with. The watcher does not check
   whether its inputs, prices and mirrored events are the world's.

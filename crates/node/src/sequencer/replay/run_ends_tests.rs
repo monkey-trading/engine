@@ -230,7 +230,7 @@ type Reseal = fn(&mut crate::log::CommandSeal);
 
 /// A log of `commands` ticks, each stamped at its seq, each sealed by the key and in the domain `sealer`
 /// gives it, if any, with a checkpoint the test key signs in `DOMAIN` after each seq in `checkpoints`.
-fn ticks<'k>(
+pub(super) fn ticks<'k>(
     commands: u64,
     checkpoints: &[u64],
     sealer: impl Fn(u64) -> Option<(&'k EnclaveKey, CheckpointDomain)>,
@@ -293,7 +293,7 @@ fn every_seal() -> SealChecks {
 }
 
 /// `entries`, written to a fresh log directory for `label` in segments of four commands.
-fn written(label: &str, entries: &[LogEntry]) -> PathBuf {
+pub(super) fn written(label: &str, entries: &[LogEntry]) -> PathBuf {
     let dir = crate::test_support::scratch_dir(label);
     std::fs::create_dir_all(&dir).unwrap();
     let log = SegmentedLog::open(&dir, |_| Ok(())).unwrap();
