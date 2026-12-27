@@ -146,6 +146,9 @@ enum Cmd {
     /// Write a static JSON report of the fills a piece's legs drew from a published log, from its publication
     /// on, against the same legs' fills before it, with each fill's markout, clamped as the toxicity score clamps it, at 5 seconds, 1 hour and 1 day.
     FlowReport(FlowReportArgs),
+    /// Write the inputs the replay dispute's zkVM guest reads for micro-steps of a published log, each beside the
+    /// statement its proof must make, computed natively: `SEQ-UNIT-KIND.input` and `.input.statement`.
+    GuestInputs(engine_node::guest_inputs::GuestInputsArgs),
     /// Build the proofs an account, or the house, exits the vault with, or the receipt the root holds at a vault
     /// deposit id, from a published log alone, against the root of its checkpoint at `--seq`, which must be the exit's:
     /// the vault's `exitSeq` once the exit has started, before it the checkpoint store's `latestPastWindow`. Prints them
@@ -411,6 +414,10 @@ fn main() -> anyhow::Result<()> {
         Cmd::FlowReport(args) => {
             init_logging("error")?;
             engine_node::flow_report::run(args)
+        }
+        Cmd::GuestInputs(args) => {
+            init_logging("error")?;
+            engine_node::guest_inputs::run(args)
         }
         Cmd::ExitProof { log, seq, state_root, account, house: _, deposit } => {
             // The bundle is the output; only errors are logged.

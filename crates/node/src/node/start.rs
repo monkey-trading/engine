@@ -229,6 +229,7 @@ pub(super) async fn serve_node(
             promoted_operator: promoted.map(|_| operator.address),
             log_heads: None,
             turn_release: turn_store.as_ref().map(|store| engine_core::eip712::B256::from(store.release().id())),
+            sealed_keys: store.clone(),
             turn_sealing: turn_store
                 .clone()
                 .filter(|_| turn_vault.is_some())

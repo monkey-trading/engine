@@ -2136,10 +2136,14 @@ root, and these values:
 - the command seal chain's link at its last command.
 
 The assignment is the taken turn and its position, while that turn is the current one. It comes with
-the release and generation in which the enclave's keys are sealed, as a log head binds them.
-Otherwise the assignment is zeros. A replay checks the turn and position. The vault stores the
-release and generation as signed, and neither a replay nor the checkpoint store checks them. The
-schedule's revisions of the assignment are the record to compare them with.
+the release and generation in which the enclave's keys are sealed, as a log head binds them. While
+no turn is current, the turn and position are zeros, and the release and generation are still those
+in which the keys are sealed. A trading server with no sealed keys names zeros.
+
+Every checkpoint therefore names the release that made it, which selects the release's guest in a
+replay dispute. A replay checks the turn and position. The vault stores the release and generation
+as signed, and neither a replay nor the checkpoint store checks them. The schedule's revisions of
+the assignment are the record to compare them with.
 
 The vault's checkpoint store rejects a checkpoint whose timestamp is more than its tolerance from
 the block's time, earlier or later. The tolerance is 15 minutes at launch. A checkpoint therefore
@@ -2368,8 +2372,8 @@ Known limits:
 
 ## Replay disputes
 
-No dispute contract or prover runs a replay dispute. The engine's code makes the checks that one
-step of such a dispute needs.
+No dispute contract runs a replay dispute. The engine's code makes the checks that one step of such
+a dispute needs, and each release builds a guest that proves one step.
 
 A replay dispute settles a checkpoint whose root the published commands do not produce. The two
 sides narrow their disagreement to one command, and then to one step inside that command. A
@@ -2780,6 +2784,36 @@ of its own, one holder per step. It takes the actions in the order of their iden
 action's holders in the order of their addresses. The action's leaf holds the holders still to move.
 Every witness gives every pending action, so such a step reads nothing that a list must name.
 
+### The step's proof
+
+A zero-knowledge proof of one step is made by SP1 6.10, a zero-knowledge virtual machine, on CPUs.
+The program it runs is the guest. Each release builds its guest from its own source, with the same
+`engine-core` code that the trading server runs. The release's manifest pins the guest's program
+hash, and the timelock records that hash for the release in the operator registry's
+`ReleasePrograms` contract. A recorded program hash never changes.
+
+Each checkpoint names the release that made it, so a dispute game selects the guest by that release.
+A checkpoint made before an upgrade that keeps the signing key proves under the earlier release's
+guest. A checkpoint made after it proves under the later release's guest.
+
+The guest reads the step's witness, the disputed command and each side's list as that side posted
+it. It runs the step and commits a statement, which a proof makes public. The statement names the
+following:
+
+- the chain, the vault and the dispute game;
+- the release that the checkpoint names, and the step's index in the command's trace;
+- the commitment to the command's input;
+- the claims before and after the step;
+- the hash of each side's list as posted, and the list's weight once closed over families.
+
+The guest checks that the step's index is the number of steps that the claim before it counts.
+After the command ends, the index may be larger, because each further step changes nothing. A list
+that does not decode lists nothing, so the hash of any bytes a side posts still gives a statement.
+
+The guest refuses a state or a command that names a protocol version newer than its own code
+knows, including the target of an activation. A release therefore never proves a state that only a
+later release can produce.
+
 ### Tests
 
 Tests check the property by running steps from witnesses beside the whole engine. Each step must
@@ -2788,6 +2822,9 @@ and every step of each mass event's own commands on a book of 100 accounts. They
 operator's change to a market whose holders no list names. They also run every step of commands
 that reach a small horizon, including each step back to a restore point.
 
+Every step of every reference log of protocol version V116 and later also runs through the guest's
+own input, natively. In each one, the statement must reach the claim that the whole log reaches.
+
 Further tests pad the lists with genuine accounts below and above the true members, with addresses
 that hold no account, and with whole families. Others forge one part of an honest witness at a time,
 such as a leaf, a balance, a committed size or an entry that no leaf covers. The step must reject
@@ -2795,8 +2832,15 @@ each forgery with the error that names it.
 
 ### Known limits
 
-- No dispute contract or prover runs this step. The engine's code and
-  `engine replay --micro-steps --witness` run the step and its checks.
+- No dispute contract runs this step. The engine's code, `engine replay --micro-steps --witness` and
+  the guest run the step and its checks.
+- A compressed proof of one step needs about 28 GiB of memory, with one prover worker of each kind.
+- The release that a checkpoint names is stored as signed. Nothing on chain checks it against the
+  release that held the signing key. A checkpoint that names a release with no recorded program, or
+  a release whose guest refuses its state, cannot be proven under its own release.
+- The weights of a MONKEY reward period's close are held in the continuation, one entry for each
+  account with a weight. A step in that close therefore carries every such account's weight, and its
+  cost grows with the number of accounts that have a result in the reward period.
 - The superset property is a property of the engine's code, not of the root. The tests above check
   it for every kind of step, but they cannot cover every state.
 - A step that changes custody state is rejected, because a witness cannot yet show that the index

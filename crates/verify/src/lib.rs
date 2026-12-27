@@ -30,7 +30,7 @@ pub use cpu::{CpuModel, product_line};
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod fixtures;
 mod release;
-pub use release::{MANIFEST_FORMAT, MinimumTcb, ReleaseManifest};
+pub use release::{Guest, MANIFEST_FORMAT, MinimumTcb, ReleaseManifest};
 mod report;
 pub use report::{Cpuid, MitigationVectors, SnpReport, Tcb};
 mod signature;

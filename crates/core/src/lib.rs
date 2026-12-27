@@ -125,6 +125,7 @@ mod funds;
 pub mod futures;
 pub mod governance;
 pub mod guaranteed_stop;
+pub mod guest;
 pub mod holding_fee;
 mod hot_indexes;
 pub mod house_loss;

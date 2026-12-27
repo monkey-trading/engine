@@ -1,0 +1,30 @@
+[package]
+name = "engine-guest"
+description = "The replay dispute's step as an SP1 guest, built for SP1's riscv64im-succinct-zkvm-elf target"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# Its own workspace: it builds only for SP1's target, with SP1's toolchain (`scripts/build-guest.sh`).
+[workspace]
+
+[dependencies]
+engine-core = { path = "../../crates/core" }
+sp1-zkvm = "=6.10.0"
+
+# SP1's patches of sha3, which run keccak-f on SP1's precompile: 0.10, which the state tree's nodes hash with, at tag
+# patch-sha3-0.10.8-sp1-6.10.0-r1, and 0.11, which alloy-primitives' keccak-256 (each leaf's value, the
+# continuation, the command's input, EIP-712) and the ML-DSA-65 verifier's SHAKE run on, at tag
+# patch-sha3-0.11.0-sp1-6.0.0.
+[patch.crates-io]
+sha3 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", rev = "39cf27640573dd613006084e825a0e558bfe5f03" }
+sha3-0-11 = { package = "sha3", git = "https://github.com/sp1-patches/RustCrypto-hashes", rev = "540d99e46fbe7aab00caf83c4144cb4eaaf62a17" }
+
+# The trading server's release profile: overflow checks stay on, so an overflow halts the guest as it halts the node.
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+overflow-checks = true

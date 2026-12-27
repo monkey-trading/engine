@@ -96,6 +96,9 @@ new one.
      [Calling several contracts in one timelock batch](reference.md#calling-several-contracts-in-one-timelock-batch)
      describes.
 
+     Add a `recordProgram` call for each candidacy's release to the same batch, as
+     [Record the release's guest](#record-the-releases-guest) describes.
+
      Step 2 gives each member only until the next turn boundary, which is shorter than the delay.
 
      **Changes the live system.** The owner must approve the batch.
@@ -481,7 +484,7 @@ touches a live system, but a tag and a published release need the owner's approv
        --signer-workflow monkey-trading/engine/.github/workflows/release.yaml \
        --source-ref refs/tags/v<version>
    done
-   (cd <release> && sha256sum -c SHA256SUMS engine-verify.SHA256SUMS)
+   (cd <release> && sha256sum -c SHA256SUMS engine-verify.SHA256SUMS engine-guest.SHA256SUMS)
    ```
 
    Every file verifies and every sum prints `OK`. A tag runs its own commit's release workflow, so
@@ -514,6 +517,46 @@ touches a live system, but a tag and a published release need the owner's approv
 9. If a previous release is running, copy its log off it now, as
    [Download the public log and verify it](reference.md#download-the-public-log-and-verify-it)
    describes. The successor starts from that log.
+
+10. **Take the release's guest program hash.** `engine-guest.program` holds it, and the `[guest]`
+    table of `release.toml` names the same hash. It is `$PROGRAM` in
+    [Record the release's guest](#record-the-releases-guest):
+
+    ```shell
+    PROGRAM=$(cat <release>/engine-guest.program)
+    grep -F "program = \"$PROGRAM\"" <release>/release.toml
+    ```
+
+    The second command prints the line of `release.toml` that names the hash.
+
+## Record the release's guest
+
+A replay dispute proves a step of a checkpoint's commands with the guest of the release that made the
+checkpoint. The operator registry's `ReleasePrograms` contract holds each release's guest program
+hash, and the timelock records it once for each release.
+
+Record it in the same timelock batch as the call that names, approves or installs the release, as
+[Calling several contracts in one timelock batch](reference.md#calling-several-contracts-in-one-timelock-batch)
+describes. The batch's other call is `setCurrentRelease`, `setReleaseApproval` or `installOperator`.
+
+```shell
+PROGRAMS=$(cast call $REGISTRY 'releasePrograms()(address)' --rpc-url $RPC)
+TARGET=$PROGRAMS
+DATA=$(cast calldata 'recordProgram(bytes,bytes32,bytes32)' $DIGEST $CONFIG_HASH $PROGRAM)
+```
+
+**Changes the live system.** The owner must approve this contract call, and the multisig signs the
+schedule and the execute.
+
+The call reverts with `ProgramRecorded` for a release that already has a program, and a recorded
+program never changes. A program recorded in error therefore needs a new release, which a new
+configuration hash makes. Confirm the record:
+
+```shell
+cast call $PROGRAMS 'programOf(bytes32)(bytes32)' $(cast keccak $(cast concat-hex $DIGEST $CONFIG_HASH)) --rpc-url $RPC
+```
+
+The command prints `$PROGRAM`.
 
 ## Deploy the contracts
 
@@ -1325,7 +1368,8 @@ the first release emits it, unless the registry's minimum self-bond is zero, as 
    ```
 
    **Changes the live system.** The owner must approve this contract call, and the multisig signs
-   the schedule and the execute.
+   the schedule and the execute. Batch it with the call in
+   [Record the release's guest](#record-the-releases-guest).
 
    The call reverts in these cases:
 
@@ -1409,7 +1453,8 @@ Before step 1, complete and check each of the following:
    ```
 
    **Changes the live system.** The owner must approve this contract call, and then the multisig
-   signs the schedule and the execute.
+   signs the schedule and the execute. Batch it with the call in
+   [Record the release's guest](#record-the-releases-guest).
 
    Confirm the release that the vault names:
 

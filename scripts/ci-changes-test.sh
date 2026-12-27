@@ -50,7 +50,7 @@ node_input="clippy test_rest engine_node"
 # Every lane, and every area.
 lanes="clippy test_rest engine_core engine_node"
 every="contracts image agent_scripts merge_approval ci_changes snp_host prose release rust_sources \
-  reference_logs_frozen cargo_deny $node wasm_verifier $lanes"
+  reference_logs_frozen cargo_deny $node wasm_verifier guest $lanes"
 
 failed=0
 export RANGE_FILE="$tmp/range"
@@ -133,7 +133,7 @@ case_ pull_request "$node_code scenario_tests watch engine_build" crates/node/sr
 case_ pull_request "$node_code vault_deposits" crates/node/src/sequencer/tests/operator/size_caps.rs
 case_ pull_request "$node_code short_turns" crates/node/src/liveness/chain/tests.rs
 case_ pull_request "$node_code trace_horizon" crates/node/src/sequencer/tests/trace_horizon.rs
-case_ pull_request "$core_code scenario_tests recovery_scale image trace_horizon" crates/core/src/machine/horizon/mod.rs
+case_ pull_request "$core_code scenario_tests recovery_scale image guest trace_horizon" crates/core/src/machine/horizon/mod.rs
 case_ pull_request "$node_code scenario_tests recovery_scale soak" crates/node/src/sequencer/recovery_scale/daily.rs
 # The node's shared code runs every scenario and the image.
 for foundation in crates/node/src/sequencer/pipeline.rs crates/node/src/config/mod.rs crates/node/src/node/mod.rs \
@@ -148,30 +148,30 @@ packages pull_request "engine-node engine-verify engine-verify-wasm engine-wire"
   "engine-node engine-verify engine-verify-wasm engine-wire" crates/wire/src/lib.rs
 # The engine runs the scenarios on deterministic time, the recovery scenario and the image, and a part of it that a
 # scenario drives end to end runs that scenario too.
-each pull_request "$core_code scenario_tests recovery_scale image" crates/core/src/engine/mod.rs crates/core/src/pricing.rs
+each pull_request "$core_code scenario_tests recovery_scale image guest" crates/core/src/engine/mod.rs crates/core/src/pricing.rs
 packages pull_request "engine-core engine-node" "engine-node" crates/core/src/engine/mod.rs
-each pull_request "$core_code scenario_tests recovery_scale image vault_deposits sub_accounts" crates/core/src/staking.rs \
+each pull_request "$core_code scenario_tests recovery_scale image guest vault_deposits sub_accounts" crates/core/src/staking.rs \
   crates/core/src/emissions.rs crates/core/src/merkle/exit.rs crates/core/src/withdrawal.rs \
   crates/core/src/custody_indexes/naming.rs
-case_ pull_request "$core_code scenario_tests recovery_scale image sub_accounts" crates/core/src/sub_accounts.rs
-case_ pull_request "$core_code scenario_tests recovery_scale image vault_deposits daily_rotation" crates/core/src/election.rs
-case_ pull_request "$core_code scenario_tests recovery_scale image daily_rotation short_turns" \
+case_ pull_request "$core_code scenario_tests recovery_scale image guest sub_accounts" crates/core/src/sub_accounts.rs
+case_ pull_request "$core_code scenario_tests recovery_scale image guest vault_deposits daily_rotation" crates/core/src/election.rs
+case_ pull_request "$core_code scenario_tests recovery_scale image guest daily_rotation short_turns" \
   crates/core/src/governance/rotation.rs
-each pull_request "$core_code scenario_tests recovery_scale image daily_rotation" crates/core/src/governance/mod.rs \
+each pull_request "$core_code scenario_tests recovery_scale image guest daily_rotation" crates/core/src/governance/mod.rs \
   crates/core/src/carry/mod.rs
-case_ pull_request "$core_code scenario_tests recovery_scale image daily_rotation short_turns" crates/core/src/turns/length.rs
-case_ pull_request "$core_code scenario_tests recovery_scale image toxicity" crates/core/src/toxicity/mod.rs
-case_ pull_request "$core_code scenario_tests recovery_scale image loss_trigger" crates/core/src/house_loss/mod.rs
-each pull_request "$core_code scenario_tests recovery_scale image vault_deposits" crates/core/src/inputs.rs \
+case_ pull_request "$core_code scenario_tests recovery_scale image guest daily_rotation short_turns" crates/core/src/turns/length.rs
+case_ pull_request "$core_code scenario_tests recovery_scale image guest toxicity" crates/core/src/toxicity/mod.rs
+case_ pull_request "$core_code scenario_tests recovery_scale image guest loss_trigger" crates/core/src/house_loss/mod.rs
+each pull_request "$core_code scenario_tests recovery_scale image guest vault_deposits" crates/core/src/inputs.rs \
   crates/core/src/execution/quote.rs
-each pull_request "$core_code scenario_tests recovery_scale image batch_orders engine_build" crates/core/src/execution/batch.rs \
+each pull_request "$core_code scenario_tests recovery_scale image guest batch_orders engine_build" crates/core/src/execution/batch.rs \
   crates/core/src/execution/cancel.rs
-case_ pull_request "$core_code scenario_tests recovery_scale image $feeds" crates/core/src/price.rs
-each pull_request "$core_code scenario_tests recovery_scale image rwa_feeds share_feeds cme_feeds" crates/core/src/session/mod.rs \
+case_ pull_request "$core_code scenario_tests recovery_scale image guest $feeds" crates/core/src/price.rs
+each pull_request "$core_code scenario_tests recovery_scale image guest rwa_feeds share_feeds cme_feeds" crates/core/src/session/mod.rs \
   crates/core/src/futures.rs
-case_ pull_request "$core_code scenario_tests recovery_scale image" crates/core/src/session_keys.rs
+case_ pull_request "$core_code scenario_tests recovery_scale image guest" crates/core/src/session_keys.rs
 # The manifests and the lockfile shape the crate graph this test's answers rest on, so they run it too.
-case_ pull_request "$core_code scenario_tests recovery_scale image short_turns trace_horizon cargo_deny ci_changes" \
+case_ pull_request "$core_code scenario_tests recovery_scale image guest short_turns trace_horizon cargo_deny ci_changes" \
   crates/core/Cargo.toml
 case_ pull_request "$node_code image $node wasm_verifier cargo_deny ci_changes" crates/node/Cargo.toml
 # The workspace's manifest runs every lane, and `fmt`, which formats to its edition.
@@ -439,7 +439,7 @@ cp "$BASE_LOCK" "$HEAD_LOCK"
 case_ pull_request "cargo_deny image ci_changes" Cargo.lock
 # With no lockfile at the base, every package counts as changed.
 cp "$BASE_LOCK" "$HEAD_LOCK"
-BASE_LOCK='' case_ pull_request "cargo_deny ci_changes $lanes image $node wasm_verifier" Cargo.lock
+BASE_LOCK='' case_ pull_request "cargo_deny ci_changes $lanes image $node wasm_verifier guest" Cargo.lock
 # A classifier that fails, here on a lockfile whose dependency names no package, fails the step, so every job after
 # it skips and ci-passed fails at the classifier.
 printf '[[package]]\nname = "engine-core"\nversion = "0.1.0"\ndependencies = ["missing"]\n' > "$HEAD_LOCK"

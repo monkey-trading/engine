@@ -28,7 +28,7 @@ areas = [
   "browser_origin", "dashboard_data", "proxy_protocol", "batch_orders", "ct_watch", "snapshot_restart", "signed_api",
   "production_secrets", "log_heads", "watch", "scenario_tests", "rwa_feeds", "toxicity", "venue_load", "node_load",
   "soak", "recovery_scale", "loss_trigger", "cme_feeds", "share_feeds", "attestation_verifier", "acme",
-  "wasm_verifier",
+  "wasm_verifier", "guest",
 ]
 
 # The area every changed path in a member's directory sets, unless its rule sets `source = false`: `fmt` and `file-loc`
@@ -83,9 +83,10 @@ scenarios = ["@node", "wasm_verifier"]
 # its lane and every lane above it, `test-inputs` its lane alone.
 [members.engine-core]
 # The scenarios on deterministic time, which replay the engine's logs and hold its latency to the budgets, the recovery
-# scenario, which replays a long log of launch flow, and the image, the one job that builds the node on the release's
-# pinned toolchain. Rules below add the scenarios that drive one part of the engine end to end.
-scenarios = ["scenario_tests", "recovery_scale", "image"]
+# scenario, which replays a long log of launch flow, the image, the one job that builds the node on the release's
+# pinned toolchain, and the replay dispute's guest, which builds engine-core for SP1's target and runs its step. Rules
+# below add the scenarios that drive one part of the engine end to end.
+scenarios = ["scenario_tests", "recovery_scale", "image", "guest"]
 test-inputs = [
   # The agreement tests read the research studies' shared vectors.
   "research/close-spread-calibration/fixtures/*", "research/benchmark-cap/fixtures/*",
@@ -1137,6 +1138,11 @@ areas = ["attestation_verifier"]
 [[rules]]
 paths = ["scripts/dev-wasm-verifier.sh", "scripts/dev-wasm-verifier.mjs", "scripts/build-wasm-verifier.sh"]
 areas = ["wasm_verifier"]
+
+[[rules]]
+# The replay dispute's guest: its program and host, apart from the workspace, and the script that builds it.
+paths = ["guest/*", "scripts/build-guest.sh", "scripts/build-guest-host.sh", "scripts/check-guest-deps.sh"]
+areas = ["guest"]
 
 [[rules]]
 # A scenario file no rule above names.

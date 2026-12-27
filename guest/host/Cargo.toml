@@ -1,0 +1,25 @@
+[package]
+name = "engine-guest-host"
+description = "Executes, proves and verifies the replay dispute's SP1 guest on the CPU, and prints its program hash"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# Its own workspace, apart from the trading server's: SP1's prover is a large dependency the node never takes.
+[workspace]
+
+[[bin]]
+name = "engine-guest"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+engine-core = { path = "../../crates/core" }
+hex = "0.4"
+serde_json = "1"
+sp1-sdk = { version = "=6.10.0", features = ["blocking"] }
+
+[profile.release]
+opt-level = 3

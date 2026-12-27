@@ -427,7 +427,17 @@ an index: load only the rule whose hint matches the current action.
   `mass_events_benchmark`'s `every_mass_event_reads_only_as_its_kinds_classes_allow` (every read's mode within its
   kind's classes) and `every_unit_of_every_mass_event_proves_from_its_witness` (on 100 accounts,
   `common::reads::prove_units`), and
-  `witness/classes/tests.rs` (every kind byte in `merkle/` classed). `impl Engine` is split by area (`engine/mod.rs`
+  `witness/classes/tests.rs` (every kind byte in `merkle/` classed); the step the replay dispute's SP1 guest proves
+  (`guest/`, #1878): a `GuestInput` of the `Binding` (chain id, vault, game, the release the checkpoint binds and the
+  step's index), each side's list as posted, the command's canonical encoding and its seal's, and the step's witness;
+  `run` decodes it, holds the index to the units the claim before the step counts (from HALT, no more), takes each
+  posted list that does not decode as listing nothing, runs `Witness::step` and gives the `Statement` a proof commits,
+  `abi.encode` of `StepStatement` (`guest/statement.rs`: the binding, I, the claims before and after, each list's
+  keccak-256 as posted and its weight); it refuses a state or command naming a version past `LATEST`, an activation's
+  target included, by the decoder's unknown variant (`guest/version.rs`, `GuestError::VersionAhead`); `Inputs` gives the
+  inputs of a log's selected units from a replay, each with its native statement (`guest/inputs.rs`),
+  `tests/guest.rs` runs every unit of every reference log from `V116` through the guest's input to the whole replay's
+  claim, and `examples/guest_inputs.rs` writes each kind's input of a reference log for CI's guest job. `impl Engine` is split by area (`engine/mod.rs`
   for state and dispatch with house NAV and exposure caps in `engine/house.rs`, per-market state in
   `engine/market.rs`, `marks.rs`, `execution/`,
   `markouts.rs`, `closeout/` with, from any version, the derived close-out index in `closeout_index/` (a check site
@@ -463,6 +473,16 @@ an index: load only the rule whose hint matches the current action.
   `tests/reference/` holds one reference log per protocol version, written once by
   `examples/reference_log/` and replayed to its roots by `tests/reference_logs.rs`;
   `tests/invariants/` holds the property tests.
+- **guest/** — the replay dispute's step as an SP1 6.10 program (#1878), apart from the workspace: `program/`
+  (`engine-guest`, for SP1's `riscv64im-succinct-zkvm-elf` target, a thin entry point over `engine_core::guest::run`
+  committing its statement, with SP1's `sha3` 0.10 and 0.11 patches so every keccak-256 runs on SP1's precompile, its
+  own lockfile holding engine-core's dependencies at the workspace's versions, `scripts/check-guest-deps.sh`), built by
+  `scripts/build-guest.sh` with SP1's toolchain pinned by SHA-256 and the image's pinned cargo, paths mapped so a
+  commit builds to the same bytes from any checkout; and `host/` (`engine-guest`, over `sp1-sdk` 6.10, its own
+  lockfile): `program <elf>` prints the program hash a release records (the verifying key's `hash_u32` words,
+  big-endian), `execute` runs inputs in SP1's executor and holds each to its `<input>.statement`, `prove` makes a
+  compressed proof on the CPU (about 28 GiB at one worker of each kind) and `verify` checks one under the program hash a
+  release records, `--release` and `--statement` holding its statement. `README.md` covers building and running it.
 - **crates/wire/** — `engine-wire`: the signed answers the node and its clients share. The
   digests the enclave key signs over each API response (`engine.response.v1`) and stream frame
   (`engine.frame.v1`), `verify_response`, `verify_received` (a response from its header values as
@@ -636,7 +656,10 @@ an index: load only the rule whose hint matches the current action.
   `engine carry` (`carry/`: the carry file of a source log's published checkpoint, refusing a source a carry would
   lose state of), `engine replay --micro-steps` (`micro_steps/`: every command of a published log run again unit by unit,
   as a replay dispute dissects it, to its logged events, its entry's digest and each checkpoint's root, each command's
-  units and largest read printed), `engine flow-report` (`flow_report/`: a static JSON report from a published log of the fills a research
+  units and largest read printed), `engine guest-inputs` (`guest_inputs/`: the replay dispute guest's inputs for a
+  published log's micro-steps, `--at SEQ:UNIT` or `--each-kind`, through `engine_core::guest::Inputs`, each statement
+  binding the chain id, vault and release of the checkpoint covering its step and `--game`, written as
+  `<seq>-<unit>-<kind>.input` beside its native statement), `engine flow-report` (`flow_report/`: a static JSON report from a published log of the fills a research
   piece's legs, each a market, by id or by the symbol it had when the piece was published, and a fill side, drew from its publication on, against the same legs' fills in the window
   before it, each fill marked at 5 s, 1 h and 1 d against the index the engine held then, each fill timed at its booking (`Engine::fill_times`, derived data no log carries: a catch-up over a boundary books at the boundary's time, not the command's stamp), with the toxicity score's own
   `index_markout_bps` against the index at the first command at or after the horizon, that command a pass that marks fills (`Engine::markouts_processed`, `Engine::markout_index`), a market that could not deal at a horizon, a horizon past the log's end and a baseline horizon ending, or settled by a command, at or after publication marked as such; it names no
@@ -1051,7 +1074,8 @@ an index: load only the rule whose hint matches the current action.
   the epoch it recorded it under (`checkpointEpochAt`) where its address's epochs differ, and printing the newest
   checkpoint's verdict (`replay_audit/pq.rs`), a checkpoint signed as `engine.checkpoint.v3` (`log/v3.rs`: the
   entry's `v3` fields, the epoch and the assignment, the taken turn under the release and generation the keys are
-  sealed in, zero while no turn runs; `log/points.rs`: the prefix points, and the prefixes the walk keeps at an anchor the log holds no entry for and at
+  sealed in, while no turn runs no turn beside the release and generation the sealed keys are in (`sealed_keys`), so
+  every checkpoint binds the release whose replay dispute guest the game selects, all zero with no sealed keys; `log/points.rs`: the prefix points, and the prefixes the walk keeps at an anchor the log holds no entry for and at
   the end of each seal signer's run, none of them a point, which a recovery cache carries from its finalized base, a
   checkpoint whose points cannot be computed withheld under Critical `checkpoint_points_unavailable`, and
   their root; `tee/digests.rs`) and checked in replay against the replay's prefix, points, stamp, seal link, epoch and
@@ -1445,7 +1469,11 @@ an index: load only the rule whose hint matches the current action.
   `test/InputRecords.t.sol` against `crates/core/tests/fixtures/input_records.json`, computed with `cast`).
   `src/OperatorRegistry.sol`
   deploys the staking contract, `src/TurnHolding.sol` (which walks the turns for `holdsTurn`) and
-  `src/RegistrationCheck.sol` (which checks a registration's two halves, apart from the registry for EIP-170); the
+  `src/RegistrationCheck.sol` (which checks a registration's two halves, apart from the registry for EIP-170) and
+  `src/ReleasePrograms.sol` (#1878: each release's replay dispute guest, `programOf(release)`, which the registry's
+  timelock records once a release with `recordProgram(launchDigest, configHash, program)`, in the batch that approves,
+  installs or names the release, and never changes, so a dispute game selects the guest by the release a checkpoint
+  binds; apart from the registry for EIP-170, `test/ReleasePrograms.t.sol`); the
   registry qualifies a candidate by the self-bond `Staking` locks now and elects the operator key: candidates register a
   self-bond, an admin key pair (its address and ML-DSA-65 public key, whose keccak-256, the PQ key id, the registry
   stores, `AdminPqKeyRegistered` emitting the key), API hostname, handover endpoint and release — the registration
@@ -1939,6 +1967,13 @@ an index: load only the rule whose hint matches the current action.
   again from a pruned, padded witness (`engine replay --micro-steps --witness`) but the activation's walk, which it
   refuses, witnesses missing an owner, an order, a position, a request nonce, a markout, a spread, a bet and a queued
   withdrawal refused or reaching the same claim, and a replay and a restart;
+  `build-guest.sh`, the replay dispute's SP1 guest built reproducibly (`guest/README.md`), and `check-guest-deps.sh`,
+  the guest's lockfile held to the workspace's for engine-core's dependencies but SP1's `sha3` patches; `dev-guest.sh`,
+  the guest's dev scenario: the guest and its host built, a dev node with its keys sealed for a release under the mock
+  TEE trading BTC, every checkpoint binding that release
+  (`api/access_tests/guest_scenario.rs`), `engine guest-inputs --each-kind` over its log, each input run in SP1's
+  executor to its native statement, and, unless `GUEST_PROVE=0`, three proved on the CPU and verified under the
+  program hash and the checkpoint's release, another release's program and another release refused;
   `dev-custody-indexes.sh`, the committed custody indexes from `V119` in two legs: a dev node on deterministic time holding
   5,000 receipts above the finalised frontier under `V118` restarts onto the latest version, whose activation builds the
   indexes one receipt a unit, a credit, a reversal and a replacement read only their own receipts by the read tracker's
@@ -2426,7 +2461,11 @@ an index: load only the rule whose hint matches the current action.
   (`release-checks`), both in the `release` area, the browser verifier
   (`wasm-verifier` builds its package twice on separate runners with the pinned toolchain, the
   second from another checkout path, and its first run also runs `dev-wasm-verifier.sh` on that
-  package; `wasm-verifier-compare` fails if the builds differ), and the enclave image (`image`
+  package; `wasm-verifier-compare` fails if the builds differ), the replay dispute's guest (`guest`, through
+  `.github/actions/build-guest` as the release builds it: `scripts/check-guest-deps.sh`, the guest and its program hash,
+  then `engine-core`'s `guest_inputs` example writing each kind's input of the latest reference log, which
+  `engine-guest execute` runs in SP1's executor to its native statement; on pushes to `main`, nightly and manual runs it
+  builds a second time from another checkout path and `guest-compare` fails if the ELF or the program hash differ), and the enclave image (`image`
   checks its download retries, builds it twice, and boots it under QEMU, `image-compare` fails if
   the builds differ), on every push to `main`, every PR, every merge group of the merge queue, and
   nightly. A PR and a merge group build the package and the image once, and the image job also
@@ -2532,10 +2571,10 @@ an index: load only the rule whose hint matches the current action.
   `release.yaml` runs on a `v*` tag and, as a dry run that publishes nothing, on `workflow_dispatch` with a
   `commit`: it calls `release-build.yaml`, whose `gate` refuses a tag but for `vMAJOR.MINOR.PATCH`, or `vMAJOR.MINOR.PATCH-rc.N`, a staging pre-release with staging's configurations and manifest only, on a commit of
   `main` with a passing push, nightly or manual `ci.yaml` run (`scripts/release-gate.sh`; a dry run warns instead),
-  builds the production image
-  and the browser verifier twice each through the composite actions `ci.yaml`'s own builds use
-  (`.github/actions/build-image`, `build-wasm-verifier`, `compare-builds`), and writes the `release` artifact with
-  `scripts/release-files.py` and the notes; then, on a tag only, its `publish` job, the only one holding
+  builds the production image, the browser verifier and the replay dispute's guest twice each through the composite
+  actions `ci.yaml`'s own builds use (`.github/actions/build-image`, `build-wasm-verifier`, `build-guest`,
+  `compare-builds`), and writes the `release` artifact with `scripts/release-files.py`, whose manifests pin the guest's
+  program hash and ELF SHA-256 in `[guest]` (`engine_verify::release::Guest`), and the notes; then, on a tag only, its `publish` job, the only one holding
   `contents: write`, `id-token: write` and `attestations: write`, attests every file with
   `actions/attest-build-provenance` and creates the draft release the owner publishes, or on a rerun completes the
   draft, refusing a published release. A tag runs its own commit's `release.yaml`, so the owner-only tag ruleset is
@@ -2708,6 +2747,12 @@ Run from the repo root:
   replay's claim but the activation's walk, which it refuses, witnesses missing an owner, an order, a position, a
   request nonce, a markout, a spread, a bet and a queued withdrawal are refused or reach the same claim, and the log
   replays and a restart recovers its root)
+- The replay dispute's guest (`guest/README.md`): `scripts/build-guest.sh <out-dir>` (SP1's toolchain, pinned by SHA-256,
+  downloads once; needs rustup with `scripts/pinned-rust.sh`'s toolchain), `scripts/build-guest-host.sh <target-dir>`
+  (protoc, pinned by SHA-256, downloads once), then `engine-guest program|execute|prove|verify`;
+  its step natively: `cargo test -p engine-core --lib guest` and `cargo test -p engine-core --test guest`; its lockfile:
+  `scripts/check-guest-deps.sh`; its dev scenario: `./scripts/dev-guest.sh` (`GUEST_PROVE=0` on a machine with less than
+  about 28 GiB of memory, which runs every input in SP1's executor and proves none)
 - Committed custody indexes dev scenario: `./scripts/dev-custody-indexes.sh` (needs Cargo, Forge, Anvil and installed
   Soldeer dependencies; a dev node's activation over 5,000 receipts above the frontier and custody commands reading their
   own receipts, then an Anvil node's activation over its deposits and its API's exit proof against `previewClaim`)

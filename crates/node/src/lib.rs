@@ -31,6 +31,7 @@ mod episodes;
 pub mod exit;
 mod feeds;
 pub mod flow_report;
+pub mod guest_inputs;
 mod handover;
 mod history;
 mod limits;

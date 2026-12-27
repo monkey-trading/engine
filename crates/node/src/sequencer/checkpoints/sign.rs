@@ -46,8 +46,8 @@ impl Sequencer {
 
     /// What a v3 checkpoint at `seq`, the last command applied, over `parent` commits to: the prefix after it, its
     /// stamp, no inputs digest yet, the epoch its command's seal signs (or, under an older seal, the epoch this node
-    /// holds), the assignment the engine names under the release and generation the keys are sealed in, the seal link
-    /// after it, and the points root of the interval.
+    /// holds), the assignment the engine names under the release and generation the keys are sealed in, or with no
+    /// turn the release and generation alone, the seal link after it, and the points root of the interval.
     /// Error cases:
     /// - the engine's time is before the Unix epoch, or the points since `parent` are not held
     pub(in crate::sequencer) fn checkpoint_v3(
@@ -57,12 +57,13 @@ impl Sequencer {
     ) -> anyhow::Result<CheckpointV3> {
         let prefix = B256::from(self.command_prefix);
         let keys = self.turn_release.zip(self.turn_sealing.as_ref().map(|sealing| sealing.generation()));
+        let sealed = self.sealed_keys.as_ref().map(|store| (B256::from(store.release().id()), store.generation()));
         Ok(CheckpointV3 {
             prefix,
             stamp: u64::try_from(self.engine.now()).context("the checkpoint's stamp is before the Unix epoch")?,
             inputs: B256::ZERO,
             epoch: self.tip_seal_epoch.unwrap_or(self.signer_epoch),
-            assignment: Assignment::of(&self.engine, keys),
+            assignment: Assignment::of(&self.engine, keys, sealed),
             seal_link: self.command_link,
             points: self
                 .points

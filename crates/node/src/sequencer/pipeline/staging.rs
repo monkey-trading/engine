@@ -121,7 +121,7 @@ impl Sequencer {
     /// name the assignment held as they are signed.
     pub(in crate::sequencer) fn history_at(&self, head: crate::log_heads::Head) -> engine_wire::Head {
         let keys = self.turn_release.zip(self.turn_sealing.as_ref().map(|sealing| sealing.generation()));
-        let assignment = crate::log::Assignment::of(&self.engine, keys);
+        let assignment = crate::log::Assignment::of(&self.engine, keys, None);
         let epoch = self.tip_seal_epoch.unwrap_or(self.signer_epoch);
         let (turn, position, seq, prefix) = (assignment.turn, assignment.position, head.seq, head.link.0);
         engine_wire::Head { epoch, turn, position, seq, prefix }

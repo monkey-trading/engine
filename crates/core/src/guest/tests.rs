@@ -1,0 +1,147 @@
+use super::*;
+use crate::common::close_spread::{attest, fund, trade};
+use crate::common::witness::prove_log;
+use crate::common::{BTC, Client, Harness};
+use crate::machine::{Claim, InputCommitment, Phase};
+use crate::types::Side;
+use crate::witness::Outcome;
+
+#[test]
+fn an_input_decodes_to_what_was_encoded_and_one_cut_short_does_not_decode() {
+    let (witness, input, _) = order_unit();
+    let binding = binding(witness.continuation.units());
+    let guest = GuestInput::new(binding, &witness, &input);
+    let bytes = guest.encode();
+    assert_eq!(GuestInput::decode(&bytes), Ok(guest.clone()));
+    let unsealed = GuestInput { seal: None, ..guest.clone() };
+    assert_eq!(GuestInput::decode(&unsealed.encode()), Ok(unsealed));
+    for cut in [10, 100] {
+        assert!(matches!(GuestInput::decode(&bytes[..cut]), Err(GuestError::Malformed(_))), "cut at {cut}");
+    }
+    let mut flagged = guest.encode();
+    let flag = 8 + 20 + 20 + 32 + 8 + 3 * 8 + guest.lists[0].len() + guest.lists[1].len() + guest.command.len();
+    flagged[flag] = 2;
+    assert_eq!(GuestInput::decode(&flagged), Err(GuestError::Malformed("the seal's flag".into())));
+}
+
+#[test]
+fn the_guest_reaches_the_witness_steps_claim_and_states_the_binding_input_lists_and_weights() {
+    let (witness, input, outcome) = order_unit();
+    let binding = binding(witness.continuation.units());
+    let guest = GuestInput::new(binding, &witness, &input);
+    let statement = run(&guest.encode()).expect("an honest step proves");
+    assert_eq!(statement.binding, binding);
+    assert_eq!(statement.input, input.commitment());
+    assert_eq!(statement.pre, witness.claim());
+    assert_eq!(statement.post, outcome.claim);
+    assert_eq!(statement.lists, [keccak256(&guest.lists[0]), keccak256(&guest.lists[1])]);
+    assert_eq!(statement.weights, outcome.weights);
+    assert!(statement.weights[0] > 0, "the order's account is listed");
+}
+
+#[test]
+fn a_list_that_does_not_decode_lists_nothing_and_its_hash_is_of_the_bytes_posted() {
+    let (witness, input, outcome) = order_unit();
+    let mut guest = GuestInput::new(binding(witness.continuation.units()), &witness, &input);
+    guest.lists[1] = b"not a list".to_vec();
+    let statement = run(&guest.encode()).expect("the honest list alone proves the step");
+    assert_eq!(statement.post, outcome.claim);
+    assert_eq!(statement.lists[1], keccak256(b"not a list"));
+    assert_eq!(statement.weights, [outcome.weights[0], 0]);
+    guest.lists = [Vec::new(), Vec::new()];
+    let refused = run(&guest.encode());
+    assert!(matches!(refused, Err(GuestError::Witness(_))), "with neither list naming the account: {refused:?}");
+}
+
+#[test]
+fn a_step_index_other_than_the_units_before_it_is_refused() {
+    let (witness, input, _) = order_unit();
+    let units = witness.continuation.units();
+    for step in [units + 1, units.wrapping_sub(1)] {
+        let guest = GuestInput::new(binding(step), &witness, &input);
+        assert_eq!(run(&guest.encode()), Err(GuestError::StepIndex { step, units }));
+    }
+}
+
+#[test]
+fn a_command_or_a_state_naming_a_version_past_the_latest_is_refused_by_name() {
+    let (witness, input, _) = order_unit();
+    let guest = GuestInput::new(binding(witness.continuation.units()), &witness, &input);
+    let ahead = format!("v{}", version_number(ProtocolVersion::LATEST) + 1);
+    let named = |found: &str| Err(GuestError::VersionAhead { found: found.into(), latest: ProtocolVersion::LATEST });
+    let activation =
+        format!(r#"{{"seq":9,"ts":0,"cmd":{{"type":"admin","action":"activate_protocol","version":"{ahead}"}}}}"#);
+    let commanded = GuestInput { command: activation.into_bytes(), ..guest.clone() };
+    assert_eq!(run(&commanded.encode()), named(&ahead));
+    let mut later = Witness::decode(&guest.witness).expect("decodes");
+    let latest = format!(r#""protocol_version":"{}""#, format!("{:?}", ProtocolVersion::LATEST).to_lowercase());
+    let encoding = String::from_utf8(later.engine.clone()).expect("JSON");
+    assert!(encoding.contains(&latest), "the state names its version");
+    later.engine = encoding.replace(&latest, &format!(r#""protocol_version":"{ahead}""#)).into_bytes();
+    let stated = GuestInput { witness: later.encode(), ..guest };
+    assert_eq!(run(&stated.encode()), named(&ahead));
+}
+
+#[test]
+fn a_statement_encodes_as_its_abi_tuple_and_decodes_back() {
+    let statement = Statement {
+        binding: Binding {
+            chain_id: 42_161,
+            vault: Address::repeat_byte(0x11),
+            game: Address::repeat_byte(0x22),
+            release: B256::repeat_byte(0x33),
+            step: 7,
+        },
+        input: InputCommitment { root: B256::repeat_byte(0x44), len: 1_000, seal: Some(B256::repeat_byte(0x55)) },
+        pre: Claim { root: B256::repeat_byte(0x66), continuation: B256::repeat_byte(0x77) },
+        post: Claim { root: B256::repeat_byte(0x88), continuation: B256::repeat_byte(0x99) },
+        lists: [B256::repeat_byte(0xaa), B256::repeat_byte(0xbb)],
+        weights: [3, 0],
+    };
+    let bytes = statement.encode();
+    assert_eq!(bytes.len(), 16 * 32);
+    let word = |at: usize| &bytes[at * 32..(at + 1) * 32];
+    assert_eq!(word(0)[24..], 42_161u64.to_be_bytes());
+    assert_eq!(word(1)[12..], [0x11; 20]);
+    assert_eq!(word(4)[24..], 7u64.to_be_bytes());
+    assert_eq!(word(7), [0x55; 32]);
+    assert_eq!(word(15)[24..], 0u64.to_be_bytes());
+    assert_eq!(Statement::decode(&bytes), Ok(statement));
+    let unsealed = Statement { input: InputCommitment { seal: None, ..statement.input }, ..statement };
+    assert_eq!(Statement::decode(&unsealed.encode()), Ok(unsealed));
+    assert!(matches!(Statement::decode(&bytes[..100]), Err(GuestError::Malformed(_))));
+}
+
+// ── Helpers ──
+
+/// The witness, input and outcome of the first unit of a BTC order's dispatch at the latest version.
+fn order_unit() -> (Witness, CommandInput, Outcome) {
+    let mut h = Harness::emitting_at(ProtocolVersion::LATEST, 1_000_000);
+    let client = Client::new(11);
+    attest(&mut h, &client);
+    fund(&mut h, &client, "50000");
+    h.price(BTC, "100000");
+    trade(&mut h, &client, BTC, Side::Buy, "0.1", "100000");
+    let mut found = None;
+    prove_log(&h.log, |unit| {
+        let order = matches!(unit.input.sequenced().cmd, crate::command::Command::AccessOrder { .. });
+        if found.is_none() && order && unit.outcome.report.phase == Phase::Dispatch {
+            found = Some((unit.witness.clone(), unit.input.clone(), unit.outcome.clone()));
+        }
+    });
+    found.expect("the order's dispatch proves from its witness")
+}
+
+fn binding(step: u64) -> Binding {
+    Binding {
+        chain_id: 421_614,
+        vault: Address::repeat_byte(1),
+        game: Address::repeat_byte(2),
+        release: B256::repeat_byte(3),
+        step,
+    }
+}
+
+fn version_number(version: ProtocolVersion) -> u64 {
+    format!("{version:?}")[1..].parse().expect("V and a number")
+}

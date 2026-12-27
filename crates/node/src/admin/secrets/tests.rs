@@ -315,6 +315,7 @@ fn a_hardware_quote_must_match_the_manifest_and_a_mock_one_never_does() {
         policy,
         cpu_models: vec![CpuModel { minimum_tcb: tcb, ..cpu_model() }],
         config_hashes: [("node.toml".to_owned(), CONFIG)].into_iter().collect(),
+        guest: None,
     };
     let met = MinimumTcb {
         boot_loader: REPORTED_TCB.boot_loader,

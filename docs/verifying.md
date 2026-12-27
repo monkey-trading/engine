@@ -129,6 +129,28 @@ manifest, the command run against the local server prints
 `the quote is not an SEV-SNP attestation report; a mock quote never verifies`. The local server
 simulates its enclave, so its quote never verifies.
 
+## The replay dispute's guest
+
+A replay dispute settles a checkpoint whose state root the published commands do not produce. Its
+last step is a proof made by the release's guest, a program that runs one step of a command with the
+trading server's own code. The release's `release.toml` pins the guest's program hash in its
+`[guest]` table, and the vault's operator registry records the same hash for the release.
+
+Anyone can rebuild the guest from the release's tag and print its program hash:
+
+```shell
+git checkout v<version>
+scripts/build-guest.sh out/guest
+scripts/build-guest-host.sh target/guest-host
+target/guest-host/release/engine-guest program out/guest/engine-guest
+```
+
+The last command prints the program hash. The release builds on Linux on x86_64, and a build there
+produces the same `engine-guest` file, whose program hash is the one in `release.toml`. The build
+also runs on macOS on Apple silicon. A build there runs the guest, but it is not checked against the
+release's bytes. [guest/README.md](../guest/README.md)
+shows how to run the guest on a log's steps.
+
 ## A signed answer
 
 Each answer carries two signatures, an ECDSA signature and a post-quantum ML-DSA-65 signature, and

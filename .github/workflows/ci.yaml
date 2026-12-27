@@ -80,6 +80,7 @@ jobs:
       attestation_verifier: ${{ steps.classify.outputs.attestation_verifier }}
       acme: ${{ steps.classify.outputs.acme }}
       wasm_verifier: ${{ steps.classify.outputs.wasm_verifier }}
+      guest: ${{ steps.classify.outputs.guest }}
       engine_build: ${{ steps.classify.outputs.engine_build }}
       engine_core: ${{ steps.classify.outputs.engine_core }}
       engine_node: ${{ steps.classify.outputs.engine_node }}
@@ -1401,6 +1402,63 @@ jobs:
         with:
           prefix: wasm-verifier
 
+  # Builds the replay dispute's SP1 guest and its program hash through the action the release's builds also use,
+  # writes the guest's input for the first micro-step of each kind of the latest reference log, from V116 on, beside
+  # the statement each must make, computed natively, and runs the guest on each in SP1's executor, which must commit
+  # that statement. A pull request and a merge group build it once; a push to main, the nightly run and a manual run
+  # build it twice, the second from another checkout path, and `guest-compare` fails if the two differ.
+  guest:
+    name: guest (${{ matrix.run }})
+    needs: changes
+    if: needs.changes.outputs.guest == 'true'
+    strategy:
+      fail-fast: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+      matrix:
+        run: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["first"]' || '["first","second"]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: ${{ matrix.run == 'second' && '.github/actions' || '' }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.run == 'second'
+        with:
+          persist-credentials: false
+          path: elsewhere/engine copy
+      - name: Hold the guest's dependencies to the workspace's
+        if: matrix.run == 'first'
+        run: ./scripts/check-guest-deps.sh
+      - uses: ./.github/actions/build-guest
+        with:
+          artifact: guest-${{ matrix.run }}
+          path: ${{ matrix.run == 'second' && 'elsewhere/engine copy' || '.' }}
+      - name: Write each kind's input from the latest reference log
+        if: matrix.run == 'first'
+        run: |
+          set -euo pipefail
+          # The latest version's log: the highest-numbered `v<N>.jsonl`, carried logs aside.
+          log=$(printf '%s\n' crates/core/tests/reference/v*.jsonl | grep -E '/v[0-9]+\.jsonl$' | sort -V | tail -n 1)
+          cargo run --locked -p engine-core --example guest_inputs -- "$log" out/guest-inputs
+      - name: Run the guest on each input
+        if: matrix.run == 'first'
+        run: target/guest-host/release/engine-guest execute out/guest/engine-guest out/guest-inputs/*.input
+
+  guest-compare:
+    needs: [changes, guest]
+    if: needs.changes.outputs.guest == 'true' && github.event_name != 'pull_request' && github.event_name != 'merge_group'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+      - uses: ./.github/actions/compare-builds
+        with:
+          prefix: guest
+
   # Builds the enclave image twice on separate runners with no shared cache, through the action the
   # release's builds also use, then boots it under QEMU: the production image must refuse mock
   # providers, and the dev image must attest its config hash. `image-compare` fails if the two builds
@@ -2309,6 +2367,40 @@ jobs:
           gh run cancel ${{ github.run_id }} \
             || echo "::warning::Run not cancelled (read-only fork token, or an API error); other jobs continue."
 
+  cancel-guest:
+    needs: guest
+    if: failure() && needs.guest.result == 'failure'
+      && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh run cancel ${{ github.run_id }} \
+            || echo "::warning::Run not cancelled (read-only fork token, or an API error); other jobs continue."
+
+  cancel-guest-compare:
+    needs: guest-compare
+    if: failure() && needs.guest-compare.result == 'failure'
+      && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh run cancel ${{ github.run_id }} \
+            || echo "::warning::Run not cancelled (read-only fork token, or an API error); other jobs continue."
+
   cancel-image:
     needs: image
     if: failure() && needs.image.result == 'failure'
@@ -2484,7 +2576,7 @@ jobs:
   # `changes` set its area false. Add every new job to `needs`, and a gated one to `$area` below.
   ci-passed:
     if: always()
-    needs: [changes, fmt, file-loc, clippy, test-core, test-rest, test-production, reference-examples, reference-logs, reference-logs-frozen, cargo-deny, contracts, dev-vault-deposits, dev-sub-accounts, dev-daily-rotation, dev-short-turns, dev-trace-horizon, engine-build, dev-metrics-alerts, dev-alert-outbox, dev-ct-watch, dev-browser-origin, dev-dashboard-data, dev-proxy-protocol, dev-scenario-tests, dev-batch-orders, dev-snapshot-restart, dev-rwa-feeds, dev-cme-feeds, dev-share-feeds, dev-toxicity, dev-venue-load, dev-load, dev-soak, dev-recovery-scale, dev-loss-trigger, dev-attestation-verifier, dev-signed-api, dev-production-secrets, dev-log-heads, dev-watch, dev-acme, wasm-verifier, wasm-verifier-compare, image, image-compare, release-dry-run, release-checks, review-delta, merge-approval, ci-changes, snp-host, prose]
+    needs: [changes, fmt, file-loc, clippy, test-core, test-rest, test-production, reference-examples, reference-logs, reference-logs-frozen, cargo-deny, contracts, dev-vault-deposits, dev-sub-accounts, dev-daily-rotation, dev-short-turns, dev-trace-horizon, engine-build, dev-metrics-alerts, dev-alert-outbox, dev-ct-watch, dev-browser-origin, dev-dashboard-data, dev-proxy-protocol, dev-scenario-tests, dev-batch-orders, dev-snapshot-restart, dev-rwa-feeds, dev-cme-feeds, dev-share-feeds, dev-toxicity, dev-venue-load, dev-load, dev-soak, dev-recovery-scale, dev-loss-trigger, dev-attestation-verifier, dev-signed-api, dev-production-secrets, dev-log-heads, dev-watch, dev-acme, wasm-verifier, wasm-verifier-compare, guest, guest-compare, image, image-compare, release-dry-run, release-checks, review-delta, merge-approval, ci-changes, snp-host, prose]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -2509,11 +2601,12 @@ jobs:
                "dev-loss-trigger": "loss_trigger", "dev-cme-feeds": "cme_feeds", "dev-share-feeds": "share_feeds",
                "dev-attestation-verifier": "attestation_verifier",
                "dev-signed-api": "signed_api", "dev-production-secrets": "production_secrets", "dev-log-heads": "log_heads", "dev-watch": "watch",
-               "dev-acme": "acme", "wasm-verifier": "wasm_verifier", "wasm-verifier-compare": "wasm_verifier", image: "image",
+               "dev-acme": "acme", "wasm-verifier": "wasm_verifier", "wasm-verifier-compare": "wasm_verifier",
+               guest: "guest", "guest-compare": "guest", image: "image",
                "image-compare": "image", "release-dry-run": "release", "release-checks": "release",
                "review-delta": "agent_scripts", "merge-approval": "merge_approval",
                "ci-changes": "ci_changes", "snp-host": "snp_host", prose: "prose"} as $area
-            | ["wasm-verifier-compare", "image-compare"] as $compare
+            | ["wasm-verifier-compare", "guest-compare", "image-compare"] as $compare
             | ($ENV.EVENT == "pull_request" or $ENV.EVENT == "merge_group") as $change
             | all(to_entries[]; .value.result == "success"
                 or .value.result == "skipped" and $run[$area[.key] // ""] == "false"

@@ -9,8 +9,9 @@ use engine_core::eip712::B256;
 use serde::{Deserialize, Serialize};
 
 /// The turn assignment a checkpoint was signed under: the taken turn, while it is the turn in effect, with the
-/// release and generation the enclave's keys are sealed in, as an `engine.log-head.v2` head binds them; all zero
-/// while no turn runs.
+/// release and generation the enclave's keys are sealed in, as an `engine.log-head.v2` head binds them; while no turn
+/// runs, turn and position zero beside that release and generation, so every checkpoint names the release it was
+/// made under, whose replay dispute guest the game selects (`ReleasePrograms`), or all zero with no sealed keys.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Assignment {
@@ -41,26 +42,33 @@ pub struct CheckpointV3 {
 
 impl Assignment {
     /// The assignment `engine`'s state names: the taken turn, when it is the turn in effect, under `keys`, the
-    /// release and generation the enclave's keys are sealed in, or with no sealed keys the release that took the
-    /// turn at generation zero; otherwise none, as before a turn runs, between a boundary and its member's
-    /// `TurnTaken`, and once an installation ends the turns. A release a member moves to within its turn takes the
-    /// keys in a later generation and logs no second `TurnTaken`, so the keys, not the log, name both.
-    pub(crate) fn of(engine: &Engine, keys: Option<(B256, u64)>) -> Self {
+    /// release and generation the enclave's keys are sealed in for its turns, or with none the release that took the
+    /// turn at generation zero. Otherwise no turn, as before a turn runs, between a boundary and its member's
+    /// `TurnTaken`, and once an installation ends the turns, beside `sealed`, the release and generation the keys are
+    /// sealed in, or none. A release a member moves to within its turn takes the keys in a later generation and logs
+    /// no second `TurnTaken`, so the keys, not the log, name both.
+    pub(crate) fn of(engine: &Engine, keys: Option<(B256, u64)>, sealed: Option<(B256, u64)>) -> Self {
         let turns = engine.daily_turns();
         match (turns.taken, turns.in_effect) {
             (Some(taken), Some(effect)) if (taken.turn, taken.position) == (effect.turn, effect.position) => {
                 let (release, generation) = keys.unwrap_or((taken.release, 0));
                 Self { turn: taken.turn, position: taken.position, release, generation }
             }
-            _ => Self::default(),
+            _ => sealed.map_or_else(Self::default, |(release, generation)| Self {
+                release,
+                generation,
+                ..Self::default()
+            }),
         }
     }
 
     /// Whether `engine`'s state names this assignment (`of`) under the release and generation it signs, which the
-    /// log does not hold: a replay checks the turn and position, and that no release or generation goes with no
-    /// turn; the vault keeps the release and generation as signed, for the schedule's revisions to hold them to.
+    /// log does not hold: a replay checks the turn and position; the vault keeps the release and generation as
+    /// signed, for the schedule's revisions to hold them to while a turn runs and the dispute game to select the
+    /// release's guest by.
     pub(crate) fn named_by(&self, engine: &Engine) -> bool {
-        Self::of(engine, Some((self.release, self.generation))) == *self
+        let signed = Some((self.release, self.generation));
+        Self::of(engine, signed, signed) == *self
     }
 }
 
@@ -69,14 +77,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn no_turn_names_no_assignment() {
+    fn no_turn_names_no_turn_beside_the_sealed_release() {
         let engine = Engine::default();
-        assert_eq!(Assignment::of(&engine, Some((B256::from([1; 32]), 7))), Assignment::default());
-        assert!(Assignment::default().named_by(&engine));
+        let (release, generation) = (B256::from([1; 32]), 7);
+        assert_eq!(Assignment::of(&engine, Some((release, generation)), None), Assignment::default());
+        let sealed = Assignment::of(&engine, None, Some((release, generation)));
+        assert_eq!(sealed, Assignment { release, generation, ..Assignment::default() });
+        assert!(Assignment::default().named_by(&engine), "a checkpoint from before releases were bound");
+        assert!(sealed.named_by(&engine), "a release with no turn");
         let some = Assignment { turn: 3, position: 1, release: B256::from([1; 32]), generation: 2 };
         assert!(!some.named_by(&engine), "an assignment the state does not name");
-        let generation_alone = Assignment { generation: 2, ..Assignment::default() };
-        assert!(!generation_alone.named_by(&engine), "a generation with no turn");
+        let position_alone = Assignment { position: 2, ..sealed };
+        assert!(!position_alone.named_by(&engine), "a position with no turn");
     }
 
     #[test]

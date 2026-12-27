@@ -53,7 +53,7 @@ jobs:
           path: release
       - name: Check the files against their sums
         working-directory: release/files
-        run: sha256sum -c SHA256SUMS engine-verify.SHA256SUMS
+        run: sha256sum -c SHA256SUMS engine-verify.SHA256SUMS engine-guest.SHA256SUMS
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: release/files/*

@@ -33,6 +33,10 @@ pub const MANIFEST_FORMAT: i64 = 2;
 ///
 /// [config_hashes]
 /// "node.toml" = "0x…"
+///
+/// [guest]                  # the release's replay dispute guest
+/// program = "0x…"          # its SP1 program hash, which the timelock records for the release
+/// elf_sha256 = "0x…"       # the SHA-256 of its ELF
 /// ```
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -57,6 +61,20 @@ pub struct ReleaseManifest {
     /// SHA-256 of each configuration file the release runs with, by the file's published name.
     #[serde(deserialize_with = "deserialize_config_hashes")]
     pub config_hashes: BTreeMap<String, [u8; 32]>,
+    /// The release's replay dispute guest; absent from a manifest of a release built before it had one.
+    #[serde(default)]
+    pub guest: Option<Guest>,
+}
+
+/// A release's replay dispute guest: its program hash, which a proof about a checkpoint the release made must be of,
+/// and its ELF's SHA-256.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Guest {
+    #[serde(deserialize_with = "deserialize_hash32")]
+    pub program: [u8; 32],
+    #[serde(deserialize_with = "deserialize_hash32")]
+    pub elf_sha256: [u8; 32],
 }
 
 /// The lowest security-version levels a reported TCB must carry, per component.
@@ -144,6 +162,14 @@ where
     u64::from_str_radix(hex, 16).map_err(serde::de::Error::custom)
 }
 
+fn deserialize_hash32<'de, D>(deserializer: D) -> Result<[u8; 32], D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let bytes = hex_bytes(deserializer)?;
+    bytes.try_into().map_err(|_| serde::de::Error::custom("a hash must be 32 bytes"))
+}
+
 fn deserialize_config_hashes<'de, D>(deserializer: D) -> Result<BTreeMap<String, [u8; 32]>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -179,6 +205,10 @@ minimum_tcb = { boot_loader = 0, tee = 0, snp = 8, microcode = 115 }
 
 [config_hashes]
 "node.toml" = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+[guest]
+program = "0x1111111111111111111111111111111111111111111111111111111111111111"
+elf_sha256 = "0x2222222222222222222222222222222222222222222222222222222222222222"
 "#;
 
     fn parsed() -> ReleaseManifest {
@@ -198,6 +228,9 @@ minimum_tcb = { boot_loader = 0, tee = 0, snp = 8, microcode = 115 }
         assert_eq!(siena.minimum_tcb, MinimumTcb { boot_loader: 0, tee: 0, snp: 8, microcode: 115 });
         assert_eq!(manifest.config_name(&[0xaa; 32]), Some("node.toml"));
         assert_eq!(manifest.config_name(&[0xbb; 32]), None);
+        assert_eq!(manifest.guest, Some(Guest { program: [0x11; 32], elf_sha256: [0x22; 32] }));
+        let before_guests = MANIFEST.split("\n[guest]").next().unwrap();
+        assert_eq!(toml::from_str::<ReleaseManifest>(before_guests).unwrap().guest, None, "a release before guests");
     }
 
     #[test]
@@ -210,6 +243,8 @@ minimum_tcb = { boot_loader = 0, tee = 0, snp = 8, microcode = 115 }
         let bad_hex = MANIFEST.replacen("launch_digest = \"0x01", "launch_digest = \"0xzz", 1);
         let no_features = MANIFEST.replacen("guest_features = \"0x201\"\n", "", 1);
         let bad_features = MANIFEST.replacen("guest_features = \"0x201\"", "guest_features = \"0xsecure\"", 1);
+        let short_program = MANIFEST.replacen("program = \"0x11", "program = \"0x", 1);
+        let extra_guest_key = MANIFEST.replacen("elf_sha256 =", "version = 1\nelf_sha256 =", 1);
         for manifest in [
             long_digest.as_str(),
             bad_policy.as_str(),
@@ -219,6 +254,8 @@ minimum_tcb = { boot_loader = 0, tee = 0, snp = 8, microcode = 115 }
             bad_hex.as_str(),
             no_features.as_str(),
             bad_features.as_str(),
+            short_program.as_str(),
+            extra_guest_key.as_str(),
         ] {
             assert!(toml::from_str::<ReleaseManifest>(manifest).is_err(), "accepted {manifest}");
         }

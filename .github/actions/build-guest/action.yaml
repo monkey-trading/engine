@@ -1,0 +1,38 @@
+name: Build the replay dispute guest
+description: >-
+  Builds the replay dispute's SP1 guest from the checkout at `path` with scripts/build-guest.sh, and its program hash
+  with the guest host's `engine-guest program`, into out/guest under that checkout, with SHA256SUMS over both, and
+  uploads it as an artifact. CI and the release build it the same way.
+inputs:
+  artifact:
+    description: The name of the artifact that holds the guest.
+    required: true
+  path:
+    description: The checkout to build from, relative to the workspace.
+    default: .
+runs:
+  using: composite
+  steps:
+    # scripts/build-guest.sh builds with the image's pinned toolchain's cargo (`scripts/pinned-rust.sh`).
+    - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
+      with:
+        toolchain: 1.99.1
+    - name: Build the guest
+      shell: bash
+      working-directory: ${{ inputs.path }}
+      run: ./scripts/build-guest.sh out/guest
+    - name: Build the guest host and print the program hash
+      shell: bash
+      working-directory: ${{ inputs.path }}
+      run: |
+        set -euo pipefail
+        ./scripts/build-guest-host.sh target/guest-host
+        target/guest-host/release/engine-guest program out/guest/engine-guest > out/guest/engine-guest.program
+        (cd out/guest && sha256sum engine-guest engine-guest.program > SHA256SUMS)
+        cat out/guest/engine-guest.program out/guest/SHA256SUMS
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.artifact }}
+        path: ${{ inputs.path }}/out/guest/
+        retention-days: 14
+        if-no-files-found: error

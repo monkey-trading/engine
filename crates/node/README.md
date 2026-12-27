@@ -25,6 +25,7 @@ the vault's checkpoints, and terminates TLS inside the enclave.
 | `engine replay` | Replays a published log, and checks every state root and checkpoint signature. |
 | `engine carry` | Builds a carry file from a published log's checkpoint. At a move to a new vault, a new log takes each account's MONKEY entitlement and every bug bounty award from that file. |
 | `engine flow-report` | Writes a JSON report on how trades fared after a research piece was published, in the markets that the piece named. A research piece is a published market analysis. |
+| `engine guest-inputs` | Writes the inputs that the replay dispute's guest proves, for steps of a published log, each beside the statement that its proof must make ([guest/README.md](../../guest/README.md)). |
 | `engine exit-proof` | Builds the proofs and vault calls with which an account claims its funds through the vault's exit. If the server stops posting checkpoints for long enough, anyone can start the exit, which pays claims from the vault's funds. |
 | `engine verify-attestation` | Checks an enclave's attestation against a release manifest. An attestation is a report, signed by the processor, of the code that the enclave runs and the keys that it holds. |
 | `engine verify-response`, `engine verify-frames` | Check a saved signed answer, or a saved signed stream connection with the ML-DSA-65 signatures that cover its frames, against the attested address and ML-DSA-65 key. |

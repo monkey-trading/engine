@@ -136,6 +136,8 @@ pub struct Sequencer {
     turn_release: Option<engine_core::eip712::B256>,
     /// With sealed keys, the generation each `TurnTaken` waits for them to be sealed in.
     turn_sealing: Option<turns::TurnSealing>,
+    /// The sealed keys' store, whose release a v3 checkpoint binds while no turn names this node's assignment.
+    sealed_keys: Option<std::sync::Arc<crate::tee::sealing::KeyStore>>,
     /// The log check, which `release_payouts` gates signatures on.
     log_check: log_check::LogCheck,
     governance: Option<engine_core::governance::GovernanceConfig>,

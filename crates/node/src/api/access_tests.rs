@@ -9,6 +9,7 @@ mod decisions;
 mod declarations;
 mod earned_leverage;
 mod flow_report;
+mod guest_scenario;
 mod holding_fee;
 mod knock_outs;
 mod levels;
@@ -291,6 +292,18 @@ impl Node {
         version: ProtocolVersion,
         stats: bool,
     ) -> Self {
+        Self::start_sealed(name, (mock_custody, trusted, gated), genesis, version, stats, None).await
+    }
+
+    /// `start_recording`, its checkpoints binding the release and generation the keys `sealed` holds are sealed in.
+    async fn start_sealed(
+        name: &str,
+        (mock_custody, trusted, gated): (bool, bool, bool),
+        genesis: &Genesis,
+        version: ProtocolVersion,
+        stats: bool,
+        sealed: Option<Arc<crate::tee::sealing::KeyStore>>,
+    ) -> Self {
         let (work, work_rx) = mpsc::channel(1024);
         let dir = scratch_dir(&format!("access-api-{name}"));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -329,6 +342,7 @@ impl Node {
             clock: stamps.clone(),
             checkpoints: gated.then_some(work),
             genesis: crate::sequencer::genesis_commands(genesis),
+            sealed_keys: sealed,
             ..sequencer_config(&dir, manifest_tx)
         };
         let mut sequencer = Sequencer::recover(cfg, enclave.clone(), stream.clone(), withdrawals).unwrap();

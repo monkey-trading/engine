@@ -70,6 +70,10 @@ pub struct SequencerConfig<'a> {
     /// With sealed keys, the generation each `TurnTaken` waits for them to be sealed in; `None` takes
     /// each turn as it applies.
     pub(crate) turn_sealing: Option<crate::sequencer::turns::TurnSealing>,
+    /// The sealed keys' store, whose release and generation a v3 checkpoint binds while no turn names this node's
+    /// assignment (`log::Assignment`), so every checkpoint names the release it was made under; `None` with no
+    /// sealed keys, binding none.
+    pub(crate) sealed_keys: Option<std::sync::Arc<crate::tee::sealing::KeyStore>>,
     /// With sealed keys under rotation, the log check's release, sealing and due checks; `None` keeps
     /// no verified head across a restart and asks for no check.
     pub(crate) log_check: Option<crate::sequencer::LogCheckSetup>,

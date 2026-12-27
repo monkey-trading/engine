@@ -77,6 +77,7 @@ pub fn sequencer_config(dir: &Path, manifest: watch::Sender<Manifest>) -> Sequen
         log_heads: None,
         turn_release: None,
         turn_sealing: None,
+        sealed_keys: None,
         log_check: None,
         governance: None,
         fault_proof: None,

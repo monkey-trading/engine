@@ -2,9 +2,10 @@ name: Release build
 
 # Builds and checks a release's files, and publishes nothing: release.yaml calls it for a tag and for a
 # dry run, and CI calls it as a dry run on a pull request or merge group in its `release` area. It
-# builds the production image and the browser verifier twice each, on separate runners, through the
-# same actions CI's own builds use, and fails if either pair differs by a byte. It then writes the
-# configurations, release.toml and the release notes into the `release` artifact.
+# builds the production image, the browser verifier and the replay dispute's guest twice each, on separate
+# runners, through the same actions CI's own builds use, and fails if any pair differs by a byte. It then
+# writes the configurations, release.toml, which pins the guest's program hash, and the release notes into
+# the `release` artifact.
 #
 # With `tag`, the commit must be the tag's, of `main`, with a passing ci.yaml run that ran every job
 # (a push to main, the nightly run or a manual run), and the configurations must carry no marker. A
@@ -121,8 +122,48 @@ jobs:
         with:
           prefix: release-wasm-verifier
 
+  # The second build runs from another checkout path, with a space in it, as the browser verifier's does: the
+  # guest's ELF and its program hash must not depend on where the checkout is.
+  guest:
+    name: guest (${{ matrix.run }})
+    needs: gate
+    strategy:
+      matrix:
+        run: [first, second]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.gate.outputs.sha }}
+          sparse-checkout: ${{ matrix.run == 'second' && '.github/actions' || '' }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.run == 'second'
+        with:
+          persist-credentials: false
+          ref: ${{ needs.gate.outputs.sha }}
+          path: elsewhere/engine copy
+      - uses: ./.github/actions/build-guest
+        with:
+          artifact: release-guest-${{ matrix.run }}
+          path: ${{ matrix.run == 'second' && 'elsewhere/engine copy' || '.' }}
+
+  guest-compare:
+    needs: guest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+      - uses: ./.github/actions/compare-builds
+        with:
+          prefix: release-guest
+
   files:
-    needs: [gate, image-compare, wasm-verifier-compare]
+    needs: [gate, image-compare, wasm-verifier-compare, guest-compare]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -145,8 +186,9 @@ jobs:
           set -euo pipefail
           files=out/release/files
           mkdir -p "$files"
-          # Each build's files, as its own SHA256SUMS lists them; the verifier's sums keep their own name.
-          for build in image wasm-verifier; do
+          # Each build's files, as its own SHA256SUMS lists them; the verifier's and the guest's sums keep their own
+          # names.
+          for build in image wasm-verifier guest; do
             dir="out/release-$build-first"
             (cd "$dir" && sha256sum -c SHA256SUMS)
             while read -r _ file; do
@@ -156,10 +198,12 @@ jobs:
           done
           cp out/release-image-first/SHA256SUMS "$files/SHA256SUMS"
           cp out/release-wasm-verifier-first/SHA256SUMS "$files/engine-verify.SHA256SUMS"
+          cp out/release-guest-first/SHA256SUMS "$files/engine-guest.SHA256SUMS"
           final=()
           if [[ -n "$TAG" ]]; then final=(--final); fi
           if [[ "$PRERELEASE" == true ]]; then final+=(--staging); fi
-          python3 -I scripts/release-files.py "${final[@]}" "$NAME" "$files/measurement.json" "$files"
+          python3 -I scripts/release-files.py "${final[@]}" --guest "$files/engine-guest" \
+            --guest-program "$(cat "$files/engine-guest.program")" "$NAME" "$files/measurement.json" "$files"
 
           previous=$(git tag --merged "$SHA^" --list 'v*' --sort=-v:refname \
             | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)

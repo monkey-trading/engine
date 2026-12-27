@@ -7,10 +7,12 @@ launch digest, policy and guest features from its measurement.json, the producti
 [[tee.cpu_models]], and the SHA-256 of each configuration that takes those models. A verifier and a
 peer enclave must take the same models at the same floors, so configurations whose [[tee.cpu_models]]
 differ from production's get a manifest of their own, release-<name>.toml, named after the first of them:
-staging's, while its host's firmware is below production's floor.
+staging's, while its host's firmware is below production's floor. Every manifest names the release's replay dispute
+guest in [guest]: the program hash `engine-guest program` printed for the guest's ELF, which the timelock records for
+the release (`ReleasePrograms`), and the ELF's SHA-256.
 
 It refuses a measurement of an image other than the production variant, or one whose guest features
-lack SNPActive and SecureTSC, configurations of one vault whose [[tee.cpu_models]] differ, since the
+lack SNPActive and SecureTSC, a program hash that is not 32 bytes of hex, configurations of one vault whose [[tee.cpu_models]] differ, since the
 members of a deployment check each other's quotes, and a configuration whose [custody.sub_accounts]
 pins other runtime code than contracts/test/fixtures/sub_account_code.json holds for this tree's
 contracts. With --final, for a tag, it also refuses a configuration that still carries an owner or
@@ -24,7 +26,8 @@ appended genesis, which is shared with production and is not yet fully set.
 crates/node/tests/release_files.rs runs it and loads what it writes. It needs Python 3.11 or later, for
 tomllib.
 
-Usage: python3 -I scripts/release-files.py [--final] [--staging] [--repo <dir>] <name> <measurement.json> <out-dir>
+Usage: python3 -I scripts/release-files.py [--final] [--staging] [--repo <dir>] --guest <elf> --guest-program <hash>
+    <name> <measurement.json> <out-dir>
 """
 
 import argparse
@@ -86,12 +89,22 @@ def main():
     parser.add_argument("--final", action="store_true", help="refuse any marker left in a configuration")
     parser.add_argument("--staging", action="store_true", help="a pre-release: staging's configurations only")
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parent.parent)
+    parser.add_argument("--guest", type=Path, required=True, help="the replay dispute guest's ELF")
+    parser.add_argument("--guest-program", required=True, help="its program hash, as `engine-guest program` prints it")
     parser.add_argument("name")
     parser.add_argument("measurement", type=Path)
     parser.add_argument("out", type=Path)
     args = parser.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9._-]+", args.name):
         fail(f"a release name is letters, digits, dots, dashes and underscores: {args.name!r}")
+
+    if not re.fullmatch(r"0x[0-9a-f]{64}", args.guest_program):
+        fail(f"the guest's program hash is 32 bytes of lower-case hex after 0x: {args.guest_program!r}")
+    guest = (
+        "\n[guest]\n"
+        f'program = "{args.guest_program}"\n'
+        f'elf_sha256 = "0x{hashlib.sha256(args.guest.read_bytes()).hexdigest()}"\n'
+    )
 
     measurement = json.loads(args.measurement.read_text())
     if measurement.get("variant") != "production":
@@ -157,6 +170,7 @@ def main():
             + "".join("\n" + cpu_model(model) for model in models[first])
             + "\n[config_hashes]\n"
             + "".join(f'"{member}.toml" = "0x{hashes[f"{member}.toml"]}"\n' for member in members)
+            + guest
         )
         file = "release.toml" if first == "production" and not args.staging else f"release-{first}.toml"
         (args.out / file).write_text(manifest)
