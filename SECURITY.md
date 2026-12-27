@@ -201,10 +201,13 @@ The [security model](docs/security-model.md) states what each of these component
 its known limits.
 
 monkeytrading has not launched, and none of these components holds real funds. The contracts and the
-image are in scope as they are published here. No contract has been deployed, and the image has run
-on SEV-SNP hardware only on a test host, against a local chain. Crypto prices come live from
-Coinbase and Kraken. The vendors for the other markets, and the worker that signs benchmark interest
-rates from their publishers, have been tested only against local stand-ins.
+image are in scope as they are published here. Test deployments of the contracts exist on Arbitrum
+Sepolia. The `SeedRelay` contract has a test deployment on Ethereum Sepolia. No contract is deployed
+on a mainnet. The image has run on SEV-SNP hardware only on a test host, against a local chain.
+
+Crypto prices come live from Coinbase and Kraken. The vendors for the other markets, and the worker
+that signs benchmark interest rates from their publishers, have been tested only against local
+stand-ins.
 
 ### Findings that matter most
 
