@@ -141,7 +141,7 @@ impl Engine {
             self.announce_uncredited(replacement, new, events);
         }
         match (old, new) {
-            (Some(_), None) => self.repay_write_off(replacement, events),
+            (Some(_), None) => self.repay_write_off(replacement),
             (None, Some(_)) => self.close_out_after_reversal(replacement, events),
             _ => {}
         }

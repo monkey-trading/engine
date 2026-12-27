@@ -67,9 +67,11 @@ use crate::operator_bounds::{NOTICE_MS, PendingRotation};
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MAX_STAMP_MS, Millis};
 
+mod due;
 mod mirror;
 mod pairs;
 mod waiting;
+pub(crate) use due::DueElections;
 
 /// The registry as the engine mirrors it: whether rotation is on, the last election, the election a
 /// successor superseded before it took effect, kept to restore if the successor is cancelled, from
@@ -392,11 +394,7 @@ impl Engine {
         if let Some(due) = self.due_waiting_key(ts) {
             return due;
         }
-        let reached = self.finalised_chain_time();
-        self.operator_bounds.rotation.filter(|rotation| {
-            rotation.effective_at <= ts
-                && self.election_of(*rotation).is_none_or(|election| reached >= Some(election.registry_effective_at))
-        })
+        self.pending_rotation_due(ts)
     }
 
     /// The key that signs a command stamped `ts` when it is not the one recorded: from `V51` a due

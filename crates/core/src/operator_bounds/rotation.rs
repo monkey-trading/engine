@@ -132,19 +132,25 @@ impl Engine {
                 self.operator_bounds.rotations += 1;
             }
         } else if let Some(rotation) = self.due_rotation(ts) {
-            if refusing && rotation.pq_key_id.is_none() {
-                events.push(self.refuse_handover(rotation));
-            } else {
-                // A rotation is recorded only beside a recorded operator, which is never removed. Before `V108` an
-                // address alone moves the key with no ML-DSA-65 key, as the pair it names.
-                let operator = self.operator.as_mut().expect("a rotation needs a recorded operator");
-                operator.address = rotation.address;
-                operator.pq_key_id = rotation.pq_key_id;
-                self.operator_bounds.rotations += 1;
-            }
-            self.operator_bounds.rotation = None;
+            self.rotate_to(rotation, refusing, events);
         }
         self.advance_waiting_elections(ts);
+    }
+
+    /// Hands the key over to `rotation`, due, or once handovers to an address alone are refused (`refusing`) refuses
+    /// one naming no ML-DSA-65 key id; either way no rotation is left pending.
+    pub(crate) fn rotate_to(&mut self, rotation: PendingRotation, refusing: bool, events: &mut Events) {
+        if refusing && rotation.pq_key_id.is_none() {
+            events.push(self.refuse_handover(rotation));
+        } else {
+            // A rotation is recorded only beside a recorded operator, which is never removed. Before `V108` an
+            // address alone moves the key with no ML-DSA-65 key, as the pair it names.
+            let operator = self.operator.as_mut().expect("a rotation needs a recorded operator");
+            operator.address = rotation.address;
+            operator.pq_key_id = rotation.pq_key_id;
+            self.operator_bounds.rotations += 1;
+        }
+        self.operator_bounds.rotation = None;
     }
 
     /// The refusal of `rotation`, a handover to another address naming no ML-DSA-65 key id from `V108`, once the

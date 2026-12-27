@@ -246,6 +246,10 @@ fn waiting_elections_due_together_refuse_an_address_alone_and_hand_over_the_last
     assert_eq!((operator.address, operator.pq_key_id), (key(SECOND_SEED), Some(pq_id(SECOND_SEED))));
     assert_eq!(h.engine.operator_candidate(), Some(candidate(SECOND_SEED)));
     assert_eq!(h.engine.due_operator(h.ts), None, "nothing more is due");
+    // Unit by unit, the refusal is emitted as its election is read, and the seat skips the refused one.
+    let stepped = crate::common::micro::replay_both_ways(&h.log);
+    let begins = stepped.iter().map(|command| command.units_in(engine_core::machine::Phase::Begin)).max();
+    assert!(begins > Some(2), "the command reads each due election in a unit of its own: {begins:?}");
 }
 
 #[test]
@@ -265,6 +269,31 @@ fn waiting_elections_due_together_name_the_pair_the_walk_leaves_when_the_last_na
     assert!(events.iter().any(|event| matches!(event, Event::ElectionRefused { epoch: 2, .. })), "{events:?}");
     let operator = h.engine.operator().copied().expect("an operator");
     assert_eq!((operator.address, operator.pq_key_id), (key(FIRST_SEED), Some(pq_id(FIRST_SEED))));
+}
+
+#[test]
+fn a_reading_whose_pair_drops_its_ml_dsa_key_id_is_refused() {
+    use crate::common::micro::{at_phase, copy, with_walk};
+    use engine_core::command::Sequenced;
+    use engine_core::machine::{CommandInput, Phase, StepError};
+    let mut h = rotating_at(ProtocolVersion::V111);
+    let first_at = h.ts + REGISTRY_NOTICE_MS;
+    elect(&mut h, 1, FIRST_SEED, Some(pq_id(FIRST_SEED)), first_at);
+    elect(&mut h, 2, SECOND_SEED, None, first_at + 60_000);
+    h.advance_to(first_at + 60_000);
+    finalised(&mut h, first_at + 60_000);
+    let mut engine = copy(&h.engine);
+    let input = CommandInput::new(Sequenced { seq: h.log.len() as u64, ts: h.ts, cmd: Command::Tick }, None);
+    let begin = at_phase(&mut engine, &input, Phase::Begin);
+    // The first unit reads the first election, whose pair the reading now holds.
+    let (honest, _) = engine.step(begin, &input).expect("the first unit of Begin");
+    let encoded: serde_json::Value = serde_json::from_slice(&honest.encode()).expect("it encodes as JSON");
+    let mut walk = encoded["program"]["locals"]["elections"].clone();
+    assert_eq!(walk["read"]["pair"][1], serde_json::json!(pq_id(FIRST_SEED)), "{walk}");
+    walk["read"]["pair"][1] = serde_json::Value::Null;
+    let refused = engine.step(with_walk(&honest, "elections", &walk), &input).map(|(_, report)| report);
+    assert_eq!(refused, Err(StepError::Malformed), "a pair with no ML-DSA-65 key id once an address alone is refused");
+    engine.step(honest, &input).expect("the reading the first unit left");
 }
 
 // ── Helpers ──

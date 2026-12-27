@@ -131,6 +131,8 @@ fn dev_scenario_inputs_past_their_caps_are_refused_and_six_queued_elections_appl
     assert_eq!(restarted.engine.state_root(), root);
     let mut replayed = replay(&log_entries(&dir)).expect("the log replays").engine;
     assert_eq!(replayed.state_root(), root);
+    // `engine replay --micro-steps` runs every command again unit by unit, the six elections one a unit.
+    crate::micro_steps::replay_scenario(&dir).expect("every command replays unit by unit");
 }
 
 // ── Helpers ──

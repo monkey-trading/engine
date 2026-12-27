@@ -4,7 +4,6 @@
 //! operations, so the two agree wherever both are built from one state.
 
 use std::collections::BTreeSet;
-use std::ops::Bound::{self, Excluded, Included, Unbounded};
 
 use serde::{Deserialize, Serialize};
 
@@ -197,15 +196,26 @@ impl ReceiptCoverage {
 
     /// Retires only the newly covered block prefix; later finalised receipts still contribute. Each covered id left
     /// missing is recorded at `seq`.
+    #[cfg(test)]
     pub(crate) fn cover_deposits_through(&mut self, block: u64, seq: u64) {
+        while self.cover_next(block, seq) {}
+    }
+
+    /// Takes the first live receipt above the frontier at or below `block`, the frontier advance's next, out of those
+    /// above it, its id going missing at `seq`. Returns whether one was there.
+    pub(crate) fn cover_next(&mut self, block: u64, seq: u64) -> bool {
+        let Some(reference) = self.next_covered(block) else { return false };
+        let (id, amount) = self.above.remove(&reference).expect("found above");
+        self.totals.held_receipts -= amount;
+        self.drop_live_id(id, &reference, amount, seq);
+        true
+    }
+
+    /// The first live receipt above the frontier at or below `block`, which a frontier advance to it covers next.
+    fn next_covered(&self, block: u64) -> Option<String> {
         let next = block.checked_add(1).expect("custody frontier excludes the maximum block");
         let next = format!("{next:020}:");
-        while let Some((reference, _)) = self.above.first_key_value().filter(|(reference, _)| **reference < next) {
-            let reference = reference.clone();
-            let (id, amount) = self.above.remove(&reference).expect("found above");
-            self.totals.held_receipts -= amount;
-            self.drop_live_id(id, &reference, amount, seq);
-        }
+        self.above.first_in(..next).map(|(reference, _)| reference.clone())
     }
 
     /// Records a live receipt above the finalised frontier, displacing any id mapping the reference held. Ids between
@@ -364,7 +374,8 @@ impl ReceiptCoverage {
         }
     }
 
-    /// The highest vault deposit id a live receipt holds, or `None` while none do.
+    /// The highest vault deposit id a live receipt holds, or `None` while none do: recorded, so a step's witness gives
+    /// the receipts at it, which the exit terms' refresh admits a resumed walk by (`refresh`).
     pub(super) fn live_max(&self) -> Option<u64> {
         self.by_id.last_key_value().map(|(id, _)| *id)
     }
@@ -373,44 +384,44 @@ impl ReceiptCoverage {
     /// principal; ids a reversal leaves past it leave. Each entry crosses once per move of the highest live id across
     /// it.
     pub(crate) fn track_live_max(&mut self) {
-        let max = self.live_max();
-        if max == self.totals.tracked_max {
+        let to = self.live_max();
+        if to == self.totals.tracked_max {
             return;
         }
-        let sum = |coverage: &Self, range: (Bound<u64>, Bound<u64>)| -> Fixed {
-            coverage.unheld.range(range).map(|(_, unheld)| unheld.amount).sum()
-        };
-        let crossed: Fixed = match (self.totals.tracked_max, max) {
-            (Some(old), Some(new)) if new > old => sum(self, (Excluded(old), Included(new))),
-            (Some(old), Some(new)) => -sum(self, (Excluded(new), Included(old))),
-            (None, Some(new)) => sum(self, (Unbounded, Included(new))),
-            (Some(old), None) => -sum(self, (Unbounded, Included(old))),
-            (None, None) => Fixed::ZERO,
-        };
-        self.totals.excluded_unheld -= crossed;
-        self.totals.tracked_max = max;
+        let (mut after, mut crossed) = (None, Fixed::ZERO);
+        while let Some((id, amount)) = self.crossed_after(to, after) {
+            (after, crossed) = (Some(id), crossed + amount);
+        }
+        self.finish_crossing(to, crossed);
     }
-
     /// Forgets missing ids below the finalised base: every id below it is settled, so neither the runs nor their
     /// reserved principal may grow with history.
     pub(crate) fn prune_below(&mut self, base: u64) {
+        while self.prune_next(base) {}
+    }
+
+    /// Takes the first run, then the first recorded principal, below `base`, each runs before any principal: a run
+    /// reaching the base keeps its rest. Returns whether there was one.
+    pub(super) fn prune_next(&mut self, base: u64) -> bool {
         if base == 0 {
-            return;
+            return false;
         }
-        // Each run and principal below the base is taken one seek at a time; a run reaching the base keeps its rest.
-        while let Some((s, e)) = self.missing.first_in(..base).map(|(s, e)| (*s, *e)) {
+        if let Some((s, e)) = self.missing.first_in(..base).map(|(s, e)| (*s, *e)) {
             self.missing.remove(&s);
             if e >= base {
                 self.missing.insert(base, e);
             }
+            return true;
         }
-        while let Some((id, amount)) = self.unheld.first_in(..base).map(|(id, unheld)| (*id, unheld.amount)) {
-            self.unheld.remove(&id);
-            self.totals.unheld_total -= amount;
-            if self.totals.tracked_max.is_none_or(|max| id > max) {
-                self.totals.excluded_unheld -= amount;
-            }
+        let Some((id, amount)) = self.unheld.first_in(..base).map(|(id, unheld)| (*id, unheld.amount)) else {
+            return false;
+        };
+        self.unheld.remove(&id);
+        self.totals.unheld_total -= amount;
+        if self.totals.tracked_max.is_none_or(|max| id > max) {
+            self.totals.excluded_unheld -= amount;
         }
+        true
     }
 
     /// The exit's deposit cursor, one past the highest vault deposit id a live receipt holds, the gaps below it, the

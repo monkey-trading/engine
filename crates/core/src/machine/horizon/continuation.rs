@@ -142,9 +142,9 @@ impl Continuation {
 
     /// Whether the guard's part of the continuation, at `phase`, is one a unit resumes from: what a finished timeline
     /// left only after its phase; a deferral named only by the return, at the start of the boundary after the one the
-    /// timeline stands at; INIT's point from the command's first phase on and the latest boundary's the start of a
-    /// boundary the timeline has reached until the guard fires; and once it fires, only the halt or, deferring, the
-    /// timeline's phase.
+    /// timeline stands at; INIT's point once the command's first phase has had its first unit (`Continuation::begun`)
+    /// and the latest boundary's the start of a boundary the timeline has reached until the guard fires; and once it
+    /// fires, only the halt or, deferring, the timeline's phase.
     pub(in crate::machine) fn horizon_fits(&self, phase: Phase) -> bool {
         let left_fits = self
             .program
@@ -163,7 +163,7 @@ impl Continuation {
                     && digest_fits(&point.digest)
                     && (guard.fired || point.started() <= started)
             });
-            phase > Phase::Begin
+            self.begun()
                 && guard.init.well_formed(Phase::Begin)
                 && digest_fits(&guard.init.digest)
                 && boundary_fits

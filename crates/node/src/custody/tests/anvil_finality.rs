@@ -143,6 +143,8 @@ async fn anvil_confirmation_finality_scenario() {
     assert!(alerts[0].contains("ERROR"));
     assert_eq!(node.read(move |e| e.accounts()[&trader].unfinalised_deposits).await, usdc("0"));
     node.stop().await;
+    // `engine replay --micro-steps` runs every command again unit by unit, to its events, digest and roots.
+    crate::micro_steps::replay_scenario(&dir.join("log")).expect("every command replays unit by unit");
 }
 
 /// Polls until the watcher has nothing left to read; each poll reads one bounded batch.

@@ -246,6 +246,8 @@ impl Engine {
             filled_accounts: _,
             admin_walks: _,
             migration: _,
+            deferred_repayment: _,
+            terms_stale: _,
             // The machine's horizon and what its guard keeps, which no state holds.
             horizon: _,
             restore_states: _,

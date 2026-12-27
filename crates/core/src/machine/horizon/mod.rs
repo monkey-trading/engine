@@ -26,6 +26,14 @@
 //! `Engine::step` keeps the engine's state at a restore point only where the bound says the room could run out,
 //! and `catch_up_pending` asks for `Tick`s first only where it says a deferral could fall, so the bound must never
 //! fall below the actual count, which the tests hold it to.
+//!
+//! From `V120` a command's unit count is observable at the horizon: a command whose units reach it is deferred or
+//! refused, where one whose units stop short of it applies. So a change that only splits a command's work into more
+//! units ships without a protocol version only when no log at the release horizon, `TRACE_HORIZON`, can reach the
+//! difference. The custody, governance and carry commands' walks, one receipt, move, election or entry a unit, are
+//! such a change: a command applies differently under them only within their extra units of the horizon, which no
+//! log can reach. The development-only `short-horizon` build, whose horizon is 2^8 units and which a production build
+//! refuses, does reach it: a frontier advance over about 240 receipts there is refused where it applied before them.
 
 mod bound;
 mod continuation;

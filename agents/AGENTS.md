@@ -321,10 +321,18 @@ an index: load only the rule whose hint matches the current action.
   `governance/voted.rs`), and the binary settlement's expiries past, found in order and marked one a unit
   (`binary/windows.rs`), its holders, then the debts of those paid that are flat and owe, each bet sold back one a
   unit (`binary/settle.rs`, `closeout/`), from `V16` to `V53` a `SetParams`' clamp of each account's toxicity history,
-  in a phase after the command acts, its place the frame's cursor (`markouts.rs`, `tests/toxicity.rs`), each walk's
-  state in `apply`'s locals and checked
-  before a unit resumes it (`Engine::admits`), with the payouts' tree kept as its frontier (`binary/payouts.rs`), and a
-  walk's next member read by `TrackedMap::next_after`; and from #1873 a phase's nested walks, each a task on the
+  in a phase after the command acts, its place the frame's cursor (`markouts.rs`, `tests/toxicity.rs`), from #1874, with
+  the custody indexes committed, a finalised frontier's covered receipts (`deposits/frontier.rs`), a reorganisation's
+  moves, each checked before any applies (`deposits/reorganisation.rs`), and at the end of each custody command that
+  changed a receipt or the frontier the exit terms' refresh, each missing run and recorded principal below the base,
+  each principal the exclusion crosses, then each gap by the naming walk `V119`'s build runs, its naming held to one an
+  honest walk leaves (`custody_indexes/refresh.rs` over `naming.rs`, `ReceiptCoverage::admits_naming`), and with the
+  indexes committed or not a credit's repayment of the write-offs kept against its deposit (`deposits/write_offs.rs`),
+  the elections due before a command (`election/due.rs`) and a carried part's entries (`carry/walk.rs`), the custody
+  walks and a carried part's before the dispatch's nested walks and the refresh and repayment after them
+  (`machine/program.rs`, `Engine::custody_dispatch`), each walk's state in `apply`'s locals and checked before a unit
+  resumes it (`Engine::admits`), with the payouts' tree kept as its frontier (`binary/payouts.rs`), and a walk's next
+  member read by `TrackedMap::next_after`; and from #1873 a phase's nested walks, each a task on the
   continuation's work stack (`machine/work/`, its checks in `shape.rs`): a price's consequences (`marks.rs::Indices`:
   guaranteed stops, resting orders one a unit, `execution/trigger.rs`, level rounds whose candidates are taken one a
   unit, `levels/trigger.rs`, a reopening's orders, levels and closes, `pre_open/reopen.rs`, then close-outs, one account
@@ -381,10 +389,10 @@ an index: load only the rule whose hint matches the current action.
   whose declared buffers are an admin command's last event and a multi-order's group, held across its legs' units
   (`tests/micro_steps.rs` and `tests/micro_steps/`, whose `mass.rs` holds a crash and a stress change, and
   `timeline_mass.rs` a weekend gap's start, a cash dividend and a two-for-one split, on the launch book to unit reads
-  that do not grow with the book, `tests/resumable_walks.rs` and `tests/binaries/micro_steps.rs`,
+  that do not grow with the book, `tests/resumable_walks.rs`, `tests/resumable_custody.rs` and `tests/binaries/micro_steps.rs`,
   `tests/corporate_actions/support.rs` runs each of its ticks whole and unit by unit, and `tests/reference_logs.rs`
-  replays every log unit by unit; `mass_events_benchmark`'s staking close, notes' accrual, `SetParams` and binary
-  settlement hold
+  replays every log unit by unit; `mass_events_benchmark`'s staking close, notes' accrual, `SetParams`, binary
+  settlement, and the frontier advance and a credit past a gap over 100,000 receipts, hold
   each unit of their walks to every listed market and 64 entries of reads); from `V116` a micro-step's complete witness (`witness/`):
   each side lists the addresses (and keys at a walk's head) a step reads, the witness gives their union closed over
   standing families (owner from the sub-account leaf, the owner's sub-accounts derived from the factory in index order
@@ -402,8 +410,8 @@ an index: load only the rule whose hint matches the current action.
   checks the part against the claim's root, every leaf the given engine encodes and every leaf the closure, the
   markets and the lists need, runs `Engine::step`, checks each read against its kind's classes (`witness/classes.rs`:
   whole, address-keyed, market-keyed, point lookup, walked, contiguous queue, emptiness by committed count, scan),
-  writes the changes into the part, refuses a custody change (from `V119` one to the receipt coverage or a legacy
-  count, the withdrawal queue's tickets and head and the custody state leaf given and written, until #1874), a unit of an
+  writes the changes into the part, refuses a custody change (from `V119` one to the receipt coverage, a legacy
+  count or the exit terms, the withdrawal queue's tickets and head and the custody state leaf given and written, until #1874), a unit of an
   activation's walks (`WitnessError::Activation`: no root before `V116` bounds an account's orders or markouts, the
   owner's decision on #1868, `V114`'s relayout, which an activation from before it runs first, and `V119`'s custody
   build), custody indexes that do not match the version (`V119`) and an entry no leaf binds (a position at a binary or the notes' market, a bet elsewhere, levels or open

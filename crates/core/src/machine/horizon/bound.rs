@@ -1,6 +1,7 @@
 //! An upper bound on a command's units from the engine's full state, which decides only what `apply` and
 //! `Engine::step` spend: whether a command is counted before it runs, and where a step keeps the state at a restore
-//! point. It reads counts the engine keeps or finds in one pass over the markets, never the accounts.
+//! point. It reads counts the engine keeps or finds in one pass over the markets, and of the accounts only the kept
+//! deposits of those the command credits.
 //!
 //! A command's units are its input's chunks, its phases' units, the drains of its events and the halt. Every walk
 //! takes a member of the state a unit, and each member visited emits events of bounded size, so the units of one
@@ -13,13 +14,19 @@
 //! market's prices up to twice more in the pass its own action takes (`Advance`), as a listing it forces and as a
 //! market converting at an FX market it walks, each walk at most two rounds past the moves the command shares; every
 //! command makes at least three passes, whose allowance covers them. The input's entries, which a custody or carry
-//! command walks, are bounded by its encoded size.
+//! command walks, are bounded by its encoded size. The walks a command's own action runs once, outside the passes,
+//! take the elections waiting behind the last, which its first phase takes one a unit; for a custody command, the
+//! receipts above the finalised frontier, which its advance covers one a unit, and the missing runs, recorded
+//! principals and gaps the exit terms' refresh forgets, crosses or names, by the committed custody indexes' counts;
+//! and the kept deposits a credit's repayment walks, by those of the accounts the command credits.
 
 use crate::bounds::{MAX_COMMAND_BYTES, encoded_len};
 use crate::command::{Command, Sequenced};
 use crate::corporate::MAX_CATCH_UP_BOUNDARIES;
+use crate::deposits::{DepositBeneficiary, DepositReceipt};
 use crate::engine::Engine;
-use crate::machine::INPUT_CHUNK;
+use crate::machine::{INPUT_CHUNK, changes_receipts};
+use crate::merkle::MAX_EXIT_GAPS;
 use crate::notes::{MAX_NOTE_EPOCHS_PER_COMMAND, MAX_PAYMENTS_PER_COMMAND};
 use crate::protocol::ProtocolVersion;
 use crate::types::Millis;
@@ -69,7 +76,8 @@ impl Engine {
         let taken = (self.markets.len() as u64).saturating_mul(ROUND_CANDIDATES_PER_MARKET).saturating_add(candidates);
         let rounds = taken.saturating_mul(self.level_rounds(candidates)).saturating_mul(UNITS_PER_ROUND_CANDIDATE);
         let pass = self.members(positions).saturating_mul(UNITS_PER_MEMBER).saturating_add(rounds);
-        pass.saturating_mul(passes).saturating_add(input).saturating_add(fixed)
+        let once = self.walked_once(&sequenced.cmd).saturating_mul(UNITS_PER_MEMBER);
+        pass.saturating_mul(passes).saturating_add(once).saturating_add(input).saturating_add(fixed)
     }
 
     /// The positions held, from the holders index where it is built.
@@ -125,7 +133,7 @@ impl Engine {
 
     /// The members of the state a pass may visit: the accounts and each one's positions, levels, resting orders and
     /// bets, the markouts, the markets, and the entries of each keyed collection a walk takes one of a unit. Records
-    /// kept but walked by no unit, such as every deposit receipt, are left out.
+    /// kept but walked by no unit in a pass, such as every deposit receipt, are left out.
     fn members(&self, positions: u64) -> u64 {
         let markets: usize =
             self.markets.values().map(|market| 1 + market.resting.len() + market.binary_holders.len()).sum();
@@ -143,6 +151,34 @@ impl Engine {
             notes,
         ];
         held.saturating_add((markets + keyed.iter().sum::<usize>()) as u64)
+    }
+
+    /// The members the walks of `cmd`'s first phase and own action take once: the elections waiting behind the last;
+    /// for a custody command, the receipts above the finalised frontier, the missing runs, the recorded principals and
+    /// the gaps the exit terms name; and the kept deposits its repayments walk (`Engine::repayment_members`).
+    fn walked_once(&self, cmd: &Command) -> u64 {
+        let custody = self.custody_indexes.as_ref().filter(|_| changes_receipts(cmd)).map_or(0, |custody| {
+            let coverage = &custody.coverage;
+            coverage.above.len() + coverage.missing.len() + coverage.unheld.len() + MAX_EXIT_GAPS
+        });
+        let elections = self.operator_election.waiting.len();
+        ((custody + elections) as u64).saturating_add(self.repayment_members(cmd))
+    }
+
+    /// The kept deposits `cmd`'s repayments may walk, three times each, to find, repay and move them: those of the
+    /// account its credit credits, or of each account a reorganisation's moves credit again.
+    fn repayment_members(&self, cmd: &Command) -> u64 {
+        let kept = |receipt: &DepositReceipt| match receipt.beneficiary {
+            DepositBeneficiary::Trader { account } => {
+                self.reversed_deposits.get(&account).map_or(0, |reversed| reversed.deposits.len() as u64)
+            }
+            DepositBeneficiary::House => 0,
+        };
+        let walked: u64 = match cmd {
+            Command::CustodyReorganisation { moves } => moves.iter().map(|walk| kept(&walk.replacement)).sum(),
+            _ => self.repaying_receipt(cmd).map_or(0, |receipt| kept(&receipt)),
+        };
+        walked.saturating_mul(3)
     }
 
     /// The catch-up boundaries a command stamped `ts` may walk, the one at its stamp among them: each rollover due,

@@ -11,10 +11,10 @@ impl Continuation {
     /// kind and within what it walks, an emission close within its budget, each other walk under way only in its own
     /// phase, an admin command's last event held back exactly from its first phase to the stress refresh, no fills
     /// noted before the command begins, the phase's nested walks ones a unit resumes from (`work::Work::fits`), the
-    /// first the walk its command sets off (`work::Work::runs_for`) and none while a passed change's own walk is under
-    /// way, a multi-order's events held only while its legs are under way, an activation's migration alone and where
-    /// its command applies it (`Continuation::migration_fits`), every count far from overflow, and from `V120` the
-    /// horizon guard's part (`Continuation::horizon_fits`).
+    /// first the walk its command sets off (`work::Work::runs_for`) and none while a walk of the dispatch's own is under
+    /// way (`Locals::dispatch_walk`), a multi-order's events held only while its legs are under way, an activation's
+    /// migration alone and where its command applies it (`Continuation::migration_fits`), every count far from
+    /// overflow, and from `V120` the horizon guard's part (`Continuation::horizon_fits`).
     pub(in crate::machine) fn well_formed(&self, input: &CommandInput) -> bool {
         let [frame] = self.program.frames.as_slice() else { return false };
         let bounded = |at: u64, bound: usize| at.checked_add(frame.left) == Some(bound as u64);
@@ -38,20 +38,19 @@ impl Continuation {
         let next = (frame.phase == Phase::EmissionAllocate)
             .then(|| frame.cursor.map_or(0, |cursor| if let Cursor::Index(at) = cursor { at as usize } else { 0 }));
         let emission_fits = self.program.locals.emission.as_ref().is_none_or(|close| close.allocatable(next));
-        // An admin command holds its last event back from its first phase until the stress refresh takes it.
+        // An admin command holds its last event back from its first phase's first unit until the stress refresh takes
+        // it: a `Begin` taking waiting elections has had that unit (`Continuation::begun`).
         let earlier = &self.stream.earlier;
-        let held_back =
-            is_admin(&input.sequenced().cmd) && Phase::Begin < frame.phase && frame.phase <= Phase::StressBegin;
+        let held_back = is_admin(&input.sequenced().cmd) && self.begun() && frame.phase <= Phase::StressBegin;
         let hold_fits = earlier.hold_back == held_back && (earlier.held.is_none() || earlier.hold_back);
         let fills_fit = self.filled_accounts.is_empty() || frame.phase > Phase::Begin;
         let walks_fit = self.program.locals.walks_fit(frame.phase, &input.sequenced().cmd);
         // The phase's walks are ones it starts, each waiting on the next, the last one a unit ends at; only a
         // multi-order's command runs its legs.
         let work = &self.program.work;
-        // A passed change's own walk runs before its action sets off any.
         let work_fits = work.fits(frame.phase, earlier.group.is_some())
             && work.runs_for(frame.phase, &input.sequenced().cmd)
-            && (self.program.locals.voted.is_none() || work.is_empty());
+            && (!self.program.locals.dispatch_walk() || work.is_empty());
         let migration_fits = self.migration_fits(frame.phase, input.sequenced());
         // Every count a unit moves on stays far from overflow, and the open chunk within its 64 KiB.
         let counts_fit = [self.units, self.stream.events, self.digest.len].iter().all(|count| *count < u64::MAX / 2)
@@ -68,5 +67,12 @@ impl Continuation {
             && migration_fits
             && self.horizon_fits(frame.phase)
             && (self.halted.is_none() || frame.phase == Phase::Finish)
+    }
+
+    /// Whether the command's first phase has had its first unit: it is past `Begin`, or `Begin` is taking the elections
+    /// waiting behind the last, which its first unit started.
+    pub(in crate::machine) fn begun(&self) -> bool {
+        let phase = self.program.phase();
+        Phase::Begin < phase || (phase == Phase::Begin && self.program.locals.elections.is_some())
     }
 }

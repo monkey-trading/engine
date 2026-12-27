@@ -127,6 +127,7 @@ fn a_command_after_two_caught_up_elections_are_due_is_the_seconds() {
     assert_eq!(h.engine.operator_candidate(), Some(candidate(SECOND_SEED)));
     assert_eq!(signed_by(&mut h, FIRST_SEED), Some(Event::AdminRejected { reason: "invalid signature".into() }));
     assert_eq!(h.engine.operator_bounds().rotation, None);
+    replays_taking_elections_a_unit(&h);
 }
 
 /// A catch-up mirrors three elections before the first takes effect: the chain seated the first and the
@@ -220,6 +221,7 @@ fn three_caught_up_elections_take_effect_in_turn() {
         assert_eq!(named(&h), seeds.map(|later| later > seed), "after day {day}");
     }
     assert!(h.engine.operator_election().waiting.is_empty());
+    replays_taking_elections_a_unit(&h);
 }
 
 /// Elections waiting in turn and a daily turn whose boundary has come hand over in one command, the
@@ -370,4 +372,97 @@ fn key(seed: u8) -> AccountId {
 
 fn candidate(seed: u8) -> AccountId {
     AccountId([seed; 20])
+}
+
+/// Replays `h`'s log whole and unit by unit to the same events, roots and digests: a command that takes waiting
+/// elections takes each one a unit in its `Begin`.
+fn replays_taking_elections_a_unit(h: &Harness) {
+    let stepped = common::micro::replay_both_ways(&h.log);
+    let begins = stepped.iter().map(|command| command.units_in(engine_core::machine::Phase::Begin)).max();
+    assert!(begins > Some(2), "a command reads each waiting election in a unit of its own: {begins:?}");
+}
+
+/// A walk of the elections due naming a place no unit can go on from is refused before it changes anything, and the
+/// walk the first unit starts steps.
+#[test]
+fn a_walk_of_the_elections_no_unit_can_go_on_from_is_refused() {
+    use common::micro::{at_phase, copy, with_walk};
+    use engine_core::command::Sequenced;
+    use engine_core::machine::{CommandInput, Phase, StepError};
+    use serde_json::json;
+    let mut h = rotating(ProtocolVersion::V88);
+    let logged = h.ts;
+    elect(&mut h, 1, FIRST_SEED, key(FIRST_SEED), logged - 2 * DAY_MS);
+    h.advance_to(logged + 1);
+    elect(&mut h, 2, SECOND_SEED, key(SECOND_SEED), logged - DAY_MS);
+    let now = h.ts;
+    finalised(&mut h, now);
+    h.advance_to(logged + 1 + NOTICE_MS + 60_000);
+    let waiting = h.engine.operator_election().waiting.len() as u64;
+    assert_eq!(waiting, 1, "the first waits behind the last");
+    let operator = h.engine.operator().expect("an operator").address;
+    let mut engine = copy(&h.engine);
+    let input = CommandInput::new(Sequenced { seq: h.log.len() as u64, ts: h.ts, cmd: Command::Tick }, None);
+    let begin = at_phase(&mut engine, &input, Phase::Begin);
+    // The first unit of `Begin` reads the first waiting election, and the next goes on from there.
+    let (honest, _) = engine.step(begin, &input).expect("the first unit of Begin");
+    let root = engine.state_root();
+    let cases = [
+        (
+            "a read past the last election",
+            json!({ "read": { "at": waiting + 2, "taken": 0, "pair": [operator, null] } }),
+        ),
+        ("more taken than read", json!({ "read": { "at": 0, "taken": 1, "pair": [operator, null] } })),
+        ("a read with no pair beside a recorded operator", json!({ "read": { "at": 0, "taken": 0 } })),
+        (
+            "a read whose pair is not the operator's while an address alone is handed over",
+            json!({ "read": { "at": 1, "taken": 1, "latest": 0, "pair": [key(SECOND_SEED), null] } }),
+        ),
+        ("a seat among more than wait", json!({ "seat": { "at": 1, "taken": waiting + 1 } })),
+        ("more dropped than wait", json!({ "drop": { "left": waiting + 1 } })),
+    ];
+    for (case, walk) in cases {
+        let refused = engine.step(with_walk(&honest, "elections", &walk), &input).map(|(_, report)| report);
+        assert_eq!(refused, Err(StepError::Malformed), "{case}");
+        assert_eq!(engine.state_root(), root, "{case} changes nothing");
+    }
+    engine.step(honest, &input).expect("the walk the first unit left");
+}
+
+/// A reading whose latest election is the last, not yet due, is refused, and the reading an honest unit left steps.
+#[test]
+fn a_reading_whose_latest_is_not_yet_due_is_refused() {
+    use common::micro::{at_phase, copy, with_walk};
+    use engine_core::command::Sequenced;
+    use engine_core::machine::{CommandInput, Phase, StepError};
+    let mut h = rotating(ProtocolVersion::V88);
+    let logged = h.ts;
+    elect(&mut h, 1, FIRST_SEED, key(FIRST_SEED), logged - 2 * DAY_MS);
+    h.advance_to(logged + 1);
+    elect(&mut h, 2, SECOND_SEED, key(SECOND_SEED), logged + 30 * DAY_MS);
+    let now = h.ts;
+    finalised(&mut h, now);
+    h.advance_to(logged + 1 + NOTICE_MS + 60_000);
+    assert_eq!(h.engine.operator_election().waiting.len(), 1, "the first waits behind the last");
+    let mut engine = copy(&h.engine);
+    let input = CommandInput::new(Sequenced { seq: h.log.len() as u64, ts: h.ts, cmd: Command::Tick }, None);
+    let mut honest = at_phase(&mut engine, &input, Phase::Begin);
+    // The units of `Begin` read the first waiting election, due, then the last, not yet due, which ends the run.
+    let reading = loop {
+        honest = engine.step(honest, &input).expect("an honest unit of Begin").0;
+        let encoded: serde_json::Value = serde_json::from_slice(&honest.encode()).expect("it encodes as JSON");
+        let reading = encoded["program"]["locals"]["elections"]["read"].clone();
+        assert!(reading.is_object(), "the walk reads until the run ends: {encoded}");
+        if reading["run_ended"] == serde_json::json!(true) {
+            break reading;
+        }
+    };
+    assert_eq!(reading["latest"], serde_json::json!(0), "{reading}");
+    let mut edited = reading.clone();
+    edited["latest"] = serde_json::json!(1);
+    let root = engine.state_root();
+    let refused = engine.step(with_walk(&honest, "elections", &serde_json::json!({ "read": edited })), &input);
+    assert_eq!(refused.map(|(_, report)| report), Err(StepError::Malformed));
+    assert_eq!(engine.state_root(), root);
+    engine.step(honest, &input).expect("the reading the last unit left");
 }

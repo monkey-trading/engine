@@ -405,6 +405,10 @@ deposits="$(jq -c 'select(.entry == "command" and ((.cmd.type == "custody_deposi
 # Read the whole verdict first: an early `grep -q` exit would break the replay's pipe.
 "$engine" replay --log "$work/log" >"$work/replay.out" || fail "the log does not replay"
 grep -q '^verified' "$work/replay.out" || fail "the log does not replay"
+# Unit by unit, as a replay dispute dissects each command: the frontier advances, reorganisations and repayments a
+# receipt, move or kept deposit a unit, to the events, digests and roots the log holds.
+"$engine" replay --log "$work/log" --micro-steps >"$work/micro-steps.out" || fail "the log does not replay unit by unit"
+grep -q '^micro-steps verified' "$work/micro-steps.out" || fail "the log does not replay unit by unit"
 # Restarts, the rescan, and the reorg are all expected: none of them may raise an alert.
 if [[ "${RPC_QUORUM_SCENARIO:-0}" == "1" || "${ACCESS_ENFORCEMENT_SCENARIO:-0}" == "1" ]]; then
   allowed_alerts='custody_rpc_provider_failed|custody_rpc_provider_disagreed|custody_rpc_quorum_lost|custody_rpc_failed'

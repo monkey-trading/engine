@@ -68,12 +68,15 @@ fn a_credit_past_reversed_receipts_the_build_took_reads_a_bounded_number_of_runs
     let derived = terms(&mut h.engine);
     h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V119 });
     assert_eq!(terms(&mut h.engine), derived, "the built coverage gives the derived one's terms");
-    // A credit past them all opens no span over the runs the build left: it reads a few runs, not one a reversal.
+    // A credit past them all opens no span over the runs the build left: no unit reads more than a few runs, not one a
+    // reversal, while the exit terms' refresh after it names the gaps one a unit.
     let fresh = receipt(2 * RECEIPTS + 1, 2_000, 0x61, 0xf0, client.account, "10");
     let sequenced = Sequenced { seq: h.log.len() as u64, ts: h.ts, cmd: credit_cmd(&h, &fresh, client.account) };
     let reads = unit_reads(&mut decoded(&h.engine), &sequenced);
-    let runs = reads.iter().flat_map(|(_, reads)| reads).filter(|read| read.collection == "custody_missing").count();
-    assert!(runs <= MAX_RUN_READS, "{runs} reads of the missing runs");
+    let runs =
+        |reads: &[engine_core::machine::Read]| reads.iter().filter(|read| read.collection == "custody_missing").count();
+    let most = reads.iter().map(|(_, reads)| runs(reads)).max().expect("the credit runs a unit");
+    assert!(most <= MAX_RUN_READS, "{most} reads of the missing runs in one unit");
     let events = h.engine.apply(&sequenced).expect("in sequence");
     assert_eq!(rejected(&events), None, "{events:?}");
     h.log.push(sequenced);

@@ -40,6 +40,7 @@ use crate::awards::Award;
 use crate::emissions::{Emissions, TokenUnits};
 use crate::engine::Engine;
 use crate::event::Events;
+use crate::machine::Progress;
 use crate::merkle::Witness;
 use crate::protocol::ProtocolVersion;
 use crate::staking::StakingCheckpoint;
@@ -48,6 +49,8 @@ use crate::types::AccountId;
 mod apply;
 mod build;
 mod frontier;
+mod walk;
+pub(crate) use walk::CarryWalk;
 
 /// The most entries one entitlement, stake or award part carries, so each command's proofs stay bounded.
 pub const MAX_CARRY_ENTRIES: usize = 128;
@@ -84,6 +87,13 @@ pub enum CarryPart {
     },
     /// Last: checks every total, then takes the source's emissions and staking frontier.
     End,
+}
+
+impl CarryPart {
+    /// Whether it carries entries, which a micro-step takes one a unit (`walk`).
+    pub(crate) fn has_entries(&self) -> bool {
+        matches!(self, Self::Entitlements { .. } | Self::Stakes { .. } | Self::Awards { .. })
+    }
 }
 
 /// An account's entitlement or stake in base units, with its leaf's siblings in the source root.
@@ -192,10 +202,13 @@ impl Engine {
         }
         match part {
             CarryPart::Begin { source, globals, siblings } => self.carry_begin(source, globals, siblings),
-            CarryPart::Entitlements { entries } => self.carry_entitlements(entries),
-            CarryPart::Stakes { entries } => self.carry_stakes(entries),
-            CarryPart::Awards { awards, next } => self.carry_awards(awards, next.as_ref()),
             CarryPart::End => self.carry_end(events),
+            _ => {
+                let Some(Progress::Done(result)) = self.carry_entries(part, voted, &mut None, false) else {
+                    unreachable!("the live path walks every entry in one call")
+                };
+                result
+            }
         }
     }
 }
