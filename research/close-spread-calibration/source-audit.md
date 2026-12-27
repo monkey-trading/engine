@@ -1,15 +1,16 @@
 <!-- prose-check -->
 # Source audit
 
-This audit separates access to a data source from evidence that is good enough to choose a
-production ceiling. The study has changed no raw observation, and redistributes none.
+A market's close-spread ceiling caps the total spread that a trader pays to close a position. This
+audit separates access to a data source from evidence that is good enough to choose a ceiling for
+production. The study has changed no raw observation, and redistributes none.
 
 ## Bounded acquisition results
 
 The crypto and FX probe batch that the study kept made 18 requests, and received 12,647 bytes of
 response bodies. Nine payloads decoded:
 
-- four sets of five-second bars from Binance;
+- four five-second samples from Binance, each of five one-second bars;
 - three trade snapshots from Coinbase;
 - two order books from Kraken, each one price level deep.
 
@@ -42,7 +43,7 @@ no quotes.
 The new equity samples include current quote records with zero volume, appended to the historical
 bars. One request for historical earnings also returned a current quote from outside its window.
 Those records stay flagged, and must not enter historical returns. The study cleaned no gaps and
-assumed no split adjustment.
+applied no assumed split adjustment. The provider's own basis for adjusting prices is unverified.
 
 Yahoo's metadata gives the exchange's current offset from UTC, which does not settle daylight saving
 time in the past. Each observation therefore needs the IANA time zone rules for its date. None of
@@ -51,9 +52,11 @@ past. None shows the genuine gaps at which dated contracts reopened.
 
 The standalone auditor, `observations.py`, validates the kept manifests and the formats that it
 names explicitly. These include the change in the unit of Binance's archive timestamps. Decoding
-Dukascopy data needs a scale verified for each currency pair, and an anchor for the legacy hour. The
-study does not make up the tick data that is missing. A payload counts as decoded when it passes the
-format checks, which does not mean that its history is fit for calibration.
+Dukascopy data needs a scale verified for each currency pair. It also needs an anchor, which is the
+UTC start of the hour that a legacy tick file covers.
+
+The study does not make up the tick data that is missing. A payload counts as decoded when it passes
+the format checks, which does not mean that its history is fit for calibration.
 
 | Input | Available | Appropriate use | Missing evidence |
 |---|---|---|---|
