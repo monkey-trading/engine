@@ -2043,8 +2043,9 @@ When an exit with a root starts, the vault does the following with the exit term
 4. It reserves the held principal, and refunds none of it.
 5. It reserves a refund for the deposit at each listed missing id below the cursor, if that deposit
    has a payer. The refund is the amount in the vault's own deposit record.
-6. It totals its own records of the deposits in the span that have a payer. It subtracts the
-   receipt principal and the listed ids' refunds from that total. What is left is the remainder.
+6. It totals its own records of every deposit in the span, including booked surpluses. It subtracts
+   the receipt principal, and the listed ids' principal as its own records hold it, from that total.
+   What is left is the remainder.
 7. It reserves the larger of the remainder and the unlisted principal. The vault keeps that reserve
    out of the funds that pay exit claims.
 
@@ -2055,8 +2056,9 @@ its id changes the remainder by the difference. The remainder can therefore be n
 
 [The exit](#the-exit) describes an exit with no root, and the refund of a deposit whose receipt does
 not match the vault's record. When anyone proves such a mismatch, the vault adds the receipt's
-amount back to the remainder of step 6. It also releases a pending or held receipt's reservation. If
-the vault then refunds the deposit, it takes the refunded amount out of the remainder.
+amount back to the remainder of step 6, and takes out the amount that it records at that id. It also
+releases a pending or held receipt's reservation, and refunds the deposit at that id if it has a
+payer.
 
 A credit, a reversal or a replacement reads its own deposit's index entries. Each such instruction
 then refreshes the exit terms. The refresh reads the entries of deposit ids that no receipt holds.
@@ -2211,8 +2213,10 @@ paid from other clients' funds.
 Known limits:
 
 - A faulty or compromised trading server could sign a root during the signing hold. If that root has
-  more than 64 missing ids, the terms list only the lowest 64. A deposit at a missing id that they
-  do not list is neither refunded nor paid as a claim.
+  more than 64 missing ids, the terms list only the lowest 64. A deposit at an unlisted one is
+  neither refunded nor paid as a claim. Its principal stays in the vault, in the reserve of step 7
+  of [the exit terms](#the-exit-terms). A receipt that claims more than the vault records at its id
+  can lower that reserve, until anyone proves the mismatch during the claim window.
 - During a daily turn whose set names two or more members, each withdrawal needs a check by another
   member. The enclave signs a withdrawal only after such a check covers its approval.
   [The log check before withdrawals](#the-log-check-before-withdrawals) describes it.
