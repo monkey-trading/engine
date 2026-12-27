@@ -5861,8 +5861,9 @@ root, the cumulative command prefix and the timestamp there. A root that differs
 `watch_checkpoint_mismatch`.
 
 No entry stands for the seal link, points root, epoch and assignment. For those, the watcher raises
-Warning `watch_checkpoint_unauthenticated`, naming the gap. It reads the vault's record again at
-each poll, so a strike resolves the Warning.
+Warning `watch_checkpoint_unauthenticated`, naming the gap. It reads the vault's record of each warned
+checkpoint again in turn, within each poll's reads. A strike resolves the Warning once a read shows the
+checkpoint gone.
 
 The watcher raises Critical `watch_root_mismatch` and `watch_head_mismatch` where the roots or heads
 differ. It raises Warning `watch_log_missing` where a posting names commands that the copy cannot

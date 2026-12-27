@@ -613,7 +613,8 @@ checkpoint's seal link, points root, epoch and assignment, so those are unchecke
 the `seq` and the gap's first and last sequence numbers.
 
 The copy has passed the `seq`, so it cannot take the entry any more. The watcher reads the vault's
-record again at each poll. The alert resolves once the vault no longer holds the checkpoint.
+record of each warned checkpoint again in turn, within each poll's reads. The alert resolves once a
+read shows that the vault no longer holds the checkpoint.
 
 1. Find the file of the segment that the operator's manifest lists for the `seq`:
 
