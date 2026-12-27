@@ -1,92 +1,121 @@
+<!-- prose-check -->
 # Source audit
 
-This audit distinguishes source access from evidence adequate to select a production ceiling.
-No raw observations have been changed or redistributed by this study.
+This audit separates access to a data source from evidence that is good enough to choose a
+production ceiling. The study has changed no raw observation, and redistributes none.
 
 ## Bounded acquisition results
 
-The retained crypto/FX probe batch received 12,647 body bytes across 18 requests. Nine payloads
-decoded: four five-second Binance bar sets, three Coinbase trade snapshots and two Kraken
-depth-one books. Seven Dukascopy attempts failed during TLS establishment, TrueFX returned
-only whitespace, and FRED returned a date-unbounded CSV prefix that exceeded its cap. These
-are incomplete inputs, not zero volatility or closed sessions. The crypto observations are
-not contemporaneous comparable quotes, and provider timestamps are not client arrival times.
-See [the access manifest](results/source_access_crypto_fx.json) for UTC retrievals, original
-body hashes and explicit outcomes. Original response bodies remain in the ignored audit area.
+The crypto and FX probe batch that the study kept made 18 requests, and received 12,647 bytes of
+response bodies. Nine payloads decoded:
 
-The independent equities/futures acquisition made 48 requests and retained 460,301 body bytes
-plus 35,164 header bytes, below its 1 MB budget. It obtained three-day hourly provider samples
-for all 20 shares and ten explicitly unqualified index/commodity proxies. A JPX CSV range
-contained 19 dated large Nikkei futures settlement records; it was a prefix of a larger file,
-and neither a full-file checksum nor execution timestamps were established. Limited split,
-dividend and earnings records were also captured. These do not establish complete event history.
-The original responses, including failures and prefixes, remain private and unchanged.
-[Coverage](results/source_coverage_equities_futures.csv) and
-[request metadata](results/source_requests_equities_futures.csv) preserve instrument aliases,
-sample dates, timezones, byte counts and retained-body checksums without publishing quotes.
+- four sets of five-second bars from Binance;
+- three trade snapshots from Coinbase;
+- two order books from Kraken, each one price level deep.
 
-The new equity samples include zero-volume current quote records appended to historical bars;
-one historical earnings request also returned an out-of-window current quote. Those records
-remain flagged and must not enter historical returns. No gap cleaning or assumed split
-adjustment was applied. Yahoo's current exchange-offset metadata does not determine historical
-DST; use IANA timezone rules for each observation. None of these small samples establishes
-historical execution-horizon reference divergence or genuine dated-contract reopening gaps.
+Seven requests to Dukascopy failed while setting up TLS, and TrueFX returned only whitespace. FRED
+returned the start of a CSV file with no date limit, and the file exceeded its size cap. These are
+incomplete inputs, and they do not show zero volatility or closed sessions. The crypto observations
+are not quotes taken at the same time that can be compared. A provider's timestamps are not the
+times at which the client received the data.
 
-The standalone `observations.py` auditor validates retained manifests and explicit formats,
-including Binance's archive timestamp-unit transition. Dukascopy decoding requires a verified
-pair-specific scale and a legacy-hour anchor; the missing actual tick data is not fabricated.
-Decoded means a payload passed format checks, not that its history is fit for calibration.
+[The access manifest](results/source_access_crypto_fx.json) records each request's retrieval time
+in UTC, the hash of its original body and its explicit outcome. The original response bodies stay
+in the study's audit area, which the repository does not track.
+
+A separate acquisition for equities and futures made 48 requests. It kept 460,301 bytes of response
+bodies and 35,164 bytes of headers, below its budget of 1 MB. It obtained three days of hourly
+samples from the provider for all 20 shares, and for ten index and commodity proxies that are
+explicitly marked as unqualified.
+
+A CSV range from JPX held 19 dated settlement records for large Nikkei futures. The range was the
+start of a larger file, and the study established neither a checksum of the whole file nor the
+times of executions. The acquisition also captured a limited set of split, dividend and earnings
+records, which do not make a complete history of events. The original responses, including the
+failures and the partial files, stay private and unchanged.
+
+[The coverage file](results/source_coverage_equities_futures.csv) and
+[the request metadata](results/source_requests_equities_futures.csv) keep each instrument's aliases,
+the sample dates, the time zones, the byte counts and the checksums of the kept bodies. They publish
+no quotes.
+
+The new equity samples include current quote records with zero volume, appended to the historical
+bars. One request for historical earnings also returned a current quote from outside its window.
+Those records stay flagged, and must not enter historical returns. The study cleaned no gaps and
+assumed no split adjustment.
+
+Yahoo's metadata gives the exchange's current offset from UTC, which does not settle daylight saving
+time in the past. Each observation therefore needs the IANA time zone rules for its date. None of
+these small samples shows how far the reference price diverged over the execution horizon in the
+past. None shows the genuine gaps at which dated contracts reopened.
+
+The standalone auditor, `observations.py`, validates the kept manifests and the formats that it
+names explicitly. These include the change in the unit of Binance's archive timestamps. Decoding
+Dukascopy data needs a scale verified for each currency pair, and an anchor for the legacy hour. The
+study does not make up the tick data that is missing. A payload counts as decoded when it passes the
+format checks, which does not mean that its history is fit for calibration.
 
 | Input | Available | Appropriate use | Missing evidence |
 |---|---|---|---|
-| Pinned production genesis | Committed; the digest of the parameters and market fields this study reads is checked | Instrument IDs, parameters, margins, calendars, reference age/divergence limits | Actual production reference providers/contracts for each market |
-| Exposure-cap study (#111) catalogue and transformation code | Committed, full SHA-256 checked | Trace source tickers and explain changes | Independent audit of presumed roll-gap exclusions |
-| #111 hourly NPZ | Committed, full SHA-256 checked | Chronological coarse historical stress context | Unmodified gaps, quotes, source ages, independent simultaneous observations |
-| Exposure-cap study (#111) raw pulls | Not committed | Re-fetch subject to access and terms; preserve each response | Original response hashes, retrieval metadata and contract identifiers |
-| Binance spot kline REST | Minimal historical BTC request succeeded, HTTP 200 | Spot bar observations; potentially minute-scale supplementary validation | USD/USDT basis, other venues, sub-minute observations, redistribution clearance |
-| Yahoo chart REST | Minimal historical AAPL request succeeded, HTTP 200 | Exploratory proxy cross-checks | Documented service guarantees, data licensing, contract rolls and corporate actions |
+| The pinned production genesis | Committed. The study checks the digest of the parameters and market fields that it reads. | Instrument IDs, parameters, margins, calendars, and the limits on the reference price's age and divergence | The actual production reference providers and contracts for each market |
+| The [exposure-cap study](../cap-calibration/README.md)'s catalogue and transformation code | Committed, with the full SHA-256 checked | Tracing the source tickers, and explaining changes | An independent audit of the contract-roll gaps that the grid presumes and leaves out |
+| The exposure-cap study's hourly NPZ grid | Committed, with the full SHA-256 checked | Coarse historical stress context, in time order | Unmodified gaps, quotes and source ages, and independent observations taken at the same time |
+| The exposure-cap study's raw pulls | Not committed | Fetching them again, subject to access and terms, and keeping each response | The original response hashes, the retrieval metadata and the contract identifiers |
+| Binance's spot kline REST API | A minimal historical BTC request succeeded with HTTP 200. | Spot bar observations, and possibly validation at the minute scale alongside other sources | The USD/USDT basis, other venues, observations below a minute, and clearance to redistribute |
+| Yahoo's chart REST API | A minimal historical AAPL request succeeded with HTTP 200. | Exploratory cross-checks against proxies | Documented service guarantees, data licensing, contract rolls and corporate actions |
 
-The minimal access probes on 23 October 2026 requested three BTCUSDT one-minute rows from
-`2024-10-27T00:00:00Z` and AAPL daily observations for `2024-10-27` through `2024-10-29`.
-They downloaded 506 and 1,304 bytes respectively. Their bodies were inspected only to establish
-access, not persisted as calibration data or used in results. An access probe is not a data-quality
-or licensing approval. The Yahoo terms page could not be retrieved (HTTP 999).
+The minimal access probes on 23 October 2026 requested three one-minute BTCUSDT rows from
+`2024-10-27T00:00:00Z`, and AAPL's daily observations from `2024-10-27` to `2024-10-29`. They
+downloaded 506 and 1,304 bytes. The study read their bodies only to establish access. It did not
+keep them as calibration data or use them in results. An access probe does not approve the data's
+quality or licensing. The Yahoo terms page could not be retrieved, and returned HTTP 999.
 
-The inherited fetch code describes raw source windows from 28 October 2024 through
-17 October 2026 for hourly bars and from 2016 for daily bars. This pipeline uses only the
-committed 102-week grid, ending 12 October 2026. Its split is the first 78 weeks for calibration
-and the final 24 weeks for validation; no random shuffle, forward filling, or extrapolation into
-closed hours occurs. Hourly tails are marked as transformed proxy statistics in every output.
+This study inherits its fetch code from the exposure-cap study. That code describes raw source
+windows from 28 October 2024 to 17 October 2026 for hourly bars, and from 2016 for daily bars. This
+pipeline uses only the committed grid of 102 weeks, which ends on 12 October 2026.
+
+The pipeline calibrates on the first 78 weeks and validates on the last 24. It does not shuffle at
+random, fill forward or extrapolate into closed hours. Every output marks the hourly tails as
+statistics of a transformed proxy.
 
 ## Provider documentation
 
-- [Binance market-data endpoint documentation](https://developers.binance.com/en/docs/catalog/core-trading-spot-trading/api/rest-api/market)
+- [Binance's market-data endpoint documentation](https://developers.binance.com/en/docs/catalog/core-trading-spot-trading/api/rest-api/market)
   documents `/api/v3/klines`. The inherited endpoint is
   `https://data-api.binance.vision/api/v3/klines`.
-- The inherited Yahoo endpoint is `https://query1.finance.yahoo.com/v8/finance/chart/<ticker>`.
-  A working public endpoint does not establish a licensed historical-data service.
-- [Yahoo terms](https://legal.yahoo.com/us/en/yahoo/terms/otos/index.html) were unavailable at
-  audit time. Do not describe redistribution rights as verified.
-- [Coinbase market-data terms](https://www.coinbase.com/legal/market_data), checked on
-  23 October 2026, restrict external distribution of data and derived research and certain
-  benchmark uses without written consent. No such permission is established here.
-- [TrueFX terms](https://www.truefx.com/truefx-terms-and-conditions/) describe internal analysis
+- The inherited Yahoo endpoint is `https://query1.finance.yahoo.com/v8/finance/chart/<ticker>`. A
+  public endpoint that works does not establish a licensed service for historical data.
+- [Yahoo's terms](https://legal.yahoo.com/us/en/yahoo/terms/otos/index.html) could not be retrieved
+  at the time of the audit. Do not describe the rights to redistribute as verified.
+- [Coinbase's market-data terms](https://www.coinbase.com/legal/market_data), checked on
+  23 October 2026, restrict external distribution of data and derived research, and certain
+  benchmark uses, without written consent. No such permission is established here.
+- [TrueFX's terms](https://www.truefx.com/truefx-terms-and-conditions/) describe internal analysis,
   and prohibit redistribution of price content. The empty access probe supplies no observations.
-- [Binance archive documentation](https://raw.githubusercontent.com/binance/binance-public-data/master/README.md)
-  distinguishes the spot archive's microsecond timestamps from 2025 onward. REST and archive
-  formats must be selected explicitly; no magnitude-based timestamp guessing is used.
+- [Binance's archive documentation](https://raw.githubusercontent.com/binance/binance-public-data/master/README.md)
+  says that the spot archive's timestamps are in microseconds from 2025 onward. The REST and archive
+  formats must each be chosen explicitly. The study never guesses a timestamp's unit from its size.
 
 ## Data needed before numerical adoption
 
-Crypto needs independent venue observations, source timestamps and USD conversion/basis.
-FX needs synchronised independent spot references including weekend/holiday reopenings.
-Indices and commodities need named futures contracts, dated roll rules and contract-level
-history; cash indices cannot silently replace longer-session futures. Shares need split/dividend
-and corporate-action records, regular-session opening observations and earnings/event stress.
-All classes need enough execution-horizon observations to measure the reference's age and
-divergence. No convenient volatility multiple supplies these missing observations.
+Before the study's figures can be adopted, each asset class needs more data:
 
-Without that evidence the study keeps the genesis limits (`max_age_ms`, `max_divergence_bps`) as the
-bound on reference error and labels every proposed ceiling moderate or low confidence; a market whose
-statistics are missing or too thin is blocked and takes no value from another. Production adoption needs the
-owner's objective and values after the results are reviewed.
+- Crypto needs independent observations from venues, source timestamps, and the conversion to USD
+  with its basis.
+- FX needs independent spot references taken at the same time, including the reopenings after
+  weekends and holidays.
+- Indices and commodities need named futures contracts, dated roll rules and the history of each
+  contract. A cash index cannot silently replace a futures contract that trades for longer hours.
+- Shares need records of splits, dividends and other corporate actions, observations at the open of
+  the regular session, and stress around earnings and other events.
+
+Every class needs enough observations over the execution horizon to measure the reference price's
+age and divergence. No convenient multiple of volatility supplies these missing observations.
+
+Without that evidence, the study keeps the genesis limits on the reference price's age and
+divergence as the bound on its error. Those limits are `max_age_ms` and `max_divergence_bps`. The
+study labels every proposed ceiling as of moderate or low confidence.
+
+A market whose statistics are missing or too thin is blocked, and takes no value from another
+market. Adopting the ceilings in production needs the owner's objective and values, once the
+results have been reviewed.
