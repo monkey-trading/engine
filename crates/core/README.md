@@ -9,7 +9,7 @@ the rollover. `engine-node` builds the trading server, which puts the commands t
 sequence, runs them through the engine, and publishes them in a public log. Commands include these:
 
 - requests that clients sign, such as orders and withdrawals;
-- venue prices, and the deposits that the vault contract records;
+- venue prices, and deposits into the vault, which is the contract that holds the collateral;
 - operator instructions and clock ticks.
 
 The engine applies each command to its state, and returns the events that the command produced.
@@ -18,13 +18,13 @@ state. The state root is the root of a keccak-256 Merkle tree over the state.
 
 The trading server runs the engine inside an enclave, which is a virtual machine whose memory the
 host cannot read or change. At regular intervals, the enclave signs a checkpoint that commits to the
-state root. The trading server posts each checkpoint to the vault, which holds the collateral.
+state root. The trading server posts each checkpoint to the vault.
 
 The crate performs no input or output. It reads no clock, uses no random numbers and does no
 floating-point arithmetic. Time enters only as the timestamp that the server gives each command.
 Every amount of money is a `Fixed`, which is an integer scaled to nine decimal places. Because the
 crate is deterministic, anyone can replay a published log and reproduce every state root that the
-enclave signed, with the `engine replay` subcommand that `engine-node` builds.
+enclave signed. The `engine replay` subcommand, which `engine-node` builds, performs that replay.
 
 ## Usage
 
@@ -35,7 +35,6 @@ engine runs a command in units, and a unit is one bounded part of the command's 
 ```rust
 use engine_core::Engine;
 use engine_core::command::{Command, Sequenced};
-
 let mut engine = Engine::new();
 let events = engine.apply(&Sequenced { seq: 0, ts: 0, cmd: Command::Tick })?;
 let root = engine.state_root();
@@ -132,11 +131,18 @@ that the engine emits. Every earlier version's reference log must still replay u
      crates/core/tests/reference/v<N>.jsonl crates/node/tests/reference/v<N>.jsonl
    ```
 
-   `<N>` is the new version's number, as in step 2. A carried log's genesis copies state from
-   another log. For a version that changes the rules for carried logs, also write
-   `v<N>-carried.jsonl`, whose genesis carries the reference session's state under version `<N>`.
-   Give the `engine-core` generator `crates/core/tests/reference/v<N>-carried.jsonl` as a second
-   path. Then run the `engine-node` generator again, with `-carried` added to both file names.
+   `<N>` is the new version's number, as in step 2. A version that changes the rules for carried
+   logs also has a carried reference log, whose genesis carries the reference session's state under
+   version `<N>`. For such a version, run these commands in place of the block above:
+
+   ```shell
+   cargo run -p engine-core --example reference_log -- \
+     crates/core/tests/reference/v<N>.jsonl crates/core/tests/reference/v<N>-carried.jsonl
+   cargo run -p engine-node --example reference_log -- \
+     crates/core/tests/reference/v<N>.jsonl crates/node/tests/reference/v<N>.jsonl
+   cargo run -p engine-node --example reference_log -- \
+     crates/core/tests/reference/v<N>-carried.jsonl crates/node/tests/reference/v<N>-carried.jsonl
+   ```
 4. Commit every file that step 3 wrote. The replay tests and CI find them with no other change.
 
 ## License
