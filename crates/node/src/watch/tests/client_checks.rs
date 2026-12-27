@@ -1,14 +1,15 @@
 //! A proving watcher's checks of a client's lines: a line is kept only once the halves it carries verify under its
 //! epoch's signing key, a few lines a poll, a line naming what is kept already is not checked, one naming the copy's
-//! history is held in memory until another history meets it, both sides of a conflict are written before the read
-//! passes it, a check that cannot finish stops the read there until it can, and the read passes an answer only once it
-//! is written, whatever the stream's frames hold.
+//! history is held in memory until another history meets it, and written at once when anything held at its seq names
+//! another, both sides of a conflict are written before the read passes it, in order once a failed write of the side
+//! memory held is done, a check that cannot finish stops the read there until it can, and the read passes an answer
+//! only once it is written, whatever the stream's frames hold.
 
 use std::sync::atomic::Ordering;
 
 use super::copy::{DOMAIN, open};
 use super::poll::{config, ticks, watcher};
-use super::prove::{Proving, observed, prover};
+use super::prove::{Proving, head, observed, prover};
 use crate::custody::Observed;
 use crate::tee::EnclaveKey;
 use crate::test_support::scratch_dir;
@@ -16,6 +17,17 @@ use crate::watch::Watcher;
 use crate::watch::check::Held;
 use crate::watch::client::{ClientFile, ClientRecord, MAX_LINES};
 use crate::watch::prove::artefact::{Kind, Signed, Source};
+
+/// What holds another history at a client's line's seq.
+#[derive(Clone, Copy, Debug)]
+enum Holder {
+    KeptHead,
+    ClientAnswer,
+    StreamFrame,
+    PostedCheckpoint,
+    PostedHead,
+    PairSetAside,
+}
 
 /// A v2 `kind` of signer epoch 1 at `seq` naming `prefix`, signed by `key` with both halves, or with its ECDSA half
 /// alone when `hybrid` is false.
@@ -51,7 +63,7 @@ async fn a_clients_line_is_kept_once_its_halves_verify_a_few_a_poll_and_a_check_
         // Another key's answer, and the first again, which names what is held.
         record(&other, "answer", at, [0xb2; 32], true),
         record(&key, "answer", at, [0xa1; 32], true),
-        // A frame between chain points carries its ECDSA half alone, which strikes and pays nothing.
+        // A frame no chain point signs carries its ECDSA half alone, which strikes and pays nothing.
         record(&key, "frame", at + 1, [0xc3; 32], false),
     ];
     std::fs::write(&path, lines.join("\n") + "\n").unwrap();
@@ -274,4 +286,110 @@ async fn a_line_is_checked_under_the_pair_a_finalized_block_records_and_one_that
     watcher.prove(&Observed { finalized: None, ..observed }).await.unwrap();
     assert!(watcher.answers.at(1, at + 3).is_empty());
     assert_eq!(ClientFile::open(path, &dir).read_new().lines.len(), 1, "it waits for a finalized block");
+}
+
+/// The copy of `operator`'s log's tip and the link it holds there.
+fn copy_tip(operator: &std::path::Path) -> (u64, alloy::primitives::B256) {
+    let copy = open(operator);
+    let tip = copy.last_seq().unwrap();
+    (tip, copy.replica().link_at(tip).expect("the copy holds its tip's link").link)
+}
+
+/// Takes what `client` reads into `watcher` as a poll's client read does, before any conflict pass of the poll.
+async fn take(watcher: &mut Watcher<'_, Proving>, client: &mut ClientFile) {
+    let Watcher { prover, chain, answers, frames, heads, following, .. } = watcher;
+    let follower = following.follower().map(|follower| &*follower);
+    let take = (&mut *answers, &mut *frames, &*heads);
+    prover.as_mut().unwrap().take_client_lines((&*chain, &observed(None)), client, take, follower).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_line_whose_held_side_cannot_be_written_waits_and_both_sides_are_written_in_order_once_it_can() {
+    let (operator, dir) = (scratch_dir("watch-client-partner-operator"), scratch_dir("watch-client-partner-data"));
+    ticks(&operator, 2).await;
+    let (tip, link) = copy_tip(&operator);
+    let cfg = config(&dir);
+    let mut watcher = watcher(&cfg, &operator, Proving::new(observed(None), true), 0);
+    watcher.prover = Some(prover(&cfg));
+    let path = dir.join("client.jsonl");
+    let mut client = ClientFile::open(path.clone(), &dir);
+    let key = EnclaveKey::test_key();
+    // The stream's chain point names the published history at the tip, and a client's answer names another.
+    let point = serde_json::from_str::<ClientRecord>(&record(&key, "answer", tip, link.0, true)).unwrap().signed();
+    watcher.frames.hold(Signed { kind: Kind::Frame, source: Source::Stream, ..point });
+    std::fs::write(&path, record(&key, "answer", tip, [0x6d; 32], true) + "\n").unwrap();
+    let evidence = dir.join("evidence/answers.jsonl");
+    watcher.answers.fail_writes(&evidence, "");
+    take(&mut watcher, &mut client).await;
+    assert_eq!(watcher.answers.waiting(), 1, "only the chain point is queued");
+    let kept: Vec<Source> = watcher.answers.at(1, tip).iter().map(|signed| signed.source).collect();
+    assert_eq!(kept, [Source::Stream], "the client's answer is not kept while the chain point is unwritten");
+    assert_eq!(ClientFile::open(path.clone(), &dir).read_new().lines.len(), 1, "the client's place stays before it");
+    // Once writes are restored, a poll writes what is queued, then reads the line again.
+    watcher.answers.restore_writes(&evidence);
+    watcher.answers.retry();
+    take(&mut watcher, &mut client).await;
+    let written = std::fs::read_to_string(&evidence).unwrap();
+    // The failed write could not be cut back, so the chain point starts a line of its own after an empty one.
+    let kept: Vec<Signed> = written.lines().filter_map(|line| serde_json::from_str(line).ok()).collect();
+    let sources: Vec<Source> = kept.iter().map(|signed| signed.source).collect();
+    assert_eq!(sources, [Source::Stream, Source::Client], "the chain point first, then the answer it meets: {written}");
+    assert!(ClientFile::open(path, &dir).read_new().lines.is_empty(), "and only then is the line passed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_line_naming_the_copys_history_is_written_at_once_whatever_holds_another_history_at_its_seq() {
+    let operator = scratch_dir("watch-client-holders-operator");
+    ticks(&operator, 2).await;
+    let (tip, link) = copy_tip(&operator);
+    let key = EnclaveKey::test_key();
+    let published = record(&key, "answer", tip, link.0, true);
+    let forged = serde_json::from_str::<ClientRecord>(&record(&key, "answer", tip, [0x6d; 32], true)).unwrap().signed();
+    let holders = [
+        Holder::KeptHead,
+        Holder::ClientAnswer,
+        Holder::StreamFrame,
+        Holder::PostedCheckpoint,
+        Holder::PostedHead,
+        Holder::PairSetAside,
+    ];
+    for holder in holders {
+        let dir = scratch_dir(&format!("watch-client-holders-{holder:?}"));
+        let cfg = config(&dir);
+        let mut watcher = watcher(&cfg, &operator, Proving::new(observed(None), true), 0);
+        let mut prover = prover(&cfg);
+        let pair = (alloy::primitives::Address::ZERO, alloy::primitives::B256::ZERO);
+        match holder {
+            Holder::KeptHead => watcher.heads.keep(head(tip, 0x6d)),
+            Holder::ClientAnswer => watcher.answers.keep(forged.clone()),
+            Holder::StreamFrame => {
+                _ = watcher.frames.hold(Signed { kind: Kind::Frame, source: Source::Stream, ..forged.clone() })
+            }
+            Holder::PostedCheckpoint => {
+                let root = Some(alloy::primitives::B256::repeat_byte(7));
+                prover.hold_posted(
+                    Signed { kind: Kind::Checkpoint, source: Source::Vault, root, ..forged.clone() },
+                    pair,
+                );
+            }
+            Holder::PostedHead => {
+                prover.hold_posted(Signed::head_v2(&head(tip, 0x6d), Source::LogHeads).unwrap(), pair)
+            }
+            Holder::PairSetAside => {
+                let other = Signed { prefix: Some(alloy::primitives::B256::repeat_byte(0x6e)), ..forged.clone() };
+                prover.hold_aside(forged.clone(), other);
+            }
+        }
+        watcher.prover = Some(prover);
+        let path = dir.join("client.jsonl");
+        let mut client = ClientFile::open(path.clone(), &dir);
+        std::fs::write(&path, published.clone() + "\n").unwrap();
+        take(&mut watcher, &mut client).await;
+        assert!(watcher.frames.at(1, tip).iter().all(|held| held.source != Source::Client), "{holder:?}: not held");
+        let written = std::fs::read_to_string(dir.join("evidence/answers.jsonl")).unwrap();
+        let kept: Vec<Signed> = written.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        let published = |signed: &Signed| signed.source == Source::Client && signed.prefix == Some(link);
+        assert!(kept.iter().any(published), "{holder:?}: the published answer is written at once: {written}");
+        assert!(ClientFile::open(path, &dir).read_new().lines.is_empty(), "{holder:?}: and only then passed");
+    }
 }

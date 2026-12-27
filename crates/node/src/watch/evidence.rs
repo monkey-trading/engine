@@ -5,8 +5,9 @@
 //! two that differ in any field are both kept. An item that could not be written stays queued and is written at the
 //! next poll, with Warning `watch_evidence_failed` until it is. The latest items are held in memory by signer epoch and
 //! seq, those of the file's last lines from a start, for a proof to find, and each is fresh once. The v2 frames the
-//! operator's stream carries at its chain points, and a client's lines naming the copy's history (`prove::intake`), are
-//! held apart, in memory only (`Frames`), and kept only once an artefact at their seq names another history.
+//! operator's stream carries that a chain point signs, and a client's lines naming the copy's history
+//! (`prove::intake`), are held apart, in memory only (`Frames`), and kept only once an artefact at their seq names
+//! another history.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{File, OpenOptions};
@@ -62,7 +63,8 @@ impl Evidence for Signed {
 pub(super) type Heads = Kept<SignedHead>;
 /// The v2 answers and frames a client handed the watcher.
 pub(super) type Answers = Kept<Signed>;
-/// The v2 frames the operator's stream carried at its chain points, and a client's lines naming the copy's history.
+/// The v2 frames the operator's stream carried that a chain point signs, and a client's lines naming the copy's
+/// history.
 pub(super) type Frames = Holding<Signed>;
 
 /// How many of the latest lines are remembered to keep an item from being written twice.

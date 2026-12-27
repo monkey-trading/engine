@@ -16,7 +16,7 @@ use crate::liveness::link::Copy;
 /// How long a follower whose stream could not carry v2 frames follows on version 1 before it asks for them again.
 const RETRY: Duration = Duration::from_secs(600);
 
-/// A v2 frame at a chain point: the history it names, its inner hash (`engine_wire::frame_inner`) and its two halves,
+/// A v2 frame a chain point signs: the history it names, its inner hash (`engine_wire::frame_inner`) and its two halves,
 /// the ECDSA one in hex as the frame carries it and the ML-DSA one in base64, from the frame or from a bare chain point
 /// over it.
 #[derive(Clone, Debug, PartialEq, Eq)]

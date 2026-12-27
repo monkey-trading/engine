@@ -1549,7 +1549,7 @@ an index: load only the rule whose hint matches the current action.
   it from then (`rewards`, `RewardPaid`); a seal's conflict pays nothing (`test/FaultProofStrike.t.sol`). From #1695
   it takes a v2 answer (`Kind.Answer`) and a v2 stream frame (`Kind.Frame`), `(epoch, turn, position, seq, prefix,
   inner)` whose `engine.response.v2` or `engine.frame.v2` digest (`answerDigest`) the ECDSA half signs, hybrid only
-  with an ML-DSA half, so a frame between chain points strikes and pays nothing (`test/FaultProofAnswers.t.sol`, and
+  with an ML-DSA half, so a frame no chain point signs strikes and pays nothing (`test/FaultProofAnswers.t.sol`, and
   `test/SignedAnswerVector.t.sol` over `test/fixtures/signed-answer-v2.json`, which the node's
   `api/signing_v2_tests.rs` writes).
   `src/SeedSchedule.sol` fixes each operator turn's seed epoch, for the `turnLength` fixed at deployment (a day

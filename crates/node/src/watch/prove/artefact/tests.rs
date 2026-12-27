@@ -201,7 +201,7 @@ fn a_v2_answer_conflicts_by_its_prefix_and_pays_only_with_both_halves() {
     assert!(!conflicts(&seal(2, 10, 1), &v2(Kind::Answer, 2, 10, 9, true)), "a seal names no prefix");
     assert!(pays(&honest, &v2(Kind::Answer, 2, 10, 9, true)));
     let between = v2(Kind::Frame, 2, 10, 9, false);
-    assert!(!between.hybrid() && !pays(&honest, &between), "a frame between chain points only strikes");
+    assert!(!between.hybrid() && !pays(&honest, &between), "a frame no chain point signs only strikes");
     assert!(v2(Kind::Frame, 2, 10, 9, true).hybrid(), "a chain point carries both halves");
 }
 

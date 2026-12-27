@@ -81,7 +81,7 @@ pub(crate) enum Source {
     Kept,
     /// A v2 answer or frame a client handed the watcher in its file (`[prove.client]`).
     Client,
-    /// A v2 frame the operator's stream carried at a chain point.
+    /// A v2 frame the operator's stream carried that a chain point signs: at the point, or just before a bare point.
     Stream,
 }
 
@@ -218,7 +218,7 @@ impl Signed {
     }
 
     /// A v2 answer or frame (`kind`) naming `head`, whose inner hash is `inner`, with its ECDSA half and, but for a frame
-    /// between chain points, its ML-DSA half, from `source`.
+    /// no chain point signs, its ML-DSA half, from `source`.
     pub(crate) fn v2(
         kind: Kind,
         (head, inner): (&engine_wire::Head, B256),
@@ -242,7 +242,7 @@ impl Signed {
         }
     }
 
-    /// A v2 frame the operator's stream carried at a chain point; `None` if a half does not decode.
+    /// A v2 frame the operator's stream carried that a chain point signs; `None` if a half does not decode.
     pub(crate) fn stream_frame(frame: &crate::liveness::link::frames::KeptFrame) -> Option<Self> {
         let signature: Bytes = frame.sig.parse().ok()?;
         let pq: Bytes = engine_wire::decode_pq_signature(&frame.pq).ok()?.into();
@@ -260,7 +260,7 @@ impl Signed {
         Some(engine_wire::digest_of_inner(tag, &deployment, &head, &inner.0))
     }
 
-    /// Whether it carries both halves of its signer's signature: all but a seal, and a frame between chain points.
+    /// Whether it carries both halves of its signer's signature: all but a seal, and a frame no chain point signs.
     pub(crate) fn hybrid(&self) -> bool {
         match self.kind {
             Kind::Seal => false,

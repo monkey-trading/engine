@@ -53,7 +53,7 @@ pub(super) struct Batch {
 }
 
 /// One line of the file: a v2 answer's or frame's fields, as `FaultProof` reads them, and the halves of its signature,
-/// `pq_signature` empty for a frame between chain points.
+/// `pq_signature` empty for a frame no chain point signs.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ClientRecord {

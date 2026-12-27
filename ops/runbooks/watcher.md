@@ -170,7 +170,9 @@ The watcher holds these signed records:
 - the version 2 answers and frames that clients hand it, some of them kept in
   `<data_dir>/evidence/answers.jsonl` and the rest held in memory, as
   [Take answers from clients](#take-answers-from-clients) describes;
-- the version 2 frames that its stream carried at chain points, held in memory only.
+- the version 2 frames that its stream carried and that a chain point signs, held in memory only.
+  These are the frames at chain points, and the frame just before each bare chain point, with that
+  point's ML-DSA-65 signature.
 
 A version 2 answer or frame names the history it comes from: the signer epoch, the turn, and a log
 head's `seq` and command prefix. A watcher that proves opens its stream with `version=2`, so each
@@ -187,10 +189,10 @@ each `seq` that a page names, such as `watch_root_mismatch`. It also compares th
 `seq` of each signed head, answer and frame it keeps or holds. It compares them with each other at
 once, and with its copy of the log once the copy has reached that `seq`.
 
-A command seal, and a frame between chain points, carries an ECDSA signature alone. Every other
-record carries both an ECDSA signature and an ML-DSA-65 signature. Only a pair in which both
+A command seal, and a frame that no chain point signs, carries an ECDSA signature alone. Every
+other record carries both an ECDSA signature and an ML-DSA-65 signature. Only a pair in which both
 records carry both signatures can pay a reward, so the watcher prefers such a pair. A pair that
-holds a seal, or a frame between chain points, still strikes the epoch, and it can pause
+holds a seal, or a frame that no chain point signs, still strikes the epoch, and it can pause
 withdrawals. The watcher submits such a pair when it has nothing better.
 
 The watcher reads a posted checkpoint's or log head's signed form from the input of the transaction
@@ -226,8 +228,8 @@ If a reorganisation of the chain undoes the strike or its claim, the watcher com
 again. It passes over a pair that an earlier proof leaves nothing to do only once that proof is
 final.
 
-A pair that holds an artefact signed with ECDSA alone, a seal or a frame between chain points, pays
-nothing. The watcher sends its strike at once, with no commitment.
+A pair that holds an artefact signed with ECDSA alone, a seal or a frame that no chain point signs,
+pays nothing. The watcher sends its strike at once, with no commitment.
 
 Before it sends a strike, the watcher simulates it. It does not send a strike that would revert. It
 tries the epoch's next conflicting pair instead, and the same pair again 30 seconds later. An epoch
@@ -274,7 +276,8 @@ reward stays in the contract until someone settles it, so a failed settlement do
 
 A proof pays nothing in these cases:
 
-- the pair holds a command seal or a frame between chain points, or neither record names a turn;
+- the pair holds a command seal or a frame that no chain point signs, or neither record names a
+  turn;
 - the records name no member that held a turn while that signing key was the vault's signer;
 - the member has no self-bond. The first operator is installed with none;
 - the member's self-bond could not be slashed;
@@ -355,8 +358,10 @@ proves. The watcher then proves with them as it does with its own records.
    - `inner`, the hash of the rest of it, in hex. `engine verify-response` and `verify-frames`
      print it with `--answer-version 2`, and the browser verifier returns it;
    - `signature`, its ECDSA signature in hex;
-   - `pq_signature`, its ML-DSA-65 signature in hex, which a frame between chain points does not
-     have. The answer or frame carries it in base64, so decode it and write it as `0x` and hex.
+   - `pq_signature`, its ML-DSA-65 signature in hex. An answer carries it in the
+     `X-Engine-Signature-PQ` header, and a frame at a chain point as `pq`. For the frame just before
+     a bare chain point, it is that point's `pq`. A frame that no chain point signs has none. Each
+     is base64, so decode it and write it as `0x` and hex.
 
 3. Restart the watcher. It logs `the watcher reads clients' answers`, with the file's path.
 
@@ -370,20 +375,24 @@ its copy of the log holds at that `seq`. The watcher writes a held line to `answ
 poll that finds another history at that `seq`. A restart before then loses the line.
 
 The watcher writes every other line to `answers.jsonl` at once. That includes a line that names
-another history, and a line at a `seq` past the copy's tip or too far behind it to compare. When a
-line conflicts with a line or frame held in memory, the watcher writes the held one first, then the
-line, before it reads on.
+another history, and a line at a `seq` past the copy's tip or too far behind it to compare. It also
+includes a line that conflicts with any record the watcher holds at its `seq`. When that record is
+held in memory, the watcher writes the record first, then the line, before it reads on.
 
 Once the watcher holds 4,096 client answers, it passes over a line that is older than all of them.
 A line is older when it names an earlier signer epoch, or the same epoch and a lower `seq`.
 
-The watcher reads a line again at the next poll when it cannot check the line yet:
+The watcher reads a line again at the next poll in these cases:
 
-- the providers disagree;
-- the vault has begun the line's signer epoch at the latest block, but not yet at a finalized block.
+- no majority of the providers gives the same answer;
+- the vault has begun the line's signer epoch at the latest block, but not yet at a finalized
+  block, or the chain has no finalized block yet;
+- the watcher could not yet write the line, or a record held in memory that conflicts with it, to
+  `answers.jsonl`.
 
-A line that names an epoch the vault has not begun does not verify, and is passed over. A line
-whose answer the watcher could not write yet is read again too.
+A line that waits holds up the lines after it, which the watcher reads again with it. A line that
+names signer epoch 0, or an epoch that the vault has not begun at the latest block, does not verify.
+The watcher passes it over.
 
 The watcher keeps how far it has read the file in `<data_dir>/client.json`, so a restart reads on
 from there. Clients only append to the file. To start again from an empty file, name a new one.
