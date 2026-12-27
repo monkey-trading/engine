@@ -54,6 +54,10 @@ pub struct WatchConfig {
     /// The `Availability` contract whose published ranges the copy is held to, and, with a challenger, the ranges the
     /// watcher challenges; none when absent.
     pub availability: Option<crate::watch::availability::AvailabilityWatch>,
+    /// The price voter's account and sources, which `engine vote` acts on and both processes check at load; none when
+    /// absent.
+    #[serde(default)]
+    pub vote: Option<crate::vote::VoterSection>,
 }
 
 /// What a watcher that proves needs: the fault proof contract, its own submitting account and where its rewards go.
@@ -157,6 +161,7 @@ impl WatchConfig {
     /// - a webhook route names no environment variable
     /// - `[prove]` names a zero fault proof contract or recipient, or a zero minimum balance
     /// - `input_proof` is the zero address
+    /// - `[vote]` fails its checks (`VoterSection::validate`)
     pub(super) fn validate(&self, allow_mock: bool) -> anyhow::Result<()> {
         ensure!(!self.data_dir.as_os_str().is_empty(), "data_dir is empty");
         ensure!(
@@ -186,6 +191,9 @@ impl WatchConfig {
         self.alerts.outbox.validate().context("alerts.outbox")?;
         if let Some(availability) = &self.availability {
             availability.validate()?;
+        }
+        if let Some(vote) = &self.vote {
+            vote.validate(self, allow_mock)?;
         }
         // A watcher runs outside the enclave, so no bundle delivers a secret to it.
         for route in [&self.alerts.critical, &self.alerts.warning].into_iter().flatten() {

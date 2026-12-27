@@ -118,7 +118,7 @@ pub async fn run(args: WatchArgs) -> anyhow::Result<()> {
 }
 
 /// Resolves on ctrl-c or SIGTERM.
-async fn shutdown_signal() {
+pub(crate) async fn shutdown_signal() {
     let mut term = signal(SignalKind::terminate()).expect("installing the SIGTERM handler");
     tokio::select! {
         _ = ctrl_c() => {}

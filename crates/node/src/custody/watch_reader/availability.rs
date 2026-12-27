@@ -2,7 +2,8 @@
 //! challenger's nonce voted at an agreed block, as the vault's reads are; a challenge's publish calls from every
 //! provider that answers, a list per publisher, read in windows of blocks from the challenge's opening to its deadline,
 //! which the caller checks by rehashing, so one honest provider is enough; and the challenger's transactions, sent to
-//! all when most providers find them succeed, at the fees and with the receipts the watcher's proofs read
+//! all when most providers find them succeed, and taken as refused only when most find they revert, at the fees and
+//! with the receipts the watcher's proofs read
 //! (`custody/watch_reader/proofs.rs`), whose effect the caller confirms through voted reads.
 
 use alloy::primitives::{Address, B256, Bytes, U256, keccak256};
@@ -64,11 +65,12 @@ impl AvailabilityChain for WatchReader<VaultRpc> {
     }
 
     async fn estimate(&self, from: Address, to: Address, data: Bytes) -> anyhow::Result<Option<u64>> {
-        let answers =
-            join_all(self.quorum.providers.iter().map(|(_, reader)| reader.estimate_from(from, to, data.clone())))
-                .await;
-        let total = answers.len();
-        estimate_of(answers.into_iter().filter_map(Result::ok).collect(), total)
+        let answers = join_all(self.quorum.providers.iter().map(|(name, reader)| {
+            let data = data.clone();
+            async move { (name.as_str(), reader.estimate_from(from, to, data).await) }
+        }))
+        .await;
+        estimate_of(answers)
     }
 
     async fn nonce(&self, at: BlockRef, account: Address) -> anyhow::Result<u64> {
@@ -156,7 +158,7 @@ async fn windows(
 /// The first block at or below `to` whose time, as `time_of` reads it, is at or past `time`; `to` when none is.
 /// Error cases:
 /// - a read fails
-async fn block_at<F, Fut>(time: u64, to: u64, time_of: F) -> anyhow::Result<u64>
+pub(super) async fn block_at<F, Fut>(time: u64, to: u64, time_of: F) -> anyhow::Result<u64>
 where
     F: Fn(u64) -> Fut,
     Fut: Future<Output = anyhow::Result<u64>>,
@@ -173,21 +175,35 @@ where
     Ok(low)
 }
 
-/// The estimate of `answered`, the answers of the providers of `total` that answered, none for a revert: none unless
-/// most of the `total` find the call succeeds within what a transaction takes, and then the middle of their estimates.
+/// The estimate of `answers`, each provider's by its name, none for a revert: the middle of the estimates once a strict
+/// majority of all the providers finds the call succeeds within what a transaction takes; none, a refusal, once a strict
+/// majority finds it reverts or needs more gas than a transaction takes. A provider that fails to answer counts for
+/// neither, so a refusal is never read from providers that did not answer.
 /// Error cases:
-/// - no provider answered
-fn estimate_of(answered: Vec<Option<u64>>, total: usize) -> anyhow::Result<Option<u64>> {
-    if answered.is_empty() {
-        bail!("no provider estimated the call");
+/// - neither side has a strict majority of the providers
+fn estimate_of(answers: Vec<(&str, anyhow::Result<Option<u64>>)>) -> anyhow::Result<Option<u64>> {
+    let total = answers.len();
+    let (mut taken, mut refused, mut failures) = (Vec::new(), 0, Vec::new());
+    for (provider, answer) in answers {
+        match answer {
+            Ok(Some(gas)) if gas <= MAX_GAS => taken.push(u128::from(gas)),
+            Ok(_) => refused += 1,
+            Err(e) => failures.push(format!("provider {provider}: {e:#}")),
+        }
     }
-    // Whether to send is the majority's: one provider's success outvotes neither the rest finding it reverts nor the
-    // providers that did not answer.
-    let taken: Vec<u64> = answered.iter().flatten().copied().filter(|gas| *gas <= MAX_GAS).collect();
-    if taken.len() * 2 <= total {
+    if taken.len() * 2 > total {
+        return Ok(middle(taken).map(|gas| gas as u64));
+    }
+    if refused * 2 > total {
         return Ok(None);
     }
-    Ok(middle(taken.into_iter().map(u128::from).collect()).map(|gas| gas as u64))
+    bail!(
+        "no majority of the {total} providers agrees whether the call succeeds: {} succeed, {refused} refuse, {} \
+         failed ({})",
+        taken.len(),
+        failures.len(),
+        failures.join("; ")
+    )
 }
 
 /// The middle of `values`, the lower of the two middle ones for an even count: one provider's answer moves it no
@@ -316,19 +332,33 @@ mod tests {
         assert_eq!(block_at(50, 4, time_of).await.unwrap(), 4, "none reaches it: the last");
     }
 
+    /// Each provider's answer, by a name of its own: an estimate, a revert, or a failure to answer.
+    fn answers(of: &[Result<Option<u64>, &str>]) -> Vec<(&'static str, anyhow::Result<Option<u64>>)> {
+        let names = ["alchemy", "infura", "quicknode", "ankr", "drpc"];
+        of.iter().zip(names).map(|(answer, name)| (name, (*answer).map_err(|e| anyhow::anyhow!("{e}")))).collect()
+    }
+
     #[test]
     fn an_estimate_past_what_a_transaction_takes_is_not_taken() {
-        assert_eq!(estimate_of(vec![Some(u64::MAX), Some(100), Some(90)], 3).unwrap(), Some(90), "the middle");
-        assert_eq!(estimate_of(vec![Some(MAX_GAS + 1)], 1).unwrap(), None, "only an estimate no transaction can take");
-        assert_eq!(estimate_of(vec![None, None], 2).unwrap(), None, "every provider finds it reverts");
-        assert_eq!(
-            estimate_of(vec![Some(100), None, None], 3).unwrap(),
-            None,
-            "one provider does not outvote the rest"
-        );
-        assert_eq!(estimate_of(vec![Some(100)], 3).unwrap(), None, "nor the providers that did not answer");
-        assert_eq!(estimate_of(vec![Some(100), Some(90), None], 3).unwrap(), Some(90));
-        assert!(estimate_of(Vec::new(), 3).is_err());
+        let of = |given: &[Result<Option<u64>, &str>]| estimate_of(answers(given));
+        assert_eq!(of(&[Ok(Some(u64::MAX)), Ok(Some(100)), Ok(Some(90))]).unwrap(), Some(90), "the middle");
+        assert_eq!(of(&[Ok(Some(MAX_GAS + 1))]).unwrap(), None, "only an estimate no transaction can take");
+        assert_eq!(of(&[Ok(None), Ok(None)]).unwrap(), None, "every provider finds it reverts");
+        assert_eq!(of(&[Ok(Some(100)), Ok(None), Ok(None)]).unwrap(), None, "one provider does not outvote the rest");
+        assert_eq!(of(&[Ok(Some(100)), Ok(Some(90)), Ok(None)]).unwrap(), Some(90));
+        assert!(of(&[]).is_err());
+    }
+
+    #[test]
+    fn providers_that_fail_to_answer_make_neither_a_success_nor_a_refusal() {
+        let of = |given: &[Result<Option<u64>, &str>]| estimate_of(answers(given));
+        let short = of(&[Ok(Some(100)), Err("timed out"), Err("rate limited")]).unwrap_err();
+        assert!(format!("{short:#}").contains("provider infura: timed out"), "{short:#}");
+        assert!(of(&[Ok(None), Err("timed out"), Err("rate limited")]).is_err(), "one revert is not a refusal");
+        assert!(of(&[Ok(None), Ok(Some(100)), Err("timed out")]).is_err(), "a split with a failure decides nothing");
+        assert_eq!(of(&[Ok(None), Ok(None), Err("timed out")]).unwrap(), None, "most revert: a refusal");
+        assert_eq!(of(&[Ok(Some(100)), Ok(Some(90)), Err("timed out")]).unwrap(), Some(90), "most succeed");
+        assert!(of(&[Ok(None), Ok(None), Err("a"), Err("b"), Ok(Some(1))]).is_err(), "two of five refuse: no majority");
     }
 
     #[test]

@@ -36,7 +36,8 @@ pub use carry::CarrySection;
 pub use tee::TeeSection;
 mod access;
 mod availability;
-pub use self::{access::AccessSection, availability::AvailabilitySection};
+mod price_vote;
+pub use self::{access::AccessSection, availability::AvailabilitySection, price_vote::PriceVoteSection};
 mod archive;
 pub use archive::ArchiveSection;
 mod daily_snapshots;
@@ -125,8 +126,7 @@ pub enum TeeProvider {
 pub enum CustodyProvider {
     /// No chain. Exposes a dev deposit endpoint and logs withdrawals.
     Mock,
-    /// Credits canonical vault deposits from an EVM chain. Withdrawals are refused until they are
-    /// paid on-chain.
+    /// Credits canonical vault deposits from an EVM chain. Withdrawals are refused until they are paid on-chain.
     Evm,
 }
 
@@ -146,6 +146,7 @@ pub struct NodeConfig {
     /// A rotation-set member's liveness caller (#595), which witnesses, promotes and relays heads.
     pub liveness: Option<LivenessSection>,
     pub availability: Option<AvailabilitySection>,
+    pub price_vote: Option<PriceVoteSection>,
     pub feeds: FeedsSection,
     pub time: TimeSection,
     pub history: HistorySection,
@@ -250,9 +251,8 @@ pub struct TimeSection {
     /// it is at least `trusted_time::MIN_MAX_DRIFT`.
     #[serde(with = "humantime_serde")]
     pub max_drift: Duration,
-    /// The longest time between rounds of queries to the servers, or `max_drift` and up to a second
-    /// more while a query is outstanding. Each round starts at its own share of a second, up to a second
-    /// early.
+    /// The longest time between rounds of queries to the servers, or `max_drift` and up to a second more while a
+    /// query is outstanding. Each round starts at its own share of a second, up to a second early.
     #[serde(with = "humantime_serde")]
     pub interval: Duration,
     /// Servers run by independent operators; a sample needs replies from a strict majority.

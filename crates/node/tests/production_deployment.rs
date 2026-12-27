@@ -3,7 +3,8 @@
 //! 2026-11-01) for the operator registry's parameters and bounds, and on
 //! #1175 for the operator schedule's and the parameter vote's, and on #1675 for the bond escrow's interim
 //! bonds and the availability contract's interim deadline, with an interim gas rate beside them until #1683 sizes
-//! them, the contracts would accept them, and the deploy runbook's commands carry them, and record the vote and the
+//! them, and on #1677 for the price vote's terms, with #2129's reference window and tolerances, the contracts would
+//! accept them, and the deploy runbook's commands carry them, and record the vote and the
 //! fault proof in the schedule's governance record.
 
 use std::fs;
@@ -21,11 +22,14 @@ const MOVE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../ops/runbooks/vaul
 mod availability;
 #[path = "production_deployment/bond_escrow.rs"]
 mod bond_escrow;
+#[path = "production_deployment/price_vote.rs"]
+mod price_vote;
 use availability::Availability;
 use bond_escrow::BondEscrow;
 #[path = "production_deployment/input_proof.rs"]
 mod input_proof;
 use input_proof::InputProof;
+use price_vote::PriceVote;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,6 +46,7 @@ struct Inputs {
     bond_escrow: BondEscrow,
     availability: Availability,
     input_proof: InputProof,
+    price_vote: PriceVote,
     pq_stack: PqStack,
 }
 

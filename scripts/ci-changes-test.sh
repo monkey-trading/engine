@@ -365,6 +365,11 @@ for availability in crates/node/src/availability/mod.rs crates/node/src/watch/av
   crates/node/src/custody/watch_reader/availability.rs crates/node/src/custody/rpc/availability.rs; do
   case_ pull_request "$node_code daily_rotation watch scenario_tests engine_build" "$availability"
 done
+case_ pull_request "daily_rotation" scripts/dev-price-vote.sh
+for vote in crates/node/src/vote/mod.rs crates/node/src/vote/voter/mod.rs crates/node/src/price_challenges.rs \
+  crates/node/src/custody/watch_reader/vote.rs; do
+  case_ pull_request "$node_code daily_rotation watch scenario_tests engine_build" "$vote"
+done
 case_ pull_request "$node_code sub_accounts" crates/node/src/api/access_tests/sub_accounts/standing.rs
 case_ pull_request "signed_api engine_build" scripts/dev-status-notice.sh
 case_ pull_request "venue_load" scripts/dev-venue-load.sh

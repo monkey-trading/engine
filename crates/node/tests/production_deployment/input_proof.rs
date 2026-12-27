@@ -37,7 +37,7 @@ fn the_runbooks_deploy_and_check_the_input_proof_with_the_allowed_lag() {
     // check reads the lag back.
     let moving = fs::read_to_string(MOVE).unwrap();
     for (page, text) in [("deploy-and-rollback.md", &runbook), ("vault-move.md", &moving)] {
-        let disputes = "`\"[$FAULT_PROOF,$INPUT_PROOF,$AVAILABILITY]\"`";
+        let disputes = "`\"[$FAULT_PROOF,$INPUT_PROOF,$AVAILABILITY";
         assert!(text.contains(disputes), "{page}'s vault does not name the input proof");
         assert!(text.contains("'allowedLag()(uint64)'"), "{page} does not read the allowed lag back");
         assert!(text.contains(&format!("`{lag}`")), "{page} does not say what the lag check prints");

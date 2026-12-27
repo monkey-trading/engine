@@ -69,6 +69,11 @@ impl Account {
         Ok(Self { key, address, chain_id })
     }
 
+    /// The chain the account signs for.
+    pub(crate) fn chain_id(&self) -> u64 {
+        self.chain_id
+    }
+
     /// The account of `key`, for tests.
     #[cfg(test)]
     pub(crate) fn from_key(key: SigningKey, chain_id: u64) -> Self {

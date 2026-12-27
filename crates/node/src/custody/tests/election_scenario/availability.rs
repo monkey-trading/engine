@@ -253,14 +253,14 @@ impl Watcher {
 }
 
 /// The custody section the node's readers take over the scenario chain.
-fn custody(chain: &Chain, node: &Node) -> CustodySection {
+pub(super) fn custody(chain: &Chain, node: &Node) -> CustodySection {
     let mut custody = super::node::setup::custody_section(chain, &node.dir, crate::test_support::dev_config().custody);
     custody.vault = format!("{:#x}", chain.vault);
     custody
 }
 
 /// One tick of the node, a second on.
-async fn tick(node: &mut Node) {
+pub(super) async fn tick(node: &mut Node) {
     let next = node.clock.now_ms() + 1_000;
     node.advance_to(next).await;
     node.submit(engine_core::command::Command::Tick).await;

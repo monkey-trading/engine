@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: Apache-2.0
+pragma solidity 0.8.36;
+
+import {BondEscrow} from "../src/BondEscrow.sol";
+import {CheckpointHolds} from "../src/CheckpointHolds.sol";
+import {CheckpointStore} from "../src/CheckpointStore.sol";
+import {LogHeads} from "../src/LogHeads.sol";
+import {PriceVote} from "../src/PriceVote.sol";
+import {MockUSDC} from "./mocks/MockUSDC.sol";
+import {LivenessTest} from "./helpers/LivenessTest.sol";
+import {checkpointDigestOf, nextCheckpoint} from "./helpers/CheckpointSigning.sol";
+
+/// Price challenges of a checkpoint whose turn assignment names a member that held office under its epoch: an upheld
+/// vote slashes the member's whole self-bond to the challenger and promotes the next member at once, keeping gas for the
+/// promotion and refusing a self-bond slash that fails with no reason, and a vote without quorum pays the member nothing:
+/// its forfeit goes to the vault, so a member's challenge of its own checkpoint costs the forfeit.
+contract PriceVoteMemberTest is LivenessTest {
+    uint256 internal constant PRICE_BOND = 25_000e6;
+    uint64 internal constant PERIOD = 1 hours;
+
+    address internal holdsDeployer = makeAddr("holds deployer");
+    address internal voteDeployer = makeAddr("price vote deployer");
+    address internal challenger = makeAddr("challenger");
+    address internal voter = makeAddr("voter");
+    address internal silent = makeAddr("silent voter");
+
+    CheckpointStore internal store;
+    CheckpointHolds internal holds;
+    BondEscrow internal escrow;
+    PriceVote internal priceVote;
+
+    function setUp() public {
+        _deployLiveness();
+        store = vault.checkpointStore();
+        vm.prank(holdsDeployer);
+        holds = new CheckpointHolds(vault);
+        MockUSDC usdc = MockUSDC(address(vault.usdc()));
+        escrow = new BondEscrow(usdc, address(vault), 5_000e6, PRICE_BOND, 25_000e6, 2_000, 8, 30 days);
+        PriceVote.Rules memory rules;
+        rules.window = 30;
+        rules.toleranceBps = [uint16(5), 10, 10, 10, 10, 10, 10, 15];
+        vm.prank(voteDeployer);
+        priceVote = new PriceVote(
+            vault, escrow, PriceVote.Terms(PERIOD, PERIOD, 2_000, 1_000), PriceVote.RuleBounds(1, 300, 500), rules
+        );
+        usdc.mint(challenger, 10 * PRICE_BOND);
+        vm.prank(challenger);
+        usdc.approve(address(priceVote), type(uint256).max);
+        _stake(voter, 1_000_000e18);
+        _stake(silent, 100_000e18);
+        _startTurn();
+        // Alice takes the turn: her first head binds her assignment under the vault's first epoch.
+        _beat();
+    }
+
+    function test_anUpheldVoteSlashesTheNamedMembersSelfBondToTheChallengerAndPromotes() public {
+        // A liveness promotion first, so the members' standby keys rest on an epoch the strike leaves.
+        _lapse();
+        schedule.promote();
+        _beat();
+        address member = schedule.turnOf(turn).candidate;
+        assertTrue(member != alice);
+        _postCurrent(20);
+        uint256 id = _challenge();
+        uint256 bond = staking.lockedBond(member);
+        assertEq(bond, MIN_BOND);
+        _commit(id, voter, PriceVote.Answer.Outside);
+        vm.warp(block.timestamp + PERIOD);
+        _reveal(id, voter, PriceVote.Answer.Outside);
+        vm.warp(block.timestamp + PERIOD);
+        vm.expectEmit(address(priceVote));
+        emit PriceVote.Resolved(id, PriceVote.Outcome.Upheld, true, 1_000_000e18, 0, 0, 0, member, bond);
+        priceVote.resolve(id);
+        assertEq(priceVote.challengeOf(id).member, member);
+        assertEq(staking.lockedBond(member), 0, "the whole bond");
+        assertEq(monkey.balanceOf(challenger), bond, "slashed to the challenger");
+        assertEq(escrow.claimable(challenger), PRICE_BOND, "and its bond returned");
+        assertFalse(store.hasCheckpointAt(20));
+        assertEq(vault.signerEpoch(), 3, "the next member promoted in the strike");
+    }
+
+    /// @notice A vote without quorum pays the named member nothing: the forfeit goes to the vault as house capital and
+    /// the silent voters' slashes stay in the contract.
+    function test_withoutQuorumTheNamedMemberTakesNothingAndTheVaultTheForfeit() public {
+        _postCurrent(20);
+        uint256 id = _challenge();
+        _commit(id, silent, PriceVote.Answer.Inside);
+        vm.warp(block.timestamp + 2 * PERIOD);
+        uint256 forfeited = PRICE_BOND * 2_000 / 10_000;
+        uint256 held = vault.usdc().balanceOf(address(vault));
+        vm.expectEmit(address(priceVote));
+        emit PriceVote.Resolved(id, PriceVote.Outcome.Inconclusive, false, 0, 0, 0, forfeited, address(0), 0);
+        priceVote.resolve(id);
+        assertEq(escrow.claimable(alice), 0, "the member is paid nothing");
+        assertEq(vault.usdc().balanceOf(address(vault)) - held, forfeited, "the vault takes the forfeit");
+        assertEq(escrow.claimable(challenger), PRICE_BOND - forfeited);
+        uint256 before = monkey.balanceOf(alice);
+        priceVote.settle(id, silent);
+        assertEq(monkey.balanceOf(alice), before, "the member takes none of the silent slashes");
+        assertEq(priceVote.challengeOf(id).pool, 1_000e18, "1% of the silent voter's weight");
+        assertEq(monkey.balanceOf(address(priceVote)), 1_000e18, "kept in the contract");
+        assertEq(staking.reserved(silent), 0);
+    }
+
+    /// @notice A member that challenges its own checkpoint from a second address, with stakers quiet, loses the forfeit:
+    /// the second address gets its bond back less the forfeit, and the member's own balances do not move.
+    function test_aSelfChallengeWithoutQuorumCostsTheForfeit() public {
+        _postCurrent(20);
+        MockUSDC usdc = MockUSDC(address(vault.usdc()));
+        // The member's second address is the challenger: its whole bond is the member's money.
+        uint256 spent = usdc.balanceOf(challenger);
+        (uint256 memberUsdc, uint256 memberMonkey) = (usdc.balanceOf(alice), monkey.balanceOf(alice));
+        uint256 id = _challenge();
+        vm.warp(block.timestamp + 2 * PERIOD);
+        priceVote.resolve(id);
+        escrow.claim(challenger);
+        uint256 forfeited = PRICE_BOND * 2_000 / 10_000;
+        assertEq(spent - usdc.balanceOf(challenger), forfeited, "the round trip costs the forfeit");
+        assertEq(usdc.balanceOf(alice), memberUsdc, "the member recovers nothing");
+        assertEq(escrow.claimable(alice), 0);
+        assertEq(monkey.balanceOf(alice), memberMonkey);
+    }
+
+    /// @notice An upheld strike that pauses the vault keeps gas for its promotion: with less left, the resolution
+    /// reverts and changes nothing; with enough, it lands.
+    function test_anUpheldStrikeKeepsGasForItsPromotion() public {
+        uint256 id = _upheldVote();
+        bytes memory resolve = abi.encodeCall(PriceVote.resolve, (id));
+        (bool ok, bytes memory reason) = address(priceVote).call{gas: 1_000_000}(resolve);
+        assertFalse(ok);
+        assertEq(bytes4(reason), PriceVote.PromotionGasShort.selector);
+        assertTrue(store.hasCheckpointAt(20), "the refused resolution struck nothing");
+        priceVote.resolve{gas: 1_000_000 + priceVote.PROMOTION_GAS()}(id);
+        assertFalse(store.hasCheckpointAt(20));
+    }
+
+    /// @notice A self-bond slash that fails with no reason, as one starved of gas does, reverts the resolution, while one
+    /// the staking contract refuses with a reason leaves the strike to land with nothing slashed.
+    function test_aSelfBondSlashThatFailsWithNoReasonRevertsTheResolution() public {
+        uint256 id = _upheldVote();
+        address member = schedule.turnOf(turn).candidate;
+        vm.mockCallRevert(address(staking), abi.encodeWithSelector(staking.slashBond.selector), "");
+        vm.expectRevert(abi.encodeWithSelector(PriceVote.BondSlashFailed.selector, id, member));
+        priceVote.resolve(id);
+        vm.mockCallRevert(address(staking), abi.encodeWithSelector(staking.slashBond.selector), "refused");
+        priceVote.resolve(id);
+        vm.clearMockedCalls();
+        assertFalse(store.hasCheckpointAt(20));
+        assertEq(staking.lockedBond(member), MIN_BOND, "nothing slashed");
+        assertEq(escrow.claimable(challenger), PRICE_BOND);
+    }
+
+    // ── Helpers ──
+
+    /// @dev Posts checkpoint 20 under the turn's member and challenges it, with the voter answering outside, warped to
+    /// the reveal's end.
+    function _upheldVote() internal returns (uint256 id) {
+        _postCurrent(20);
+        id = _challenge();
+        _commit(id, voter, PriceVote.Answer.Outside);
+        vm.warp(block.timestamp + PERIOD);
+        _reveal(id, voter, PriceVote.Answer.Outside);
+        vm.warp(block.timestamp + PERIOD);
+    }
+
+    function _moreDisputes() internal override returns (address[] memory more) {
+        more = new address[](1);
+        more[0] = vm.computeCreateAddress(voteDeployer, vm.getNonce(voteDeployer));
+    }
+
+    function _vaultHolds() internal override returns (CheckpointHolds) {
+        return CheckpointHolds(vm.computeCreateAddress(holdsDeployer, vm.getNonce(holdsDeployer)));
+    }
+
+    /// @dev Challenges the quote in the last command of checkpoint 20, in a later Arbitrum block than the stakes.
+    function _challenge() internal returns (uint256 id) {
+        ARB.setBlockNumber(ARB.arbBlockNumber() + 1);
+        PriceVote.Quote memory quote = PriceVote.Quote(20, 1, "coinbase", "97012.25", uint64(block.timestamp), "");
+        vm.prank(challenger);
+        id = priceVote.challenge(20, quote);
+    }
+
+    function _commit(uint256 id, address account, PriceVote.Answer answer) internal {
+        bytes32 commitment = priceVote.commitmentOf(id, account, answer, keccak256(abi.encode(id, account)));
+        vm.prank(account);
+        priceVote.commit(id, commitment);
+    }
+
+    function _reveal(uint256 id, address account, PriceVote.Answer answer) internal {
+        vm.prank(account);
+        priceVote.reveal(id, answer, keccak256(abi.encode(id, account)));
+    }
+
+    /// @dev Posts the first checkpoint, at `seq`, signed by the vault's signer under the turn's current assignment.
+    function _postCurrent(uint64 seq) internal {
+        CheckpointStore.Checkpoint memory c = nextCheckpoint(vault, seq, keccak256("root"));
+        LogHeads.HeadV2 memory head = _nextHead();
+        (c.turn, c.position, c.release, c.generation) = (head.turn, head.position, head.release, head.generation);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(_signerKey(), checkpointDigestOf(address(vault), c));
+        store.postCheckpoint(c, abi.encodePacked(r, s, v), UNCHECKED_PQ);
+    }
+}

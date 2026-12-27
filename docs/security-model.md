@@ -19,6 +19,7 @@ finding.
   - [The challenge window and the cap](#the-challenge-window-and-the-cap)
   - [Replay disputes](#replay-disputes)
   - [Holds and availability challenges](#holds-and-availability-challenges)
+  - [Price challenges](#price-challenges)
   - [Sub-accounts](#sub-accounts)
   - [The vault's governance](#the-vaults-governance)
   - [MONKEY staking and distributions](#monkey-staking-and-distributions)
@@ -3187,6 +3188,132 @@ Known limits:
   by the deadline is struck.
 - The gas rate pays publication by the byte. It covers about 100 times the measured cost at December
   2026's prices. It does not track the price of gas, and pays nothing beyond the forfeited bond.
+
+## Price challenges
+
+A logged venue price can be challenged on chain. MONKEY stakers decide the challenge by a vote, each
+judging from the venue's own published history. A price challenge settles prices only. A false state
+root is a [replay dispute](#replay-disputes).
+
+**The challenge.** Anyone may challenge one quote of a price instruction through the `PriceVote`
+contract. The challenger posts the price bond through the bond escrow that
+[Challenge bonds](#challenge-bonds) describes. At launch the bond is $25,000. The challenge names:
+
+- a checkpoint the vault holds inside its challenge window;
+- the instruction's sequence number, which must lie after the checkpoint's parent and no later than
+  the checkpoint itself;
+- the market, the source, the logged mid and time, and for a futures market the contract.
+
+The challenge holds the checkpoint and every later one, as
+[Holds and availability challenges](#holds-and-availability-challenges) describes. Only one
+challenge of a quote is open at a time. A quote decided once in a signing key's epoch is never
+challenged again in that epoch.
+
+A challenge that is not upheld costs its challenger at least the forfeit, whoever opens it. A
+rejected vote forfeits the whole bond. Any other vote that is not upheld forfeits 20% of it. Without
+quorum, no one who could have opened or voted in the challenge is paid that 20%. The member that the
+checkpoint names is not paid it either. A challenge of a member's own checkpoint from another address
+therefore costs that member the forfeit too.
+
+A quote is every field the challenge names. A challenge that names another mid or time for the same
+instruction, market and source is a challenge of another quote. It therefore cannot block a
+challenge of the quote that the log holds.
+
+**The rule voters apply.** A quote fails when it lies more than its market's tolerance outside the
+range of its source's published history within a window around its time. The history is the
+venue's trades for crypto, and the vendor's quotes for the other classes. With none, it is the
+venue's or vendor's one-minute candles or bars.
+
+With neither, the answer is inconclusive. The answer is also inconclusive when every quote in the
+window shows the market crossed. A crossed market's bid is above its ask. The answer is inconclusive,
+too, when no voter can read the source.
+
+A voter that cannot read the source itself abstains, for want of a key or because its reads fail. It
+commits nothing, so it moves neither the revealed weight nor the quorum. An inconclusive answer
+therefore means that the history itself cannot settle the quote.
+
+The window is 30 seconds either side of the quote's time. The trading server re-dates a quote when a
+ping reply confirms that a venue's price has not changed, as [Price feeds](#price-feeds) describes.
+A re-dated quote is judged at the time that the log gives it.
+
+The proposed tolerance for crypto is 15 basis points. The proposed tolerance for each other class
+is its divergence limit. The contract keeps the rule as numbered sets. Only the timelock may add a
+set, and only within bounds that the deployment fixes. Each challenge is judged by the set that
+applied when it opened, so a change of rule never reaches a vote already under way.
+
+A voter answers inside when no quote at that sequence number matches every field that the
+challenge names. The mid must match as the log writes it. Such a challenge names no logged price. A
+log that voters cannot get makes the answer inconclusive, since proving that is the availability
+challenge's role.
+
+**The vote.**
+
+- A staker votes in two steps. It commits to a hidden answer for 12 hours, then reveals it for 12
+  hours. A reveal that does not match its commitment counts for nothing.
+- A voter's weight is its own stake, with its pending unstake and self-bond, at the block before
+  the challenge opened. The account casts it itself, whatever it delegates.
+- At its commitment, 10% of the voter's weight is reserved in `Staking`. Stake that another open
+  vote has reserved counts only for what is left.
+- An answer wins with more than half the revealed weight. The quorum is 20% of total stake, and a
+  vote whose revealed weight falls short of it has no quorum. A vote with no winning answer, or
+  without quorum, ends inconclusive.
+
+**The outcome.**
+
+- **Upheld.** The checkpoint's signing key's epoch is struck as [Fault proofs](#fault-proofs)
+  describes. Payments pause and the next member is promoted. The challenger's bond is returned, and
+  the challenger takes the whole self-bond of the member the checkpoint names.
+- **Rejected.** The hold ends. The voters who answered inside share the bond.
+- **Inconclusive with quorum.** The hold ends and the bond comes back less 20%. Every voter who
+  revealed shares the 20%.
+- **Without quorum.** The hold ends and the bond comes back less 20%. The vote pays no voter, so an
+  account that the challenger reveals from gains nothing. The 20% goes to the vault as house
+  capital, whoever opened the challenge.
+- **Slashes.** A voter who revealed the losing answer loses 10% of its weight. A commitment never
+  revealed loses 1% when the vote runs to its end. The winning voters share both slashes. In an
+  inconclusive vote with quorum, every revealed voter shares them. Without quorum, the slashed MONKEY
+  stays in the `PriceVote` contract, so a member gains nothing by challenging its own quote. A voter
+  who answered inconclusive is neither slashed nor paid when the vote ends either way.
+- **Closed.** A challenge whose checkpoint another dispute struck first closes. Its bond returns
+  whole, and every voter's reservation is released without a slash.
+
+Each step waits for someone to call it. Anyone resolves a vote once its reveal window ends, and
+anyone settles each voter, which slashes or releases it. Each winning voter then claims its share,
+and the bond escrow pays the USDC part to the voter on request.
+
+`engine vote`, run beside `engine watch`, does each step for one staker's key. It keeps the
+reference range each decision was judged against: its kind, its lowest and highest price, and how
+many trades, quotes, candles or bars it held. `engine vote --show` prints it. The trading server
+raises Warning `price_challenged` while a price challenge holds one of its checkpoints. It answers
+nothing, since the voters decide.
+
+**Known limits:**
+
+- One honest watcher must notice a false quote and challenge it within the checkpoint's window.
+- The stake that votes decides, and a quorum must take part. At launch, the owner's stake share
+  decides these votes.
+- Commit and reveal hide each answer until the reveal. They do not stop a staker from selling its
+  vote, or a contract from paying for a revealed one.
+- A skew inside the tolerance passes every vote. A signer writing its own quotes can move every
+  source of a market together, so the divergence limit never fires. The watcher calibration,
+  `research/watcher-calibration`, estimates what such a skew takes a day at launch flow:
+  - about $40 million from crypto client fills, at 15 basis points past the window's trades;
+  - about $5.3 million from the index, commodity and equity classes' client fills, at their proposed
+    10 basis points;
+  - up to $114 million in crypto and $13.6 million in the index markets from the signer's own round
+    trips, until the house's loss trigger raises the spread. Crypto's round trips then take about
+    $23.2 million a day.
+- The stake that decides a vote must sit online. `engine vote` signs with the staking account's own
+  key, so the voter's host holds the key that controls that stake.
+- A quote from a source that the voters cannot read ends inconclusive, not failed.
+- No launch market has a signed on-chain price report. A market that gets one can be settled by it
+  through a dispute contract the timelock adds.
+- A vote without quorum leaves the silent voters' slashed MONKEY in the `PriceVote` contract for
+  good.
+- A member knows which quote it forged, so it can challenge that quote first. An upheld vote then
+  strikes its epoch and ends its turn, but pays its self-bond back to it as the challenger.
+  [Availability challenges](#holds-and-availability-challenges) and [fault proofs](#fault-proofs)
+  pay the self-bond back in the same way.
 
 ## Sub-accounts
 

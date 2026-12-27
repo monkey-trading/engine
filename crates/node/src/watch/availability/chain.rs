@@ -34,10 +34,10 @@ pub(crate) trait AvailabilityChain: Sync {
         times: (u64, u64, u64),
     ) -> impl Future<Output = anyhow::Result<Vec<Vec<Bytes>>>> + Send;
 
-    /// The gas `data` from `from` to `to` takes, the middle of the providers' estimates; none unless most providers find
-    /// it succeeds.
+    /// The gas `data` from `from` to `to` takes, the middle of the providers' estimates, once most providers find it
+    /// succeeds; none, a refusal, only once most find it reverts.
     /// Error cases:
-    /// - no provider answers
+    /// - no strict majority of the providers agrees either way, as while some fail to answer
     fn estimate(
         &self,
         from: Address,

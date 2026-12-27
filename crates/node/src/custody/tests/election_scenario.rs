@@ -18,6 +18,7 @@ mod liveness;
 mod node;
 mod operator_share;
 mod parameter_votes;
+mod price_vote;
 mod schedule;
 mod slashing;
 mod staking_reads;

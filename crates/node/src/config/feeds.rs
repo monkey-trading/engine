@@ -376,7 +376,7 @@ impl VenuesSection {
     /// - a CME symbol that does not name, as `<product>:<YYYYMM>`, the contract it quotes
     /// - a symbol, or a market and contract, listed twice on one connection, or a URL listed twice for one venue
     /// - a `stamp_margin` tighter than an honest feed's stamp lag (see `stamp_margin`)
-    pub(super) fn validate(&self) -> anyhow::Result<()> {
+    pub(crate) fn validate(&self) -> anyhow::Result<()> {
         ensure!(
             !self.timeout.is_zero() && !self.reconnect_min.is_zero() && !self.stale_after.is_zero(),
             "timeout, reconnect_min, and stale_after must be non-zero"

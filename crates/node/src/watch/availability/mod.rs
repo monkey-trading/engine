@@ -44,7 +44,7 @@ mod standing;
 mod tests;
 
 pub(crate) use crate::watch::prove::account::Account;
-pub(crate) use account::apart;
+pub(crate) use account::{apart, call_from};
 use chain::AvailabilityChain;
 pub(crate) use standing::standing_ranges;
 

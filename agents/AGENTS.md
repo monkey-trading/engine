@@ -1094,7 +1094,11 @@ an index: load only the rule whose hint matches the current action.
   `chain.rs`), a start's read reaching back a page a poll to the first challenge past its deadline, Warning
   `availability_challenged` for every open challenge and Critical `availability_unanswered` past half the deadline for
   one its log holds or cannot read; `published.rs` reads a range back from its publish calls, keeps it with its posting
-  and checks a log against kept ranges, `engine replay --published`), checkpoint posting
+  and checks a log against kept ranges, `engine replay --published`), the price vote watch (`price_challenges.rs`,
+  `[price_vote]`: `PriceVote`'s challenges read through the custody quorum, a start's read reaching back over every
+  challenge a page a poll, Warning `price_challenged` for every open one, resolved once it ends or a reorganisation undoes it,
+  or when read ended without being held, as after a restart;
+  the node sends nothing), checkpoint posting
   and collateral reconciliation, distributions paid included (`checkpoints/`), every strike the store records read at
   the latest block, each read from `OVERLAP_BLOCKS`, or half its span when less, before the last one's end, and paged
   Critical `checkpoint_struck` once an epoch and for any that refused or retired anything, a retirement of this node's
@@ -1417,6 +1421,33 @@ an index: load only the rule whose hint matches the current action.
   until two hours past its deadline, a start refused on a challenger account that is `[prove]`'s
   (`watch/availability/`); `ops/runbooks/watcher.md`, and its replay pace on the launch book in
   `sequencer/recovery_scale/watch_bench.rs`.
+  `engine vote` (`vote/`, #1696) is a staker's voter in `PriceVote`'s challenges, a process of its own on the watcher's
+  config (`[vote]`, which both processes check at load and only it acts on) and outside the enclave: at one agreed
+  block a poll (`vote/chain.rs`, `custody/watch_reader/vote.rs`) it decides each open challenge from the watcher's
+  copy, which it never writes and reads only while the watcher's `backfill.checked` mark stands across the read, every
+  read bound to the mark's identity, the copy's generation (the command at the quote's seq, and the asset classes of
+  the applied listings, scanned at most 256 MiB a poll and again from the start for another generation, `vote/copy.rs`,
+  `vote/voter/scan.rs`), the challenge's rule set, the release node config's `[feeds.venues]` mapping the source to its
+  venue's product, and that venue's trades or quote mids in the window, else its one-minute candles or bars
+  (Coinbase's Advanced Trade and Kraken's public APIs, Massive's and Alpaca's keyed ones, `vote/sources/`), judged in
+  exact decimals, a quote the log does not hold inside, a window a vendor quoted only crossed and what else no voter
+  can judge inconclusive, and what only this voter cannot read, an unchecked copy, its own lagging scan, a venue with no
+  `[vote.sources]` section or no answer by the commit window's last tenth, an abstention, which commits nothing
+  (`vote/decide.rs`); keeps the decision, a fresh salt and the copy's generation, synced, under `<data_dir>/vote/`,
+  bound to its vote contract and chain, before it commits (`vote/store.rs`, `engine vote --show <id>`), decides afresh
+  for a copy since replaced and reveals from the record, or one set aside, that hides the commitment
+  (`vote/voter/commit.rs`), resolves every challenge it follows once its reveal window ends, or closes it once its
+  checkpoint no longer stands, voted in or not, a call another caller landed first done, settles its own commitment
+  once the challenge has resolved or closed, whatever the outcome, which releases its reserved stake, settles the
+  losing and unrevealed commitments its `Committed` events name, read from every custody provider that answers
+  (`custody/watch_reader/vote.rs`), before it claims, and claims while its share grows, following a challenge until
+  nothing is left to do there and the final block holds that end and every settlement its pool needs
+  (`vote/voter/retire.rs`), then pays the USDC its claims credit in the bond escrow out to its own account each poll
+  (`vote/voter/`, `vote/voter/ending.rs`, `vote/voter/payout.rs`), with Critical `vote_unrevealed`, paged from the
+  reveal deadline it keeps from the commitment's landing, and `vote_stopped` and Warning `vote_failed`,
+  `vote_abstained` and `vote_balance_low`, each episode an earlier run left open ended by what ends it in this one;
+  its tests use a fake contract and loopback venue stand-ins
+  (`vote/tests/`); `ops/runbooks/watcher.md`'s "Price challenges" runs it.
   `sequencer/alerts/` tests benchmark retirement, scalar fallback, and webhook recovery;
   `sequencer/legacy/tests/activated.rs` checks custody recovery, approval funding prefixes and restart;
   `api/benchmark_tests/retention.rs` checks failed publisher refreshes across restart/calendar changes;
@@ -1472,6 +1503,25 @@ an index: load only the rule whose hint matches the current action.
   strikes the epoch (`store.strike`), returns the bond and slashes the named member's self-bond to the challenger; every
   settlement of a checkpoint the vault no longer holds closes the challenge and returns its bond (`test/Availability.t.sol`, `AvailabilityMember.t.sol`, and `AvailabilityVector.t.sol` over
   `test/fixtures/availability-range.json`, which `engine-node`'s `availability::range` tests write and check).
+  From #1696 `src/PriceVote.sol`, a dispute contract, takes a challenge bonded with the escrow's price bond of one
+  logged quote (its command's seq in the checkpoint's own range, after the parent `parentOf` names, with its market,
+  source, mid, time and contract; one open a subject of the checkpoint's signer epoch and the whole quote, so a decoy
+  naming another mid or time shields nothing, an upheld or rejected subject never again, so a history posted after a
+  strike is challenged afresh), holds
+  the checkpoint, and has MONKEY stakers commit and then reveal outside, inside or inconclusive,
+  weighted by `Staking.weightAt` at the Arbitrum block before the challenge, each commitment reserving `slashBps` of its
+  weight (`Staking.reserve`) and counting the weight that reservation covers, each holding shares of the voter's one
+  reservation so a self-bond slash's cut falls on its commitments alike in any settling order; from the reveal's end `resolve` upholds
+  with quorum and an outside majority (the epoch struck, the bond returned, the named member's self-bond to the
+  challenger and, while paused, a promotion; a self-bond slash failing with no reason reverts), rejects on an inside
+  majority (the bond forfeited to the inside voters) and is otherwise inconclusive (with quorum the escrow's
+  inconclusive share to every revealed voter; without quorum no one is paid, the share going to the vault, booked as
+  surplus, so a challenge costs at least the forfeit whoever opens it); `settle` slashes losers `slashBps` and unrevealed commitments 1% into a pool
+  the paid voters `claim` pro rata, which without quorum stays in the contract, a slash `Staking` refuses after a vault
+  move slashing nothing and still releasing, and a checkpoint another dispute struck, or one posted again at its seq
+  under another epoch, closes the challenge; the vault's timelock sets versioned rule sets (the reference window and a
+  tolerance per asset class) within the constructor's bounds, and each challenge records the version in force
+  (`test/PriceVote*.t.sol`, the stakes and votes at 40:30:20:10 in `test/helpers/PriceVoteTest.sol`).
   Withdrawals require its current signer and epoch, an unused account nonce, a 24-hour authorization, and approval
   inclusion in an accepted root.
   Each signer epoch's signer is a pair, the enclave's address and its ML-DSA-65 key's PQ key id
@@ -1847,7 +1897,8 @@ an index: load only the rule whose hint matches the current action.
   contracts (`test/SubAccountCode.t.sol`), which `scripts/release-files.py` holds them to.
   The optional `[availability]` names the `Availability` contract and the relayer the node publishes challenged
   ranges from, apart from the checkpoint, log-head and seed relayers and the liveness caller, and needs `[checkpoints]`
-  and `[log_heads]`; the release configs name none until the launch vault.
+  and `[log_heads]`; the release configs name none until the launch vault. The optional `[price_vote]` names the
+  `PriceVote` contract the node watches, and needs `[checkpoints]` and `[log_heads]`; the release configs name none.
   The optional `[log_heads]` (#541) names the LogHeads contract, a dedicated funded relayer distinct
   from the checkpoint relayer, the posting interval (an hour by default), and `read_interval`, how often
   the poster reads the posted head back (30 s by default, at most the posting interval, at least every
@@ -2366,6 +2417,16 @@ an index: load only the rule whose hint matches the current action.
   end, its roots the vault's; `engine replay` over the log without the range's whole segments replays from the
   watcher's files and from chain to the whole log's state, naming the gap; and a checkpoint forged with the node's
   key, challenged at the doubled bond, goes unanswered and the watcher strikes it at the deadline, returning its bond;
+  `dev-price-vote.sh`, the price vote scenario on Anvil: the vault names a `PriceVote` over the bond escrow, with
+  one-minute commit and reveal periods the scenario warps past, the registry follows it and three stakers, staking
+  MONKEY 50:30:20, each run the voter `engine vote` runs, over the custody quorum, its own key, the dev node's log as
+  its copy and its own loopback stand-in for Coinbase's trades; a challenge of an honest quote holds its checkpoint,
+  `challengeOf` decodes as the voter reads it to the challenge opened and the node's watch raises `price_challenged`,
+  every voter answers inside, a voter resolves it rejected and the voters claim the bond pro rata and pay their USDC
+  out of the escrow; a challenge no voter answers resolves inconclusive without a quorum, the doubled bond comes back
+  less the forfeit, which the vault books as house capital, and no voter is paid; a quote two stand-ins contradict is
+  upheld by their 80%, striking the epoch, retiring the signer, returning the bond and slashing the inside voter 10%,
+  which the node mirrors and the outside voters claim pro rata; and the node's log replays;
   `dev-bounty-awards.sh`, the bug bounty awards scenario on the parameter votes scenario's Anvil stack, from
   `V89`: a High and a Low award pass on `ParameterVote` and apply seven warped days on, a second vote for the High
   award passes and is refused when it applies, while the operator's
@@ -2610,7 +2671,7 @@ an index: load only the rule whose hint matches the current action.
   workspaces, under `guest/deny.toml`),
   the contracts' `forge fmt --check` / build /
   test, each job installing the contract dependencies and fetching the pinned solc (by compiling `src/ArbSys.sol`) through `image/retry` (five attempts, a persistent failure still failing the job), the vault deposit and RPC quorum dev scenario with the checkpoint, MONKEY emissions, minter's released emissions and
-  deposit finality scenarios, the MONKEY staking, launch values, operator election, operator's share, stake slashing, bond escrow, staking reads, seed relay, standby and handover dev scenarios, the daily rotation, parameter votes, bug bounty awards, move to a new vault, operator faults, log watcher's proof and availability dev scenarios (`dev-daily-rotation`), the short-turns build's clippy, turn tests and dev scenario (`dev-short-turns`), the short-horizon build's refusal by a production build, clippy and dev scenario (`dev-trace-horizon`), the SP1 proof verifier's differential tool's formatting, lints and check and its dev scenario (`dev-stark-verifier`), the enclave key
+  deposit finality scenarios, the MONKEY staking, launch values, operator election, operator's share, stake slashing, bond escrow, staking reads, seed relay, standby and handover dev scenarios, the daily rotation, parameter votes, bug bounty awards, move to a new vault, operator faults, log watcher's proof, availability and price vote dev scenarios (`dev-daily-rotation`), the short-turns build's clippy, turn tests and dev scenario (`dev-short-turns`), the short-horizon build's refusal by a production build, clippy and dev scenario (`dev-trace-horizon`), the SP1 proof verifier's differential tool's formatting, lints and check and its dev scenario (`dev-stark-verifier`), the enclave key
   lifecycle dev scenario, the signed withdrawal and FIFO dev
   scenario, the exit dev scenario, the API and direct-vault access enforcement dev scenario, the sub-accounts dev scenario
   (`dev-sub-accounts`), the
@@ -3303,6 +3364,10 @@ Run from the repo root:
   to a vault that names its holds and the `Availability` contract, the watcher's challenges and read-back, the node's
   responder publishing a range, a watcher's copy and a replay taking that range where the log lacks it, and a forged
   checkpoint struck at the deadline; CI runs it in the daily rotation job)
+- Price vote dev scenario: `./scripts/dev-price-vote.sh` (the same requirements; a dev node posting checkpoints to a
+  vault that names its holds and a `PriceVote`, three stakers' voters against loopback Coinbase stand-ins, and a
+  rejected, an inconclusive and an upheld challenge with their payouts and slash, then the node's log replayed; under a
+  minute once built; CI runs it in the daily rotation job)
 - Daily rotation dev scenario: `./scripts/dev-daily-rotation.sh` (the same requirements; the
   operator-share harness's in-process nodes on a test clock, against a custody Anvil finalising two
   blocks behind its head and the seed relay fixture's stand-in Ethereum; three members following the
