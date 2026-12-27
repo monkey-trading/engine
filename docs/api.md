@@ -381,10 +381,17 @@ The arguments before the body are the fixture's values, in this order:
 5. the kind of request.
 
 To sign a request for a running trading server, pass that server's chain ID and vault address. Pass
-the next nonce of the account that the request names, which for a sub-account is the sub-account's
-own nonce. A request that a session key signs takes the session key's own next nonce instead, as
-[Nonces](#nonces) describes. Pass an expiry no more than five minutes after the time at which the
-server will process the request.
+an expiry no more than five minutes after the time at which the server will process the request. The
+key in `SIGNER_KEY` and the nonce depend on who signs:
+
+- For an account's own request, `SIGNER_KEY` holds the account's private key, and the nonce is the
+  account's next nonce.
+- For a sub-account's request, `SIGNER_KEY` holds the owner's private key, because the owner signs
+  for the sub-account. The nonce is the sub-account's own next nonce.
+- For a request that a session key signs, `SIGNER_KEY` holds the session key's private key, and the
+  nonce is the session key's own next nonce.
+
+[Nonces](#nonces) says how to read each next nonce.
 
 The command prints the request body with its `auth` object added. The signature in the output
 equals the fixture's `signature` for that request.
