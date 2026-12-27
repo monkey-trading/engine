@@ -202,7 +202,7 @@ impl Following {
         }
     }
 
-    /// Every v2 frame at a chain point the stream carries from the next stint on, which `version=2` has it carry.
+    /// Every v2 frame a chain point signs that the stream carries from the next stint on, which `version=2` asks for.
     pub(super) fn frames(&self) -> tokio::sync::mpsc::UnboundedReceiver<crate::liveness::link::frames::KeptFrame> {
         self.link.deliver_frames()
     }

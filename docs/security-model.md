@@ -5482,9 +5482,10 @@ strikes their signer epoch. A strike invalidates the epoch's checkpoints that ar
 described below.
 
 Checkpoints, heads and answers carry two signatures, ECDSA and ML-DSA-65. `FaultProof` checks both
-against the epoch's signing key. A seal, and a frame between chain points, carries an ECDSA
-signature alone, which is checked against the epoch's signing key. A frame at a chain point carries
-both.
+against the epoch's signing key. A frame at a chain point carries both. So does the frame just
+before a bare chain point, with that point's ML-DSA-65 signature, which signs that frame's digest.
+A seal, and a frame that no chain point signs, carries an ECDSA signature alone, which is checked
+against the epoch's signing key.
 
 A posted checkpoint is submitted in its signed form, taken from the transaction that posted it. The
 signed checkpoint therefore stays valid evidence after a strike invalidates it, and after another
@@ -5617,7 +5618,7 @@ attempt fails.
 
 These proofs strike the epoch but earn no reward:
 
-- a proof that includes a seal, or a frame between chain points;
+- a proof that includes a seal, or a frame that no chain point signs;
 - a proof whose artefacts name two different members;
 - a proof whose artefacts name no member;
 - a proof that names a member with no self-bond.
@@ -5659,9 +5660,9 @@ while the record that it last read names no other contract.
 
 Known limits:
 
-- A forger that holds the ECDSA key alone can sign a seal, or a frame between chain points. Either
-  strikes and pauses, as any artefact does, but pays nothing. A genuine answer stripped of its
-  ML-DSA half does the same.
+- A forger that holds the ECDSA key alone can sign a seal, or a frame that no chain point signs.
+  Either strikes and pauses, as any artefact does, but pays nothing. A genuine answer stripped of
+  its ML-DSA half does the same.
 - Whoever holds a signing key can therefore stop payments until the next signing key takes over.
 - Whoever holds an epoch's key chooses which member a proof names, among the members that held
   office under the epoch. The key holder can therefore direct a slash at any of those members. By
@@ -5827,8 +5828,8 @@ names. It also compares them at the sequence number of each head, answer or fram
 Those artefacts are:
 
 - the checkpoints that the vault accepted, and the newest head that `LogHeads` holds at each poll;
-- the heads that the stream carried, and its version 2 frames at chain points, which it holds in
-  memory;
+- the heads that the stream carried, and its version 2 frames that a chain point signs, which it
+  holds in memory;
 - the version 2 answers and frames that clients hand it in a file;
 - its copy's checkpoint entries and seals.
 
@@ -5838,7 +5839,8 @@ answer or frame names, as a finalized block records it.
 
 The watcher checks up to 16 of the client's lines at each poll. It holds in memory a line that names
 the history its copy of the log holds. It writes such a line only at a poll that finds another
-history at its sequence number. It writes every other line at once.
+history at its sequence number. It writes every other line at once, as it does a line that conflicts
+with any artefact it holds at its sequence number.
 
 The watcher reads each posted checkpoint and head from the transaction that posted it. It uses a
 posted checkpoint or head only when both of that artefact's signatures, ECDSA and ML-DSA-65, verify
@@ -5858,7 +5860,7 @@ reads is the number of the Ethereum block that the chain follows. That number ad
 The watcher waits until a majority of its providers show the commitment in a block. It sends the
 strike once the block number that a contract reads is later than the commitment's.
 
-A pair that holds a seal, or a frame between chain points, cannot pay. The watcher sends the
+A pair that holds a seal, or a frame that no chain point signs, cannot pay. The watcher sends the
 strike of a pair that cannot pay at once, with no commitment.
 
 The watcher reads what each transaction did through a majority of its providers, never from one
@@ -5925,8 +5927,8 @@ Known limits:
   is not checked.
 - It does not check the mirrored events' counters or the venue prices.
 - It proves a version 2 answer or frame only against another signed artefact at its sequence number.
-- Of the frames between chain points that its own stream carries, it holds only those that a bare
-  chain point then signs, with that point's ML-DSA-65 signature. It drops the rest.
+- Of the frames that its own stream carries, it holds only those that a chain point signs. It
+  drops the rest.
 - It holds the stream's frames, and client lines that name its copy's history, in memory, the
   latest 4,096 histories they name. It writes them only at a poll that finds another history at
   their sequence number. A restart before then loses them.

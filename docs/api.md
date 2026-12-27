@@ -3043,8 +3043,10 @@ connection with `version=2` refuses any frame that is not version 2 or names no 
 server has no head to name, it signs no frame and closes the connection, as it does when its time
 stops being trustworthy.
 
-A version 2 frame is evidence in the same way as a version 2 answer. A frame between chain points
-carries only its ECDSA signature. A conflict that it shows strikes the epoch but pays nothing.
+A version 2 frame is evidence in the same way as a version 2 answer. A frame at a chain point
+carries both signatures. So does the frame that a bare chain point covers, with the bare point's
+`pq`. A frame that no chain point signs carries only its ECDSA signature. A conflict that it shows
+strikes the epoch but pays nothing.
 
 `engine verify-frames` checks a saved connection, one frame or bare point a line, under the key from
 `--attestation` or `--pq-key`. `--arrivals <file>` gives the arrival of each saved line, frame or

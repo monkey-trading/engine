@@ -218,7 +218,7 @@ impl Prover {
         } else if ours {
             format!("the member {} has no self-bond, so it pays nothing", reward.member)
         } else if !(proof.a.hybrid() && proof.b.hybrid()) {
-            "it holds a seal or a frame between chain points, signed with ECDSA alone, so it pays nothing".to_owned()
+            "it holds a seal or a frame no chain point signs, signed with ECDSA alone, so it pays nothing".to_owned()
         } else if proof.commitment.is_none() {
             "neither artefact names a turn, so it names no member and pays nothing".to_owned()
         } else if event.as_ref().is_some_and(|event| event.member.is_zero()) {

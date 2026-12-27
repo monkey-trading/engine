@@ -147,9 +147,9 @@ pub(crate) struct Watcher<'a, C> {
     head_rx: tokio::sync::mpsc::UnboundedReceiver<crate::log_heads::SignedHead>,
     /// The v2 answers and frames a client handed the watcher, kept.
     answers: evidence::Answers,
-    /// The v2 frames the stream carried at chain points, held in memory.
+    /// The v2 frames the stream carried that a chain point signs, held in memory.
     frames: evidence::Frames,
-    /// Every v2 frame at a chain point the stream delivers, as it arrives, for a watcher that proves.
+    /// Every v2 frame a chain point signs that the stream delivers, as it arrives, for a watcher that proves.
     frame_rx: Option<tokio::sync::mpsc::UnboundedReceiver<KeptFrame>>,
     /// The client's file of v2 answers and frames, for a watcher that proves (`[prove.client]`).
     client: Option<client::ClientFile>,

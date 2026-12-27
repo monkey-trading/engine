@@ -92,3 +92,22 @@ fn agrees_with_the_copy(follower: Option<&Follower>, signed: &Signed) -> bool {
     let held = follower.and_then(|follower| follower.replica().link_at(signed.seq));
     held.is_some_and(|held| Some(held.link) == signed.prefix)
 }
+
+#[cfg(test)]
+impl Prover {
+    /// Holds `form`, a checkpoint or a head, as the signed form its posting's transaction carried, read under `pair`,
+    /// as a poll that read it does.
+    pub(in crate::watch) fn hold_posted(&mut self, form: Signed, pair: crate::watch::prove::posted::Pair) {
+        if form.kind == crate::watch::prove::artefact::Kind::Checkpoint {
+            self.posted.insert((form.seq, form.root.unwrap_or_default()), (form, None, pair));
+        } else {
+            self.heads.insert((form.epoch, form.seq, form.prefix.unwrap_or_default()), (form, pair));
+        }
+    }
+
+    /// Holds the conflicting pair `a` and `b` as set aside, as a pair whose strike would revert is.
+    pub(in crate::watch) fn hold_aside(&mut self, a: Signed, b: Signed) {
+        let aside = crate::watch::prove::state::Aside { seq: a.seq, a, b, paged: None };
+        self.proofs.aside.entry(aside.a.epoch).or_default().push(aside);
+    }
+}
