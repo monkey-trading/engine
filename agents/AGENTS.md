@@ -434,8 +434,9 @@ an index: load only the rule whose hint matches the current action.
   and seal bytes that do not hash to the continuation's I (`InputCommitment::of`), states bytes that hash to it but are
   no canonical encoding of a command at its seq and stamp, or a command its state cannot sequence there
   (`StepError::Sequence`), `malformed` (the claim after, d and the weights zero), takes each posted list that does not
-  decode as listing nothing and drops from it each key no leaf is keyed by and each key of an account-keyed
-  collection (`Class::AccountKeyed`), which a list names by its account (`witness::Builder` giving each listed key's
+  decode as listing nothing and keeps of its keys only those an honest list names, a walked member
+  (`Class::CountedWalk`) of a collection that is not account-keyed (`Class::AccountKeyed`) and no other key, as an
+  approval's raw leaf key, which could name another collection's leaf (`witness::Builder` giving each listed key's
   leaf), runs `Witness::step` and gives the `Statement` a proof
   commits, `abi.encode` of `StepStatement` (`guest/statement.rs`: the binding, I, the claims before and after, the
   defender's and the challenger's list's keccak-256 as posted and weight, `postHalt`, HALT's d once the step halts the
@@ -493,7 +494,8 @@ an index: load only the rule whose hint matches the current action.
   commit builds to the same bytes from any checkout, read through a link at `/tmp/engine-guest-checkout` since Cargo
   hashes engine-core's path, outside the guest's workspace, into its symbol names; and `host/` (`engine-guest`, over `sp1-sdk` 6.10, its own
   lockfile): `program <elf>` prints the program hash a release records (the verifying key's hash as SP1's verifiers
-  take a program's key, `HashableKey::bytes32`), `execute` runs inputs in SP1's executor and holds each to its `<input>.statement`, `prove` makes a
+  take a program's key, `HashableKey::bytes32`), `execute` runs inputs in SP1's executor and holds each to its `<input>.statement`, failing a run whose public values
+  are no statement, `prove` makes a
   compressed proof on the CPU (about 28 GiB at one worker of each kind) and `verify` checks one under the program hash a
   release records, `--release` and `--statement` checking its statement. `deny.toml` is the workspace's cargo-deny
   policy for both, with SP1's `sha3` patches' repository allowed and two advisories in SP1's host tree ignored, each
@@ -673,8 +675,9 @@ an index: load only the rule whose hint matches the current action.
   as a replay dispute dissects it, to its logged events, its entry's digest and each checkpoint's root, each command's
   units and largest read printed), `engine guest-inputs` (`guest_inputs/`: the replay dispute guest's inputs for a
   published log's micro-steps, `--at SEQ:UNIT` or `--each-kind`, through `engine_core::guest::Inputs`, each statement
-  binding the chain id, vault and release of the checkpoint covering its step and `--game`, a named step no
-  checkpoint covers refused, written as `<seq>-<unit>-<kind>.input` beside its native statement), `engine flow-report` (`flow_report/`: a static JSON report from a published log of the fills a research
+  binding the chain id, vault and release of the checkpoint covering its step, on the chain of parents from the log's
+  last checkpoint, so a checkpoint the vault refused for good and those signed past it bind nothing, and `--game`, a
+  named step no checkpoint covers refused, written as `<seq>-<unit>-<kind>.input` beside its native statement), `engine flow-report` (`flow_report/`: a static JSON report from a published log of the fills a research
   piece's legs, each a market, by id or by the symbol it had when the piece was published, and a fill side, drew from its publication on, against the same legs' fills in the window
   before it, each fill marked at 5 s, 1 h and 1 d against the index the engine held then, each fill timed at its booking (`Engine::fill_times`, derived data no log carries: a catch-up over a boundary books at the boundary's time, not the command's stamp), with the toxicity score's own
   `index_markout_bps` against the index at the first command at or after the horizon, that command a pass that marks fills (`Engine::markouts_processed`, `Engine::markout_index`), a market that could not deal at a horizon, a horizon past the log's end and a baseline horizon ending, or settled by a command, at or after publication marked as such; it names no
@@ -1089,7 +1092,8 @@ an index: load only the rule whose hint matches the current action.
   the epoch it recorded it under (`checkpointEpochAt`) where its address's epochs differ, and printing the newest
   checkpoint's verdict (`replay_audit/pq.rs`), a checkpoint signed as `engine.checkpoint.v3` (`log/v3.rs`: the
   entry's `v3` fields, the epoch and the assignment, the taken turn under the release and generation the keys are
-  sealed in, while no turn runs no turn beside the release and generation the sealed keys are in (`sealed_keys`), so
+  sealed in, or with no keys sealed for turns, as with rotation's switch off on the node, the sealed keys', while no
+  turn runs no turn beside the release and generation the sealed keys are in (`sealed_keys`), so
   every checkpoint binds the release whose replay dispute guest the game selects, all zero with no sealed keys, and
   `node/release_program.rs` pages Warning `release_program_missing` while the registry's `ReleasePrograms` records no
   program for the sealed keys' release, read every 10 minutes through its own custody quorum until one is recorded,
@@ -1927,7 +1931,8 @@ an index: load only the rule whose hint matches the current action.
   (`model/holds.py`); a watcher's costs against slashed-collateral rewards; the vote's corruption cost by buying and bribing
   (`model/vote.py`); and what a skew inside each tolerance takes on the cap study's flow (`model/skew.py`). Raw recordings
   and the node's log go to gitignored `data/raw/`. Its `README.md` gives the method, results, limits and how to re-run.
-- **scripts/** — `check-file-loc.sh`, the 500-line cap per Rust file, opted in per crate;
+- **scripts/** — `check-file-loc.sh`, the 500-line cap per Rust file, opted in per crate, the guest's two packages
+  included;
   `check-prose.py`, readme-writing's mechanical rules on the public pages whose first line is the
   marker `<!-- prose-check -->`, each marked once rewritten, which it finds among the Markdown files
   git tracks, with `check-prose-test.sh` running it on fixtures;
@@ -2487,7 +2492,7 @@ an index: load only the rule whose hint matches the current action.
   second from another checkout path, and its first run also runs `dev-wasm-verifier.sh` on that
   package; `wasm-verifier-compare` fails if the builds differ), the replay dispute's guest (`guest`, through
   `.github/actions/build-guest` as the release builds it: `scripts/check-guest-deps.sh`, the guest and its program hash,
-  the two workspaces' formatting and the host's clippy on the pinned toolchain, then `engine-core`'s `guest_inputs` example writing each kind's input of the latest reference log, which
+  the two workspaces' formatting and the host's clippy and tests on the pinned toolchain, then `engine-core`'s `guest_inputs` example writing each kind's input of the latest reference log, which
   `engine-guest execute` runs in SP1's executor to its native statement; on pushes to `main`, nightly and manual runs it
   builds a second time from another checkout path and `guest-compare` fails if the ELF or the program hash differ), and the enclave image (`image`
   checks its download retries, builds it twice, and boots it under QEMU, `image-compare` fails if

@@ -39,7 +39,7 @@ feeds="toxicity loss_trigger rwa_feeds cme_feeds share_feeds venue_load node_loa
 anvil="vault_deposits sub_accounts daily_rotation short_turns"
 prebuilt="metrics_alerts alert_outbox browser_origin dashboard_data proxy_protocol batch_orders ct_watch \
   snapshot_restart signed_api production_secrets log_heads watch"
-node="$prebuilt $anvil $feeds scenario_tests attestation_verifier recovery_scale trace_horizon acme engine_build"
+node="$prebuilt $anvil $feeds scenario_tests attestation_verifier recovery_scale trace_horizon acme engine_build guest"
 api="signed_api browser_origin proxy_protocol batch_orders dashboard_data acme scenario_tests node_load soak sub_accounts engine_build"
 # The Rust areas: a change to engine-node's code, which no crate depends on; to engine-core's code, which engine-node
 # also builds; to engine-core's tests alone; and to a file outside the crates that engine-node's tests read.
@@ -50,7 +50,7 @@ node_input="clippy test_rest engine_node"
 # Every lane, and every area.
 lanes="clippy test_rest engine_core engine_node"
 every="contracts image agent_scripts merge_approval ci_changes snp_host prose release rust_sources \
-  reference_logs_frozen cargo_deny $node wasm_verifier guest $lanes"
+  reference_logs_frozen cargo_deny $node wasm_verifier $lanes"
 
 failed=0
 export RANGE_FILE="$tmp/range"
@@ -139,11 +139,11 @@ case_ pull_request "$node_code scenario_tests recovery_scale soak" crates/node/s
 for foundation in crates/node/src/sequencer/pipeline.rs crates/node/src/config/mod.rs crates/node/src/node/mod.rs \
   crates/node/src/tee/keys.rs crates/node/src/trusted_time/mod.rs crates/node/src/log/mod.rs \
   crates/node/src/sequencer/quotes.rs; do
-  case_ pull_request "$node_code image $node wasm_verifier guest" "$foundation"
+  case_ pull_request "$node_code image $node wasm_verifier" "$foundation"
 done
 packages pull_request "engine-node" "engine-node" crates/node/src/sequencer/pipeline.rs
 # engine-wire, which every other crate but engine-core builds, does too.
-case_ pull_request "$node_code image $node wasm_verifier guest" crates/wire/src/lib.rs
+case_ pull_request "$node_code image $node wasm_verifier" crates/wire/src/lib.rs
 packages pull_request "engine-node engine-verify engine-verify-wasm engine-wire" \
   "engine-node engine-verify engine-verify-wasm engine-wire" crates/wire/src/lib.rs
 # The engine runs the scenarios on deterministic time, the recovery scenario and the image, and a part of it that a
@@ -173,14 +173,14 @@ case_ pull_request "$core_code scenario_tests recovery_scale image guest" crates
 # The manifests and the lockfile shape the crate graph this test's answers rest on, so they run it too.
 case_ pull_request "$core_code scenario_tests recovery_scale image guest short_turns trace_horizon cargo_deny ci_changes" \
   crates/core/Cargo.toml
-case_ pull_request "$node_code image $node wasm_verifier guest cargo_deny ci_changes" crates/node/Cargo.toml
+case_ pull_request "$node_code image $node wasm_verifier cargo_deny ci_changes" crates/node/Cargo.toml
 # The workspace's manifest runs every lane, and `fmt`, which formats to its edition.
-case_ pull_request "$lanes rust_sources image $node wasm_verifier guest cargo_deny ci_changes" Cargo.toml
+case_ pull_request "$lanes rust_sources image $node wasm_verifier cargo_deny ci_changes" Cargo.toml
 each pull_request "rust_sources" rustfmt.toml scripts/check-file-loc.sh
 case_ pull_request "cargo_deny" deny.toml
 # The guest's workspaces, which the cargo-deny job checks beside the guest's builds.
 each pull_request "guest cargo_deny" guest/deny.toml guest/program/Cargo.lock guest/host/Cargo.toml
-case_ pull_request "guest" guest/host/src/main.rs
+case_ pull_request "guest rust_sources" guest/host/src/main.rs
 # The example that writes the inputs the guest job runs.
 case_ pull_request "$core_tests guest" crates/core/examples/guest_inputs.rs
 case_ pull_request "reference_logs_frozen" scripts/check-reference-logs.sh
@@ -298,11 +298,13 @@ case_ pull_request "$node_code metrics_alerts alert_outbox ct_watch production_s
 case_ pull_request \
   "$node_code scenario_tests dashboard_data production_secrets vault_deposits ct_watch signed_api short_turns engine_build" \
   crates/node/src/admin/mod.rs
-case_ pull_request "$node_code $anvil $feeds scenario_tests attestation_verifier recovery_scale trace_horizon" \
+case_ pull_request "$node_code $anvil $feeds scenario_tests attestation_verifier recovery_scale trace_horizon guest" \
   crates/node/src/test_support/mod.rs
 each pull_request "$node_code $anvil" crates/node/src/custody/tests/election_scenario.rs crates/node/src/log_check/tests.rs
-each pull_request "$node_code scenario_tests" crates/node/src/api/access_tests/spreads.rs crates/node/src/stats/launch_bench.rs \
+each pull_request "$node_code scenario_tests" crates/node/src/stats/launch_bench.rs \
   crates/node/src/sequencer/wait_bench/mass.rs crates/node/src/stats/bench.rs
+# The guest scenario's harness, which the guest job's dev node trades through.
+case_ pull_request "$node_code scenario_tests guest" crates/node/src/api/access_tests/spreads.rs
 each pull_request "$core_tests scenario_tests" crates/core/tests/hot_path_benchmark.rs \
   crates/core/tests/launch_book_benchmark.rs crates/core/tests/launch_book_benchmark/cases.rs \
   crates/core/tests/binaries_benchmark.rs crates/core/tests/mass_events_benchmark.rs \
@@ -381,7 +383,7 @@ case_ pull_request "watch engine_build" scripts/dev-watch-load.sh
 case_ pull_request "watch engine_build" scripts/dev-watch-load-test.sh
 case_ pull_request "ct_watch engine_build" scripts/dev-ct-log.py
 case_ pull_request "contracts $anvil production_secrets log_heads watch engine_build" contracts/test/mocks/MockUSDC.sol
-case_ pull_request "$node wasm_verifier guest" scripts/dev-unlisted.sh
+case_ pull_request "$node wasm_verifier" scripts/dev-unlisted.sh
 case_ pull_request "image acme release guest" image/retry
 case_ pull_request "image guest" image/Dockerfile
 case_ pull_request "image guest $node_input" scripts/pinned-rust.sh
@@ -438,13 +440,13 @@ for event in pull_request merge_group; do
   packages "$event" "engine-node engine-verify engine-verify-wasm" "engine-node engine-verify engine-verify-wasm" Cargo.lock
 done
 changed_lock axum
-case_ merge_group "cargo_deny ci_changes clippy test_rest engine_node image $node wasm_verifier guest" Cargo.lock
+case_ merge_group "cargo_deny ci_changes clippy test_rest engine_node image $node wasm_verifier" Cargo.lock
 packages merge_group "engine-node" "engine-node" Cargo.lock
 cp "$BASE_LOCK" "$HEAD_LOCK"
 case_ pull_request "cargo_deny image ci_changes" Cargo.lock
 # With no lockfile at the base, every package counts as changed.
 cp "$BASE_LOCK" "$HEAD_LOCK"
-BASE_LOCK='' case_ pull_request "cargo_deny ci_changes $lanes image $node wasm_verifier guest" Cargo.lock
+BASE_LOCK='' case_ pull_request "cargo_deny ci_changes $lanes image $node wasm_verifier" Cargo.lock
 # A classifier that fails, here on a lockfile whose dependency names no package, fails the step, so every job after
 # it skips and ci-passed fails at the classifier.
 printf '[[package]]\nname = "engine-core"\nversion = "0.1.0"\ndependencies = ["missing"]\n' > "$HEAD_LOCK"

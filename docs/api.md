@@ -2969,7 +2969,8 @@ fields:
 - the signer `epoch`;
 - the `assignment`, with `turn`, `position`, `release` and `generation`. While no turn runs, the
   turn and the position are zero, and the release and the generation are those that the trading
-  server's keys are sealed in;
+  server's keys are sealed in. A trading server with no sealed keys, such as a development
+  server, names zeros for all four;
 - the `seal_link` after the command at `seq`;
 - the `points` root. A prefix point is a sequence number with the cumulative command prefix after
   it. `points` is the root over the prefix points from `parent`.

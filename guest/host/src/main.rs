@@ -56,6 +56,7 @@ enum Run {
     },
 }
 
+/// Runs the command the arguments name.
 fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
         Run::Program { elf } => {
@@ -101,16 +102,14 @@ fn execute(elf: &Elf, inputs: &[PathBuf]) -> anyhow::Result<()> {
             Ok((public, report)) => {
                 let bytes = public.to_vec();
                 let matches = expected.as_ref().map(|expected| *expected == bytes);
-                let statement = Statement::decode(&bytes).map(|s| describe(&s)).unwrap_or_else(|e| e.to_string());
+                let (statement, failure) = judged(&bytes, expected.as_deref());
                 println!(
                     "{{\"input\":{},\"cycles\":{},\"execute_s\":{seconds:.3},\"matches_native\":{},\"statement\":{statement}}}",
                     serde_json::to_string(&input.display().to_string())?,
                     report.total_instruction_count(),
                     matches.map_or("null".into(), |m| m.to_string()),
                 );
-                if matches == Some(false) {
-                    failed.push(format!("{}: its statement is not the native one", input.display()));
-                }
+                failed.extend(failure.map(|failure| format!("{}: {failure}", input.display())));
             }
             Err(e) => {
                 println!(
@@ -124,6 +123,22 @@ fn execute(elf: &Elf, inputs: &[PathBuf]) -> anyhow::Result<()> {
     }
     ensure!(failed.is_empty(), "{}", failed.join("; "));
     Ok(())
+}
+
+/// What a run's public values `public` state, as its JSON line's `statement`, and why the run fails, if it does: public
+/// values that are no statement, whatever the input's native statement, or a statement other than `expected`, the
+/// native one.
+fn judged(public: &[u8], expected: Option<&[u8]>) -> (String, Option<String>) {
+    match Statement::decode(public) {
+        Ok(statement) => {
+            let differs = expected.is_some_and(|expected| expected != public);
+            (describe(&statement), differs.then(|| "its statement is not the native one".to_owned()))
+        }
+        Err(e) => {
+            let quoted = serde_json::to_string(&format!("not a statement: {e}")).expect("a string encodes");
+            (quoted, Some(format!("its public values are not a statement: {e}")))
+        }
+    }
 }
 
 /// Proves the step `input` holds, compressed, verifies the proof and saves it to `out`, printing one JSON line.
@@ -223,4 +238,26 @@ fn describe(statement: &Statement) -> String {
         "malformed": statement.malformed,
     })
     .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn public_values_that_are_no_statement_fail_as_a_json_string_and_a_statement_fails_only_unlike_its_native_one() {
+        let (quoted, failure) = judged(b"no statement", None);
+        let parsed: serde_json::Value = serde_json::from_str(&quoted).expect("valid JSON");
+        assert!(parsed.as_str().is_some_and(|said| said.starts_with("not a statement")), "{parsed}");
+        assert!(failure.is_some_and(|failure| failure.contains("not a statement")));
+        let zeros = vec![0; 18 * 32];
+        Statement::decode(&zeros).expect("eighteen zero words decode as a statement");
+        let (described, failure) = judged(&zeros, None);
+        assert!(serde_json::from_str::<serde_json::Value>(&described).expect("valid JSON").is_object());
+        assert_eq!(failure, None, "no native statement to differ from");
+        assert_eq!(judged(&zeros, Some(&zeros)).1, None);
+        let mut other = zeros.clone();
+        other[31] = 1;
+        assert!(judged(&zeros, Some(&other)).1.is_some_and(|failure| failure.contains("not the native one")));
+    }
 }

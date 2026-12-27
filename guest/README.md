@@ -93,15 +93,19 @@ that.
 ```shell
 cargo test -p engine-core --lib guest
 cargo test -p engine-core --test guest
+PROTOC=target/guest-protoc/bin/protoc cargo test --manifest-path guest/host/Cargo.toml --release
 scripts/check-guest-deps.sh
 scripts/dev-guest.sh
 ```
 
 The first runs the step's own tests natively. The second runs every unit of every reference log of
 protocol version V116 and later natively, and each unit's statement must reach the state that
-running the whole log reaches. `scripts/dev-guest.sh` builds the guest, runs a dev trading server,
-and runs the guest on each kind of unit of its log. It then proves three units that the trading
-server names and verifies each proof. With `GUEST_PROVE=0` it runs every unit but proves none.
+running the whole log reaches. The third runs the host tool's own tests, after
+`scripts/build-guest-host.sh` has fetched `protoc`.
+
+`scripts/dev-guest.sh` builds the guest, runs a dev trading server, and runs the guest on each kind
+of unit of its log. It then proves three units that the trading server names and verifies each
+proof. With `GUEST_PROVE=0` it runs every unit but proves none.
 
 ## Measuring the per-step budget
 
@@ -122,8 +126,8 @@ write three groups of inputs under `out/budget/inputs`:
 | Group | What its inputs measure |
 | --- | --- |
 | `fixed/` | The part of a step that every unit pays. A witness always carries each market's entries and the rest of the state, so this input is the first unit of a `Tick` on a state with 256 markets. Each market has every size cap filled, a pending listing notice and quotes from 16 sources. The engine also lists as many binary strikes as it allows. |
-| `families/` | The same state with two families, each an owner and ten sub-accounts. Every account holds a position in every market, with take-profit and stop-loss levels, the 250 working orders a top-tier account may hold, and binary bets on every strike. The unit's two lists name one family each. The guest does not bound the length of a list that a side posts, so the dispute game's bound on it sets the largest pair of lists, and the budget needs measuring again at that bound. |
-| `kinds/<case>/` | The first unit of each kind of work, and the unit of each kind that reads the most entries, in an order, a crash that closes out accounts, the end of an emission period, the end of a staking epoch and a daily rollover. These run on the launch book, which holds 100,000 accounts on 34 markets. |
+| `families/` | The same state with two families, each an owner and ten sub-accounts. Every account holds a position in every market and binary bets on every strike. A top-tier account has 250 slots for working orders and take-profit and stop-loss levels together. Each account takes levels on up to half of them and fills the rest with working orders. The unit's two lists name one family each. The guest does not bound the length of a list that a side posts. The dispute game's bound on it sets the largest pair of lists, and the budget needs measuring again at that bound. |
+| `kinds/<case>/` | The first unit of each kind of work, and the unit of each kind that reads the most entries. The cases are an order, a crash that closes out accounts, the end of an emission period, the end of a staking epoch and a daily rollover. These run on the launch book, which holds 100,000 accounts on 34 markets. |
 
 The tests print the number of strikes and the accounts that the state reached. A cap that the state
 does not reach appears there, for example when the engine lists fewer strikes than its limit of

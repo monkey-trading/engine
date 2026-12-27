@@ -462,5 +462,11 @@ fn the_runbooks_record_the_vote_and_the_fault_proof_in_the_schedules_governance_
         moving.lines().any(|line| line.starts_with("PAYLOADS=") && line.contains(record)),
         "no batch of the move records the vote and the fault proof"
     );
-    assert!(moving.contains("TARGETS=\"[$VAULT,$RECORD]\""), "the move's batch C is not to the record");
+    // Batch C also records the launch release's guest program, as every batch that names a release does.
+    assert!(moving.contains("TARGETS=\"[$VAULT,$PROGRAMS,$RECORD]\""), "the move's batch C is not to the record");
+    let program = "cast calldata 'recordProgram(bytes,bytes32,bytes32)' $DIGEST $CONFIG_HASH $PROGRAM";
+    assert!(
+        moving.lines().any(|line| line.starts_with("PAYLOADS=") && line.contains(record) && line.contains(program)),
+        "the move's batch C does not record the launch release's guest program"
+    );
 }

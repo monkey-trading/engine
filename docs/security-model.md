@@ -2816,8 +2816,8 @@ so the side that posted the commitment loses.
 
 The guest checks that the step's index is the number of steps that the claim before it counts.
 After the command ends, the index may be larger, because each further step changes nothing. A list
-that does not decode lists nothing. The guest drops from a list each key that no entry of the
-state can be stored under. It also drops each key of an account's entries, since a list names an
+that does not decode lists nothing. Of the keys a list names, the guest keeps only those an honest
+list names, the members of a walked collection that are not an account's entries. A list names an
 account by its address. The hash of any bytes a side posts therefore still gives a statement.
 
 The guest refuses a state or a command that names a protocol version newer than its own code

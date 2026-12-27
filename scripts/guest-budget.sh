@@ -7,7 +7,8 @@
 #      - `fixed/`, the worst fixed part, a `Tick`'s first unit on a state with 256 markets at every size cap, a pending
 #        notice on each, and binary strikes up to the engine's cap, which every witness carries;
 #      - `families/`, the same state and two families of an owner and ten sub-accounts, each account holding every
-#        market, levels, 250 resting orders and bets, in a unit whose two lists name one family each;
+#        market and bets, and its tier's 250 order slots taken by levels on up to half and resting orders on the rest,
+#        in a unit whose two lists name one family each;
 #      - `kinds/<case>/`, the first unit of each kind of micro-step, and the unit of each kind that reads the most
 #        entries, of an order, a crash, the close of an emission period, the close of a staking epoch and a rollover,
 #        on the launch book of GUEST_BUDGET_ACCOUNTS accounts;

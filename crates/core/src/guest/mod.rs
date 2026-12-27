@@ -239,10 +239,12 @@ fn canonical(bytes: &[u8], continuation: &Continuation) -> Result<Option<Sequenc
     Ok((encoded == bytes && placed).then_some(sequenced))
 }
 
-/// The entries a side's posted list names that a witness can give: none for bytes that do not decode as a list, no key
-/// of a collection or form no leaf is keyed by, and no key of an account's entries, which a list names by the account
-/// and whose leaf a witness gives only for an account its lists close over. Either would otherwise keep any witness
-/// from proving the step.
+/// The entries a side's posted list names that a witness can give: none for bytes that do not decode as a list, and of
+/// its keys only those an honest list names (`witness::honest_lists`), a walked member (`Class::CountedWalk`) of a
+/// collection that is no account's, whose leaf its own key derives. Any other key would keep any witness from proving
+/// the step: one no leaf is keyed by, one of an account's entries, which a list names by the account and whose leaf a
+/// witness gives only for an account its lists close over, and one whose key is a raw leaf key, as an approval's is,
+/// which can name another collection's leaf.
 fn posted_list(posted: &[u8]) -> Vec<Listed> {
     let listed: Vec<Listed> = serde_json::from_slice(posted).unwrap_or_default();
     listed
@@ -250,9 +252,11 @@ fn posted_list(posted: &[u8]) -> Vec<Listed> {
         .filter(|entry| match entry {
             Listed::Account(_) => true,
             Listed::Key { collection, key } => {
-                let by_account =
-                    collection_kind(collection).is_none_or(|kind| kind.classes().contains(&Class::AccountKeyed));
-                leaf_key(collection, key).is_some() && !by_account
+                let walked = collection_kind(collection).is_some_and(|kind| {
+                    let classes = kind.classes();
+                    classes.contains(&Class::CountedWalk) && !classes.contains(&Class::AccountKeyed)
+                });
+                walked && leaf_key(collection, key).is_some()
             }
         })
         .collect()

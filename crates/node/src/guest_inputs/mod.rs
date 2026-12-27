@@ -81,7 +81,8 @@ pub fn run(args: GuestInputsArgs) -> anyhow::Result<()> {
 }
 
 /// Replays the log at `path` unit by unit and writes the selected micro-steps' inputs and statements into `out`, each
-/// bound to the checkpoint covering it; the commands past the last checkpoint, which no checkpoint covers, give none.
+/// bound to the checkpoint covering it (`covering_of`); the commands past the last checkpoint, which no checkpoint
+/// covers, give none.
 /// Error cases:
 /// - as `run`
 pub(crate) fn write(path: &Path, out: &Path, selection: Selection, game: Address) -> anyhow::Result<Vec<StepInput>> {
@@ -114,28 +115,55 @@ pub(crate) fn write(path: &Path, out: &Path, selection: Selection, game: Address
     Ok(written)
 }
 
-/// The chain id, vault and release of the checkpoint covering `seq` in `checkpoints`, the first at or after it, which
-/// is the one a dispute over the command at `seq` names; `None` past the last.
-fn covering_of(checkpoints: &BTreeMap<u64, (u64, Address, B256)>, seq: u64) -> Option<(u64, Address, B256)> {
-    checkpoints.range(seq..).next().map(|(_, covering)| *covering)
+/// What a checkpoint binds a dispute over its commands to: its chain id, vault and release.
+type Bound = (u64, Address, B256);
+
+/// The binding of the checkpoint covering `seq` in `checkpoints` (`disputed`), the one whose interval holds it, which a
+/// dispute over the command at `seq` names; `None` past the last.
+fn covering_of(checkpoints: &BTreeMap<u64, (Option<u64>, Bound)>, seq: u64) -> Option<Bound> {
+    let (_, (after, bound)) = checkpoints.range(seq..).next()?;
+    after.is_none_or(|after| after < seq).then_some(*bound)
 }
 
-/// The chain id, vault and release each checkpoint of the log at `path` names, by its seq: zero for a checkpoint that
-/// names no domain, and no release for one with no v3 fields.
+/// The checkpoints a dispute can name, by seq, each with the seq its interval starts after (none for the log's first)
+/// and its binding, from `logged`, each checkpoint's parent seq, its seq and its binding in log order: the chain of
+/// parents from the last. A checkpoint the vault refused for good, which a later one signed over the same parent
+/// supersedes, is on no such chain, nor is any signed past it.
+fn disputed(logged: &[(Option<u64>, u64, Bound)]) -> BTreeMap<u64, (Option<u64>, Bound)> {
+    let by_seq: BTreeMap<u64, (Option<u64>, Bound)> =
+        logged.iter().map(|&(after, seq, bound)| (seq, (after, bound))).collect();
+    let mut chain = BTreeMap::new();
+    let mut at = logged.last().map(|&(_, seq, _)| seq);
+    while let Some(seq) = at {
+        let Some(&(after, bound)) = by_seq.get(&seq) else { break };
+        chain.insert(seq, (after, bound));
+        at = after.filter(|&after| after < seq);
+    }
+    chain
+}
+
+/// The checkpoints of the log at `path` a dispute can name (`disputed`): each binds the chain id, vault and release it
+/// names, zero for a checkpoint that names no domain, and no release for one with no v3 fields; one with no parent, as
+/// before v2, starts after the checkpoint logged before it.
 /// Error cases:
 /// - the log cannot be read
-fn checkpoints(path: &Path) -> anyhow::Result<BTreeMap<u64, (u64, Address, B256)>> {
-    let mut covering = BTreeMap::new();
+fn checkpoints(path: &Path) -> anyhow::Result<BTreeMap<u64, (Option<u64>, Bound)>> {
+    let (mut logged, mut previous) = (Vec::new(), None);
     visit(path, |entry| {
         if let LogEntry::Checkpoint(checkpoint) = entry {
             let (chain_id, vault) =
                 checkpoint.domain.map_or((0, Address::ZERO), |domain| (domain.chain_id, Address::from(domain.vault.0)));
             let release = checkpoint.v3.map(|v3| v3.assignment.release).unwrap_or_default();
-            covering.insert(checkpoint.seq, (chain_id, vault, release));
+            let after = match checkpoint.parent {
+                Some(parent) => parent.has_checkpoint.then_some(parent.seq),
+                None => previous,
+            };
+            logged.push((after, checkpoint.seq, (chain_id, vault, release)));
+            previous = Some(checkpoint.seq);
         }
         Ok(())
     })?;
-    Ok(covering)
+    Ok(disputed(&logged))
 }
 
 /// Reads each entry of the log at `path`, a directory or a file.

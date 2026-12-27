@@ -136,7 +136,9 @@ last step is a proof made by the release's guest, a program that runs one step o
 trading server's own code. The release's `release.toml` pins the guest's program hash in its
 `[guest]` table, and the vault's operator registry records the same hash for the release.
 
-Anyone can rebuild the guest from the release's tag and print its program hash:
+Anyone can rebuild the guest from the release's tag and print its program hash. The scripts need
+Git, curl, tar, unzip and rustup, and they download SP1's toolchain and `protoc`, each checked
+against its SHA-256:
 
 ```shell
 git checkout v<version>
@@ -146,11 +148,12 @@ scripts/build-guest-host.sh target/guest-host
 target/guest-host/release/engine-guest program out/guest/engine-guest
 ```
 
-The last command prints the program hash. The release builds on Linux on x86_64, and a build there
-produces the same `engine-guest` file, whose program hash is the one in `release.toml`. The build
-also runs on macOS on Apple silicon. A build there runs the guest, but it is not checked against the
-release's bytes. [guest/README.md](../guest/README.md)
-shows how to run the guest on a log's steps.
+`<version>` is the release's number, such as `0.1.0`. The last command prints the program hash.
+
+The release builds on Linux on x86_64, and a build there produces the same `engine-guest` file,
+whose program hash is the one in `release.toml`. The build also runs on macOS on Apple silicon. A
+build there runs the guest, but it is not checked against the release's bytes.
+[guest/README.md](../guest/README.md) shows how to run the guest on a log's steps.
 
 ## A signed answer
 

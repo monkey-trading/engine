@@ -26,6 +26,7 @@ struct Entry {
     _root: String,
 }
 
+/// Writes each kind's input of the reference log the first argument names into the directory the second names.
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [log, out] = args.as_slice() else { bail!("usage: guest_inputs <reference log> <out dir>") };

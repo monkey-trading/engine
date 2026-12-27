@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use engine_core::protocol::ProtocolVersion;
 
@@ -42,12 +42,20 @@ fn named_micro_steps_are_written_and_one_the_log_does_not_hold_is_refused() {
 }
 
 #[test]
-fn a_step_binds_the_first_checkpoint_at_or_after_it_and_a_named_step_past_the_last_is_refused() {
-    let (a, b) =
-        ((1, Address::repeat_byte(1), B256::repeat_byte(1)), (2, Address::repeat_byte(2), B256::repeat_byte(2)));
-    let checkpoints = BTreeMap::from([(5, a), (9, b)]);
+fn a_step_binds_the_disputed_checkpoint_whose_interval_holds_it_and_a_named_step_past_the_last_is_refused() {
+    let bound = |byte: u8| (u64::from(byte), Address::repeat_byte(byte), B256::repeat_byte(byte));
+    let (a, b) = (bound(1), bound(2));
+    let checkpoints = disputed(&[(None, 5, a), (Some(5), 9, b)]);
     for (seq, covering) in [(3, Some(a)), (5, Some(a)), (6, Some(b)), (9, Some(b)), (10, None)] {
         assert_eq!(covering_of(&checkpoints, seq), covering, "seq {seq}");
+    }
+    // The vault refused the checkpoint at 9 for good, and one signed past it; the node signed 14 over 5 instead.
+    let (refused, past, signed, next) = (bound(3), bound(4), bound(5), bound(6));
+    let logged =
+        [(None, 5, a), (Some(5), 9, refused), (Some(9), 12, past), (Some(5), 14, signed), (Some(14), 20, next)];
+    let checkpoints = disputed(&logged);
+    for (seq, covering) in [(5, Some(a)), (7, Some(signed)), (11, Some(signed)), (13, Some(signed)), (15, Some(next))] {
+        assert_eq!(covering_of(&checkpoints, seq), covering, "seq {seq} past a superseded checkpoint");
     }
     // The latest reference log cut before its last checkpoint, which leaves its last commands uncovered.
     let lines: Vec<String> =

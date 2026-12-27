@@ -89,6 +89,7 @@ impl Statement {
         })
     }
 
+    /// The statement in the order and types `StepStatement` gives a contract.
     fn abi(&self) -> StepStatement {
         let Binding { chain_id, vault, game, release, step } = self.binding;
         StepStatement {

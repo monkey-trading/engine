@@ -1443,8 +1443,8 @@ jobs:
           artifact: guest-${{ matrix.run }}
           path: ${{ matrix.run == 'second' && 'elsewhere/engine copy' || '.' }}
       # The program is a few lines over engine-core, which the workspace's jobs lint; clippy reads it only for SP1's
-      # target, which the pinned toolchain lacks, so its formatting is checked and the host is linted.
-      - name: Format and lint the guest's workspaces
+      # target, which the pinned toolchain lacks, so its formatting is checked and the host is linted and tested.
+      - name: Format, lint and test the guest's workspaces
         if: matrix.run == 'first'
         run: |
           set -euo pipefail
@@ -1452,8 +1452,10 @@ jobs:
           rustup component add --toolchain "$toolchain" clippy rustfmt
           cargo "+$toolchain" fmt --manifest-path guest/program/Cargo.toml -- --check
           cargo "+$toolchain" fmt --manifest-path guest/host/Cargo.toml -- --check
-          PROTOC="$PWD/target/guest-protoc/bin/protoc" cargo "+$toolchain" clippy --manifest-path guest/host/Cargo.toml \
-            --locked --release --target-dir target/guest-host -- -D warnings
+          export PROTOC="$PWD/target/guest-protoc/bin/protoc"
+          cargo "+$toolchain" clippy --manifest-path guest/host/Cargo.toml --locked --release --all-targets \
+            --target-dir target/guest-host -- -D warnings
+          cargo "+$toolchain" test --manifest-path guest/host/Cargo.toml --locked --release --target-dir target/guest-host
       - name: Write each kind's input from the latest reference log
         if: matrix.run == 'first'
         run: |

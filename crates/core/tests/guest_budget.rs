@@ -7,8 +7,8 @@
 //!   and binary strikes up to the engine's cap prices the part of a step that no unit can avoid. The input is a
 //!   `Tick`'s first unit, which reads next to nothing else.
 //! - `families/`: the same state with two genuine families, each an owner and its sub-accounts, every account holding
-//!   positions in every market, levels, as many resting orders as the volume tier allows and bets, and a unit whose two
-//!   lists name one family each, on top of the fixed part. The guest does not bound a posted list's length, so the
+//!   positions in every market and bets, its volume tier's order slots taken by levels on up to half and resting orders
+//!   on the rest, and a unit whose two lists name one family each, on top of the fixed part. The guest does not bound a posted list's length, so the
 //!   dispute game's bound on it sets the worst pair of lists, which this input stands for until it is set.
 //! - `kinds/<case>/`: the first unit of each kind of micro-step, and the unit of each kind that reads the most entries,
 //!   of commands that reach the costly phases, on the launch book of `GUEST_BUDGET_ACCOUNTS` accounts (100,000 by

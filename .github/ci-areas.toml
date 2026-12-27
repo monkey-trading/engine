@@ -68,17 +68,16 @@ prebuilt = [
 anvil = ["vault_deposits", "sub_accounts", "daily_rotation", "short_turns"]
 # The scenarios against loopback venues.
 feeds = ["toxicity", "loss_trigger", "rwa_feeds", "cme_feeds", "share_feeds", "venue_load", "node_load", "soak"]
-# Every scenario that runs engine-node's lib tests.
-lib_tests = ["@anvil", "@feeds", "scenario_tests", "attestation_verifier", "recovery_scale", "trace_horizon"]
+# Every scenario that runs engine-node's lib tests: the guest's dev scenario runs its dev node's.
+lib_tests = ["@anvil", "@feeds", "scenario_tests", "attestation_verifier", "recovery_scale", "trace_horizon", "guest"]
 # The scenarios that drive the API.
 api = [
   "signed_api", "browser_origin", "proxy_protocol", "batch_orders", "dashboard_data", "acme", "scenario_tests",
   "node_load", "soak", "sub_accounts",
 ]
-# Every scenario that runs the node, and every scenario: the guest's dev scenario runs a dev node and `engine
-# guest-inputs`.
+# Every scenario that runs the node, and every scenario.
 node = ["@prebuilt", "@lib_tests", "acme"]
-scenarios = ["@node", "wasm_verifier", "guest"]
+scenarios = ["@node", "wasm_verifier"]
 
 # Each member's scenarios, and the files outside its directory that its build or its tests read: `build-inputs` run
 # its lane and every lane above it, `test-inputs` its lane alone.
@@ -375,8 +374,11 @@ paths = ["crates/node/src/guest_inputs/*", "crates/core/examples/guest_inputs.rs
 areas = ["guest"]
 
 [[rules]]
-# The guest scenario's dev node, whose log the guest job's dev scenario proves from.
-paths = ["crates/node/src/api/access_tests/guest_scenario.rs"]
+# The guest scenario's dev node, whose log the guest job's dev scenario proves from, and the harness it trades through.
+paths = [
+  "crates/node/src/api/access_tests/guest_scenario.rs", "crates/node/src/api/access_tests.rs",
+  "crates/node/src/api/access_tests/spreads.rs", "crates/node/src/api/access_tests/earned_leverage.rs",
+]
 areas = ["scenario_tests", "guest"]
 
 [[rules]]
@@ -1166,7 +1168,8 @@ paths = [
   "guest/*", "scripts/build-guest.sh", "scripts/build-guest-host.sh", "scripts/check-guest-deps.sh",
   "scripts/dev-guest.sh",
 ]
-areas = ["guest"]
+# Its Rust files run `file-loc`, which holds them to the line cap.
+areas = ["guest", "rust_sources"]
 
 [[rules]]
 # A scenario file no rule above names.

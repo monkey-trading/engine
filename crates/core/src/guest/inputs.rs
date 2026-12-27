@@ -85,7 +85,7 @@ impl Inputs {
     /// Runs the command `input` holds, its entry hashed in chunks when `chunked`, unit by unit, and gives the selected
     /// units' inputs under `binding`, each with its own unit as the step.
     /// Error cases:
-    /// - a unit is refused, or a named one is under a version before `V116` or one the step refuses
+    /// - a unit is refused, or one `At` names is one the step refuses
     /// - a unit's statement reaches another claim than the whole replay
     pub fn command(
         &mut self,
@@ -183,7 +183,7 @@ impl Inputs {
 
     /// Ends the replay.
     /// Error cases:
-    /// - a named micro-step the log did not hold
+    /// - a micro-step `At` named that the log did not hold, or held under a version before `V116`, which gives none
     pub fn finish(self) -> Result<(), InputsError> {
         match self.selection {
             Selection::At(left) if !left.is_empty() => Err(InputsError::NotFound(left)),

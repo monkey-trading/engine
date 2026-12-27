@@ -45,8 +45,8 @@ pub(super) fn spawn(cfg: &NodeConfig, store: Option<&KeyStore>, tasks: &mut Join
 async fn watch(quorum: &ContractQuorum, registry: Address, release: B256) -> anyhow::Result<()> {
     let mut missing = false;
     loop {
-        let read = |to, data: Bytes| async move {
-            let (_, mut answers) = quorum.read(to, |_| vec![("release_program", data)]).await?;
+        let read = |operation: &'static str, to, data: Bytes| async move {
+            let (_, mut answers) = quorum.read(to, move |_| vec![(operation, data)]).await?;
             answers.pop().context("one call answers one value")
         };
         if observe(&mut missing, release, recorded(read, registry, release).await) {
@@ -56,18 +56,22 @@ async fn watch(quorum: &ContractQuorum, registry: Address, release: B256) -> any
     }
 }
 
-/// The program `registry`'s `ReleasePrograms` records for `release`, zero for none, each call made by `read`.
+/// The program `registry`'s `ReleasePrograms` records for `release`, zero for none, each call made by `read` under an
+/// operation name of its own, so the quorum keeps each call's episodes apart.
 /// Error cases:
 /// - `read` fails, as for a registry deployed before it held a `ReleasePrograms`, or an answer does not decode
 async fn recorded<F: Future<Output = anyhow::Result<Bytes>>>(
-    read: impl Fn(Address, Bytes) -> F,
+    read: impl Fn(&'static str, Address, Bytes) -> F,
     registry: Address,
     release: B256,
 ) -> anyhow::Result<B256> {
-    let programs =
-        read(registry, releaseProgramsCall {}.abi_encode().into()).await.context("reading releasePrograms")?;
+    let programs = read("release_programs", registry, releaseProgramsCall {}.abi_encode().into())
+        .await
+        .context("reading releasePrograms")?;
     let programs = releaseProgramsCall::abi_decode_returns(&programs).context("decoding releasePrograms")?;
-    let program = read(programs, programOfCall { release }.abi_encode().into()).await.context("reading programOf")?;
+    let program = read("program_of", programs, programOfCall { release }.abi_encode().into())
+        .await
+        .context("reading programOf")?;
     programOfCall::abi_decode_returns(&program).context("decoding programOf")
 }
 
@@ -79,6 +83,7 @@ fn observe(missing: &mut bool, release: B256, read: anyhow::Result<B256>) -> boo
             if !std::mem::replace(missing, true) {
                 warn!(
                     alert = "release_program_missing",
+                    %release,
                     "the operator registry's ReleasePrograms records no guest program for this trading server's release \
                      {release}, so no replay dispute over its checkpoints can be proved: record the program its release \
                      manifest names"
@@ -112,12 +117,15 @@ mod tests {
     const REGISTRY: Address = address!("0x00000000000000000000000000000000000000aa");
     const PROGRAMS: Address = address!("0x00000000000000000000000000000000000000bb");
 
-    /// A chain whose registry names `PROGRAMS`, which records `program` for the release `0x01..`.
-    async fn chain(program: B256, to: Address, data: Bytes) -> anyhow::Result<Bytes> {
+    /// A chain whose registry names `PROGRAMS`, which records `program` for the release `0x01..`, each call under the
+    /// operation name its contract's read takes.
+    async fn chain(program: B256, operation: &str, to: Address, data: Bytes) -> anyhow::Result<Bytes> {
         if to == REGISTRY && releaseProgramsCall::abi_decode(&data).is_ok() {
+            anyhow::ensure!(operation == "release_programs", "the registry read as {operation}");
             return Ok(releaseProgramsCall::abi_encode_returns(&PROGRAMS).into());
         }
         anyhow::ensure!(to == PROGRAMS, "no code at {to}");
+        anyhow::ensure!(operation == "program_of", "the record read as {operation}");
         let asked = programOfCall::abi_decode(&data)?.release;
         let recorded = if asked == B256::repeat_byte(1) { program } else { B256::ZERO };
         Ok(programOfCall::abi_encode_returns(&recorded).into())
@@ -126,7 +134,7 @@ mod tests {
     #[tokio::test]
     async fn the_program_is_read_through_the_registrys_release_programs() {
         let program = B256::repeat_byte(0x5a);
-        let read = |to, data| chain(program, to, data);
+        let read = |operation, to, data| chain(program, operation, to, data);
         assert_eq!(recorded(read, REGISTRY, B256::repeat_byte(1)).await.unwrap(), program);
         assert_eq!(recorded(read, REGISTRY, B256::repeat_byte(2)).await.unwrap(), B256::ZERO);
         let error = recorded(read, PROGRAMS, B256::repeat_byte(1)).await.unwrap_err();
