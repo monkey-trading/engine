@@ -211,6 +211,8 @@ contract Availability {
     error InvalidPath(uint256 id);
     error InvalidPieces(uint256 id, uint256 offset);
     error StillHeld(uint256 id);
+    /// @notice The named member's self-bond slash in challenge `id` failed with no reason, as one run out of gas does.
+    error BondSlashFailed(uint256 id, address member);
     /// @notice A strike that paused the vault had less than `PROMOTION_GAS` left for its promotion.
     error PromotionGasShort(uint256 left);
 
@@ -305,7 +307,8 @@ contract Availability {
     /// @dev Reverts `NotOpen` unless the challenge is open, `DeadlinePassed` past its deadline, `NotBounded` before
     /// `bound`, and `InvalidPieces`, naming the offset, for a call with no pieces and a piece that overruns `pieces`, is
     /// empty, carries another flag, is whole but not an entry's only piece, is a v2 chunk of the wrong length, or
-    /// follows the range's end.
+    /// follows the range's end. A standing publication with a badly framed entry strikes, and reverts `BondSlashFailed`
+    /// or `PromotionGasShort` as `strike` does.
     function publish(uint256 id, bytes calldata pieces) external {
         Challenge storage c = _open(id);
         if (!c.bounded) revert NotBounded(id);
@@ -364,8 +367,9 @@ contract Availability {
 
     /// @notice Strikes challenge `id`'s checkpoint once its deadline has passed with no standing publication. Anyone
     /// may call it. A checkpoint the vault no longer holds is closed instead (`close`).
-    /// @dev Reverts `NotOpen` unless the challenge is open, `DeadlineNotPassed` before its deadline, and
-    /// `PromotionGasShort` when the strike paused the vault with less than `PROMOTION_GAS` left.
+    /// @dev Reverts `NotOpen` unless the challenge is open, `DeadlineNotPassed` before its deadline, `BondSlashFailed`
+    /// when the slash of the named member's self-bond fails with no reason, and `PromotionGasShort` when the strike
+    /// paused the vault with less than `PROMOTION_GAS` left.
     function strike(uint256 id) external {
         Challenge storage c = challenges[id];
         if (c.status != Status.Open) revert NotOpen(id);
@@ -452,7 +456,11 @@ contract Availability {
             Staking staking = vault.registry().staking();
             try staking.slashBond(member, type(uint256).max, c.challenger) returns (uint256 taken) {
                 slashed = taken;
-            } catch {}
+            } catch (bytes memory reason) {
+                // A refusal names its reason; a call that failed with none, as one run out of gas does, would let the
+                // caller spare the member's self-bond.
+                if (reason.length == 0) revert BondSlashFailed(id, member);
+            }
         }
         emit ChallengeWon(id, c.epoch, malformed, member, slashed);
         if (paused) {
@@ -476,9 +484,11 @@ contract Availability {
         return _same(c, store.checkpointAt(c.seq));
     }
 
-    /// @dev Whether `record`, the vault's record at `c`'s seq, is the checkpoint `c` challenged.
+    /// @dev Whether `record`, the vault's record at `c`'s seq, is the checkpoint `c` challenged: one posted under another
+    /// signer epoch, or at another time or points, is another.
     function _same(Challenge storage c, CheckpointStore.Stored memory record) private view returns (bool) {
-        return record.signer != address(0) && record.postedAt == c.postedAt && record.points == c.points;
+        return record.signer != address(0) && record.epoch == c.epoch && record.postedAt == c.postedAt
+            && record.points == c.points;
     }
 
     /// @dev The range `bounds` proves for challenge `id`: from its index, or from the last range's when its index is

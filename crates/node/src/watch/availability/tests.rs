@@ -153,6 +153,7 @@ impl AvailabilityChain for Fake {
                 index: call.index,
                 dueAt: 1_007_200,
                 postedAt: record.postedAt,
+                epoch: record.epoch,
                 status: OPEN,
                 points: record.points,
                 ..challenge_of(call.seq)
@@ -174,7 +175,8 @@ impl Fake {
         let fake = Self::default();
         let points = own.challenge(0).points;
         for (seq, points) in [(1199, FixedBytes::from([1; 32])), (2499, points)] {
-            let record = StoredCheckpoint { signer: Address::repeat_byte(9), postedAt: 999_000, points, ..record() };
+            let record =
+                StoredCheckpoint { signer: Address::repeat_byte(9), epoch: 1, postedAt: 999_000, points, ..record() };
             fake.records.lock().unwrap().insert(seq, record);
         }
         fake

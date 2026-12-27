@@ -288,6 +288,7 @@ impl Watch {
             } else {
                 let record = view(chain, at, Self::store(chain), checkpointAtCall { seq: challenge.seq }).await?;
                 let standing = !record.signer.is_zero()
+                    && record.epoch == challenge.epoch
                     && record.postedAt == challenge.postedAt
                     && record.points == challenge.points;
                 if !standing {

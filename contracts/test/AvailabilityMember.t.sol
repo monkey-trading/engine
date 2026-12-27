@@ -13,7 +13,8 @@ import {RangeBuilder} from "./helpers/RangeBuilder.sol";
 
 /// Availability challenges of a checkpoint whose turn assignment names a member that held office under its epoch: a
 /// range left unpublished past its deadline slashes the member's whole self-bond to the challenger and promotes the next
-/// member at once, and a published range pays the member the forfeited bond beyond the publisher's gas.
+/// member at once, refusing a strike whose slash fails with no reason, and a published range pays the member the
+/// forfeited bond beyond the publisher's gas.
 contract AvailabilityMemberTest is LivenessTest {
     uint256 internal constant BOND = 5_000e6;
     uint64 internal constant DEADLINE = 2 hours;
@@ -85,6 +86,51 @@ contract AvailabilityMemberTest is LivenessTest {
         assertEq(escrow.claimable(publisher), gas);
         assertEq(escrow.claimable(alice), BOND - gas);
         assertEq(staking.lockedBond(alice), MIN_BOND, "no slash");
+    }
+
+    /// @notice A strike sent with too little gas for the slash of the named member's self-bond reverts and changes
+    /// nothing; with enough, it slashes.
+    function test_aStrikeStarvedOfGasForTheSelfBondSlashReverts() public {
+        _postCurrent(20);
+        uint256 id = _challenge();
+        vm.warp(block.timestamp + DEADLINE);
+        bytes memory strike = abi.encodeCall(Availability.strike, (id));
+        // The least gas that takes the strike past its own calls reaches the slash with too little left for it.
+        (uint256 low, uint256 high) = (0, 1_000_000);
+        while (low < high) {
+            uint256 middle = (low + high) / 2;
+            (bool ok, bytes memory reason) = address(availability).call{gas: middle}(strike);
+            if (!ok && reason.length == 0) low = middle + 1;
+            else high = middle;
+        }
+        (bool landed, bytes memory refusal) = address(availability).call{gas: low}(strike);
+        assertFalse(landed);
+        assertEq(refusal, abi.encodeWithSelector(Availability.BondSlashFailed.selector, id, alice));
+        assertTrue(store.hasCheckpointAt(20), "the refused strike struck nothing");
+        assertEq(staking.lockedBond(alice), MIN_BOND);
+        availability.strike(id);
+        assertFalse(store.hasCheckpointAt(20));
+        assertEq(staking.lockedBond(alice), 0, "the whole bond");
+        assertEq(monkey.balanceOf(challenger), MIN_BOND, "slashed to the challenger");
+    }
+
+    /// @notice A self-bond slash that fails with no reason reverts the strike, while one the staking contract refuses
+    /// with a reason leaves the strike to land with nothing slashed.
+    function test_aSelfBondSlashThatFailsWithNoReasonRevertsTheStrike() public {
+        _postCurrent(20);
+        uint256 id = _challenge();
+        vm.warp(block.timestamp + DEADLINE);
+        vm.mockCallRevert(address(staking), abi.encodeWithSelector(staking.slashBond.selector), "");
+        vm.expectRevert(abi.encodeWithSelector(Availability.BondSlashFailed.selector, id, alice));
+        availability.strike(id);
+        vm.mockCallRevert(address(staking), abi.encodeWithSelector(staking.slashBond.selector), "refused");
+        vm.expectEmit(address(availability));
+        emit Availability.ChallengeWon(id, 1, false, alice, 0);
+        availability.strike(id);
+        vm.clearMockedCalls();
+        assertFalse(store.hasCheckpointAt(20));
+        assertEq(staking.lockedBond(alice), MIN_BOND, "nothing slashed");
+        assertEq(escrow.claimable(challenger), BOND);
     }
 
     // ── Helpers ──

@@ -7,6 +7,7 @@ import {CheckpointHolds} from "../src/CheckpointHolds.sol";
 import {CheckpointStore} from "../src/CheckpointStore.sol";
 import {Vault} from "../src/Vault.sol";
 import {AvailabilityTest} from "./helpers/AvailabilityTest.sol";
+import {TEST_PQ_KEY} from "./mocks/MockPqVerifier.sol";
 import {CHALLENGE_WINDOW} from "./helpers/CheckpointSigning.sol";
 import {RangeBuilder} from "./helpers/RangeBuilder.sol";
 
@@ -543,6 +544,28 @@ contract AvailabilityChallengeTest is AvailabilityTest {
         assertEq(holds.holdsAt(20), 0);
         assertEq(escrow.claimable(challenger), BOND);
         assertEq(uint8(availability.challengeOf(id).status), uint8(Availability.Status.Closed));
+    }
+
+    /// @notice A checkpoint posted again at the challenged seq under the next signer epoch, at the same time and with the
+    /// same points, is another checkpoint: the challenge of the struck one closes.
+    function test_aCheckpointPostedAgainUnderAnotherEpochIsAnother() public {
+        _post(10);
+        uint256 id = _challenge(10, 0);
+        Availability.Challenge memory c = availability.challengeOf(id);
+        vm.prank(disputer);
+        store.strike(1);
+        vm.prank(address(governance));
+        vault.setSigner(vm.addr(NEXT_KEY), TEST_PQ_KEY);
+        _postAt(10, new uint64[](0), keccak256(abi.encode("root", uint64(10))), NEXT_KEY);
+        CheckpointStore.Stored memory again = store.checkpointAt(10);
+        assertEq(again.epoch, 2);
+        assertEq(again.postedAt, c.postedAt, "posted in the same second");
+        assertEq(again.points, c.points, "over the same points");
+        vm.expectEmit(address(availability));
+        emit Availability.ChallengeClosed(id);
+        availability.close(id);
+        assertEq(uint8(availability.challengeOf(id).status), uint8(Availability.Status.Closed));
+        assertEq(escrow.claimable(challenger), BOND);
     }
 
     /// @notice The deadline passing on a challenge whose checkpoint is gone closes it rather than striking again.

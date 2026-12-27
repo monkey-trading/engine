@@ -361,6 +361,35 @@ async fn the_watcher_strikes_its_own_challenge_unanswered_at_its_deadline() {
     assert!(watch.own.is_none(), "struck, the challenge is over");
 }
 
+/// The watcher closes its own challenge once the vault no longer holds its checkpoint as challenged, as when the
+/// checkpoint is posted again at its seq under the next signer epoch, at the same time and over the same points. The
+/// posting under the new epoch, which its copy lacks too, it then challenges in its own right.
+#[tokio::test]
+async fn the_watcher_closes_its_own_challenge_of_a_checkpoint_posted_again_under_another_epoch() {
+    let own = OwnLog::write("watch-challenge-reposted");
+    let fake = Fake::holding(&own);
+    let mut watch = challenger_watch("watch-challenge-reposted");
+    let postings = postings(&fake, &[(2499, 1_000)]);
+    let lacking = copy(&own, Some(2350));
+    for time in [1_000, 1_300, 1_301, 1_302] {
+        watch.step(&fake, (AT, time), &postings, Some(&lacking)).await;
+    }
+    let closed = |fake: &Fake| {
+        let sent = fake.sent.lock().unwrap();
+        sent.iter()
+            .filter_map(|(_, input)| closeCall::abi_decode(input).ok())
+            .map(|c| c.id.to::<u64>())
+            .collect::<Vec<_>>()
+    };
+    assert!(closed(&fake).is_empty(), "not while the vault holds the checkpoint as challenged");
+    fake.records.lock().unwrap().get_mut(&2499).unwrap().epoch = 2;
+    watch.step(&fake, (AT, 1_303), &postings, Some(&lacking)).await;
+    assert_eq!(closed(&fake), [1]);
+    watch.step(&fake, (AT, 1_304), &postings, Some(&lacking)).await;
+    assert_ne!(watch.own.as_ref().and_then(|own| own.id), Some(1), "closed, the challenge is over");
+    assert_eq!(challenges_sent(&fake), [(2499, 2), (2499, 2)], "the posting under the new epoch is challenged");
+}
+
 /// A challenge sent is followed whatever its receipt says: reported reverted, it is still paged once a voted read shows
 /// it open.
 #[tokio::test]
