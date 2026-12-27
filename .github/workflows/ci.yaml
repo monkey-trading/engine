@@ -1405,7 +1405,7 @@ jobs:
   # Builds the replay dispute's SP1 guest and its program hash through the action the release's builds also use,
   # writes the guest's input for the first micro-step of each kind of the latest reference log, from V116 on, beside
   # the statement each must make, computed natively, and runs the guest on each in SP1's executor, which must commit
-  # that statement. A pull request and a merge group build it once; a push to main, the nightly run and a manual run
+  # that statement. It then runs the guest's dev scenario, proving nothing. A pull request and a merge group build it once; a push to main, the nightly run and a manual run
   # build it twice, the second from another checkout path, and `guest-compare` fails if the two differ.
   guest:
     name: guest (${{ matrix.run }})
@@ -1444,6 +1444,13 @@ jobs:
       - name: Run the guest on each input
         if: matrix.run == 'first'
         run: target/guest-host/release/engine-guest execute out/guest/engine-guest out/guest-inputs/*.input
+      # A CI runner's memory holds no compressed proof, so the scenario runs every input in SP1's executor and proves
+      # none.
+      - name: Run the guest dev scenario
+        if: matrix.run == 'first'
+        env:
+          GUEST_PROVE: "0"
+        run: ./scripts/dev-guest.sh
 
   guest-compare:
     needs: [changes, guest]

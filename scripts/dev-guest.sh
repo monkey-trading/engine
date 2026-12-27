@@ -34,8 +34,8 @@ echo "    the guest's program hash: $program"
 
 echo "==> 2. a dev node's log, its checkpoints binding its release"
 test=api::access_tests::guest_scenario::dev_scenario_a_dev_nodes_log_whose_checkpoints_bind_its_release
-output=$(GUEST_SCENARIO_DIR="$work/node" cargo test -p engine-node --lib --locked "$test" -- --exact --ignored \
-  --nocapture 2>&1) || { echo "$output"; exit 1; }
+output=$(GUEST_SCENARIO_DIR="$work/node" cargo test -p engine-node --lib --locked "$test" -- --exact --nocapture \
+  2>&1) || { echo "$output"; exit 1; }
 echo "$output"
 # A renamed or moved test would otherwise pass by running nothing.
 grep -q '^test result: ok. 1 passed' <<<"$output" || { echo "the dev node's scenario test did not run" >&2; exit 1; }

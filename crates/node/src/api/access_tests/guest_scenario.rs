@@ -1,7 +1,7 @@
 //! The guest dev scenario's dev node (`scripts/dev-guest.sh`): a dev node on deterministic time, its keys sealed for a
 //! release under the mock TEE, trades BTC through the signed order route, and every checkpoint its log holds binds that
-//! release beside no turn. The log, and the release, are kept under `GUEST_SCENARIO_DIR` for the script, which writes
-//! three of its micro-steps' guest inputs with `engine guest-inputs`, proves each on the CPU and verifies each natively
+//! release beside no turn. With `GUEST_SCENARIO_DIR` set, the log and the release are kept there for the script, which
+//! writes its micro-steps' guest inputs with `engine guest-inputs`, proves three on the CPU and verifies each natively
 //! under the release's program.
 
 use engine_core::eip712::B256;
@@ -20,9 +20,8 @@ const CONFIG: [u8; 32] = [0xc5; 32];
 const GENERATION: u64 = 2;
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "scripts/dev-guest.sh runs it, and keeps the log it writes under GUEST_SCENARIO_DIR"]
 async fn dev_scenario_a_dev_nodes_log_whose_checkpoints_bind_its_release() {
-    let out = std::path::PathBuf::from(std::env::var_os("GUEST_SCENARIO_DIR").expect("GUEST_SCENARIO_DIR is set"));
+    let kept = std::env::var_os("GUEST_SCENARIO_DIR").map(std::path::PathBuf::from);
     let sealer = MockSealer { launch_digest: LAUNCH_DIGEST };
     let keys = scratch_dir("guest-dev-scenario-keys");
     let store = Arc::new(KeyStore::create(&keys, &sealer, CONFIG, GENERATION, KeySet::generate().unwrap()).unwrap());
@@ -56,6 +55,7 @@ async fn dev_scenario_a_dev_nodes_log_whose_checkpoints_bind_its_release() {
         assert_eq!((assignment.turn, assignment.release, assignment.generation), (0, release, GENERATION));
     }
 
+    let Some(out) = kept else { return };
     let log = out.join("log");
     std::fs::create_dir_all(&log).unwrap();
     for file in std::fs::read_dir(&node.dir).unwrap() {

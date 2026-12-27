@@ -91,10 +91,10 @@ proof. With `GUEST_PROVE=0` it runs every unit but proves none.
 
 ## Measuring the per-step budget
 
-A step's proof must fit in the dispute's time and the prover's memory. The guest therefore has a budget of 250 million
-SP1 cycles for any one unit of any instruction. The design target is half of that, 125 million cycles, which takes about 6
-hours to prove at 12,000 to 16,000 cycles a second. `scripts/guest-budget.sh` measures how close the most expensive
-units come to both.
+A step's proof must fit in the dispute's time and the prover's memory. A dispute allows 6 hours for the proof, and the
+SEV-SNP host proves 12,000 to 16,000 SP1 cycles a second. The guest therefore has a budget of 250 million cycles for any
+one unit of any command, and a design target of half that, 125 million cycles. `scripts/guest-budget.sh` measures how
+close the most expensive units come to both.
 
 ```shell
 scripts/guest-budget.sh out/budget
