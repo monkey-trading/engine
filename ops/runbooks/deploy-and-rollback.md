@@ -453,8 +453,8 @@ touches a live system, but a tag and a published release need the owner's approv
    gh workflow run release.yaml -f commit=<sha>
    ```
 
-   The dry run builds the image and the browser verifier twice each, compares the builds, and writes
-   the configurations and `release.toml`. It publishes nothing. The run passes when it succeeds and
+   The dry run builds the image, the browser verifier and the replay dispute's guest twice each,
+   compares the builds, and writes the configurations and `release.toml`. It publishes nothing. The run passes when it succeeds and
    reports no warning. A warning names what would reject the tag, such as a marker left in a
    configuration. The run's summary shows the manifest and the release notes, and its `release`
    artifact holds the files.

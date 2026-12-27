@@ -433,11 +433,13 @@ an index: load only the rule whose hint matches the current action.
   `run` decodes it, holds the index to the units the claim before the step counts (from HALT, no more), refuses command
   and seal bytes that do not hash to the continuation's I (`InputCommitment::of`), states bytes that hash to it but are
   no canonical encoding of a command at its seq and stamp, or a command its state cannot sequence there
-  (`StepError::Sequence`), `malformed` (the claim after, d and the weights zero), takes each posted list that does not
+  (`StepError::Sequence`), `malformed` (the claim after, d and the weights zero), only over a state the step takes
+  (`witness::sparse_engine`, a state past `LATEST` refused by name), takes each posted list that does not
   decode as listing nothing and keeps of its keys only those an honest list names, a walked member
-  (`Class::CountedWalk`) of a collection that is not account-keyed (`Class::AccountKeyed`) and no other key, as an
-  approval's raw leaf key, which could name another collection's leaf (`witness::Builder` giving each listed key's
-  leaf), runs `Witness::step` and gives the `Statement` a proof
+  (`Class::CountedWalk`) of a collection that is not account-keyed (`Class::AccountKeyed`) whose leaf no other
+  collection's entries take (a held deposit's 8-byte reference hashes to a queued withdrawal's leaf), and no other key,
+  as an approval's raw leaf key, which could name another collection's leaf (`witness::Builder` giving each listed
+  key's leaf), runs `Witness::step` and gives the `Statement` a proof
   commits, `abi.encode` of `StepStatement` (`guest/statement.rs`: the binding, I, the claims before and after, the
   defender's and the challenger's list's keccak-256 as posted and weight, `postHalt`, HALT's d once the step halts the
   command, and `malformed`, in the order #1698's game reads); it refuses a state or command naming a version past `LATEST`, an activation's
@@ -492,8 +494,8 @@ an index: load only the rule whose hint matches the current action.
   own lockfile holding engine-core's dependencies at the workspace's versions, `scripts/check-guest-deps.sh`), built by
   `scripts/build-guest.sh` with SP1's toolchain pinned by SHA-256 and the image's pinned cargo, paths mapped so a
   commit builds to the same bytes from any checkout, read through a link at `/tmp/engine-guest-checkout` since Cargo
-  hashes engine-core's path, outside the guest's workspace, into its symbol names; and `host/` (`engine-guest`, over `sp1-sdk` 6.10, its own
-  lockfile): `program <elf>` prints the program hash a release records (the verifying key's hash as SP1's verifiers
+  hashes engine-core's path, outside the guest's workspace, into its symbol names; and `host/` (`engine-guest`, over
+  `sp1-sdk` 6.10, its own lockfile, the commands in `lib.rs` and the CLI in `main.rs`): `program <elf>` prints the program hash a release records (the verifying key's hash as SP1's verifiers
   take a program's key, `HashableKey::bytes32`), `execute` runs inputs in SP1's executor and holds each to its `<input>.statement`, failing a run whose public values
   are no statement, `prove` makes a
   compressed proof on the CPU (about 28 GiB at one worker of each kind) and `verify` checks one under the program hash a

@@ -76,7 +76,9 @@ async fn recorded<F: Future<Output = anyhow::Result<Bytes>>>(
 }
 
 /// Pages or resolves `release_program_missing` for `read`, the program recorded for `release`, `missing` saying
-/// whether the episode is open; true once a program is recorded, which ends the reads.
+/// whether this process paged it; true once a program is recorded, which ends the reads. The first read that finds one
+/// resolves it under the key it is raised with, whatever this process paged, since an episode an earlier process left
+/// open ends there too.
 fn observe(missing: &mut bool, release: B256, read: anyhow::Result<B256>) -> bool {
     match read {
         Ok(program) if program.is_zero() => {
@@ -84,21 +86,20 @@ fn observe(missing: &mut bool, release: B256, read: anyhow::Result<B256>) -> boo
                 warn!(
                     alert = "release_program_missing",
                     %release,
-                    "the operator registry's ReleasePrograms records no guest program for this trading server's release \
-                     {release}, so no replay dispute over its checkpoints can be proved: record the program its release \
-                     manifest names"
+                    "the operator registry's ReleasePrograms records no guest program for this trading server's \
+                     release {release}, so no replay dispute over its checkpoints can be proved: record the program \
+                     its release manifest names"
                 );
             }
             false
         }
         Ok(program) => {
-            match std::mem::take(missing) {
-                true => info!(
-                    alert_resolved = "release_program_missing",
-                    "the release {release} records the program {program}"
-                ),
-                false => info!("the release {release} records the program {program}"),
-            }
+            *missing = false;
+            info!(
+                alert_resolved = "release_program_missing",
+                %release,
+                "the release {release} records the program {program}"
+            );
             true
         }
         Err(e) => {

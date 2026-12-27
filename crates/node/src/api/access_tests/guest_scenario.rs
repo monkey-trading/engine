@@ -46,7 +46,7 @@ async fn dev_scenario_a_dev_nodes_log_whose_checkpoints_bind_its_release() {
         lifecycle: None,
     };
     node.state.tx.send(healthy).await.unwrap();
-    // A finalised custody frontier, as the custody watcher records one, so the gate may sign over the deposits after it.
+    // A finalised custody frontier, as the custody watcher records one, so the gate signs over the deposits after it.
     let frontier = CustodyCheckpoint { block: 1, block_hash: B256::repeat_byte(0x10), deposit_count: 0 };
     let events = node.state.submit(Command::CustodyFinalised(frontier)).await.unwrap();
     assert!(!events.iter().any(|event| matches!(event, Event::AdminRejected { .. })), "{events:?}");
@@ -65,7 +65,10 @@ async fn dev_scenario_a_dev_nodes_log_whose_checkpoints_bind_its_release() {
     let checkpoints: Vec<_> = entries
         .iter()
         .filter_map(|entry| match entry {
-            LogEntry::Checkpoint(checkpoint) => Some((checkpoint.seq, checkpoint.v3?)),
+            LogEntry::Checkpoint(checkpoint) => Some((
+                checkpoint.seq,
+                checkpoint.v3.unwrap_or_else(|| panic!("checkpoint {} is not v3", checkpoint.seq)),
+            )),
             _ => None,
         })
         .collect();

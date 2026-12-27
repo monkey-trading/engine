@@ -41,12 +41,12 @@ pub struct CheckpointV3 {
 }
 
 impl Assignment {
-    /// The assignment `engine`'s state names: the taken turn, when it is the turn in effect, under `keys`, the
-    /// release and generation the enclave's keys are sealed in for its turns, with none `sealed`, as on a node whose
-    /// rotation switch is off, and with neither the release that took the turn at generation zero. Otherwise no turn, as before a turn runs, between a boundary and its member's
-    /// `TurnTaken`, and once an installation ends the turns, beside `sealed`, the release and generation the keys are
-    /// sealed in, or none. A release a member moves to within its turn takes the keys in a later generation and logs
-    /// no second `TurnTaken`, so the keys, not the log, name both.
+    /// The assignment `engine`'s state names: the taken turn, when it is the turn in effect, under `keys`, the release
+    /// and generation the enclave's keys are sealed in for its turns, with none `sealed`, as on a node whose rotation
+    /// switch is off, and with neither the release that took the turn at generation zero. Otherwise no turn, as before
+    /// a turn runs, between a boundary and its member's `TurnTaken`, and once an installation ends the turns, beside
+    /// `sealed`, the release and generation the keys are sealed in, or none. A release a member moves to within its
+    /// turn takes the keys in a later generation and logs no second `TurnTaken`, so the keys, not the log, name both.
     pub(crate) fn of(engine: &Engine, keys: Option<(B256, u64)>, sealed: Option<(B256, u64)>) -> Self {
         let turns = engine.daily_turns();
         match (turns.taken, turns.in_effect) {

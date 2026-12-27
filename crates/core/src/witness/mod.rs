@@ -42,6 +42,7 @@ pub use part::{OffPath, Part};
 pub use view::Keep;
 
 pub(crate) use reads::leaf_key;
+pub(crate) use state::sparse_engine;
 
 pub use crate::tracked::Missing;
 

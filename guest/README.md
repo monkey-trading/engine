@@ -93,7 +93,7 @@ that.
 ```shell
 cargo test -p engine-core --lib guest
 cargo test -p engine-core --test guest
-PROTOC=target/guest-protoc/bin/protoc cargo test --manifest-path guest/host/Cargo.toml --release
+PROTOC="$PWD/target/guest-protoc/bin/protoc" cargo test --manifest-path guest/host/Cargo.toml --release
 scripts/check-guest-deps.sh
 scripts/dev-guest.sh
 ```

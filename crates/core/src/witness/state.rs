@@ -45,7 +45,7 @@ pub(super) struct Checked {
 /// - peaks left out of a market whose encoding holds some, or of a market where a given account trails
 /// - waiting elections out of their epochs' order, which their leaves, keyed by epoch, do not bind; or two records in
 ///   leaves of their own under one key, of which only one would be bound while both counted
-pub(super) fn sparse_engine(encoding: &[u8], given: &Given) -> Result<Engine, WitnessError> {
+pub(crate) fn sparse_engine(encoding: &[u8], given: &Given) -> Result<Engine, WitnessError> {
     let malformed = |what: &str| WitnessError::Malformed(what.to_owned());
     let mut engine: Engine = serde_json::from_slice(encoding).map_err(|e| WitnessError::Malformed(e.to_string()))?;
     if engine.protocol_version < ProtocolVersion::V116 || engine.protocol_version > ProtocolVersion::LATEST {

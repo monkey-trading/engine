@@ -111,7 +111,8 @@ fn a_posted_walked_key_the_unit_does_not_read_is_given_and_any_other_key_lists_n
         assert!(!unit.list.contains(&Listed::Account(bystander)), "the order reads no bystander");
         let account = serde_json::to_string(&bystander).unwrap();
         let account_leaf = crate::witness::leaf_key("accounts", &account).expect("an account's leaf");
-        // A point lookup, an account's entries, and an approval's raw key naming the bystander's account leaf.
+        // A point lookup, an account's entries, an approval's raw key naming the bystander's account leaf, and a key
+        // whose leaf another collection's entries take.
         let others = [
             key("credited_refs", serde_json::to_string(&credited).unwrap()),
             key("accounts", account.clone()),
@@ -119,6 +120,8 @@ fn a_posted_walked_key_the_unit_does_not_read_is_given_and_any_other_key_lists_n
             key("sub_accounts", account.clone()),
             key("request_nonces", account),
             key("withdrawal_approvals", serde_json::to_string(&account_leaf).unwrap()),
+            // A held deposit's 8-byte reference, which hashes to a queued withdrawal's leaf.
+            key("held_deposits", serde_json::to_string("\0\0\0\0\0\0\0\x05").unwrap()),
         ];
         // The witness an honest side builds for what the guest keeps of the challenger's list.
         let lists = [unit.list.to_vec(), vec![deposit.clone()]];
@@ -225,8 +228,12 @@ fn a_command_or_a_state_naming_a_version_past_the_latest_is_refused_by_name() {
     let encoding = String::from_utf8(later.engine.clone()).expect("JSON");
     assert!(encoding.contains(&latest), "the state names its version");
     later.engine = encoding.replace(&latest, &format!(r#""protocol_version":"{ahead}""#)).into_bytes();
-    let stated = GuestInput { witness: later.encode(), ..guest };
+    let stated = GuestInput { witness: later.encode(), ..guest.clone() };
     assert_eq!(run(&stated.encode()), named(&ahead));
+    // A command that is no canonical encoding is stated malformed only over a state this build reads.
+    let garbage = b"not a command".to_vec();
+    let unread = GuestInput { command: garbage.clone(), witness: reseated(&later, &garbage).encode(), ..guest };
+    assert_eq!(run(&unread.encode()), named(&ahead), "a malformed command over a state ahead");
 }
 
 #[test]

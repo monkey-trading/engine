@@ -32,7 +32,7 @@ use crate::command::Sequenced;
 use crate::engine::Engine;
 use crate::machine::{CommandInput, Continuation, Hashed, StepError};
 use crate::protocol::ProtocolVersion;
-use crate::witness::{Class, Listed, Witness, WitnessError, collection_kind, leaf_key};
+use crate::witness::{Class, Listed, Witness, WitnessError, collection_kind, leaf_key, sparse_engine};
 
 /// What a dispute names of the step it proves, which the guest passes into its statement unchanged but for the step
 /// index, which it holds to the claim before the step.
@@ -177,7 +177,8 @@ impl<'a> Parts<'a> {
 /// encoding of a command at its seq and stamp, the statement that says so.
 /// Error cases:
 /// - the input or its witness does not decode, or the witness's continuation does not hash to its claim's
-/// - the command and seal bytes do not hash to the continuation's I, or name a protocol version this build does not know
+/// - the command and seal bytes do not hash to the continuation's I, or name a protocol version this build does not
+///   know, or its state does
 /// - the step index is not the units the claim before the step counts, or, from HALT, fewer
 /// - the step refuses its witness (`Witness::step`)
 pub fn run(bytes: &[u8]) -> Result<Statement, GuestError> {
@@ -194,7 +195,11 @@ pub fn run(bytes: &[u8]) -> Result<Statement, GuestError> {
     }
     let (pre, list_hashes) = (witness.claim(), lists.map(keccak256));
     let malformed = || Statement::malformed(binding, commitment, pre, list_hashes);
-    let Some(sequenced) = canonical(command, &witness.continuation)? else { return Ok(malformed()) };
+    let Some(sequenced) = canonical(command, &witness.continuation)? else {
+        // A command is stated malformed only over a state the step would take.
+        taken_state(&witness)?;
+        return Ok(malformed());
+    };
     let input = CommandInput::encoded(sequenced, command.to_vec(), seal.map(<[u8]>::to_vec), hashed);
     witness.lists = lists.map(posted_list);
     let outcome = match witness.step(&input) {
@@ -244,7 +249,7 @@ fn canonical(bytes: &[u8], continuation: &Continuation) -> Result<Option<Sequenc
 /// collection that is no account's, whose leaf its own key derives. Any other key would keep any witness from proving
 /// the step: one no leaf is keyed by, one of an account's entries, which a list names by the account and whose leaf a
 /// witness gives only for an account its lists close over, and one whose key is a raw leaf key, as an approval's is,
-/// which can name another collection's leaf.
+/// or derives a leaf another collection's entries take (`shares_a_leaf`), which can name another collection's leaf.
 fn posted_list(posted: &[u8]) -> Vec<Listed> {
     let listed: Vec<Listed> = serde_json::from_slice(posted).unwrap_or_default();
     listed
@@ -256,10 +261,28 @@ fn posted_list(posted: &[u8]) -> Vec<Listed> {
                     let classes = kind.classes();
                     classes.contains(&Class::CountedWalk) && !classes.contains(&Class::AccountKeyed)
                 });
-                walked && leaf_key(collection, key).is_some()
+                walked && leaf_key(collection, key).is_some() && !shares_a_leaf(collection, key)
             }
         })
         .collect()
+}
+
+/// Whether `key` of `collection` derives a leaf another collection's entries also take: a held deposit's reference of
+/// 8 bytes hashes as a queued withdrawal's seq does, under the kind byte the two share; no chain reference is 8 bytes.
+fn shares_a_leaf(collection: &str, key: &str) -> bool {
+    collection == "held_deposits" && serde_json::from_str::<String>(key).is_ok_and(|reference| reference.len() == 8)
+}
+
+/// Refuses the witness's state before the step as the step would refuse it, one naming a version past the latest by
+/// name (`version::refusal`), so no command is stated malformed over a state this build cannot read.
+/// Error cases:
+/// - the state does not decode, names a version before `V116`, or is not one the step takes (`sparse_engine`)
+fn taken_state(witness: &Witness) -> Result<(), GuestError> {
+    match sparse_engine(&witness.engine, &witness.given) {
+        Ok(_) => Ok(()),
+        Err(WitnessError::Malformed(reason)) => Err(version::refusal::<Engine>(&witness.engine, reason)),
+        Err(other) => Err(other.into()),
+    }
 }
 
 /// Holds the binding's step index to the claim before the step: the units it has taken, or from HALT, whose steps are

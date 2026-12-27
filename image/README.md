@@ -359,8 +359,8 @@ is not supported.
    that is not on `main`, and a commit without a passing CI run of the kind that step 2 names. If it
    rejected the tag only because that CI run had not finished, wait for the run to pass. Then re-run
    the workflow run that the tag started.
-7. The workflow then builds the production image and the browser verifier twice each, on separate
-   runners, and stops if either pair differs by a byte. It writes the configurations and the
+7. The workflow then builds the production image, the browser verifier and the replay dispute's
+   guest twice each, on separate runners, and stops if any pair differs by a byte. It writes the configurations and the
    manifest, and gives every file a GitHub artifact attestation. It creates a draft release whose
    notes list the commits since the previous tag.
 8. Review the draft, and publish it.
