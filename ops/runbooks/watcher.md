@@ -176,8 +176,9 @@ The watcher holds these signed records:
 
 A version 2 answer or frame names the history it comes from: the signer epoch, the turn, and a log
 head's `seq` and command prefix. A watcher that proves opens its stream with `version=2`, so each
-frame names one. It holds one frame for each history that the frames name at a `seq`, the latest
-4,096 of them. That covers more than an hour of chain points.
+frame names one. It holds one frame for each history that the frames name at a `seq`. It holds the
+latest 4,096 histories that these frames and the clients' lines it holds name. Without clients'
+lines, that covers more than an hour of chain points.
 
 A trading server on an earlier release refuses a `version=2` stream. One that names no history yet,
 as after a restart before its start check, closes the stream before its first frame. The watcher
@@ -370,14 +371,38 @@ At each poll, the watcher checks up to 16 new lines that parse. It reads at most
 `FaultProof` verifies them, under the vault's signing key for that epoch. It warns of a line that
 does not parse, is longer than 64 KiB or does not verify, and passes it over.
 
-The watcher holds a line in memory, with the stream's frames, when the line names the history that
-its copy of the log holds at that `seq`. The watcher writes a held line to `answers.jsonl` only at a
-poll that finds another history at that `seq`. A restart before then loses the line.
+The watcher holds a line in memory, with the stream's frames, in two cases:
 
-The watcher writes every other line to `answers.jsonl` at once. That includes a line that names
-another history, and a line at a `seq` past the copy's tip or too far behind it to compare. It also
-includes a line that conflicts with any record the watcher holds at its `seq`. When that record is
-held in memory, the watcher writes the record first, then the line, before it reads on.
+- the line names the history that its copy of the log holds at that `seq`;
+- the line's `seq` is past the copy's tip.
+
+In both cases, no record that the watcher holds at that `seq` may name another history.
+
+At each poll, the watcher compares the lines it holds with its copy again, as the copy reaches their
+`seq`. It writes a held line to `answers.jsonl` once a record that it holds, or its copy, names
+another history at that `seq`. It also writes a held line that its copy has not agreed with in these
+cases:
+
+- its copy passes that `seq` without keeping its link;
+- no copy is open, as after `watch_replay_refused`;
+- the watcher lets the line go from memory, which holds the latest 4,096 histories that the stream's
+  frames and the clients' lines name;
+- the client's file is cut short.
+
+The watcher lets a line that its copy agreed with go from memory without writing it.
+
+The watcher writes every other line to `answers.jsonl` at once:
+
+- a line that names another history than its copy holds at that `seq`;
+- a line at a `seq` that its copy has passed without keeping its link. The copy keeps the links of
+  its latest 65,536 commands;
+- a line read while no copy is open;
+- a line that conflicts with any record the watcher holds at its `seq`. When that record is held in
+  memory, the watcher writes the record first, then the line, before it reads on.
+
+The watcher reads on past a line that it holds in memory. A restart reads that line again and
+checks it again. It holds a line that its copy agreed with again, though the copy has since passed
+that `seq` without keeping its link.
 
 Once the watcher holds 4,096 client answers, it passes over a line that is older than all of them.
 A line is older when it names an earlier signer epoch, or the same epoch and a lower `seq`.
@@ -395,7 +420,13 @@ names signer epoch 0, or an epoch that the vault has not begun at the latest blo
 The watcher passes it over.
 
 The watcher keeps how far it has read the file in `<data_dir>/client.json`, so a restart reads on
-from there. Clients only append to the file. To start again from an empty file, name a new one.
+from there. That place stays before the oldest line that the watcher holds in memory alone. Clients
+only append to the file.
+
+To start again from an empty file, empty it in place rather than naming a new one, while the
+watcher runs. Let a poll pass before you stop the watcher. The watcher then writes each line that it
+held from the file and that its copy has not agreed with. Under a new name, or in a file emptied
+while the watcher is stopped, those lines are lost, and the watcher warns at its start.
 
 ## The operator's watcher
 

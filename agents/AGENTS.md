@@ -1235,21 +1235,25 @@ an index: load only the rule whose hint matches the current action.
   history (`evidence::Frames`, `Evidence::covers`), a frame between chain points handed on once a bare point over it
   brings its ML-DSA half, the follower following on version 1 for ten minutes after a stream that ends having given no
   verified frame, however it ends, though not one held open on bare heads (`liveness/link/frames.rs`), and a client's
-  file of answers and frames (`[prove.client]`, `watch/client.rs`: read as bytes, 16 lines that parse, 1,024 in all
-  and 4 MiB a poll, how far kept in `client.json`, never past an answer not yet written), each line kept only once the
-  halves it carries verify under the vault's signer of its epoch (`prove/v2.rs`), a line naming what is held, or older
-  than every answer held once they are full, not checked, a line naming the copy's link held in memory as the stream's
-  frames are and written only at a poll that finds another history at its seq, any other written at once, after the
-  memory-held partners of a conflict it makes (`prove/intake.rs`), as `Kind::Answer` and `Kind::Frame`; the local
-  conflict rule and every pair in order, those that can pay (both hybrid, one naming a turn) first, visited lazily
-  (`artefact.rs`); a pair that pays committed under a commitment computed locally, so no provider sees the proof first,
-  and struck once a voted read shows the commitment in an agreed block and a later transaction reads a later
-  `block.number` than the commitment's (the Ethereum block's on Arbitrum, `next_block_number`), one that cannot pay
-  struck at once, its commitment read again before the pair is revealed, a pair whose strike would revert set aside and
-  taken again after 30 s, kept with its artefacts in `proofs.json` (`Aside`, 16 an epoch, a kept pair never displaced but one that pays
-  nothing by a new one that pays, with the page of a strike that landed and claimed nothing) so a restart takes it
-  again, a struck
-  epoch (`FaultProof.strikes`, not the store's `epochStruck`, which another epoch's pausing strike also sets) proven
+  file of answers and frames (`[prove.client]`, `watch/client.rs`: read as bytes, 16 lines that parse, 1,024 in
+  all and 4 MiB a poll, how far kept in `client.json`, never past an answer not yet written nor a line memory
+  alone holds, which a restart reads again), each line kept only once the halves it carries verify under the
+  vault's signer of its epoch (`prove/v2.rs`), a line naming what is held, or older than every answer held once
+  they are full, not checked, a line naming the copy's link, or at a seq past its tip, held in memory as the
+  stream's frames are, judged again each poll as the copy advances and written once another history meets it at
+  its seq or, unless the copy agreed with it, once the copy passes its seq without keeping its link or no copy is
+  open, memory lets it go or the file is cut short (a restart holding a line the copy agreed with again, by the
+  `judged` and `unjudged` lines `client.json` keeps), any other, one the copy contradicts or can never judge (its
+  link not kept, or no copy open), written at once, after the memory-held partners of a conflict it makes
+  (`prove/intake.rs`), as `Kind::Answer` and `Kind::Frame`; the local conflict rule and every pair in order, those
+  that can pay (both hybrid, one naming a turn) first, visited lazily (`artefact.rs`); a pair that
+  pays committed under a commitment computed locally, so no provider sees the proof first, and struck once a voted read
+  shows the commitment in an agreed block and a later transaction reads a later `block.number` than the commitment's
+  (the Ethereum block's on Arbitrum, `next_block_number`), one that cannot pay struck at once, its commitment read again
+  before the pair is revealed, a pair whose strike would revert set aside and taken again after 30 s, kept with its
+  artefacts in `proofs.json` (`Aside`, 16 an epoch, a kept pair never displaced but one that pays nothing by a new one
+  that pays, with the page of a strike that landed and claimed nothing) so a restart takes it again, a struck epoch
+  (`FaultProof.strikes`, not the store's `epochStruck`, which another epoch's pausing strike also sets) proven
   again only to claim an unclaimed reward and a pair passed over for good only once the earlier proof is final, which
   is then kept by epoch, a seq kept scheduled while its epoch's strike is not final (`consider.rs`); what each transaction did read from voted state once the voted mined nonce
   shows its nonce used, a receipt taken only as a strict majority of the providers show it alike, a landed strike's

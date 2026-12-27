@@ -1,6 +1,7 @@
 //! The client's file of v2 answers and frames: whole lines only, read as bytes, each once, a line that does not parse or
 //! is too long passed over, a few lines a poll, a line not done with read again, how far the file is read kept across
-//! a restart, and a file cut short read again; and the answers kept and the stream's frames held.
+//! a restart, before the oldest line memory alone holds, and a file cut short read again; and the answers kept and the
+//! stream's frames held.
 
 use std::io::Write;
 
@@ -94,6 +95,64 @@ fn a_poll_reads_a_few_lines_and_a_restart_reads_on_from_where_the_last_run_stopp
     let other = dir.join("other.jsonl");
     std::fs::copy(&path, &other).unwrap();
     assert_eq!(seqs(&ClientFile::open(other, &dir).read_new())[0], 0);
+}
+
+#[test]
+fn the_place_kept_stays_before_the_oldest_line_held_until_it_is_let_go_or_the_file_is_cut_short() {
+    let dir = crate::test_support::scratch_dir("watch-client-held");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("answers.jsonl");
+    std::fs::write(&path, (0..6).map(|seq| line("answer", seq, 0xa1)).collect::<Vec<_>>().join("\n") + "\n").unwrap();
+    let mut client = ClientFile::open(path.clone(), &dir);
+    let batch = client.read_new();
+    // Memory alone holds the second and fourth lines; the read goes on past them.
+    client.hold(batch.lines[1].0, batch.lines[1].1.clone(), false);
+    client.hold(batch.lines[3].0, batch.lines[3].1.clone(), false);
+    client.done(&batch, None);
+    assert!(client.read_new().lines.is_empty(), "the read goes on past what memory holds");
+    let reopened = || seqs(&ClientFile::open(path.clone(), &dir).read_new());
+    assert_eq!(reopened(), [1, 2, 3, 4, 5], "a restart reads again from the oldest line held");
+    // Once the oldest is let go, the place kept moves on to the next held, and past all once none is.
+    client.release(|held| held.line.seq != 1);
+    let none = client.read_new();
+    client.done(&none, None);
+    assert_eq!(reopened(), [3, 4, 5]);
+    client.release(|_| false);
+    let none = client.read_new();
+    client.done(&none, None);
+    assert!(reopened().is_empty());
+    // A file cut short is read from its start, and a line held from it no longer holds its place, though its start
+    // falls inside the new file.
+    client.hold(batch.lines[1].0, batch.lines[1].1.clone(), false);
+    std::fs::write(&path, [line("answer", 8, 0xa1), line("answer", 9, 0xa1)].join("\n") + "\n").unwrap();
+    assert!(batch.lines[1].0 < std::fs::metadata(&path).unwrap().len());
+    let cut = client.read_new();
+    assert_eq!(seqs(&cut), [8, 9]);
+    client.done(&cut, None);
+    assert!(reopened().is_empty(), "the place kept is past the new file's lines");
+    assert_eq!(client.orphans_mut().len(), 1, "the line held from the old file is kept to be written");
+}
+
+#[test]
+fn a_line_naming_a_history_held_already_adds_nothing_unless_it_carries_a_half_the_held_one_lacks() {
+    let dir = crate::test_support::scratch_dir("watch-client-held-repeats");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("answers.jsonl");
+    let mut client = ClientFile::open(path, &dir);
+    let line = |pq: &[u8]| {
+        let head = engine_wire::Head { epoch: 2, turn: 7, position: 1, seq: 4, prefix: [0xa1; 32] };
+        let halves = (Bytes::from(vec![0x11; 65]), Bytes::from(pq.to_vec()));
+        Signed::v2(Kind::Answer, (&head, B256::repeat_byte(0x99)), halves, Source::Client)
+    };
+    let (hybrid, classical) = (line(&[0x22; 3309]), line(&[]));
+    client.hold(10, hybrid.clone(), false);
+    client.hold(20, hybrid, false);
+    client.hold(30, classical.clone(), false);
+    assert_eq!(client.held_mut().count(), 1, "a repeat, and the same history with one half, add nothing");
+    let mut client = ClientFile::open(dir.join("other.jsonl"), &dir);
+    client.hold(10, classical, false);
+    client.hold(20, line(&[0x22; 3309]), false);
+    assert_eq!(client.held_mut().count(), 2, "the history with both halves is held beside the one with one");
 }
 
 #[test]
