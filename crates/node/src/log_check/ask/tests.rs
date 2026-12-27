@@ -182,11 +182,14 @@ async fn a_verified_check_ends_its_page_and_the_next_due_in_the_turn_pages_afres
         assert_eq!(next_named(&mut alerts, "log_check_pending").await["turn"], TURN.to_string());
         assert!(taken.elapsed() >= PENDING_ALERT_AFTER, "the later check paged before its own wait");
     };
-    tokio::select! {
-        () = drive => {}
-        never = b.run() => match never {},
-        ran = asker.run() => panic!("the asker stopped: {ran:?}"),
-    }
+    deadline::within("a verified check ends its page and the next pages afresh", async {
+        tokio::select! {
+            () = drive => {}
+            never = b.run() => match never {},
+            ran = asker.run() => panic!("the asker stopped: {ran:?}"),
+        }
+    })
+    .await;
 }
 
 // ── Helpers ──
@@ -203,7 +206,7 @@ struct Order {
 struct Listing(std::collections::BTreeMap<AccountId, Result<AccountId, &'static str>>);
 
 /// What the schedule lists as B's promotable standby key.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Listed {
     None,
     /// The key B's answers are signed with.
@@ -218,12 +221,15 @@ enum Listed {
 struct Following {
     answering: Answering,
     keys: crate::standby_key::StandbyKeys,
+    /// The endpoint, bound when the member was made, so no other socket can take its port before the
+    /// member answers on it and connections wait in its backlog until it does.
+    listener: tokio::net::TcpListener,
 }
 
 impl Following {
     /// Answers on its endpoint for as long as it runs.
     async fn run(&self) -> std::convert::Infallible {
-        self.answering.run(&self.keys).await
+        self.answering.run_on(&self.listener, &self.keys).await
     }
 }
 
@@ -303,6 +309,8 @@ async fn first_admitted(b_head: Option<VerifiedHead>, reassigned: &[u8]) -> B256
 
 /// `first_admitted`, the schedule listing `listed` as B's promotable standby key.
 async fn first_admitted_listing(b_head: Option<VerifiedHead>, reassigned: &[u8], listed: Listed) -> B256 {
+    let case =
+        format!("the first admitted verification, B's head {b_head:?}, reassigned {reassigned:?}, listed {listed:?}");
     let (b, b_endpoint) = following(0xb, b_head);
     let (c, c_endpoint) = following(0xc, Some(head()));
     let order = vec![member(0xa, "127.0.0.1:1"), member(0xb, &b_endpoint), member(0xc, &c_endpoint)];
@@ -326,23 +334,16 @@ async fn first_admitted_listing(b_head: Option<VerifiedHead>, reassigned: &[u8],
         reply.send(true).unwrap();
         (checked, release)
     };
-    // The asker starts once both members' endpoints accept connections.
-    let asked = async {
-        for endpoint in [&b_endpoint, &c_endpoint] {
-            while TcpStream::connect(endpoint.as_str()).await.is_err() {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        }
+    // The members' endpoints are bound, so the asker's first connections wait for their answers.
+    let (checked, release) = deadline::within(&case, async {
         tokio::select! {
             taken = taken => taken,
             ran = asker.run() => panic!("the asker stopped: {ran:?}"),
+            never = b.run() => match never {},
+            never = c.run() => match never {},
         }
-    };
-    let (checked, release) = tokio::select! {
-        taken = asked => taken,
-        never = b.run() => match never {},
-        never = c.run() => match never {},
-    };
+    })
+    .await;
     assert_eq!(checked, head(), "the asker gave another head");
     release
 }
@@ -423,7 +424,10 @@ fn following(byte: u8, head: Option<VerifiedHead>) -> (Following, String) {
 /// its endpoint.
 fn following_from(byte: u8, checked: CheckedHeads) -> (Following, String) {
     let mut cfg = dev_config();
-    let listen = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    held.set_nonblocking(true).unwrap();
+    let listen = held.local_addr().unwrap();
+    let listener = tokio::net::TcpListener::from_std(held).unwrap();
     cfg.tee.sealing = Some(toml::from_str(&format!("dir = '/nonexistent'\n[handover]\nlisten = '{listen}'")).unwrap());
     cfg.file_sha256 = CONFIG;
     cfg.custody.chain_id = domain().chain_id;
@@ -432,7 +436,7 @@ fn following_from(byte: u8, checked: CheckedHeads) -> (Following, String) {
     let held = held_for_test(AccountId(key().address()), key().pq_public_key().clone());
     let answering = Answering::new(&cfg, Box::new(MockAttestor), platform, (checked, held)).unwrap().unwrap();
     let keys = crate::log_check::answer::tests::standby();
-    (Following { answering, keys }, listen.to_string())
+    (Following { answering, keys, listener }, listen.to_string())
 }
 
 /// `byte`'s member, registering `byte`'s release and `endpoint`.
@@ -490,4 +494,5 @@ fn domain() -> CheckpointDomain {
     CheckpointDomain { chain_id: 31_337, vault: AccountId([0x77; 20]) }
 }
 
+mod deadline;
 mod standby;

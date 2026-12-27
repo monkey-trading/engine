@@ -211,6 +211,12 @@ impl Answering {
             tokio::time::sleep(REBIND).await;
         };
         info!(listen = %self.listen, "answering log checks while following");
+        self.run_on(&listener, standby).await
+    }
+
+    /// `run` over `listener`, already bound: a test that holds its endpoint from the moment it picks the address
+    /// cannot lose it to another socket before the member binds.
+    pub(crate) async fn run_on(&self, listener: &TcpListener, standby: &StandbyKeys) -> Infallible {
         let (mut connection, mut serving) = (0_u64, FuturesUnordered::new());
         let (peers, silent) = (Arc::default(), Silent::default());
         loop {
