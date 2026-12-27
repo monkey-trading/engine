@@ -121,8 +121,11 @@ contract Availability {
 
     /// @notice The bytes of a v2 command's canonical encoding each SHA-256 call of its digest takes: 64 KiB.
     uint256 public constant CHUNK = 65_536;
-    /// @notice The gas a strike that paused the vault keeps for the promotion it asks for, as `FaultProof` keeps.
-    uint256 public constant PROMOTION_GAS = 3_000_000;
+    /// @notice The gas a strike that paused the vault keeps for the promotion it asks for, as `FaultProof` keeps: the
+    /// schedule's scan of a turn's positions at the member limit, about 4.4M gas with every member read in full before
+    /// the one it promotes, with room to spare, so a caller's gas estimate cannot let the strike land with its
+    /// promotion starved.
+    uint256 public constant PROMOTION_GAS = 6_000_000;
     /// @notice The bounds on the deadline, in seconds.
     uint64 public constant MIN_DEADLINE = 1 minutes;
     uint64 public constant MAX_DEADLINE = 7 days;
