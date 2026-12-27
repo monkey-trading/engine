@@ -6,6 +6,7 @@ mod chain;
 mod check;
 mod client;
 mod client_checks;
+mod client_held;
 mod config;
 mod copy;
 mod evidence;

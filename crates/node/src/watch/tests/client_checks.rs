@@ -31,7 +31,7 @@ enum Holder {
 
 /// A v2 `kind` of signer epoch 1 at `seq` naming `prefix`, signed by `key` with both halves, or with its ECDSA half
 /// alone when `hybrid` is false.
-fn record(key: &EnclaveKey, kind: &str, seq: u64, prefix: [u8; 32], hybrid: bool) -> String {
+pub(super) fn record(key: &EnclaveKey, kind: &str, seq: u64, prefix: [u8; 32], hybrid: bool) -> String {
     let head = engine_wire::Head { epoch: 1, turn: 7, position: 1, seq, prefix };
     let inner = [0x99; 32];
     let tag = if kind == "answer" { engine_wire::RESPONSE_TAG_V2 } else { engine_wire::FRAME_TAG_V2 };
@@ -50,7 +50,7 @@ fn record(key: &EnclaveKey, kind: &str, seq: u64, prefix: [u8; 32], hybrid: bool
 async fn a_clients_line_is_kept_once_its_halves_verify_a_few_a_poll_and_a_check_that_cannot_finish_waits() {
     let (operator, dir) = (scratch_dir("watch-client-checks-operator"), scratch_dir("watch-client-checks-data"));
     ticks(&operator, 2).await;
-    // Seqs past the copy's tip, which it cannot judge: each line that verifies is written.
+    // Seqs past the copy's tip, which it cannot judge yet: each line that verifies is held in memory.
     let at = open(&operator).last_seq().unwrap() + 100;
     let cfg = config(&dir);
     let mut watcher = watcher(&cfg, &operator, Proving::new(observed(None), true), 0);
@@ -68,12 +68,12 @@ async fn a_clients_line_is_kept_once_its_halves_verify_a_few_a_poll_and_a_check_
     ];
     std::fs::write(&path, lines.join("\n") + "\n").unwrap();
     watcher.prove(&observed(None)).await.unwrap();
-    let held = |seq| watcher.answers.at(1, seq).iter().map(|signed| (signed.kind, signed.prefix)).collect::<Vec<_>>();
+    let held = |seq| watcher.frames.at(1, seq).iter().map(|signed| (signed.kind, signed.prefix)).collect::<Vec<_>>();
     let prefix = |byte| Some(alloy::primitives::B256::repeat_byte(byte));
-    assert_eq!(held(at), [(Kind::Answer, prefix(0xa1))], "another key's answer is not kept, nor a repeat");
+    assert_eq!(held(at), [(Kind::Answer, prefix(0xa1))], "another key's answer is not held, nor a repeat");
     assert_eq!(held(at + 1), [(Kind::Frame, prefix(0xc3))]);
     let written = std::fs::read_to_string(dir.join("evidence/answers.jsonl")).unwrap();
-    assert_eq!(written.lines().count(), 2, "each kept line is written once");
+    assert!(written.is_empty(), "nothing is written while nothing contradicts it: {written}");
 
     // At most `MAX_LINES` lines are read a poll; a check that cannot finish stops the read at its line.
     let more: Vec<String> =
@@ -82,12 +82,12 @@ async fn a_clients_line_is_kept_once_its_halves_verify_a_few_a_poll_and_a_check_
     watcher.chain.unreadable.store(true, Ordering::Relaxed);
     let reads = watcher.chain.reads.load(Ordering::Relaxed);
     watcher.prove(&observed(None)).await.unwrap();
-    assert!(watcher.answers.at(1, at + 10).is_empty(), "nothing is kept while its check cannot finish");
+    assert!(watcher.frames.at(1, at + 10).is_empty(), "nothing is held while its check cannot finish");
     assert_eq!(watcher.chain.reads.load(Ordering::Relaxed) - reads, 1, "the read stops at the first check");
     watcher.chain.unreadable.store(false, Ordering::Relaxed);
     watcher.prove(&observed(None)).await.unwrap();
     let kept = |watcher: &Watcher<'_, Proving>| {
-        (at + 10..at + 14 + MAX_LINES as u64).filter(|seq| !watcher.answers.at(1, *seq).is_empty()).count()
+        (at + 10..at + 14 + MAX_LINES as u64).filter(|seq| !watcher.frames.at(1, *seq).is_empty()).count()
     };
     assert_eq!(kept(&watcher), MAX_LINES, "a poll checks at most its share of lines");
     watcher.prove(&observed(None)).await.unwrap();
@@ -276,27 +276,29 @@ async fn a_line_is_checked_under_the_pair_a_finalized_block_records_and_one_that
     watcher.prove(&observed).await.unwrap();
     let unread = ClientFile::open(path.clone(), &dir).read_new();
     assert_eq!(unread.lines.iter().map(|(_, signed)| signed.seq).collect::<Vec<_>>(), [at + 2], "only epoch 1 waits");
-    assert!(watcher.answers.at(1, at + 2).is_empty(), "nothing is kept under a pair no finalized block records");
-    // Once the finalized block records the epoch's pair, the line is checked under it and kept.
+    assert!(watcher.frames.at(1, at + 2).is_empty(), "nothing is held under a pair no finalized block records");
+    // Once the finalized block records the epoch's pair, the line is checked under it and held.
     let finalized = Observed { finalized: Some(super::poll::block(2_000)), ..observed };
     watcher.prove(&finalized).await.unwrap();
-    assert_eq!(watcher.answers.at(1, at + 2).len(), 1);
+    assert_eq!(watcher.frames.at(1, at + 2).len(), 1);
     // With no finalized block at all, a line waits.
     std::fs::write(&path, lines.join("\n") + "\n" + &line(1, at + 3) + "\n").unwrap();
     watcher.prove(&Observed { finalized: None, ..observed }).await.unwrap();
-    assert!(watcher.answers.at(1, at + 3).is_empty());
-    assert_eq!(ClientFile::open(path, &dir).read_new().lines.len(), 1, "it waits for a finalized block");
+    assert!(watcher.frames.at(1, at + 3).is_empty());
+    let unread = ClientFile::open(path, &dir).read_new();
+    let unread: Vec<u64> = unread.lines.iter().map(|(_, signed)| signed.seq).collect();
+    assert_eq!(unread, [at + 2, at + 3], "it waits for a finalized block, behind the line memory alone holds");
 }
 
 /// The copy of `operator`'s log's tip and the link it holds there.
-fn copy_tip(operator: &std::path::Path) -> (u64, alloy::primitives::B256) {
+pub(super) fn copy_tip(operator: &std::path::Path) -> (u64, alloy::primitives::B256) {
     let copy = open(operator);
     let tip = copy.last_seq().unwrap();
     (tip, copy.replica().link_at(tip).expect("the copy holds its tip's link").link)
 }
 
 /// Takes what `client` reads into `watcher` as a poll's client read does, before any conflict pass of the poll.
-async fn take(watcher: &mut Watcher<'_, Proving>, client: &mut ClientFile) {
+pub(super) async fn take(watcher: &mut Watcher<'_, Proving>, client: &mut ClientFile) {
     let Watcher { prover, chain, answers, frames, heads, following, .. } = watcher;
     let follower = following.follower().map(|follower| &*follower);
     let take = (&mut *answers, &mut *frames, &*heads);

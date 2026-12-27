@@ -5838,9 +5838,23 @@ The watcher keeps a client's answer or frame only when the signatures it carries
 answer or frame names, as a finalized block records it.
 
 The watcher checks up to 16 of the client's lines at each poll. It holds in memory a line that names
-the history its copy of the log holds. It writes such a line only at a poll that finds another
-history at its sequence number. It writes every other line at once, as it does a line that conflicts
-with any artefact it holds at its sequence number.
+the history its copy of the log holds, or a line at a sequence number that the copy has not reached.
+It does not hold a line that conflicts with any artefact it holds at that sequence number. It writes
+a held line once it finds another history there, in an artefact or in its copy as the copy reaches
+it.
+
+It also writes a held line that its copy has not agreed with in these cases:
+
+- the copy passes that sequence number without keeping its link;
+- no copy is open;
+- memory lets the line go;
+- the client's file is cut short.
+
+It writes every other line at once. That includes a line at a sequence number that its copy has
+passed without keeping its link. It also includes a line read while no copy is open.
+
+Its place in the client's file stays before the oldest line that it holds in memory alone, so a
+restart reads that line again. A line that its copy agreed with is held again.
 
 The watcher reads each posted checkpoint and head from the transaction that posted it. It uses a
 posted checkpoint or head only when both of that artefact's signatures, ECDSA and ML-DSA-65, verify
@@ -5929,9 +5943,11 @@ Known limits:
 - It proves a version 2 answer or frame only against another signed artefact at its sequence number.
 - Of the frames that its own stream carries, it holds only those that a chain point signs. It
   drops the rest.
-- It holds the stream's frames, and client lines that name its copy's history, in memory, the
-  latest 4,096 histories they name. It writes them only at a poll that finds another history at
-  their sequence number. A restart before then loses them.
+- It holds the stream's frames, and the client lines described above, in memory, the latest 4,096
+  histories they name. It lets go of a client line that its copy agreed with without writing it. A
+  restart before another history meets them loses the stream's frames, and reads the lines again.
+- A client's file emptied while the watcher is stopped, or named anew, loses the lines held from it
+  that the copy had not agreed with. The watcher warns of an emptied file at its start.
 - A trading server that cannot serve version 2 frames is followed on version 1 for ten minutes at a
   time. The watcher holds none of its frames meanwhile.
 - Every start replays the whole copy, which takes hours at a month of launch flow. The data

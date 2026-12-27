@@ -5,9 +5,9 @@
 //! two that differ in any field are both kept. An item that could not be written stays queued and is written at the
 //! next poll, with Warning `watch_evidence_failed` until it is. The latest items are held in memory by signer epoch and
 //! seq, those of the file's last lines from a start, for a proof to find, and each is fresh once. The v2 frames the
-//! operator's stream carries that a chain point signs, and a client's lines naming the copy's history
-//! (`prove::intake`), are held apart, in memory only (`Frames`), and kept only once an artefact at their seq names
-//! another history.
+//! operator's stream carries that a chain point signs, and a client's lines the copy leaves to memory, are held apart,
+//! in memory only (`Frames`), and kept once another history meets them at their seq; `prove::intake` says when else a
+//! client's line held is kept.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{File, OpenOptions};
@@ -63,8 +63,8 @@ impl Evidence for Signed {
 pub(super) type Heads = Kept<SignedHead>;
 /// The v2 answers and frames a client handed the watcher.
 pub(super) type Answers = Kept<Signed>;
-/// The v2 frames the operator's stream carried that a chain point signs, and a client's lines naming the copy's
-/// history.
+/// The v2 frames the operator's stream carried that a chain point signs, and a client's lines the copy leaves to
+/// memory.
 pub(super) type Frames = Holding<Signed>;
 
 /// How many of the latest lines are remembered to keep an item from being written twice.
@@ -72,7 +72,7 @@ const REMEMBERED: usize = 4096;
 /// How many of the latest items are held by signer epoch and seq, at about 5 to 10 KB each with its ML-DSA half: at a
 /// head every 70 seconds, about three days of heads, well past a checkpoint's challenge window, though a hold keeps a
 /// checkpoint open to a strike for as long as it lasts; at a chain point a second, each naming a new history, over an
-/// hour of the stream's frames, which share their memory with a client's lines naming the copy's history.
+/// hour of the stream's frames, which share their memory with a client's lines the copy leaves to memory.
 const HELD: usize = 4_096;
 
 /// The latest items of one kind, held in memory by signer epoch and seq, with the order they came in, oldest first, to
