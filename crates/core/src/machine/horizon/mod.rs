@@ -203,18 +203,10 @@ impl Restore {
     /// named yet, and room kept for each account a fill touched.
     pub(crate) fn well_formed(&self, phase: Phase) -> bool {
         let [frame] = self.program.frames.as_slice() else { return false };
-        // INIT and a boundary's start come after the period's, notes' and epochs' closes before the command and before
-        // its every other walk.
-        let locals = &self.program.locals;
-        let walks_clear = locals.emission.is_none()
-            && locals.stress.is_none()
-            && locals.notes.is_none()
-            && locals.staking.is_none()
-            && locals.voted.is_none()
-            && locals.note_terms.is_none()
-            && locals.binaries.is_none()
-            && locals.timeline.is_none()
-            && locals.defer_at.is_none();
+        // No walk is under way at INIT, which comes before `Begin`'s first unit acts, nor at a boundary's start, which
+        // comes after the waiting elections and the period's, notes' and epochs' closes, and before the dispatch's
+        // walks and every walk after them.
+        let walks_clear = self.program.locals.walks_clear();
         let work_fits = match (phase, self.program.work.tasks.as_slice()) {
             (Phase::Begin, []) => self.filled_accounts.is_empty(),
             (Phase::Timeline, [Task::Timeline(timeline)]) => {
