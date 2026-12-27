@@ -478,7 +478,9 @@ hold a checkpoint entry at the gap's edge, which the copy lacks. A checkpoint en
 chain of seals, so the next instruction then chains from that entry. The watcher accepts this only
 when the instruction's seal verifies over the entry's link, and invents no entry.
 
-A kept range that the copy does not take raises Warning `watch_published_untaken`.
+A range that the copy needs but cannot take raises Warning `watch_published_untaken`, as when
+`<data_dir>/gaps.json` cannot be written. A range that does not extend the copy's chain of seals
+raises Critical `watch_published_mismatch`.
 
 With `[availability.challenger]`, the watcher also challenges a checkpoint inside its challenge
 window whose instructions the copy lacks and no published range holds. It does so once
