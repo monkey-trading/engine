@@ -132,6 +132,50 @@ impl Locals {
             || self.terms.is_some()
             || self.repayment.is_some()
     }
+
+    /// Whether no walk is under way and the horizon guard has neither a finished timeline's count nor a deferral to
+    /// read, as at a restore point (`horizon::Restore`). Every local is named, so one added must be placed here.
+    pub(super) fn walks_clear(&self) -> bool {
+        let Self {
+            last_now: _,
+            notes_behind: _,
+            staking_activation: _,
+            corporate_margin: _,
+            early_outcome: _,
+            emission,
+            stress,
+            notes,
+            staking,
+            voted,
+            note_terms,
+            binaries,
+            elections,
+            frontier,
+            reorganisation,
+            carry,
+            terms_stale,
+            terms,
+            repayment,
+            timeline,
+            defer_at,
+        } = self;
+        emission.is_none()
+            && stress.is_none()
+            && notes.is_none()
+            && staking.is_none()
+            && voted.is_none()
+            && note_terms.is_none()
+            && binaries.is_none()
+            && elections.is_none()
+            && frontier.is_none()
+            && reorganisation.is_none()
+            && carry.is_none()
+            && !terms_stale
+            && terms.is_none()
+            && repayment.is_none()
+            && timeline.is_none()
+            && defer_at.is_none()
+    }
 }
 
 /// Whether `cmd`'s dispatch may record a receipt or advance the finalised frontier, and so refresh the exit terms at its

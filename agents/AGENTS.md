@@ -383,7 +383,9 @@ an index: load only the rule whose hint matches the current action.
   takes that state for a step on a whole engine rebuilt from the root, and `catch_up_pending` asks for `Tick`s first
   where a deferral could fall; the `short-horizon` feature takes 2^8 for development stacks, which a `production`
   node build refuses (`tests/trace_horizon.rs`, `tests/trace_horizon/`, the bound held to every reference log's
-  count in `tests/reference_logs.rs` and to the mass cases' in `tests/mass_events_benchmark/`); every field the root
+  count in `tests/reference_logs.rs`, to the mass cases' in `tests/mass_events_benchmark/` and to the count of a
+  reorganisation whose later repayments walk the deposits its earlier moves keep in
+  `tests/resumable_custody/repayment_bound.rs`); every field the root
   leaves out classed in `machine/classes.rs`, whose `Engine::rebuild_transients` names every engine field; each unit's
   reads recorded by mode (`machine/reads.rs` over `tracked.rs`); events go to an append-only sink, `event/sink.rs`,
   whose declared buffers are an admin command's last event and a multi-order's group, held across its legs' units

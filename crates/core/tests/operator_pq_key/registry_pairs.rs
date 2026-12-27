@@ -272,6 +272,40 @@ fn waiting_elections_due_together_name_the_pair_the_walk_leaves_when_the_last_na
 }
 
 #[test]
+fn waiting_elections_due_together_walk_with_the_horizon_guard_open_and_a_walk_that_drops_it_is_refused() {
+    use crate::common::micro::{at_phase, copy, replay_both_ways};
+    use engine_core::command::Sequenced;
+    use engine_core::machine::{CommandInput, Continuation, Phase, StepError};
+    // Under the latest version the guard opens at `Begin`'s first unit, which takes the first election of the walk.
+    let mut h = rotating_at(ProtocolVersion::LATEST);
+    let first_at = h.ts + REGISTRY_NOTICE_MS;
+    elect(&mut h, 1, FIRST_SEED, Some(pq_id(FIRST_SEED)), first_at);
+    elect(&mut h, 2, SECOND_SEED, Some(pq_id(SECOND_SEED)), first_at + 60_000);
+    assert_eq!(h.engine.operator_election().waiting.len(), 1);
+    h.advance_to(first_at + 60_000);
+    finalised(&mut h, first_at + 60_000);
+    let mut engine = copy(&h.engine);
+    let input = CommandInput::new(Sequenced { seq: h.log.len() as u64, ts: h.ts, cmd: Command::Tick }, None);
+    let begin = at_phase(&mut engine, &input, Phase::Begin);
+    let (honest, _) = engine.step(begin, &input).expect("the first unit of Begin");
+    let mut encoded: serde_json::Value = serde_json::from_slice(&honest.encode()).expect("it encodes as JSON");
+    assert!(encoded["program"]["locals"]["elections"].is_object(), "the walk is under way: {encoded}");
+    // The walk's later units do not open the guard again, so a walk with none is one no honest unit leaves.
+    assert!(encoded.as_object_mut().expect("an object").remove("guard").is_some_and(|guard| guard.is_object()));
+    let unguarded = Continuation::decode(&serde_json::to_vec(&encoded).expect("JSON encodes")).expect("it decodes");
+    let refused = engine.step(unguarded, &input).map(|(_, report)| report);
+    assert_eq!(refused, Err(StepError::Malformed), "a walk with its guard dropped is refused");
+    engine.step(honest, &input).expect("the walk the first unit left");
+    // Whole and unit by unit, each election in a unit of its own with the guard open, to the second's pair.
+    h.cmd(Command::Tick);
+    let operator = h.engine.operator().copied().expect("an operator");
+    assert_eq!((operator.address, operator.pq_key_id), (key(SECOND_SEED), Some(pq_id(SECOND_SEED))));
+    let stepped = replay_both_ways(&h.log);
+    let begins = stepped.last().expect("the Tick").units_in(Phase::Begin);
+    assert!(begins > 2, "the command reads each due election in a unit of its own: {begins}");
+}
+
+#[test]
 fn a_reading_whose_pair_drops_its_ml_dsa_key_id_is_refused() {
     use crate::common::micro::{at_phase, copy, with_walk};
     use engine_core::command::Sequenced;

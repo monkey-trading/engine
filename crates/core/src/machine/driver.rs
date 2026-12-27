@@ -280,8 +280,9 @@ impl Engine {
         let repayment_fits = locals.repayment.as_ref().is_none_or(|repayment| {
             self.repaying_receipt(cmd).is_some_and(|receipt| self.admits_repayment(repayment, &receipt))
         });
-        // The first unit of a `Begin` taking waiting elections opened the horizon guard from `V120`, which no later unit
-        // of the command reaches before the walk is done.
+        // The first unit of a `Begin` taking waiting elections opened the horizon guard from `V120`, and the walk's
+        // later units do not open it again: while the walk is under way the guard is on from that version and off
+        // before it.
         let elections_fit = locals.elections.as_ref().is_none_or(|walk| {
             self.admits_due_elections(walk, now)
                 && continuation.guard.is_some() == (self.protocol_version >= ProtocolVersion::V120)
