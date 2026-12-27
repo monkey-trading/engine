@@ -207,7 +207,8 @@ jobs:
   # `scripts/test-core.sh` sorts its test binaries into by area, one job each, and every other crate's whose lane runs,
   # a new crate's included, in `test-rest`. The groups
   # build the same dependencies, so they share one cache of them. Each group's timeout is about 1.6 times its
-  # measured time, as a loaded runner has taken half as long again as a measured run.
+  # median time on `main` and at least 1.4 times its longest, as a loaded runner or a cold cache has taken half as long
+  # again as a typical run.
   test-core:
     name: test-core (${{ matrix.group }})
     needs: changes
@@ -216,9 +217,9 @@ jobs:
       fail-fast: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
       matrix:
         include:
-          - { group: state, timeout: 60 }
-          - { group: trading, timeout: 40 }
-          - { group: custody, timeout: 30 }
+          - { group: state, timeout: 80 }
+          - { group: trading, timeout: 45 }
+          - { group: custody, timeout: 45 }
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.timeout }}
     steps:
