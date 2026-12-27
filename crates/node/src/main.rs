@@ -136,7 +136,7 @@ enum Cmd {
         /// As `--archive-config`, for the `--carry-source` directory, whose log has a bucket prefix of its own.
         #[arg(long, requires = "carry_source")]
         carry_source_archive_config: Option<PathBuf>,
-        /// Ranges published on chain, as `engine watch` keeps them, which the log's commands at their seqs must match.
+        /// Ranges published on chain, as `engine watch` keeps them: the log must match them, and a gap fills from them.
         #[arg(long)]
         published: Option<PathBuf>,
     },
@@ -344,7 +344,7 @@ fn main() -> anyhow::Result<()> {
             let log = path.local_filled(seq.zip(state_root), archive_config.as_deref())?;
             let snapshots = snapshots.map(|snapshots| snapshots.local(log.path())).transpose()?;
             let jobs = jobs.unwrap_or_else(engine_node::default_jobs);
-            let ranges = snapshots.as_ref().map(|snapshots| (snapshots.path().to_owned(), jobs));
+            let ranges = (snapshots.as_ref().map(|dir| (dir.path().to_owned(), jobs)), published.as_deref());
             let (mut replayed, pq) = audit(log.path(), ranges, seals, custody_config, (signer, domain), &verified)?;
             if !verified.is_empty() {
                 ensure_signers_verified(&replayed.checkpoint_signers, &verified)?;
@@ -381,7 +381,7 @@ fn main() -> anyhow::Result<()> {
                 replayed.checkpoint_signers.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
             );
             println!("{}", replayed.coverage);
-            print!("{pq}");
+            print!("{}{pq}", replayed.gaps.iter().map(|gap| format!("gap: {gap}\n")).collect::<String>());
             if replayed.ranges > 1 {
                 println!("replayed in {} ranges from the daily snapshots", replayed.ranges);
             }
@@ -400,9 +400,8 @@ fn main() -> anyhow::Result<()> {
                 source.as_ref().map(|source| source.path()),
             )?;
             published.as_deref().map(|published| engine_node::check_published(log.path(), published)).transpose()?;
-            if micro_steps {
-                engine_node::micro_steps::run(log.path(), witness)?;
-            }
+            anyhow::ensure!(!micro_steps || replayed.gaps.is_empty(), "--micro-steps needs a log lacking no command");
+            micro_steps.then(|| engine_node::micro_steps::run(log.path(), witness)).transpose()?;
             Ok(())
         }
         Cmd::Carry(args) => {

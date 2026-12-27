@@ -456,8 +456,29 @@ checkpoint is settled. A range that rehashes to the checkpoint's commitment is k
 The copy is then held to the range. An instruction that the stream or the archive serves at a
 published sequence number, and that differs from the published one, is refused. One the copy already
 holds raises `watch_published_mismatch`. Once the vault no longer holds the range's checkpoint, as
-after a strike, the watcher drops the range and its file. `engine replay --log <copy> --published
-<data_dir>/published` checks a log against the kept ranges.
+after a strike, the watcher drops the range and its file.
+
+`engine replay --log <copy> --published <data_dir>/published` checks a log against the kept ranges.
+A copy that took a gap from chain does not replay this way, as the replay finds a gap only where its
+log lacks instructions. The watcher's own start replays such a copy through `gaps.json`.
+
+Sometimes neither the stream nor the archive gives the instructions after the copy's last one. Once
+the watcher has raised `watch_log_missing` for them, the copy takes them from a kept range that
+holds them. It also takes the rest of a range whose first instructions it already holds. The replay
+of the copy then goes on through them to judge every checkpoint after them.
+
+The range holds instructions alone. The `pq` seals, MACs, signer, withdrawal and checkpoint entries
+that the operator's log holds between them are missing from the copy, so they stay unauthenticated.
+Each instruction is still checked by its enclave seal, and the checkpoints after the range commit to
+all of them.
+
+The watcher logs a warning that names each such gap, and keeps the gaps in `<data_dir>/gaps.json`.
+Each time the watcher starts, it reads that file before it replays the copy. The operator's log may
+hold a checkpoint entry at the gap's edge, which the copy lacks. A checkpoint entry restarts the
+chain of seals, so the next instruction then chains from that entry. The watcher accepts this only
+when the instruction's seal verifies over the entry's link, and invents no entry.
+
+A kept range that the copy does not take raises Warning `watch_published_untaken`.
 
 With `[availability.challenger]`, the watcher also challenges a checkpoint inside its challenge
 window whose instructions the copy lacks and no published range holds. It does so once
@@ -578,6 +599,45 @@ that the published log does not. Or the log may have been cut back and extended 
    position, timestamp, turn, generation, and the time that the store recorded the post.
 3. Treat a difference as `watch_root_mismatch` does, with the same steps.
 
+### `watch_checkpoint_unauthenticated`
+
+Warning. The copy took the instructions of a range from chain, because the operator published them
+there and served them nowhere else. That gap in the copy lacks the checkpoint entry at a posted
+checkpoint's `seq`. The next instruction's seal proved that a checkpoint stood there, at the root
+that the copy's replay reached.
+
+The watcher compared the root, the prefix and the timestamp, and they match. No entry stands for the
+checkpoint's seal link, points root, epoch and assignment, so those are unchecked. The alert names
+the `seq` and the gap's first and last sequence numbers.
+
+The copy has passed the `seq`, so it cannot take the entry any more. The watcher reads the vault's
+record again at each poll. The alert resolves once the vault no longer holds the checkpoint.
+
+1. Find the file of the segment that the operator's manifest lists for the `seq`:
+
+   ```shell
+   FILE=$(curl -s $OPERATOR/v1/archive/manifest.jsonl | jq -r --argjson seq $SEQ 'select(.first_seq <= $seq and .last_seq >= $seq) | .file')
+   echo $FILE
+   ```
+
+   It prints one file name. No output means that the manifest lists no segment holding the `seq`.
+
+2. Fetch the checkpoint entry at the `seq` from that segment:
+
+   ```shell
+   curl -sfL $OPERATOR/v1/archive/$FILE | zstd -dcf | jq -c --argjson seq $SEQ 'select(.entry == "checkpoint" and .seq == $seq) | .v3'
+   ```
+
+   It prints the entry's `v3` fields as one JSON line. A segment that has left the server's host
+   redirects to the bucket's compressed range of 10,000 sequence numbers, and `zstd -dcf`
+   decompresses it. It passes a segment the server serves itself through unchanged. A failed
+   request, or no output, means that the operator does not serve the entry.
+
+3. Read the store's record for the `seq`, as step 2 of `watch_checkpoint_mismatch` does. Compare
+   its seal link, points root, epoch and assignment with the entry's `v3` fields. Treat a difference
+   as `watch_root_mismatch` does.
+4. If nobody serves the entry, the operator withheld it. Tell the owner, with the alert's message.
+
 ### `watch_head_mismatch`
 
 Critical. A log head names a cumulative command prefix that the copy does not hold at its `seq`. The
@@ -622,10 +682,15 @@ operator published a checkpoint over commands that it does not serve.
 
 ### `watch_published_mismatch`
 
-Critical. The copy holds an instruction at a sequence number other than the one a range published on
-chain holds there. The published range matches the checkpoint's commitment, so the copy holds
-another history: the operator's log or the archive served it. The `seq` and `challenge` fields name
-the instruction and the challenge whose range it is.
+Critical. A range published on chain matches the checkpoint's commitment, and the copy holds another
+history over it. The alert fires in two cases:
+
+- The copy holds an instruction at a sequence number other than the one the range holds there.
+- The range's instructions after the copy's last one do not extend the copy's chain of seals.
+
+Either way, the operator's log or the archive served another history. The `seq` and `challenge`
+fields name the instruction, or the first one the copy did not take, and the challenge whose range
+it is.
 
 1. Keep the copy and `<data_dir>/published/` as they are, as [Keep the
    evidence](incident-response.md#keep-the-evidence) describes.
@@ -696,6 +761,26 @@ own state. The watcher stops following.
 The message gives the replay's reason. `engine replay --log $OPERATOR` shows the same refusal
 outside the watcher. A log that does not replay is the same fault as a false checkpoint. Follow
 `watch_root_mismatch`'s steps 2 and 3. The watcher keeps paging until it is restarted.
+
+The same alert fires when the copy could not keep the instructions of a range from chain that its
+replay had taken, as on a full disk. The message then says that the copy did not keep them. Free
+the disk and restart the watcher, which opens the copy again from what it holds.
+
+### `watch_published_untaken`
+
+Warning. A range published on chain holds the instructions after the copy's last one, and the copy
+did not take them. One cause is that `<data_dir>/gaps.json`, where the copy records its gaps, could
+not be written. The alert names the `challenge` and the `first` sequence number. The message gives
+the reason. A range that does not extend the copy's chain of seals raises `watch_published_mismatch`
+instead.
+
+1. Read the reason.
+2. If `<data_dir>/gaps.json` could not be written, check the data directory's disk and
+   permissions.
+3. For any other reason, tell the owner, with the alert's message.
+
+The alert resolves once the copy takes a range there, or the stream serves those instructions. It
+also resolves when another range pages, or following ends.
 
 ### `watch_follow_failed`
 

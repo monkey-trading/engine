@@ -179,6 +179,15 @@ impl Ranges {
         ranges.iter().find_map(|range| range.at(seq).cloned())
     }
 
+    /// The part from `seq` on of a range held that holds `seq`, which a copy holding the range's earlier commands
+    /// goes on with.
+    pub(crate) fn from(&self, seq: u64) -> Option<Published> {
+        let ranges = self.0.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let range = ranges.iter().find(|range| range.at(seq).is_some())?;
+        let skipped = usize::try_from(seq - range.first_seq).ok()?;
+        Some(Published { first_seq: seq, entries: range.entries[skipped..].to_vec(), ..range.clone() })
+    }
+
     /// Whether every seq from `first` through `last` is published.
     pub(crate) fn hold(&self, first: u64, last: u64) -> bool {
         let ranges = self.0.read().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -233,7 +242,9 @@ pub(crate) fn check_log(path: &Path, published: &Path) -> anyhow::Result<usize> 
     let mut checker = Checker::new(read_dir(published)?);
     let mut visit = |entry: LogEntry| checker.check(&entry);
     if std::fs::metadata(path).with_context(|| format!("no readable log at {}", path.display()))?.is_dir() {
-        SegmentedLog::open_while_writing(path, &mut visit).map(drop)?;
+        // A segment the log lacks between two it holds is passed over: the replay before refused it unless a range
+        // filled it.
+        SegmentedLog::open_while_writing_paired(path, crate::log::Pairing::Withheld, &mut visit).map(drop)?;
     } else {
         crate::log::read_file(path, &mut visit)?;
     }

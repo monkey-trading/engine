@@ -402,7 +402,7 @@ async fn settled(
 /// Whether the vault's store `store` holds `origin`'s checkpoint as posted, at `at`.
 /// Error cases:
 /// - no quorum
-async fn standing(
+pub(super) async fn standing(
     chain: &impl AvailabilityChain,
     at: BlockRef,
     store: alloy::primitives::Address,

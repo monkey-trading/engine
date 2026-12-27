@@ -95,6 +95,10 @@ pub struct Replayed {
     /// its snapshot reached it, or, with `[log_heads]`, the snapshot's anchor pass did for one under
     /// its base with no head posted: the stall alarm's anchor while no head of this key is posted.
     pub anchor_ts: Option<Millis>,
+    /// The spans of the log that held only commands published on chain, and what the replay found missing in each.
+    pub gaps: Vec<crate::sequencer::replay::Gap>,
+    /// The checkpoint entries the log lacks that the gaps' edges proved.
+    pub proved: Vec<crate::sequencer::replay::Proved>,
 }
 
 impl Replayed {

@@ -267,7 +267,7 @@ async fn the_custody_audit_matches_the_stores_fields_counts_unposted_entries_and
     assert!(all.len() >= 2, "a genesis and a later checkpoint");
     let (first, last) = (all[0], all[all.len() - 1]);
     let path = dir.as_path();
-    let check = |vault: StoredVault| async move { crate::replay_audit::stored::check(path, &vault).await };
+    let check = |vault: StoredVault| async move { crate::replay_audit::stored::check(path, &vault, &[]).await };
     let held = |upto: &Checkpoint| {
         all.iter()
             .filter(|cp| cp.seq <= upto.seq)

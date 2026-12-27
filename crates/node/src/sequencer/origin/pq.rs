@@ -105,6 +105,10 @@ pub(crate) struct Cover {
     /// The checkpoint a replay that went on from a snapshot started after: a signer's first seal after it names a
     /// previous seal at or before it, which the replay did not read.
     resumed_at: Option<u64>,
+    /// The spans of commands the log holds as published on chain and nothing else, by first seq: their seals, MACs and
+    /// checkpoints are missing, so a run that ends in one needs no seal there, and a seal after one may name a previous
+    /// seal in it, which the replay did not read (`gap`).
+    gaps: BTreeMap<u64, u64>,
 }
 
 /// What a replay's commands' cover came to.
@@ -166,6 +170,24 @@ impl Cover {
         self.sealed_by = sealed_by;
         self.keys = keys;
         Ok(())
+    }
+
+    /// Takes the seqs `first` to `last` as a gap: commands published on chain with none of the log's other entries
+    /// between them, whose missing `pq` seals the cover does not require.
+    pub(crate) fn gap(&mut self, first: u64, last: u64) {
+        self.gaps.insert(first, last);
+    }
+
+    /// Forgets the gaps past `tip`, the log's last command, and ends there one that holds it: a gap recorded that the
+    /// log never took, or took only in part.
+    pub(crate) fn forget_gaps_after(&mut self, tip: Option<u64>) {
+        self.gaps.retain(|first, _| tip.is_some_and(|tip| *first <= tip));
+        self.gaps.values_mut().for_each(|last| *last = (*last).min(tip.unwrap_or(*last)));
+    }
+
+    /// Whether the command at `seq` is in a gap.
+    fn in_gap(&self, seq: u64) -> bool {
+        self.gaps.range(..=seq).next_back().is_some_and(|(_, last)| seq <= *last)
     }
 
     /// Each signer's last seal, by the seq it names.
@@ -319,8 +341,11 @@ impl Cover {
         let previous = self.sealed_by.get(&seal.signer).copied();
         let unread = previous.is_none()
             && self.resumed_at.is_some_and(|at| seal.previous.is_some_and(|previous| previous <= at));
+        // A seal over a command in a gap is missing with the gap's other entries, and the next one names it.
+        let withheld =
+            seal.previous.is_some_and(|named| self.in_gap(named) && previous.is_none_or(|last| named > last));
         ensure!(
-            seal.previous == previous || unread,
+            seal.previous == previous || unread || withheld,
             "{} names {:?} as its signer's previous seal, where the log holds {:?}: a seal was removed or added",
             named(),
             seal.previous,
@@ -363,7 +388,8 @@ impl Cover {
     /// - the signer requires its seals, has sealed before, and no seal names the run's last command
     fn end_run(&mut self) -> anyhow::Result<()> {
         let Some(run) = self.run.take() else { return Ok(()) };
-        if !self.requires(&run.signer) {
+        // A run that ends in a gap ends where the log's seals are missing with the rest of the gap.
+        if !self.requires(&run.signer) || self.in_gap(run.last) {
             return Ok(());
         }
         match self.sealed_by.get(&run.signer) {

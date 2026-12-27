@@ -39,12 +39,14 @@ mod account;
 pub(crate) mod chain;
 mod challenge;
 mod read;
+mod standing;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use crate::watch::prove::account::Account;
 pub(crate) use account::apart;
 use chain::AvailabilityChain;
+pub(crate) use standing::standing_ranges;
 
 // The bond's and the challenges' reads and the approval, as `contracts/src/Availability.sol`, `BondEscrow.sol` and
 // ERC-20 declare them.
@@ -191,6 +193,9 @@ pub(crate) struct Watch {
     lower_due: BTreeSet<B256>,
     /// When a poll first found the copy short of a posting inside its window, while it still is.
     short_since: Option<u64>,
+    /// Whether the last poll read the posting of every kept range the vault has not settled, so each range it keeps
+    /// stood at its block (`standing`).
+    standing: bool,
 }
 
 impl AvailabilityWatch {
@@ -240,6 +245,7 @@ impl Watch {
             lower_due: BTreeSet::new(),
             polls: 0,
             short_since: None,
+            standing: false,
         })
     }
 
@@ -261,7 +267,9 @@ impl Watch {
         if let Err(e) = self.read(chain, (at, time), copy).await {
             warn!("the availability challenges could not be read: {e:#}");
         }
-        if let Err(e) = self.retire(chain, (at, time)).await {
+        let retired = self.retire(chain, (at, time)).await;
+        self.standing = retired.is_ok();
+        if let Err(e) = retired {
             warn!("the postings of the kept ranges could not be read: {e:#}");
         }
         if let Some(copy) = copy {
@@ -276,6 +284,11 @@ impl Watch {
         if let Err(e) = self.challenge(chain, (at, time), postings, copy).await {
             warn!("the watcher's challenge failed: {e:#}");
         }
+    }
+
+    /// Whether the last poll read every kept range's posting standing, as a range fills the copy only then.
+    pub(in crate::watch) fn standing(&self) -> bool {
+        self.standing
     }
 
     /// The vault's checkpoint store.
@@ -351,5 +364,16 @@ impl<C: crate::watch::chain::WatchChain + AvailabilityChain> crate::watch::Watch
             .collect();
         let copy = self.following.follower().map(|follower| CopyView::of(follower));
         watch.step(&self.chain, observed, &postings, copy.as_ref()).await;
+        if let Some(missing) = fillable(watch, &postings) {
+            self.following.fill(&watch.ranges, &missing);
+        }
     }
+}
+
+/// The seqs of the postings whose ranges may fill the copy after `watch`'s poll, where the operator served nothing:
+/// those of `postings` the copy is held short of (`Open::Missing`), and none unless the poll read every kept range's
+/// posting standing (`Watch::standing`).
+fn fillable(watch: &Watch, postings: &[Posting]) -> Option<BTreeSet<u64>> {
+    let missing = postings.iter().filter(|posting| posting.missing).map(|posting| posting.seq);
+    watch.standing().then(|| missing.collect())
 }

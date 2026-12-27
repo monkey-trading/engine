@@ -15,6 +15,29 @@ impl LiveReplay {
         self.replay.origin.expect(signer, Expected::Key(key))
     }
 
+    /// Takes the seqs `first` to `last` as a gap in the copy, the commands a range published on chain holds and none of
+    /// the log's other entries, before the replica takes them (`Replay::add_gap`): only `engine watch`'s copy holds one.
+    pub(crate) fn add_gap(&mut self, first: u64, last: u64) {
+        self.replay.add_gap(first, last);
+    }
+
+    /// Forgets the copy's gaps past `tip`, its last command, and ends there one that holds it
+    /// (`Replay::forget_gaps_after`).
+    pub(crate) fn forget_gaps_after(&mut self, tip: Option<u64>) {
+        self.replay.forget_gaps_after(tip);
+    }
+
+    /// The first and last seq of the copy's gap at whose edge the next command's seal proved that a checkpoint entry
+    /// the gap lacks stood at `seq` (`Replay::gap_lacking_checkpoint`).
+    pub(crate) fn gap_lacking_checkpoint(&self, seq: u64) -> Option<(u64, u64)> {
+        self.replay.gap_lacking_checkpoint(seq)
+    }
+
+    /// The seal chain's link after the replica's last entry, restarted at each checkpoint, as its seal checks hold it.
+    pub(crate) fn seal_link(&self) -> engine_core::eip712::B256 {
+        self.replay.origin.link
+    }
+
     /// Holds every `mac` line in a run of this enclave's writes to `journal` (`Origin::hold_journal`): a promoted
     /// member's restart, which replays its own writes from its copy.
     pub(crate) fn hold_journal(&mut self, journal: crate::log::journal::frontier::OwnJournal) {
@@ -68,5 +91,22 @@ impl LiveReplay {
     /// - a deferred seal does not verify, or with `whole` a run is not covered (`Cover::finish`)
     pub(crate) fn settle_cover(&mut self, whole: bool) -> anyhow::Result<()> {
         self.replay.origin.settle_cover(whole)
+    }
+
+    /// Has the seals of the copy at `path` checked ahead of the replica by `workers`, from the next command
+    /// it applies, until `stop_checking_seals_ahead` (`Replay::check_seals_ahead`).
+    pub(crate) fn check_seals_ahead(&mut self, path: &std::path::Path, workers: crate::log::ReplayWorkers) {
+        self.replay.check_seals_ahead(path, workers);
+    }
+
+    /// Checks each later seal as its command applies, stopping the checks ahead.
+    pub(crate) fn stop_checking_seals_ahead(&mut self) {
+        self.replay.origin.stop_checking_ahead();
+    }
+
+    /// The checkpoint entry the copy lacks at `seq` that a gap's edge proved stood there, with the replay's root,
+    /// prefix and stamp, which a posting at that seq is compared on however late it is judged.
+    pub(crate) fn proved(&self, seq: u64) -> Option<crate::sequencer::replay::Proved> {
+        self.replay.proved(seq)
     }
 }

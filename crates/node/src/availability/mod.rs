@@ -40,6 +40,7 @@ use crate::standby_key::chain::StandbyChain;
 
 pub(crate) mod bounds;
 pub(crate) mod chain;
+pub(crate) mod gaps;
 pub(crate) mod pieces;
 pub(crate) mod published;
 pub(crate) mod range;

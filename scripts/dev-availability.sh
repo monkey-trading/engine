@@ -8,9 +8,12 @@
 # it while the authorization against the earlier checkpoint pays; the node's availability responder publishes the range
 # in several transactions, the hold ends and the forfeited bond pays its relayer; a second challenge of the same range
 # is refused; the watcher reads the range back as the node's log, and `engine replay --published`'s check holds the log
-# to it; and a checkpoint forged with the node's key over a history its log does not hold, challenged by the watcher at
-# the doubled bond, goes unanswered, gives no claim root past its window while held, and once the deadline passes the
-# watcher strikes it, retiring the signer and returning the watcher's bond.
+# to it; a watcher's copy that nothing else served the range takes it from chain, then the node's later entries
+# without the checkpoint entry the node withheld at the range's end, and its roots are the vault's; `engine replay`
+# over the node's log without the range's whole segments replays from the watcher's files and from chain to the whole
+# log's state, naming the gap; and a checkpoint forged with the node's key over a history its log does not hold,
+# challenged by the watcher at the doubled bond, goes unanswered, gives no claim root past its window while held, and
+# once the deadline passes the watcher strikes it, retiring the signer and returning the watcher's bond.
 # Needs Anvil, Forge, Cargo, and installed Soldeer dependencies. No external RPC or keys are used.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"

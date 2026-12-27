@@ -52,13 +52,15 @@ pub use seals_ahead::{ReplayWorkers, SealChecks};
 mod segments;
 pub(crate) use segments::{list_segments, segment_name, segment_seq};
 mod local;
-pub(crate) use local::{NotLocal, ensure_local};
+pub(crate) use local::{NotLocal, Pairing, ensure_local};
 mod malformed;
 pub(crate) use malformed::{LogMalformed, classify, unreadable};
 mod holds;
 pub use holds::{Hold, Holds};
 mod scan;
-pub(crate) use scan::{try_uncommanded, uncommanded};
+pub(crate) use scan::try_uncommanded;
+#[cfg(test)]
+pub(crate) use scan::uncommanded;
 mod span;
 pub use segments::{LogWriter, MANIFEST, Manifest, SegmentInfo, SegmentedLog};
 pub(crate) mod points;

@@ -41,6 +41,8 @@ pub(super) enum Open {
     StreamHead(u64),
     /// A posted checkpoint whose fields the store keeps differ from the copy's entry at its seq, and the field.
     Fields(Judged, &'static str),
+    /// A posted checkpoint whose entry a gap the copy took from chain lacks, and the gap's first and last seq.
+    Unauthenticated(Judged, u64, u64),
     /// The replay refused the operator's log.
     Refused,
 }
@@ -52,16 +54,20 @@ enum Fields {
     Match,
     /// The named field differs, as the message says.
     Differ(&'static str, String),
+    /// The copy's gap from the first to the last seq lacks the entry: what the replica holds matches, and the fields
+    /// only an entry stands for are unchecked.
+    Unauthenticated(u64, u64),
 }
 
 /// Compares `stored`, what the checkpoint store keeps at `seq`, with the copy: with the v3 checkpoint entry the replay
 /// verified there, every field (`StoredCheckpoint::check`). With none, the prefix and stamp of the command the replica
-/// holds there and an inputs digest of zero; then, once the replica has read past `seq` itself, the posting differs
+/// holds there, or that a gap's edge proved a checkpoint at (`LiveReplay::proved`), and an inputs digest of zero; then, once the replica has read past `seq` itself, the posting differs
 /// while its signer epoch is `epoch`, the vault's current one, as the log holds no v3 checkpoint there to sign its seal
-/// link, points root, epoch or assignment. One of an ended epoch matches: a promotion leaves the outgoing key's last
-/// checkpoint so when its entry reached no member. Until the replica reads past `seq` the posting waits, and before the
-/// snapshot the replica went on from, it compares what it holds. A store that keeps nothing there, which a posting's own
-/// transaction never leaves, has nothing to compare.
+/// link, points root, epoch or assignment. One whose entry a gap the copy took from chain lacks, as the next command's
+/// seal proved, is unauthenticated in those fields, whichever epoch posted it. Otherwise one of an ended epoch matches:
+/// a promotion leaves the outgoing key's last checkpoint so when its entry reached no member. Until the replica reads
+/// past `seq` the posting waits, and before the snapshot the replica went on from, it compares what it holds. A store
+/// that keeps nothing there, which a posting's own transaction never leaves, has nothing to compare.
 fn fields(
     stored: Option<&crate::checkpoints::store::StoredCheckpoint>,
     replica: &crate::sequencer::replay::LiveReplay,
@@ -80,11 +86,17 @@ fn fields(
             }
         };
     }
-    if let Some(held) = replica.link_at(seq) {
+    // A checkpoint a gap's edge proved is compared on the prefix and stamp the replay took there, which nothing lets go
+    // of; another on the link the replica holds at its seq.
+    let held = match replica.proved(seq) {
+        Some(proved) => Some((proved.prefix, proved.stamp.to_string())),
+        None => replica.link_at(seq).map(|held| (held.link, held.ts.to_string())),
+    };
+    if let Some((prefix, stamp)) = held {
         let compared = [
-            ("prefix", held.link.to_string(), B256::from(stored.prefix.0).to_string()),
+            ("prefix", prefix.to_string(), B256::from(stored.prefix.0).to_string()),
             ("inputs", B256::ZERO.to_string(), B256::from(stored.inputs.0).to_string()),
-            ("stamp", held.ts.to_string(), stored.stamp.to_string()),
+            ("stamp", stamp, stored.stamp.to_string()),
         ];
         if let Some((field, held, vault)) = compared.into_iter().find(|(_, held, vault)| held != vault) {
             return Fields::Differ(
@@ -93,8 +105,10 @@ fn fields(
             );
         }
     }
-    match replica.walked(seq) {
-        Some(true) if stored.epoch < epoch => {
+    match (replica.walked(seq), replica.gap_lacking_checkpoint(seq)) {
+        // A gap's missing entry stays unauthenticated whichever epoch posted it.
+        (Some(true), Some((first, last))) => Fields::Unauthenticated(first, last),
+        (Some(true), None) if stored.epoch < epoch => {
             warn!(
                 seq,
                 epoch = stored.epoch,
@@ -102,15 +116,15 @@ fn fields(
             );
             Fields::Match
         }
-        Some(true) => Fields::Differ(
+        (Some(true), None) => Fields::Differ(
             "entry",
             format!(
                 "the log holds no v3 checkpoint at seq {seq}, which the vault's posting names, so no seal link, \
                  points root, epoch or assignment of the log's stands for it"
             ),
         ),
-        Some(false) => Fields::Match,
-        None => Fields::Unread,
+        (Some(false), _) => Fields::Match,
+        (None, _) => Fields::Unread,
     }
 }
 
@@ -176,6 +190,24 @@ impl<C: WatchChain> Watcher<'_, C> {
                         // passing its window changes neither the field nor the verdict.
                         follower.keep_link_present(seq);
                         open.insert(Open::Fields(what, field));
+                    }
+                    (Verdict::Matches, Some(Fields::Unauthenticated(first, last))) => {
+                        warn!(
+                            alert = "watch_checkpoint_unauthenticated", seq, gap_first = first, gap_last = last,
+                            posted_root = %root,
+                            "the copy took seqs {first} to {last} from chain, which lack the checkpoint entry at seq \
+                             {seq}: its root, prefix and stamp match the copy, and its seal link, points root, epoch \
+                             and assignment are unauthenticated; the copy has passed seq {seq}, so only an entry read \
+                             from outside the copy could close this"
+                        );
+                        self.open_postings.entry(*posting).or_insert(seen_at(&blocks, posting, observed));
+                        follower.keep_link_present(seq);
+                        // What the store keeps is read again at the next poll, final or not: a strike leaves nothing
+                        // there, which resolves the page, and a posting again at the same seq and root is compared.
+                        if !self.reread.contains(posting) {
+                            self.reread.push_back(*posting);
+                        }
+                        open.insert(Open::Unauthenticated(what, first, last));
                     }
                     // A posting in a block not yet final may be replaced by one with the same seq and root and other
                     // fields, so its match stays provisional: what the store keeps is read again at the next poll.
@@ -325,9 +357,13 @@ impl<C: WatchChain> Watcher<'_, C> {
                 Open::Fields(Judged::Checkpoint(seq, root), field) => {
                     info!(alert_resolved = "watch_checkpoint_mismatch", seq = *seq, field = *field, posted_root = %root, "the checkpoint's stored field matches the copy, or it is no longer posted");
                 }
+                Open::Unauthenticated(Judged::Checkpoint(seq, root), first, last) => {
+                    info!(alert_resolved = "watch_checkpoint_unauthenticated", seq = *seq, gap_first = *first, gap_last = *last, posted_root = %root, "the checkpoint is no longer posted, or its fields differ");
+                }
                 Open::Unchecked(Judged::Checkpoint(..))
                 | Open::Forged(Judged::Checkpoint(..))
                 | Open::Fields(Judged::Head(..), _)
+                | Open::Unauthenticated(Judged::Head(..), ..)
                 | Open::Refused => {}
             }
         }

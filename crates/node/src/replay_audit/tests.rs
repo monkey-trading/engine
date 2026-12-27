@@ -15,6 +15,8 @@ use crate::test_support::{TRADER, dev_config, scratch_dir};
 mod archive;
 mod attested;
 mod fixture;
+mod gaps;
+mod gaps_unproved;
 mod pq;
 mod ranges;
 mod ranges_keys;
@@ -470,7 +472,9 @@ async fn absent_or_inconsistent_canonical_metadata_never_grants_historical_trust
 fn a_scanned_directory_gives_the_candidates_and_epochs_a_whole_read_gives() {
     let fixture = Fixture::new("audit-scan-source");
     let mut whole_epochs = BTreeSet::new();
-    let whole = checkpoint_candidates(&fixture.path, fixture.parent(), &mut whole_epochs).unwrap();
+    let whole =
+        checkpoint_candidates(&fixture.path, (fixture.parent(), false), (&mut whole_epochs, &mut BTreeSet::new()))
+            .unwrap();
     assert_eq!(whole_epochs.len(), 2, "both payouts' epochs");
     for segment_commands in [1, 2, 100] {
         let dir = scratch_dir(&format!("audit-scan-{segment_commands}"));
@@ -481,7 +485,8 @@ fn a_scanned_directory_gives_the_candidates_and_epochs_a_whole_read_gives() {
         }
         writer.sync().unwrap();
         let mut epochs = BTreeSet::new();
-        let scanned = checkpoint_candidates(&dir, fixture.parent(), &mut epochs).unwrap();
+        let scanned =
+            checkpoint_candidates(&dir, (fixture.parent(), false), (&mut epochs, &mut BTreeSet::new())).unwrap();
         assert_eq!((scanned, epochs), (whole.clone(), whole_epochs.clone()), "{segment_commands} a segment");
     }
 }

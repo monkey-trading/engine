@@ -2,20 +2,27 @@
 //! of the log at a seq the checkpoint store took a checkpoint at, at or before its finalized latest, holds every field
 //! the store keeps there (`StoredCheckpoint::check`). The replay has checked each entry against itself, so a match
 //! ties the store's fields to the replay. An entry at a seq the store took none at, one the vault refused for good or
-//! a checkpoint past the finalized one, is counted unposted.
+//! a checkpoint past the finalized one, is counted unposted. A checkpoint entry the log lacks that a gap's edge proved
+//! stands for one here: the store's root, prefix and stamp there must be the replay's, and its inputs digest zero.
 
 use std::fmt;
 use std::path::Path;
 
 use futures_util::{StreamExt, TryStreamExt, stream};
 
+use anyhow::ensure;
+use engine_core::eip712::B256;
+
+use crate::checkpoints::store::StoredCheckpoint;
 use crate::checkpoints::{CheckpointChain, View};
 use crate::log::LogEntry;
+use crate::sequencer::replay::Proved;
 
 /// How many stored checkpoints the check reads at once.
 const READS_IN_FLIGHT: usize = 8;
 
-/// What the check found: the v3 entries whose fields match the store's, and those the store took no checkpoint at.
+/// What the check found: the v3 entries, and the proven checkpoints the log lacks, whose fields match the store's, and
+/// those the store took no checkpoint at.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct StoredReport {
     pub matched: usize,
@@ -27,17 +34,23 @@ impl fmt::Display for StoredReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "v3 checkpoints: {} match the vault's stored fields; {} the vault took none at, refused for good or not yet \
-             finalized",
+            "v3 checkpoints, and those a gap's edge proved: {} match the vault's stored fields; {} the vault took none \
+             at, refused for good or not yet finalized",
             self.matched, self.unposted
         )
     }
 }
 
-/// Checks the v3 checkpoint entries of the log at `path` against the store `chain` reads at its finalized block.
+/// Checks the v3 checkpoint entries of the log at `path`, and the checkpoints the log lacks that the replay `proved`,
+/// against the store `chain` reads at its finalized block.
 /// Error cases:
-/// - the log cannot be read, a read fails, or a stored checkpoint differs from the log's entry at its seq
-pub(crate) async fn check(path: &Path, chain: &impl CheckpointChain) -> anyhow::Result<StoredReport> {
+/// - the log cannot be read, a read fails, or a stored checkpoint differs from the log's entry, or the proven
+///   checkpoint, at its seq
+pub(crate) async fn check(
+    path: &Path,
+    chain: &impl CheckpointChain,
+    proved: &[Proved],
+) -> anyhow::Result<StoredReport> {
     let at = chain.observe(View::Finalized, &[]).await?;
     at.validate(&[])?;
     let Some(latest) = at.state.checkpoint.as_ref().map(|(seq, _)| *seq) else { return Ok(StoredReport::default()) };
@@ -62,6 +75,50 @@ pub(crate) async fn check(path: &Path, chain: &impl CheckpointChain) -> anyhow::
         .buffered(READS_IN_FLIGHT)
         .try_collect()
         .await?;
-    let matched = posted.iter().filter(|posted| **posted).count();
-    Ok(StoredReport { matched, unposted: posted.len() - matched })
+    let proved: Vec<bool> = stream::iter(proved.iter().filter(|proved| proved.seq <= latest))
+        .map(|proved| {
+            let at = &at;
+            async move {
+                let stored = chain.stored_checkpoint(at, proved.seq).await?;
+                if stored.signer.is_zero() {
+                    return anyhow::Ok(false);
+                }
+                check_proved(&stored, proved)?;
+                Ok(true)
+            }
+        })
+        .buffered(READS_IN_FLIGHT)
+        .try_collect()
+        .await?;
+    let checked = posted.len() + proved.len();
+    let matched = posted.iter().chain(&proved).filter(|posted| **posted).count();
+    Ok(StoredReport { matched, unposted: checked - matched })
+}
+
+/// Checks the store's record `stored` of a checkpoint the log lacks against the root, cumulative command prefix and
+/// stamp the replay `proved` there, and an inputs digest of zero, as no checkpoint counts one yet.
+/// Error cases:
+/// - a field differs, naming it and both values
+fn check_proved(stored: &StoredCheckpoint, proved: &Proved) -> anyhow::Result<()> {
+    let seq = proved.seq;
+    let fields = [
+        ("root", proved.root, B256::from(stored.root.0)),
+        ("prefix", proved.prefix, B256::from(stored.prefix.0)),
+        ("inputs", B256::ZERO, B256::from(stored.inputs.0)),
+    ];
+    for (field, replayed, vault) in fields {
+        ensure!(
+            replayed == vault,
+            "the checkpoint the log lacks at seq {seq}, which a gap's edge proved, has {field} {vault} in the vault, \
+             and the replay's is {replayed}"
+        );
+    }
+    ensure!(
+        proved.stamp == stored.stamp,
+        "the checkpoint the log lacks at seq {seq}, which a gap's edge proved, has stamp {} in the vault, and its \
+         command's is {}",
+        stored.stamp,
+        proved.stamp
+    );
+    Ok(())
 }

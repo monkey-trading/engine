@@ -1,19 +1,20 @@
 //! `engine watch`: a separate process, outside the enclave and holding no key of the node's, that follows the
 //! operator in effect's signed stream and the public archive into a copy of the log, replays it, and checks every
 //! checkpoint the vault accepts, and every head the LogHeads contract holds, against the replay. It pages when
-//! something does not hold: Critical `watch_root_mismatch` for a posted root the replay does not reach,
-//! Critical `watch_head_mismatch` for a head whose link the copy does not hold, Critical `watch_head_forged` for such a
-//! head whose ML-DSA half does not verify, Critical `watch_checkpoint_mismatch` for a posted checkpoint whose fields the
-//! vault's checkpoint store keeps differ from the copy's checkpoint entry at its seq, and Warning `watch_log_missing`
-//! for commands a posting names that the copy cannot get. It keeps the signed heads it sees. With `[prove]`, it proves
-//! on chain each conflict between two signed artefacts of one signer epoch it holds and collects the rewards its
-//! proofs claim (`prove`).
+//! something does not hold: Critical `watch_root_mismatch` for a posted root the replay does not reach, Critical
+//! `watch_head_mismatch` for a head whose link the copy does not hold, Critical `watch_head_forged` for such a head
+//! whose ML-DSA half does not verify, Critical `watch_checkpoint_mismatch` for a posted checkpoint whose fields the
+//! vault's checkpoint store keeps differ from the copy's checkpoint entry at its seq, Warning
+//! `watch_checkpoint_unauthenticated` for one whose entry a gap the copy took from chain lacks, and Warning
+//! `watch_log_missing` for commands a posting names that the copy cannot get. It keeps the signed heads it sees. With
+//! `[prove]`, it proves on chain each conflict between two signed artefacts of one signer epoch it holds and collects
+//! the rewards its proofs claim (`prove`).
 //!
 //! The chain is read through the custody providers as a strict-majority quorum (`custody::WatchReader`), and the
 //! copy is the one a standby builds (`standby::Follower`): the host that carries a connection can delay or drop
 //! bytes but forges no frame, seal or checkpoint, and an operator whose log no longer extends the copy is paged.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -176,11 +177,15 @@ pub(crate) struct Watcher<'a, C> {
     head_unread: Option<EpochHead>,
     /// What the vault's checkpoint store keeps of each posting not yet matched, read before it is judged.
     stored: BTreeMap<(u64, B256), crate::checkpoints::store::StoredCheckpoint>,
+    /// The postings whose stored record a poll reads again though it holds one, first asked first: those a gap leaves
+    /// unauthenticated, which a strike or a replacement at the same seq and root may change.
+    reread: VecDeque<(u64, B256)>,
     /// The proofs of a watcher that proves (`[prove]`).
     prover: Option<prove::Prover>,
     /// The availability challenges' published ranges and the watcher's own challenges, with `[availability]`.
     availability: Option<availability::Watch>,
-    /// The agreed block the last poll read and its time.
+    /// The agreed block the last poll read and its time; none once a poll's read fails, so nothing acts on an older
+    /// block until a poll reads again.
     observed: Option<(BlockRef, u64)>,
 }
 
@@ -328,6 +333,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             head_checked: None,
             head_unread: None,
             stored: BTreeMap::new(),
+            reread: VecDeque::new(),
             prover,
         };
         // What the start read is judged at once, so a restart pages for a posting it finds already there and the
@@ -380,31 +386,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         // What could not be written is written at every poll, whatever the stream and the chain do.
         self.heads.retry();
         self.answers.retry();
-        match read {
-            Ok(observed) => {
-                note_readable(&mut self.unreadable);
-                self.signer = observed.signer;
-                self.observed = Some((observed.at, observed.time));
-                // With no operator serving, a copy that trails what the vault accepted catches up from the bucket.
-                let posted: Vec<(u64, B256)> = self
-                    .scan
-                    .events()
-                    .iter()
-                    .map(|event| (event.seq, event.root))
-                    .chain(observed.latest)
-                    .chain(self.open_postings.keys().copied())
-                    .collect();
-                self.following.catch_up_from_bucket(&posted).await;
-                self.check_head(&observed).await;
-                self.read_stored(&observed).await;
-                self.judge(&observed)?;
-                self.prove(&observed).await
-            }
-            Err(e) => {
-                note_unreadable(&mut self.unreadable, self.cfg.log_grace, &e);
-                Ok(())
-            }
-        }
+        self.take_read(read).await
     }
 }
 

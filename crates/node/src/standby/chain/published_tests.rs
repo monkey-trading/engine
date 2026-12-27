@@ -1,7 +1,7 @@
 //! A watcher's copy held to the ranges published on chain: a command at a published seq extends the copy only as the
 //! published one, whatever its seal.
 
-use super::tests::{chain_of, streamed};
+use super::tests::{chain_of, extend, sealed, streamed};
 use super::*;
 use crate::availability::published::{Origin, Published, Ranges};
 use crate::log::CommandEntry;
@@ -72,4 +72,33 @@ async fn the_published_command_at_its_seq_extends_the_copy() {
 /// A posting a range was published for.
 fn origin() -> Origin {
     Origin { seq: 1, posted_at: 1, points: Default::default() }
+}
+
+/// A copy at a gap's edge takes the next command sealed over the gap's last command's link, or over the link a
+/// checkpoint entry the copy lacks there restarts at, and refuses one sealed over neither, which leaves the edge for
+/// the next, and a later command over the restart link once one took it.
+#[test]
+fn a_copy_at_a_gap_edge_takes_the_next_command_over_either_link_and_refuses_another() {
+    let enclave = AccountId(crate::tee::EnclaveKey::test_key().address());
+    let restart = B256::repeat_byte(5);
+    let at_edge = || {
+        let mut copied = Chain::new(crate::standby::tests::DOMAIN, enclave);
+        extend(&mut copied, sealed(crate::tee::EnclaveKey::test_key(), 0, B256::ZERO));
+        copied.gap_edge(restart);
+        copied
+    };
+    let mut copied = at_edge();
+    let link = copied.link();
+    extend(&mut copied, sealed(crate::tee::EnclaveKey::test_key(), 1, link));
+    let mut copied = at_edge();
+    extend(&mut copied, sealed(crate::tee::EnclaveKey::test_key(), 1, restart));
+    // The edge is the next command's alone: a later one sealed over the same link is refused.
+    let stale = sealed(crate::tee::EnclaveKey::test_key(), 2, restart);
+    let refused = copied.check(offset_of(copied.head(), &stale).unwrap(), &stale).unwrap_err();
+    assert!(refused.evidence.contains("does not chain onto the copy's history"), "{}", refused.evidence);
+    let mut copied = at_edge();
+    let forged = sealed(crate::tee::EnclaveKey::test_key(), 1, B256::repeat_byte(9));
+    let refused = copied.check(offset_of(copied.head(), &forged).unwrap(), &forged).unwrap_err();
+    assert!(refused.evidence.contains("does not chain onto the copy's history"), "{}", refused.evidence);
+    extend(&mut copied, sealed(crate::tee::EnclaveKey::test_key(), 1, restart));
 }

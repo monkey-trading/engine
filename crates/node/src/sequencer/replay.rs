@@ -124,6 +124,8 @@ pub(super) struct Replay {
     roots: roots::Roots,
     /// In a replay of one range of a log from a daily snapshot, what its entries name before it (`ranges`).
     range: Option<ranges::Refs>,
+    /// The spans of the log that hold only commands published on chain (`gaps`).
+    gaps: gaps::Gaps,
 }
 
 impl Replay {
@@ -214,6 +216,9 @@ impl Replay {
     /// - a checkpoint for a seq other than the last applied
     /// - a checkpoint root that differs from the replayed state
     fn apply_entry(&mut self, entry: &LogEntry) -> anyhow::Result<()> {
+        if let LogEntry::Command(c) = entry {
+            self.note_gap_edge(c.sequenced.seq)?;
+        }
         let engine = &mut self.engine;
         self.last_offset = log::offset_of(self.last_offset, entry).ok();
         match entry {
@@ -235,6 +240,10 @@ impl Replay {
                 }
                 let version = engine.protocol_version();
                 self.origin.command(c, version)?;
+                if let Some(at) = self.origin.take_restarted() {
+                    self.restarted_at(at)?;
+                }
+                let engine = &mut self.engine;
                 self.tip_link = self.origin.link;
                 match self.range.as_mut().filter(|range| range.start.is_some()) {
                     // A range from a snapshot holds no legacy credit ledger: the pass checks the first range's.
@@ -289,6 +298,11 @@ impl Replay {
                         _ => None,
                     })
                     .collect();
+                // A gap's command has no withdrawal entry to wait for: the gap lacks it.
+                if self.gaps.holds(seq) {
+                    self.gaps.unsigned(seq, self.approved.len());
+                    self.approved.clear();
+                }
                 self.logs_events = c.events.is_some();
                 // The command prefix and its points, which a v3 checkpoint signs, from wherever the replay holds the
                 // prefix, the log's start of a ranged audit included (`holds_prefix`).
@@ -392,16 +406,22 @@ impl Replay {
             fold,
             carried_links: self.carried_links,
             resumed_after: self.resumed_after,
+            gaps: self.gaps.list(),
+            proved: self.gaps.proved(),
         }
     }
 }
 
 #[cfg(test)]
+pub(crate) use paths::replay_path_with_authorities;
+#[cfg(test)]
 pub(crate) use paths::{
     publish_daily_snapshot, publish_mid_segment_snapshot, remove_segments_before, replay_copy, replay_path_from,
     replay_path_from_observing,
 };
-pub(crate) use paths::{replay_copy_from, replay_path_with_attested_expecting, replay_path_with_authorities};
+pub(crate) use paths::{
+    replay_copy_from, replay_path_filling, replay_path_with_attested_expecting, replay_path_with_authorities_filling,
+};
 pub use paths::{
     replay_path, replay_path_expecting, replay_path_in_domain, replay_path_with_attested, replay_path_with_trust,
     replay_with_signer,
@@ -443,7 +463,9 @@ pub(crate) use carried::carried_at;
 #[cfg(test)]
 pub(crate) mod carried_tests;
 mod fold;
+mod gaps;
 pub(crate) use fold::Fold;
+pub use gaps::{Gap, Proved};
 mod live;
 mod resumed;
 pub(crate) use live::{LiveReplay, RETAINED_LINKS};
@@ -466,6 +488,8 @@ mod unheld;
 mod withdrawal;
 use signed::ensure_signed;
 
+#[cfg(test)]
+mod gap_tests;
 #[cfg(test)]
 mod origin_tests;
 #[cfg(test)]

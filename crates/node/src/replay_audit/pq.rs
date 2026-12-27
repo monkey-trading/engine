@@ -384,7 +384,9 @@ pub(super) fn scan<T: Send>(
 ) -> anyhow::Result<Vec<T>> {
     if path.is_dir() {
         let jobs = std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
-        return log::try_uncommanded(path, jobs, keep);
+        // Segments absent between two here are passed over: the replay before refused them unless a range published
+        // on chain filled them.
+        return log::try_uncommanded(path, (jobs, log::Pairing::Withheld), keep);
     }
     // A refusal stops the read and is returned as it is, as a segment's is, not under the read's context.
     let (mut kept, mut refused) = (Vec::new(), None);

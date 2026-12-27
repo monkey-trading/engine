@@ -27,27 +27,107 @@ pub(crate) async fn accepted_history(
     domain: CheckpointDomain,
     (anchor, from, prior): (CheckpointParent, CheckpointParent, &BTreeSet<AccountId>),
     candidates: &[Checkpoint],
+    payouts: (BTreeSet<u64>, BTreeSet<u64>),
+) -> anyhow::Result<SignerHistory> {
+    history_with(chain, at, domain, (anchor, from, prior), (candidates, &[]), payouts).await
+}
+
+/// `accepted_history` for a log whose gaps, commands published on chain where the log lacked its own entries, left it
+/// without some checkpoint entries: each checkpoint a candidate names as its parent that no earlier link holds, the
+/// anchor when the log holds no entry for it, and each of `named`, the checkpoints the log's payouts prove against,
+/// that no link holds, is taken from the vault's record of it, as the vault accepted it. A replay then holds the root
+/// the gap's edge proves there to that record (`Replay::restarted_at`).
+/// Error cases:
+/// - as `accepted_history`, or the vault accepted no checkpoint with the root named at such a seq
+pub(crate) async fn accepted_history_over_gaps(
+    chain: &impl CheckpointChain,
+    at: &Observation,
+    domain: CheckpointDomain,
+    (anchor, from, prior): (CheckpointParent, CheckpointParent, &BTreeSet<AccountId>),
+    (candidates, named): (&[Checkpoint], &[CheckpointParent]),
+    payouts: (BTreeSet<u64>, BTreeSet<u64>),
+) -> anyhow::Result<SignerHistory> {
+    // A walk that takes every link the log lacks finds them all, and any other break before the vault is read.
+    let mut walk = SignedChain::new(from);
+    let mut lacking = Vec::new();
+    for checkpoint in candidates {
+        if let Some(parent) = checkpoint.parent.filter(|parent| !walk.extends(checkpoint) && walk.lacks(*parent)) {
+            lacking.push(parent);
+            walk.take_vouched(parent, checkpoint.signer.parse().ok());
+        }
+        walk.take(checkpoint)?;
+    }
+    if anchor.has_checkpoint && walk.lacks(anchor) {
+        lacking.push(anchor);
+    }
+    for link in named.iter().filter(|link| link.has_checkpoint && link.seq <= anchor.seq) {
+        if !walk.holds(*link) && !lacking.contains(link) {
+            lacking.push(*link);
+        }
+    }
+    let mut vouched = Vec::with_capacity(lacking.len());
+    for page in lacking.chunks(crate::checkpoints::APPROVAL_PAGE_SIZE) {
+        let seqs: Vec<u64> = page.iter().map(|link| link.seq).collect();
+        vouched.extend(chain.accepted_checkpoints(at, &seqs).await?);
+    }
+    for link in &lacking {
+        let root = link.root.to_string();
+        ensure!(
+            vouched.iter().any(|accepted| accepted.seq == link.seq && accepted.root == root),
+            "the log lacks the checkpoint at seq {}, and the vault accepted none there with root {root}",
+            link.seq
+        );
+    }
+    history_with(chain, at, domain, (anchor, from, prior), (candidates, &vouched), payouts).await
+}
+
+/// `accepted_history`, taking each of `vouched`, the vault's records of checkpoints the log lacks, as the link a
+/// candidate names as its parent, or as the anchor, where no earlier link holds it.
+/// Error cases:
+/// - as `accepted_history`
+async fn history_with(
+    chain: &impl CheckpointChain,
+    at: &Observation,
+    domain: CheckpointDomain,
+    (anchor, from, prior): (CheckpointParent, CheckpointParent, &BTreeSet<AccountId>),
+    (candidates, vouched): (&[Checkpoint], &[AcceptedCheckpoint]),
     (payout_epochs, earlier): (BTreeSet<u64>, BTreeSet<u64>),
 ) -> anyhow::Result<SignerHistory> {
     let evidence = at.lifecycle.as_ref().context("signer history requires canonical lifecycle evidence")?;
     let mut chain_from = SignedChain::new(from);
     let mut historical = prior.iter().any(|signer| *signer != evidence.signer);
+    let vouched_for = |link: CheckpointParent| {
+        let root = link.root.to_string();
+        vouched.iter().find(|accepted| accepted.seq == link.seq && accepted.root == root)
+    };
     for checkpoint in candidates {
+        if let Some(parent) =
+            checkpoint.parent.filter(|parent| !chain_from.extends(checkpoint) && chain_from.lacks(*parent))
+            && let Some(accepted) = vouched_for(parent)
+        {
+            chain_from.take_vouched(parent, Some(accepted.signer));
+        }
         chain_from.take(checkpoint)?;
         signature::verify_domain(checkpoint, domain)?;
         historical |= checkpoint.signer.parse::<AccountId>()? != evidence.signer;
     }
+    let vouched_anchor = vouched_for(anchor).filter(|_| anchor.has_checkpoint && chain_from.lacks(anchor)).cloned();
+    if let Some(accepted) = &vouched_anchor {
+        chain_from.take_vouched(anchor, Some(accepted.signer));
+    }
     ensure!(chain_from.tip() == anchor, "signed parent chain does not end at the finalized vault anchor");
     let mut epochs = payout_epochs;
-    let anchor_authority = match candidates.last() {
-        Some(last) => {
+    epochs.extend(vouched.iter().map(|accepted| accepted.signer_epoch));
+    let anchor_authority = match (vouched_anchor, candidates.last()) {
+        (Some(accepted), _) => Some(accepted),
+        (None, Some(last)) => {
             let accepted = chain.accepted_checkpoints(at, &[last.seq]).await?;
             let authority = accepted.first().context("vault lacks its finalized anchor")?.clone();
             authority.verify(last)?;
             epochs.insert(authority.signer_epoch);
             Some(authority)
         }
-        None => None,
+        (None, None) => None,
     };
     // The checkpoints before the chain's start that payouts after it name, as the vault accepted them.
     let earlier: Vec<u64> = earlier.into_iter().collect();
@@ -81,6 +161,13 @@ pub(crate) async fn accepted_history(
             "checkpoint signer differs from immutable epoch history"
         );
     }
+    for accepted in vouched {
+        ensure!(
+            history.epochs.get(&accepted.signer_epoch) == Some(&accepted.signer),
+            "checkpoint signer differs from immutable epoch history"
+        );
+    }
+    history.checkpoints.extend(vouched.iter().cloned());
     for checkpoint in candidates {
         let signer = checkpoint.signer.parse::<AccountId>()?;
         let signer_epoch = history
@@ -121,6 +208,21 @@ impl SignedChain {
     /// Whether `checkpoint` extends the chain, the tip or an earlier link it may supersede back to.
     pub(crate) fn extends(&self, checkpoint: &Checkpoint) -> bool {
         self.at(checkpoint).is_some()
+    }
+
+    /// Whether `link` is past the chain's tip and no link holds it: a checkpoint the log lacks.
+    fn lacks(&self, link: CheckpointParent) -> bool {
+        link.has_checkpoint && link.seq > self.tip().seq && self.links.iter().all(|(held, _)| *held != link)
+    }
+
+    /// Whether a link of the chain is `link`.
+    fn holds(&self, link: CheckpointParent) -> bool {
+        self.links.iter().any(|(held, _)| *held == link)
+    }
+
+    /// Takes `link`, a checkpoint the log lacks that the vault accepted, signed by `signer`, as the chain's tip.
+    fn take_vouched(&mut self, link: CheckpointParent, signer: Option<AccountId>) {
+        self.links.push((link, signer));
     }
 
     /// Takes `checkpoint` as the chain's tip, superseding the links after its parent.

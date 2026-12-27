@@ -468,7 +468,7 @@ async fn a_checkpoint_whose_root_is_spelt_otherwise_is_refused() {
 }
 
 /// A tick command at `seq` sealed by `key` over `link`.
-fn sealed(key: EnclaveKey, seq: u64, link: B256) -> LogEntry {
+pub(super) fn sealed(key: EnclaveKey, seq: u64, link: B256) -> LogEntry {
     let mut entry = match command(seq) {
         LogEntry::Command(entry) => entry,
         _ => unreachable!(),
@@ -478,7 +478,7 @@ fn sealed(key: EnclaveKey, seq: u64, link: B256) -> LogEntry {
 }
 
 /// Checks `entry` at the offset it belongs to after the copy's head, and takes it.
-fn extend(copied: &mut Chain, entry: LogEntry) {
+pub(super) fn extend(copied: &mut Chain, entry: LogEntry) {
     let at = offset_of(copied.head(), &entry).unwrap();
     let Step::Extends(link) = copied.check(at, &entry).unwrap() else { panic!("extends") };
     copied.extend(at, entry, link);

@@ -14,11 +14,13 @@ mod marks;
 pub(crate) mod origin;
 mod recovery;
 pub(crate) mod replay;
+#[cfg(test)]
+pub(crate) use replay::replay_path_with_authorities;
 pub use replay::{
     Coverage, Expected, Identities, Replayed, ReplayedLog, replay, replay_path, replay_path_expecting,
     replay_path_in_domain, replay_path_with_attested, replay_path_with_trust, replay_with_signer,
 };
-pub(crate) use replay::{replay_copy_from, replay_path_with_authorities};
+pub(crate) use replay::{replay_copy_from, replay_path_filling, replay_path_with_authorities_filling};
 mod checkpoints;
 pub use crate::root_worker::{ClaimAnswer, Later};
 use checkpoints::publish::After;

@@ -38,7 +38,7 @@ pub(super) async fn check(node: &Node) -> anyhow::Result<()> {
     tokio::task::spawn_blocking(move || {
         let replay = |path: &std::path::Path, key| {
             let signer = (Some((signer, key)), Some(domain));
-            audit(path, None, SealChecks::default(), Some(config.clone()), signer, &[])
+            audit(path, (None, None), SealChecks::default(), Some(config.clone()), signer, &[])
         };
         let (_, checks) = replay(&log, key.clone())?;
         let stored = checks.stored.as_ref().context("a custody audit reads what the vault stored")?;

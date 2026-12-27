@@ -93,14 +93,32 @@ pub fn replay_path_expecting(
     seals: SealChecks,
     identities: &Identities,
 ) -> anyhow::Result<Replayed> {
+    replay_path_filling(path, domain, signer, seals, identities, Vec::new())
+}
+
+/// `replay_path_expecting`, taking the commands the log lacks from `fill`, ranges published on chain, each part a gap
+/// whose missing entries the replay names (`Replay::fill_from`), and those that go on from its end
+/// (`Replay::fill_after_end`).
+/// Error cases:
+/// - as `replay_path_expecting`, or the log lacks a command no range holds
+pub(crate) fn replay_path_filling(
+    path: &Path,
+    domain: Option<CheckpointDomain>,
+    signer: Option<AccountId>,
+    seals: SealChecks,
+    identities: &Identities,
+    fill: Vec<crate::availability::published::Published>,
+) -> anyhow::Result<Replayed> {
     let found = fs::metadata(path).with_context(|| format!("no readable log at {}", path.display()))?;
     let mut replay = Replay::with_trust(domain, signer).expecting(identities);
+    replay.fill_from(fill);
     replay.check_ahead(path, seals);
     let read = if found.is_dir() {
-        SegmentedLog::open_ahead(path, |entry| replay.apply(&entry)).map(drop)
+        SegmentedLog::open_ahead_paired(path, replay.pairing(), |entry| replay.apply(&entry)).map(drop)
     } else {
         log::read_file_ahead(path, |entry| replay.apply(&entry))
     };
+    let read = read.and_then(|()| replay.fill_after_end());
     replay.settled(read)?;
     let replayed = replay.finish();
     if let Some(signer) = signer {
@@ -255,7 +273,7 @@ pub fn replay_path_with_attested(
     attested: BTreeSet<AccountId>,
     seals: SealChecks,
 ) -> anyhow::Result<Replayed> {
-    replay_path_with_attested_expecting(path, domain, attested, seals, &Identities::new())
+    replay_path_with_attested_expecting(path, domain, attested, (seals, Vec::new()), &Identities::new())
 }
 
 /// `replay_path_with_attested`, requiring the ML-DSA seals of each signer `identities` names a key for.
@@ -265,10 +283,11 @@ pub(crate) fn replay_path_with_attested_expecting(
     path: &Path,
     domain: Option<CheckpointDomain>,
     attested: BTreeSet<AccountId>,
-    seals: SealChecks,
+    (seals, fill): (SealChecks, Vec<crate::availability::published::Published>),
     identities: &Identities,
 ) -> anyhow::Result<Replayed> {
-    let replay = Replay::with_attested(domain, attested.clone()).expecting(identities);
+    let mut replay = Replay::with_attested(domain, attested.clone()).expecting(identities);
+    replay.fill_from(fill);
     replay_attested(path, replay, attested, seals)
 }
 
@@ -339,10 +358,11 @@ fn replay_attested(
     let found = fs::metadata(path).with_context(|| format!("no readable log at {}", path.display()))?;
     replay.check_ahead(path, seals);
     let read = if found.is_dir() {
-        SegmentedLog::open_ahead(path, |entry| replay.apply(&entry)).map(drop)
+        SegmentedLog::open_ahead_paired(path, replay.pairing(), |entry| replay.apply(&entry)).map(drop)
     } else {
         log::read_file_ahead(path, |entry| replay.apply(&entry))
     };
+    let read = read.and_then(|()| replay.fill_after_end());
     replay.settled(read)?;
     attested_end(replay.finish(), path, &attested_set)
 }
@@ -364,18 +384,40 @@ fn attested_end(replayed: Replayed, path: &Path, attested: &BTreeSet<AccountId>)
 /// command seals checked as `seals` says.
 /// Error cases:
 /// - log, root, signature, authority, parent continuity, or finalized anchor validation fails
+#[cfg(test)]
 pub(crate) fn replay_path_with_authorities(
     path: &Path,
     domain: CheckpointDomain,
-    (signer, identities): (AccountId, &Identities),
+    trusted: (AccountId, &Identities),
     parent: crate::log::CheckpointParent,
     authorities: crate::checkpoints::SignerHistory,
     seals: SealChecks,
 ) -> anyhow::Result<Replayed> {
+    let fill = (Vec::new(), Default::default());
+    replay_path_with_authorities_filling(path, domain, trusted, (parent, authorities), seals, fill)
+}
+
+/// `replay_path_with_authorities`, taking the commands the log lacks from `fill`, ranges published on chain
+/// (`Replay::fill_from`), and those that go on from its end (`Replay::fill_after_end`): an anchor whose checkpoint entry
+/// a gap lacks stands where the next command's seal proved its root, or where the replay ends at its root. A checkpoint
+/// the log lacks is held to the prefix and stamp `recorded` holds for it, the store's (`Replay::hold_to_records`).
+/// Error cases:
+/// - as `replay_path_with_authorities`, or the log lacks a command no range holds
+pub(crate) fn replay_path_with_authorities_filling(
+    path: &Path,
+    domain: CheckpointDomain,
+    (signer, identities): (AccountId, &Identities),
+    (parent, authorities): (crate::log::CheckpointParent, crate::checkpoints::SignerHistory),
+    seals: SealChecks,
+    (fill, recorded): (Vec<crate::availability::published::Published>, Recorded),
+) -> anyhow::Result<Replayed> {
     let found = fs::metadata(path).with_context(|| format!("no readable log at {}", path.display()))?;
     let mut replay = Replay::with_recovery(Some(domain), Some(signer), parent).expecting(identities);
     replay.set_authorities(authorities)?;
+    replay.fill_from(fill);
+    replay.hold_to_records(recorded);
     replay.check_ahead(path, seals);
+    let pairing = replay.pairing();
     let mut anchored = !parent.has_checkpoint;
     let mut visit = |entry: LogEntry| {
         if let LogEntry::Checkpoint(cp) = &entry
@@ -391,11 +433,22 @@ pub(crate) fn replay_path_with_authorities(
         replay.apply(&entry)
     };
     let read = if found.is_dir() {
-        SegmentedLog::open_ahead(path, &mut visit).map(drop)
+        SegmentedLog::open_ahead_paired(path, pairing, &mut visit).map(drop)
     } else {
         log::read_file_ahead(path, &mut visit)
     };
+    let read = read.and_then(|()| replay.fill_after_end());
     replay.settled(read)?;
+    // An anchor whose checkpoint entry a gap lacks: the next command's seal proved its root, or the replay ends there
+    // with the gap, at the store's record of it.
+    let ended = replay.in_gap(parent.seq)
+        && replay.engine.last_seq() == Some(parent.seq)
+        && engine_core::eip712::B256::from(replay.engine.state_root()) == parent.root;
+    if ended {
+        replay.matches_record(parent.seq)?;
+        replay.ended_at_anchor(parent.seq, parent.root);
+    }
+    anchored |= ended || replay.proved_checkpoint(parent.seq) == Some(parent.root);
     ensure!(anchored, "public log is shorter than or omits the finalized vault anchor");
     replay.ensure_superseded_continued()?;
     let replayed = replay.finish();
@@ -403,6 +456,9 @@ pub(crate) fn replay_path_with_authorities(
     ensure!(replayed.commands > 0 && replayed.checkpoints > 0, "public log has no verified command/checkpoint");
     Ok(replayed)
 }
+
+/// The cumulative command prefix and stamp the checkpoint store records for each checkpoint a log lacks, by seq.
+pub(crate) type Recorded = std::collections::BTreeMap<u64, (engine_core::eip712::B256, u64)>;
 
 #[cfg(test)]
 mod tests;

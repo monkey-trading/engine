@@ -189,7 +189,7 @@ impl Logged {
         ranges: Option<(PathBuf, NonZeroUsize)>,
     ) -> anyhow::Result<Audited> {
         let signer = Some((signer(), key.pq_public_key().clone()));
-        audit(&self.log, ranges, seals, None, (signer, Some(DOMAIN)), &[]).map(|(audited, _)| audited)
+        audit(&self.log, (ranges, None), seals, None, (signer, Some(DOMAIN)), &[]).map(|(audited, _)| audited)
     }
 
     /// `engine replay --custody-config` against `chain`, the vault over the log, with `--signer <the test key's
@@ -201,9 +201,15 @@ impl Logged {
             Some((snapshots, jobs)) => {
                 replay_ranges_with_chain(&self.log, &snapshots, (chain, DOMAIN), signer(), checks, jobs).await
             }
-            None => replay_with_chain_expecting(&self.log, chain, DOMAIN, (signer(), &identities), SealChecks::RunEnds)
-                .await
-                .map(Audited::from),
+            None => replay_with_chain_expecting(
+                &self.log,
+                chain,
+                DOMAIN,
+                (signer(), &identities),
+                (SealChecks::RunEnds, Vec::new()),
+            )
+            .await
+            .map(Audited::from),
         }
     }
 
@@ -261,6 +267,7 @@ impl Logged {
             epoch_pages: Default::default(),
             pq_ids: Arc::new(Mutex::new([(1, EnclaveKey::test_key().pq_public_key().key_id())].into())),
             checkpoint_pages: Default::default(),
+            stored: Default::default(),
         }
     }
 
@@ -270,7 +277,8 @@ impl Logged {
         verified: &[crate::VerifiedAttestation],
         ranges: Option<(PathBuf, NonZeroUsize)>,
     ) -> anyhow::Result<Audited> {
-        audit(&self.log, ranges, SealChecks::RunEnds, None, (None, Some(DOMAIN)), verified).map(|(audited, _)| audited)
+        audit(&self.log, (ranges, None), SealChecks::RunEnds, None, (None, Some(DOMAIN)), verified)
+            .map(|(audited, _)| audited)
     }
 }
 

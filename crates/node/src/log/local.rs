@@ -44,25 +44,44 @@ impl std::fmt::Display for NotLocal {
 
 impl std::error::Error for NotLocal {}
 
+/// How a read pairs a manifest's listings with the segments on this host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pairing {
+    /// Every listed segment from the first one here on is here.
+    Whole,
+    /// A listed segment may be absent between two that are here, as in a log whose operator withheld it: only a
+    /// replay that takes the commands such a log lacks from ranges published on chain reads it so, and refuses it
+    /// where no range holds them (`Replay::fill_from`).
+    Withheld,
+}
+
 /// Pairs `files`, the segment files on this host by the seq each is named for, with their listings in
 /// `manifest` by name. The listings before the first file's are of segments only the archive holds;
-/// `writing` drops listings past the files, which a writer rotating while the files were listed added.
+/// `writing` drops listings past the files, which a writer rotating while the files were listed added; with
+/// `Pairing::Withheld`, the listings of segments absent between two files here are passed over.
 /// Error cases:
-/// - a listing from the first file's on is of a segment not here, or out of order
+/// - a listing from the first file's on is of a segment not here, but for one `Pairing::Withheld` passes over, or out
+///   of order
 /// - a file other than the last is unlisted, or listings are left past the files while not `writing`
 pub(super) fn pair(
     dir: &Path,
     manifest: &mut Manifest,
     files: Vec<(u64, PathBuf)>,
-    writing: bool,
+    (writing, pairing): (bool, Pairing),
 ) -> anyhow::Result<Vec<LocalSegment>> {
     let first = files.first().map(|(first_seq, _)| *first_seq);
-    let start =
+    let mut next =
         first.map_or(manifest.segments.len(), |first| manifest.segments.partition_point(|l| l.first_seq < first));
     let count = files.len();
     let mut paired = Vec::with_capacity(count);
     for (at, (first_seq, path)) in files.into_iter().enumerate() {
-        let listed = manifest.segments.get(start + at).cloned();
+        if pairing == Pairing::Withheld {
+            while manifest.segments.get(next).is_some_and(|listed| listed.first_seq < first_seq) {
+                next += 1;
+            }
+        }
+        let listed = manifest.segments.get(next).cloned();
+        next += usize::from(listed.is_some());
         match &listed {
             Some(listed) => ensure!(
                 listed.first_seq == first_seq,
@@ -78,7 +97,7 @@ pub(super) fn pair(
         }
         paired.push((first_seq, path, listed));
     }
-    let listed_here = start + paired.iter().filter(|(_, _, listed)| listed.is_some()).count();
+    let listed_here = next;
     if listed_here < manifest.segments.len() {
         ensure!(
             writing,
@@ -106,10 +125,23 @@ impl SegmentedLog {
         files: Vec<(u64, PathBuf)>,
         writing: bool,
         from: Option<Offset>,
+        visit: impl FnMut(usize, LogEntry) -> anyhow::Result<()>,
+    ) -> anyhow::Result<Self> {
+        Self::open_paired(dir, files, (writing, Pairing::Whole), from, visit)
+    }
+
+    /// `open_listed`, pairing the listings with the files as `pairing` says (`pair`).
+    /// Error cases:
+    /// - as `open_listed`
+    pub(super) fn open_paired(
+        dir: &Path,
+        files: Vec<(u64, PathBuf)>,
+        (writing, pairing): (bool, Pairing),
+        from: Option<Offset>,
         mut visit: impl FnMut(usize, LogEntry) -> anyhow::Result<()>,
     ) -> anyhow::Result<Self> {
         let (mut manifest, manifest_len) = Manifest::read(dir)?;
-        let files = pair(dir, &mut manifest, files, writing)?;
+        let files = pair(dir, &mut manifest, files, (writing, pairing))?;
         // The listings of segments a read from `from` skips are checked by nothing else, yet a lookup by seq reads them.
         follow_on(&manifest.segments)?;
         let first = first_read(&manifest, &files, from.map(|from| from.seq))?;

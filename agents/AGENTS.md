@@ -1219,7 +1219,9 @@ an index: load only the rule whose hint matches the current action.
   root against the replay at its seq (`watch/check.rs`: a checkpoint entry's root, or the root the replica
   takes as it passes the seq, `LiveReplay::want_root`) and each posted head against the copy's links:
   Critical `watch_root_mismatch` and `watch_head_mismatch`, and each other field the store holds against the
-  copy's checkpoint entry, Critical `watch_checkpoint_mismatch` naming the seq and the field, Warning `watch_log_missing`, Critical `watch_head_forged`
+  copy's checkpoint entry, Critical `watch_checkpoint_mismatch` naming the seq and the field, Warning
+  `watch_checkpoint_unauthenticated` for a posting whose entry a gap the copy took from chain lacks, its root, prefix
+  and stamp still compared and its stored record read again in turn (`reread`, `watch/reads.rs`), Warning `watch_log_missing`, Critical `watch_head_forged`
   for a head it does not hold whose ML-DSA half fails (`log_heads::pq::verdict`), with the signed
   heads kept in `evidence/heads.jsonl`, the stream's and `LogHeads`' newest post read from its transaction, held by
   epoch and seq, and the walk's progress in `state.json` (`watch/state.rs`). With `[prove]` (`watch/prove/`) it proves
@@ -1285,7 +1287,21 @@ an index: load only the rule whose hint matches the current action.
   publish calls, a list per publisher read in windows back to the challenge's opening, retried each poll (Warning
   `watch_published_unread`), keeps it in `<data_dir>/published/` with its posting and holds its copy to it while the
   vault holds that posting (the copy's chain refusing a differing command, Critical `watch_published_mismatch` for one
-  it holds), and with `[availability.challenger]` challenges, one at a time, the first range its copy lacks of a
+  it holds), takes a kept range, or the rest of one whose first commands the copy holds, into its copy where neither
+  the operator's stream nor its archive gave its seqs, only for a posting the judge holds missing and once the poll read
+  the chain and every kept range's posting standing (`Watch::standing`; a failed read drops the poll's block,
+  `Watcher::unread`), each command extending the copy's seal chain, the first and the
+  one after the range from the last command's link or from the link a checkpoint entry the copy lacks there would
+  restart at (`sequencer/origin/gap.rs`, `Chain::gap_edge`, kept until a command extends the copy), told to the copy's
+  link as a streamed entry is (`standby/replica/taken.rs`), the gap recorded in `<data_dir>/gaps.json`, its directory
+  synced, and held as one by every later start of the copy's replica, which forgets a recorded gap past the copy's
+  last command, ends there one that holds it, takes a proven root as the one there and compares a posting there on
+  the prefix and stamp the replay took (`LiveReplay::root_at`, `LiveReplay::proved`), excuses the `pq` seal missing with a checkpoint proven at a gap's left
+  edge, and names nothing the gap lacks (`standby/replica/gaps.rs`, `availability/gaps.rs`), a range that does
+  not extend the copy paging Critical `watch_published_mismatch`, another it does not take Warning
+  `watch_published_untaken`, and a copy left behind its replica (`OutOfStep`) ending the
+  following, and with `[availability.challenger]` challenges,
+  one at a time, the first range its copy lacks of a
   posting past its grace from the posting and from the poll that found the copy short, counted from the parent the
   store records, from a key of its own at the voted nonce, paging Warning `watch_range_challenged` once a voted read
   shows it open and Warning `watch_challenge_refused` for a refusal no open or published range explains, striking its
@@ -2157,8 +2173,11 @@ an index: load only the rule whose hint matches the current action.
   a key of its own, challenges the first range of a dev node's later checkpoint, which holds it while a withdrawal
   against the earlier one pays; the node's responder publishes the range in several transactions, the hold ends and
   the lost bond pays its relayer; a second challenge of the range is refused; the watcher reads the range back as the
-  node's log and `engine replay --published`'s check holds the log to it; and a checkpoint forged with the node's key,
-  challenged at the doubled bond, goes unanswered and the watcher strikes it at the deadline, returning its bond;
+  node's log and `engine replay --published`'s check holds the log to it; a watcher's copy that nothing else served
+  the range takes it from chain, then the node's later entries without the checkpoint entry it withheld at the range's
+  end, its roots the vault's; `engine replay` over the log without the range's whole segments replays from the
+  watcher's files and from chain to the whole log's state, naming the gap; and a checkpoint forged with the node's
+  key, challenged at the doubled bond, goes unanswered and the watcher strikes it at the deadline, returning its bond;
   `dev-bounty-awards.sh`, the bug bounty awards scenario on the parameter votes scenario's Anvil stack, from
   `V89`: a High and a Low award pass on `ParameterVote` and apply seven warped days on, a second vote for the High
   award passes and is refused when it applies, while the operator's
@@ -2624,7 +2643,19 @@ Run from the repo root:
   ML-DSA key's `pq` seals to cover the log; `--signer` takes `--pq-key <file>`;
   the replay prints "PQ-covered through seq N; M commands after it"; `--every-seal` checks every instruction's seal in full, on `--replay-workers` threads, not only
   the first and last of each run; `--published <dir>` holds every command at a published seq to the ranges published on
-  chain that `engine watch` keeps; `--micro-steps` then runs every command again unit by unit, to its logged events, its
+  chain that `engine watch` keeps, and takes from them the commands a whole replay's log lacks, a listed segment the
+  directory lacks between two it holds included (`log::Pairing::Withheld`), or with `--custody-config` from the ranges
+  its `[availability]` contract published whose postings the vault holds alone (`watch/availability/standing.rs`, a
+  range no provider gives left out), a replay in ranges taking none, each such span a gap the replay prints with
+  the checkpoint entries it lacked, its other entries unauthenticated, and those after the log's end taken too
+  (`sequencer/replay/gaps.rs`, `Replay::fill_after_end`); a checkpoint entry a gap lacks counts as that checkpoint
+  but for its entry, a prefix point, a later checkpoint's parent, a replacement's while it is outstanding, and a
+  payout's checkpoint (`Replay::restarted_at`, `outstanding_proved`), and under `--custody-config` the vault's record
+  of it, or of one a payout names, stands in the signed-parent chain, the anchor included, and holds the root the edge
+  proved and the store's prefix and stamp (`checkpoints::accepted_history_over_gaps`, `Replay::hold_to_records`), as
+  the custody checks hold every proven checkpoint up to the vault's finalized one (`replay_audit/stored.rs`,
+  `Replayed::proved`, the anchor a gap ends the log at named as one), a record no gap's edge proves, but for the
+  anchor, refused (`held_to_replay`), a failed read of the chain's ranges a warning; `--micro-steps` then runs every command again unit by unit, to its logged events, its
   entry's digest and each checkpoint's root, printing each command's units and largest read; `--snapshots <dir>` replays a log directory in ranges from a directory of daily
   snapshots, as `/v1/archive/snapshots/` serves them, or from a node's URL, whose listed snapshots download into
   `TMPDIR` through the node and the bucket it redirects to, `--jobs` ranges at once (one per two physical cores,
@@ -3044,7 +3075,8 @@ Run from the repo root:
   across a promotion refused)
 - Availability dev scenario: `./scripts/dev-availability.sh` (the same requirements; a dev node posting checkpoints
   to a vault that names its holds and the `Availability` contract, the watcher's challenges and read-back, the node's
-  responder publishing a range, and a forged checkpoint struck at the deadline; CI runs it in the daily rotation job)
+  responder publishing a range, a watcher's copy and a replay taking that range where the log lacks it, and a forged
+  checkpoint struck at the deadline; CI runs it in the daily rotation job)
 - Daily rotation dev scenario: `./scripts/dev-daily-rotation.sh` (the same requirements; the
   operator-share harness's in-process nodes on a test clock, against a custody Anvil finalising two
   blocks behind its head and the seed relay fixture's stand-in Ethereum; three members following the

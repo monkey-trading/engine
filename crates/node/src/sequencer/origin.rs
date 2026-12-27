@@ -1,5 +1,6 @@
 //! Read-only origin validation shared by full replay and snapshot suffix replay.
 
+mod gap;
 pub(crate) mod pq;
 mod seals;
 pub(crate) mod tail;
@@ -55,6 +56,11 @@ pub(crate) struct Origin {
     run: crate::log::journal::frontier::Run,
     /// Where the read stands after another signer's anchored checkpoint (`journal`).
     after_anchor: crate::log::journal::frontier::AfterAnchor,
+    /// At a gap's edge, the seq of the command before the next and the link a checkpoint entry there, which the log
+    /// may lack with the gap, restarts the chain at (`gap_edge`).
+    edge: Option<(u64, B256)>,
+    /// The seq a checkpoint entry the log lacks stood at, as the last command's seal proved (`take_restarted`).
+    restarted: Option<u64>,
 }
 
 impl Origin {
@@ -290,6 +296,7 @@ impl Origin {
     ///   opens a run and does not verify
     pub(crate) fn command(&mut self, command: &CommandEntry, version: ProtocolVersion) -> anyhow::Result<()> {
         let link = command_link(self.link, command)?;
+        let link = self.edge_link(command, link)?;
         let mut trusted = false;
         let sealer = command.seal.as_ref().map(|seal| (seal.signer, seal.domain));
         self.cover.command(command.sequenced.seq, sealer, link, command.sequenced.ts)?;
@@ -356,6 +363,7 @@ impl Origin {
             runs.verify_unprefixed_pq()?;
         }
         self.cover.checkpoint()?;
+        self.edge = None;
         // The tail is still the entry before the checkpoint's (`ended_with`).
         self.mac_before = matches!(self.tail, tail::Tail::Mac { .. });
         self.link = checkpoint_link(checkpoint)?;

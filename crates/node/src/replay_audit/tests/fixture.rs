@@ -37,6 +37,8 @@ pub(super) struct Chain {
     pub(super) pq_ids: Arc<Mutex<BTreeMap<u64, [u8; 32]>>>,
     /// Each page of seqs whose recorded epoch was read, as `checkpointEpochAt` answers them.
     pub(super) checkpoint_pages: Arc<Mutex<Vec<Vec<u64>>>>,
+    /// What the checkpoint store keeps at a seq; none where it keeps nothing.
+    pub(super) stored: Arc<Mutex<BTreeMap<u64, crate::checkpoints::store::StoredCheckpoint>>>,
 }
 
 impl CheckpointChain for Chain {
@@ -80,6 +82,16 @@ impl CheckpointChain for Chain {
 
     async fn post(&self, _: &Checkpoint) -> anyhow::Result<()> {
         panic!("audit must never send a transaction")
+    }
+
+    async fn stored_checkpoint(
+        &self,
+        at: &Observation,
+        seq: u64,
+    ) -> anyhow::Result<crate::checkpoints::store::StoredCheckpoint> {
+        assert_eq!(at.view, View::Finalized);
+        let stored = self.stored.lock().unwrap().get(&seq).cloned();
+        Ok(stored.unwrap_or_else(crate::checkpoints::store::StoredCheckpoint::absent))
     }
 
     async fn epoch_signers(&self, at: &Observation, epochs: &[u64]) -> anyhow::Result<Vec<AccountId>> {
@@ -197,6 +209,7 @@ impl Fixture {
                 (2, current.pq_public_key().key_id()),
             ]))),
             checkpoint_pages: Default::default(),
+            stored: Default::default(),
         };
         // The retired key sealed the commands up to its checkpoint, and the current one those after it.
         seal(&mut entries, domain, |seq| if seq <= first.seq { &old } else { &current });
@@ -245,7 +258,7 @@ pub(super) fn seal_modes() -> [SealChecks; 2] {
 
 /// Seals each command of `entries` with the key `key_of` gives for its seq, over the link that chains
 /// the commands since the last checkpoint, which restarts it, as a node seals them.
-fn seal<'k>(entries: &mut [LogEntry], domain: CheckpointDomain, key_of: impl Fn(u64) -> &'k EnclaveKey) {
+pub(super) fn seal<'k>(entries: &mut [LogEntry], domain: CheckpointDomain, key_of: impl Fn(u64) -> &'k EnclaveKey) {
     let mut link = B256::ZERO;
     for entry in entries {
         match entry {

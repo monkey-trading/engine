@@ -35,6 +35,10 @@ pub struct Audited {
     /// The commands' cover by their signers' ML-DSA seals; a replay in ranges checks each range's seals apart and
     /// reports the last range's cover unchecked.
     pub coverage: crate::sequencer::Coverage,
+    /// The spans of the log that held only commands published on chain, and what the replay found missing in each.
+    pub gaps: Vec<crate::sequencer::replay::Gap>,
+    /// The checkpoint entries the log lacks that the gaps' edges proved.
+    pub proved: Vec<crate::sequencer::replay::Proved>,
 }
 
 impl From<Replayed> for Audited {
@@ -51,6 +55,8 @@ impl From<Replayed> for Audited {
             skipped: Vec::new(),
             snapshots: Vec::new(),
             coverage: replayed.origin.coverage(),
+            gaps: replayed.gaps,
+            proved: replayed.proved,
         }
     }
 }
@@ -153,6 +159,8 @@ pub(super) fn stitch(
         ranges,
         skipped: Vec::new(),
         snapshots,
+        gaps: Vec::new(),
+        proved: Vec::new(),
     })
 }
 

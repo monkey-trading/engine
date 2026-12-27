@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, ensure};
 
-use crate::log::local::{first_read, pair};
+use crate::log::local::{Pairing, first_read, pair};
 use crate::log::segments::{Segment, list_segments};
 use crate::log::{LogEntry, MANIFEST, Manifest, Offset};
 
@@ -32,7 +32,7 @@ pub(super) fn span(
     visit: &mut dyn FnMut(usize, LogEntry) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     let (mut manifest, _) = Manifest::read(dir)?;
-    let files = pair(dir, &mut manifest, files.to_vec(), false)?;
+    let files = pair(dir, &mut manifest, files.to_vec(), (false, Pairing::Whole))?;
     let first = first_read(&manifest, &files, Some(from))?;
     // A range's read holds no journal to check its MACs against, so it seeds no lines (`journal::lines`).
     let (mut last, mut open, mut lines) = (None, None, crate::log::journal::lines::Lines::default());
