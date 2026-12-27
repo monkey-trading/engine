@@ -1,0 +1,205 @@
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+
+use super::tests_support::Log;
+use super::*;
+use crate::log::points::{POINT_BYTES, root};
+use crate::test_support::scratch_dir;
+
+/// A walk from the log's start gives a point after every thousandth command, and the checkpoint's own.
+#[test]
+fn a_walk_from_the_start_gives_the_points_the_sequencer_signs() {
+    let mut log = Log::default();
+    log.commands(0..2500, 0);
+    let entries = log.checkpoint(2499, None);
+    let interval = walk(ok(entries), Start::Genesis, log.target(2499, None)).unwrap();
+    assert_eq!(seqs(&interval.points), [0, 999, 1999, 2499]);
+    assert_eq!(interval.points[0].prefix, B256::ZERO, "the first point is the prefix before any command");
+    assert_eq!(interval.range(0), Some((0, 999)), "the first range starts at seq zero");
+    assert_eq!(interval.range(1), Some((1000, 1999)));
+    assert_eq!(interval.range(3), None);
+}
+
+/// A walk from the parent's own entry starts its counter there; an entry over a megabyte places a point at once.
+#[test]
+fn a_walk_from_the_parents_entry_counts_from_it_and_a_large_entry_places_a_point() {
+    let mut log = Log::default();
+    log.commands(0..11, 0);
+    log.checkpoint(10, None);
+    log.commands(11..20, 0);
+    log.commands(20..21, POINT_BYTES as usize);
+    log.commands(21..1501, 0);
+    let parent = Some(10);
+    let entries = log.checkpoint(1500, parent);
+    let start = Start::Checkpoint { seq: 10, prefix: log.prefix(10) };
+    let interval = walk(ok(entries), start, log.target(1500, parent)).unwrap();
+    assert_eq!(seqs(&interval.points), [10, 20, 1020, 1500]);
+}
+
+/// A parent the log holds no entry for is no point and starts no counter: the walk goes on from the entry before it,
+/// and the parent's point is the prefix the log holds at its seq.
+#[test]
+fn an_unheld_parent_takes_the_prefix_at_its_seq_and_the_counter_from_before_it() {
+    let mut log = Log::default();
+    log.commands(0..11, 0);
+    log.checkpoint(10, None);
+    log.commands(11..1701, 0);
+    let parent = Some(600);
+    let entries = log.checkpoint(1700, parent);
+    let start = Start::Checkpoint { seq: 10, prefix: log.prefix(10) };
+    let interval = walk(ok(entries), start, log.target(1700, parent)).unwrap();
+    assert_eq!(seqs(&interval.points), [600, 1010, 1700]);
+    assert_eq!(interval.points[0].prefix, log.prefix(600));
+}
+
+/// A walk whose prefix or points root differs from what the checkpoint entry signs is refused.
+#[test]
+fn a_walk_that_does_not_reach_the_signed_prefix_or_root_is_refused() {
+    let mut log = Log::default();
+    log.commands(0..30, 0);
+    let entries = log.checkpoint(29, None);
+    let (seq, parent, mut v3) = log.target(29, None);
+    v3.points = B256::from([9; 32]);
+    let error = walk(ok(entries.clone()), Start::Genesis, (seq, parent, v3)).unwrap_err();
+    assert!(error.to_string().contains("points root"), "{error:#}");
+    let (seq, parent, mut v3) = log.target(29, None);
+    v3.prefix = B256::from([9; 32]);
+    let error = walk(ok(entries.clone()), Start::Genesis, (seq, parent, v3)).unwrap_err();
+    assert!(error.to_string().contains("prefix"), "{error:#}");
+    let error = walk(ok(entries[..20].to_vec()), Start::Genesis, log.target(29, None)).unwrap_err();
+    assert!(error.to_string().contains("ends before"), "{error:#}");
+}
+
+/// From a log on disk: the interval of a checkpoint over its parent's entry and one over the log's start, a range's
+/// entries as their identities hash them, and none at a seq the log holds no checkpoint at.
+#[test]
+fn the_interval_and_a_ranges_entries_read_from_a_log_on_disk() {
+    let dir = scratch_dir("availability-range");
+    let mut log = Log::default();
+    log.commands(0..1200, 0);
+    log.checkpoint(1199, None);
+    log.commands(1200..2500, 0);
+    log.checkpoint(2499, Some(1199));
+    log.commands(2500..2510, 0);
+    let manifest = log.write(&dir);
+    let first = interval(&dir, &manifest, 1199).unwrap().unwrap();
+    assert_eq!(seqs(&first.points), [0, 999, 1199]);
+    let second = interval(&dir, &manifest, 2499).unwrap().unwrap();
+    assert_eq!(seqs(&second.points), [1199, 2199, 2499]);
+    assert!(interval(&dir, &manifest, 2000).unwrap().is_none(), "no checkpoint entry there");
+    let range = entries_of(&dir, &manifest, &second, 1).unwrap();
+    assert_eq!(range.first().map(|entry| entry.seq), Some(2200));
+    assert_eq!(range.len(), 300);
+    let mut prefix = log.prefix(2199);
+    for entry in &range {
+        assert!(entry.chunked);
+        let identity = identity_of_bytes(&entry.bytes, true);
+        prefix = B256::from(extend_command_prefix(prefix.0, identity.digest));
+    }
+    assert_eq!(prefix, log.prefix(2499), "the range's entries extend the prefix to its end");
+}
+
+/// The first range a copy lacks counts every checkpoint entry after the parent as a point, a superseded one the vault
+/// never took included, as the sequencer places them.
+#[test]
+fn the_first_missing_range_counts_every_checkpoint_entry_after_the_parent() {
+    let dir = scratch_dir("availability-first-missing");
+    let mut log = Log::default();
+    log.commands(0..11, 0);
+    log.checkpoint(10, None);
+    log.commands(11..600, 0);
+    // Superseded: logged over parent 10, never posted.
+    log.checkpoint(599, Some(10));
+    log.commands(600..2000, 0);
+    let manifest = log.write(&dir);
+    // Over parent 10 the points run 10, 599, 1599, 2599: through 1599 the copy holds ranges 0 and 1.
+    assert_eq!(first_missing(&dir, &manifest, Some(10), 1599).unwrap(), (2, false));
+    // Through 1010 the copy holds the point at 599 alone, the superseded entry's, and no point at 1010.
+    assert_eq!(first_missing(&dir, &manifest, Some(10), 1010).unwrap(), (2, true));
+    assert_eq!(first_missing(&dir, &manifest, Some(10), 10).unwrap(), (0, false), "nothing after the parent");
+}
+
+/// A copy whose last entry is a command with no point at it cannot tell whether a checkpoint entry follows, so it
+/// counts one: the index names the range after it, which the copy lacks too, never one it holds.
+#[test]
+fn the_first_missing_range_counts_a_point_a_checkpoint_entry_the_copy_lacks_may_place() {
+    let dir = scratch_dir("availability-first-missing-unsure");
+    let mut log = Log::default();
+    log.commands(0..11, 0);
+    log.checkpoint(10, None);
+    log.commands(11..600, 0);
+    log.checkpoint(599, Some(10));
+    log.commands(600..700, 0);
+    let held = log.write(&dir);
+    assert_eq!(first_missing(&dir, &held, Some(10), 599).unwrap(), (1, false), "the checkpoint entry at 599 is held");
+    assert_eq!(first_missing(&dir, &held, Some(10), 650).unwrap(), (2, true), "a point may yet fall at 650");
+    let short = scratch_dir("availability-first-missing-short");
+    let at =
+        log.entries.iter().position(|(offset, entry)| offset.seq == 599 && matches!(entry, LogEntry::Checkpoint(_)));
+    let copy = Log { entries: log.entries[..at.unwrap()].to_vec(), ..Log::default() };
+    let lacking = copy.write(&short);
+    assert_eq!(first_missing(&short, &lacking, Some(10), 599).unwrap(), (1, true), "the entry at 599 may follow");
+}
+
+/// The availability range vector, `contracts/test/fixtures/availability-range.json`, which Foundry's
+/// `AvailabilityVector.t.sol` publishes through `Availability`: a checkpoint's points over commands sealed in the v2
+/// format, one larger than two 64 KiB chunks, and one in the v1 format, which hashes whole. Its entries, prefixes and
+/// points are the node's own.
+#[test]
+fn the_availability_vector_is_the_nodes_range() {
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(vector_path()).unwrap()).unwrap();
+    assert_eq!(written, vector(), "run write_the_availability_vector to write it again");
+}
+
+#[test]
+#[ignore = "writes contracts/test/fixtures/availability-range.json"]
+fn write_the_availability_vector() {
+    std::fs::write(vector_path(), serde_json::to_string_pretty(&vector()).unwrap() + "\n").unwrap();
+}
+
+// ── Helpers ──
+
+fn ok(entries: Vec<(Offset, LogEntry)>) -> impl Iterator<Item = anyhow::Result<(Offset, LogEntry)>> {
+    entries.into_iter().map(Ok)
+}
+
+fn seqs(points: &[Point]) -> Vec<u64> {
+    points.iter().map(|point| point.seq).collect()
+}
+
+/// The vector: commands 0 to 24, the one at 7 larger than two chunks and the one at 12 in the v1 format, with a
+/// checkpoint at 24 and points after 9 and 19 besides its own and the start.
+fn vector() -> Value {
+    let mut log = Log { v1: vec![12], ..Log::default() };
+    log.commands(0..7, 0);
+    log.commands(7..8, 2 * crate::log::COMMAND_CHUNK + 333);
+    log.commands(8..25, 0);
+    let (_, _, v3) = log.target(24, None);
+    let points = [(0, B256::ZERO), (9, log.prefix(9)), (19, log.prefix(19)), (24, log.prefix(24))];
+    let point_list: Vec<Point> = points.iter().map(|(seq, prefix)| Point { seq: *seq, prefix: *prefix }).collect();
+    let entries: Vec<Value> = log
+        .entries
+        .iter()
+        .filter_map(|(_, entry)| match entry {
+            LogEntry::Command(command) => {
+                let (bytes, chunked) = canonical_entry(command).unwrap();
+                Some(json!({ "bytes": format!("0x{}", hex::encode(bytes)), "chunked": chunked }))
+            }
+            _ => None,
+        })
+        .collect();
+    json!({
+        "entries": entries,
+        "points": point_list
+            .iter()
+            .map(|point| json!({ "seq": point.seq, "prefix": format!("{:#x}", point.prefix) }))
+            .collect::<Vec<_>>(),
+        "pointsRoot": format!("{:#x}", root(&point_list)),
+        "prefix": format!("{:#x}", v3.prefix),
+    })
+}
+
+fn vector_path() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/test/fixtures/availability-range.json")
+}

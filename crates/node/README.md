@@ -30,7 +30,7 @@ the vault's checkpoints, and terminates TLS inside the enclave.
 | `engine verify-response`, `engine verify-frames` | Check a saved signed answer, or a saved signed stream connection with the ML-DSA-65 signatures that cover its frames, against the attested address and ML-DSA-65 key. |
 | `engine admin` | Signs the operator's administrative instructions and submits them over TLS pinned to the attested key. It also delivers secrets into the enclave. |
 | `engine ct-watch` | Watches Certificate Transparency logs for a certificate for the API's domain whose key no verified attestation names. It runs outside the enclave. |
-| `engine watch` | Follows the operator's log into its own copy, and replays it. A log head is a signed record of the log's length and digest. The watcher raises an alert when a checkpoint that the vault accepted, or a log head that the on-chain `LogHeads` contract holds, does not match the replay. It runs outside the enclave and holds no key. |
+| `engine watch` | Follows the operator's log into its own copy, and replays it. A log head is a signed record of the log's length and digest. The watcher raises an alert when a checkpoint that the vault accepted, or a log head that the on-chain `LogHeads` contract holds, does not match the replay. With `[availability]`, it holds its copy to the ranges of the log that are published on chain. With a challenger key of its own, it challenges a range that the operator has not served. It runs outside the enclave and holds none of the operator's keys. |
 | `engine <command> --help` | Lists every option of a command. |
 
 [The `engine` command line](../../docs/command-line.md) describes the options of the commands that

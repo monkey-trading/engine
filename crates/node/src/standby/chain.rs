@@ -16,8 +16,9 @@ use anyhow::Context as _;
 use engine_core::eip712::{self, B256};
 use engine_core::types::AccountId;
 
+use crate::availability::published::Ranges;
 use crate::log::command_seal::{checkpoint_link, command_link};
-use crate::log::{Checkpoint, CheckpointDomain, LogEntry, Offset, offset_of};
+use crate::log::{Checkpoint, CheckpointDomain, LogEntry, Offset, offset_of, same_command};
 
 /// The copy's command-origin chain, and its last command with the entries after it.
 #[derive(Clone)]
@@ -38,6 +39,9 @@ pub(crate) struct Chain {
     operator_head: Option<Offset>,
     /// The last command a `pq` seal of its sealer follows with no command between, as this chain took them.
     clean: Option<u64>,
+    /// The ranges published on chain the copy is held to, a watcher's: a command at a published seq that differs
+    /// from the published one does not extend the copy.
+    published: Option<Ranges>,
 }
 
 /// What an entry the operator streams is to the copy.
@@ -81,7 +85,13 @@ impl Chain {
             repeat: None,
             operator_head: None,
             clean: None,
+            published: None,
         }
+    }
+
+    /// Holds the copy to `ranges` from now on.
+    pub(super) fn hold_to(&mut self, ranges: Ranges) {
+        self.published = Some(ranges);
     }
 
     /// Takes the copy's next entry as read from its own files, which hold only what the stream or
@@ -244,6 +254,11 @@ impl Chain {
                 let link = command_link(self.link, command).map_err(|e| not_next(format!("{e:#}")))?;
                 seal.verify(command.sequenced.seq, link)
                     .map_err(|_| not_next("its seal does not chain onto the copy's history".into()))?;
+                if let Some(published) = self.published.as_ref().and_then(|ranges| ranges.at(next))
+                    && !same_command(&published, command)
+                {
+                    return Err(not_next("it differs from the command the range published on chain holds".into()));
+                }
                 Ok(Step::Extends(link))
             }
             LogEntry::Checkpoint(checkpoint) => {
@@ -365,5 +380,7 @@ fn checkpoint_signer(checkpoint: &Checkpoint, domain: &CheckpointDomain) -> anyh
         .context("the checkpoint signature recovers to no key")
 }
 
+#[cfg(test)]
+mod published_tests;
 #[cfg(test)]
 mod tests;

@@ -20,6 +20,13 @@ pub(super) struct BondEscrow {
     halving_period: u64,
 }
 
+impl BondEscrow {
+    /// The availability challenge's base bond, in USDC base units.
+    pub(super) fn availability_bond(&self) -> u64 {
+        self.availability_bond
+    }
+}
+
 #[test]
 fn every_bond_escrow_value_is_1675s_interim_value() {
     let escrow = inputs().bond_escrow;

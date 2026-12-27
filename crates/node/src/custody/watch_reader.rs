@@ -173,6 +173,7 @@ impl<R: VaultReader + Send + Sync> WatchReader<R> {
     }
 }
 
+mod availability;
 mod proofs;
 
 #[cfg(test)]

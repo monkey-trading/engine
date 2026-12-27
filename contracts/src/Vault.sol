@@ -28,9 +28,10 @@ bytes32 constant EXIT_VERIFIER_BLUEPRINT_CODEHASH = 0x2eec837d36c1209f1e17113fbe
 /// the exit (#48).
 /// @notice Checkpoints: the vault's `CheckpointStore`, which it deploys, records the enclave's signed
 /// checkpoints against the vault's signer, signer epoch and exit; the vault reads every root it pays,
-/// claims and exits against from there. Nothing proven against a checkpoint pays until the store's
-/// challenge window from its posting has passed, and withdrawals and distribution claims against young
-/// checkpoints are capped together (`CheckpointStore.spend`).
+/// claims and exits against from there. Nothing proven against a checkpoint pays until it is settled: the
+/// store's challenge window from its posting has passed and no challenge holds it or an earlier checkpoint
+/// (`CheckpointHolds`). Withdrawals and distribution claims against young checkpoints are capped together
+/// (`CheckpointStore.spend`).
 /// @notice MONKEY emissions are minted by `MonkeyMinter`, against the roots `claimRoot` gives it.
 /// @notice Distributions: each epoch the engine sets aside house NAV above the liquidity floor for
 /// stakers; the vault pays an account the USDC its cumulative distribution, proven against a recorded
@@ -40,9 +41,9 @@ bytes32 constant EXIT_VERIFIER_BLUEPRINT_CODEHASH = 0x2eec837d36c1209f1e17113fbe
 /// a later root pays the rest.
 /// @notice Exit: once the latest checkpoint whose challenge window has passed was posted `exitPeriod`
 /// ago, anyone may start the exit, which permanently ends signed withdrawals, checkpoints, deposits and
-/// distribution claims, and freezes that checkpoint as the exit's. For `claimWindow`, accounts register
-/// what its root proves them owed: their equity at its
-/// marks, their unpaid approvals and queued requests, and, ranked behind those, their unpaid
+/// distribution claims, and freezes the latest settled checkpoint as the exit's, which no challenge holds. For
+/// `claimWindow`, accounts register what its root proves them owed: their equity at its marks, their unpaid
+/// approvals and queued requests, and, ranked behind those, their unpaid
 /// distributions. Then each class is paid the same fraction of what the vault holds beyond the
 /// refunds it owes and the held principal it keeps, and the timelock may release the rest. Deposits
 /// the root does not hold, or holds pending, are refunded to their payers. Neither pause nor the
@@ -225,7 +226,7 @@ contract Vault is ReentrancyGuardTransient {
     /// refunded, but for those `exitRefundableGap` marks.
     uint64 public exitDepositCursor;
     /// @notice The seq and root of the checkpoint the exit froze, which every registration and refund proves
-    /// against; both zero while no checkpoint was past its challenge window when the exit started.
+    /// against; both zero while no checkpoint was settled when the exit started.
     uint64 public exitSeq;
     bytes32 public exitRoot;
     /// @notice The deposit ids below the cursor the exit root does not hold, which it refunds.
@@ -358,8 +359,11 @@ contract Vault is ReentrancyGuardTransient {
     /// against young checkpoints is reached, and one against checkpoint `seq` pays from `uncappedFrom`.
     error YoungCheckpointCapReached(uint64 seq, uint256 uncappedFrom);
     /// @notice Raised by the checkpoint store through `withdraw` and `claimDistribution`: a strike of signer epoch
-    /// `through` pauses payments until a checkpoint of a later epoch has passed its window.
+    /// `through` pauses payments until a checkpoint of a later epoch is settled.
     error StrikePaused(uint64 through);
+    /// @notice Raised by the checkpoint store through `withdraw`, `claimDistribution` and `claimRoot`: a challenge
+    /// holds checkpoint `held`, at or before checkpoint `seq`.
+    error CheckpointHeld(uint64 seq, uint64 held);
 
     /// @param checkpointSigner_ The first epoch's enclave address.
     /// @param checkpointSignerPq_ The first epoch's PQ key id, whose blob the key store must hold before the
@@ -684,7 +688,7 @@ contract Vault is ReentrancyGuardTransient {
     /// rotation ends every earlier epoch's authorizations at once; a reissue keeps the account,
     /// amount, nonce and `approvedSeq` its leaf binds. `expiresAt` is exactly `WITHDRAWAL_LIFETIME`
     /// after `issuedAt`, which may not be in the future, and must be after the block's time.
-    /// `checkpointSeq` must be accepted, at least `approvedSeq` and past its challenge window, and while it is
+    /// `checkpointSeq` must be accepted, at least `approvedSeq` and settled, and while it is
     /// young the payment counts against the cap (`CheckpointStore.spend`), both checked last, so a refusal no wait
     /// ends, its proof's or its signature's, is named before them. The nonce is spent before the transfer, and an
     /// inexact transfer reverts both. `signature` and `pqSignature` are the signer's over `withdrawalDigest`, as
@@ -824,8 +828,8 @@ contract Vault is ReentrancyGuardTransient {
     /// `checkpointSeq` (see `claimRoot`), counting against the cap while that checkpoint is young
     /// (`CheckpointStore.spend`). Anyone may relay a claim; the USDC always goes to `account`. It names, in this
     /// order, `UnknownCheckpoint`, `InvalidSignerEpoch`, `NoSigner`, `InvalidEntitlementProof`, `NothingToClaim`,
-    /// `WithdrawalsPaused`, `ChallengeWindowOpen` and `YoungCheckpointCapReached`: every refusal that the checkpoint's
-    /// ageing does not end before the two that it does.
+    /// `WithdrawalsPaused`, `ChallengeWindowOpen`, `CheckpointHeld` and `YoungCheckpointCapReached`: every refusal
+    /// that the checkpoint's ageing and its challenges' resolution do not end before those that they do.
     /// @return amount The USDC base units paid.
     function claimDistribution(address account, uint256 entitled, uint64 checkpointSeq, bytes32[] calldata siblings)
         external
@@ -848,10 +852,10 @@ contract Vault is ReentrancyGuardTransient {
     }
 
     /// @notice The root a claim proves against, a distribution's here and an emission's at `MonkeyMinter`:
-    /// checkpoint `seq`'s, once the vault has recorded it and its challenge window has passed, in the signer
-    /// epoch still in force. A rotation or a guardian's retirement ends the claims on every earlier root, and
-    /// the next signer's first checkpoint proves at least as much. Reverts, in this order, `UnknownCheckpoint`,
-    /// `InvalidSignerEpoch`, `NoSigner` or `ChallengeWindowOpen`.
+    /// checkpoint `seq`'s, once the vault has recorded it and it is settled, in the signer epoch still in force. A
+    /// rotation or a guardian's retirement ends the claims on every earlier root, and the next signer's first
+    /// checkpoint proves at least as much. Reverts, in this order, `UnknownCheckpoint`, `InvalidSignerEpoch`,
+    /// `NoSigner`, `ChallengeWindowOpen` or `CheckpointHeld`.
     function claimRoot(uint64 seq) public view returns (bytes32) {
         return checkpointStore.claimRoot(seq);
     }
@@ -861,11 +865,11 @@ contract Vault is ReentrancyGuardTransient {
         return block.timestamp >= uint256(lastCheckpointAt()) + staleAfter;
     }
 
-    /// @notice Starts the exit against the latest checkpoint whose challenge window has passed, once it
-    /// was posted `exitPeriod` ago (`CheckpointStore.exitCheckpoint`), and freezes it as the exit's; anyone
-    /// may call it, and it is permanent. `terms` and `siblings` prove the root's exit terms leaf; with no
-    /// checkpoint past its window, they are ignored, the period counts from the vault's deployment, and
-    /// every deposit is refunded. The ids below the cursor the root does not hold are as few as a
+    /// @notice Starts the exit against the latest settled checkpoint, once the latest checkpoint whose challenge
+    /// window has passed, held or not, was posted `exitPeriod` ago (`CheckpointStore.exitCheckpoint`), and freezes it
+    /// as the exit's; anyone may call it, and it is permanent. `terms` and `siblings` prove the root's exit terms leaf;
+    /// with no checkpoint settled, they are ignored, and every deposit is refunded; with none past its window, the
+    /// period counts from the vault's deployment. The ids below the cursor the root does not hold are as few as a
     /// reorganisation the engine was still applying leaves, at most 64.
     function startExit(ExitVerifier.ExitTerms calldata terms, bytes32[] calldata siblings) external {
         if (exitStartedAt != 0) revert ExitActive();

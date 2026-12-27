@@ -24,8 +24,8 @@ use crate::test_support::wait_for;
 /// The withdrawal, in whole USDC.
 const AMOUNT: i64 = 1_000;
 
-/// A withdrawal the vault paid: the account, its approval's nonce, and the claim that paid it.
-pub(super) struct Paid {
+/// A withdrawal the vault paid, or that its claim pays: the account, its approval's nonce, and the claim.
+pub(in crate::custody::tests::election_scenario) struct Paid {
     pub account: Address,
     pub nonce: u64,
     pub claim: withdrawCall,
@@ -35,6 +35,17 @@ pub(super) struct Paid {
 /// chain and the node past the store's challenge window of `window` seconds, and claims the authorization the node
 /// signs on the vault, which pays it.
 pub(super) async fn pay(chain: &Chain, node: &mut Node, window: u64) -> Paid {
+    let authorized = authorize(chain, node, window).await;
+    claim(chain, &authorized).await;
+    authorized
+}
+
+/// `pay`'s steps up to the authorization the node signs, unclaimed: the claim pays once sent (`claim`).
+pub(in crate::custody::tests::election_scenario) async fn authorize(
+    chain: &Chain,
+    node: &mut Node,
+    window: u64,
+) -> Paid {
     let key = SigningKey::from_slice(&[0x7b; 32]).expect("a trader key");
     let account = eip712::address(key.verifying_key());
     super::super::super::operator_share::declare(node, &key).await;
@@ -68,15 +79,19 @@ pub(super) async fn pay(chain: &Chain, node: &mut Node, window: u64) -> Paid {
         }
     })
     .await;
-    let claim = claim_of(&signed);
-    let before = chain.view(chain.usdc, super::artefacts::balanceOfCall { account: Address::from(account.0) }).await;
+    Paid { account: Address::from(account.0), nonce, claim: claim_of(&signed) }
+}
+
+/// Sends `authorized`'s claim to the vault, which pays it.
+pub(in crate::custody::tests::election_scenario) async fn claim(chain: &Chain, authorized: &Paid) {
+    let (account, claim) = (authorized.account, &authorized.claim);
+    let before = chain.view(chain.usdc, super::artefacts::balanceOfCall { account }).await;
     let at = (chain.latest_timestamp().await + 1).max(claim.withdrawal.issuedAt);
     chain.next_block_at(at).await;
     chain.send(chain.accounts[1], chain.vault, claim.abi_encode()).await;
-    let after = chain.view(chain.usdc, super::artefacts::balanceOfCall { account: Address::from(account.0) }).await;
+    let after = chain.view(chain.usdc, super::artefacts::balanceOfCall { account }).await;
     let units = crate::withdrawals::token_units(Fixed::from_int(AMOUNT)).expect("whole USDC");
     assert_eq!(after - before, units, "the vault paid the withdrawal");
-    Paid { account: Address::from(account.0), nonce, claim }
 }
 
 /// Requests a withdrawal of `AMOUNT` on `node`, signed by `key`: the approval's nonce.

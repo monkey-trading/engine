@@ -268,10 +268,13 @@ which. A tail's pieces are under `tail/`.
   challenge window and `archive.lag_alert`.
 
 Every trading server builds a range's bytes the same way from its own copy. It uploads the range
-only once the vault has finalized a checkpoint past it whose challenge window has passed. No strike
-can invalidate such a checkpoint, so a range never changes once it is uploaded. Two trading servers
-that hold different bytes for one finalized range hold different logs. Otherwise, one object was
-written by a holder of the bucket's keys, or by Cloudflare. Treat it as an incident.
+only once the vault has finalized a settled checkpoint past it. A settled checkpoint is past its
+challenge window, and no challenge holds it or an earlier checkpoint. No strike can invalidate such
+a checkpoint, so a range never changes once it is uploaded.
+
+Two trading servers that hold different bytes for one finalized range hold different logs.
+Otherwise, one object was written by a holder of the bucket's keys, or by Cloudflare. Treat it as an
+incident.
 
 The alert's `object` may be under `snapshots/`, with a `seq` field. The object of a daily snapshot
 then reads back as other bytes than the snapshot's line in this trading server's manifest. The host

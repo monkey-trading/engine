@@ -167,8 +167,14 @@ paying, as [the security model](docs/security-model.md#the-challenge-window-and-
 Withdrawals against checkpoints younger than a day share a cap. The cap is a tenth of the vault's
 USDC in any 24 hours. A withdrawal past the cap waits until its checkpoint is a day old.
 
+A challenge can hold payments longer. Anyone who cannot get the instructions that a checkpoint
+covers can challenge it. Payments against that checkpoint and every later one then wait until the
+trading server publishes those instructions on chain. If it does not do so within the deadline, the
+vault refuses the checkpoint and pauses payments until a later one is settled.
+
 If the enclave stops posting checkpoints for 14 days, anyone can start the vault's exit. The exit
-pays each account what it is owed in the latest checkpoint whose challenge window has ended.
+pays each account what it is owed in the latest settled checkpoint. A checkpoint is settled once its
+challenge window has ended and no challenge holds it or an earlier checkpoint.
 
 MONKEY is a token. Each account claims its MONKEY from the MONKEY minter contract, with a proof
 against one of the vault's checkpoints. Every ten minutes, a fixed amount of MONKEY is distributed

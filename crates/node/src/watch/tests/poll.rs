@@ -124,6 +124,8 @@ pub(super) fn watcher<'a, C: WatchChain>(
         head_rx: tokio::sync::mpsc::unbounded_channel().1,
         chain,
         prover: None,
+        availability: None,
+        observed: None,
     }
 }
 

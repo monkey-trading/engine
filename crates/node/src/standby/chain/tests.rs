@@ -339,14 +339,14 @@ fn segments_of(dir: &Path) -> Vec<std::path::PathBuf> {
 }
 
 /// The chain of the copy in `dir`, as the standby opens it.
-fn chain_of(dir: &Path) -> Chain {
+pub(super) fn chain_of(dir: &Path) -> Chain {
     let mut copied = Chain::new(DOMAIN, AccountId(EnclaveKey::test_key().address()));
     SegmentedLog::open(dir, |entry| copied.record(entry)).unwrap();
     copied
 }
 
 /// What the operator's stream sends from the start of `seq`, as the standby decodes it.
-fn streamed(dir: &Path, seq: u64) -> Vec<(Offset, LogEntry)> {
+pub(super) fn streamed(dir: &Path, seq: u64) -> Vec<(Offset, LogEntry)> {
     log_messages(dir, Offset::start_of(seq))
         .iter()
         .map(|text| {

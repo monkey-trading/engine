@@ -457,9 +457,9 @@ in both cases the trading server stops itself.
   2. If there is no other copy, treat it as an integrity incident, as
      [The books look wrong](incident-response.md#the-books-look-wrong) describes.
 
-- **`vault_exit_started`.** The vault's exit against the latest checkpoint past its challenge window
-  has begun. No checkpoint can follow it, so signed withdrawals, checkpoints and distribution claims
-  have ended for good. Accounts recover their funds with proofs, as
+- **`vault_exit_started`.** The vault's exit against the latest settled checkpoint has begun. No
+  checkpoint can follow it, so signed withdrawals, checkpoints and distribution claims have ended
+  for good. Accounts recover their funds with proofs, as
   [Checkpoints cannot resume](incident-response.md#checkpoints-cannot-resume) describes.
 
 ## How a withdrawal moves

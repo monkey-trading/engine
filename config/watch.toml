@@ -91,3 +91,15 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # recipient = "0x0000000000000000000000000000000000000000"
 # The ETH balance below which `watch_balance_low` warns.
 # min_balance = "0.05"
+
+# The deployment's `Availability` contract, whose published ranges the copy is held to, and with `[challenger]` the
+# account the watcher bonds its challenges from: optional, and absent here, where the dev deployment has none.
+# [availability]
+# contract = "0x..."
+# How long the copy may lack a posted checkpoint's commands, from the posting and from the poll that first found the
+# copy short, before the watcher challenges.
+# grace = "5m"
+# [availability.challenger]
+# A file holding the challenger's private key in hex, funded with ether for gas and USDC for the capped bond: an account
+# apart from `[prove]`'s, which the watcher refuses to share.
+# key_file = "data/watch-challenger.key"

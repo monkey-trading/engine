@@ -44,6 +44,9 @@ pub struct WatchConfig {
     /// collects the rewards of its proofs; absent, it only pages.
     #[serde(default)]
     pub prove: Option<ProveSection>,
+    /// The `Availability` contract whose published ranges the copy is held to, and, with a challenger, the ranges the
+    /// watcher challenges; none when absent.
+    pub availability: Option<crate::watch::availability::AvailabilityWatch>,
 }
 
 /// What a watcher that proves needs: the fault proof contract, its own submitting account and where its rewards go.
@@ -161,6 +164,9 @@ impl WatchConfig {
             "follow.danger_accept_invalid_certs needs --allow-mock, and is refused in a production build"
         );
         self.alerts.outbox.validate().context("alerts.outbox")?;
+        if let Some(availability) = &self.availability {
+            availability.validate()?;
+        }
         // A watcher runs outside the enclave, so no bundle delivers a secret to it.
         for route in [&self.alerts.critical, &self.alerts.warning].into_iter().flatten() {
             ensure!(

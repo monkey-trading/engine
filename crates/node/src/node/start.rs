@@ -100,12 +100,11 @@ pub(super) async fn serve_node(
             None => keys::attested(cfg, start, metrics, handed.as_ref().and_then(|handed| handed.reached)).await?,
         };
         let keys::Keys { enclave: key, tls, store, attestor, attestation } = keys;
-        // A takeover's first start under the new signer cuts the log to the vault's finalized
-        // anchor: checkpoints the outgoing key signed but the vault never accepted are published
-        // history the standby kept, but once this key is the vault's signer those signatures are
-        // unpostable, and writable recovery admits only what the vault accepted. A replica ends at the
-        // checkpoint its predecessor signed with this key, and its start reads no log. A cut that drops
-        // commands is a rollback, which the start records before any other command.
+        // A takeover's first start under the new signer cuts the log to the vault's finalized anchor: checkpoints the
+        // outgoing key signed but the vault never accepted are published history the standby kept, but once this key is
+        // the vault's signer those signatures are unpostable, and writable recovery admits only what the vault
+        // accepted. A replica ends at the checkpoint its predecessor signed with this key, and its start reads no log.
+        // A cut that drops commands is a rollback, which the start records before any other command.
         let mut rollback = None;
         if replica.is_none() {
             rollback = keys::cut_to_finalized_anchor(cfg, &key).await?;
@@ -330,6 +329,7 @@ pub(super) async fn serve_node(
         let trusted = || trusted_time::TrustedClock::new(clock.clone(), samples_rx.clone(), cfg.time.max_drift);
         let final_signer = promoted.map(|_| AccountId(key.address()));
         let struck = liveness::spawn_checkpoints(&mut tasks, checkpoint_setup, &tx, recovery, final_signer);
+        crate::availability::spawn(cfg, manifest_rx.clone(), &mut tasks)?;
         let released = log_heads_setup.as_ref().map(|setup| setup.released.subscribe());
         if let Some(setup) = log_heads_setup {
             tasks.spawn(setup.spawn(tx.clone(), trusted()));

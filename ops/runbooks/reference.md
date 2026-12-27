@@ -78,6 +78,7 @@ export CONFIG=node.toml                 # the configuration the running release 
 export VAULT=0x...                      # custody.vault
 export MINTER=0x...                     # custody.evm.minter
 export LOG_HEADS=0x...                  # log_heads.contract, if configured
+export AVAILABILITY=0x...               # availability.contract, if configured
 export REGISTRY=0x...                   # custody.evm.staking.registry.contract
 export USDC=0x...                       # custody.evm.usdc
 export TIMELOCK=0x...                   # the vault's governance(): cast call $VAULT 'governance()(address)'
@@ -746,9 +747,9 @@ once its block is `finalized`.
 These deadlines count from the vault's last accepted checkpoint, `lastCheckpointAt()`. The exception
 is `exitPeriod`.
 
-`exitPeriod` counts from the posting of the latest checkpoint whose challenge window has passed.
-That is the last value that the checkpoint store's `latestPastWindow()` gives. A checkpoint
-therefore holds the exit off only once its window has passed.
+`exitPeriod` counts from the posting of the latest checkpoint whose challenge window has passed,
+whether or not a challenge holds it. The checkpoint store's `exitDueAt(exitPeriod)` gives when it
+ends. A checkpoint therefore holds the exit off only once its window has passed.
 
 The table gives each deadline's launch value. The contract's own value is the one that applies, so
 read it.
@@ -758,7 +759,7 @@ read it.
 | `staleAfter`, 1 day at launch | The vault rejects every deposit, including house capital, until a checkpoint is posted. | `cast call $VAULT 'staleAfter()(uint64)' --rpc-url $RPC` |
 | The liveness timeout, 3 days | While rotation is on, anyone may promote the top standby, as [Running as a standby](standby.md) describes. | `cast call $REGISTRY 'parameters()(uint64,uint64,uint16,uint16,uint16,uint256,uint64)' --rpc-url $RPC`, whose last value is the timeout |
 | The timelock's delay, 3 days | Any governance fix, including `setSigner`, takes at least this long to run. | `cast call $TIMELOCK 'getMinDelay()(uint256)' --rpc-url $RPC` |
-| `exitPeriod`, 14 days | Anyone may start the permanent exit against the latest checkpoint past its challenge window, which the vault then keeps as `exitSeq` and `exitRoot`. Signed withdrawals, checkpoints and distribution claims then stop for good. | `cast call $VAULT 'exitPeriod()(uint64)' --rpc-url $RPC` |
+| `exitPeriod`, 14 days | Anyone may start the permanent exit against the latest settled checkpoint, which the vault then keeps as `exitSeq` and `exitRoot`. Signed withdrawals, checkpoints and distribution claims then stop for good. | `cast call $VAULT 'exitPeriod()(uint64)' --rpc-url $RPC` |
 
 **A recovery that needs the timelock must start early enough for the delay to run out before
 `exitPeriod`.** [Checkpoints cannot resume](incident-response.md#checkpoints-cannot-resume) says

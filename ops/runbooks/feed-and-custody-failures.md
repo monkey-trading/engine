@@ -21,6 +21,7 @@ trading server a node.
 - [Trusted time](#trusted-time)
 - [Custody RPC providers](#custody-rpc-providers)
 - [Checkpoint endpoint](#checkpoint-endpoint)
+- [Availability challenges](#availability-challenges)
 - [The access source](#the-access-source)
 - [How a price exists](#how-a-price-exists)
 
@@ -993,6 +994,63 @@ interval, so the alert fires after one heartbeat interval.
 
 **When to escalate.** Tell the owner when the endpoint is gone for good, because the replacement is
 a release and the deadlines above are running.
+
+## Availability challenges
+
+Use this procedure when `availability_challenged` or `availability_unanswered` fires.
+
+Anyone who cannot get part of the log a checkpoint commits to can challenge it on the `Availability`
+contract. The challenge names one range of the checkpoint's instructions and holds the checkpoint
+and every later one, so payments against them wait.
+
+The trading server answers a challenge of its own checkpoint at once. It publishes the range from a
+third relayer, `availability.relayer`, through the checkpoint endpoint, and that relayer pays the
+gas. A range of 1 MiB takes about 12 transactions and 21 million gas, about $0.60 at Arbitrum One's
+prices of December 2026.
+
+The relayer must differ from the checkpoint and log-head relayers and from the liveness caller. No
+alert watches its balance. Keep it funded for a few ranges at a hundred times today's gas price,
+about 0.05 ether.
+
+A lost challenge's bond pays the relayer for its gas, at a fixed rate per byte, through the bond
+escrow. The escrow credits the relayer, and anyone can pay the credit out with
+`BondEscrow.claim(<relayer>)`.
+
+The deadline is 2 hours from the challenge at launch. `availability_unanswered` fires at half of it.
+If the range is not published by then, anyone can strike the checkpoint. A strike retires the
+signer, pauses payments and slashes the named member's self-bond, as
+[A checkpoint was struck](incident-response.md#a-checkpoint-was-struck) describes.
+
+1. Find the challenge:
+
+   ```shell
+   cast call $AVAILABILITY 'challengeOf(uint256)((address,uint64,uint32,uint64,uint64,uint64,uint16,uint8,bool,uint64,uint64,uint64,uint256,bytes32,bytes32,bytes32))' <challenge> --rpc-url $RPC
+   ```
+
+   `<challenge>` is the alert's `challenge` field. The answer's eighth field is the status, `1`
+   while open, and the fourth is the deadline in Unix seconds.
+
+2. Check the relayer's balance:
+
+   ```shell
+   cast balance <relayer> --rpc-url <checkpoint endpoint> --ether
+   ```
+
+   `<relayer>` is `availability.relayer`. The command prints its balance in ether.
+
+3. Fund the relayer, or restore the endpoint, as in [Checkpoint endpoint](#checkpoint-endpoint). The
+   trading server reads where its publication stands on chain at each poll and goes on from there.
+
+   **Changes the live system.** Funding the relayer is a transfer, and the owner must approve it.
+
+4. If the trading server logs that the challenge names a checkpoint its log does not hold, it cannot
+   answer it. A checkpoint the vault holds that this log does not is not this trading server's
+   history. Treat it as an incident, as [Incident response](incident-response.md) describes.
+
+**How to tell it is resolved.** The challenge's status is no longer `1`, and both alerts resolve.
+
+**When to escalate.** Tell the owner at once when `availability_unanswered` fires, because a strike
+follows at the deadline.
 
 ## The access source
 

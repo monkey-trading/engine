@@ -4,6 +4,7 @@ pragma solidity 0.8.36;
 import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
 import {TimelockController} from "@openzeppelin-contracts/governance/TimelockController.sol";
 
+import {CheckpointHolds} from "../../src/CheckpointHolds.sol";
 import {CheckpointStore} from "../../src/CheckpointStore.sol";
 import {PqVerifier} from "../../src/PqVerifier.sol";
 import {Vault} from "../../src/Vault.sol";
@@ -18,10 +19,12 @@ uint64 constant CHALLENGE_WINDOW = 60 minutes;
 uint16 constant YOUNG_CAP_BPS = 10_000;
 // How long a checkpoint is young in the vault tests: production's day.
 uint64 constant YOUNG_FOR = 1 days;
+// The holds of a vault whose checkpoints no challenge holds, which the vault tests deploy unless they test holds.
+CheckpointHolds constant NO_HOLDS = CheckpointHolds(address(0));
 
-/// @notice The checkpoint store's terms the vault tests deploy with.
+/// @notice The checkpoint store's terms the vault tests deploy with, naming no holds.
 function checkpointTerms() pure returns (CheckpointStore.Terms memory) {
-    return CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, YOUNG_CAP_BPS, YOUNG_FOR);
+    return CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, YOUNG_CAP_BPS, YOUNG_FOR, NO_HOLDS);
 }
 
 /// @notice A vault under the vault tests' terms and no dispute contract. A deployment that reverts ends its test, so a

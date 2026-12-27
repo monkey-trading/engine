@@ -403,14 +403,14 @@ needs a host, a built and approved release, an archive mirror that it can read, 
 operator's admin key, and the people who can sign the timelock calls.
 
 1. Check the clock. The `exitPeriod` counts from the posting of the latest checkpoint whose
-   challenge window has passed, which is the last value that `latestPastWindow()` prints. Each
-   timelock step takes 3 days. If the exit would start first, the owner decides whether to let it
-   start.
+   challenge window has passed, whether or not a challenge holds it. The checkpoint store's
+   `exitDueAt(exitPeriod)` gives when it ends. Each timelock step takes 3 days. If the exit would
+   start first, the owner decides whether to let it start.
 
    ```shell
-   cast call $(cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC) \
-     'latestPastWindow()(bool,uint64,bytes32,uint64)' --rpc-url $RPC
-   cast call $VAULT 'exitPeriod()(uint64)' --rpc-url $RPC
+   STORE=$(cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC)
+   PERIOD=$(cast call $VAULT 'exitPeriod()(uint64)' --rpc-url $RPC | cut -d' ' -f1)
+   cast call $STORE 'exitDueAt(uint64)(uint256)' "$PERIOD" --rpc-url $RPC
    cast call $TIMELOCK 'getMinDelay()(uint256)' --rpc-url $RPC
    ```
 

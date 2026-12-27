@@ -139,8 +139,6 @@ contract StrikeTest is WithdrawalTest {
             assertEq(store.payableFrom(seq), 0);
             assertEq(store.uncappedFrom(seq), 0);
             vm.expectRevert(CheckpointStore.UnknownCheckpoint.selector);
-            store.rootAt(seq);
-            vm.expectRevert(CheckpointStore.UnknownCheckpoint.selector);
             store.paymentRoot(seq, false);
         }
         assertTrue(store.hasCheckpointAt(20) && store.hasCheckpointAt(10));

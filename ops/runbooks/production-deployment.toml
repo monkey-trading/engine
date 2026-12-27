@@ -166,6 +166,16 @@ inconclusive_forfeit_bps = 2000 # 20%
 max_multiple = 8 # each bond reaches at most eight times its base
 halving_period = 2592000 # 30 days
 
+# `Availability`'s constructor (deploy-and-rollback.md, "Deploy the holds and availability challenges"), after the launch
+# vault and the bond escrow: the seconds from a challenge's opening by which its range must be published, and the USDC
+# base units a lost bond pays its publisher per byte of its publication's calldata. The deadline is #1675's interim
+# value (owner, 2026-12-16), and the gas rate covers about 100 times the publication's measured cost at Arbitrum One's
+# prices of 2026-12-14 (research/watcher-calibration, "Chain limits and costs"); both are interim values that stand
+# until the watcher calibration study (#1683) sizes them, and neither can change once the contract is deployed.
+[availability]
+deadline = 7200 # 2 hours
+gas_rate = 64 # USDC base units per calldata byte, about $67 a MiB
+
 # The vault's ML-DSA-65 verifier as deployed ("Deploy the contracts", step 2): each part's address and the commit of
 # `main` that built it. A repoint's reviewer builds each part the repoint keeps at the commit recorded here, and
 # each part it deploys at the fix's commit, to compare its code; the repoint then records the parts it deployed

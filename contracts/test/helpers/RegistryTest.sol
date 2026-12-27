@@ -4,6 +4,8 @@ pragma solidity 0.8.36;
 import {stdStorage, StdStorage} from "forge-std/Test.sol";
 import {GovernanceTest} from "./GovernanceTest.sol";
 
+import {CheckpointHolds} from "../../src/CheckpointHolds.sol";
+import {CheckpointStore} from "../../src/CheckpointStore.sol";
 import {FaultProof} from "../../src/FaultProof.sol";
 import {MonkeyMinter} from "../../src/MonkeyMinter.sol";
 import {MonkeyToken} from "../../src/MonkeyToken.sol";
@@ -63,8 +65,14 @@ abstract contract RegistryTest is GovernanceTest {
         MockUSDC usdc_ = new MockUSDC();
         // The fault proof names the vault the next deployment makes, which names it among its dispute contracts.
         faultProof = new FaultProof(Vault(vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 1)));
-        address[] memory disputes = new address[](1);
+        address[] memory more = _moreDisputes();
+        address[] memory disputes = new address[](1 + more.length);
         disputes[0] = address(faultProof);
+        for (uint256 i; i < more.length; ++i) {
+            disputes[1 + i] = more[i];
+        }
+        CheckpointStore.Terms memory terms = checkpointTerms();
+        terms.holds = _vaultHolds();
         vault = Vaults.deploy(
             usdc_,
             makeAddr("enclave"),
@@ -75,7 +83,7 @@ abstract contract RegistryTest is GovernanceTest {
             7 days,
             3 days,
             1 days,
-            checkpointTerms(),
+            terms,
             disputes
         );
         require(address(faultProof.vault()) == address(vault), "the fault proof names the vault");
@@ -97,6 +105,17 @@ abstract contract RegistryTest is GovernanceTest {
         while (uint256(keccak256(abi.encode(address(1), nonceSlot))) != found) {
             require(++nonceSlot < 100, "authorizationNonce is not a mapping in the first slots");
         }
+    }
+
+    /// @dev The dispute contracts the vault names besides the fault proof, at addresses a suite deploys them at later:
+    /// none unless a suite names some. It deploys nothing, so the vault's address stays the one predicted.
+    function _moreDisputes() internal virtual returns (address[] memory) {
+        return new address[](0);
+    }
+
+    /// @dev The vault's holds, at the address a suite deploys them at later: none unless a suite names them.
+    function _vaultHolds() internal virtual returns (CheckpointHolds) {
+        return CheckpointHolds(address(0));
     }
 
     /// @dev Has the timelock name the vault for the registry to follow, with no schedule: a registration checks its

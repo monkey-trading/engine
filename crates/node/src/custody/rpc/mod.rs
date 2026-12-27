@@ -67,20 +67,16 @@ sol! {
     function schedule() external view returns (address);
 }
 
+mod availability;
 mod checkpoints;
 mod decode;
 mod heads;
 pub(super) use decode::decode_count;
+/// Historical vault events cannot authenticate a trader's funding address.
+pub(super) mod legacy;
 mod record;
 mod staking;
 pub(crate) mod transactions;
-/// Historical vault events cannot authenticate a trader's funding address.
-pub(super) mod legacy {
-    use alloy::sol;
-    sol! {
-        event Deposited(uint256 indexed id, address indexed account, uint256 amount);
-    }
-}
 
 pub struct VaultRpc {
     client: RpcClient,

@@ -43,6 +43,28 @@ pub(crate) fn command_identity(command: &CommandEntry) -> anyhow::Result<Identit
     }
 }
 
+/// The canonical bytes of `command` that its identity hashes, the seal spelt as its writer spells it, and whether they
+/// hash in chunks (a v2 seal): what an availability publication carries for the command.
+/// Error cases:
+/// - as `command_digest`
+pub(crate) fn canonical_entry(command: &CommandEntry) -> anyhow::Result<(Vec<u8>, bool)> {
+    let chunked = command.seal.as_ref().is_some_and(|seal| seal.is_v2());
+    let bytes = match command.seal.as_ref().map(|seal| seal.respelt()).transpose()?.flatten() {
+        Some(seal) => serde_json::to_vec(&CommandEntry { seal: Some(seal), ..command.clone() }),
+        None => serde_json::to_vec(command),
+    }
+    .context("encoding the canonical command entry")?;
+    Ok((bytes, chunked))
+}
+
+/// The identity of `bytes`, a command's canonical entry, hashed in chunks when `chunked`, as `identity_of` hashes the
+/// entry it encodes.
+pub(crate) fn identity_of_bytes(bytes: &[u8], chunked: bool) -> Identity {
+    let mut writer = HashWriter::new(chunked);
+    writer.write_all(bytes).expect("hashing writes nothing that can fail");
+    Identity { digest: writer.hash.finalize().into(), len: writer.len }
+}
+
 /// Whether `a` and `b` are the same command, as the command prefix reads them: one whose seal a copy
 /// spells otherwise is its writer's. A command whose identity cannot be computed is no other's.
 pub(crate) fn same_command(a: &CommandEntry, b: &CommandEntry) -> bool {
@@ -240,6 +262,31 @@ mod tests {
         assert_ne!(respelt, command(1), "the copy spells the seal as its writer does");
         assert!(same_command(&respelt, &command(1)), "a respelt seal makes another command");
         assert!(!same_command(&command(2), &command(1)), "another command is the same");
+    }
+
+    /// A command's canonical entry hashes to its identity, chunked for a v2 seal and whole for a v1 one, and its seal
+    /// is spelt as its writer spells it, so a copy that spells it otherwise publishes the writer's bytes.
+    #[test]
+    fn a_canonical_entry_hashes_to_the_commands_identity() {
+        let key = crate::tee::EnclaveKey::test_key();
+        let domain = crate::log::CheckpointDomain { chain_id: 31_337, vault: AccountId([0; 20]) };
+        for v2 in [false, true] {
+            let mut command = CommandEntry {
+                seal: None,
+                sequenced: Sequenced { seq: 4, ts: 9, cmd: Command::Tick },
+                events: Some(vec![Event::AdminRejected { reason: "y".repeat(2 * COMMAND_CHUNK) }]),
+            };
+            let link = B256::from([4; 32]);
+            command.seal =
+                Some(if v2 { key.seal_command_v2(domain, 4, 1, link) } else { key.seal_command(domain, link) });
+            let (bytes, chunked) = canonical_entry(&command).unwrap();
+            assert_eq!(chunked, v2);
+            assert_eq!(identity_of_bytes(&bytes, chunked), command_identity(&command).unwrap());
+            let mut respelt = command.clone();
+            let seal = respelt.seal.as_mut().unwrap();
+            seal.signature = format!("0x{}", seal.signature.trim_start_matches("0x").to_uppercase());
+            assert_eq!(canonical_entry(&respelt).unwrap().0, bytes, "the writer's spelling");
+        }
     }
 
     /// A command with a v2 seal hashes as `engine.log.command.v2` chains its 64 KiB chunks: one hash for an

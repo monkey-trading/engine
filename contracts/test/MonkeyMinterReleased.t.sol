@@ -9,7 +9,7 @@ import {MonkeyToken} from "../src/MonkeyToken.sol";
 import {Vault} from "../src/Vault.sol";
 import {GovernanceTest} from "./helpers/GovernanceTest.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
-import {STAMP_TOLERANCE, YOUNG_CAP_BPS, YOUNG_FOR, postNextCheckpoint} from "./helpers/CheckpointSigning.sol";
+import {NO_HOLDS, STAMP_TOLERANCE, YOUNG_CAP_BPS, YOUNG_FOR, postNextCheckpoint} from "./helpers/CheckpointSigning.sol";
 import {Vaults} from "./helpers/Vaults.sol";
 
 /// The minter mints no more, in total, than the engine's schedule has released by the block's time.
@@ -236,7 +236,7 @@ contract MonkeyMinterReleasedTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            CheckpointStore.Terms(STAMP_TOLERANCE, WINDOW, YOUNG_CAP_BPS, YOUNG_FOR),
+            CheckpointStore.Terms(STAMP_TOLERANCE, WINDOW, YOUNG_CAP_BPS, YOUNG_FOR, NO_HOLDS),
             new address[](0)
         );
     }

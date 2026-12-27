@@ -35,7 +35,8 @@ pub use binary_vol::{BinaryVolSection, BinaryVolUnderlying};
 pub use carry::CarrySection;
 pub use tee::TeeSection;
 mod access;
-pub use access::AccessSection;
+mod availability;
+pub use self::{access::AccessSection, availability::AvailabilitySection};
 mod archive;
 pub use archive::ArchiveSection;
 mod daily_snapshots;
@@ -144,6 +145,7 @@ pub struct NodeConfig {
     pub log_heads: Option<LogHeadsSection>,
     /// A rotation-set member's liveness caller (#595), which witnesses, promotes and relays heads.
     pub liveness: Option<LivenessSection>,
+    pub availability: Option<AvailabilitySection>,
     pub feeds: FeedsSection,
     pub time: TimeSection,
     pub history: HistorySection,

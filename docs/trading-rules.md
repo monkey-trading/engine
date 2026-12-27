@@ -849,6 +849,14 @@ withdrawal, a USDC distribution or a MONKEY claim is paid only once the checkpoi
 against was posted 60 minutes ago. That hour is the checkpoint's challenge window, in which a false
 checkpoint can be stopped.
 
+A payment also waits while a challenge holds its checkpoint or an earlier one. Anyone who cannot get
+the instructions that a checkpoint covers can make such a challenge. It ends once the trading server
+publishes those instructions on chain, and the payment is then made.
+
+If they are not published within the deadline, two hours at launch, the vault refuses the
+checkpoint. Payments then wait until a checkpoint of the next operator key is settled, and the
+trading server signs each unpaid authorisation again.
+
 Withdrawals and USDC distributions proven against checkpoints younger than a day share a cap of a
 tenth of the vault's USDC in any 24 hours. A payment past the cap waits until its checkpoint is a
 day old, and is then paid whatever its size.
@@ -873,7 +881,8 @@ checkpoint is a day old, `uncapped_from`.
 
 If the enclave stops posting checkpoints, the vault stops accepting deposits after one day. Once the
 latest checkpoint past its challenge window was posted 14 days ago, anyone can start the vault's
-exit against that checkpoint.
+exit. The exit takes the latest checkpoint past its challenge window, unless a challenge holds that
+checkpoint or an earlier one. It then takes the latest checkpoint before the first one held.
 
 Each account then has 30 days to register the amount that it is owed in the checkpoint's state. That
 amount includes its equity at the checkpoint's prices and any unpaid withdrawals. The vault then

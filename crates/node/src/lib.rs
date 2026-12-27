@@ -13,6 +13,7 @@ pub mod admin;
 mod alerts;
 mod api;
 mod archive;
+mod availability;
 pub use archive::{LocalLog, PublishedLog};
 pub(crate) mod authenticated;
 mod benchmarks;
@@ -88,3 +89,13 @@ pub use verify::{
     load_attestation, load_relayed_collateral, parse_challenge_arg, reconcile_signer, verify_attestation,
     verify_attestation_files, verify_frames_file, verify_response_files,
 };
+
+/// `engine replay --published`: checks the log at `log` against the ranges published on chain in the directory
+/// `published`, as `engine watch` keeps them, and prints how many commands matched.
+/// Error cases:
+/// - the log or a published file cannot be read, or a command differs from the published one at its seq
+pub fn check_published(log: &std::path::Path, published: &std::path::Path) -> anyhow::Result<()> {
+    let compared = availability::published::check_log(log, published)?;
+    println!("published on chain: {compared} commands match the ranges published");
+    Ok(())
+}

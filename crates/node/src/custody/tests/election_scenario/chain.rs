@@ -9,7 +9,6 @@ use std::time::Duration;
 use alloy::primitives::{Address, B256, Bytes, U64, U256};
 use alloy::rpc::client::RpcClient;
 use alloy::rpc::types::{TransactionReceipt, TransactionRequest};
-use alloy::sol;
 use alloy::sol_types::{SolCall, SolValue};
 use serde_json::{Value, json};
 use tokio::time::sleep;
@@ -22,59 +21,16 @@ use crate::checkpoints::scenario::{Anvil, deploy, transact};
 use crate::config::FinalityTag;
 use crate::tee::EnclaveKey;
 
+mod abi;
+pub(super) use abi::*;
+pub(super) mod availability;
+pub(super) use availability::Deployed as AvailabilityContracts;
 mod proxies;
 pub(super) use proxies::proxies;
 mod registration;
 
 /// The handover endpoint a candidate registers when its scenario runs no listener.
 const UNSERVED_ENDPOINT: &str = "127.0.0.1:9443";
-
-sol! {
-    struct InitialOperator { address adminKey; bytes32 adminPqKeyId; bytes launchDigest; bytes32 configHash; }
-    struct Parameters {
-        uint64 epochLength;
-        uint64 finalityMargin;
-        uint16 eligibilityBps;
-        uint16 quorumBps;
-        uint16 maxCandidates;
-        uint256 minSelfBond;
-        uint64 livenessTimeout;
-    }
-    struct Registration {
-        address adminKey;
-        bytes adminPqKey;
-        address enclave;
-        uint256 bond;
-        bytes launchDigest;
-        bytes32 configHash;
-        string apiHostname;
-        string handoverEndpoint;
-    }
-    struct Operator { address candidate; address adminKey; bytes32 adminPqKeyId; bytes32 release; uint64 since; }
-    struct Delegation { address candidate; uint256 amount; }
-    function monkey() external view returns (address);
-    function staking() external view returns (address);
-    function mint(address to, uint256 amount) external;
-    function approve(address spender, uint256 amount) external returns (bool);
-    function stake(uint256 amount) external;
-    function startUnstake(uint256 amount) external;
-    function delegate(address candidate, uint256 amount) external;
-    function undelegate(address candidate, uint256 amount) external;
-    function redelegate(address from, address to, uint256 amount) external;
-    function delegationsOf(address account) external view returns (Delegation[]);
-    function register(Registration registration, bytes signature, bytes pqSignature) external;
-    function setReleaseApproval(address candidate, bytes launchDigest, bytes32 configHash, bool approved) external;
-    function setRotation(bool enabled) external;
-    function closeEpoch() external returns (uint64);
-    function setParameters(Parameters parameters) external;
-    function votes(address candidate) external view returns (uint256);
-    function operatorInEffect() external view returns (Operator);
-    function depositToHouse(uint256 amount) external returns (uint256);
-    function depositFor(address account, uint256 amount) external returns (uint256);
-    function schedule(address target, uint256 value, bytes data, bytes32 predecessor, bytes32 salt, uint256 delay) external;
-    function execute(address target, uint256 value, bytes payload, bytes32 predecessor, bytes32 salt) external payable;
-    error SelfBondLocked(uint256 locked);
-}
 
 /// The local chain and the contracts the scenario deployed.
 pub(super) struct Chain {
@@ -118,6 +74,9 @@ pub(super) struct Chain {
     /// Whether a node over this chain names the operator's ML-DSA-65 key, so its log runs the latest version, on which
     /// the registry's elections, installations and turns hand over their admin key pairs (`V111`).
     pub(super) hybrid_operator: bool,
+    /// The vault's holds, bond escrow, availability contract and log heads, on a chain started with
+    /// `start_with_availability`.
+    pub(super) availability: Option<AvailabilityContracts>,
     salts: u64,
 }
 
@@ -126,7 +85,7 @@ impl Chain {
     /// the timelock, the vault with its MONKEY, and the registry, with `deployer_key`'s pair, its address and its
     /// ML-DSA-65 twin (`PqKey::twin`), the operator in effect.
     pub(super) async fn start(enclave: &EnclaveKey, deployer_key: &k256::ecdsa::SigningKey) -> Self {
-        Self::launch(enclave, deployer_key, (DEPLOYER_DIGEST, FinalityTag::Latest), 1).await
+        Self::launch(enclave, deployer_key, (DEPLOYER_DIGEST, FinalityTag::Latest), (1, false)).await
     }
 
     /// `start`, with a vault whose checkpoint store's challenge window is `window` seconds, for a scenario that
@@ -136,7 +95,17 @@ impl Chain {
         deployer_key: &k256::ecdsa::SigningKey,
         window: u64,
     ) -> Self {
-        Self::launch(enclave, deployer_key, (DEPLOYER_DIGEST, FinalityTag::Latest), window).await
+        Self::launch(enclave, deployer_key, (DEPLOYER_DIGEST, FinalityTag::Latest), (window, false)).await
+    }
+
+    /// `start_with_window`, with a vault that names its holds and an availability contract over a bond escrow among
+    /// its dispute contracts (`availability`).
+    pub(super) async fn start_with_availability(
+        enclave: &EnclaveKey,
+        deployer_key: &k256::ecdsa::SigningKey,
+        window: u64,
+    ) -> Self {
+        Self::launch(enclave, deployer_key, (DEPLOYER_DIGEST, FinalityTag::Latest), (window, true)).await
     }
 
     /// `start`, with `operator_key` the operator in effect running the release `digest`, and Anvil
@@ -147,14 +116,14 @@ impl Chain {
         operator_key: &k256::ecdsa::SigningKey,
         digest: [u8; 48],
     ) -> Self {
-        Self::launch(enclave, operator_key, (digest, FinalityTag::Finalized), 1).await
+        Self::launch(enclave, operator_key, (digest, FinalityTag::Finalized), (1, false)).await
     }
 
     async fn launch(
         enclave: &EnclaveKey,
         deployer_key: &k256::ecdsa::SigningKey,
         (digest, release_tag): ([u8; 48], FinalityTag),
-        window: u64,
+        (window, with_availability): (u64, bool),
     ) -> Self {
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         // One slot per epoch: Anvil's finalized block is two below its head.
@@ -187,19 +156,21 @@ impl Chain {
         let (signer_pq, pq_verifier, key_store) =
             crate::checkpoints::scenario::deploy_pq_with_store(&provider, from, enclave.pq_public_key()).await;
         let signer = Address::from(enclave.address());
-        let (tolerance, _, cap, young) =
+        let (tolerance, _, cap, young, _) =
             crate::test_support::checkpoint_terms(crate::test_support::WARPED_STAMP_TOLERANCE);
-        let terms = (tolerance, window, cap, young);
         // The fault proof names the vault the next deployment makes, which names it among its dispute contracts.
         let nonce: U64 = provider.request("eth_getTransactionCount", (from, "pending")).await.unwrap();
         let vault_at = from.create(nonce.to::<u64>() + 1);
+        let plan = availability::Plan::at(with_availability, from, nonce.to());
+        let terms = (tolerance, window, cap, young, plan.holds);
         let fault_proof =
             deploy(&provider, from, "FaultProof.sol/FaultProof.json", &(vault_at,).abi_encode_params()).await;
         let verifiers = (pq_verifier, crate::checkpoints::scenario::exit_verifier_blueprint(&provider).await);
         // The verifiers and the exit's timings, static tuples, encode as their members in a row.
-        let args = (usdc, signer, signer_pq, verifiers, governance, from, exit, terms, vec![fault_proof]);
+        let args = (usdc, signer, signer_pq, verifiers, governance, from, exit, terms, plan.disputes(fault_proof));
         let vault = deploy(&provider, from, "Vault.sol/Vault.json", &args.abi_encode_params()).await;
         assert_eq!(vault, vault_at, "the vault the fault proof names");
+        let availability = plan.deploy(&provider, from, (vault, usdc)).await;
         // The MONKEY period budget, 10 MONKEY, is a development value, not an approved production
         // parameter; it caps MONKEY at 525,600, above the scenario's stakes.
         let schedule = (governance, U256::from(10).pow(U256::from(19)), U256::from(EMISSIONS_START_SECS)).abi_encode();
@@ -228,6 +199,7 @@ impl Chain {
             release_tag,
             carry: None,
             hybrid_operator: false,
+            availability,
             salts: 0,
         };
         chain.monkey = chain.view(minter, monkeyCall {}).await;

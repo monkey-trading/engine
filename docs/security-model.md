@@ -18,6 +18,7 @@ finding.
   - [Withdrawals and the exit](#withdrawals-and-the-exit)
   - [The challenge window and the cap](#the-challenge-window-and-the-cap)
   - [Replay disputes](#replay-disputes)
+  - [Holds and availability challenges](#holds-and-availability-challenges)
   - [Sub-accounts](#sub-accounts)
   - [The vault's governance](#the-vaults-governance)
   - [MONKEY staking and distributions](#monkey-staking-and-distributions)
@@ -2144,7 +2145,8 @@ The vault pays a withdrawal only when all of these hold:
 - its account nonce has not been used;
 - it is presented within 24 hours of signing;
 - a proof shows that its approval is included in an accepted root;
-- that root's checkpoint is past its challenge window;
+- that root's checkpoint is settled, which means its challenge window has passed and no hold is on
+  it or an earlier checkpoint;
 - while the checkpoint is younger than a day, the payment fits the cap, as
   [the challenge window and the cap](#the-challenge-window-and-the-cap) describes.
 
@@ -2175,8 +2177,10 @@ provides this protection.
 ### The exit
 
 Anyone can start the permanent exit once the latest checkpoint past its challenge window was posted
-an exit period ago. The exit period is 14 days at launch. The exit runs against that checkpoint's
-root. A checkpoint still inside its window neither becomes the exit's root nor holds the exit off.
+an exit period ago. The exit period is 14 days at launch. The exit runs against the root of the
+latest settled checkpoint. A checkpoint still inside its window neither becomes the exit's root nor
+holds the exit off. A held checkpoint past its window never becomes the exit's root, but its posting
+still starts the exit period.
 
 The exit ends signed withdrawals and distribution claims, and it ends checkpoints and deposits. It
 registers claims proven against that root during [the claim window](#the-exit-terms).
@@ -2258,9 +2262,13 @@ limits, and nothing changes them after deployment:
 - the share is from one basis point to the whole;
 - the day is longer than the window, and at most 7 days.
 
-The exit takes the latest checkpoint whose window has passed, and its period counts from that
-checkpoint's posting. The exit therefore takes only a checkpoint whose challenge window watchers
-have had in full.
+A checkpoint is settled once its window has passed and no challenge holds it or an earlier
+checkpoint, as [Holds and availability challenges](#holds-and-availability-challenges) describes.
+Only a settled checkpoint pays. The exit takes the latest settled checkpoint, so a root that someone
+could still challenge is never the exit's.
+
+The exit's period counts from the posting of the latest checkpoint whose window has passed, whether
+or not a challenge holds it. A hold alone therefore never brings the exit closer.
 
 The trading server signs each authorization once its checkpoint is final. Its payouts endpoint,
 `/v1/accounts/{address}/payouts`, names, for each authorization, when its checkpoint's window ends,
@@ -2306,9 +2314,11 @@ Known limits:
 - The cap counts neither MONKEY minting, which the minter limits by the emissions released, nor the
   exit's payouts. The exit's payouts ignore withdrawal pauses by design.
 - A proof that one epoch's signing key signed two conflicting artefacts strikes that epoch's
-  checkpoints that are still inside their window, with every checkpoint posted after them. When the
-  strike retires the current signing key, it also pauses withdrawals, distribution claims and claim
-  roots, as [Fault proofs](#fault-proofs) describes.
+  checkpoints that are not settled, with every checkpoint posted after them. When the strike retires
+  the current signing key, it also pauses withdrawals, distribution claims and claim roots, as
+  [Fault proofs](#fault-proofs) describes.
+- An availability challenge holds payments only while a range of a checkpoint's instructions is
+  unpublished.
 - No contract holds a checkpoint's payments by itself when its state root disagrees with a replay of
   the true log. No two signed artefacts contradict such a root, so no fault proof can strike it.
 - Within the window, only the guardian stops a checkpoint with a false state root from paying, by
@@ -2316,9 +2326,9 @@ Known limits:
   claims only.
 - `MonkeyMinter` reads `claimRoot`, which the guardian's pause leaves open. Only retiring the
   signing key also stops MONKEY claims against a checkpoint with a false state root.
-- No contract places a dispute's hold on a checkpoint today. A hold that ends in the checkpoint's
-  favour before the checkpoint is a day old would leave its payments capped for the rest of that
-  day. A hold that ends later would release everything the checkpoint proves at once.
+- A hold that ends in the checkpoint's favour before the checkpoint is a day old leaves its payments
+  capped for the rest of that day. A hold that ends later releases everything the checkpoint proves
+  at once.
 - The holding cost of the [challenge bonds](#challenge-bonds) assumes a dispute ends within about a
   day. A dispute can end 21.5 to 23.5 hours after its checkpoint is posted. With a checkpoint young
   for 24 hours, that leaves half an hour to two and a half hours of capped payments.
@@ -2710,6 +2720,165 @@ each forgery with the error that names it.
   missing ids, in a separate step for each id. Each of those steps is rejected too.
 - A step that reads a trailing-stop peak or a pending markout that the witness left out ends without
   a result, instead of returning an error. Either way, no proof can be made from that witness.
+
+## Holds and availability challenges
+
+The vault's checkpoints commit to the trading server's log, but the log itself lives off chain, in
+the archive and on the trading servers. Anyone who cannot get part of the log that a checkpoint
+commits to can challenge it on chain. The trading server must then publish exactly that part on
+chain before a deadline, or the checkpoint is struck.
+
+**Holds.** A challenge holds the checkpoint it names and every later checkpoint. The vault's dispute
+contracts place holds through `CheckpointHolds`, the vault's record of open holds, which has no
+owner. A dispute contract can hold only a checkpoint inside its challenge window.
+
+A hold lasts until the dispute contract that placed it releases it, however long its challenge takes
+to end, and releasing one hold releases no other. A checkpoint is settled once its window has passed
+and no hold covers it, that is, no hold is on it or on an earlier checkpoint.
+
+The vault pays a withdrawal, a distribution claim or a MONKEY claim only against a settled
+checkpoint. It refuses one inside its window with `ChallengeWindowOpen`, and a held one with
+`CheckpointHeld`. Earlier checkpoints stay payable while a later one is held.
+
+A strike refuses only checkpoints that are not settled, so it never moves back past a checkpoint a
+payment was proven against. The pause a strike starts lifts only once a checkpoint of a later epoch
+is settled.
+
+**The challenge.** A checkpoint's prefix points split the instructions it covers into ranges. A
+point falls after every 1,000th instruction or 1 MiB of log entries, and at every checkpoint entry
+in the log, whether or not the vault took it. The first point is the parent checkpoint's and the
+last is the checkpoint's own. Each checkpoint signs a root over its points.
+
+A challenge names a checkpoint the vault holds inside its window, and one range by its index among
+those points. Anyone may open one through the `Availability` contract by posting the availability
+bond, $5,000 at launch, through the bond escrow [Challenge bonds](#challenge-bonds) describes. Only
+one challenge of a range is open at a time. A range once published is never challenged again.
+
+**The answer.** Anyone answers a challenge by publishing its range. First come the range's two end
+points with their Merkle paths against the checkpoint's points root. Beside them come the paths of
+the root's first point, which must be the parent checkpoint's, and its last, which must be the
+checkpoint's own sequence number and prefix. So no set of points but the checkpoint's own answers.
+An index past the last range names the last range.
+
+Then come the range's log entries, in as many transactions as it takes. Each entry is published as
+the exact bytes the log's command digest hashes, an instruction with its events and its seal. The
+contract rehashes each entry with Arbitrum's SHA-256 precompile and extends the cumulative prefix
+from the range's first point. It hashes an entry sealed in the current format in 64 KiB chunks, and
+an older entry whole.
+
+Each publisher builds a publication of its own, so a publisher that sends other bytes stops no one
+else. A publication stands when the prefix at the range's last instruction equals the committed one.
+A range of 1,000 instructions of 800 bytes took 10 transactions and 16.6 million gas on Arbitrum
+Sepolia. A 1 MiB range took 12 transactions and 20.8 million gas. That was under a dollar a range at
+Arbitrum One's prices of December 2026. The deadline is 2 hours from the challenge at launch.
+
+The trading server answers a challenge of its own checkpoint at once. It publishes from a relayer
+account of its own through its checkpoint endpoint, and never while a call it sent earlier may still
+land. A call sent before a restart can still land late, and leave the publication where its log
+cannot go on. The trading server then fills the publication out to its end, which the contract
+discards, and publishes again.
+
+It raises Warning `availability_challenged` for every open challenge. It raises Critical
+`availability_unanswered` once half the deadline has passed, unless its log holds no entry at the
+checkpoint's sequence number or holds it with another points root.
+
+**The outcome.**
+
+- A publication that stands before the deadline ends the hold and records the range as published.
+  The forfeited bond pays the publisher its gas, 64 USDC base units per byte of its calls' encodings
+  at launch, about $67 a mebibyte. Bytes a call carries past its encoding count for nothing. The
+  rest goes to the member of the rotation set the checkpoint names, or to the publisher when it
+  names none.
+- A challenge whose index, past the last range, names a range published already or named by another
+  open challenge is lost at once. It pays out the same way, the bounding call counted as a
+  publication.
+- If no publication stands by the deadline, anyone can strike the checkpoint. The strike refuses the
+  held checkpoint, every later checkpoint and its epoch's other checkpoints that are not settled. It
+  retires the signing key, pauses payments and promotes the next member, as
+  [Fault proofs](#fault-proofs) describes. The challenger's bond is returned, and the named member's
+  whole self-bond is slashed to the challenger.
+- A publication that stands with an entry whose framing fails strikes the checkpoint at once, with
+  the same outcome.
+- If another dispute strikes the challenged checkpoint first, the challenge closes. Anyone can close
+  it, and an answer or a strike that comes later closes it too. Closing releases its hold and
+  returns its bond.
+
+A range published on chain that matches the commitment is the log's canonical copy of those
+instructions. The log watcher, `engine watch`, reads each published range back from its
+transactions. After three failed polls it pages, tries at longer spaces, and lets the range go
+unread once its checkpoint is settled. It keeps each range it reads back with the checkpoint it was
+published for.
+
+The watcher then refuses an instruction from the stream or the archive that differs from the
+published one at its sequence number. Once the vault no longer holds that checkpoint, the range
+binds nothing and the watcher drops it. A publication that stands but holds an entry that is not an
+instruction pages Critical `watch_published_unparsable`. `engine replay --published` holds a log to
+the ranges a watcher kept.
+
+The watcher challenges a range that neither the operator's stream nor the archive has served. It
+challenges only a checkpoint that its missing-log check finds its copy has stopped short of. It
+waits a grace after the checkpoint is posted, and after the poll that first found its copy short.
+
+The watcher counts the range as the trading server places the points, from the parent the vault
+records. It never challenges a range its copy holds.
+
+When it cannot tell whether a point falls at its copy's last instruction, it names the next range,
+which its copy lacks too. Once that challenge is answered, it challenges the range before it, which
+holds the end of what its copy lacks.
+
+It opens one challenge at a time, when most of its custody providers find the call succeeds, at the
+nonce a majority of them report. It counts a challenge as opened only once a majority shows it open.
+It strikes its challenge once the deadline passes unanswered, and closes it once another dispute
+strikes the checkpoint.
+
+After one of its challenges is answered, the watcher challenges nothing more until its copy moves,
+unless its copy already holds the answered range. The watcher reads every challenge on chain before
+it challenges again, so a restart keeps this stop and the follow-up of an uncertain challenge.
+
+Known limits:
+
+- The contract checks only each entry's framing. An entry must open as the instruction at its
+  sequence number, `{"seq":<sequence number>,"ts":`, and close its object. An entry that is well
+  framed but does not parse as an instruction passes this check. Such an entry is left to whoever
+  replays the published range.
+- A member and a challenger acting together can raise the availability bond's multiplier at the cost
+  of gas only, up to its cap of eight times the base bond. The challenger's lost bond goes back to
+  the member, less the publisher's gas. A watcher should therefore hold the capped bond, $40,000 at
+  launch.
+- A member that will not publish can challenge its own ranges first, from another address. Only one
+  challenge of a range is open at a time, so no watcher can challenge them. The strike at the
+  deadline then slashes the member's self-bond to the member's own address, and no watcher is paid.
+  The member still loses its qualification until it bonds again.
+- After one of its challenges is answered, a watcher challenges nothing more until its copy moves,
+  and a published range never fills a gap in its copy. An operator that answers a watcher's
+  challenge and keeps withholding its log is therefore not challenged again by that watcher. That
+  lasts until the stream or the archive serves the gap.
+- The watcher reads at most 64 MiB of a publication's logs and calls from each provider, for at
+  most a minute. A range whose publication takes more is not read back, and the watcher pages
+  `watch_published_unread` until the range's checkpoint is settled. Nothing bounds the events of the
+  instruction that ends a range, so a valid range can pass this limit.
+- The watcher reads a publication back from each transaction's own input. A publication sent through
+  another contract, such as a wallet contract or a batch of calls, stands on chain but cannot be
+  read back this way. The watcher then pages `watch_published_unread` until the range's checkpoint
+  is settled.
+- The watcher names a range by its index among the points the trading server places. A signer that
+  commits points of another shape, with the right first and last points, can make that index name a
+  range the watcher's copy holds. The watcher then loses its bond and challenges that checkpoint no
+  further.
+- A hold is kept by sequence number. A challenge whose checkpoint another dispute struck keeps
+  covering whatever the vault posts at that sequence number and after, until it closes. Until then,
+  payments against those checkpoints wait.
+- A published range fills no gap in a copy of the log. A watcher whose copy lacks a range still
+  waits for the stream or the archive to serve it, and a replay of a log missing it stops there.
+- While the vault's first checkpoint is held, no checkpoint is settled. An exit that starts then
+  takes no root, and every deposit is refunded.
+- A vault deployed without holds settles every checkpoint whose window has passed, and the
+  `Availability` contract refuses to deploy against it.
+- The deadline protects only if the publication's transactions are included. Arbitrum's sequencer
+  can leave them out, as it can a watcher's challenge, and a range whose publication cannot finish
+  by the deadline is struck.
+- The gas rate pays publication by the byte. It covers about 100 times the measured cost at December
+  2026's prices. It does not track the price of gas, and pays nothing beyond the forfeited bond.
 
 ## Sub-accounts
 
@@ -5205,8 +5374,8 @@ Two artefacts conflict when they differ in one of these values:
 - the seal link, the chained digest that a command seal signs, as [Seals](#seals) describes.
 
 A seal is never compared with a prefix. When `FaultProof` accepts two conflicting artefacts, it
-strikes their signer epoch. A strike invalidates the epoch's checkpoints that are still inside their
-challenge window, as described below.
+strikes their signer epoch. A strike invalidates the epoch's checkpoints that are not settled, as
+described below.
 
 Checkpoints and heads carry two signatures, ECDSA and ML-DSA-65. `FaultProof` checks both against
 the epoch's signing key. A seal carries an ECDSA signature alone, which is checked against the
@@ -5215,18 +5384,20 @@ that posted it. The signed checkpoint therefore stays valid evidence after a str
 and after another checkpoint is posted at its sequence number.
 
 **How fast a strike lands.** A strike is one transaction from anyone, and it needs no commitment
-first. It invalidates only checkpoints that are still inside their challenge window. A withdrawal, a
-distribution claim and a MONKEY mint prove only against a checkpoint whose window has passed. A
+first. It invalidates only checkpoints that are not settled. A checkpoint is settled once its
+challenge window has passed and no hold is on it or an earlier checkpoint.
+
+A withdrawal, a distribution claim and a MONKEY mint prove only against a settled checkpoint. A
 strike therefore acts before any payment against the checkpoints that it invalidates. The challenge
 window and the cap on payments against young checkpoints give watchers the time to submit a proof.
 
-**What a strike does.** The vault invalidates the epoch's checkpoints whose window has not passed,
+**What a strike does.** The vault invalidates the epoch's checkpoints that are not settled,
 together with every checkpoint after them. It moves its latest checkpoint back to the last one left.
 Every read of an invalidated checkpoint answers as if the checkpoint had never been posted, and the
 exit never takes one.
 
 A strike never moves the vault back past a checkpoint that a payment proved against, because
-payments prove only against checkpoints past their window. The vault's used nonces and claimed
+payments prove only against settled checkpoints. The vault's used nonces and claimed
 totals stop anything from paying twice.
 
 The vault also retires the current signing key in three cases:
@@ -5242,12 +5413,12 @@ the current key signed those sequence numbers again, the key would itself sign t
 records at one sequence number.
 
 Once the vault retires the key, withdrawals, distribution claims and claim roots pause, and so do
-MONKEY mints. The pause lifts when a checkpoint of a later signer epoch has passed its challenge
-window. Nothing else lifts it.
+MONKEY mints. The pause lifts when a checkpoint of a later signer epoch is settled. Nothing else
+lifts it.
 
-A strike may be of an earlier epoch whose key differs from the current signing key. If none of that
-epoch's checkpoints is still inside its window, the strike invalidates no checkpoint. Such a strike
-neither retires the current key nor pauses payments.
+A strike may be of an earlier epoch whose key differs from the current signing key. If all of that
+epoch's checkpoints are settled, the strike invalidates no checkpoint. Such a strike neither retires
+the current key nor pauses payments.
 
 A strike that retires the key marks the current epoch as struck. While rotation is on,
 `OperatorSchedule.promote()` is then due at once. The promotion never names the member that
@@ -5406,9 +5577,8 @@ Known limits:
   vault's at that sequence number. Anyone can then submit the strike.
 - A strike of the epoch that vouched for every standby key leaves no member promotable, so recovery
   waits for the timelock's delay, with withdrawals paused meanwhile.
-- A strike leaves the vault no checkpoint when every checkpoint that it held was inside its
-  challenge window, as in the first hour after launch. The next signing key's trading server then
-  rejects the struck log.
+- A strike leaves the vault no checkpoint when no checkpoint that it held was settled, as in the
+  first hour after launch. The next signing key's trading server then rejects the struck log.
 - Recovery from such a strike needs a release with new genesis times and a new log, under the
   timelock's delay. The trades made before the strike are lost, and no payment was made against
   them.
@@ -5495,9 +5665,13 @@ Known limits:
 ## The log watcher
 
 `engine watch` runs outside any enclave and holds no key of the operator's. It sends transactions
-only when its config has a `[prove]` section, which names the key file of an account of its own. It
-follows the current operator's signed stream and public archive into a copy of the log, as a
-standby does.
+only from accounts of its own, which its config names. A `[prove]` section names the key file of an
+account that proves conflicts. An `[availability.challenger]` section names the key file of an
+account that challenges ranges of the log. That account approves a challenge's bond, challenges a
+range, and strikes or closes its own challenge once that challenge can no longer be answered.
+
+The watcher follows the current operator's signed stream and public archive into a copy of the
+log, as a standby does.
 
 A frame verifies under the enclave that the vault names, with its ML-DSA chain points under the key
 whose id the watcher's config names. Each command must carry the enclave's seal, and extend the
@@ -5583,7 +5757,9 @@ section's `min_balance`.
 
 Known limits:
 
-- The watcher opens no availability, price or replay challenge, and posts no bond.
+- The watcher opens no price or replay challenge. With an `[availability.challenger]` section, it
+  challenges a range of the log that the operator has not served, and bonds that challenge, as
+  [Holds and availability challenges](#holds-and-availability-challenges) describes.
 - An alert that the watcher does not prove is acted on only as fast as the person who reads it. That
   person can submit a proof or a challenge, or ask the guardian to pause withdrawals and retire the
   signing key.
@@ -5596,10 +5772,10 @@ Known limits:
 - The watcher looks for new conflicts among the newest 4,096 signed heads, which it holds in memory
   and reads back from disk at a start. It finds none with an older head, although it keeps every
   head on disk. A pair that it has already taken keeps its artefacts, whatever the memory holds.
-- A strike invalidates a false checkpoint only while that checkpoint is inside its challenge window,
-  as [The challenge window and the cap](#the-challenge-window-and-the-cap) describes. Once that
-  window has passed, withdrawals and claims proven against the checkpoint can pay, and a strike no
-  longer invalidates it.
+- A strike invalidates a false checkpoint only while that checkpoint is not settled, as
+  [The challenge window and the cap](#the-challenge-window-and-the-cap) describes. Once it is
+  settled, withdrawals and claims proven against the checkpoint can pay, and a strike no longer
+  invalidates it.
 - A strike's gas limit is at least 18 million gas. A provider accepts a strike only while the
   watcher's account can pay that limit at the strike's fee cap. A strike that the account cannot pay
   for does not land, and the watcher raises Critical `watch_proof_failed`.
