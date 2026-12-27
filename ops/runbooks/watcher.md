@@ -629,14 +629,27 @@ record again at each poll. The alert resolves once the vault no longer holds the
    ```
 
    It prints the entry's `v3` fields as one JSON line. A segment that has left the server's host
-   redirects to the bucket's compressed range of 10,000 sequence numbers, and `zstd -dcf`
-   decompresses it. It passes a segment the server serves itself through unchanged. A failed
-   request, or no output, means that the operator does not serve the entry.
+   redirects to the bucket's compressed range for the segment's first sequence number, and `zstd -dcf`
+   decompresses it. A segment can start in an earlier range than the one that holds the `seq`, so that
+   range may not hold the entry. It passes a segment the server serves itself through unchanged.
+   If this prints nothing, go on to step 3 before concluding anything.
 
-3. Read the store's record for the `seq`, as step 2 of `watch_checkpoint_mismatch` does. Compare
+3. Read the bucket's range object that holds the `seq`:
+
+   ```shell
+   export ARCHIVE=https://<archive.public_url's host>/log/<custody.chain_id>/<custody.vault, lower case>
+   RANGE=$(printf '%020d' $(( SEQ / 10000 * 10000 )))
+   curl -sf $ARCHIVE/$RANGE.jsonl.zst | zstd -dc | jq -c --argjson seq $SEQ 'select(.entry == "checkpoint" and .seq == $seq) | .v3'
+   ```
+
+   It prints the entry's `v3` fields as one JSON line. A failed request, or no output, from both
+   this step and step 2 means that the operator does not serve the entry.
+
+4. Read the store's record for the `seq`, as step 2 of `watch_checkpoint_mismatch` does. Compare
    its seal link, points root, epoch and assignment with the entry's `v3` fields. Treat a difference
    as `watch_root_mismatch` does.
-4. If nobody serves the entry, the operator withheld it. Tell the owner, with the alert's message.
+5. If neither step 2 nor step 3 printed the entry, the operator withheld it. Tell the owner, with
+   the alert's message.
 
 ### `watch_head_mismatch`
 
