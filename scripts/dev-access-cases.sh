@@ -3,6 +3,10 @@
 # reuses a decision for an account and its address while it is fresh, so a case that changes what the
 # source answers waits for the decisions made before it to run out.
 
+# Anvil mines only for transactions, and the waits for decisions to run out add up to over the custody
+# watchdog's 300 s with none, so each wait mines a block to keep the head advancing.
+access_tick() { mine 1; }
+
 access_expect_refusal() {
   local private_key="$1" reason="$2" kind route signed events
   for kind in order withdrawal; do
@@ -104,7 +108,7 @@ refreshes=$(($(access_calls "$trader") - calls - 1))
 ((refreshes >= 2)) || fail "a steady trader's $steady orders saw $refreshes refreshes"
 echo "a steady trader's $steady orders waited on no call; the source answered $refreshes refreshes"
 # Idle past twice the bound, the trader's decision runs out unrefreshed, and its next order asks again.
-sleep $((2 * bound + 2))
+access_sleep $((2 * bound + 2))
 calls="$(access_calls "$trader")"
 access_timed at_least 1 "the first order after an idle spell" buy
 [[ "$(access_calls "$trader")" == $((calls + 1)) ]] || fail "an expired decision was not fetched again"
