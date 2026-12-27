@@ -2212,7 +2212,7 @@ Known limits:
   more than 64 missing ids, the terms list only the lowest 64. A deposit at an unlisted one is
   neither refunded nor paid as a claim. Its principal stays in the vault, in the reserve of step 7
   of [the exit terms](#the-exit-terms). A receipt that claims more than the vault records at its id
-  lowers that reserve, until anyone proves the mismatch during the claim window.
+  can lower that reserve, until anyone proves the mismatch during the claim window.
 - During a daily turn whose set names two or more members, each withdrawal needs a check by another
   member. The enclave signs a withdrawal only after such a check covers its approval.
   [The log check before withdrawals](#the-log-check-before-withdrawals) describes it.
