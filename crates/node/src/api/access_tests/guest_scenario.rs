@@ -33,9 +33,18 @@ async fn dev_scenario_a_dev_nodes_log_whose_checkpoints_bind_its_release() {
     let store = Arc::new(KeyStore::create(&keys, &sealer, CONFIG, GENERATION, KeySet::generate().unwrap()).unwrap());
     let release = B256::from(store.release().id());
     let genesis = crate::test_support::dev_config_with_fixtures().genesis;
-    let flags = (true, true, false);
+    // Gated, as under EVM custody, so its checkpoints are the v3 ones the vault takes.
+    let flags = (true, true, true);
     let node =
         Node::start_sealed("guest-dev-scenario", flags, &genesis, ProtocolVersion::LATEST, false, Some(store)).await;
+    // The collateral reconciled, as the checkpoint worker reports it, so the gate signs.
+    let healthy = sequencer::Request::CheckpointStatus {
+        posted: None,
+        latest: None,
+        health: Some(crate::checkpoints::Health::Healthy),
+        lifecycle: None,
+    };
+    node.state.tx.send(healthy).await.unwrap();
 
     println!("==> a wallet opens and closes a BTC long across two prices");
     let trader = key(0x91);
@@ -98,16 +107,17 @@ async fn dev_scenario_a_dev_nodes_log_whose_checkpoints_bind_its_release() {
 }
 
 /// The log's entries once it holds a checkpoint at or past the last command the trading left, the clock moved a
-/// millisecond at a time until the sequencer writes one.
+/// millisecond at a time, each move a command, until the sequencer writes one, which it does every few commands.
 async fn covered(node: &Node) -> Vec<LogEntry> {
     let last = node.state.query(Engine::last_seq).await.unwrap().expect("commands");
-    loop {
+    for _ in 0..100 {
         let entries = node.entries();
         if entries.iter().any(|entry| matches!(entry, LogEntry::Checkpoint(checkpoint) if checkpoint.seq >= last)) {
             return entries;
         }
         node.move_time(1).await;
     }
+    panic!("no checkpoint covers seq {last}");
 }
 
 /// Each unit of the command at `seq` of `commands`, from the first, with the phase it runs in, from a replay of the
