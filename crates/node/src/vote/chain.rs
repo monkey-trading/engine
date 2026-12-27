@@ -1,7 +1,7 @@
 //! What the voter reads of `contracts/src/PriceVote.sol` and sends to it, through the watcher's custody quorum: the
 //! challenges, every voter's commitment, the vote's terms, its checkpoint store, its bond escrow and the rule sets, each
 //! voted at an agreed block or, before the voter stops following a challenge, at the final block; the voters a challenge's `Committed` events name; and its commit, reveal, resolve, close,
-//! settle and claim calls, sent as the watcher's challenger sends its own (`watch::availability::call_from`). Of the
+//! settle and claim calls, sent as the watcher's challenger sends its own (`watch::availability::call_counted`). Of the
 //! bond escrow (`escrow`) it reads the USDC its claims credited it and sends the call that pays that out.
 
 use std::collections::BTreeSet;
@@ -170,7 +170,8 @@ pub(crate) trait VoteChain: AvailabilityChain {
 
     /// Every voter a provider shows committing in challenge `id` at `contract` (`Committed`), read from block `from`
     /// to the first whose time reaches `until`, the commit window's end, and no further than block `to`: each the caller
-    /// checks by a voted read, so one honest provider is enough.
+    /// checks by a voted read, so one honest provider is enough to find a voter, and the scan is complete once a strict
+    /// majority of the providers read the window whole.
     /// Error cases:
     /// - no provider answers
     fn committers(
@@ -178,7 +179,15 @@ pub(crate) trait VoteChain: AvailabilityChain {
         contract: Address,
         id: u64,
         blocks: (u64, u64, u64),
-    ) -> impl Future<Output = anyhow::Result<BTreeSet<Address>>> + Send;
+    ) -> impl Future<Output = anyhow::Result<Committers>> + Send;
+}
+
+/// The voters a challenge's `Committed` events name, and whether the scan was complete: a strict majority of the
+/// providers read the whole commit window.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Committers {
+    pub voters: BTreeSet<Address>,
+    pub complete: bool,
 }
 
 /// The view call `call` to the vote contract `to`, voted at the agreed block `at`.

@@ -35,7 +35,7 @@ use crate::vote::config::{VoterSection, load_venues};
 use crate::vote::copy::Catalog;
 use crate::vote::sources::Sources;
 use crate::vote::store::{Deployment, State, Store, Unrevealed};
-use crate::watch::availability::{Account, call_from};
+use crate::watch::availability::{Account, Failed, call_counted};
 
 mod commit;
 mod ending;
@@ -56,12 +56,12 @@ const LAND_WAIT: Duration = if cfg!(test) { Duration::from_secs(2) } else { Dura
 /// How often the account's balance is read while it is not low.
 const BALANCE_EVERY: Duration = Duration::from_secs(600);
 
-/// What one poll reads at and has sent: the agreed block and its time, the calls landed since that block, how many
-/// more resolutions, closes and settlements it may send, and the final block, once read.
+/// What one poll reads at and has sent: the agreed block and its time, the calls that went out since that block, each
+/// taking a nonce, how many more resolutions, closes and settlements it may send, and the final block, once read.
 struct Poll {
     at: BlockRef,
     time: u64,
-    landed: u64,
+    sent: u64,
     budget: usize,
     finalized: Option<Option<BlockRef>>,
 }
@@ -172,7 +172,7 @@ impl<C: VoteChain> Voter<C> {
             self.state.next = last + 1;
         }
         self.scan_copy().await;
-        let mut poll = Poll { at, time, landed: 0, budget: SENDS_PER_POLL, finalized: None };
+        let mut poll = Poll { at, time, sent: 0, budget: SENDS_PER_POLL, finalized: None };
         // One challenge that does not read holds up none of the others.
         for id in self.state.tracked.clone() {
             match self.follow(&mut poll, &terms, id).await {
@@ -181,10 +181,7 @@ impl<C: VoteChain> Voter<C> {
             }
         }
         self.pay_out(&mut poll).await;
-        if self.state != self.saved {
-            self.store.save_state(&self.state)?;
-            self.saved = self.state.clone();
-        }
+        self.keep_state()?;
         self.check_balance(at).await;
         Ok(())
     }
@@ -239,13 +236,27 @@ impl<C: VoteChain> Voter<C> {
         self.send_to(poll, self.contract, input).await
     }
 
-    /// `send`, to the contract `to`.
+    /// Keeps the followed challenges, the next id and the reveal deadlines, when they moved since last kept.
+    /// Error cases:
+    /// - the state cannot be written
+    fn keep_state(&mut self) -> anyhow::Result<()> {
+        if self.state != self.saved {
+            self.store.save_state(&self.state)?;
+            self.saved = self.state.clone();
+        }
+        Ok(())
+    }
+
+    /// `send`, to the contract `to`. A call that went out takes its nonce, landed, reverted or not landed yet, so the
+    /// poll's next call is signed at the one after it.
     /// Error cases:
     /// - as `call_from`'s
     async fn send_to(&self, poll: &mut Poll, to: Address, input: Bytes) -> anyhow::Result<()> {
-        call_from(&self.account, &self.chain, (poll.at, poll.landed), to, input, LAND_WAIT).await?;
-        poll.landed += 1;
-        Ok(())
+        let called = call_counted(&self.account, &self.chain, (poll.at, poll.sent), to, input, LAND_WAIT).await;
+        if !matches!(called, Err(Failed::Unsent(_))) {
+            poll.sent += 1;
+        }
+        called.map_err(Failed::into_error)
     }
 
     /// Reads the account's balance when due, at every poll while low, and warns while it is below the minimum.

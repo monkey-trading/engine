@@ -97,11 +97,15 @@ impl<C: VoteChain> Voter<C> {
             }
             Err(e) => return self.failed(Some(id), Step::Commit, &e),
         }
+        // Its reveal is watched, and kept so on disk, from before it is sent: a chain that stops reading, or a crash or
+        // restart in an outage, still pages. A commitment that never lands drops the watch at the next poll's read.
+        self.state.unrevealed.insert(id, Unrevealed::of(&challenge.opening, terms));
+        if let Err(e) = self.keep_state() {
+            warn!(challenge = id, "the reveal deadline was not kept before the commitment went out: {e:#}");
+        }
         match self.send(poll, input).await {
             Ok(()) => {
                 self.succeeded(Some(id), Step::Commit);
-                // Its reveal is watched from the moment it lands, so a chain that stops reading still pages.
-                self.state.unrevealed.insert(id, Unrevealed::of(&challenge.opening, terms));
                 info!(challenge = id, answer = ?record.decision.answer, "the voter committed its answer");
             }
             Err(e) => self.failed(Some(id), Step::Commit, &e),

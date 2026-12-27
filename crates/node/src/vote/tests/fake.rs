@@ -5,7 +5,9 @@
 //! what the voter's share then is and credits its USDC in the fake bond escrow, whose own claim pays the credit out to
 //! the voter's account. The final block holds what the latest does or, set apart, an earlier state the latest has
 //! moved on from and a reorganisation may yet return it to. Another caller's identical call may land just before the
-//! voter's, which then takes effect as the other's and reverts as the voter's.
+//! voter's, which then takes effect as the other's and reverts as the voter's; a call may take effect with no receipt
+//! seen. Each agreed block is a new one, at which the account's nonce counts the calls taken by then, and every call
+//! must be signed at the account's next nonce.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
@@ -19,7 +21,7 @@ use crate::checkpoints::store::{StoredCheckpoint, checkpointAtCall};
 use crate::custody::BlockRef;
 use crate::vote::chain::staking::weightAtCall;
 use crate::vote::chain::{
-    Answer, CLOSED, Challenge, OPEN, Opening, Quote, RESOLVED, Rules, Tally, Terms, Vote, VoteChain,
+    Answer, CLOSED, Challenge, Committers, OPEN, Opening, Quote, RESOLVED, Rules, Tally, Terms, Vote, VoteChain,
     challengeCountCall, challengeOfCall, claimCall, claimable, closeCall, commitCall, commitment_of, escrow,
     escrowCall, resolveCall, revealCall, rulesOfCall, settleCall, slashes_into_pool, storeCall, termsCall, voteOfCall,
 };
@@ -73,10 +75,23 @@ pub(super) struct Fake {
     pub escrow_refuses: Mutex<bool>,
     /// The challenges and commitments the final block holds while they differ from the latest's.
     pub finals: Mutex<Option<Final>>,
-    /// How many of the voter's next calls another caller's identical call lands just before, so each reverts.
+    /// How many of the voter's next calls another caller's identical call lands just before, so each reverts; how many
+    /// next calls take effect with no receipt seen in the voter's wait, as ones still pending; and the last call's
+    /// receipt.
     pub rival: Mutex<u32>,
-    reverted: Mutex<bool>,
+    pub unseen: Mutex<u32>,
+    receipt: Mutex<Option<bool>>,
+    /// The calls taken as each agreed block was read, by block, which the account's nonce there counts; the nonce each
+    /// call sent was signed at; and what runs as each call is taken.
+    blocks: Mutex<Vec<u64>>,
+    pub nonces: Mutex<Vec<u64>>,
+    pub on_send: Mutex<Option<OnSend>>,
+    /// Whether the scan of a challenge's commitments is incomplete, as when most providers do not answer.
+    pub scan_incomplete: Mutex<bool>,
 }
+
+/// What runs as the fake takes a call, given its input.
+pub(super) type OnSend = Box<dyn FnMut(&Bytes) + Send>;
 
 /// What a block holds of the vote: its challenges, and each commitment by challenge and voter.
 pub(super) type Final = (Vec<Challenge>, BTreeMap<(u64, Address), Vote>);
@@ -334,8 +349,8 @@ impl AvailabilityChain for Fake {
         Ok(self.succeeds(to, &data).then_some(100_000))
     }
 
-    async fn nonce(&self, _: BlockRef, _: Address) -> anyhow::Result<u64> {
-        Ok(self.sent.lock().unwrap().len() as u64)
+    async fn nonce(&self, at: BlockRef, _: Address) -> anyhow::Result<u64> {
+        Ok(self.blocks.lock().unwrap()[(at.number - AT.number) as usize])
     }
 
     async fn fees(&self) -> anyhow::Result<(u128, u128)> {
@@ -345,24 +360,41 @@ impl AvailabilityChain for Fake {
     async fn send(&self, raw: &Bytes) -> anyhow::Result<()> {
         let TxEnvelope::Eip1559(signed) = TxEnvelope::decode_2718(&mut raw.as_ref())? else { anyhow::bail!("1559") };
         let (to, input) = (*signed.tx().to.to().expect("a call"), signed.tx().input.clone());
+        let taken = self.sent.lock().unwrap().len() as u64;
+        assert_eq!(signed.tx().nonce, taken, "each call is signed at the account's next nonce, none taken twice");
         assert!(self.succeeds(to, &input), "the voter sends only what the chain takes");
+        if let Some(on_send) = self.on_send.lock().unwrap().as_mut() {
+            on_send(&input);
+        }
         self.apply(to, &input);
         self.sent.lock().unwrap().push(input);
-        let mut rival = self.rival.lock().unwrap();
-        *self.reverted.lock().unwrap() = *rival > 0;
-        *rival = rival.saturating_sub(1);
+        self.nonces.lock().unwrap().push(taken);
+        let take = |count: &Mutex<u32>| {
+            let mut count = count.lock().unwrap();
+            let taken = *count > 0;
+            *count = count.saturating_sub(1);
+            taken
+        };
+        *self.receipt.lock().unwrap() = match (take(&self.rival), take(&self.unseen)) {
+            (true, _) => Some(false),
+            (false, true) => None,
+            (false, false) => Some(true),
+        };
         Ok(())
     }
 
     async fn landed(&self, _: B256) -> anyhow::Result<Option<bool>> {
-        Ok(Some(!*self.reverted.lock().unwrap()))
+        Ok(*self.receipt.lock().unwrap())
     }
 }
 
 impl VoteChain for Fake {
     async fn agreed(&self) -> anyhow::Result<(BlockRef, u64)> {
         anyhow::ensure!(!*self.unreadable.lock().unwrap(), "no quorum on the block");
-        Ok((AT, *self.time.lock().unwrap()))
+        let mut blocks = self.blocks.lock().unwrap();
+        let number = AT.number + blocks.len() as u64;
+        blocks.push(self.sent.lock().unwrap().len() as u64);
+        Ok((BlockRef { number, hash: B256::from(U256::from(number)) }, *self.time.lock().unwrap()))
     }
 
     async fn finalized(&self) -> anyhow::Result<Option<BlockRef>> {
@@ -380,10 +412,12 @@ impl VoteChain for Fake {
         contract: Address,
         id: u64,
         (from, until, to): (u64, u64, u64),
-    ) -> anyhow::Result<BTreeSet<Address>> {
+    ) -> anyhow::Result<Committers> {
         assert_eq!(contract, CONTRACT);
         let opening = self.challenges.lock().unwrap()[id as usize - 1].opening.clone();
-        assert_eq!((from, until, to), (opening.snapshotBlock + 1, opening.commitEnds, AT.number), "the commit window");
-        Ok(self.votes.lock().unwrap().keys().filter(|(of, _)| *of == id).map(|(_, voter)| *voter).collect())
+        assert_eq!((from, until), (opening.snapshotBlock + 1, opening.commitEnds), "the commit window");
+        assert!(to >= AT.number, "to an agreed block");
+        let voters = self.votes.lock().unwrap().keys().filter(|(of, _)| *of == id).map(|(_, voter)| *voter).collect();
+        Ok(Committers { voters, complete: !*self.scan_incomplete.lock().unwrap() })
     }
 }

@@ -2,7 +2,7 @@
 //! it, every loser settled and nothing left to claim, however long after the reveal window it first polls; and only once
 //! the final block holds that end and every settlement its pool needs, so a reorganisation that undoes the end finds
 //! the challenge still followed, and one that undoes a resolution or drops a settlement under it is swept again from the
-//! first committed voter.
+//! first committed voter; and in a challenge that pays it, only after a complete scan of the commitments.
 
 use std::sync::{Arc, Mutex};
 
@@ -10,7 +10,7 @@ use alloy::primitives::{Address, U256};
 
 use crate::vote::chain::{Answer, CLOSED, RESOLVED, Vote};
 use crate::vote::tests::fake::{Fake, OPENED, PERIOD, challenge, ours};
-use crate::vote::tests::voter::{coinbase, open};
+use crate::vote::tests::voter::{coinbase, drained, open};
 use crate::vote::tests::{BTC, TS, data_dir, prices, tracked};
 
 #[tokio::test]
@@ -144,4 +144,43 @@ async fn a_settlement_a_reorganisation_drops_under_a_standing_resolution_is_swep
     assert_eq!(voter.chain().votes.lock().unwrap()[&(1, ours())].claimedMonkey, U256::from(20));
     drop(voter.into_chain());
     assert!(tracked(&dir).is_empty(), "followed until the final block holds every settlement");
+}
+
+#[tokio::test]
+async fn a_paying_challenge_is_claimed_and_retired_only_after_a_complete_scan_of_its_commitments() {
+    let (_guard, mut alerts, _) = crate::test_support::capture_alerts_and_resolutions();
+    let dir = data_dir("vote-retire-incomplete", vec![prices(3, BTC, &[("coinbase", "100", TS, None)])]);
+    let url = coinbase(Arc::new(Mutex::new(false))).await;
+    let fake = Fake::holding(vec![challenge(3, BTC, "coinbase", "100", TS)]);
+    // Rejected, the voter inside with its own commitment settled, and an outside loser nobody has settled; most
+    // providers do not read the commitments whole, though the one that does finds the loser.
+    *fake.time.lock().unwrap() = OPENED + 2 * PERIOD + 60;
+    {
+        let mut challenges = fake.challenges.lock().unwrap();
+        let opening = &mut challenges[0].opening;
+        (opening.status, opening.outcome, opening.quorum) = (RESOLVED, 2, true);
+        challenges[0].tally.payoutWeight = U256::from(100);
+    }
+    let loser = Address::repeat_byte(0xa1);
+    let vote =
+        |counted: u64, answer: Answer| Vote { counted: U256::from(counted), answer: answer as u8, ..Vote::default() };
+    let settled = Vote { settled: true, ..vote(100, Answer::Inside) };
+    fake.votes.lock().unwrap().extend([((1, ours()), settled), ((1, loser), vote(200, Answer::Outside))]);
+    *fake.scan_incomplete.lock().unwrap() = true;
+    let mut voter = open(&dir, &url, fake);
+    for _ in 0..3 {
+        voter.step().await;
+    }
+    assert_eq!(voter.chain().calls(), [("settle", 1)], "the loser found is settled, but nothing is claimed");
+    assert!(drained(&mut alerts, "alert").contains(&"vote_failed WARN 1 settle".to_owned()));
+    let fake = voter.into_chain();
+    assert_eq!(tracked(&dir), [1], "followed until a scan is complete");
+    // A complete scan finds no other commitment to settle: the voter claims, then stops following the challenge.
+    *fake.scan_incomplete.lock().unwrap() = false;
+    let mut voter = open(&dir, &url, fake);
+    voter.step().await;
+    voter.step().await;
+    assert_eq!(voter.chain().calls(), [("settle", 1), ("claim", 1)]);
+    drop(voter.into_chain());
+    assert!(tracked(&dir).is_empty());
 }

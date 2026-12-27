@@ -99,7 +99,10 @@ async fn each_rule_answers_as_every_honest_voter_does() {
         ("bitstamp", "100", TS, None),
         ("kraken", "100.1", TS, None),
     ];
-    let dir = data_dir("vote-decide", vec![prices(3, BTC, &quotes), prices(4, 5, &[("coinbase", "100", TS, None)])]);
+    let elsewhere = [("kraken", "1.1", TS, None), ("tradermade", "1.1", TS, None)];
+    let entries =
+        vec![prices(3, BTC, &quotes), prices(4, 5, &[("coinbase", "100", TS, None)]), prices(5, EUR, &elsewhere)];
+    let dir = data_dir("vote-decide", entries);
     let mut catalog = Catalog::default();
     catalog.scan(&dir.join("copy"), u64::MAX).unwrap();
     let venues = load_venues(&node_config(&dir)).unwrap();
@@ -145,6 +148,12 @@ async fn each_rule_answers_as_every_honest_voter_does() {
         "a venue no voter reads: {}",
         unread.reason
     );
+    // Kraken is a venue voters read, but this voter's node config, as an older release's may, lists no Kraken product
+    // of EUR-USD: it abstains, as others may read it. TraderMade is a venue no voter reads: inconclusive for all.
+    let stale = decided(named(5, EUR, "kraken", "1.1", ""), false).await.unwrap().unwrap();
+    assert!(stale.abstained && stale.reason == "the node config lacks the quote's product", "{}", stale.reason);
+    let unread = decided(named(5, EUR, "tradermade", "1.1", ""), false).await.unwrap().unwrap();
+    assert_eq!((unread.answer, unread.abstained), (Answer::Inconclusive, false), "{}", unread.reason);
     // Kraken is a venue voters read, but this one has no section for it: it abstains, as others may read it.
     let keyless = decided(named(3, BTC, "kraken", "100.1", ""), false).await.unwrap().unwrap();
     assert!(keyless.abstained && keyless.reason.contains("[vote.sources.kraken]"), "{}", keyless.reason);

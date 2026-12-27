@@ -28,10 +28,11 @@ use crate::vote::voter::{Poll, READS_PER_POLL, Voter};
 /// The polls in a row the chain may refuse a resolution or close before the refusal warns.
 pub(super) const REFUSALS: u32 = 3;
 
-/// A resolved challenge's committed voters other than this one, how many of them have been looked at for settlement,
-/// and how many of those the final block shows settled or not due (`retire`).
+/// A resolved challenge's committed voters other than this one, from a complete scan or not, how many of them have been
+/// looked at for settlement, and how many of those the final block shows settled or not due (`retire`).
 pub(super) struct Settling {
     pub(super) voters: Vec<Address>,
+    pub(super) complete: bool,
     pub(super) next: usize,
     pub(super) verified: usize,
 }
@@ -140,7 +141,9 @@ impl<C: VoteChain> Voter<C> {
 
     /// Settles, within the poll's budget, each other commitment in resolved challenge `id` whose slash pays into the
     /// voter's pool, and says whether every commitment has been looked at with none sent this poll, so a claim now
-    /// takes the whole pool.
+    /// takes the whole pool. That holds only of a complete scan of the challenge's commitments, which a strict majority
+    /// of the providers read whole: the commitments an incomplete one found are settled all the same, and the scan is
+    /// read again at a later poll, warning `vote_failed` for the `settle` step until one is complete.
     pub(super) async fn settle(&mut self, poll: &mut Poll, id: u64, challenge: &Challenge) -> bool {
         let us = self.account.address;
         let mut settling = match self.settling.remove(&id) {
@@ -149,8 +152,9 @@ impl<C: VoteChain> Voter<C> {
                 let opening = &challenge.opening;
                 let blocks = (opening.snapshotBlock.saturating_add(1), opening.commitEnds, poll.at.number);
                 match self.chain.committers(self.contract, id, blocks).await {
-                    Ok(voters) => Settling {
-                        voters: voters.into_iter().filter(|voter| *voter != us).collect(),
+                    Ok(found) => Settling {
+                        voters: found.voters.into_iter().filter(|voter| *voter != us).collect(),
+                        complete: found.complete,
                         next: 0,
                         verified: 0,
                     },
@@ -162,9 +166,20 @@ impl<C: VoteChain> Voter<C> {
             }
         };
         let settled = self.settle_next(poll, id, challenge, &mut settling).await;
-        let done = settling.next == settling.voters.len();
-        self.settling.insert(id, settling);
+        let (done, complete) = (settling.next == settling.voters.len(), settling.complete);
+        if !(done && !complete) {
+            // An incomplete scan looked at in full is not kept: the next poll reads the commitments again.
+            self.settling.insert(id, settling);
+        }
         match settled {
+            Ok(_) if done && !complete => {
+                let partial = anyhow!(
+                    "no strict majority of the providers read the challenge's commitments whole, so the voters \
+                     another commitment's slash may pay are not all known: they are read again at the next poll"
+                );
+                self.failed(Some(id), Step::Settle, &partial);
+                false
+            }
             Ok(sent) if done => {
                 self.succeeded(Some(id), Step::Settle);
                 !sent

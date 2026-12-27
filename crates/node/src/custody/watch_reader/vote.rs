@@ -1,7 +1,8 @@
 //! The price voter's reads through the custody providers (`vote::chain`): the latest block a strict majority agrees on,
 //! found as the watcher finds it, with its agreed header's time, an account's balance voted there, and the highest block
 //! a strict majority holds final; and a challenge's committed voters from every provider that answers, read in windows
-//! of blocks over its commit window, which the caller checks by voted reads. Its views, estimates, sends and receipts
+//! of blocks over its commit window, which the caller checks by voted reads, complete once a strict majority of the
+//! providers read the window whole. Its views, estimates, sends and receipts
 //! are the watcher's availability part's.
 
 use std::collections::BTreeSet;
@@ -19,7 +20,7 @@ use crate::custody::standby_keys::QuorumBlock;
 use crate::custody::watch_reader::WatchReader;
 use crate::custody::watch_reader::availability::block_at;
 use crate::standby_key::chain::AgreedBlock;
-use crate::vote::chain::VoteChain;
+use crate::vote::chain::{Committers, VoteChain};
 
 /// `PriceVote`'s event for each commitment, whose indexed fields are the challenge and the voter.
 const COMMITTED: &str = "Committed(uint256,address,uint256,uint256)";
@@ -78,18 +79,14 @@ impl VoteChain for WatchReader<VaultRpc> {
         WatchReader::balance(self, at, account).await
     }
 
-    async fn committers(
-        &self,
-        contract: Address,
-        id: u64,
-        blocks: (u64, u64, u64),
-    ) -> anyhow::Result<BTreeSet<Address>> {
+    async fn committers(&self, contract: Address, id: u64, blocks: (u64, u64, u64)) -> anyhow::Result<Committers> {
         committers_from(&self.quorum.providers, contract, id, blocks).await
     }
 }
 
 /// Every voter any of `providers` shows committing in challenge `id` at `contract`, over `blocks` as `committed` reads
-/// them: the union of the providers that answered within `SCAN_BUDGET`, with a warning naming those that did not.
+/// them: the union of the providers that answered within `SCAN_BUDGET`, with a warning naming those that did not, and
+/// complete once a strict majority of them answered.
 /// Error cases:
 /// - no provider answers
 async fn committers_from<R: CommitLogs>(
@@ -97,7 +94,7 @@ async fn committers_from<R: CommitLogs>(
     contract: Address,
     id: u64,
     blocks: (u64, u64, u64),
-) -> anyhow::Result<BTreeSet<Address>> {
+) -> anyhow::Result<Committers> {
     let answers = join_all(providers.iter().map(|(name, reader)| async move {
         (name.as_str(), tokio::time::timeout(SCAN_BUDGET, committed(reader, contract, id, blocks)).await)
     }))
@@ -119,7 +116,7 @@ async fn committers_from<R: CommitLogs>(
     if !failures.is_empty() {
         warn!(challenge = id, "some providers did not read the commitments: {}", failures.join("; "));
     }
-    Ok(voters)
+    Ok(Committers { voters, complete: answered * 2 > providers.len() })
 }
 
 /// The voters `reader` shows committing in challenge `id` at `contract`, from block `from` to the first whose time

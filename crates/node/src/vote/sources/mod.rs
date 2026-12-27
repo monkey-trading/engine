@@ -216,6 +216,22 @@ impl Sources {
         self.client(venue).is_some()
     }
 
+    /// Whether `source`, a quote's source as the log names it, is a venue voters read, as a connection of that venue
+    /// names its quotes (`Venue::name`).
+    pub(crate) fn names_read_venue(source: &str) -> bool {
+        let venues = [
+            Venue::Alpaca,
+            Venue::Bitstamp,
+            Venue::Cme,
+            Venue::Coinbase,
+            Venue::CoinbaseExchange,
+            Venue::Kraken,
+            Venue::Massive,
+            Venue::Tradermade,
+        ];
+        venues.into_iter().any(|venue| venue.name() == source && Self::section(venue).is_some())
+    }
+
     /// The `[vote.sources]` section that reads `venue`'s history; none for a venue no voter reads.
     pub(crate) fn section(venue: Venue) -> Option<&'static str> {
         match venue {

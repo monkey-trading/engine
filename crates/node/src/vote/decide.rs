@@ -7,12 +7,13 @@
 //! the tolerance from the rule set the challenge recorded; the release's node config maps the source to its venue's
 //! product, whose published trades or quote mids within the rule's window, else its candles or bars overlapping it, give
 //! the reference range. The quote is outside when it lies more than the tolerance outside that range, judged in exact
-//! decimals, and inside otherwise. What no voter can judge, an unknown class, a source the release maps to no product
-//! or to a venue no voter reads, no reference data, or, once the commit window is within a tenth of its end, a command
-//! the checked copy lacks or a reference window not yet complete, is inconclusive. What only this voter cannot read
-//! gives no answer once the commit window is within a tenth of its end: a copy the watcher has not checked, listings
-//! its own scan has not read through the command, a venue its config names no `[vote.sources]` section for, at once,
-//! or a venue that has not answered. The voter then abstains and commits nothing, as other voters may read it.
+//! decimals, and inside otherwise. What no voter can judge, an unknown class, a source that names no venue voters read,
+//! no reference data, or, once the commit window is within a tenth of its end, a command the checked copy lacks or a
+//! reference window not yet complete, is inconclusive. What only this voter cannot read gives no answer: at once, a
+//! venue voters read whose product its node config lacks, as an older release's may, or whose `[vote.sources]` section
+//! it lacks; and once the commit window is within a tenth of its end, a copy the watcher has not checked, listings its
+//! own scan has not read through the command, or a venue that has not answered. The voter then abstains and commits
+//! nothing, as other voters may read it.
 
 use anyhow::Context;
 use engine_core::Fixed;
@@ -147,7 +148,13 @@ pub(crate) async fn decide(
     let decision = Decision { class: Some(class), tolerance_bps: Some(tolerance), ..decision };
     let contract = (!named.contract.is_empty()).then_some(named.contract.as_str());
     let Some(product) = product_of(inputs.venues, &named.source, named.market, contract) else {
-        let reason = format!("the release maps {} to no product of market {}", named.source, named.market);
+        // A venue voters read whose product this voter's node config lacks, as an older release's does, is this
+        // voter's gap alone; a source no voter reads is every voter's.
+        if Sources::names_read_venue(&named.source) {
+            let reason = "the node config lacks the quote's product".to_owned();
+            return Ok(Some(Decision { reason, abstained: true, ..decision }));
+        }
+        let reason = format!("no voter reads the published history of {}", named.source);
         return Ok(Some(Decision { reason, ..decision }));
     };
     let Some(section) = Sources::section(product.venue) else {

@@ -1432,17 +1432,20 @@ an index: load only the rule whose hint matches the current action.
   venue's product, and that venue's trades or quote mids in the window, else its one-minute candles or bars
   (Coinbase's Advanced Trade and Kraken's public APIs, Massive's and Alpaca's keyed ones, `vote/sources/`), judged in
   exact decimals, a quote the log does not hold inside, a window a vendor quoted only crossed and what else no voter
-  can judge inconclusive, and what only this voter cannot read, an unchecked copy, its own lagging scan, a venue with no
-  `[vote.sources]` section or no answer by the commit window's last tenth, an abstention, which commits nothing
+  can judge inconclusive, and what only this voter cannot read, an unchecked copy, its own lagging scan, a venue voters
+  read whose product its node config lacks or whose `[vote.sources]` section it lacks, or one with no answer by the
+  commit window's last tenth, an abstention, which commits nothing
   (`vote/decide.rs`); keeps the decision, a fresh salt and the copy's generation, synced, under `<data_dir>/vote/`,
   bound to its vote contract and chain, before it commits (`vote/store.rs`, `engine vote --show <id>`), decides afresh
   for a copy since replaced and reveals from the record, or one set aside, that hides the commitment
   (`vote/voter/commit.rs`), resolves every challenge it follows once its reveal window ends, or closes it once its
-  checkpoint no longer stands, voted in or not, a call another caller landed first done, settles its own commitment
+  checkpoint no longer stands, voted in or not, a call another caller landed first done and every call that went out,
+  landed or not, taking its nonce (`watch/availability/account.rs::call_counted`), settles its own commitment
   once the challenge has resolved or closed, whatever the outcome, which releases its reserved stake, settles the
-  losing and unrevealed commitments its `Committed` events name, read from every custody provider that answers
-  (`custody/watch_reader/vote.rs`), before it claims, and claims while its share grows, following a challenge until
-  nothing is left to do there and the final block holds that end and every settlement its pool needs
+  losing and unrevealed commitments its `Committed` events name, read from every custody provider that answers and
+  complete once a strict majority reads the window whole (`custody/watch_reader/vote.rs`), before it claims, and claims
+  while its share grows, following a challenge until a complete scan leaves nothing to do there and the final block
+  holds that end and every settlement its pool needs
   (`vote/voter/retire.rs`), then pays the USDC its claims credit in the bond escrow out to its own account each poll
   (`vote/voter/`, `vote/voter/ending.rs`, `vote/voter/payout.rs`), with Critical `vote_unrevealed`, paged from the
   reveal deadline it keeps from the commitment's landing, and `vote_stopped` and Warning `vote_failed`,

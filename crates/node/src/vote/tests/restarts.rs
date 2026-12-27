@@ -1,6 +1,6 @@
 //! What the voter keeps across a restart: the episodes an earlier run left open ended by what ends them in this one, a
-//! commitment's reveal deadline paged from though the chain stops reading or the voter restarts in the outage, and a
-//! store bound to one vote contract, refused for another.
+//! commitment's reveal deadline, on disk before the commitment goes out and paged from though the chain stops reading
+//! or the voter restarts in the outage, and a store bound to one vote contract, refused for another.
 
 use std::io::Write;
 use std::sync::{Arc, Mutex};
@@ -116,4 +116,25 @@ async fn a_store_kept_for_another_vote_contract_is_refused() {
     let Err(e) = Voter::open(&repointed, &dir, account, fake) else { panic!("a store kept for another contract") };
     let message = format!("{e:#}");
     assert!(message.contains(&CONTRACT.to_string()) && message.contains(&other.to_string()), "{message}");
+}
+
+#[tokio::test]
+async fn a_commitments_reveal_deadline_is_on_disk_before_the_commitment_goes_out() {
+    let dir = data_dir("vote-restart-kept", vec![prices(3, BTC, &[("coinbase", "100", TS, None)])]);
+    let url = coinbase(Arc::new(Mutex::new(false))).await;
+    let fake = Fake::holding(vec![challenge(3, BTC, "coinbase", "100", TS)]);
+    // What the voter's state file holds as the commitment is sent, which a crash right after it would leave.
+    let (state, seen) = (dir.join("vote").join("state.json"), Arc::new(Mutex::new(None)));
+    let kept = seen.clone();
+    *fake.on_send.lock().unwrap() = Some(Box::new(move |input: &alloy::primitives::Bytes| {
+        if <crate::vote::chain::commitCall as alloy::sol_types::SolCall>::abi_decode(input).is_ok() {
+            let text = std::fs::read_to_string(&state).unwrap_or_default();
+            let held = serde_json::from_str::<serde_json::Value>(&text).ok();
+            *kept.lock().unwrap() = Some(held.is_some_and(|held| held["unrevealed"]["1"].is_object()));
+        }
+    }));
+    let mut voter = open(&dir, &url, fake);
+    voter.step().await;
+    assert_eq!(voter.chain().calls(), [("commit", 1)]);
+    assert_eq!(*seen.lock().unwrap(), Some(true), "the deadline was kept as the commitment went out");
 }

@@ -1,6 +1,7 @@
 //! The scan of a challenge's `Committed` events over stub providers: the union of those that answer, with a warning
-//! naming the rest; an error when none answers; a provider past the read budget left out; a log at another address or
-//! under other topics dropped; and a commit window past the windows one read spans refused.
+//! naming the rest, complete only once a strict majority answered; an error when none answers; a provider past the read
+//! budget left out; a log at another address or under other topics dropped; and a commit window past the windows one
+//! read spans refused.
 
 use std::collections::BTreeSet;
 use std::sync::Mutex;
@@ -71,8 +72,9 @@ async fn the_voters_are_the_union_of_the_providers_that_answer_with_a_warning_na
     let first = Provider { logs: vec![committed(ID, voter(0xa1), 5)], ..Provider::default() };
     let second = Provider { logs: vec![committed(ID, voter(0xb1), 15_000)], ..Provider::default() };
     let providers = named(vec![first, second, Provider { fails: true, ..Provider::default() }]);
-    let voters = committers_from(&providers, CONTRACT, ID, BLOCKS).await.unwrap();
-    assert_eq!(voters, BTreeSet::from([voter(0xa1), voter(0xb1)]), "one provider's voter is enough");
+    let found = committers_from(&providers, CONTRACT, ID, BLOCKS).await.unwrap();
+    assert_eq!(found.voters, BTreeSet::from([voter(0xa1), voter(0xb1)]), "one provider's voter is enough");
+    assert!(found.complete, "two of three providers read the window whole");
     let windows = providers[1].1.windows.lock().unwrap().clone();
     assert_eq!(windows, [(1, LOG_WINDOW), (LOG_WINDOW + 1, 20_000)], "to the block that ends the commit window");
     let warning = warnings.try_recv().expect("the failing provider is named");
@@ -80,6 +82,16 @@ async fn the_voters_are_the_union_of_the_providers_that_answer_with_a_warning_na
     assert!(warning["message"].contains("p2: the provider does not answer"), "{warning:?}");
     assert!(!warning["message"].contains("p0") && !warning["message"].contains("p1"), "{warning:?}");
     assert!(warnings.try_recv().is_err(), "one warning");
+}
+
+#[tokio::test]
+async fn a_scan_is_complete_only_once_a_strict_majority_of_the_providers_read_the_window_whole() {
+    let failing = || Provider { fails: true, ..Provider::default() };
+    let one = named(vec![failing(), failing(), Provider::default()]);
+    let found = committers_from(&one, CONTRACT, ID, BLOCKS).await.unwrap();
+    assert!(found.voters.is_empty() && !found.complete, "one provider's empty list is not every commitment");
+    let two = named(vec![failing(), Provider::default(), Provider::default()]);
+    assert!(committers_from(&two, CONTRACT, ID, BLOCKS).await.unwrap().complete, "two of three read it whole");
 }
 
 #[tokio::test]
@@ -100,8 +112,9 @@ async fn a_provider_past_the_read_budget_is_not_waited_for() {
     };
     let quick = Provider { logs: vec![committed(ID, voter(0xa1), 5)], ..Provider::default() };
     let started = tokio::time::Instant::now();
-    let voters = committers_from(&named(vec![quick, slow()]), CONTRACT, ID, BLOCKS).await.unwrap();
-    assert_eq!(voters, BTreeSet::from([voter(0xa1)]), "the slow provider's answer is not waited for");
+    let found = committers_from(&named(vec![quick, slow()]), CONTRACT, ID, BLOCKS).await.unwrap();
+    assert_eq!(found.voters, BTreeSet::from([voter(0xa1)]), "the slow provider's answer is not waited for");
+    assert!(!found.complete, "one of two is no strict majority");
     assert!(started.elapsed() <= SCAN_BUDGET + Duration::from_secs(1), "the scan ends at the budget");
     let warning = warnings.try_recv().expect("the slow provider is named");
     assert!(warning["message"].contains("p1: the read passed"), "{warning:?}");
@@ -121,8 +134,8 @@ async fn a_log_at_another_address_or_under_other_topics_names_no_voter() {
         log(CONTRACT, vec![signature, challenge, voter(0xb4).into_word(), B256::ZERO], 10),
     ];
     let providers = named(vec![Provider { logs, ..Provider::default() }]);
-    let voters = committers_from(&providers, CONTRACT, ID, BLOCKS).await.unwrap();
-    assert_eq!(voters, BTreeSet::from([voter(0xa1)]), "only the vote's own Committed in this challenge");
+    let found = committers_from(&providers, CONTRACT, ID, BLOCKS).await.unwrap();
+    assert_eq!(found.voters, BTreeSet::from([voter(0xa1)]), "only the vote's own Committed in this challenge");
 }
 
 #[tokio::test]
@@ -130,8 +143,8 @@ async fn a_commit_window_past_the_windows_one_read_spans_is_refused() {
     let widest = MAX_WINDOWS * LOG_WINDOW;
     let blocks = |last: u64| (1, 10 * last, last);
     let providers = named(vec![Provider { logs: vec![committed(ID, voter(0xa1), widest)], ..Provider::default() }]);
-    let voters = committers_from(&providers, CONTRACT, ID, blocks(widest)).await.unwrap();
-    assert_eq!(voters, BTreeSet::from([voter(0xa1)]), "the widest span is read whole");
+    let found = committers_from(&providers, CONTRACT, ID, blocks(widest)).await.unwrap();
+    assert_eq!(found.voters, BTreeSet::from([voter(0xa1)]), "the widest span is read whole");
     assert_eq!(providers[0].1.windows.lock().unwrap().len() as u64, MAX_WINDOWS);
     let e = committers_from(&providers, CONTRACT, ID, blocks(widest + 1)).await.unwrap_err();
     assert!(format!("{e:#}").contains("spans more than"), "{e:#}");
