@@ -19,7 +19,8 @@ log against the crate, and reproduce every state root that the enclave signed.
 
 ## Usage
 
-A caller creates an engine, applies each command in order, and reads the state root:
+A caller creates an engine, applies each command in order, and reads the state root. The table
+after the example lists the other entry points.
 
 ```rust
 use engine_core::Engine;
@@ -29,8 +30,6 @@ let mut engine = Engine::new();
 let events = engine.apply(&Sequenced { seq: 0, ts: 0, cmd: Command::Tick })?;
 let root = engine.state_root();
 ```
-
-The other entry points are these:
 
 | Entry point | What it does |
 | --- | --- |
