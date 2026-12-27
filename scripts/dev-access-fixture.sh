@@ -142,5 +142,17 @@ access_calls() {
 # included, so each account's next request carries a decision made after now, or asks for one.
 access_decisions_run_out() {
   local bound="${ACCESS_MAX_AGE:-30s}"
-  sleep $((2 * ${bound%s} + 2))
+  access_sleep $((2 * ${bound%s} + 2))
+}
+
+# Sleeps `seconds` in slices of at most 60, calling `access_tick` after each if the scenario defines one,
+# so a scenario on a chain that mines only for transactions can keep its head moving through a long wait.
+access_sleep() {
+  local left="$1" slice
+  while ((left > 0)); do
+    slice=$((left < 60 ? left : 60))
+    sleep "$slice"
+    left=$((left - slice))
+    if declare -F access_tick >/dev/null; then access_tick; fi
+  done
 }

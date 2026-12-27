@@ -2340,7 +2340,7 @@ an index: load only the rule whose hint matches the current action.
   `dev-access-enforcement.sh` checks signed eligibility, a wallet's setup before its first deposit, the fresh-account budgets (a retry-later answer, a
   pending deposit past an empty share), the reuse of a screening decision (a first order waiting on the source, the next
   ones and a steady trader's asking nothing, counted at the source, a refusal reused, an expired decision fetched
-  again, under a six-second bound), API refusals,
+  again, under a ten-second bound), API refusals,
   direct vault payer sanctions, automatic screening recovery and held collateral across restart,
   using `dev-access-fixture.sh` and `dev-access-cases.sh` for the explicit synthetic source and
   assertions; `dev-quotes.sh`, the executable quotes scenario run through the vault deposit scenario
