@@ -235,10 +235,10 @@ contract Vault is ReentrancyGuardTransient {
     uint256 public exitRefundReserve;
     /// @notice USDC base units of held principal the exit never pays.
     uint256 public exitHeldReserve;
-    /// @dev The canonical principal from the finalised frontier to the cursor less what the exit terms
-    /// attribute, which may be negative, and the terms' `unheld`: the reserve holds the greater of
-    /// `unheld` and the positive part for the deposits no term names, and an unmatched receipt's
-    /// refund moves the first as its id comes to be named.
+    /// @dev The canonical principal from the finalised frontier to the cursor, booked surpluses
+    /// included, less what the exit terms attribute, which may be negative, and the terms' `unheld`:
+    /// the reserve holds the greater of `unheld` and the positive part for the deposits no term
+    /// names, and an unmatched receipt's refund moves the first as its id comes to be named.
     int256 private exitUnattributed;
     uint256 private exitUnheld;
     /// @notice Each account's registered claim on its equity, approvals and queued requests.
@@ -881,7 +881,7 @@ contract Vault is ReentrancyGuardTransient {
             cursor = terms.depositCursor < depositCount ? terms.depositCursor : uint64(depositCount);
             pending = _usdcCeil(terms.pending);
             held = _usdcCeil(terms.held);
-            // The named gaps reserve the canonical principal of the vault's own records at their
+            // The named gaps reserve the payer-funded principal of the vault's own records at their
             // ids, and `unheld` the principal of the unnamed ids below the cursor, at the last
             // amounts the engine saw: whatever no gap names stays in the vault rather than reaching
             // the pools.
@@ -890,15 +890,10 @@ contract Vault is ReentrancyGuardTransient {
         if (posted && terms.depositBase > cursor) revert InvalidExitProof();
         uint256 refunds = totalRefundable - (cursor == 0 ? 0 : refundableThrough[cursor - 1]);
         uint256 named;
-        // The span the exit attributes runs from the finalised frontier to the cursor: below the
-        // frontier every deposit is settled, and attributes settled deposits no term names.
-        uint256 below = (cursor == 0 ? 0 : refundableThrough[cursor - 1])
-            - (terms.depositBase == 0 ? 0 : refundableThrough[terms.depositBase - 1]);
-        if (posted) named = _markRefundableGaps(cursor, terms.gaps);
-        // Every refundable deposit below the cursor is one the root holds for a trader, a named
-        // gap, or an unnamed one: attribute them and reserve the greater of the engine's estimate
-        // and the canonical remainder, so no unnamed deposit's principal reaches the pools.
-        exitUnattributed = int256(below) - int256(_usdcCeil(terms.heldReceipts) + named);
+        // Every deposit below the cursor is one the root holds, a named gap, or an unnamed one:
+        // attribute them and reserve the greater of the engine's estimate and the canonical
+        // remainder, so no unnamed deposit's principal reaches the pools.
+        if (posted) named = _attributeSpan(cursor, terms);
         exitUnheld = unheld;
         exitStartedAt = uint64(block.timestamp);
         exitDepositCursor = cursor;
@@ -1010,16 +1005,16 @@ contract Vault is ReentrancyGuardTransient {
             _requireClaimWindow();
             if (depositRefunded[id]) revert NotRefundable(id);
             // The id comes to be named: the terms attributed the receipt's principal there, and the
-            // vault's refundable deposit takes its place, reserved to be refunded, as is the pending
-            // or held reserve's share the receipt held, since nothing draws it now. At an id the vault
-            // never assigned, past its count, or booked as a surplus, which no refund and no attributed
-            // span counts, there is no deposit to refund: the receipt's share is released and the id
+            // vault's deposit takes its place, its refundable part reserved to be refunded, as is the
+            // pending or held reserve's share the receipt held, since nothing draws it now. At an id
+            // the vault never assigned, past its count, or booked as a surplus, which no refund
+            // counts, there is no deposit to refund: the receipt's share is released and the id
             // marked done.
             DepositRecord memory record = depositRecords[id];
             uint256 refundable = record.payer == address(0) ? 0 : record.amount;
             uint256 attributed = _usdcCeil(leaf.amount);
             uint256 unnamed = _unnamedReserve();
-            exitUnattributed += int256(attributed) - int256(refundable);
+            exitUnattributed += int256(attributed) - int256(uint256(record.amount));
             exitRefundReserve = exitRefundReserve + refundable + _unnamedReserve() - unnamed
                 - (kind == PENDING_DEPOSIT_LEAF ? attributed : 0);
             if (kind == HELD_DEPOSIT_LEAF) exitHeldReserve -= attributed;
@@ -1128,14 +1123,20 @@ contract Vault is ReentrancyGuardTransient {
         if (exitStartedAt != 0) revert ExitActive();
     }
 
-    /// @dev Marks each id in `gaps` below `cursor` as refundable by the exit and returns their
-    /// canonical payer-funded principal, as the vault's own records hold it: the terms' `unheld`
-    /// covers only the unnamed gaps, whose principal only the engine has seen. The list is the
-    /// lowest `MAX_EXIT_GAPS` ids, strictly increasing, as the engine commits it. An id at or past
-    /// `cursor` is skipped: the cursor rule already refunds and reserves every deposit from it on,
-    /// and past the vault's deposit count, where the cursor clamps, there is no deposit to refund.
-    function _markRefundableGaps(uint64 cursor, uint64[] calldata gaps) private returns (uint256 refundable) {
+    /// @dev Marks each of the terms' gaps below `cursor` as refundable by the exit, records in
+    /// `exitUnattributed` what the terms leave unattributed of the span the exit attributes, and
+    /// returns the gaps' canonical payer-funded principal, which the exit reserves. The span runs
+    /// from the finalised frontier's deposit count to the cursor: below the frontier every deposit
+    /// is settled. It counts booked surpluses, as the root's held receipts do, and attributes each
+    /// gap at its whole principal as the vault's own records hold it: the terms' `unheld` covers
+    /// only the unnamed gaps, whose principal only the engine has seen. The list is the lowest
+    /// `MAX_EXIT_GAPS` ids, strictly increasing, as the engine commits it. An id at or past `cursor`
+    /// is skipped: the cursor rule already refunds and reserves every deposit from it on, and past
+    /// the vault's deposit count, where the cursor clamps, there is no deposit to refund.
+    function _attributeSpan(uint64 cursor, ExitVerifier.ExitTerms calldata terms) private returns (uint256 refundable) {
+        uint64[] calldata gaps = terms.gaps;
         if (gaps.length > MAX_EXIT_GAPS) revert InvalidExitProof();
+        uint256 principal;
         uint64 previous;
         for (uint256 i; i < gaps.length; ++i) {
             uint64 id = gaps[i];
@@ -1143,8 +1144,13 @@ contract Vault is ReentrancyGuardTransient {
             previous = id;
             if (id >= cursor) continue;
             exitRefundableGap[id] = true;
-            refundable += refundableThrough[id] - (id == 0 ? 0 : refundableThrough[id - 1]);
+            DepositRecord memory record = depositRecords[id];
+            principal += record.amount;
+            if (record.payer != address(0)) refundable += record.amount;
         }
+        uint256 span = (cursor == 0 ? 0 : depositedThrough[cursor - 1])
+            - (terms.depositBase == 0 ? 0 : depositedThrough[terms.depositBase - 1]);
+        exitUnattributed = int256(span) - int256(_usdcCeil(terms.heldReceipts) + principal);
     }
 
     /// @dev What the exit reserves for the deposits below the cursor no term names: the greater of the

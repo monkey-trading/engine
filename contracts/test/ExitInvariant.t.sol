@@ -67,6 +67,15 @@ contract ExitHandler is ExitTest {
         tokensIn += amount;
     }
 
+    /// @dev Books what a transfer left in the vault as house capital, a deposit id with no payer, but not
+    /// at an id the latest root already claims to hold, which an honest root never does.
+    function bookSurplus() external {
+        if (vault.checkpointsStale() || vault.exitStartedAt() != 0 || terms.depositCursor > vault.depositCount()) {
+            return;
+        }
+        try vault.bookSurplus() {} catch {}
+    }
+
     /// @dev Posts a fresh root naming any balances, approvals, queued requests and distributions,
     /// a cursor at or past the vault's deposits, up to two ids below it the root does not hold,
     /// one existing deposit pending, one other credited to bob that the vault's records do not match,
@@ -83,6 +92,11 @@ contract ExitHandler is ExitTest {
         uint64 cursor = uint64(bound(seed, 0, count + 1));
         uint256 covered = cursor < count ? cursor : count;
         hasPending = covered > 0 && seed % 3 != 0;
+        if (hasPending) {
+            // A booked surplus is held, never pending.
+            (address surplusPayer,) = vault.depositRecords(seed % covered);
+            hasPending = surplusPayer != address(0);
+        }
         int128 pendingAmount;
         if (hasPending) {
             uint256 id = seed % covered;
@@ -121,11 +135,11 @@ contract ExitHandler is ExitTest {
                 )
             )
         ) * UNIT;
-        // Attribute every refundable deposit below the cursor: the trader receipts the root holds,
-        // then the named gaps, so the exit reserves no canonical remainder.
+        // Attribute every deposit below the cursor, booked surpluses included as the engine's held
+        // receipts count them, and the named gaps again, so the exit reserves no canonical remainder.
         int128 heldReceipts = covered == 0
             ? int128(0)
-            : int128(uint128(vault.refundableThrough(covered - 1) - canonical)) * UNIT + orphanAmount;
+            : int128(uint128(vault.depositedThrough(covered - 1) - canonical)) * UNIT + orphanAmount;
         terms = _addTerms(cursor, 0, pendingAmount, held, 0, heldReceipts, gaps);
         _addActors(seed, orphanAmount);
         _post();
@@ -261,8 +275,8 @@ contract ExitHandler is ExitTest {
     }
 
     /// @dev The orphan, when `seed` asks for one: bob's credit, of any amount, at the highest id below
-    /// `covered` that is neither pending nor below `free`, past the gaps; and the vault's deposit there,
-    /// which the terms attribute the credit in place of.
+    /// `covered` that is neither pending nor below `free`, past the gaps, nor a booked surplus; and the
+    /// vault's deposit there, which the terms attribute the credit in place of.
     function _addOrphan(uint256 seed, uint256 covered, uint256 free)
         private
         returns (uint256 canonical, int128 orphanAmount)
@@ -272,7 +286,10 @@ contract ExitHandler is ExitTest {
         for (uint256 id = covered; id > free;) {
             --id;
             if (hasPending && id == pending.depositId) continue;
-            (, uint96 amount) = vault.depositRecords(id);
+            (address payer, uint96 amount) = vault.depositRecords(id);
+            // A distribution may have paid a booked surplus out as house money, so the orphan is never
+            // one; `ExitSurplus.t.sol` covers an unmatched receipt at a surplus's id.
+            if (payer == address(0)) continue;
             canonical = amount;
             orphanAmount = int128(uint128(bound(seed >> 32, 10e6, 2 * canonical))) * UNIT;
             orphan = _addCredit(abi.encodePacked("orphan", seq, id), uint64(id), actors[1], treasury, orphanAmount);
@@ -342,7 +359,7 @@ contract ExitInvariantTest is ExitTest {
     function setUp() public override {
         super.setUp();
         handler = new ExitHandler(usdc, vault, governance);
-        bytes4[] memory actions = new bytes4[](13);
+        bytes4[] memory actions = new bytes4[](14);
         actions[0] = ExitHandler.deposit.selector;
         actions[1] = ExitHandler.transferSurplus.selector;
         actions[2] = ExitHandler.post.selector;
@@ -356,6 +373,7 @@ contract ExitInvariantTest is ExitTest {
         actions[10] = ExitHandler.claimDistribution.selector;
         actions[11] = ExitHandler.claimDistributionAtOlderRoot.selector;
         actions[12] = ExitHandler.refundOrphan.selector;
+        actions[13] = ExitHandler.bookSurplus.selector;
         targetContract(address(handler));
         targetSelector(FuzzSelector({addr: address(handler), selectors: actions}));
     }

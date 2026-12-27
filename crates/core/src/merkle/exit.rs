@@ -43,9 +43,9 @@ pub struct ExitTerms {
     /// own canonical reservation, and keeps the rest, which only a reorganisation deeper than
     /// [`MAX_EXIT_GAPS`] deposits leaves unnamed.
     pub unheld: Fixed,
-    /// Principal of the live receipts the root holds, every one a refundable deposit: with the named
-    /// gaps the terms attribute every refundable deposit below the cursor, so the exit can reserve
-    /// exactly what no term names.
+    /// Principal of the live receipts the root holds, every one a vault deposit, a booked surplus's
+    /// held receipt included: with the named gaps the terms attribute every deposit below the
+    /// cursor, so the exit can reserve exactly what no term names.
     pub held_receipts: Fixed,
     /// The vault deposit ids below the cursor the root does not hold, the lowest
     /// [`MAX_EXIT_GAPS`], in increasing order: empty unless a reorganisation the custody adapter is

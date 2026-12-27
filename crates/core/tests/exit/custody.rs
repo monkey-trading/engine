@@ -174,8 +174,8 @@ fn the_cursor_counts_the_finalised_frontiers_deposits_and_each_live_receipt_abov
     assert_eq!(h.engine.custody_checkpoint(), Some(frontier));
     let root = B256::from(h.engine.state_root());
     let proof = h.engine.exit_proof(client).unwrap().terms;
-    // Id 0 is finalised and covered: it settles out of the frontier index, and the vault's
-    // attribution counts it among the refundable deposits below the cursor instead.
+    // Id 0 is finalised and covered: it settles out of the frontier index and below the deposit
+    // base, outside the span the vault's attribution counts.
     assert_eq!(
         proof.terms,
         ExitTerms {

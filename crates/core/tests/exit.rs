@@ -22,6 +22,8 @@ mod records;
 mod root;
 #[path = "exit/support.rs"]
 mod support;
+#[path = "exit/surplus.rs"]
+mod surplus;
 #[path = "exit/toxicity.rs"]
 mod toxicity;
 
