@@ -2944,15 +2944,15 @@ holds.
 Replay prints each gap. A log that lacks instructions that no range holds is rejected.
 
 The instruction after either edge of a gap can prove that a checkpoint entry stood at that edge. The
-gap's line then names the checkpoint. The replay counts the missing entry as that checkpoint, but
-for the entry itself. A later checkpoint may name that checkpoint as its parent. A payment may be
-signed against it.
+gap's line then names the checkpoint. The replay treats the missing entry as that checkpoint in
+every respect but the entry's own fields. A later checkpoint may name it as its parent. A payment
+may be signed against it.
 
 With `--custody-config`, the vault's record of the checkpoint stands in for the entry. The replay's
 root there must match that record. So must its cumulative command prefix and timestamp, where the
 checkpoint store keeps them. This holds for every such checkpoint up to the vault's finalized one,
 and for a vault anchor where a gap ends the log. The replay rejects a log that lacks a checkpoint
-the vault holds when no gap's edge proves that checkpoint and it is not the anchor.
+the vault holds, unless a gap's edge proves it. The vault anchor is the one exception.
 
 The watcher challenges a range that neither the operator's stream nor the archive has served. It
 challenges only a checkpoint that its missing-log check finds its copy has stopped short of. It
