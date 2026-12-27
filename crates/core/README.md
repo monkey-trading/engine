@@ -1,23 +1,36 @@
+<!-- prose-check -->
 # engine-core
 
-The deterministic state machine that holds every account and market and enforces the trading rules.
+`engine-core` is the deterministic state machine that holds every account and market.
 
-`engine-core` is the engine itself. It takes the commands that the trading server has put in
-order, such as orders, venue prices, deposits, withdrawals, operator instructions and clock ticks.
-It applies each command to its state and returns the events that the command produced. After any
-command it can compute the state root, a keccak-256 Merkle root over the entire state.
+This crate is the engine, and [the trading rules](../../docs/trading-rules.md) set out the rules
+that it enforces. The trading rules also define terms such as margin, the index, stress levels and
+the rollover. `engine-node` builds the trading server, which puts the commands that it accepts in
+sequence, runs them through the engine, and publishes them in a public log. Commands include these:
+
+- requests that clients sign, such as orders and withdrawals;
+- venue prices, and the deposits that the vault contract records;
+- operator instructions and clock ticks.
+
+The engine applies each command to its state, and returns the events that the command produced.
+After any command, the engine can compute the state root, which is a fingerprint of the entire
+state. The state root is the root of a keccak-256 Merkle tree over the state.
+
+The trading server runs the engine inside an enclave, which is a virtual machine whose memory the
+host cannot read or change. At regular intervals, the enclave signs a checkpoint that commits to the
+state root. The trading server posts each checkpoint to the vault, which holds the collateral.
 
 The crate performs no input or output. It reads no clock, uses no random numbers and does no
-floating-point arithmetic. Time enters only as the timestamp that the server stamps on each
-command, and every amount of money is a fixed-point integer (`Fixed`). Anyone can therefore replay
-a published log against the crate and reproduce every state root that the enclave signed.
-
-`engine-node` runs the engine inside the enclave and replays published logs with it.
-[The trading rules](../../docs/trading-rules.md) set out the rules that the engine enforces.
+floating-point arithmetic. Time enters only as the timestamp that the server gives each command.
+Every amount of money is a `Fixed`, which is an integer scaled to nine decimal places. Because the
+crate is deterministic, anyone can replay a published log and reproduce every state root that the
+enclave signed, with the `engine replay` subcommand that `engine-node` builds.
 
 ## Usage
 
-A caller creates an engine, applies each sequenced command in order, and reads the state root:
+A caller creates an engine, applies each command in order, and reads the state root. Each command is
+wrapped in a `Sequenced`, which carries its sequence number as `seq` and its timestamp as `ts`. The
+engine runs a command in units, and a unit is one bounded part of the command's work.
 
 ```rust
 use engine_core::Engine;
@@ -28,177 +41,103 @@ let events = engine.apply(&Sequenced { seq: 0, ts: 0, cmd: Command::Tick })?;
 let root = engine.state_root();
 ```
 
-The other entry points are on `Engine` too:
+| Entry point or example | What it does |
+| --- | --- |
+| `Engine::account_proof` | It proves an account's balance and positions, and the markets in which the account holds positions, against the last state root. `AccountProof::verify` checks the proof against a signed checkpoint's root. A Solidity contract can check the proof, as [`src/merkle/mod.rs`](src/merkle/mod.rs) documents. |
+| `Engine::quote` | It prices an order with the functions that execute it, without changing the state. |
+| `Engine::exit_proof` | It builds the proof that an account presents to the vault's exit. [The trading rules](../../docs/trading-rules.md#deposits-withdrawals-and-the-exit) say when the exit starts and how it pays. |
+| `Engine::step` | It runs one unit of a command, such as closing one position after a price move. A unit starts from the state that the root commits to, and from a `Continuation` that holds everything else that a later unit reads. `apply` runs every unit in one call. Several commands process one record per unit. Examples are those that finalise deposits, apply a chain reorganisation to deposits, apply an operator election that has come due, or carry another log's state. [`src/machine/`](src/machine/mod.rs) lists the work that processes one record per unit. |
+| `Engine::claim_at` | It gives the state root and the continuation's hash after a given number of units. A replay dispute, in which two sides disagree about a command, posts this pair as a claim. |
+| `Engine::trace_bound` | It gives the most units that a command could take. `apply` uses the figure only to decide whether to count a command's units, as [`src/machine/horizon/mod.rs`](src/machine/horizon/mod.rs) describes. The figure never changes the command's outcome. |
+| `witness::Witness::step` | It runs one unit from a witness. A witness is the part of the state that the unit reads, with a proof of that part against the claim's root. `witness::Builder` builds a witness from a whole engine. [`src/witness/`](src/witness/mod.rs) says what the step checks and returns. |
+| The `sign_request` example | It signs a client request as a wallet would, and reads the account's private key from `SIGNER_KEY`. [Signing requests](../../docs/api.md#signing-requests) says how clients sign each request. The [Typed data](../../docs/api.md#typed-data) section of the API reference shows the example's command and describes the example's output. |
+| The [`verify_proof`](examples/verify_proof.rs) example | It checks an account proof from a trading server against a root taken from a signed checkpoint, without trusting the server. |
 
-- `Engine::account_proof` proves an account's balance and positions, and the markets it holds
-  positions in, against the last state root. `AccountProof::verify` checks such a proof against a
-  root taken from a signed checkpoint. The layout suits a Solidity verifier, and
-  `src/merkle/mod.rs` documents it.
-- `Engine::quote` prices an order with the same functions that execute it, without changing state.
-- `Engine::exit_proof` builds the proof that an account presents to the vault's exit.
-- `Engine::step` runs one unit of a command. A long operation takes many units, such as closing
-  out every account that a price move leaves below its close-out level. Each unit is one bounded
-  part of the operation, such as closing one position. A unit starts from the state that the state
-  root commits and from a `Continuation`, which holds everything else that a later unit reads.
-  `Engine::claim_at` gives the state root and the continuation hash at a step, which a replay
-  dispute posts. `apply` runs the same units, all in one call.
-- `witness::Witness::step` runs one unit from a witness instead of the whole state. A witness is the part of the
-  state that the unit reads for the addresses the two sides of a dispute list. It comes with the part of the state
-  tree that proves it against the claim's root. The step checks the witness, runs the unit and gives the claim
-  after it. `witness::Builder` builds a witness from a whole engine.
+Before its own work, a command catches up on each rollover, weekend closure and corporate action due
+since the previous command. Each of these is a catch-up boundary. Every command's units must fit a
+fixed horizon of 2^32. The engine either defers a command that would pass it at a catch-up boundary,
+for the next command to continue, or rejects it.
+[`src/machine/horizon/mod.rs`](src/machine/horizon/mod.rs) states the rules.
 
-Every command must fit the dispute's horizon of 2^32 units, and the engine keeps the last 4,096 of
-them for a command's end. Before its own work, a command catches up on the rollovers, weekend
-closures and corporate actions due since the command before it. Each of those is a catch-up
-boundary.
-
-A restore point saves the state root and the event stream at one place in a command. The engine
-keeps one before the command starts, and can keep one at the start of each catch-up boundary after
-the first.
-
-A command that reaches 2^32 less 4,096 units goes back to a restore point (`src/machine/horizon/`).
-When its catch-up kept a boundary's restore point, the command goes back to the latest one and is
-deferred there. The next command goes on from that boundary. Any other command goes back to its
-start and is rejected.
-
-A deferred command first checks each account whose order filled in an earlier boundary. A boundary's
-restore point therefore keeps 4,096 units of room for each such account. The engine keeps the point
-only where the units taken so far leave that room. While that point is the latest, the command goes
-back that much earlier.
-
-The trading server stops at a rejected tick. It also stops at a rejected command whose catch-up no
-deferral can move past its first boundary. Every later command would meet the same work first.
-
-`apply` counts a command's units when `Engine::trace_bound` says they could reach a sixteenth of the
-horizon. It also counts them when the bound could reach the fewest units at which the command can go
-back, where that is lower. Where the bound keeps the command from going back at all, `apply` counts
-the units as it runs them. Otherwise it counts them first on a copy of the engine. The bound decides
-what a command costs, never its outcome.
+**The trading server stops sequencing when the engine rejects a tick at the horizon, or a command
+whose catch-up cannot be deferred past its first boundary. In both cases, every later command would
+have to do the same work first.**
 
 The rules are versioned. A log activates each protocol version at a recorded sequence number, and
-each command applies under the version in force at that point. An old log therefore replays under
-the rules that applied when it was written. [`src/protocol/versions.rs`](src/protocol/versions.rs)
-lists every version with a summary of its changes. Activating a version can also change state that
-already exists, such as every account or every market. `Engine::step` runs an activation in units,
-and each pass over such a collection takes one record per unit: one account, one market, or one
-entry of another collection. Three steps run as one unit each. The checks before the change read
-every listed market. A custody finality activation locks every legacy deposit it lists. The final
-step puts the version in force and rebuilds the derived indexes. A replay dispute over an
-activation can therefore be narrowed to one unit, which is one record unless it is one of those
-three steps.
+each command applies under the version then current. An old log therefore replays under the rules of
+its time. [`src/protocol/versions.rs`](src/protocol/versions.rs) summarises every version.
 
-Clients sign each request under an EIP-712 domain bound to the chain and the vault, with the
-account's next nonce and an expiry no more than five minutes ahead. The `sign_request` example signs
-a request as a wallet would. Run on the first request in the signing fixture, it prints the request
-body with its `auth` object added:
-
-```shell
-SIGNER_KEY=$(jq -r .private_key crates/core/tests/fixtures/eip712.json) \
-  cargo run -p engine-core --example sign_request -- \
-  31337 0x5FbDB2315678afecb367f032d93F642f64180aa3 0 1792540800000 order \
-  "$(jq -c '.requests[0].body' crates/core/tests/fixtures/eip712.json)"
-```
-
-The signature in the output equals the fixture's `signature` for that request. The
-`verify_proof` example, documented in `examples/verify_proof.rs`, checks an account proof from a
-server against a root without trusting the server.
+An activation runs as a series of migration steps. A migration step that processes a whole
+collection, such as every account, takes one record per unit. Every other migration step, including
+the checks that read every listed market, finishes within one unit. A dispute over an activation
+therefore narrows to one unit. [`src/admin/activation/steps.rs`](src/admin/activation/steps.rs)
+lists every step. The last step applies the version and rebuilds the indexes derived from the state.
 
 ## Layout
 
 | Area | Modules | Responsibility |
 | --- | --- | --- |
-| State and dispatch | `engine/`, `machine/`, `command/`, `event/`, `account`, `market/`, `params/`, `types` | The engine's state, a command's phases as resumable units with the continuation between them, the commands it accepts, the events and refusals it returns, accounts, market listings and protocol parameters |
-| Prices and calendars | `price`, `marks`, `session/`, `pre_open/`, `futures`, `benchmark`, `corporate/`, `options/`, `binary/` | The multi-venue reference price, marks, trading hours, the pre-open window a market reopens through at each open and after a rollback, at one price, futures rolls, dated benchmark rates, dividends and splits, option series, whose mark the engine derives from an underlying's index, a volatility surface and time, and binary options, yes/no bets the engine lists in ladders and settles on the index's average |
-| Orders and charges | `execution/`, `spread_tier/`, `close_spread`, `stress`, `holding_fee/`, `volume_tier/`, `levels/`, `guaranteed_stop/`, `knock_out/` | Order placement and execution, spread bands, the closing spread cap, stress levels, the profit fee, volume tiers, take profit and stop loss, guaranteed stops and knock-outs |
-| Risk | `closeout/`, `closeout_index/`, `weekend/`, `portfolio/`, `house_loss/`, `hot_indexes/` | Margin and close-out, weekend margin, portfolio margin, which close-outs read from `V81` and new risk and withdrawals from `V84`, the house loss trigger, and the indexes that find the accounts and orders a price affects |
-| Toxicity | `markouts`, `toxicity/` | Markouts after each trade and the toxicity score built from them |
-| Funds and access | `funds`, `financing/`, `deposits/`, `custody_indexes/`, `withdrawal`, `access/`, `auth`, `eip712`, `hybrid`, `session_keys`, `sub_accounts` | Deposits, the committed indexes of receipts that deposit instructions read and of the withdrawal queue that approvals read, overnight financing and the root over each account's charges, withdrawals and their queue, eligibility and screening, signed requests, the ML-DSA-65 half of the operator's signature, and session keys, and sub-accounts with the transfers between an owner's accounts and the volume tier, toxicity score and emissions they share with it |
-| Operator and governance | `admin/`, `operator_bounds/`, `listing_bounds/`, `notice/`, `governance/`, `election`, `turns/`, `operator_faults`, `protocol/` | Operator instructions and the bounds on them, notices, votes, the elected operator, daily turns, fault penalties and protocol versions |
-| MONKEY and house capital | `emissions`, `staking/`, `inputs`, `awards`, `carry/`, `notes/` | MONKEY emissions, the USDC distributions to stakers and the slashes that lower their stakes, the records of the events the staking contract and the registry count, the bug bounty awards each distribution pays first, the genesis that carries them from another log, and senior notes, outside capital lent to the house ahead of the stakers' equity |
-| State tree | `merkle/`, `tracked`, `witness/`, `fixed/`, `bounds/` | The state tree in versions that a node can feed in parts, its proofs, change tracking for the root, a step's witness with the class of each kind of leaf it reads, fixed-point arithmetic, with `exp`, `ln` and the normal distribution at a wider scale, and the caps on every collection and string a listing, the parameters, a vote or a command carries, which keep each leaf's encoding bounded |
-
-Each module's own documentation describes how it works. Protocol tests are in `tests/`, grouped
-by area, with the shared harness in `tests/common/`. `tests/reference/` holds one reference log per
-protocol version.
+| State and dispatch | [`engine/`](src/engine/mod.rs), [`machine/`](src/machine/mod.rs), [`command/`](src/command/mod.rs), [`event/`](src/event/mod.rs), [`account`](src/account.rs), [`market/`](src/market/mod.rs), [`params`](src/params.rs), [`types`](src/types.rs) | These modules hold the engine's state, a command's units, the commands, the events and rejections, accounts, markets and parameters. |
+| Prices and calendars | [`price`](src/price.rs), [`marks`](src/marks.rs), [`session/`](src/session/mod.rs), [`pre_open/`](src/pre_open/mod.rs), [`futures`](src/futures.rs), [`benchmark`](src/benchmark.rs), [`corporate/`](src/corporate/mod.rs), [`options/`](src/options/mod.rs), [`binary/`](src/binary/mod.rs) | These modules set the index, the mark prices at which open positions are valued, trading hours and the pre-open window. They also roll futures, and apply dated benchmark rates, dividends and splits. They list and price option series and binary options. |
+| Orders and charges | [`execution/`](src/execution/mod.rs), [`spread_tier`](src/spread_tier.rs), [`close_spread`](src/close_spread.rs), [`stress`](src/stress.rs), [`holding_fee/`](src/holding_fee/mod.rs), [`volume_tier/`](src/volume_tier/mod.rs), [`levels/`](src/levels/mod.rs), [`guaranteed_stop/`](src/guaranteed_stop/mod.rs), [`knock_out/`](src/knock_out/mod.rs) | These modules execute orders, and set the spread bands, the cap on a closing spread, stress levels, the profit fee and volume tiers. They also handle take profit and stop loss, guaranteed stops and knock-outs. |
+| Risk | [`closeout/`](src/closeout/mod.rs), [`closeout_index/`](src/closeout_index/mod.rs), [`weekend/`](src/weekend/mod.rs), [`portfolio/`](src/portfolio/mod.rs), [`house_loss/`](src/house_loss/mod.rs), [`hot_indexes/`](src/hot_indexes/mod.rs) | The house is the counterparty to every trade. These modules handle margin, close-out, weekend margin, portfolio margin and the stress trigger on the house's losses. Close-outs, orders that add risk and withdrawals all use portfolio margin. These modules also keep the indexes that find what a price affects. |
+| Toxicity | [`markouts`](src/markouts.rs), [`toxicity/`](src/toxicity/mod.rs) | A markout is the move in the index after a trade. These modules measure each trade's markout, and build the toxicity score from markouts. |
+| Funds and access | [`funds`](src/funds.rs), [`financing/`](src/financing/mod.rs), [`deposits`](src/deposits.rs), [`custody_indexes/`](src/custody_indexes/mod.rs), [`withdrawal`](src/withdrawal.rs), [`access/`](src/access/mod.rs), [`auth`](src/auth.rs), [`eip712`](src/eip712.rs), [`hybrid`](src/hybrid.rs), [`session_keys`](src/session_keys.rs), [`sub_accounts`](src/sub_accounts.rs) | These modules handle deposits, overnight financing, withdrawals and their queue, and the indexes of deposit receipts and queued withdrawals that the state root commits to. Deposit instructions read the receipts index, and withdrawal approvals read the queue index. These modules also handle eligibility and screening, signed requests, session keys and sub-accounts. The operator signs its instructions with ECDSA, and also with the post-quantum ML-DSA-65 scheme. The `hybrid` module checks the ML-DSA-65 signature. |
+| Operator and governance | [`admin/`](src/admin/mod.rs), [`operator_bounds/`](src/operator_bounds/mod.rs), [`listing_bounds`](src/listing_bounds.rs), [`notice`](src/notice.rs), [`governance/`](src/governance/mod.rs), [`election`](src/election.rs), [`turns`](src/turns.rs), [`operator_faults`](src/operator_faults.rs), [`protocol`](src/protocol.rs) | These modules hold operator instructions and their limits, notices, votes, the elected operator, the operators' daily turns, fault penalties and protocol versions. |
+| MONKEY and house capital | [`emissions`](src/emissions.rs), [`staking`](src/staking.rs), [`inputs`](src/inputs.rs), [`awards`](src/awards.rs), [`carry/`](src/carry/mod.rs), [`notes/`](src/notes/mod.rs) | These modules handle MONKEY emissions, staking, the slashes that lower a staker's stake, and the USDC distributions to stakers. They record contract events and pay bug bounty awards. A log's genesis is the commands that open it. A carried log's genesis copies MONKEY entitlements, the emission schedule and bug bounty awards from a checkpoint of another log. The engine then rebuilds each stake from the staking contract's events. Senior notes are outside capital lent to the house, ahead of the stakers' equity. |
+| State tree | [`merkle/`](src/merkle/mod.rs), [`tracked/`](src/tracked/mod.rs), [`witness/`](src/witness/mod.rs), [`fixed/`](src/fixed/mod.rs), [`bounds/`](src/bounds/mod.rs) | These modules hold the state tree and its proofs, track changes for the root, and build a unit's witness. The tree keeps versions, and a trading server can send it changes in parts. The fixed-point maths includes the exponential, the natural logarithm and the normal distribution. These work at 18 decimal places before rounding to `Fixed`'s nine. Caps limit every collection and string that a listing, the parameters, a vote or a command carries. |
+| Every module | [`src/`](src/) | Each module's documentation describes how the module works. |
 
 ## Configuration
 
-The crate reads no configuration, and the `sign_request` example reads the account's private key
-from `SIGNER_KEY`. The crate has three features:
+The crate reads no configuration, and has four features:
 
-- `short-turns` makes an operator's turn five minutes long instead of a day, for development
-  stacks. A log written under this feature replays only under it, and a production build of the
-  trading server refuses it.
-- `short-horizon` sets the dispute's horizon at 2^8 units instead of 2^32, for development stacks.
-  A log written under this feature replays only under it, and a production build of the trading
-  server refuses it.
-- `closeout-oracle` adds test hooks that check the close-out index, the level index and the
-  trigger index against a full scan. The crate's own tests turn it on.
+| Feature | What it does |
+| --- | --- |
+| `short-turns` and `short-horizon` | `short-turns` makes an operator's turn five minutes long instead of a day. `short-horizon` sets the dispute's horizon at 2^8 units instead of 2^32. Both are for development stacks. **A log written under either feature replays only under that feature, and a production build of the trading server does not compile with either.** |
+| `closeout-oracle` | It adds test hooks that check the close-out, level and trigger indexes against a full scan. The crate's own tests turn it on. |
+| `bounds` | It generates JSON schemas of every state entry and command. A test reads those schemas to confirm that every collection and string has a size limit. The crate's own tests turn it on. |
 
 ## Testing
 
-```shell
-cargo test -p engine-core
-```
+Run these commands from the repository root, with the tools that
+[Getting it](../../README.md#getting-it) lists. CI also runs the `reference_logs` and `invariants`
+tests on x86_64 and aarch64 Linux, because they guard replay.
 
-This command runs the unit, protocol and property tests. CI also runs two of them on x86_64 and
-aarch64 Linux, because they guard replay:
-
-- `cargo test -p engine-core --test reference_logs` replays every log in `tests/reference/` and
-  fails at the first sequence number whose state root differs from the committed one. It replays
-  each log again unit by unit, each unit resumed from the continuation's encoding with every field
-  the root leaves out dropped and rebuilt, to the same roots, events and entry digests.
-  `scripts/check-reference-logs.sh` fails a branch that changes, renames or deletes one of them.
-- `cargo test -p engine-core --test invariants` runs 1,024 generated sessions from a fixed seed and
-  checks the accounting invariants after every command.
-
-The latency benchmarks are ignored by default and need a quiet machine. `hot_path_benchmark`,
-`launch_book_benchmark`, `mass_events_benchmark` and `portfolio_margin_benchmark` in `tests/` each
-give their command and their budgets in their documentation. For example, the following command
-times the engine's hot path:
-
-```shell
-cargo test -p engine-core --test hot_path_benchmark --locked -- --ignored --nocapture --test-threads=1
-```
+| Command | What it does |
+| --- | --- |
+| `cargo test -p engine-core` | It runs the unit tests, the property tests and the protocol tests. `tests/` holds the protocol tests by area, with their shared harness in `tests/common/`. |
+| `cargo test -p engine-core --test reference_logs` | `tests/reference/` holds one reference log for each protocol version. The test runs every log command by command, and fails at the first sequence number whose state root differs from the log's. It then runs each log one unit at a time. Each unit resumes from an encoded copy of the continuation, on an engine whose fields outside the state root are dropped and rebuilt from the state. Each unit-by-unit run must give the log's roots, and the same events and entry digests as the command-by-command run. An entry digest is the hash that identifies a command's log entry, including the events that the command produced. `scripts/check-reference-logs.sh` fails a branch that changes, renames or deletes a reference log. |
+| `cargo test -p engine-core --test invariants` | It runs 1,024 generated sessions from a fixed seed, and checks the accounting invariants after every command. |
+| `cargo test -p engine-core --test hot_path_benchmark --locked -- --ignored --nocapture --test-threads=1` | It times the hot path, prints each latency against its budget, and fails when a latency is over its budget. The latency benchmarks in `tests/` include `hot_path_benchmark`, `launch_book_benchmark`, `mass_events_benchmark`, `portfolio_margin_benchmark` and `binaries_benchmark`. They are ignored by default, so each benchmark's `cargo test` line passes `--ignored`. They need a quiet machine. Each one's documentation gives its command, and its budgets where it has any. |
 
 ## Adding a protocol version
 
-A change to the engine's state, to how the state is serialised, or to what a command does changes
-the state roots that existing logs replay to. Such a change ships as a new protocol version, and the
-reference log of every earlier version must still replay unchanged. A change to the events that a
-command emits is also a protocol change, even when the state roots stay the same.
-`engine-node`'s reference logs carry each command's events, and `engine replay` refuses a log whose
-events differ from those the engine emits.
+A new protocol version is needed for any change to the engine's state or its serialisation, to what
+a command does, or to the events that a command emits. Such a change alters the state roots or the
+events that an existing log replays to. `engine replay` rejects a log whose events differ from those
+that the engine emits. Every earlier version's reference log must still replay unchanged.
 
-To add a version:
-
-1. Add the version in code, following the steps in the documentation of
-   [`src/protocol.rs`](src/protocol.rs).
-2. Write the version's reference session as `examples/reference_log/v<N>.rs`. Declare it in
-   `examples/reference_log/main.rs`, and call its `session` function at the end of
-   `examples/reference_log/session.rs`, so that the session activates the new version and exercises
-   its rules.
-3. Write the version's reference log, where `<N>` is the new version's number. The generator
-   refuses to overwrite an existing file.
+1. Add the version in code, as the documentation of [`src/protocol.rs`](src/protocol.rs) describes.
+2. Write the version's reference session in `examples/reference_log/v<N>.rs`, where `<N>` is the
+   new version's number. Declare the module in `examples/reference_log/main.rs`, and call its
+   `session` function last in `examples/reference_log/late.rs`. The session must activate the new
+   version and exercise the rules that the version changes.
+3. Write the version's reference log, then `engine-node`'s, which adds each command's events.
+   Neither generator overwrites an existing file.
 
    ```shell
    cargo run -p engine-core --example reference_log -- crates/core/tests/reference/v<N>.jsonl
-   ```
-
-4. Write `engine-node`'s reference log from it, which adds the events each command emits:
-
-   ```shell
    cargo run -p engine-node --example reference_log -- \
      crates/core/tests/reference/v<N>.jsonl crates/node/tests/reference/v<N>.jsonl
    ```
 
-5. Commit both files. The replay tests and CI find them with no other change.
-
-Every log starts under `V2`, so `v1.jsonl` and `v2.jsonl` both replay under it. A log whose genesis
-carries another log's state (`carry`) has reference logs of its own, `v<N>-carried.jsonl`, whose
-genesis carries the reference session's state under version `<N>`, for each version that changes
-a carried log's rules. `reference_log` writes the newest one when given its path after the
-first, and `engine-node`'s `reference_log` writes the node's from it, as in step 4.
+   `<N>` is the new version's number, as in step 2. A carried log's genesis copies state from
+   another log. For a version that changes the rules for carried logs, also write
+   `v<N>-carried.jsonl`, whose genesis carries the reference session's state under version `<N>`.
+   Give the `engine-core` generator `crates/core/tests/reference/v<N>-carried.jsonl` as a second
+   path. Then run the `engine-node` generator again, with `-carried` added to both file names.
+4. Commit every file that step 3 wrote. The replay tests and CI find them with no other change.
 
 ## License
 

@@ -359,7 +359,35 @@ The values in the signed message relate to the request body as follows:
 [`crates/core/tests/fixtures/eip712.json`](../crates/core/tests/fixtures/eip712.json) holds the
 typed data and signature of each client request type for a published test key, and
 [`crates/core/examples/sign_request.rs`](../crates/core/examples/sign_request.rs) signs a request
-body as a client does.
+body as a client does. The example's documentation lists the kinds of request that it signs.
+
+The example reads the account's private key from the environment variable `SIGNER_KEY`. From the
+repository root, with Cargo and `jq` 1.6 or later, this command puts the fixture's key there and
+signs the fixture's first request:
+
+```shell
+SIGNER_KEY=$(jq -r .private_key crates/core/tests/fixtures/eip712.json) \
+  cargo run -p engine-core --example sign_request -- \
+  31337 0x5FbDB2315678afecb367f032d93F642f64180aa3 0 1792540800000 order \
+  "$(jq -c '.requests[0].body' crates/core/tests/fixtures/eip712.json)"
+```
+
+The arguments before the body are the fixture's values, in this order:
+
+1. the chain ID;
+2. the vault's address;
+3. the nonce;
+4. the expiry, in milliseconds since the Unix epoch;
+5. the kind of request.
+
+To sign a request for a running trading server, pass that server's chain ID and vault address. Pass
+the next nonce of the account that the request names, which for a sub-account is the sub-account's
+own nonce. A request that a session key signs takes the session key's own next nonce instead, as
+[Nonces](#nonces) describes. Pass an expiry no more than five minutes after the time at which the
+server will process the request.
+
+The command prints the request body with its `auth` object added. The signature in the output
+equals the fixture's `signature` for that request.
 
 ### Admission
 
