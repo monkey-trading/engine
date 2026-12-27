@@ -359,10 +359,10 @@ The values in the signed message relate to the request body as follows:
 [`crates/core/tests/fixtures/eip712.json`](../crates/core/tests/fixtures/eip712.json) holds the
 typed data and signature of each client request type for a published test key, and
 [`crates/core/examples/sign_request.rs`](../crates/core/examples/sign_request.rs) signs a request
-body as a client does. Its documentation lists the kinds of request that it signs.
+body as a client does. The example's documentation lists the kinds of request that it signs.
 
-From the repository root, with Cargo and `jq`, this command signs the fixture's first request with
-the fixture's key:
+From the repository root, with Cargo and `jq` 1.6 or later, this command signs the fixture's first
+request with the fixture's key:
 
 ```shell
 SIGNER_KEY=$(jq -r .private_key crates/core/tests/fixtures/eip712.json) \
@@ -371,8 +371,12 @@ SIGNER_KEY=$(jq -r .private_key crates/core/tests/fixtures/eip712.json) \
   "$(jq -c '.requests[0].body' crates/core/tests/fixtures/eip712.json)"
 ```
 
-It prints the request body with its `auth` object added. The signature in the output equals the
-fixture's `signature` for that request.
+The five arguments before the body are the fixture's chain ID, vault address, nonce, expiry and
+request kind. A request to another trading server takes that server's chain ID and vault address,
+and the account's next nonce.
+
+The command prints the request body with its `auth` object added. The signature in the output
+equals the fixture's `signature` for that request.
 
 ### Admission
 
