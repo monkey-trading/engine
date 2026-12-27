@@ -429,10 +429,12 @@ paths = [
 areas = ["@anvil"]
 
 [[rules]]
-# The engine's latency benchmarks, which `dev-scenario-tests` runs.
+# The engine's latency benchmarks, which `dev-scenario-tests` runs, and the staking test helpers the mass events
+# benchmark reads.
 paths = [
   "crates/core/tests/hot_path_benchmark*", "crates/core/tests/launch_book_benchmark*",
   "crates/core/tests/mass_events_benchmark*", "crates/core/tests/binaries_benchmark*",
+  "crates/core/tests/staking/support.rs",
 ]
 areas = ["scenario_tests"]
 
