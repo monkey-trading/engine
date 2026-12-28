@@ -213,16 +213,25 @@ fn a_step_index_other_than_the_units_before_it_is_refused() {
 }
 
 #[test]
-fn a_command_or_a_state_naming_a_version_past_the_latest_is_refused_by_name() {
+fn a_command_naming_a_version_past_the_latest_is_stated_malformed_and_a_state_naming_one_is_refused_by_name() {
     let (witness, input, _) = order_unit();
     let guest = GuestInput::new(binding(witness.continuation.units()), &witness, &input);
     let ahead = format!("v{}", version_number(ProtocolVersion::LATEST) + 1);
     let named = |found: &str| Err(GuestError::VersionAhead { found: found.into(), latest: ProtocolVersion::LATEST });
+    // The activation's target is the command's version field.
     let activation =
         format!(r#"{{"seq":9,"ts":0,"cmd":{{"type":"admin","action":"activate_protocol","version":"{ahead}"}}}}"#);
-    let witnessed = reseated(&witness, activation.as_bytes()).encode();
-    let commanded = GuestInput { command: activation.into_bytes(), witness: witnessed, ..guest.clone() };
-    assert_eq!(run(&commanded.encode()), named(&ahead));
+    let moved = reseated(&witness, activation.as_bytes());
+    let commanded = GuestInput { command: activation.into_bytes(), witness: moved.encode(), ..guest.clone() };
+    let statement = run(&commanded.encode()).expect("a command ahead is stated, not refused");
+    let zero = Claim { root: B256::ZERO, continuation: B256::ZERO };
+    assert!(statement.malformed, "{statement:?}");
+    assert_eq!((statement.post, statement.halt, statement.weights), (zero, None, [0, 0]));
+    assert_eq!(
+        (statement.input, statement.pre),
+        (InputCommitment::of(&commanded.command, None), moved.claim()),
+        "over the claim's own state"
+    );
     let mut later = Witness::decode(&guest.witness).expect("decodes");
     let latest = format!(r#""protocol_version":"{}""#, format!("{:?}", ProtocolVersion::LATEST).to_lowercase());
     let encoding = String::from_utf8(later.engine.clone()).expect("JSON");

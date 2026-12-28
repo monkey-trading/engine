@@ -18,9 +18,10 @@ A release records its guest's program hash, so a proof is always of the release'
 checkpoint names the release it was made under, and the game selects the guest by that release. A
 checkpoint made before an upgrade therefore proves under the earlier release's guest.
 
-The guest refuses, and so proves nothing, when the state or the command names a protocol version
-newer than its own code knows. It also refuses a state under protocol versions up to V115, whose
-state root does not commit what a unit reads.
+The guest refuses, and so proves nothing, when the state names a protocol version newer than its own
+code knows. It also refuses a state under protocol versions up to V115, whose state root does not
+commit what a unit reads. The guest states a command that names such a version malformed, as it does a command that
+does not decode. A proof of that statement is a loss for the checkpoint's signer.
 
 ## Usage
 
