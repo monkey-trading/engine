@@ -44,12 +44,14 @@ impl LazySpec {
     }
 
     /// Whether the spec names a binary (`MarketSpec::binary`), read from its JSON's end while it is encoded, so a spec
-    /// whose JSON ends with its binary decodes only that.
+    /// whose JSON ends with its binary decodes only that. JSON that is no spec's, which no leaf commits, names none.
     pub fn is_binary(&self) -> bool {
         match (self.spec.get(), self.spec.json()) {
-            (None, Some(json)) => {
-                *self.binary.get_or_init(|| ends_with_binary(json).unwrap_or_else(|| self.spec.binary.is_some()))
-            }
+            (None, Some(json)) => *self.binary.get_or_init(|| {
+                ends_with_binary(json).unwrap_or_else(|| {
+                    serde_json::from_slice::<MarketSpec>(json).is_ok_and(|spec| spec.binary.is_some())
+                })
+            }),
             _ => self.spec.binary.is_some(),
         }
     }
@@ -60,8 +62,8 @@ impl LazySpec {
     }
 
     /// Whether the spec has been decoded, for the tests of what a step decodes.
-    #[doc(hidden)]
-    pub fn is_decoded(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_decoded(&self) -> bool {
         self.spec.is_decoded()
     }
 

@@ -69,7 +69,7 @@ struct Tail {
 }
 
 /// The markets a witness gives and their leaves' value hashes, by key.
-pub(super) struct Given {
+pub(super) struct GivenMarkets {
     pub(super) markets: BTreeMap<MarketId, MarketState>,
     pub(super) leaves: BTreeMap<B256, B256>,
 }
@@ -118,9 +118,11 @@ pub(super) fn encode_markets(
 /// The markets `bytes` give, each with its spec still encoded, and each one's leaf hash.
 /// Error cases:
 /// - bytes that are not a section's encoding, or that run past it
-/// - markets out of increasing id order, a quote currency or JSON that does not decode, or given peaks that cover a
-///   count of stops other than the one the market's JSON names
-pub(super) fn decode(bytes: &Arc<[u8]>) -> Result<Given, WitnessError> {
+/// - markets out of increasing id order, a quote currency that does not decode, a market's JSON that does not split
+///   at its spec and quotes or whose members after them do not decode, or given peaks that cover a count of stops
+///   other than the one the market's JSON names; a spec or quotes that do not decode end the step only once a unit
+///   reads them
+pub(super) fn decode(bytes: &Arc<[u8]>) -> Result<GivenMarkets, WitnessError> {
     let mut reader = Reader { bytes, at: 0 };
     let count = reader.u64()?;
     let (mut markets, mut leaves) = (BTreeMap::new(), BTreeMap::new());
@@ -192,7 +194,7 @@ pub(super) fn decode(bytes: &Arc<[u8]>) -> Result<Given, WitnessError> {
     if reader.at != bytes.len() {
         return Err(malformed("bytes past the markets"));
     }
-    Ok(Given { markets, leaves })
+    Ok(GivenMarkets { markets, leaves })
 }
 
 /// A market's JSON as the places in it of its spec's, the `spec_len` bytes after `{"spec":`, and its quotes', the
@@ -224,7 +226,7 @@ pub(super) fn ids(bytes: &[u8]) -> Vec<MarketId> {
 /// The section `bytes` encode with the market `id` left out, or `None` when it gives no such market.
 pub(super) fn without(bytes: &[u8], id: MarketId) -> Option<Vec<u8>> {
     let spans = spans(bytes)?;
-    let kept: Vec<&(MarketId, std::ops::Range<usize>)> = spans.iter().filter(|(held, _)| *held != id).collect();
+    let kept: Vec<&(MarketId, Range<usize>)> = spans.iter().filter(|(held, _)| *held != id).collect();
     (kept.len() < spans.len()).then(|| {
         let mut out = (kept.len() as u64).to_le_bytes().to_vec();
         kept.iter().for_each(|(_, span)| out.extend_from_slice(&bytes[span.clone()]));
@@ -233,7 +235,7 @@ pub(super) fn without(bytes: &[u8], id: MarketId) -> Option<Vec<u8>> {
 }
 
 /// Each market's id and the span of its bytes, or `None` for bytes that are not a section's encoding.
-fn spans(bytes: &[u8]) -> Option<Vec<(MarketId, std::ops::Range<usize>)>> {
+fn spans(bytes: &[u8]) -> Option<Vec<(MarketId, Range<usize>)>> {
     let mut reader = Reader { bytes, at: 0 };
     let count = reader.u64().ok()?;
     let mut out = Vec::new();

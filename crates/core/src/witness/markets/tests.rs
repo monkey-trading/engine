@@ -1,12 +1,24 @@
 use super::*;
-use crate::common::{DE40, Harness, USDJPY};
+use crate::common::{BTC, DE40, Harness, USDJPY};
+use crate::protocol::ProtocolVersion;
 
 #[test]
 fn a_decoded_market_hashes_and_encodes_as_the_engines_with_its_spec_encoded_until_read() {
-    let h = listed();
-    let engine = &h.engine;
-    let peaks: BTreeSet<MarketId> = [DE40].into();
-    let given = decoded(&encode(engine, &peaks)).expect("an encoded section decodes");
+    for (h, given_peaks) in [(listed(), DE40), (trading(), BTC)] {
+        round_trip(&h.engine, &[given_peaks].into());
+    }
+    assert!(
+        listed().engine.markets.values().any(|market| !market.spec.quote_currency().is_usd()),
+        "the section carries a market quoted in another currency"
+    );
+    let trading = trading();
+    let btc = &trading.engine.markets[&BTC];
+    assert!(btc.mark.is_some() && !btc.quotes.is_empty() && btc.holders > 0 && btc.trail_peaks.held() > 0, "{btc:?}");
+}
+
+/// Encodes `engine`'s markets with the peaks of `peaks` given, and checks each decodes as the engine holds it.
+fn round_trip(engine: &crate::engine::Engine, peaks: &BTreeSet<MarketId>) {
+    let given = decoded(&encode(engine, peaks)).expect("an encoded section decodes");
     assert_eq!(given.markets.len(), engine.markets.len());
     let version = engine.protocol_version;
     for (id, market) in &*engine.markets {
@@ -21,16 +33,14 @@ fn a_decoded_market_hashes_and_encodes_as_the_engines_with_its_spec_encoded_unti
         assert!(!decoded.trail_peaks.is_elided(), "market {id}");
         assert!(peaks.contains(id) || decoded.trail_peaks.is_empty_of_prices(), "market {id}");
         assert_eq!(decoded.trail_peaks.held(), market.trail_peaks.held(), "market {id}");
+        assert_eq!(*decoded.quotes, *market.quotes, "market {id}");
+        assert_eq!((decoded.mark, decoded.fx_mark, decoded.holders), (market.mark, market.fx_mark, market.holders));
     }
-    assert!(
-        engine.markets.values().any(|market| !market.spec.quote_currency().is_usd()),
-        "the section carries a market quoted in another currency"
-    );
 }
 
 #[test]
 fn a_section_that_is_not_one_engines_markets_does_not_decode() {
-    let h = listed();
+    let h = trading();
     let section = encode(&h.engine, &BTreeSet::new());
     let spans = spans(&section).expect("an encoded section has spans");
     let malformed = |bytes: &[u8]| matches!(decoded(bytes), Err(WitnessError::Malformed(_)));
@@ -44,10 +54,12 @@ fn a_section_that_is_not_one_engines_markets_does_not_decode() {
     assert!(malformed(&pair(first, first)));
     assert!(decoded(&pair(first, second)).is_ok());
     // A mark flagged absent that holds an amount, a quote currency no tag names, and USD with an FX market.
-    let at = spans[0].1.start;
+    let btc = spans.iter().find(|(id, _)| *id == BTC).expect("BTC is listed").1.start;
+    assert_eq!(section[btc + 4], 1, "BTC has a mark");
     let mut absent = section.clone();
-    absent[at + 4] = 0;
-    assert!(section[at + 4] == 0 || malformed(&absent));
+    absent[btc + 4] = 0;
+    assert!(malformed(&absent));
+    let at = spans[0].1.start;
     let currency_at = at + 4 + 2 * 17 + 2 * 16;
     let mut tag = section.clone();
     tag[currency_at] = 4;
@@ -88,7 +100,13 @@ fn peaks_given_or_left_out_cover_the_stops_the_markets_json_counts() {
 
 #[test]
 fn a_market_splits_only_where_its_spec_and_quotes_end() {
-    let h = listed();
+    for h in [listed(), trading()] {
+        splits_only_at_its_own_lengths(&h);
+    }
+}
+
+/// Every split of each of `h`'s markets but its own is refused.
+fn splits_only_at_its_own_lengths(h: &Harness) {
     let section = encode(&h.engine, &BTreeSet::new());
     for (id, span) in spans(&section).expect("spans") {
         let (head, json) = parts(&section[span]);
@@ -142,7 +160,7 @@ fn leaving_a_market_out_keeps_the_others_and_names_none_it_does_not_give() {
 // ── Helpers ──
 
 /// The markets `bytes` give.
-fn decoded(bytes: &[u8]) -> Result<Given, WitnessError> {
+fn decoded(bytes: &[u8]) -> Result<GivenMarkets, WitnessError> {
     decode(&Arc::from(bytes))
 }
 
@@ -161,4 +179,12 @@ fn parts(market: &[u8]) -> (&[u8], &[u8]) {
 /// An engine with crypto, equity and FX markets, one quoted in yen and one in euros.
 fn listed() -> Harness {
     Harness::fx()
+}
+
+/// An engine at the latest version with BTC priced from two sources and held long with a trailing stop.
+fn trading() -> Harness {
+    let (mut h, client, _) = crate::common::session_keys::funded_at(ProtocolVersion::LATEST);
+    let trail = crate::common::levels::trailing(None, Some(100));
+    crate::common::levels::open_with(&mut h, &client, BTC, crate::types::Side::Buy, "0.5", "100000", trail);
+    h
 }

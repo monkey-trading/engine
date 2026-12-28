@@ -43,8 +43,8 @@ impl<T> Lazy<T> {
     }
 
     /// Whether the value has been decoded, for the tests of what a step decodes.
-    #[doc(hidden)]
-    pub fn is_decoded(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_decoded(&self) -> bool {
         self.decoded.get().is_some()
     }
 }

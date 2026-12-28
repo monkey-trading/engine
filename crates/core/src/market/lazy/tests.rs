@@ -54,14 +54,36 @@ fn whether_a_spec_names_a_binary_reads_from_its_json_as_from_the_spec() {
         let json = serde_json::to_string(&spec).expect("a spec encodes");
         let lazy = encoded(&json, spec.quote_currency);
         assert_eq!(lazy.is_binary(), spec.binary.is_some(), "{}", spec.symbol);
-        assert_eq!(lazy.is_decoded(), false, "{}: whether it names a binary reads its JSON's end", spec.symbol);
+        assert!(!lazy.is_decoded(), "{}: whether it names a binary reads its JSON's end", spec.symbol);
         assert_eq!(LazySpec::new(spec.clone()).is_binary(), spec.binary.is_some());
     }
 }
 
 #[test]
 fn a_binary_member_of_something_the_spec_holds_is_not_the_specs_own() {
-    // A spec whose JSON ends with a member named `binary` one object down: its end closes two objects.
-    assert_eq!(ends_with_binary(br#"{"a":1,"option":{"b":2,"binary":{"x":1}}}"#), None);
+    // A spec whose JSON ends with a binary's JSON one object down: only its end, closing two objects, refuses it.
+    let terms = crate::common::binaries::params().underlyings[0].expiries[0].clone();
+    let strike = BinarySpec {
+        underlying: BTC,
+        kind: terms.kind,
+        strike: crate::Fixed::from_int(100),
+        expiry_ms: 0,
+        terms: Box::new(terms),
+        model: 0,
+    };
+    let strike = serde_json::to_string(&strike).expect("a binary encodes");
+    let nested = format!(r#"{{"a":1,"option":{{"b":2,"binary":{strike}}}}}"#);
+    assert_eq!(ends_with_binary(nested.as_bytes()), None);
+    assert_eq!(ends_with_binary(format!(r#"{{"a":1,"binary":{strike}}}"#).as_bytes()), Some(true));
     assert_eq!(ends_with_binary(br#"{"a":1}"#), Some(false));
+}
+
+#[test]
+fn json_that_is_no_specs_names_no_binary_and_decodes_nothing_to_say_so() {
+    // A forged witness's JSON, which the market's leaf then refuses; reading it before that refuses nothing here.
+    for json in [r#"[1,2]"#, r#"{"binary":{"x":1}}"#, r#"{"a":1,"binary":{"model":0}}"#] {
+        let lazy = encoded(json, QuoteCurrency::Usd);
+        assert!(!lazy.is_binary(), "{json}");
+        assert!(!lazy.is_decoded(), "{json}");
+    }
 }

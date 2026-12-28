@@ -392,6 +392,9 @@ impl Witness {
             return Err(WitnessError::Activation);
         }
         let checked = state::check(&engine, markets, &self, returns.unwrap_or(self.claim.root))?;
+        // The derived indexes read the specs of markets that rest orders, which the check has proven. The level index
+        // is built once a unit reads a level (`Engine::ensure_level_index`).
+        engine.build_indexes_but_levels();
         let (frontier, indexed) = (engine.custody_checkpoint, engine.custody_indexes.is_some());
         let terms = engine.custody_indexes.as_ref().map(|custody| custody.terms.clone());
         let standing = Standing { root: Some(self.claim.root), at_point: returns.is_some() };

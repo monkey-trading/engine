@@ -39,8 +39,8 @@ pub(super) struct Checked {
 /// The engine a witness gives, with its markets' leaves by key: its encoding with the markets it gives apart
 /// (`markets`), with the pending markouts at their places in a queue as long as the committed one, the peaks it leaves
 /// out marked so a read of them ends the step, each set's committed size, and the resting orders and binary holders of
-/// each market rebuilt from what it holds, and its derived indexes but the level index, which a unit builds once it
-/// reads a level (`Engine::ensure_level_index`).
+/// each market rebuilt from what it holds. Nothing here decodes a market's spec or quotes, whose JSON its leaf proves
+/// only in the check (`check`), but a spec's last member to tell whether it is a binary.
 /// Error cases:
 /// - an encoding that is not an engine's, under a version before `V116` or after the latest, or that holds custody
 ///   indexes under a version before `V119`, or none under `V119` or later
@@ -129,7 +129,6 @@ pub(super) fn sparse_engine(
     }
     fill_sets(&mut engine, given)?;
     engine.rebuild_resting();
-    engine.build_indexes_but_levels();
     engine.clear_touched();
     Ok((engine, given_markets.leaves))
 }
