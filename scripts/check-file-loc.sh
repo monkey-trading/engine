@@ -32,6 +32,7 @@ check_pkg crates/verify-wasm 500
 check_pkg crates/wire 500
 check_pkg guest/program 500
 check_pkg guest/host 500
+check_pkg contracts/sp1-vectors 500
 
 if [[ "$fail" -ne 0 ]]; then
   exit 1

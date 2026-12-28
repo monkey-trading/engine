@@ -1,0 +1,16 @@
+{
+  "hashCompressCall": "32656",
+  "hashPermuteCall": "36321",
+  "hashWalk21Levels": "586806",
+  "queryMostGas": "19756306",
+  "queryTransactions": "62",
+  "transcript0": "9562198",
+  "transcript1": "7232868",
+  "transcript2": "11769323",
+  "transcript3": "22204136",
+  "transcript4": "17912801",
+  "transcript5": "18315735",
+  "transcript6": "6225265",
+  "widestDenseCommitment": "18191153",
+  "widestTwoQueries": "25720639"
+}

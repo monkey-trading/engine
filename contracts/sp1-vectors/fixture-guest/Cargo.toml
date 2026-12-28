@@ -1,0 +1,19 @@
+[package]
+name = "sp1-fixture-guest"
+description = "The SP1 program the verifier's fixture proofs prove: it commits the statement it reads, as the replay dispute's guest commits its statement"
+version = "0.1.0"
+# The edition the fixture proof's program was built with: another could compile to another program, whose hash the
+# committed proof does not prove.
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+# Its own workspace: it builds only for SP1's target, with SP1's toolchain (`contracts/sp1-vectors/README.md`).
+[workspace]
+
+[dependencies]
+sp1-zkvm = "=6.10.0"
+
+[profile.release]
+opt-level = 3
+panic = "abort"

@@ -14,3 +14,6 @@ agents/.processes/
 /contracts/cache
 /contracts/dependencies
 /contracts/broadcast
+# The SP1 verifier tool's and its fixture guest's Cargo builds, which run from their own directories
+/contracts/sp1-vectors/target
+/contracts/sp1-vectors/fixture-guest/target
