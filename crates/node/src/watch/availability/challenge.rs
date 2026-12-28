@@ -75,20 +75,21 @@ impl Watch {
                 continue;
             }
             let points = B256::from(record.points.0);
+            let stamp = (record.epoch, record.postedAt);
             let (index, unsure) = self.count(chain, at, posting.seq, copy).await?;
             // An uncertain index names the range after the one the copy is in; once that challenge is answered, the range
             // before it is challenged too.
-            let lower = unsure && index > 0 && self.lower_due.contains(&subject_of(posting.seq, points, index));
+            let lower = unsure && index > 0 && self.lower_due.contains(&subject_of(posting.seq, stamp, points, index));
             let (index, unsure) = if lower { (index - 1, false) } else { (index, unsure) };
-            if self.is_challenged(&subject_of(posting.seq, points, index)) {
+            if self.is_challenged(&subject_of(posting.seq, stamp, points, index)) {
                 continue;
             }
             // An index counted one past where the copy ends lands on the last range when that is the one before it:
             // while that one is open or published, such a challenge would be lost at once.
-            if unsure && index > 0 && self.is_challenged(&subject_of(posting.seq, points, index - 1)) {
+            if unsure && index > 0 && self.is_challenged(&subject_of(posting.seq, stamp, points, index - 1)) {
                 continue;
             }
-            return self.open_challenge(chain, at, (posting.seq, points), (index, unsure)).await;
+            return self.open_challenge(chain, at, (posting.seq, stamp, points), (index, unsure)).await;
         }
         Ok(())
     }
@@ -156,7 +157,7 @@ impl Watch {
                 seq = last.seq,
                 index, "the watcher's uncertain challenge was answered: it challenges the range before it"
             );
-            self.lower_due.insert(subject_of(last.seq, B256::from(last.points.0), index));
+            self.lower_due.insert(subject_of(last.seq, (last.epoch, last.postedAt), B256::from(last.points.0), index));
         } else {
             info!(
                 seq = last.seq,
@@ -176,11 +177,11 @@ impl Watch {
         &mut self,
         chain: &impl AvailabilityChain,
         at: BlockRef,
-        (seq, points): (u64, B256),
+        (seq, stamp, points): (u64, (u64, u64), B256),
         (index, unsure): (u32, bool),
     ) -> anyhow::Result<()> {
         let account = self.account.as_ref().expect("a challenge needs the challenger");
-        let subject = subject_of(seq, points, index);
+        let subject = subject_of(seq, stamp, points, index);
         let escrow = view(chain, at, self.contract, escrowCall {}).await?;
         let usdc = view(chain, at, self.contract, usdcCall {}).await?;
         let bond = view(chain, at, escrow, bondOfCall { kind: 0 }).await?;

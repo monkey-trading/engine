@@ -455,7 +455,7 @@ fn challenger() -> Address {
 
 /// A challenge's subject.
 fn subject(challenge: &Challenge) -> B256 {
-    subject_of(challenge.seq, B256::from(challenge.points.0), challenge.index)
+    subject_of(challenge.seq, (challenge.epoch, challenge.postedAt), B256::from(challenge.points.0), challenge.index)
 }
 
 /// A record the vault does not hold.

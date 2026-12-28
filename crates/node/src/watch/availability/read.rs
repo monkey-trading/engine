@@ -84,7 +84,12 @@ impl Watch {
     /// watcher's own it showed goes with its follow-up, and if it was the latest, the stop it set goes too and is taken
     /// again from the chain, as after a start; and a read-back queued for it is dropped. One of the watcher's own that is open becomes its own again.
     fn sort(&mut self, id: u64, challenge: &Challenge, time: u64) {
-        let subject = subject_of(challenge.seq, B256::from(challenge.points.0), challenge.index);
+        let subject = subject_of(
+            challenge.seq,
+            (challenge.epoch, challenge.postedAt),
+            B256::from(challenge.points.0),
+            challenge.index,
+        );
         let ours = self.account.as_ref().is_some_and(|account| account.address == challenge.challenger);
         let previous = self.open.get(&id).cloned();
         let unchanged = challenge.status != OPEN && previous.as_ref() == Some(challenge);
@@ -100,7 +105,12 @@ impl Watch {
         if previous.is_some()
             && let Some(undone) = self.outcomes.remove(&id)
         {
-            self.lower_due.remove(&subject_of(undone.seq, B256::from(undone.points.0), undone.index));
+            self.lower_due.remove(&subject_of(
+                undone.seq,
+                (undone.epoch, undone.postedAt),
+                B256::from(undone.points.0),
+                undone.index,
+            ));
             // Only the latest outcome set the stop, so only its change takes the stop again from the chain.
             if latest {
                 self.answered_at = None;

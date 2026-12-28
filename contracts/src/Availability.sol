@@ -244,10 +244,12 @@ contract Availability {
     /// @return id The challenge's id.
     /// @dev Reverts `NotChallengeable` unless the vault holds the checkpoint inside its window, `RangePublished` once the
     /// range has been published, and `AlreadyChallenged` while a challenge of it is open.
+    /// A hold is kept by seq (`CheckpointHolds`), so an open challenge of a struck posting delays the settlement of one
+    /// posted again at its seq until anyone calls `close`, which costs liveness only.
     function challenge(uint64 seq, uint32 index) external returns (uint256 id) {
         CheckpointStore.Stored memory record = store.checkpointAt(seq);
         if (record.signer == address(0) || store.payableFrom(seq) <= block.timestamp) revert NotChallengeable(seq);
-        bytes32 subject = subjectOf(seq, record.points, index);
+        bytes32 subject = subjectOf(seq, record.epoch, record.postedAt, record.points, index);
         if (published[subject]) revert RangePublished(seq, index);
         uint256 open = openChallenge[subject];
         if (open != 0) revert AlreadyChallenged(open);
@@ -400,10 +402,20 @@ contract Availability {
         return tracks[id][publisher];
     }
 
-    /// @notice A challenge's subject: checkpoint `seq` with points root `points`, and the range from point `index`.
-    /// A checkpoint posted again at the same seq with the same points names the same commands.
-    function subjectOf(uint64 seq, bytes32 points, uint32 index) public pure returns (bytes32) {
-        return keccak256(abi.encode(seq, points, index));
+    /// @notice A challenge's subject: the posting of checkpoint `seq` under signer epoch `epoch` at `postedAt`, with
+    /// points root `points`, and the range from point `index`. A checkpoint posted again at the same seq is another
+    /// posting, so a challenge of a struck one never stands in the way of the new one's.
+    function subjectOf(uint64 seq, uint64 epoch, uint64 postedAt, bytes32 points, uint32 index)
+        public
+        pure
+        returns (bytes32)
+    {
+        return keccak256(abi.encode(seq, epoch, postedAt, points, index));
+    }
+
+    /// @dev The subject of range `index` of the posting challenge `c` names.
+    function _subject(Challenge storage c, uint32 index) private view returns (bytes32) {
+        return subjectOf(c.seq, c.epoch, c.postedAt, c.points, index);
     }
 
     /// @dev Challenge `id`, reverting unless it is open and its deadline has not passed.
@@ -422,7 +434,7 @@ contract Availability {
             _close(id, c);
             return;
         }
-        bytes32 subject = subjectOf(c.seq, c.points, c.index);
+        bytes32 subject = _subject(c, c.index);
         c.status = range ? Status.Published : Status.Answered;
         delete openChallenge[subject];
         if (range) published[subject] = true;
@@ -449,7 +461,7 @@ contract Availability {
             return;
         }
         c.status = Status.Struck;
-        delete openChallenge[subjectOf(c.seq, c.points, c.index)];
+        delete openChallenge[_subject(c, c.index)];
         (, bool paused) = store.strike(c.epoch);
         holds.release(c.seq);
         escrow.settle(c.bond, BondEscrow.Outcome.Won);
@@ -475,7 +487,7 @@ contract Availability {
     /// @dev Closes challenge `id` with its bond returned.
     function _close(uint256 id, Challenge storage c) private {
         c.status = Status.Closed;
-        delete openChallenge[subjectOf(c.seq, c.points, c.index)];
+        delete openChallenge[_subject(c, c.index)];
         holds.release(c.seq);
         escrow.settle(c.bond, BondEscrow.Outcome.Won);
         emit ChallengeClosed(id);
@@ -522,9 +534,9 @@ contract Availability {
     /// @dev Moves challenge `id`, whose index is past its checkpoint's last range, to that range, `index`, unless it is
     /// published already or another open challenge names it: whether it moved.
     function _move(uint256 id, Challenge storage c, uint32 index) private returns (bool) {
-        bytes32 subject = subjectOf(c.seq, c.points, index);
+        bytes32 subject = _subject(c, index);
         if (published[subject] || openChallenge[subject] != 0) return false;
-        delete openChallenge[subjectOf(c.seq, c.points, c.index)];
+        delete openChallenge[_subject(c, c.index)];
         openChallenge[subject] = id;
         c.index = index;
         return true;

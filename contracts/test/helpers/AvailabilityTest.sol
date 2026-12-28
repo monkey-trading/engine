@@ -176,6 +176,12 @@ abstract contract AvailabilityTest is GovernanceTest {
         return Availability.Point(seq, prefixes[seq]);
     }
 
+    /// @dev The subject of range `index` of the posting the vault holds at `seq`.
+    function _subject(uint64 seq, uint32 index) internal view returns (bytes32) {
+        CheckpointStore.Stored memory record = store.checkpointAt(seq);
+        return availability.subjectOf(seq, record.epoch, record.postedAt, record.points, index);
+    }
+
     /// @dev Opens a challenge of checkpoint `seq`'s range `index` as the challenger.
     function _challenge(uint64 seq, uint32 index) internal returns (uint256 id) {
         vm.prank(challenger);

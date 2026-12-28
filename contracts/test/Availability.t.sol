@@ -38,7 +38,7 @@ contract AvailabilityChallengeTest is AvailabilityTest {
         assertEq(c.points, store.checkpointAt(30).points);
         assertEq(c.postedAt, block.timestamp);
         assertEq(c.epoch, 1);
-        assertEq(availability.openChallenge(availability.subjectOf(30, c.points, 1)), id);
+        assertEq(availability.openChallenge(_subject(30, 1)), id);
     }
 
     function test_aChallengeNeedsACheckpointTheVaultHoldsInsideItsWindow() public {
@@ -141,8 +141,8 @@ contract AvailabilityChallengeTest is AvailabilityTest {
         }
         Availability.Challenge memory c = availability.challengeOf(id);
         assertEq(uint8(c.status), uint8(Availability.Status.Published));
-        assertTrue(availability.published(availability.subjectOf(30, c.points, 1)));
-        assertEq(availability.openChallenge(availability.subjectOf(30, c.points, 1)), 0);
+        assertTrue(availability.published(_subject(30, 1)));
+        assertEq(availability.openChallenge(_subject(30, 1)), 0);
         assertEq(holds.holdsAt(30), 0);
         assertEq(escrow.claimable(publisher), BOND);
         assertEq(escrow.claimable(challenger), 0);
@@ -389,12 +389,12 @@ contract AvailabilityChallengeTest is AvailabilityTest {
         emit Availability.RangeBounded(id, 2, 21, prefixes[20], 30, prefixes[30]);
         availability.bound(id, RangeBuilder.bounds(pointsOf[30], 7));
         assertEq(availability.challengeOf(id).index, 2);
-        assertEq(availability.openChallenge(availability.subjectOf(30, points, 7)), 0);
-        assertEq(availability.openChallenge(availability.subjectOf(30, points, 2)), id);
+        assertEq(availability.openChallenge(_subject(30, 7)), 0);
+        assertEq(availability.openChallenge(_subject(30, 2)), id);
         vm.prank(publisher);
         availability.publish(id, RangeBuilder.pieces(_rangeEntries(30, 2)));
         assertEq(uint8(availability.challengeOf(id).status), uint8(Availability.Status.Published));
-        assertTrue(availability.published(availability.subjectOf(30, points, 2)));
+        assertTrue(availability.published(_subject(30, 2)));
         assertEq(holds.holdsAt(30), 0);
     }
 
@@ -412,7 +412,7 @@ contract AvailabilityChallengeTest is AvailabilityTest {
         vm.prank(publisher);
         availability.bound(id, RangeBuilder.bounds(pointsOf[30], 5));
         assertEq(uint8(availability.challengeOf(id).status), uint8(Availability.Status.Answered));
-        assertEq(availability.openChallenge(availability.subjectOf(30, points, 2)), open);
+        assertEq(availability.openChallenge(_subject(30, 2)), open);
         assertEq(holds.holdsAt(30), 1, "the open challenge still holds the checkpoint");
         _answer(open, 30, 2);
         uint256 late = _challenge(30, 9);
@@ -566,6 +566,31 @@ contract AvailabilityChallengeTest is AvailabilityTest {
         availability.close(id);
         assertEq(uint8(availability.challengeOf(id).status), uint8(Availability.Status.Closed));
         assertEq(escrow.claimable(challenger), BOND);
+    }
+
+    /// @notice An open challenge of a struck posting does not stand in the way of a challenge of the posting made again
+    /// at its seq with the same points: the new challenge's index past the last range moves it to that range, and it is
+    /// judged on its own. The stale challenge still holds the seq until anyone closes it.
+    function test_aStaleChallengeOfAStruckPostingDoesNotLoseAChallengeOfTheNewPosting() public {
+        _post(10);
+        uint256 stale = _challenge(10, 0);
+        vm.prank(disputer);
+        store.strike(1);
+        vm.prank(address(governance));
+        vault.setSigner(vm.addr(NEXT_KEY), TEST_PQ_KEY);
+        _postAt(10, new uint64[](0), keccak256(abi.encode("root", uint64(10))), NEXT_KEY);
+        assertEq(store.checkpointAt(10).points, availability.challengeOf(stale).points, "the same points");
+        assertEq(availability.openChallenge(_subject(10, 0)), 0, "the stale challenge names another posting");
+        uint256 id = _challenge(10, 5);
+        availability.bound(id, RangeBuilder.bounds(pointsOf[10], 5));
+        Availability.Challenge memory c = availability.challengeOf(id);
+        assertEq(uint8(c.status), uint8(Availability.Status.Open), "not lost to the stale challenge");
+        assertEq(c.index, 0);
+        assertEq(availability.openChallenge(_subject(10, 0)), id);
+        assertEq(uint8(availability.challengeOf(stale).status), uint8(Availability.Status.Open));
+        availability.close(stale);
+        assertEq(escrow.claimable(challenger), BOND, "the stale bond returns");
+        assertEq(holds.holdsAt(10), 1, "the new challenge still holds the seq");
     }
 
     /// @notice The deadline passing on a challenge whose checkpoint is gone closes it rather than striking again.
