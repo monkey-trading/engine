@@ -285,8 +285,11 @@ from Massive's futures feed alone. These alerts therefore do not fire on a launc
 For those markets, `venue_feed_down` naming Massive means no price at all, because `min_sources = 1`
 and Massive is their only source.
 
-This procedure applies only to a configuration that adds a CME Group connection. Such a
-connection's handshake carries a bearer token. The trading server fetches the token from CME
+This procedure applies only to a development trading server whose configuration adds a CME Group
+connection. A production build refuses such a configuration when it loads it, because nobody has
+measured whether CME Group's ping replies stay behind the quotes it sent before them.
+
+A CME Group connection's handshake carries a bearer token. The trading server fetches the token from CME
 Group's token endpoint with the API ID and its password. Those are the delivered secrets that the
 connection's `oauth` names. Without both secrets, the connection stays off under `secret_missing`.
 

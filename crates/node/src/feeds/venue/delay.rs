@@ -8,7 +8,14 @@
 //! carries when it stops being so to the sequencer, since the host can hold that back too.
 //!
 //! This holds only while the monotonic clock's rate is honest (see `Clock::instant`), and only over
-//! TLS, which every venue connection is: over plaintext the host could answer a ping itself.
+//! TLS, which every venue connection is: over plaintext the host could answer a ping itself. It also
+//! needs the venue to write each pong behind every frame it produced before reading the ping, not
+//! ahead of frames waiting in its own outgoing queue. Coinbase, Kraken, Bitstamp, Coinbase Exchange
+//! and Alpaca were measured to on the feeds read here, and Massive on its forex feed and its futures
+//! feed for the contracts read here, though on every futures contract at once, held 9 s behind, it
+//! wrote pongs ahead of up to 1.3 s of queued quotes (`docs/security-model.md`). Massive's stock feed
+//! is not measured, nor are TraderMade and CME, which no launch config uses and whose connections a
+//! production build refuses (`Venue::pong_order_measured`).
 
 use std::collections::{BTreeMap, VecDeque};
 use std::mem::take;

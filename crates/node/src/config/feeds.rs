@@ -12,7 +12,7 @@ use engine_core::types::MarketId;
 use serde::Deserialize;
 use tokio_tungstenite::tungstenite::http::Uri;
 
-use crate::config::{KeyPairSection, SecretName, SecretValue};
+use crate::config::{KeyPairSection, NodeConfig, SecretName, SecretValue};
 use crate::feeds::check_cme_symbol;
 
 /// Massive's stock feed, whose `Q` quotes are the NBBO across the US exchanges. Its forex feed quotes
@@ -66,6 +66,30 @@ pub struct FeedsSection {
     pub mock_mids: Vec<MockMid>,
     /// Required when `provider = "venues"`; validated whenever present.
     pub venues: Option<VenuesSection>,
+}
+
+impl NodeConfig {
+    /// Refuses, when `production` is set, a connection to a venue whose pong order is not measured
+    /// (`Venue::pong_order_measured`): the limit on a venue's quotes' age rests on each pong arriving
+    /// behind every quote the venue produced before reading the ping (`feeds::venue::delay`).
+    /// Error cases:
+    /// - `production` is set and a connection's venue is `tradermade` or `cme`
+    pub fn refuse_unmeasured_venues(&self, production: bool) -> anyhow::Result<()> {
+        let unmeasured = self
+            .feeds
+            .venues
+            .iter()
+            .flat_map(|venues| &venues.connections)
+            .find(|conn| !conn.venue.pong_order_measured());
+        match unmeasured {
+            Some(conn) if production => Err(anyhow!(
+                "a production build refuses a {} connection: that venue's pong order is not measured (#543), so the \
+                 limit on its quotes' age is unverified",
+                conn.venue.name()
+            )),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// Live venue feeds.
@@ -232,6 +256,16 @@ impl Venue {
     /// Whether `host` is the venue's domain or one of its subdomains.
     fn serves(self, host: &str) -> bool {
         host.strip_suffix(self.domain()).is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('.'))
+    }
+
+    /// Whether the venue was measured, on at least one of its feeds, to write each pong behind every
+    /// frame it produced before reading the ping (`docs/security-model.md`), on which the limit on
+    /// its quotes' age rests (`feeds::venue::delay`). Massive's stock feed is the one feed a launch
+    /// config reads that is not measured, and Massive's futures feed held its order on a connection as
+    /// quiet as a node's but not on a busier one (`docs/security-model.md`). TraderMade and CME, which
+    /// no launch config uses, were measured on none.
+    pub fn pong_order_measured(self) -> bool {
+        !matches!(self, Venue::Tradermade | Venue::Cme)
     }
 
     /// Whether the venue's feed needs an API key.

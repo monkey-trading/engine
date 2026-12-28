@@ -770,22 +770,55 @@ Known limits:
 - BTC-USD, ETH-USD and SOL-USD are each priced by two venues with a 25 bps limit. A stalled venue
   moves their reference price at most about 13 bps from the venue still quoting, which is half the
   limit plus the rounding to whole basis points. Beyond that move, the market has no price.
-- Re-dating rests on a venue writing a ping reply behind everything it sent before reading the ping.
-  Coinbase, Kraken and Bitstamp were measured to do so.
+- Re-dating, and the limit on a quote's age, rest on a venue writing each ping's reply behind every
+  quote that it produced before it read the ping. A reply written ahead of quotes waiting in the
+  venue's outgoing queue would overtake them, and those older quotes would then look fresh.
+- Coinbase, Kraken and Bitstamp were measured to write the reply behind those quotes. On 2026-12-26,
+  Coinbase Exchange was measured to do the same on the channel that the trading server reads.
+- Massive and Alpaca were measured on 2026-12-26 on their crypto feeds, which the trading server does
+  not read. On 2026-12-28 they were measured on the feeds that it does read: Alpaca's stock feed, in
+  the pre-market session, and Massive's forex and futures feeds, while those markets were open.
+- In each measurement, a test client stopped reading for up to 60 seconds, so that the venue's
+  sending backed up behind it, and then sent a ping. On 2026-12-28 the client also sent four pings
+  two seconds apart while it was not reading. It then held each stream 9 seconds or more behind for
+  two and a half minutes, and sent a ping every half second, as the trading server does.
+- Alpaca's stock feed, Massive's futures feed on the contracts that the trading server reads, and
+  every crypto feed held their order. Every quote that arrived after a reply was timestamped no more
+  than 500 ms before its ping was sent.
+- On Alpaca's stock feed, up to 7 MB of quotes queued ahead of a reply, and up to 35 seconds of them.
+  On Massive's futures feed for those contracts, up to 1.7 MB queued, which was 60 seconds of quotes.
+- On Massive's crypto feed, up to 5.6 MB of quotes queued, and up to 37 seconds of them. On Alpaca's
+  crypto feed, up to 350 KB queued, which was 60 seconds of quotes. On Coinbase Exchange's, up to
+  185 KB queued, which was 10 seconds of messages.
+- Massive's forex feed held its order as far as its timestamps can show. They are whole seconds, and
+  they lag by up to 1.2 seconds even when the client reads at once. No quote that arrived after a
+  reply was timestamped more than 1.1 seconds before its ping. Up to 3.1 MB of quotes queued ahead of
+  a reply, which was 45 seconds of them.
+- Massive's futures feed did not hold its order on a connection to every contract that it carries.
+  Held 9 seconds behind, that connection left two pings unanswered, and quotes that arrived after the
+  next replies were timestamped up to 1.3 seconds before their pings. Held 11 seconds or more behind,
+  which is past the trading server's 10-second ping timeout, it left more pings unanswered. Quotes
+  after its replies were then timestamped up to 38 seconds before their pings.
+- That connection carried about 140 KB of quotes a second. Measured minutes before it, the contracts
+  that the trading server reads carried about 16 KB a second, and held their order in every test. On a
+  busier futures connection, the limit on a quote's age may be short by more than a second.
+- Massive's stock feed has not been measured, because the account used for the measurements has no
+  access to it.
+- A connection held back for longer may be closed. Alpaca closed one that was held back for 120
+  seconds, before it could answer a ping.
 - Massive's and Alpaca's documentation says nothing of pings, heartbeats or how often a quote is
   sent. Their connections show they are alive by answering the WebSocket ping that every endpoint
   must answer (RFC 6455). A connection whose ping goes unanswered for `feeds.venues.timeout` is
   dropped.
-- That Massive and Alpaca write the reply behind what they sent is assumed, not measured. Alpaca's
-  documented slow-client error (407) shows that it keeps an outgoing queue per client. A reply
-  written ahead of a queued quote would overtake that quote.
-- A vendor that wrote replies ahead would have its previous quote re-dated for at most 5 seconds. A
-  newer quote read from behind the re-dated one keeps its own earlier timestamp. The engine would
-  therefore hold the re-dated quote until it aged out.
-- Massive's futures and forex feeds price eleven markets with no second source, so no divergence
-  check would catch such a re-dating. Nobody has measured Massive's and Alpaca's ping replies
-  against their quotes on a live connection under load. The TraderMade, CME and Coinbase Exchange
-  connections re-date nothing.
+- Massive's futures and forex feeds price eleven markets with no second source. No divergence check
+  would catch a reply written ahead of queued quotes on those feeds.
+- TraderMade's and CME's ping replies have not been measured, and no launch configuration uses
+  either. The limit on their quotes' age rests on an order that nobody has checked.
+- A production build refuses a TraderMade or CME connection when it loads its configuration, since
+  neither venue's ping replies have been measured on any of its feeds. It accepts Massive and
+  Alpaca, which were measured on the feeds that it reads, apart from Massive's stock feed.
+- The TraderMade, CME and Coinbase Exchange connections re-date nothing. The `coinbase` source's
+  quiet books are re-dated by its Advanced Trade connection.
 - A re-dated vendor quote is never carried across its market's closure. A quote read before the
   market's hours end is not re-dated into the closure or past it. A dropped connection holds no
   quote, and a connection whose stream is past `max_delay` re-dates nothing.

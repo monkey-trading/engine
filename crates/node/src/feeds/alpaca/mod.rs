@@ -10,6 +10,11 @@
 //! millisecond. Alpaca does not document a one-sided quote, so a side whose price and size are both
 //! zero is read as quoting nothing, and that quote gives no book.
 //!
+//! Alpaca answered the RFC 6455 ping behind every quote it produced before reading it, with its
+//! sending held back, on the consolidated stock feed read here (`docs/security-model.md`), so its
+//! pongs bound its quotes' age and re-date its quiet books (`venue::delay`, `venue::standing`).
+//! Alpaca closed a connection held back for 120 seconds.
+//!
 //! No text Alpaca sends reaches a log line, an alert or an error: a refusal names a fixed reason, and
 //! of what Alpaca sent, only a value from a list Alpaca documents (a message type, an error code with
 //! its meaning) and numbers, and a symbol only once it is one the connection subscribed to.

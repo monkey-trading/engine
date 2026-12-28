@@ -5,6 +5,14 @@
 //!
 //! Prices and sizes arrive as JSON numbers (FX and stocks) or as JSON strings holding a decimal
 //! (futures, `"27576.75"`). Either is read from its raw text, never through a float.
+//!
+//! Massive answered the RFC 6455 ping behind every quote it produced before reading it, with its
+//! sending held back, on its forex feed and on its futures feed for the contracts read here
+//! (`docs/security-model.md`), so their pongs bound their quotes' age and re-date their quiet books
+//! (`venue::delay`, `venue::standing`). Its forex stamps are whole seconds, so that order is shown
+//! only to about 1.2 s. On a futures connection to every contract, nine times as busy and held 9 s
+//! behind, it left pings unanswered and wrote later pongs ahead of up to 1.3 s of queued quotes. Its
+//! stock feed is not measured.
 
 use std::collections::BTreeSet;
 

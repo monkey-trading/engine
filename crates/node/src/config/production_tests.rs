@@ -1,6 +1,7 @@
 //! The config file's hash, which the attestation binds, a production build's refusal of mock
-//! providers, of fresh-account budgets, request bursts and quote markets above its values, and of an
-//! `http` origin, and its load of each config a release ships.
+//! providers, of fresh-account budgets, request bursts and quote markets above its values, of an
+//! `http` origin and of a venue whose pong order is not measured, and its load of each config a
+//! release ships.
 
 use super::*;
 
@@ -184,4 +185,58 @@ fn a_production_build_loads_each_release_config() {
     for environment in ["production.toml", "staging.toml"] {
         assert!(loaded.iter().any(|name| name == environment), "{environment} in {loaded:?}");
     }
+}
+
+// Runs in the production lane too, which filters on `production_build`.
+#[test]
+fn a_production_build_refuses_a_venue_whose_pong_order_is_unmeasured() {
+    use Venue::*;
+    let measured = [Alpaca, Bitstamp, Coinbase, CoinbaseExchange, Kraken, Massive];
+    assert!(measured.into_iter().all(Venue::pong_order_measured));
+    assert!(![Cme, Tradermade].into_iter().any(Venue::pong_order_measured));
+    let mut cfg = super::feeds_tests::with_vendors();
+    cfg.refuse_unmeasured_venues(false).unwrap();
+    let err = cfg.refuse_unmeasured_venues(true).unwrap_err().to_string();
+    assert!(err.contains("refuses a tradermade connection") && err.contains("#543"), "{err}");
+    let venues = cfg.feeds.venues.as_mut().unwrap();
+    let tradermade = venues.connections.iter().position(|conn| conn.venue == Tradermade).unwrap();
+    venues.connections[tradermade].venue = Cme;
+    let err = cfg.refuse_unmeasured_venues(true).unwrap_err().to_string();
+    assert!(err.contains("refuses a cme connection"), "{err}");
+    // The other vendors' pong order is measured, so their connections stand.
+    let venues = cfg.feeds.venues.as_mut().unwrap();
+    venues.connections.retain(|conn| conn.venue.pong_order_measured());
+    assert!(!venues.connections.is_empty());
+    cfg.refuse_unmeasured_venues(true).unwrap();
+}
+
+// The production lane's own build: `load` passes `PRODUCTION_BUILD`, so this is the check it makes.
+#[cfg(feature = "production")]
+#[test]
+fn a_production_build_checks_each_connection_for_an_unmeasured_pong_order() {
+    let cfg = super::feeds_tests::with_vendors();
+    let err = cfg.refuse_unmeasured_venues(PRODUCTION_BUILD).unwrap_err().to_string();
+    assert!(err.contains("refuses a tradermade connection"), "{err}");
+}
+
+// `load` makes the check: the production release config with a TraderMade connection added, which every refusal
+// before it passes, is refused naming it.
+#[cfg(feature = "production")]
+#[test]
+fn a_production_build_refuses_a_tradermade_connection_at_load() {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    let mut text = std::fs::read_to_string(format!("{root}/config/release/production.toml")).unwrap();
+    for part in ["config/benchmark-publishers.toml", "config/production-genesis.toml"] {
+        text.push_str(&std::fs::read_to_string(format!("{root}/{part}")).unwrap());
+    }
+    text.push_str(
+        "\n[[feeds.venues.connections]]\nvenue = \"tradermade\"\nurl = \"wss://stream.tradermade.com/feedAdv\"\n\
+         api_key_secret = \"massive_api_key\"\nsymbols = [{ market = 10, symbol = \"EURUSD\" }]\n",
+    );
+    let dir = crate::test_support::scratch_dir("production-tradermade");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("node.toml");
+    std::fs::write(&path, text).unwrap();
+    let err = NodeConfig::load(&path).unwrap_err();
+    assert!(format!("{err:#}").contains("refuses a tradermade connection"), "{err:#}");
 }
