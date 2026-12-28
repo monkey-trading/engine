@@ -109,7 +109,7 @@ impl CloseoutIndex {
             .markets
             .iter()
             .filter_map(|(id, keys)| {
-                let spec = engine.markets.get(id).map(|market| &market.spec);
+                let spec = engine.markets.get(id).map(|market| &*market.spec);
                 let same = match (&keys.rules, spec) {
                     (Some(rules), Some(spec)) => rules.matches(spec),
                     (None, None) => true,

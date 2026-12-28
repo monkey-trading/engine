@@ -32,6 +32,7 @@
 
 mod build;
 mod classes;
+mod markets;
 mod part;
 mod reads;
 mod state;
@@ -56,8 +57,7 @@ use crate::merkle::SetCounts;
 use crate::types::{AccountId, MarketId};
 
 /// The engine's keyed collections, by their fields in its encoding, whose members `Witness::members` lists.
-const COLLECTIONS: [&str; 28] = [
-    "markets",
+const COLLECTIONS: [&str; 27] = [
     "accounts",
     "credited_refs",
     "staking_refs",
@@ -102,8 +102,10 @@ pub struct Witness {
     pub(crate) claim: Claim,
     pub(crate) continuation: Continuation,
     pub(crate) lists: [Vec<Listed>; 2],
-    /// The engine as given (`Engine::witness_encoding`).
+    /// The engine as given (`Engine::witness_encoding`), with its markets apart.
     pub(crate) engine: Vec<u8>,
+    /// Every market, as `markets` gives them.
+    pub(crate) markets: Vec<u8>,
     pub(crate) given: Given,
     pub(crate) part: Part,
 }
@@ -181,8 +183,8 @@ impl From<SequenceError> for WitnessError {
 }
 
 impl Witness {
-    /// The witness as bytes: its header's JSON, the engine's encoding and the part, each but the last after its
-    /// length as a little-endian `u64`.
+    /// The witness as bytes: its header's JSON, the engine's encoding, its markets (`markets`) and the part, each but
+    /// the last after its length as a little-endian `u64`.
     pub fn encode(&self) -> Vec<u8> {
         let header = Header {
             claim: self.claim,
@@ -192,8 +194,8 @@ impl Witness {
         };
         // Every field is a map, list, string or integer.
         let header = serde_json::to_vec(&header).expect("a witness's header encodes");
-        let mut out = Vec::with_capacity(header.len() + self.engine.len() + 1024);
-        for part in [&header, &self.engine] {
+        let mut out = Vec::with_capacity(header.len() + self.engine.len() + self.markets.len() + 1024);
+        for part in [&header, &self.engine, &self.markets] {
             out.extend_from_slice(&(part.len() as u64).to_le_bytes());
             out.extend_from_slice(part);
         }
@@ -218,13 +220,14 @@ impl Witness {
         };
         let header: Header = serde_json::from_slice(chunk()?).map_err(|e| WitnessError::Malformed(e.to_string()))?;
         let engine = chunk()?.to_vec();
+        let markets = chunk()?.to_vec();
         let mut cursor = at;
         let part = Part::decode(bytes, &mut cursor).ok_or_else(|| WitnessError::Malformed("the part".into()))?;
         if cursor != bytes.len() {
             return Err(WitnessError::Malformed("bytes past the part".into()));
         }
         let Header { claim, continuation, lists, given } = header;
-        Ok(Witness { claim, continuation, lists, engine, given, part })
+        Ok(Witness { claim, continuation, lists, engine, markets, given, part })
     }
 
     /// The claim the step starts from.
@@ -243,8 +246,8 @@ impl Witness {
     }
 
     /// The witness with the entry at `path` in its engine's encoding left out: a map's entry by its key, or a set's
-    /// value, below the engine's fields, as `["accounts", "0x…", "orders", "7"]`; or with the pending markout at
-    /// `index` left out. For the tests that drop each member of a set a unit reads.
+    /// value, below the engine's fields, as `["accounts", "0x…", "orders", "7"]`; or with the market `["markets", id]`
+    /// or the pending markout `["markouts", index]` left out. For the tests that drop each member of a set a unit reads.
     #[doc(hidden)]
     pub fn without(&self, path: &[&str]) -> Option<Witness> {
         let mut witness = self.clone();
@@ -252,6 +255,10 @@ impl Witness {
             let index: u64 = index.parse().ok()?;
             let at = witness.given.markouts.iter().position(|(held, _)| *held == index)?;
             witness.given.markouts.remove(at);
+            return Some(witness);
+        }
+        if let ["markets", id] = path {
+            witness.markets = markets::without(&witness.markets, id.parse().ok()?)?;
             return Some(witness);
         }
         let mut engine: serde_json::Value = serde_json::from_slice(&witness.engine).ok()?;
@@ -272,8 +279,8 @@ impl Witness {
         })
     }
 
-    /// The paths of the entries of the witness's engine below its keyed collections, and of its pending markouts, as
-    /// `without` takes them.
+    /// The paths of the entries of the witness's engine below its keyed collections, and of its markets and pending
+    /// markouts, as `without` takes them.
     #[doc(hidden)]
     pub fn members(&self) -> Vec<Vec<String>> {
         let Ok(engine) = serde_json::from_slice::<serde_json::Value>(&self.engine) else { return Vec::new() };
@@ -318,6 +325,7 @@ impl Witness {
                 }
             }
         }
+        paths.extend(markets::ids(&self.markets).into_iter().map(|id| vec!["markets".to_owned(), id.to_string()]));
         paths.extend(self.given.markouts.iter().map(|(index, _)| vec!["markouts".to_owned(), index.to_string()]));
         paths
     }
@@ -346,8 +354,8 @@ impl Witness {
         if self.continuation.hash() != self.claim.continuation {
             return Err(WitnessError::Continuation);
         }
-        let engine = state::sparse_engine(&self.engine, &self.given)?;
-        state::check(&engine, self, self.claim.root).map(drop)
+        let (engine, markets) = state::sparse_engine(&self.engine, &self.markets, &self.given)?;
+        state::check(&engine, markets, self, self.claim.root).map(drop)
     }
 
     /// `step` under `horizon`: the release's, or a test's that its builder's engine runs to.
@@ -355,7 +363,7 @@ impl Witness {
         if self.continuation.hash() != self.claim.continuation {
             return Err(WitnessError::Continuation);
         }
-        let mut engine = state::sparse_engine(&self.engine, &self.given)?;
+        let (mut engine, markets) = state::sparse_engine(&self.engine, &self.markets, &self.given)?;
         engine.horizon = horizon;
         // A unit that returns to a restore point stands on the state there, at the root the continuation holds for it.
         let returns = self.continuation.next_return(horizon, self.claim.root, input);
@@ -367,7 +375,7 @@ impl Witness {
         if engine.counts_walk.is_some() || engine.relayout.is_some() || building {
             return Err(WitnessError::Activation);
         }
-        let checked = state::check(&engine, &self, returns.unwrap_or(self.claim.root))?;
+        let checked = state::check(&engine, markets, &self, returns.unwrap_or(self.claim.root))?;
         let (frontier, indexed) = (engine.custody_checkpoint, engine.custody_indexes.is_some());
         let terms = engine.custody_indexes.as_ref().map(|custody| custody.terms.clone());
         let standing = Standing { root: Some(self.claim.root), at_point: returns.is_some() };
@@ -382,10 +390,14 @@ impl Witness {
         }
         let mut part = self.part;
         let changes = engine.witness_changes(|account| checked.closure.contains(&account)).map_err(state::unwritten)?;
+        let mut written = Vec::with_capacity(changes.len());
         for (key, value) in changes {
             part.write(&key, value).map_err(|OffPath(key)| WitnessError::Unwritable(key))?;
+            written.push(key);
         }
-        let claim = Claim { root: part.hash(), continuation: continuation.hash() };
+        written.sort_unstable();
+        written.dedup();
+        let claim = Claim { root: part.rehash(&checked.hashes, &written), continuation: continuation.hash() };
         Ok(Outcome { claim, continuation, weights: checked.weights, report })
     }
 }

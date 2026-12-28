@@ -400,7 +400,11 @@ an index: load only the rule whose hint matches the current action.
   standing families (owner from the sub-account leaf, the owner's sub-accounts derived from the factory in index order
   to the first one absent) with every address-keyed leaf given or proven absent, each account's resting orders, pending markouts and
   open bet holdings complete against its count leaf (kind 44, `merkle/counts.rs`, absent while all zero; the account
-  leaf and `ExitVerifier` unchanged), every committed market's market and markout-spread leaves, and the remaining
+  leaf and `ExitVerifier` unchanged), every committed market's market and markout-spread leaves (each market apart
+  from the engine's encoding as its leaf's fields and the JSON its state hash covers, `witness/markets.rs`, which the
+  step hashes and rebuilds the market from, its spec and quotes kept as that JSON until a unit reads them,
+  `lazy.rs`, `market::LazySpec`, the part's subtree hashes taken once and only the written paths' again,
+  `Part::rehash`), and the remaining
   state, which names the market ids, each counted set's size (`merkle/sets.rs`, a sparse map's length the
   committed one) and the entries of `V114`'s collections in leaves of their own, which every witness gives whole, no
   two under one key; a market's trailing-stop peaks in a leaf of their own (kind 50, `merkle/peaks.rs`), its leaf keeping

@@ -96,11 +96,9 @@ impl TrailPeaks {
         self.elided.is_some()
     }
 
-    /// Leaves `market`'s peaks out, keeping the count of stops they cover, as a micro-step's witness does.
-    pub(crate) fn elide(&mut self, market: MarketId) {
-        self.highs.clear();
-        self.lows.clear();
-        self.elided = Some(market);
+    /// `market`'s peaks left out of a micro-step's witness, which cover `held` stops.
+    pub(crate) fn left_out(market: MarketId, held: u32) -> Self {
+        Self { highs: BTreeMap::new(), lows: BTreeMap::new(), held, elided: Some(market) }
     }
 
     /// Ends a step that reads peaks its witness left out.

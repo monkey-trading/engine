@@ -1,6 +1,7 @@
-//! The engine as a witness gives it: every field the remaining state holds, every market, and of each keyed
-//! collection only the entries a step needs (`Keep`). It encodes as the engine does, so a step decodes it as an
-//! `Engine`. It names every engine field, so a field added to `Engine` does not compile until a witness carries it.
+//! The engine as a witness gives it: every field the remaining state holds, and of each keyed collection only the
+//! entries a step needs (`Keep`), with no market, which the witness gives apart (`markets`). It encodes as the engine
+//! does, so a step decodes it as an `Engine`. It names every engine field, so a field added to `Engine` does not
+//! compile until a witness carries it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,7 +15,7 @@ use crate::account::Account;
 use crate::corporate::holders_of;
 use crate::custody_indexes::coverage::{CoverageTotals, Unheld};
 use crate::custody_indexes::{BuildCursor, CustodyIndexes, TermsFrontier};
-use crate::engine::{Engine, MarketState};
+use crate::engine::Engine;
 use crate::notes::SeniorNotes;
 use crate::types::{AccountId, MarketId};
 
@@ -180,13 +181,13 @@ impl CustodyIndexes {
 }
 
 impl Engine {
-    /// The witness's encoding of this engine: the entries `keep` names, and every market with its trailing-stop peaks
-    /// left out but for those `keep.peaks` names. The queue's markouts are given apart, at their indices (`Witness`).
+    /// The witness's encoding of this engine: the entries `keep` names. Its markets are given apart (`markets`), and
+    /// the queue's markouts at their indices (`Witness`).
     pub(crate) fn witness_encoding(&self, keep: &Keep) -> Vec<u8> {
         // Every field is named, so a field added to `Engine` fails to compile until a witness carries it.
         let Engine {
             params,
-            markets,
+            markets: _,
             accounts,
             house_cash,
             benchmarks,
@@ -281,19 +282,6 @@ impl Engine {
             .filter_map(|id| (**accounts).get(id).map(|acct| (*id, acct)))
             .map(|(id, acct)| (id, acct.clone()))
             .collect();
-        let markets: BTreeMap<MarketId, MarketState> = (**markets)
-            .iter()
-            .map(|(id, market)| {
-                let mut market = market.clone();
-                // Indexes the step rebuilds from the accounts it is given.
-                market.resting.clear();
-                market.binary_holders.clear();
-                if !keep.peaks.contains(id) {
-                    market.trail_peaks.elide(*id);
-                }
-                (*id, market)
-            })
-            .collect();
         let nonces: BTreeSet<AccountId> = keep.accounts.union(&keep.nonces).copied().collect();
         let all_actions: BTreeSet<String> = corporate_actions.keys().cloned().collect();
         let notes = notes.as_ref().map(|notes: &SeniorNotes| NotesView {
@@ -311,7 +299,8 @@ impl Engine {
             out.insert(name.to_owned(), value.expect("engine state serialises"));
         };
         put("params", serde_json::to_value(params));
-        put("markets", serde_json::to_value(&markets));
+        // The witness gives its markets apart (`markets`).
+        put("markets", Ok(serde_json::Value::Object(serde_json::Map::new())));
         put("accounts", serde_json::to_value(&given));
         put("house_cash", serde_json::to_value(house_cash));
         put("benchmarks", serde_json::to_value(benchmarks));

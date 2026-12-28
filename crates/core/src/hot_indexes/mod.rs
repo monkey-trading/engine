@@ -106,8 +106,12 @@ impl Engine {
             // terms until the cursor passes them; with no live receipt every missing id is past it.
             coverage.track_live_max();
         }
-        for market in self.markets.keys() {
-            indexes.key_triggers(*market, self.least_fill_rate(*market), std::iter::empty());
+        // A market's book is keyed once it rests an order (`Engine::index_order`), so one resting none reads nothing of
+        // its spec here.
+        for (id, market) in self.markets.iter() {
+            if !market.resting.is_empty() {
+                indexes.key_triggers(*id, self.least_fill_rate(*id), std::iter::empty());
+            }
         }
         for (account, state) in self.accounts.iter() {
             for market in state.positions.keys() {

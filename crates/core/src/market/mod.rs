@@ -417,6 +417,8 @@ pub(crate) fn banded(
         .sum()
 }
 
+mod lazy;
+pub use lazy::LazySpec;
 mod validation;
 
 #[cfg(test)]

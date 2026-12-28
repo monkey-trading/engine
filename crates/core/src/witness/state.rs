@@ -18,39 +18,52 @@ use crate::merkle::{
 use crate::notes::NOTES_MARKET;
 use crate::protocol::ProtocolVersion;
 use crate::sub_accounts::MAX_SUB_ACCOUNTS;
-use crate::tracked::TrackedQueue;
+use crate::tracked::{TrackedMap, TrackedQueue};
 use crate::types::{AccountId, MarketId};
-use crate::witness::part::{OffPath, Part};
+use crate::witness::part::{Hashes, OffPath, Part};
 use crate::witness::{Given, Listed, Witness, WitnessError};
 
 /// What the checks before a step establish: every leaf the given engine encodes, the addresses its lists' union
 /// closes over, each side's weight, and the pending corporate actions of which it leaves out any holder, which a unit
 /// then may not read (`reads`).
 pub(super) struct Checked {
+    /// The part's subtree hashes, from which its hash after the unit's writes is taken (`Part::rehash`).
+    pub(super) hashes: Hashes,
     pub(super) leaves: BTreeMap<B256, B256>,
     pub(super) closure: BTreeSet<AccountId>,
     pub(super) weights: [u64; 2],
     pub(super) holders_left_out: BTreeSet<String>,
 }
 
-/// The engine a witness gives: its encoding, with the pending markouts at their places in a queue as long as the
-/// committed one, the peaks it leaves out marked so a read of them ends the step, each set's committed size, and its
-/// derived indexes rebuilt from what it holds.
+/// The engine a witness gives, with its markets' leaves by key: its encoding with the markets it gives apart
+/// (`markets`), with the pending markouts at their places in a queue as long as the committed one, the peaks it leaves
+/// out marked so a read of them ends the step, each set's committed size, and the resting orders and binary holders of
+/// each market rebuilt from what it holds. The step builds the other derived indexes as it runs (`Engine::step_at`).
 /// Error cases:
 /// - an encoding that is not an engine's, under a version before `V116` or after the latest, or that holds custody
 ///   indexes under a version before `V119`, or none under `V119` or later
+/// - markets in the encoding, or markets apart that do not decode (`markets::decode`)
 /// - markouts in the encoding, or one outside the committed queue or given twice; a set holding more than its size
 /// - a position at a binary or the senior notes' market, a bet at any other market, an account's levels or open time
 ///   in a market it holds no position in, or levels whose leaf leaves a field out
 /// - peaks left out of a market whose encoding holds some, or of a market where a given account trails
 /// - waiting elections out of their epochs' order, which their leaves, keyed by epoch, do not bind; or two records in
 ///   leaves of their own under one key, of which only one would be bound while both counted
-pub(super) fn sparse_engine(encoding: &[u8], given: &Given) -> Result<Engine, WitnessError> {
+pub(super) fn sparse_engine(
+    encoding: &[u8],
+    markets: &[u8],
+    given: &Given,
+) -> Result<(Engine, BTreeMap<B256, B256>), WitnessError> {
     let malformed = |what: &str| WitnessError::Malformed(what.to_owned());
     let mut engine: Engine = serde_json::from_slice(encoding).map_err(|e| WitnessError::Malformed(e.to_string()))?;
     if engine.protocol_version < ProtocolVersion::V116 || engine.protocol_version > ProtocolVersion::LATEST {
         return Err(WitnessError::Version(format!("{:?}", engine.protocol_version)));
     }
+    if !(*engine.markets).is_empty() {
+        return Err(malformed("markets in the engine's encoding"));
+    }
+    let given_markets = crate::witness::markets::decode(markets)?;
+    engine.markets = TrackedMap::from(given_markets.markets);
     if !(*engine.markouts).is_empty() {
         return Err(malformed("markouts in the engine's encoding"));
     }
@@ -95,14 +108,9 @@ pub(super) fn sparse_engine(encoding: &[u8], given: &Given) -> Result<Engine, Wi
     if keyed.len() as u64 != engine.relaid_count() {
         return Err(malformed("two records in leaves of their own under one key"));
     }
-    for (id, market) in engine.markets.iter_mut() {
-        if !given.peaks.contains(id) {
-            let (highs, lows) = market.trail_peaks.sides();
-            if !highs.is_empty() || !lows.is_empty() {
-                return Err(malformed("peaks both given and left out"));
-            }
-            market.trail_peaks.elide(*id);
-        }
+    // Each market's peaks are given, or left out and marked so (`markets::decode`), as `given` names them.
+    if (*engine.markets).iter().any(|(id, market)| market.trail_peaks.is_elided() == given.peaks.contains(id)) {
+        return Err(malformed("peaks both given and left out"));
     }
     // A trailing stop's index entry reads its market's peaks.
     let trailed = (*engine.accounts)
@@ -114,9 +122,8 @@ pub(super) fn sparse_engine(encoding: &[u8], given: &Given) -> Result<Engine, Wi
     }
     fill_sets(&mut engine, given)?;
     engine.rebuild_resting();
-    engine.restore_indexes();
     engine.clear_touched();
-    Ok(engine)
+    Ok((engine, given_markets.leaves))
 }
 
 /// Sets each counted set's members the witness leaves out, so its size is the committed one.
@@ -165,20 +172,31 @@ fn fill_sets(engine: &mut Engine, given: &Given) -> Result<(), WitnessError> {
     Ok(())
 }
 
-/// Checks a witness's engine against its part of the tree, which gives `root`, and its lists.
+/// Checks a witness's engine, with the leaves of the markets it gives (`markets::decode`), against its part of the
+/// tree, which gives `root`, and its lists.
 /// Error cases:
 /// - the part does not give `root`, or does not hold a leaf the engine encodes
 /// - a leaf a list's address, a market or the remaining state needs is off the part's paths, or in the root but not
 ///   the engine
 /// - the engine holds an address's entry that no list names, closed over families
-pub(super) fn check(engine: &Engine, witness: &Witness, root: B256) -> Result<Checked, WitnessError> {
+pub(super) fn check(
+    engine: &Engine,
+    markets: BTreeMap<B256, B256>,
+    witness: &Witness,
+    root: B256,
+) -> Result<Checked, WitnessError> {
     let part = &witness.part;
-    if part.hash() != root {
+    let hashes = part.hashes();
+    if hashes.hash() != root {
         return Err(WitnessError::Root);
     }
-    let leaves = engine
-        .witness_leaves()
-        .map_err(|key| WitnessError::Malformed(format!("two entries the witness gives write leaf {key}")))?;
+    let twice = |key| WitnessError::Malformed(format!("two entries the witness gives write leaf {key}"));
+    let mut leaves = engine.witness_leaves().map_err(twice)?;
+    for (key, value) in markets {
+        if leaves.insert(key, value).is_some() {
+            return Err(twice(key));
+        }
+    }
     for (key, value) in &leaves {
         match part.get(key) {
             Ok(Some(held)) if held == *value => {}
@@ -227,7 +245,7 @@ pub(super) fn check(engine: &Engine, witness: &Witness, root: B256) -> Result<Ch
     if let Some(stray) = given_addresses(engine).into_iter().find(|account| !closure.contains(account)) {
         return Err(WitnessError::Unlisted(stray));
     }
-    Ok(Checked { leaves, closure, weights, holders_left_out: engine.holders_left_out() })
+    Ok(Checked { hashes, leaves, closure, weights, holders_left_out: engine.holders_left_out() })
 }
 
 /// Whether the part holds a leaf at `key`, which the engine must then hold.

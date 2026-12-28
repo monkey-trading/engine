@@ -26,12 +26,14 @@ pub(crate) enum Unwritten {
 }
 
 impl Engine {
-    /// Every leaf the engine encodes but the exit terms, by key, as a root over it alone would hold them.
+    /// Every leaf the engine encodes but the exit terms and its markets' leaves, which a witness gives with its markets
+    /// (`witness::markets`), by key, as a root over it alone would hold them.
     /// Error cases:
     /// - two entries the engine holds write one key, as a position at the senior notes' market beside a note holding,
     ///   so that one would hide the other from the root
     pub(crate) fn witness_leaves(&self) -> Result<BTreeMap<B256, B256>, B256> {
-        let every = self.every_key();
+        let mut every = self.every_key();
+        every.markets.clear();
         let mut leaves = BTreeMap::new();
         let mut written = std::collections::BTreeSet::new();
         for (key, value) in self.witness_writes(&every) {

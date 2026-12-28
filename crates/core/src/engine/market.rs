@@ -10,8 +10,9 @@ use crate::engine::Engine;
 use crate::event::{Event, Events, Reject};
 use crate::fixed::Rounding;
 use crate::futures::FuturesState;
+use crate::lazy::Lazy;
 use crate::levels::TrailPeaks;
-use crate::market::MarketSpec;
+use crate::market::{LazySpec, MarketSpec};
 use crate::pre_open::PreOpen;
 use crate::price::{Index, SourceQuote};
 use crate::protocol::ProtocolVersion;
@@ -19,11 +20,15 @@ use crate::stress::StressState;
 use crate::types::{AccountId, MarketId, Millis, OrderId};
 use crate::weekend::WeekendGap;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub struct MarketState {
-    pub spec: MarketSpec,
-    pub quotes: BTreeMap<String, SourceQuote>,
+    /// The listing, which a micro-step's witness gives encoded until a unit reads it (`LazySpec`).
+    #[cfg_attr(feature = "bounds", schemars(with = "MarketSpec"))]
+    pub spec: LazySpec,
+    /// The venue quotes, which a micro-step's witness gives encoded until a unit reads them (`Lazy`).
+    #[cfg_attr(feature = "bounds", schemars(with = "BTreeMap<String, SourceQuote>"))]
+    pub quotes: Lazy<BTreeMap<String, SourceQuote>>,
     pub open: bool,
     pub reduce_only: bool,
     /// Last index mid marked while the market and its FX market had a price. Positions are marked
@@ -97,6 +102,61 @@ fn is_zero_count(count: &u32) -> bool {
     *count == 0
 }
 
+impl Clone for MarketState {
+    /// A copy whose spec and quotes stay encoded while this one's are (`Lazy::duplicate`).
+    fn clone(&self) -> Self {
+        // Every field is named, so a field added to the state fails to compile until it is copied.
+        let MarketState {
+            spec,
+            quotes,
+            open,
+            reduce_only,
+            mark,
+            fx_mark,
+            client_qty,
+            client_cost,
+            stress,
+            resting,
+            processed_index,
+            futures,
+            corporate_action_blocked,
+            last_split_at,
+            weekend,
+            trail_peaks,
+            guaranteed_notional,
+            binary_yes_paid,
+            binary_no_paid,
+            binary_holders,
+            pre_open,
+            holders,
+        } = self;
+        MarketState {
+            spec: spec.duplicate(),
+            quotes: quotes.duplicate(),
+            open: *open,
+            reduce_only: *reduce_only,
+            mark: *mark,
+            fx_mark: *fx_mark,
+            client_qty: *client_qty,
+            client_cost: *client_cost,
+            stress: stress.clone(),
+            resting: resting.clone(),
+            processed_index: processed_index.clone(),
+            futures: futures.clone(),
+            corporate_action_blocked: *corporate_action_blocked,
+            last_split_at: *last_split_at,
+            weekend: weekend.clone(),
+            trail_peaks: trail_peaks.clone(),
+            guaranteed_notional: *guaranteed_notional,
+            binary_yes_paid: *binary_yes_paid,
+            binary_no_paid: *binary_no_paid,
+            binary_holders: binary_holders.clone(),
+            pre_open: pre_open.clone(),
+            holders: *holders,
+        }
+    }
+}
+
 impl MarketState {
     /// Counts `moved` more holders, as `holders` keeps them from `V116`.
     pub(crate) fn count_holders(&mut self, moved: i64) {
@@ -106,8 +166,8 @@ impl MarketState {
     /// A newly listed market: closed until its first session check, with no price or positions.
     pub(crate) fn new(spec: MarketSpec) -> Self {
         MarketState {
-            spec,
-            quotes: BTreeMap::new(),
+            spec: LazySpec::new(spec),
+            quotes: Lazy::new(BTreeMap::new()),
             open: false,
             reduce_only: false,
             mark: None,
@@ -133,7 +193,7 @@ impl MarketState {
 
     /// `amount` in this market's quote currency, in USD at its FX mark, rounded as `rounding` says.
     pub fn usd_at_mark(&self, amount: Fixed, rounding: Rounding) -> Fixed {
-        self.spec.quote_currency.to_usd(amount, self.fx_mark, rounding)
+        self.spec.quote_currency().to_usd(amount, self.fx_mark, rounding)
     }
 
     /// Clients' unrealised PnL at the mark on `client_qty` held at `client_cost`, in USD rounded up, as

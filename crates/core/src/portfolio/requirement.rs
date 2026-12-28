@@ -125,7 +125,7 @@ impl Engine {
         account: AccountId,
         grid: &PortfolioGrid,
     ) -> Result<Option<PortfolioStanding>, String> {
-        grid.check_listings(|id| self.markets.get(&id).map(|market| &market.spec))?;
+        grid.check_listings(|id| self.markets.get(&id).map(|market| &*market.spec))?;
         let Some(acct) = self.accounts.get(&account) else { return Ok(None) };
         let margin = self.portfolio_margin(acct, grid);
         let tier_margin = self.tier_margin(account);
