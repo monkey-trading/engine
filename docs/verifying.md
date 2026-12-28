@@ -150,9 +150,10 @@ target/guest-host/release/engine-guest program out/guest/engine-guest
 
 `<version>` is the release's number, such as `0.1.0`. The last command prints the program hash.
 
-The release builds on Linux on x86_64, and a build there produces the same `engine-guest` file,
-whose program hash is the one in `release.toml`. The build also runs on macOS on Apple silicon. A
-build there runs the guest, but it is not checked against the release's bytes.
+The release builds on Linux on x86_64 with the pinned toolchain, and a build there produces the same
+`engine-guest` file, whose program hash is the one in `release.toml`. The build also runs on macOS on
+Apple silicon, but it gives another program hash. A build there runs the guest, but it is not the
+release's program. Check a release's recorded hash on Linux on x86_64.
 [guest/README.md](../guest/README.md) shows how to run the guest on a log's steps.
 
 ## A signed answer
