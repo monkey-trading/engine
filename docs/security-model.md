@@ -2814,20 +2814,24 @@ sequence number and timestamp, are malformed. So is a command that the state bef
 at that sequence number and timestamp. The statement then says so, with no claim after the step,
 so the side that posted the commitment loses.
 
-The guest states a command malformed only over a state that its own code can read. It refuses a
-state that it cannot read.
+The guest states a command malformed only over the claim's own state: one that proves against the claim's
+root and that its own code can read and the step takes. Over any other state it refuses.
+
+A command that names a protocol version newer than the guest's own code knows, an activation's target
+included, is malformed as well. An honest release never signs a checkpoint over such a command, because it read every command that the
+checkpoint covers. If a dishonest signer does, a proof of the statement is a loss for the side that posted the
+commitment, so the dispute does not time out.
 
 The guest checks that the step's index is the number of steps that the claim before it counts.
 After the command ends, the index may be larger, because each further step changes nothing.
 
 A list that does not decode lists nothing. Of the keys a list names, the guest keeps only those an
 honest list names. These are the members of a walked collection that are not an account's entries,
-and whose entry no other collection shares. A list names an account by its address. The hash of any
-bytes a side posts therefore still gives a statement.
+and whose entry no other collection shares. A list names an account by its address. Whatever bytes
+a side posts as its list, the guest still produces a statement, and the statement holds the hash of those bytes.
 
-The guest refuses a state or a command that names a protocol version newer than its own code
-knows, including the target of an activation. A release therefore never proves a state that only a
-later release can produce.
+The guest refuses a state that names a protocol version newer than its own code knows. A release
+therefore never proves a state that only a later release can produce.
 
 ### Tests
 
