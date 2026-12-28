@@ -71,6 +71,7 @@ fn activity_pages_newest_first_and_the_cursor_continues_where_a_page_stopped() {
             amount: TokenUnits(100 * (n as u128 + 1)),
             block: 1,
             chain_ref: format!("0xs:{n}"),
+            input: None,
         };
         rig.apply(T0 + 1_000 * (n as i64 + 1), command);
     }
@@ -92,6 +93,7 @@ fn stakes_and_unstakes_move_the_totals_the_view_and_the_series_report() {
         amount: TokenUnits(amount),
         block: 1,
         chain_ref: format!("0xs:{n}"),
+        input: None,
     };
     rig.apply(T0 + 1_000, stake(0, TRADER, 1_500));
     rig.apply(T0 + 2_000, stake(1, OTHER, 500));
@@ -102,7 +104,13 @@ fn stakes_and_unstakes_move_the_totals_the_view_and_the_series_report() {
     );
     rig.apply(
         T0 + 3_000,
-        Command::Unstake { account: TRADER, amount: TokenUnits(1_500), block: 2, chain_ref: "0xu:0".into() },
+        Command::Unstake {
+            account: TRADER,
+            amount: TokenUnits(1_500),
+            block: 2,
+            chain_ref: "0xu:0".into(),
+            input: None,
+        },
     );
     let view = json(rig.stats.monkey(&rig.engine));
     assert_eq!((view["staking"]["total_staked"].as_str(), view["staking"]["stakers"].as_u64()), (Some("500"), Some(1)));
@@ -131,7 +139,7 @@ fn a_closed_epoch_is_reported_with_what_it_measured_and_distributed() {
     let mut rig = Rig::staking();
     rig.apply(
         T0 + 1_000,
-        Command::Stake { account: TRADER, amount: TokenUnits(100), block: 1, chain_ref: "0xs:0".into() },
+        Command::Stake { account: TRADER, amount: TokenUnits(100), block: 1, chain_ref: "0xs:0".into(), input: None },
     );
     let end = rig.engine.staking().unwrap().config.epoch_end(0);
     let closed = rig.apply(end, Command::Tick);
@@ -171,7 +179,7 @@ fn an_epoch_the_mirror_has_not_passed_is_reported_open() {
     let mut rig = Rig::staking_at(engine_core::protocol::ProtocolVersion::V75);
     rig.apply(
         T0 + 1_000,
-        Command::Stake { account: TRADER, amount: TokenUnits(100), block: 1, chain_ref: "0xs:0".into() },
+        Command::Stake { account: TRADER, amount: TokenUnits(100), block: 1, chain_ref: "0xs:0".into(), input: None },
     );
     let end = rig.engine.staking().unwrap().config.epoch_end(0);
     let held = rig.apply(end, Command::Tick);

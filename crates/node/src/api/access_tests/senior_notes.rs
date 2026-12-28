@@ -82,6 +82,11 @@ async fn dev_scenario_senior_notes_open_by_vote_accrue_ahead_of_stakers_write_do
         command: Some(command.clone()),
         block: next(&mut block),
         chain_ref: "0xvote:1".into(),
+        set: None,
+        yes_weight: None,
+        total_weight: None,
+        command_bytes: None,
+        input: None,
     };
     let events = node.state.submit(Command::PassProposal(Box::new(passed))).await.unwrap();
     assert!(matches!(events.last(), Some(Event::ProposalScheduled { proposal: 1, .. })), "{events:?}");
@@ -228,6 +233,7 @@ async fn govern(node: &Node, block: &mut u64) {
             amount: TokenUnits(amount),
             block: next(block),
             chain_ref: format!("0xstake:{seed}"),
+            input: None,
         };
         let events = node.state.submit(stake).await.unwrap();
         assert!(matches!(events[..], [Event::Staked { .. }]), "{events:?}");
@@ -246,6 +252,7 @@ async fn govern(node: &Node, block: &mut u64) {
         members: vec![member],
         block: next(block),
         chain_ref: "0xset:1".into(),
+        input: None,
     };
     let events = node.state.submit(Command::AdoptRotationSet(adoption)).await.unwrap();
     assert!(events.iter().any(|e| matches!(e, Event::RotationSetAdopted { .. })), "{events:?}");
@@ -254,6 +261,7 @@ async fn govern(node: &Node, block: &mut u64) {
         election_cancelled: false,
         block: next(block),
         chain_ref: "0xrotation".into(),
+        input: None,
     };
     let events = node.state.submit(switch).await.unwrap();
     assert!(events.iter().any(|e| matches!(e, Event::RotationSwitched { .. })), "{events:?}");

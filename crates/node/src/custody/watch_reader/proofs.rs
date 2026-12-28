@@ -40,6 +40,19 @@ impl WatchReader<VaultRpc> {
         self.quorum.call_as(operation, at, to, data).await
     }
 
+    /// `view`, with none where a strict majority of the providers answers that the call reverts.
+    /// Error cases:
+    /// - no quorum
+    pub(crate) async fn view_or_revert(
+        &self,
+        at: BlockRef,
+        operation: &'static str,
+        to: Address,
+        data: Bytes,
+    ) -> anyhow::Result<Option<Bytes>> {
+        self.quorum.call_or_revert_as(operation, at, to, data).await
+    }
+
     /// The least `block.number` a contract reads in a transaction mined after the agreed block `at`: the value a strict
     /// majority of the providers answers.
     /// Error cases:

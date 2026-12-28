@@ -9,6 +9,7 @@ use crate::corporate::CorporateAction;
 use crate::deposits::{DepositReceipt, DepositReject, DepositStatus};
 use crate::eip712::B256;
 use crate::emissions::TokenUnits;
+use crate::inputs::InputSource;
 use crate::levels::{LevelKind, LevelsRemoved};
 use crate::notes::{NoteTermsSet, NotesAccrued, NotesRedeemed, NotesRedemptionQueued, NotesSubscribed};
 use crate::pre_open::Rollback;
@@ -332,6 +333,14 @@ pub enum Event {
         horizon: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         boundary: Option<Millis>,
+    },
+    /// From `V121`, a mirrored command of a counted source refused before it acted (`inputs`): it named no index or
+    /// another than the next in its contract's count, or fields its event's record cannot be rebuilt from. Nothing
+    /// changed, the counter included.
+    MirroredInputRefused {
+        source: InputSource,
+        chain_ref: String,
+        reason: String,
     },
     /// From `V19`, an account's share of a finalised emission period: `weight` is its eligible
     /// realised loss in USD (from `V32` less any emission debt it pays, and from `V68` grown by its

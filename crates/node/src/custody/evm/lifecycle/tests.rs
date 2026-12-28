@@ -7,7 +7,7 @@ use engine_core::types::AccountId;
 
 #[test]
 fn orphans_pair_with_their_reincluded_deposit_and_otherwise_reverse_only_at_the_head() {
-    let first = receipt(&deposit(), 0).unwrap();
+    let first = receipt(&deposit(), 0, None).unwrap();
     let hashes = BTreeMap::from([(first.block, B256::repeat_byte(99))]);
     let moved = |log_index| DepositReceipt {
         block: first.block + 2000,
@@ -46,7 +46,7 @@ fn orphans_pair_with_their_reincluded_deposit_and_otherwise_reverse_only_at_the_
 
 #[test]
 fn same_hash_absence_or_changed_economics_refuses_the_entire_reconciliation() {
-    let first = receipt(&deposit(), 0).unwrap();
+    let first = receipt(&deposit(), 0, None).unwrap();
     let second = DepositReceipt { tx_hash: B256::repeat_byte(3), ..first.clone() };
     let hashes = BTreeMap::from([(first.block, first.block_hash)]);
     assert!(matches!(
@@ -63,7 +63,7 @@ fn same_hash_absence_or_changed_economics_refuses_the_entire_reconciliation() {
 
 #[test]
 fn missing_canonical_proof_and_duplicate_receipt_identities_cannot_reverse() {
-    let first = receipt(&deposit(), 0).unwrap();
+    let first = receipt(&deposit(), 0, None).unwrap();
     assert!(matches!(
         plan(std::slice::from_ref(&first), &[], &BTreeMap::new(), true),
         Err(PollError::Stalled(crate::custody::stall::Stall::Unsettled(_)))
@@ -84,13 +84,34 @@ fn missing_canonical_proof_and_duplicate_receipt_identities_cannot_reverse() {
 fn unrepresentable_and_out_of_range_receipt_amounts_cannot_advance_the_frontier() {
     for units in [U256::ZERO, U256::from(1_000_000_000_000_001u64), U256::MAX] {
         assert!(matches!(
-            receipt(&VaultDeposit { units, ..deposit() }, 0),
+            receipt(&VaultDeposit { units, ..deposit() }, 0, None),
             Err(PollError::Stalled(crate::custody::stall::Stall::Inconsistent(_)))
         ));
     }
-    let largest = receipt(&VaultDeposit { units: U256::from(1_000_000_000_000_000u64), ..deposit() }, 0).unwrap();
+    let largest = receipt(&VaultDeposit { units: U256::from(1_000_000_000_000_000u64), ..deposit() }, 0, None).unwrap();
     assert_eq!(largest.amount, Fixed::MAX_INPUT);
-    assert_eq!(receipt(&deposit(), 7).unwrap().transaction_deposit_index, 7);
+    assert_eq!(receipt(&deposit(), 7, None).unwrap().transaction_deposit_index, 7);
+}
+
+#[test]
+fn a_receipt_carries_its_blocks_time_and_funding_caller_and_matches_its_record_without_them() {
+    let payer = AccountId([5; 20]);
+    let read = receipt(&VaultDeposit { payer: Some(payer), ..deposit() }, 0, Some(120)).unwrap();
+    assert_eq!(read.event, Some(ReceiptEvent { time: 120, from: Some(payer) }));
+    let surplus = receipt(&VaultDeposit { beneficiary: Beneficiary::House, payer: None, ..deposit() }, 0, Some(120));
+    assert_eq!(
+        surplus.unwrap().event,
+        Some(ReceiptEvent { time: 120, from: None }),
+        "a booked surplus names no caller"
+    );
+    // The engine recorded the same receipt before the scan read events: the scan's reading stands for it as it is.
+    let recorded = DepositReceipt { event: None, ..read.clone() };
+    assert_eq!(as_recorded(&read, &recorded), recorded);
+    assert!(holds(&read, &recorded) && holds(&read, &read));
+    let other = DepositReceipt { amount: Fixed::from_int(11), ..recorded.clone() };
+    assert!(!holds(&read, &other), "the event alone is set aside");
+    let later = DepositReceipt { event: Some(ReceiptEvent { time: 121, from: Some(payer) }), ..read.clone() };
+    assert!(!holds(&read, &later), "a recorded event is compared");
 }
 
 fn deposit() -> VaultDeposit {

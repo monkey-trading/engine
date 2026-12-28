@@ -292,8 +292,16 @@ pub(super) fn adopt_set(h: &mut Harness, set: u32, effective_at: Millis) {
 /// Mirrors set `set` of `members`, in effect from `effective_at`.
 pub(super) fn adopt_members(h: &mut Harness, set: u32, effective_at: Millis, members: Vec<SetMember>) {
     let (block, chain_ref) = (h.log.len() as u64, format!("0xset:{set}"));
-    let adoption =
-        RegistryRotationSet { set, epoch: u64::from(set), effective_at, quorum: true, members, block, chain_ref };
+    let adoption = RegistryRotationSet {
+        set,
+        epoch: u64::from(set),
+        effective_at,
+        quorum: true,
+        members,
+        block,
+        chain_ref,
+        input: None,
+    };
     let events = h.cmd(Command::AdoptRotationSet(adoption));
     assert!(events.iter().any(|e| matches!(e, Event::RotationSetAdopted { .. })), "{events:?}");
 }
@@ -314,7 +322,19 @@ pub(super) fn next_turn(h: &Harness) -> u64 {
 pub(super) fn draw(h: &mut Harness, turn: u64, set: u32) -> Vec<Event> {
     let SetMember { candidate, admin_key, .. } = member();
     let (reason, block, chain_ref) = (TurnReason::Draw, h.log.len() as u64, format!("0xturn:{turn}"));
-    h.cmd(Command::AssignTurn(RegistryTurn { turn, set, position: 0, reason, candidate, admin_key, block, chain_ref }))
+    h.cmd(Command::AssignTurn(RegistryTurn {
+        turn,
+        set,
+        position: 0,
+        reason,
+        candidate,
+        admin_key,
+        block,
+        chain_ref,
+        release: None,
+        generation: None,
+        input: None,
+    }))
 }
 
 /// Mirrors the timelock installing `member`, which ends the drawn turns.
@@ -327,6 +347,8 @@ pub(super) fn install(h: &mut Harness) {
         admin_pq_key_id: None,
         block,
         chain_ref,
+        release: None,
+        input: None,
     }));
     assert!(events.iter().any(|e| matches!(e, Event::OperatorInstalled { .. })), "{events:?}");
 }

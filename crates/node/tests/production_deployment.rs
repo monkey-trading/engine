@@ -23,6 +23,9 @@ mod availability;
 mod bond_escrow;
 use availability::Availability;
 use bond_escrow::BondEscrow;
+#[path = "production_deployment/input_proof.rs"]
+mod input_proof;
+use input_proof::InputProof;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -38,6 +41,7 @@ struct Inputs {
     parameter_vote: ParameterVote,
     bond_escrow: BondEscrow,
     availability: Availability,
+    input_proof: InputProof,
     pq_stack: PqStack,
 }
 

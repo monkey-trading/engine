@@ -7,8 +7,10 @@
 //! vault's checkpoint store keeps differ from the copy's checkpoint entry at its seq, Warning
 //! `watch_checkpoint_unauthenticated` for one whose entry a gap the copy took from chain lacks, and Warning
 //! `watch_log_missing` for commands a posting names that the copy cannot get. It keeps the signed heads it sees. With
-//! `[prove]`, it proves on chain each conflict between two signed artefacts of one signer epoch it holds and collects
-//! the rewards its proofs claim (`prove`).
+//! `input_proof`, it judges each checkpoint's input counters against the contracts that input proof resolves, and pages
+//! Critical `watch_inputs_false` for each fault it could prove (`inputs`). With `[prove]`, it proves on chain each
+//! conflict between two signed artefacts of one signer epoch it holds, and each input fault, and collects the rewards
+//! its proofs claim (`prove`).
 //!
 //! The chain is read through the custody providers as a strict-majority quorum (`custody::WatchReader`), and the
 //! copy is the one a standby builds (`standby::Follower`): the host that carries a connection can delay or drop
@@ -45,6 +47,7 @@ pub use self::config::WatchConfig;
 mod evidence;
 mod following;
 mod held;
+pub(crate) mod inputs;
 mod judge;
 mod lines;
 mod prove;
@@ -187,6 +190,8 @@ pub(crate) struct Watcher<'a, C> {
     /// The agreed block the last poll read and its time; none once a poll's read fails, so nothing acts on an older
     /// block until a poll reads again.
     observed: Option<(BlockRef, u64)>,
+    /// The judgment of the input counters, with `input_proof` (`inputs`).
+    inputs: Option<inputs::Inputs>,
 }
 
 /// The gas the prover keeps beyond an estimate for a strike's promotion, which the proof scenario holds to the deployed
@@ -202,12 +207,14 @@ type GivenCopy = std::convert::Infallible;
 
 impl<'a, C: WatchChain> Watcher<'a, C> {
     /// Reads the vault until the providers agree, opens the copy for the signers it records, and picks up the
-    /// progress a previous run kept, the proofs' included.
+    /// progress a previous run kept, the proofs' and the open input faults' included.
     /// Error cases:
     /// - the data directory or the progress file cannot be read or written, or the copy cannot be opened
     /// - `[prove]`'s key file cannot be read, or holds a key of the deployment's (`prove::Prover::open`)
     /// - `[availability]`'s directory or its challenger's key file cannot be read, or the challenger shares `[prove]`'s
     ///   account (`availability::apart`)
+    /// - `input_proof` has no code, serves another vault, or is not one of the vault's dispute contracts
+    ///   (`inputs::Refused`)
     pub(super) async fn open(cfg: &'a WatchConfig, chain: C) -> anyhow::Result<Self> {
         Self::open_from(cfg, chain, None).await
     }
@@ -241,17 +248,23 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         let range = evm.max_block_range;
         let mut scan = Scan::after(settled);
         let mut unreadable = None;
-        let (observed, signers, refused) = loop {
+        let (observed, signers, refused, lag) = loop {
             let read = async {
                 let (observed, signers) = read_start(&chain, &mut scan, range).await?;
                 let refused = match &cfg.prove {
                     Some(_) => prove::deployment_keys(&chain, observed.at, vault.0.into(), &signers).await?,
                     None => Vec::new(),
                 };
-                anyhow::Ok((observed, signers, refused))
+                let lag = match cfg.input_proof {
+                    Some(contract) => Some(inputs::check(&chain, observed.at, vault.0.into(), contract).await?),
+                    None => None,
+                };
+                anyhow::Ok((observed, signers, refused, lag))
             };
             match read.await {
                 Ok(read) => break read,
+                // An input proof that is not this vault's is refused for good, not read again.
+                Err(e) if e.is::<inputs::Refused>() => return Err(e),
                 Err(e) => {
                     note_unreadable(&mut unreadable, cfg.log_grace, &e);
                     sleep(START_RETRY).await;
@@ -265,8 +278,15 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             .map(|prove| {
                 let deployment = (cfg.custody.chain_id, vault.0.into(), cfg.log_heads);
                 prove::Prover::open(prove, deployment, (range, evm.start_block), dir, &refused)
+                    .map(|prover| prover.with_inputs(cfg.input_proof))
             })
             .transpose()?;
+        let inputs = match (cfg.input_proof, lag) {
+            (Some(contract), Some(lag)) => {
+                Some(inputs::Inputs::open(dir, (cfg.custody.chain_id, vault.0.into()), contract, lag)?)
+            }
+            _ => None,
+        };
         let deployment = Deployment { chain_id: cfg.custody.chain_id, vault };
         // The replay of the copy keeps the checkpoint and link at each seq the vault has posted, and the link at the
         // posted head's, which it would drop once past its retention windows: a seq it has passed with no entry holds
@@ -335,13 +355,16 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             stored: BTreeMap::new(),
             reread: VecDeque::new(),
             prover,
+            inputs,
         };
         // What the start read is judged at once, so a restart pages for a posting it finds already there and the
         // first poll does not walk the history again.
         watcher.check_head(&observed).await;
         watcher.read_stored(&observed).await;
+        watcher.judge_inputs(&observed).await?;
         watcher.judge(&observed)?;
         watcher.prove(&observed).await?;
+        watcher.prove_inputs(&observed).await?;
         Ok(watcher)
     }
 

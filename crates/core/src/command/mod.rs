@@ -17,6 +17,7 @@ use crate::deposits::{CustodyCheckpoint, DepositReceipt, DepositUpdate, LegacyDe
 use crate::election::{RegistryElection, RegistryInstallation};
 use crate::emissions::{EmissionSchedule, TokenUnits};
 use crate::governance::{GovernanceConfig, PassedProposal, VotedChange};
+use crate::inputs::{InputCountersInit, MirroredInput};
 use crate::listing_bounds::ListingNotice;
 use crate::market::MarketSpec;
 use crate::notes::NoteTerms;
@@ -29,7 +30,7 @@ use crate::protocol::ProtocolVersion;
 use crate::staking::{StakeSlash, StakingConfig};
 use crate::sub_accounts::{OpenSubAccountRequest, SubAccountFactory, TransferRequest};
 use crate::turns::{RegistryRotationSet, RegistryTurn};
-use crate::types::{AccountId, MarketId, Millis, OrderId, Side};
+use crate::types::{AccountId, MarketId, Millis, OrderId};
 
 mod multi;
 mod predicates;
@@ -190,7 +191,8 @@ pub enum Command {
     /// `V37` with its block time in milliseconds, which an elected key waits for; from `V65`, once the
     /// node reads it, the registry's turn state at that block: the boundary in milliseconds of the
     /// drawn turn naming the operator, or `null` when none does (`Governance::turns_from`); from `V67`
-    /// that turn may begin up to a day after the block's time, as one drawn and not yet started.
+    /// that turn may begin up to a day after the block's time, as one drawn and not yet started; from `V121` a block
+    /// time after the command's stamp is refused.
     StakingProgress {
         block: u64,
         block_hash: B256,
@@ -208,6 +210,9 @@ pub enum Command {
         #[serde(default)]
         block: u64,
         chain_ref: String,
+        /// From `V121`, its event's index in its contract's count and its block's time (`inputs`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input: Option<MirroredInput>,
     },
     /// From `V25`, a staking contract's `UnstakeCompleted` event, which fires only once the
     /// unstake cooldown has passed: `amount` of MONKEY base units unstaked for `account`, credited
@@ -218,6 +223,9 @@ pub enum Command {
         #[serde(default)]
         block: u64,
         chain_ref: String,
+        /// From `V121`, its event's index in its contract's count and its block's time (`inputs`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input: Option<MirroredInput>,
     },
     /// From `V110`, a staking contract's `Slashed` event, finalised, credited once under its chain reference.
     Slash(StakeSlash),
@@ -229,6 +237,9 @@ pub enum Command {
         election_cancelled: bool,
         block: u64,
         chain_ref: String,
+        /// From `V121`, its event's index in its contract's count and its block's time (`inputs`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input: Option<MirroredInput>,
     },
     /// From `V37`, the operator registry's `Elected` event, finalised, credited once under its
     /// chain reference.
@@ -427,6 +438,9 @@ pub enum AdminCommand {
     InitNotes(NoteTerms),
     /// From `V95`, only by a passed vote: sets the senior notes' terms (`notes`).
     SetNoteTerms(NoteTerms),
+    /// From `V121`, the counters the log starts from (`inputs`), which the node alone sequences; a log records them
+    /// once.
+    InitInputCounters(InputCountersInit),
 }
 
 /// An admin command with the operator's signature, nonce, and expiry, as `engine admin` signs and
@@ -445,41 +459,6 @@ pub struct Sequenced {
     pub seq: u64,
     pub ts: Millis,
     pub cmd: Command,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct OrderRequest {
-    pub account: AccountId,
-    /// Client-chosen id, echoed back so clients can match responses.
-    pub client_id: u64,
-    pub market: MarketId,
-    pub side: Side,
-    pub qty: Fixed,
-    pub kind: OrderKind,
-    /// Only reduce an existing position, never open or flip it.
-    #[serde(default)]
-    pub reduce_only: bool,
-    /// From `V79`, the take profit the position the order leaves on its side takes (`levels`), which
-    /// keeps its own while this is unset; left out of the encoding, and of the signed struct, while the
-    /// order names no level.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub take_profit: Option<Fixed>,
-    /// From `V79`, the stop loss the position the order leaves on its side takes.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stop_loss: Option<Fixed>,
-    /// From `V96`, the trailing stop, in bps, the position takes in place of a stop loss (`levels::trail`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub trail_bps: Option<i64>,
-    /// From `V97`, whether the stop loss is guaranteed (`guaranteed_stop`): only on a market order that may open
-    /// a position, and only with a stop loss named. Left out of the encoding, and of the signed struct, while
-    /// unset.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub guaranteed_stop: bool,
-    /// The account's signature, nonce, and expiry, where the log's rules require them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub auth: Option<RequestAuth>,
 }
 
 /// A field present in the encoding, `null` included, as `Some`: a frontier's `named_turn`, whose `null`

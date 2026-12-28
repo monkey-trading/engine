@@ -56,7 +56,8 @@ pub(crate) fn session(h: &mut Harness) {
     // A staking mirror's reference past its cap is refused before the command acts.
     let block = h.log.len() as u64;
     let chain_ref = "0".repeat(MAX_REFERENCE_BYTES + 1);
-    let events = h.cmd(Command::Stake { account: AccountId([0x13; 20]), amount: TokenUnits(1), block, chain_ref });
+    let events =
+        h.cmd(Command::Stake { account: AccountId([0x13; 20]), amount: TokenUnits(1), block, chain_ref, input: None });
     let reason = format!("a chain mirror's reference is over {MAX_REFERENCE_BYTES} bytes");
     assert_eq!(events, [Event::InputRefused { reason }]);
 

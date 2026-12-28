@@ -37,7 +37,7 @@ fn with_set() -> Harness {
     install_expect(&mut h, ceilings());
     h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V51 });
     let (block, chain_ref) = (h.log.len() as u64, "0xon:0".to_owned());
-    h.cmd(Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref });
+    h.cmd(Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref, input: None });
     let members = (0..2)
         .map(|i| SetMember {
             candidate: CANDIDATES[i],
@@ -49,7 +49,8 @@ fn with_set() -> Harness {
     h.advance_to(boundary(next_turn(h.ts)).unwrap() + 60_000);
     let (block, chain_ref) = (h.log.len() as u64, "0xset:1".to_owned());
     let effective_at = h.ts + 60_000;
-    let adoption = RegistryRotationSet { set: 1, epoch: 1, effective_at, quorum: true, members, block, chain_ref };
+    let adoption =
+        RegistryRotationSet { set: 1, epoch: 1, effective_at, quorum: true, members, block, chain_ref, input: None };
     assert!(matches!(h.cmd(Command::AdoptRotationSet(adoption)).last(), Some(Event::RotationSetAdopted { .. })));
     h
 }
@@ -64,8 +65,11 @@ fn assign(h: &mut Harness, turn: u64, member: usize, position: u16, reason: Turn
         reason,
         candidate: CANDIDATES[member],
         admin_key: key(member),
+        release: None,
+        generation: None,
         block,
         chain_ref,
+        input: None,
     };
     h.cmd(Command::AssignTurn(assignment))
 }

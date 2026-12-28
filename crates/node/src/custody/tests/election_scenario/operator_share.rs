@@ -257,7 +257,8 @@ pub(super) async fn round_trip(node: &Node, key: &SigningKey, open: Side, qty: &
 
 /// Ticks at the end of the open epoch, closing it, and returns the tick's events. From `V75` a close
 /// waits for the staking mirror to pass the epoch's end, so a block stamped at the end, or after the
-/// chain's latest, is mined and mirrored first.
+/// chain's latest, is mined and mirrored first, and from `V121` the frontier's block time is not after its
+/// command's stamp, so sequenced time moves to the block's first.
 pub(super) async fn next_epoch(node: &mut Node, chain: &Chain) -> Vec<Event> {
     let end = node
         .query(|e| {
@@ -266,9 +267,9 @@ pub(super) async fn next_epoch(node: &mut Node, chain: &Chain) -> Vec<Event> {
         })
         .await;
     let at = u64::try_from(end / 1000).expect("a time after 1970").max(chain.latest_timestamp().await + 1);
+    node.advance_to(end.max(at as Millis * 1000)).await;
     let block = chain.mine_at(at).await;
     node.wait("the mirror to pass the epoch's end", move |e| completed_through(e) >= Some(block)).await;
-    node.advance_to(end).await;
     node.submit(Command::Tick).await
 }
 

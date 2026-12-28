@@ -13,6 +13,7 @@ use alloy::primitives::U64;
 
 use super::super::chain::Chain;
 use super::super::node::Node;
+use crate::clock::Clock;
 use crate::log::LogEntry;
 
 /// Each account's time in office in the open distribution epoch, and the last sequenced time.
@@ -27,10 +28,15 @@ pub(super) async fn office(node: &Node) -> (BTreeMap<AccountId, Millis>, Millis)
 /// Finalises the chain's latest block and waits until `node`'s staking mirror has completed a scan
 /// through it. From `V75` an epoch closes only once the mirror has passed its end, so the next command
 /// closes the day's epoch, as it would have before the close waited, and no close lands later between
-/// the turn's office checks.
-pub(super) async fn mirror_through_latest(chain: &Chain, node: &Node) {
+/// the turn's office checks. From `V121` a frontier's block time is not after its command's stamp, so
+/// sequenced time first moves to the newest block's, where it is behind.
+pub(super) async fn mirror_through_latest(chain: &Chain, node: &mut Node) {
     let latest: u64 = chain.provider.request::<_, U64>("eth_blockNumber", ()).await.unwrap().to();
     chain.finalize().await;
+    let newest = chain.latest_timestamp().await as Millis * 1000;
+    if node.clock.now_ms() < newest {
+        node.advance_to(newest).await;
+    }
     node.wait("the staking mirror to pass the latest block", move |e| {
         e.staking().and_then(|staking| staking.completed_through).is_some_and(|scan| scan.block >= latest)
     })

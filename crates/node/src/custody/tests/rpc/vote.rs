@@ -49,9 +49,13 @@ fn a_passed_proposal_decodes_with_its_canonical_command() {
     let event = rpc.decode_staking(&emitted(VOTE, passed(&bytes, None))).unwrap();
     let expected = StakingEventKind::ProposalPassed {
         proposal: 4,
+        set: 2,
         fast: true,
+        yes_weight: 70,
+        total_weight: 100,
         command_hash: alloy::primitives::keccak256(&bytes),
         command: Some(Box::new(command)),
+        bytes: bytes.into(),
     };
     assert_eq!(event.kind, expected);
     // The same command spaced out is not its canonical JSON: it decodes to no command.

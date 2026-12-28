@@ -57,6 +57,7 @@ pub fn governed(version: ProtocolVersion, floor: &str) -> Harness {
         members: vec![member],
         block: h.log.len() as u64,
         chain_ref: "0xset:1".into(),
+        input: None,
     };
     let events = h.cmd(Command::AdoptRotationSet(adoption));
     assert!(events.iter().any(|e| matches!(e, Event::RotationSetAdopted { .. })), "{events:?}");
@@ -73,7 +74,7 @@ pub fn voting(version: ProtocolVersion, floor: &str) -> Harness {
     h.admin(AdminCommand::SetGovernance(GovernanceConfig { vote: VOTE, restriction_ttl_ms: DAY_MS }));
     for (account, amount) in [(STAKER_A, 3), (STAKER_B, 1)] {
         let (block, chain_ref) = (h.log.len() as u64, format!("0xstake:{}", h.log.len()));
-        let events = h.cmd(Command::Stake { account, amount: TokenUnits(amount), block, chain_ref });
+        let events = h.cmd(Command::Stake { account, amount: TokenUnits(amount), block, chain_ref, input: None });
         assert!(matches!(events[..], [Event::Staked { .. }]), "{events:?}");
     }
     h
@@ -81,7 +82,7 @@ pub fn voting(version: ProtocolVersion, floor: &str) -> Harness {
 
 pub fn switch_rotation(h: &mut Harness, enabled: bool) {
     let (block, chain_ref) = (h.log.len() as u64, format!("0xrotation:{}", h.log.len()));
-    let events = h.cmd(Command::SwitchRotation { enabled, election_cancelled: false, block, chain_ref });
+    let events = h.cmd(Command::SwitchRotation { enabled, election_cancelled: false, block, chain_ref, input: None });
     assert!(events.iter().any(|e| matches!(e, Event::RotationSwitched { .. })), "{events:?}");
 }
 
@@ -89,7 +90,19 @@ pub fn switch_rotation(h: &mut Harness, enabled: bool) {
 pub fn pass(h: &mut Harness, proposal: u64, fast: bool, command: &AdminCommand) -> Vec<Event> {
     let (block, chain_ref) = (h.log.len() as u64, format!("0xvote:{proposal}:{}", h.log.len()));
     let command_hash = command_hash(command);
-    let passed = PassedProposal { proposal, fast, command_hash, command: Some(command.clone()), block, chain_ref };
+    let passed = PassedProposal {
+        proposal,
+        fast,
+        command_hash,
+        command: Some(command.clone()),
+        block,
+        chain_ref,
+        set: None,
+        yes_weight: None,
+        total_weight: None,
+        command_bytes: None,
+        input: None,
+    };
     h.cmd(Command::PassProposal(Box::new(passed)))
 }
 

@@ -62,6 +62,7 @@ fn principal_and_marked_deficits_compose_without_distributing_the_refund() {
         deposit_id: 0,
         beneficiary: DepositBeneficiary::House,
         amount: f("900"),
+        event: None,
     };
     let deposit = engine_core::access::receipt_access_deposit(&receipt, Some(winning));
     let evidence = access::evidence(&h, engine_core::eip712::deposit_screening_hash(&deposit), None, Some(winning));
@@ -109,6 +110,7 @@ fn winning_with_principal(house: bool) -> (Harness, Client, DepositReceipt, engi
             DepositBeneficiary::Trader { account: client.account }
         },
         amount: f("900"),
+        event: None,
     };
     let events = h.cmd(Command::CustodyDeposit(Box::new(DepositUpdate::Credit { receipt: receipt.clone() })));
     assert!(events.iter().any(|event| matches!(event, Event::CustodyDepositChanged { .. })), "{events:?}");

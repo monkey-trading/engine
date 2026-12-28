@@ -260,7 +260,7 @@ async fn scenario() {
         let relay_at = start_secs - 3_600;
         holder.node.advance_to(relay_at as Millis * 1000).await;
         let [next_seed, _] = seeds.relay(&chain, relay_at, [turn + 1, turn + 2]).await;
-        checks::mirror_through_latest(&chain, &holder.node).await;
+        checks::mirror_through_latest(&chain, &mut holder.node).await;
         holder.node.advance_to(start - 600_000).await;
         holder.node.submit(Command::Tick).await;
         let (before, before_at) = office(&holder.node).await;

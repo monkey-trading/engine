@@ -276,3 +276,46 @@ async fn a_pending_receipts_block_read_apart_from_the_windows_waits_and_is_not_k
     assert_eq!(logs.lines_with("alert=\"deposit_reversed\"").len(), 1);
     node.stop().await;
 }
+
+#[tokio::test]
+async fn a_cut_or_dropped_scan_unsets_the_time_it_published_until_its_windows_are_read_again() {
+    let dir = scratch("boundary-scan-time");
+    let node = Node::start_confirmed(&dir);
+    let latest = engine_core::protocol::ProtocolVersion::LATEST;
+    let activation = Command::Admin(AdminCommand::ActivateProtocol { version: latest });
+    assert_eq!(node.submit(activation).await, [Event::AdminApplied], "the scan reads block times from V121");
+    let chains = chains(2, Some(2));
+    // The vault counts its deposits, so each window reads its last block's time.
+    let counter = alloy::primitives::Address::repeat_byte(0xd1);
+    for chain in &chains {
+        let mut state = chain.0.lock().unwrap();
+        state.inputs.deposits = Some(counter);
+        state.inputs.counted.insert(counter, Vec::new());
+    }
+    let mut scan = watcher(&chains, &dir, 4, None);
+    scan.poll(&node.tx).await.unwrap();
+    set_head(&chains, 14);
+    catch_up(&mut scan, &node.tx).await;
+    // The stub chain's block n is n * 12 seconds.
+    assert_eq!(scan.inputs.hold.scanned.read(), Some(14 * 12));
+    for chain in &chains {
+        fork(chain, 12, 14);
+    }
+    scan.poll(&node.tx).await.unwrap();
+    assert_eq!(scan.inputs.hold.scanned.read(), None, "a scan cut back to block 10 publishes no time");
+    // With the eligible block at the cut, the scan applies its receipts again but has read no window past it.
+    set_head(&chains, 10);
+    scan.poll(&node.tx).await.unwrap();
+    assert_eq!(scan.inputs.hold.scanned.read(), None, "the cut end keeps no time of the end it replaced");
+    set_head(&chains, 14);
+    catch_up(&mut scan, &node.tx).await;
+    assert_eq!(scan.inputs.hold.scanned.read(), Some(14 * 12), "published again once read through block 14");
+    // A reorganisation below every stored end, onto a branch other than the first's, drops the scan.
+    for chain in &chains {
+        let branch = |height: u64| alloy::primitives::B256::from(alloy::primitives::U256::from(0xe000 + height));
+        chain.0.lock().unwrap().forks.extend((3..=14).map(|height| (height, branch(height))));
+    }
+    scan.poll(&node.tx).await.unwrap();
+    assert_eq!(scan.inputs.hold.scanned.read(), None, "a dropped scan publishes no time");
+    node.stop().await;
+}

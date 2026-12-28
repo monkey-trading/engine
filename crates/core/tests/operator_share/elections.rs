@@ -164,7 +164,7 @@ fn a_candidate_earns_again_when_its_key_returns_after_a_cancelled_successor() {
     let effective_at = h.ts + NOTICE_MS;
     elect(&mut h, 2, SECOND, Client::new(0x67).account, effective_at);
     let (block, chain_ref) = (h.log.len() as u64, "0xcancel".to_owned());
-    h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: true, block, chain_ref });
+    h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: true, block, chain_ref, input: None });
     assert_eq!(h.engine.operator_candidate(), Some(CANDIDATE));
 
     // The key leaves by a signed rotation, and comes back by another.
@@ -193,7 +193,7 @@ fn before_v47_a_successor_keeps_no_election_naming_the_key_in_effect() {
     elect(&mut h, 2, SECOND, Client::new(0x67).account, effective_at + DAY_MS);
     assert_eq!(h.engine.operator_election().prior, None);
     let (block, chain_ref) = (h.log.len() as u64, "0xcancel".to_owned());
-    h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: true, block, chain_ref });
+    h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: true, block, chain_ref, input: None });
     let last = h.engine.operator_election().last.expect("the successor stays the last");
     assert_eq!((last.candidate, last.cancelled), (SECOND, true));
 }
@@ -209,7 +209,7 @@ fn cancelling_a_successor_restores_the_election_it_superseded_with_or_without_a_
         elect(&mut h, 2, SECOND, Client::new(0x67).account, effective_at + DAY_MS);
         assert_eq!(h.engine.operator_election().prior.map(|prior| prior.candidate), Some(CANDIDATE));
         let (block, chain_ref) = (h.log.len() as u64, "0xcancel".to_owned());
-        h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: true, block, chain_ref });
+        h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: true, block, chain_ref, input: None });
         assert_eq!(h.engine.operator_election().last.map(|last| last.candidate), Some(CANDIDATE));
         switch(&mut h, true);
 
@@ -231,14 +231,14 @@ fn a_cancelled_election_is_never_kept_as_prior() {
     let e1_at = h.ts + NOTICE_MS + 5 * DAY_MS;
     elect(&mut h, 1, CANDIDATE, key(), e1_at);
     let (block, chain_ref) = (h.log.len() as u64, "0xcancel1".to_owned());
-    h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: true, block, chain_ref });
+    h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: true, block, chain_ref, input: None });
     switch(&mut h, true);
 
     let e2_at = h.ts + NOTICE_MS + DAY_MS;
     elect(&mut h, 2, SECOND, Client::new(0x67).account, e2_at);
     assert_eq!(h.engine.operator_election().prior, None);
     let (block, chain_ref) = (h.log.len() as u64, "0xcancel2".to_owned());
-    h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: true, block, chain_ref });
+    h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: true, block, chain_ref, input: None });
     let last = h.engine.operator_election().last.expect("the cancelled successor stays the last");
     assert_eq!((last.candidate, last.cancelled), (SECOND, true));
     assert_eq!(h.engine.operator_bounds().rotation, None);
@@ -269,7 +269,7 @@ fn a_successor_keeps_nothing_of_an_election_that_has_taken_effect() {
     elect(&mut h, 2, SECOND, Client::new(0x67).account, effective_at);
     assert_eq!(h.engine.operator_election().prior, None);
     let (block, chain_ref) = (h.log.len() as u64, "0xcancel".to_owned());
-    h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: true, block, chain_ref });
+    h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: true, block, chain_ref, input: None });
     assert_eq!(h.engine.operator_candidate(), Some(CANDIDATE));
     assert_eq!(h.engine.operator_bounds().rotation, None);
 
@@ -287,7 +287,7 @@ fn a_successor_keeps_nothing_of_an_election_that_has_taken_effect() {
     elect(&mut h, 2, SECOND, Client::new(0x67).account, effective_at);
     assert_eq!(h.engine.operator_election().prior, None);
     let (block, chain_ref) = (h.log.len() as u64, "0xcancel".to_owned());
-    h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: true, block, chain_ref });
+    h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: true, block, chain_ref, input: None });
     assert_eq!(h.engine.operator_bounds().rotation, None);
     assert_eq!(h.engine.operator().map(|operator| operator.address), Some(signed));
 }
@@ -298,7 +298,7 @@ fn a_cancelled_election_never_earns() {
     let effective_at = h.ts + NOTICE_MS + 2 * DAY_MS;
     elect(&mut h, 1, CANDIDATE, key(), effective_at);
     let (block, chain_ref) = (h.log.len() as u64, "0xcancel".to_owned());
-    h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: true, block, chain_ref });
+    h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: true, block, chain_ref, input: None });
     switch(&mut h, true);
     h.advance_to(effective_at);
     finalised(&mut h, effective_at);

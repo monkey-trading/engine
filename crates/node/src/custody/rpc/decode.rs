@@ -96,7 +96,14 @@ impl VaultRpc {
             }
             Some(&Slashed::SIGNATURE_HASH) => {
                 let event = Slashed::decode_log(&log.inner).context("decoding Slashed")?.data;
-                StakingEventKind::Slashed { account: AccountId(event.account.into()), amount: units(event.amount)? }
+                StakingEventKind::Slashed {
+                    account: AccountId(event.account.into()),
+                    amount: units(event.amount)?,
+                    slasher: AccountId(event.slasher.into()),
+                    recipient: AccountId(event.recipient.into()),
+                    unstaking: units(event.unstaking)?,
+                    bond: units(event.bond)?,
+                }
             }
             other => bail!("unexpected event {other:?}"),
         };

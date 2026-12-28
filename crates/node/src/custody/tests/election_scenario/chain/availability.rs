@@ -33,7 +33,7 @@ pub(super) struct Plan {
 }
 
 impl Plan {
-    /// The plan of a deployer `from` whose next nonce is `nonce`, the fault proof's, if `enabled`.
+    /// The plan of a deployer `from`, `nonce` its deployment nonce right before the vault's, if `enabled`.
     pub(super) fn at(enabled: bool, from: Address, nonce: u64) -> Self {
         match enabled {
             true => Self { holds: from.create(nonce + 2), availability: Some(from.create(nonce + 4)) },

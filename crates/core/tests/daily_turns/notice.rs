@@ -30,6 +30,9 @@ fn assign_new_key(h: &mut Harness, set: u32, turn: u64) -> Vec<Event> {
         admin_key: NEW_KEY,
         block,
         chain_ref,
+        release: None,
+        generation: None,
+        input: None,
     }))
 }
 

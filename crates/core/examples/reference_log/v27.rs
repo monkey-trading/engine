@@ -26,6 +26,7 @@ pub(crate) fn session(h: &mut Harness) {
         amount: TokenUnits(100),
         block: 27_000_000,
         chain_ref: "0xstake:27:0".into(),
+        input: None,
     });
     assert!(staked.iter().any(
         |event| matches!(event, Event::Staked { account, amount } if *account == staker && *amount == TokenUnits(100))
@@ -35,6 +36,7 @@ pub(crate) fn session(h: &mut Harness) {
         amount: TokenUnits(100),
         block: 27_000_001,
         chain_ref: "0xunstake:27:0".into(),
+        input: None,
     });
     assert!(unstaked.iter().any(
         |event| matches!(event, Event::Unstaked { account, amount } if *account == staker && *amount == TokenUnits(100))

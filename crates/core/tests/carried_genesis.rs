@@ -4,8 +4,9 @@
 //! first command allocating (`carried_genesis/continuation.rs`); every part that does not prove, comes out of
 //! order or leaves a value out is refused (`carried_genesis/refusals.rs`); the staking state keeps its total
 //! staked from `V90` (`carried_genesis/staked_total.rs`); from `V92` no mirror applies at or below the carried
-//! staking frontier (`carried_genesis/frontier.rs`); and from `V93` the stakes are mirrored again rather than
-//! carried (`carried_genesis/remirror.rs`).
+//! staking frontier (`carried_genesis/frontier.rs`); from `V93` the stakes are mirrored again rather than carried
+//! (`carried_genesis/remirror.rs`); and from `V121` such a log's counters start from the source's frontier, the stakes'
+//! from zero (`carried_genesis/input_counters.rs`).
 
 mod common;
 
@@ -15,6 +16,8 @@ mod continuation;
 mod fixture;
 #[path = "carried_genesis/frontier.rs"]
 mod frontier;
+#[path = "carried_genesis/input_counters.rs"]
+mod input_counters;
 #[path = "carried_genesis/refusals.rs"]
 mod refusals;
 #[path = "carried_genesis/remirror.rs"]

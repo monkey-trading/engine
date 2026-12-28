@@ -9,6 +9,7 @@ import {LogHeads} from "../src/LogHeads.sol";
 import {OperatorRegistry} from "../src/OperatorRegistry.sol";
 import {OperatorSchedule} from "../src/OperatorSchedule.sol";
 import {Staking} from "../src/Staking.sol";
+import {StrikeReward} from "../src/StrikeReward.sol";
 import {Vault} from "../src/Vault.sol";
 import {StrikeTest} from "./helpers/StrikeTest.sol";
 
@@ -204,18 +205,18 @@ contract FaultProofStrikeTest is StrikeTest {
         (address recipient,,, uint64 settlesAt,,) = faultProof.rewards(1);
         assertEq(recipient, payee);
         assertEq(settlesAt, block.timestamp + store.challengeWindow());
-        vm.expectRevert(abi.encodeWithSelector(FaultProof.RewardOpen.selector, uint64(1), uint256(settlesAt)));
+        vm.expectRevert(abi.encodeWithSelector(StrikeReward.RewardOpen.selector, uint64(1), uint256(settlesAt)));
         faultProof.settle(1);
         vm.warp(settlesAt);
         vm.expectEmit(address(faultProof));
-        emit FaultProof.RewardPaid(1, payee, bond);
+        emit StrikeReward.RewardPaid(1, payee, bond);
         vm.prank(copier);
         faultProof.settle(1);
         assertEq(monkey.balanceOf(payee), bond);
         assertTrue(faultProof.paid(1));
-        vm.expectRevert(abi.encodeWithSelector(FaultProof.AlreadyPaid.selector, uint64(1)));
+        vm.expectRevert(abi.encodeWithSelector(StrikeReward.AlreadyPaid.selector, uint64(1)));
         faultProof.settle(1);
-        vm.expectRevert(abi.encodeWithSelector(FaultProof.NoReward.selector, uint64(2)));
+        vm.expectRevert(abi.encodeWithSelector(StrikeReward.NoReward.selector, uint64(2)));
         faultProof.settle(2);
     }
 
@@ -697,7 +698,7 @@ contract FaultProofStrikeTest is StrikeTest {
         (bool ok, bytes memory reason) =
             address(faultProof).call{gas: 1_000_000}(abi.encodeCall(FaultProof.strike, (a, b, address(0))));
         assertFalse(ok);
-        assertEq(bytes4(reason), FaultProof.PromotionGasShort.selector);
+        assertEq(bytes4(reason), StrikeReward.PromotionGasShort.selector);
         assertFalse(store.epochStruck(1), "the refused strike changed nothing");
         faultProof.strike{gas: 1_000_000 + faultProof.PROMOTION_GAS()}(a, b, address(0));
         assertTrue(store.epochStruck(1));
@@ -755,7 +756,7 @@ contract FaultProofStrikeTest is StrikeTest {
             uint256 mid = (low + high) / 2;
             _coolStrike();
             (bool ok, bytes memory reason) = address(faultProof).call{gas: mid}(strike);
-            bool short = !ok && bytes4(reason) == FaultProof.PromotionGasShort.selector;
+            bool short = !ok && bytes4(reason) == StrikeReward.PromotionGasShort.selector;
             assertTrue(ok || short, "the strike fails only on its reserve");
             vm.revertToState(snapshot);
             if (short) low = mid + 1;

@@ -68,6 +68,8 @@ pub(super) struct Gate {
     pub deferred_posts: usize,
     /// The times of the checkpoints unpaid authorizations name, as the worker read them (`payouts::times`).
     pub times: crate::sequencer::payouts::PayoutTimes,
+    /// The hold of the input counters in force (`inputs`).
+    inputs_held: Option<inputs::InputsHeld>,
 }
 
 /// Why signing is withheld. Each is its own alert episode, keyed by the cause alone: the sequence
@@ -82,6 +84,8 @@ pub enum Withheld {
     SignerRetired,
     /// The checkpoint's points cannot be computed.
     Points,
+    /// A proof against the checkpoint's input counters could strike it (`inputs`).
+    Inputs,
 }
 
 impl Withheld {
@@ -91,6 +95,7 @@ impl Withheld {
             Withheld::CustodyPrefix => "custody_prefix",
             Withheld::SignerRetired => "signer_retired",
             Withheld::Points => "points",
+            Withheld::Inputs => "inputs",
         }
     }
 }
@@ -151,6 +156,7 @@ impl Gate {
             signing: None,
             deferred_posts: 0,
             times: Default::default(),
+            inputs_held: None,
         }
     }
 
@@ -302,6 +308,13 @@ impl Sequencer {
                 return Ok(());
             }
         }
+        let hold = self.gate.is_some().then(|| inputs::input_hold(&self.engine, &self.inputs)).flatten();
+        let now = self.clock.instant();
+        if let Some(gate) = &mut self.gate
+            && gate.hold_for_inputs(seq, hold, now)
+        {
+            return Ok(());
+        }
         if paced
             && let Some(gate) = &mut self.gate
             && gate.holds_back(seq, self.clock.instant())?
@@ -422,6 +435,7 @@ impl Sequencer {
 mod handover;
 pub(crate) use handover::HandoverGate;
 mod hold_back;
+mod inputs;
 pub(super) mod publish;
 mod sign;
 mod status;

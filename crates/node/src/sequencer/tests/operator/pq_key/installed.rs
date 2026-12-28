@@ -33,6 +33,8 @@ fn a_start_takes_the_pair_an_installation_moves_the_recorded_address_to() {
         admin_pq_key_id: Some(moved),
         block: 11,
         chain_ref: "0x01:0".into(),
+        release: None,
+        input: None,
     };
     let events = seq.sequence(Command::InstallOperator(install)).unwrap().expect("admitted");
     assert!(events.iter().any(|event| matches!(event, Event::OperatorInstalled { .. })), "{events:?}");
@@ -112,12 +114,26 @@ fn an_awaited_election_admits_its_exact_pair_and_no_third_key_under_its_address(
         let (candidate, chain_ref) = (AccountId([0xc0 + epoch as u8; 20]), format!("0x0e:{epoch}"));
         let (block, effective_at) = (11 + epoch, first_at + (epoch - 1) as Millis * 60_000);
         let admin_pq_key_id = Some(B256::repeat_byte(pq_byte));
-        let election =
-            RegistryElection { epoch, candidate, admin_key, admin_pq_key_id, effective_at, block, chain_ref };
+        let election = RegistryElection {
+            epoch,
+            candidate,
+            admin_key,
+            admin_pq_key_id,
+            effective_at,
+            block,
+            chain_ref,
+            release: None,
+            input: None,
+        };
         Command::ElectOperator(election)
     };
-    let switch =
-        Command::SwitchRotation { enabled: true, election_cancelled: false, block: 11, chain_ref: "0x0a:0".into() };
+    let switch = Command::SwitchRotation {
+        enabled: true,
+        election_cancelled: false,
+        block: 11,
+        chain_ref: "0x0a:0".into(),
+        input: None,
+    };
     // The first's handover to `other` is pending; the second, at the recorded address, and the third, at `other` with
     // another key, wait behind it.
     let elections = [elected(1, other, 0x5d), elected(2, recorded.address, 0x5e), elected(3, other, 0x5c)];

@@ -25,7 +25,7 @@ fn elected() -> AccountId {
 /// Mirrors the registry's rotation switch under `chain_ref`, returning its events.
 fn switch(h: &mut Harness, enabled: bool, election_cancelled: bool, chain_ref: &str) -> Vec<Event> {
     let block = h.log.len() as u64;
-    h.cmd(Command::SwitchRotation { enabled, election_cancelled, block, chain_ref: chain_ref.into() })
+    h.cmd(Command::SwitchRotation { enabled, election_cancelled, block, chain_ref: chain_ref.into(), input: None })
 }
 
 /// Mirrors an election of `admin_key` at `epoch`, taking effect at `effective_at` on chain.
@@ -39,6 +39,8 @@ fn elect(h: &mut Harness, epoch: u64, admin_key: AccountId, effective_at: Millis
         effective_at,
         block,
         chain_ref: chain_ref.into(),
+        release: None,
+        input: None,
     }))
 }
 

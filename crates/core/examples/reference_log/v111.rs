@@ -84,6 +84,9 @@ fn turn(h: &mut Harness) {
         admin_key: drawn.admin_key,
         block: next_block(h),
         chain_ref: "0xturn:111:0".into(),
+        release: None,
+        generation: None,
+        input: None,
     };
     let events = h.cmd(Command::AssignTurn(assignment));
     assert!(
@@ -116,6 +119,8 @@ fn installation(h: &mut Harness) {
         admin_pq_key_id: pq_key_id,
         block: next_block(h),
         chain_ref: "0xinstall:111".into(),
+        release: None,
+        input: None,
     };
     let events = h.cmd(Command::InstallOperator(installation));
     assert!(
@@ -142,6 +147,7 @@ fn adoption(h: &Harness, set: u32, members: Vec<SetMember>, chain_ref: &str) -> 
         members,
         block,
         chain_ref,
+        input: None,
     })
 }
 

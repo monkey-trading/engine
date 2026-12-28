@@ -4,8 +4,42 @@ use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
 use crate::auth::RequestAuth;
-use crate::command::OrderRequest;
 use crate::types::{AccountId, MarketId, OrderId, Side};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct OrderRequest {
+    pub account: AccountId,
+    /// Client-chosen id, echoed back so clients can match responses.
+    pub client_id: u64,
+    pub market: MarketId,
+    pub side: Side,
+    pub qty: Fixed,
+    pub kind: OrderKind,
+    /// Only reduce an existing position, never open or flip it.
+    #[serde(default)]
+    pub reduce_only: bool,
+    /// From `V79`, the take profit the position the order leaves on its side takes (`levels`), which
+    /// keeps its own while this is unset; left out of the encoding, and of the signed struct, while the
+    /// order names no level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub take_profit: Option<Fixed>,
+    /// From `V79`, the stop loss the position the order leaves on its side takes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_loss: Option<Fixed>,
+    /// From `V96`, the trailing stop, in bps, the position takes in place of a stop loss (`levels::trail`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trail_bps: Option<i64>,
+    /// From `V97`, whether the stop loss is guaranteed (`guaranteed_stop`): only on a market order that may open
+    /// a position, and only with a stop loss named. Left out of the encoding, and of the signed struct, while
+    /// unset.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub guaranteed_stop: bool,
+    /// The account's signature, nonce, and expiry, where the log's rules require them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<RequestAuth>,
+}
 
 /// From `V79`, a client's request to set, move or remove the levels of its position in `market`, as
 /// it signs and posts it: the position takes exactly the levels named, and one left out is removed.

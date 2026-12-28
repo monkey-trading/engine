@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::emissions::TokenUnits;
 use crate::engine::Engine;
 use crate::event::{Event, Events, Reject};
+use crate::inputs::MirroredInput;
 use crate::protocol::ProtocolVersion;
 use crate::types::AccountId;
 
@@ -24,13 +25,27 @@ pub struct StakeSlash {
     pub amount: TokenUnits,
     pub block: u64,
     pub chain_ref: String,
+    /// From `V121`, the event's fields the slash does not act on, which its record holds (`inputs`): the dispute
+    /// contract, the recipient, the part from the pending unstake and the self-bond's cut. Each left out of the
+    /// encoding while absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slasher: Option<AccountId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipient: Option<AccountId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unstaking: Option<TokenUnits>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bond: Option<TokenUnits>,
+    /// From `V121`, its event's index in the staking contract's count and its block's time (`inputs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<MirroredInput>,
 }
 
 impl Engine {
     /// Mirrors a staking contract's `Slashed` event: removes its amount from the account's stake under its chain
     /// reference, credited once, as `unstake` does, refusing it before `V110`.
     pub(crate) fn slash_stake(&mut self, slash: &StakeSlash, events: &mut Events) {
-        let StakeSlash { account, amount, block, ref chain_ref } = *slash;
+        let StakeSlash { account, amount, block, ref chain_ref, .. } = *slash;
         if self.protocol_version < ProtocolVersion::V110 {
             let reason = Reject::SlashUnsupported;
             events.push(Event::StakingRejected { account, amount, chain_ref: chain_ref.clone(), reason });

@@ -20,8 +20,13 @@ fn harness(version: ProtocolVersion) -> Harness {
 
 /// Credits one mirror and commits it.
 fn stake(h: &mut Harness, reference: &str) -> [u8; 32] {
-    let events =
-        h.cmd(Command::Stake { account: acct(80), amount: TokenUnits(10), block: 8, chain_ref: reference.into() });
+    let events = h.cmd(Command::Stake {
+        account: acct(80),
+        amount: TokenUnits(10),
+        block: 8,
+        chain_ref: reference.into(),
+        input: None,
+    });
     assert!(matches!(events.as_slice(), [Event::Staked { .. }]), "{events:?}");
     h.engine.state_root()
 }

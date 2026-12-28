@@ -18,11 +18,10 @@ use tokio::task::JoinHandle;
 use tokio::time::sleep;
 
 use crate::clock::now_ms;
-use crate::config::EvmCustodySection;
 use crate::custody::chain::BlockLink;
 use crate::custody::evm::{
-    Beneficiary, BlockRef, DepositWatcher, Finality, GovernanceRecord, PostedHead, StakingEvent, VaultDeposit,
-    VaultIdentity, VaultReader, VaultRecord,
+    Beneficiary, BlockRef, Finality, GovernanceRecord, PostedHead, StakingEvent, VaultDeposit, VaultIdentity,
+    VaultReader, VaultRecord,
 };
 use crate::log::Manifest;
 use crate::sequencer::{Request, Sequencer, SequencerConfig, SignedWithdrawal};
@@ -123,6 +122,8 @@ pub(super) struct ChainState {
     pub(super) reads: Vec<(u64, u64)>,
     /// The vault's signer history and earlier epochs' log heads, answered as contract calls.
     pub(super) epochs: epochs::Epochs,
+    /// The contracts that count their inputs, and the vault's deposit counter.
+    pub(super) inputs: inputs::Inputs,
 }
 
 /// The sequencer over a log in a test directory.
@@ -327,7 +328,17 @@ impl VaultReader for FakeChain {
         to: Address,
         data: alloy::primitives::Bytes,
     ) -> anyhow::Result<alloy::primitives::Bytes> {
-        self.0.lock().unwrap().answer_call(at, to, &data)
+        let answer = self.0.lock().unwrap().answer_call_or_revert(at, to, &data)?;
+        answer.ok_or_else(|| anyhow::anyhow!("execution reverted"))
+    }
+
+    async fn contract_call_or_revert(
+        &self,
+        at: BlockRef,
+        to: Address,
+        data: alloy::primitives::Bytes,
+    ) -> anyhow::Result<Option<alloy::primitives::Bytes>> {
+        self.0.lock().unwrap().answer_call_or_revert(at, to, &data)
     }
 }
 
@@ -424,44 +435,6 @@ pub(super) fn operator() -> Operator {
     Operator { chain_id: CHAIN_ID, vault: TRADER, ..dev_config().operator().unwrap() }
 }
 
-/// A watcher over `chain` with its cursor in `dir`, after a log ending at `log_seq`.
-pub(super) fn watcher(
-    chain: &FakeChain,
-    dir: &Path,
-    max_block_range: u64,
-    log_seq: Option<u64>,
-) -> DepositWatcher<FakeChain> {
-    watcher_with_confirmations(chain, dir, max_block_range, log_seq, 0)
-}
-
-/// A watcher whose final block sits `confirmations` below the tagged block.
-pub(super) fn watcher_with_confirmations(
-    chain: &FakeChain,
-    dir: &Path,
-    max_block_range: u64,
-    log_seq: Option<u64>,
-    confirmations: u64,
-) -> DepositWatcher<FakeChain> {
-    let toml = evm_toml(dir, max_block_range).replace("confirmations = 0", &format!("confirmations = {confirmations}"));
-    let cfg: EvmCustodySection = toml::from_str(&toml).unwrap();
-    DepositWatcher::start_legacy(chain.clone(), &cfg, CHAIN_ID, VAULT, log_seq).unwrap()
-}
-
-/// A watcher whose release-tag budget differs from the batch-posting budget, through the
-/// configuration wiring production uses.
-pub(super) fn watcher_with_finality_budget(
-    chain: &FakeChain,
-    dir: &Path,
-    max_block_range: u64,
-    log_seq: Option<u64>,
-    finality_stalled_after: &str,
-) -> DepositWatcher<FakeChain> {
-    let toml = evm_toml(dir, max_block_range)
-        .replace("finality_stalled_after = \"1s\"", &format!("finality_stalled_after = \"{finality_stalled_after}\""));
-    let cfg: EvmCustodySection = toml::from_str(&toml).unwrap();
-    DepositWatcher::start_legacy(chain.clone(), &cfg, CHAIN_ID, VAULT, log_seq).unwrap()
-}
-
 /// Vault deposit `id` in canonical `block`, from a transaction named after the id.
 pub(super) fn deposit(id: u64, block: u64, beneficiary: Beneficiary, units: u64) -> VaultDeposit {
     let tx_hash = B256::left_padding_from(&id.to_be_bytes());
@@ -471,7 +444,8 @@ pub(super) fn deposit(id: u64, block: u64, beneficiary: Beneficiary, units: u64)
 
 /// The fake chain's hash for `block` before any reorg.
 pub(super) fn canonical_hash(block: u64) -> B256 {
-    B256::from(U256::from(block))
+    // Never zero, as no chain's block hash is: block 0's is a block's like any other.
+    B256::from(U256::from(block) | (U256::from(1) << 255))
 }
 
 pub(super) fn usdc(amount: &str) -> Fixed {
@@ -493,5 +467,8 @@ mod files;
 pub(super) use files::{deposit_commands, evm_toml, scratch, stored_cursor};
 mod logs;
 pub(super) use logs::Logs;
+mod inputs;
 pub(super) mod schedule;
 mod state;
+mod watchers;
+pub(super) use watchers::{watcher, watcher_with_confirmations, watcher_with_finality_budget};

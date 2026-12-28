@@ -185,7 +185,19 @@ fn hold_on(node: &mut Node) -> u64 {
     let next = node.turn + 1;
     let (reason, block, chain_ref) = (TurnReason::Draw, 15, "0x05:0".to_owned());
     let (candidate, admin_key) = (CANDIDATE, node.member);
-    let assignment = RegistryTurn { turn: next, set: 1, position: 0, reason, candidate, admin_key, block, chain_ref };
+    let assignment = RegistryTurn {
+        turn: next,
+        set: 1,
+        position: 0,
+        reason,
+        candidate,
+        admin_key,
+        block,
+        chain_ref,
+        release: None,
+        generation: None,
+        input: None,
+    };
     let events = node.seq.sequence(Command::AssignTurn(assignment)).unwrap().expect("admitted");
     assert!(matches!(events.last(), Some(Event::TurnAssigned { .. })), "{events:?}");
     let last = node.last_checkpoint();

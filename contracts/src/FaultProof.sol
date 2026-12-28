@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.36;
 
-import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
-import {SafeERC20} from "@openzeppelin-contracts/token/ERC20/utils/SafeERC20.sol";
 import {ECDSA} from "@openzeppelin-contracts/utils/cryptography/ECDSA.sol";
 
 import {CheckpointStore} from "./CheckpointStore.sol";
+import {InputRecords} from "./InputRecords.sol";
 import {LogHeads, hybridHeadDigest} from "./LogHeads.sol";
 import {OperatorRegistry} from "./OperatorRegistry.sol";
 import {OperatorSchedule} from "./OperatorSchedule.sol";
 import {PqCheck} from "./PqVerifier.sol";
-import {Staking} from "./Staking.sol";
+import {StrikeReward} from "./StrikeReward.sol";
 import {Vault} from "./Vault.sol";
 
 /// @title FaultProof (monkey-trading/engine#597, #1691, #1695)
@@ -57,15 +56,8 @@ import {Vault} from "./Vault.sol";
 /// @notice Anyone may submit a proof. There is no admin: the vault reference is immutable, and the schedule and
 /// staking contract are those the vault's registry names when the proof is submitted. The vault must name this
 /// contract among its dispute contracts for `strike` to strike and slash.
-contract FaultProof {
-    /// @notice The gas a strike that paused the vault keeps for the promotion it asks for: the schedule's scan of a
-    /// turn's positions at the member limit, about 4.4M gas with every member read in full before the one it promotes,
-    /// with room to spare, so a caller's gas estimate cannot let the strike land with its promotion starved.
-    uint256 public constant PROMOTION_GAS = 6_000_000;
-
-    /// @notice The vault whose signer history and registry the proofs are checked against.
-    Vault public immutable vault;
-
+/// @notice `FaultProven`, the event the engine mirrors, is counted and hashed as it is emitted (`InputRecords`).
+contract FaultProof is StrikeReward, InputRecords {
     /// @notice One head of a proof: the head, its ECDSA and ML-DSA-65 signatures, and the index of the
     /// assignment's revision whose release and generation it binds.
     struct Evidence {
@@ -120,25 +112,6 @@ contract FaultProof {
     /// @notice Whether a fault has been proven for turn `turn`'s assignment at `position`.
     mapping(uint64 turn => mapping(uint16 position => bool)) public proven;
 
-    /// @notice The block each commitment was first made in (`commit`), zero for one never made.
-    mapping(bytes32 commitment => uint256 blockNumber) public commitments;
-
-    /// @notice Signer epoch `epoch`'s reward: `amount` of `token`, the self-bond the epoch's first paying proof slashed
-    /// from `member`, which `settle` pays to `recipient` from `settlesAt`, in seconds. `recipient`'s commitment was
-    /// made in block `committedAt`, the earliest among the paying proofs naming `member` submitted so far.
-    struct Reward {
-        address recipient;
-        uint64 committedAt;
-        address member;
-        uint64 settlesAt;
-        IERC20 token;
-        uint256 amount;
-    }
-
-    /// @notice Each signer epoch's reward, all zero while no proof of the epoch has paid.
-    mapping(uint64 epoch => Reward) public rewards;
-    /// @notice Whether signer epoch `epoch`'s reward has been paid out (`settle`).
-    mapping(uint64 epoch => bool) public paid;
     /// @notice The strikes of signer epoch `epoch` proven so far.
     mapping(uint64 epoch => uint256) public strikes;
 
@@ -161,10 +134,6 @@ contract FaultProof {
         address recipient,
         uint256 taken
     );
-    /// @notice `commitment` was first made in block `blockNumber`.
-    event ProofCommitted(bytes32 indexed commitment, uint256 blockNumber);
-    /// @notice Signer epoch `epoch`'s reward, `amount` MONKEY, was paid to `recipient`.
-    event RewardPaid(uint64 indexed epoch, address indexed recipient, uint256 amount);
 
     error NotConflicting();
     error DifferentAssignment();
@@ -177,18 +146,8 @@ contract FaultProof {
     error EpochNotBound(uint64 epoch, uint64 turn, uint16 position);
     /// @notice `answerDigest` was asked for a kind that is neither an answer nor a frame.
     error NotAnAnswer(Kind kind);
-    /// @notice A strike that paused the vault had less than `PROMOTION_GAS` left for its promotion.
-    error PromotionGasShort(uint256 left);
-    /// @notice No proof of signer epoch `epoch` has paid.
-    error NoReward(uint64 epoch);
-    /// @notice Signer epoch `epoch`'s reward has been paid out.
-    error AlreadyPaid(uint64 epoch);
-    /// @notice Signer epoch `epoch`'s reward pays from `settlesAt`.
-    error RewardOpen(uint64 epoch, uint256 settlesAt);
 
-    constructor(Vault vault_) {
-        vault = vault_;
-    }
+    constructor(Vault vault_) StrikeReward(vault_) {}
 
     /// @notice Proves the fault `a` and `b` show under `epoch`, and returns the member it names.
     /// @dev Reverts unless the heads name one seq with different links (`NotConflicting`) and one turn,
@@ -220,18 +179,11 @@ contract FaultProof {
         _requirePq(keyId, digestB, b.pqSignature);
         proven[x.turn][x.position] = true;
         emit FaultProven(member, x.turn, x.position, epoch, x.seq);
+        _recordInput(FaultProven.selector, abi.encode(member, x.turn, x.position, epoch, x.seq));
     }
 
-    /// @notice Commits to a strike's proof and the recipient its payment goes to: `commitment` is
-    /// `commitmentOf(a, b, recipient)`, which names neither artefact, so the commit shows nothing a copier could
-    /// prove. Only a commitment's first block counts; a strike from a later block may make its recipient the epoch's.
-    function commit(bytes32 commitment) external {
-        if (commitments[commitment] != 0) return;
-        commitments[commitment] = block.number;
-        emit ProofCommitted(commitment, block.number);
-    }
-
-    /// @notice The commitment to the proof `a` and `b` paying `recipient` (`commit`).
+    /// @notice The commitment to the proof `a` and `b` paying `recipient` (`commit`), which names neither artefact, so
+    /// the commit shows nothing a copier could prove.
     function commitmentOf(Artefact calldata a, Artefact calldata b, address recipient) public pure returns (bytes32) {
         return keccak256(abi.encode(keccak256(abi.encode(a, b)), recipient));
     }
@@ -275,10 +227,7 @@ contract FaultProof {
             if (at != 0 && at < block.number) (payee, taken) = _claimReward(epoch, member, recipient, at);
         }
         emit EquivocationProven(epoch, x.seq, msg.sender, a.kind, b.kind, hybrid, member, payee, taken);
-        if (paused) {
-            if (gasleft() < PROMOTION_GAS) revert PromotionGasShort(gasleft());
-            _promote();
-        }
+        _promoteIfPaused(paused);
     }
 
     /// @dev Reverts `InvalidPqSignature` unless the vault's `pqVerifier` accepts `pqSignature` as key
@@ -410,80 +359,12 @@ contract FaultProof {
     /// members, and with no schedule over this vault.
     function _named(uint64 epoch, Claim memory x, Claim memory y) private view returns (address member) {
         if (x.turn == 0 && y.turn == 0) return address(0);
-        OperatorRegistry registry = vault.registry();
-        if (address(registry) == address(0)) return address(0);
-        OperatorSchedule schedule = registry.schedule();
+        (OperatorSchedule schedule, LogHeads heads) = _schedule();
         if (address(schedule) == address(0)) return address(0);
-        LogHeads heads = schedule.logHeads();
-        if (address(heads.vault()) != address(vault)) return address(0);
-        if (x.turn != 0) member = _assignee(schedule, heads, epoch, x);
-        address other = y.turn == 0 ? address(0) : _assignee(schedule, heads, epoch, y);
+        if (x.turn != 0) member = _assignee(schedule, heads, epoch, x.turn, x.position);
+        address other = y.turn == 0 ? address(0) : _assignee(schedule, heads, epoch, y.turn, y.position);
         if (other == address(0)) return member;
         return member == address(0) || member == other ? other : address(0);
-    }
-
-    /// @dev The member of the assignment at `claim`'s turn and position, once it held office under `epoch`; zero
-    /// otherwise. Its first revision names the member, whatever release later revisions moved it to.
-    function _assignee(OperatorSchedule schedule, LogHeads heads, uint64 epoch, Claim memory claim)
-        private
-        view
-        returns (address)
-    {
-        (address candidate,) = schedule.revisionOf(claim.turn, claim.position, 0);
-        if (candidate == address(0) || !heads.boundUnder(claim.turn, claim.position, epoch)) return address(0);
-        return candidate;
-    }
-
-    /// @notice Pays signer epoch `epoch`'s reward to its recipient, once its `settlesAt` has passed. Anyone may call.
-    /// @dev Reverts `NoReward` while no proof of the epoch has paid, `AlreadyPaid` once it has been paid out and
-    /// `RewardOpen` before `settlesAt`.
-    function settle(uint64 epoch) external returns (address recipient, uint256 amount) {
-        Reward memory reward = rewards[epoch];
-        if (reward.recipient == address(0)) revert NoReward(epoch);
-        if (paid[epoch]) revert AlreadyPaid(epoch);
-        if (block.timestamp < reward.settlesAt) revert RewardOpen(epoch, reward.settlesAt);
-        paid[epoch] = true;
-        (recipient, amount) = (reward.recipient, reward.amount);
-        if (amount != 0) SafeERC20.safeTransfer(reward.token, recipient, amount);
-        emit RewardPaid(epoch, recipient, amount);
-    }
-
-    /// @dev Claims signer epoch `epoch`'s reward for `recipient`, whose commitment to this proof naming `member` was
-    /// made in block `at`. The first claim slashes `member`'s whole self-bond into this contract through the staking
-    /// contract the vault's registry names, and holds it until the vault's challenge window has passed; a slash that
-    /// fails claims nothing. A later claim naming the same member takes the reward over while its commitment is
-    /// earlier and that time has not come. Returns the recipient the claim made the reward's, zero for none, and what
-    /// it slashed.
-    function _claimReward(uint64 epoch, address member, address recipient, uint256 at)
-        private
-        returns (address, uint256)
-    {
-        Reward storage reward = rewards[epoch];
-        if (reward.recipient == address(0)) {
-            Staking staking = vault.registry().staking();
-            try staking.slashBond(member, type(uint256).max, address(this)) returns (uint256 amount) {
-                uint64 settlesAt = uint64(block.timestamp) + vault.checkpointStore().challengeWindow();
-                rewards[epoch] = Reward(recipient, uint64(at), member, settlesAt, staking.monkey(), amount);
-                return (recipient, amount);
-            } catch {
-                return (address(0), 0);
-            }
-        }
-        if (member != reward.member || at >= reward.committedAt || block.timestamp >= reward.settlesAt) {
-            return (address(0), 0);
-        }
-        (reward.recipient, reward.committedAt) = (recipient, uint64(at));
-        return (recipient, 0);
-    }
-
-    /// @dev Asks the schedule the vault's registry names to promote, as a strike that paused the vault lets it at once;
-    /// a refusal leaves it to a later call.
-    function _promote() private {
-        OperatorRegistry registry = vault.registry();
-        if (address(registry) == address(0)) return;
-        OperatorSchedule schedule = registry.schedule();
-        if (address(schedule) == address(0)) return;
-        try schedule.promote() {} catch {}
     }
 
     /// @dev The `engine.log-head.v2` digest of `head` under `epoch`, as `LogHeads` computes it for the

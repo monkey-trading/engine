@@ -127,8 +127,18 @@ async fn a_stakers_stake_reads_without_a_deposit() {
     let mut rig = Rig::staking_at(ProtocolVersion::LATEST);
     let staker = AccountId([0x77; 20]);
     let (stake, slash) = (
-        Command::Stake { account: staker, amount: TokenUnits(500), block: 1, chain_ref: "0xs:0".into() },
-        Command::Slash(StakeSlash { account: staker, amount: TokenUnits(200), block: 2, chain_ref: "0xs:1".into() }),
+        Command::Stake { account: staker, amount: TokenUnits(500), block: 1, chain_ref: "0xs:0".into(), input: None },
+        Command::Slash(StakeSlash {
+            account: staker,
+            amount: TokenUnits(200),
+            block: 2,
+            chain_ref: "0xs:1".into(),
+            slasher: None,
+            recipient: None,
+            unstaking: None,
+            bond: None,
+            input: None,
+        }),
     );
     rig.apply(T0 + 1_000, stake);
     assert_eq!(rig.apply(T0 + 2_000, slash), [Event::Slashed { account: staker, amount: TokenUnits(200) }]);

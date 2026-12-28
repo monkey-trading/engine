@@ -88,6 +88,7 @@ pub fn source() -> Harness {
         amount: TokenUnits(UNSTAKED),
         block: 4,
         chain_ref: "0xunstake:4".into(),
+        input: None,
     };
     assert!(matches!(h.cmd(unstake)[..], [Event::Unstaked { .. }]));
     vote_award(&mut h);
@@ -123,7 +124,7 @@ pub fn next_period(h: &mut Harness) -> Vec<Event> {
 /// Mirrors `account` staking `amount` in `block`.
 pub fn stake(h: &mut Harness, account: AccountId, amount: u128, block: u64) -> Vec<Event> {
     let chain_ref = format!("0xstake:{block}");
-    h.cmd(Command::Stake { account, amount: TokenUnits(amount), block, chain_ref })
+    h.cmd(Command::Stake { account, amount: TokenUnits(amount), block, chain_ref, input: None })
 }
 
 /// Records the vote contract, a one-member rotation set and rotation on, then passes and applies a Critical
@@ -144,6 +145,7 @@ fn vote_award(h: &mut Harness) {
         members: vec![member],
         block: 5,
         chain_ref: "0xset:5".into(),
+        input: None,
     };
     assert!(h.cmd(Command::AdoptRotationSet(adoption)).iter().any(|e| matches!(e, Event::RotationSetAdopted { .. })));
     switch_rotation(h, true, 5);
@@ -160,6 +162,11 @@ fn vote_award(h: &mut Harness) {
         command: Some(award.clone()),
         block: 5,
         chain_ref: "0xvote:5".into(),
+        set: None,
+        yes_weight: None,
+        total_weight: None,
+        command_bytes: None,
+        input: None,
     };
     let events = h.cmd(Command::PassProposal(Box::new(passed)));
     assert!(matches!(events.last(), Some(Event::ProposalScheduled { .. })), "{events:?}");
@@ -171,7 +178,7 @@ fn vote_award(h: &mut Harness) {
 /// Mirrors the registry turning rotation on or off in `block`.
 pub fn switch_rotation(h: &mut Harness, enabled: bool, block: u64) {
     let chain_ref = format!("0xrotation:{enabled}");
-    let events = h.cmd(Command::SwitchRotation { enabled, election_cancelled: false, block, chain_ref });
+    let events = h.cmd(Command::SwitchRotation { enabled, election_cancelled: false, block, chain_ref, input: None });
     assert!(events.iter().any(|e| matches!(e, Event::RotationSwitched { .. })), "{events:?}");
 }
 

@@ -264,6 +264,10 @@ impl Engine {
             // The access-screened commands and the V24 raw-funding wraps are handled.
             return task;
         }
+        // From `V121` a mirrored command of a counted source moves its counter first, or is refused (`inputs`).
+        if !self.count_mirrored_input(&run.cmd.cmd, events) {
+            return None;
+        }
         match &run.cmd.cmd {
             _ if early_outcome.is_some() => events.extend(early_outcome.take()),
             // Its own walk runs first, from `dispatch` (`Engine::voted_dispatch`).
@@ -301,17 +305,17 @@ impl Engine {
                 return self.admin_dispatch(pass, false, events);
             }
             Command::ProveFault(fault) => self.prove_fault(fault, events),
-            Command::Stake { account, amount, block, chain_ref } => {
+            Command::Stake { account, amount, block, chain_ref, .. } => {
                 self.stake(*account, *amount, *block, chain_ref, events)
             }
             Command::StakingProgress { block, block_hash, block_time, named_turn } => {
                 self.staking_progress(*block, *block_hash, *block_time, *named_turn, events)
             }
-            Command::Unstake { account, amount, block, chain_ref } => {
+            Command::Unstake { account, amount, block, chain_ref, .. } => {
                 self.unstake(*account, *amount, *block, chain_ref, events)
             }
             Command::Slash(slash) => self.slash_stake(slash, events),
-            Command::SwitchRotation { enabled, election_cancelled, block, chain_ref } => {
+            Command::SwitchRotation { enabled, election_cancelled, block, chain_ref, .. } => {
                 self.switch_rotation(*enabled, *election_cancelled, *block, chain_ref, events)
             }
             Command::ElectOperator(election) => self.elect_operator(election, events),

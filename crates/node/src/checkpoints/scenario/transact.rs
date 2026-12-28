@@ -11,8 +11,9 @@ use tokio::time::sleep;
 /// whole 30M, which no other transaction can share a block with: when a second is ready at the same
 /// moment (the checkpoint poster's, say), the auto-miner mines one and leaves the other pending until
 /// a later transaction arrives, so a receipt wait can last its whole bound. A transaction this size
-/// shares a block with any other scenario transaction, and still covers the largest deployment.
-const SCENARIO_GAS: u64 = 10_000_000;
+/// shares a block with any other scenario transaction, and still covers the largest deployment, the
+/// vault's, which deposits the code of its checkpoint store, exit verifier and deposit counter too.
+const SCENARIO_GAS: u64 = 13_000_000;
 
 /// Sends through Anvil's unlocked account and polls its receipt under the scenario deadline, which
 /// bounds a hang on a loaded runner, not a transaction Anvil leaves unmined (see `SCENARIO_GAS`).

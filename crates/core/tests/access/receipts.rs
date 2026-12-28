@@ -176,6 +176,7 @@ fn receipt(id: u8, account: Option<AccountId>, amount: &str) -> DepositReceipt {
         deposit_id: u64::from(id),
         beneficiary: account.map_or(DepositBeneficiary::House, |account| DepositBeneficiary::Trader { account }),
         amount: f(amount),
+        event: None,
     }
 }
 

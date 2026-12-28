@@ -39,7 +39,7 @@ fn queued_elections_move_one_a_unit_to_the_root_a_fresh_tree_takes() {
     assert_eq!(h.engine.operator_election().waiting.len(), 3);
     assert_fresh(&mut h);
     let (block, chain_ref) = (h.log.len() as u64, "0xcancel".to_owned());
-    h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: true, block, chain_ref });
+    h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: true, block, chain_ref, input: None });
     assert_eq!(h.engine.operator_election().waiting.len(), 2);
     assert_fresh(&mut h);
 }
@@ -157,6 +157,8 @@ fn elect(h: &mut Harness, epoch: u64, effective_at: Millis) {
         effective_at,
         block,
         chain_ref: format!("0xelect:{epoch}"),
+        release: None,
+        input: None,
     }));
     assert!(matches!(events.last(), Some(Event::OperatorElected { .. })), "{events:?}");
 }
@@ -177,6 +179,7 @@ fn adopt(h: &mut Harness, set: u32, effective_at: Millis) {
         members: vec![member],
         block: h.log.len() as u64,
         chain_ref: format!("0xset:{set}"),
+        input: None,
     };
     let events = h.cmd(Command::AdoptRotationSet(adoption));
     assert!(events.iter().any(|e| matches!(e, Event::RotationSetAdopted { .. })), "{events:?}");

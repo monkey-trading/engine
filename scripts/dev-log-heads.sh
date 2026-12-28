@@ -421,7 +421,8 @@ echo "PASS: leg 2 (clean restart accepts): the recovered log holds the posted he
 stop_node
 # A SIGTERM can land mid-checkpoint-post (the checkpoint poster is not what this scenario tests;
 # dev-checkpoints.sh covers it), raising a shutdown-race checkpoint_post_failed Warning.
-audit_alerts "checkpoint_post_failed" "after the clean restarts"
+# The scenario's vault counts its deposits and the config names no input proof, which warns at each start.
+audit_alerts "checkpoint_post_failed|input_proof_unconfigured" "after the clean restarts"
 posted="$(posted_seq)"
 [[ "$posted" =~ ^[0-9]+$ && "$posted" -gt 0 ]] || fail "no posted head to truncate below: '$posted'"
 cp -R "$work/log" "$work/log-full"

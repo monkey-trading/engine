@@ -184,8 +184,13 @@ fn voted_v70(seq: &mut Sequencer, clock: &TestClock) -> Millis {
     let block_hash = B256::repeat_byte(1);
     let progress = Command::StakingProgress { block: 10, block_hash, block_time: Some(FRONTIER), named_turn: None };
     seq.sequence(progress).unwrap().expect("admitted");
-    let switch =
-        Command::SwitchRotation { enabled: true, election_cancelled: false, block: 11, chain_ref: "0x01:0".into() };
+    let switch = Command::SwitchRotation {
+        enabled: true,
+        election_cancelled: false,
+        block: 11,
+        chain_ref: "0x01:0".into(),
+        input: None,
+    };
     seq.sequence(switch).unwrap().expect("admitted");
     let recorded = seq.sequence(Command::Admin(AdminCommand::SetGovernance(governance()))).unwrap();
     assert_eq!(recorded.expect("admitted").last(), Some(&Event::AdminApplied));
@@ -198,6 +203,11 @@ fn voted_v70(seq: &mut Sequencer, clock: &TestClock) -> Millis {
         command: Some(activate),
         block: 12,
         chain_ref: "0x03:0".into(),
+        set: None,
+        yes_weight: None,
+        total_weight: None,
+        command_bytes: None,
+        input: None,
     };
     let events = seq.sequence(Command::PassProposal(Box::new(passed))).unwrap().expect("admitted");
     let Some(Event::ProposalScheduled { applies_at, .. }) = events.last().cloned() else { panic!("{events:?}") };

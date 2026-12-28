@@ -27,6 +27,12 @@ fn unstaked(block: u64, tx: u8, account: AccountId, amount: u64) -> StakingEvent
     event(block, tx, StakingEventKind::UnstakeCompleted { account, amount: u128::from(amount) })
 }
 
+/// A slash of `amount` from `account`'s stake by a dispute contract, none of it from its pending unstake or bond.
+fn slashed_kind(account: AccountId, amount: u128) -> StakingEventKind {
+    let (slasher, recipient) = (AccountId([0xd5; 20]), AccountId([0xe5; 20]));
+    StakingEventKind::Slashed { account, amount, slasher, recipient, unstaking: 0, bond: 0 }
+}
+
 fn event(block: u64, tx: u8, kind: StakingEventKind) -> StakingEvent {
     StakingEvent { block, block_hash: canonical_hash(block), tx_hash: B256::repeat_byte(tx), log_index: 0, kind }
 }
@@ -84,6 +90,7 @@ async fn mirror_range(
         (from, end_at(to), None),
         (true, true, true, true),
         (None, false),
+        &[],
     )
     .await
 }
@@ -245,6 +252,7 @@ async fn authenticated_progress_overrides_a_forged_cursor_and_replays_a_partial_
                 amount: TokenUnits(500),
                 block: first_block,
                 chain_ref: first.chain_ref(),
+                input: None,
             })
             .await;
         assert!(matches!(events[..], [Event::Staked { .. }]));
@@ -389,6 +397,7 @@ mod event_blocks;
 mod stub;
 use stub::StubReader;
 mod faults;
+mod inputs;
 mod record;
 mod registry;
 mod remirror;

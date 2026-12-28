@@ -97,7 +97,7 @@ async fn a_recorded_fault_proof_contract_with_no_code_pages_over_a_window_with_n
     assert_eq!(alert["alert"], "fault_proof_undeployed");
     assert_eq!(alert["contract"], FAULT_PROOF.to_string());
     assert_eq!(alert["level"], "WARN");
-    assert!(resolved.try_recv().is_err(), "resolved with no code");
+    assert_eq!(undeployed_resolutions(&mut resolved).len(), 0, "resolved with no code");
     node.stop().await;
 }
 
@@ -111,7 +111,7 @@ async fn a_fault_proof_contract_the_log_does_not_record_pages_nobody_before_its_
     init_staking(&node).await;
     fault_watcher(&quiet_chains(None), &dir).poll(&node.tx).await.unwrap();
     assert!(alerts.try_recv().is_err(), "paged before the record");
-    assert!(resolved.try_recv().is_err());
+    assert_eq!(undeployed_resolutions(&mut resolved).len(), 0);
     node.stop().await;
 }
 
@@ -134,12 +134,12 @@ async fn the_page_resolves_once_the_contract_binds_to_the_vault() {
     }
     watcher.poll(&node.tx).await.unwrap();
     assert!(alerts.try_recv().is_err(), "paged again once bound");
-    let done = resolved.try_recv().expect("resolved");
-    assert_eq!(done["alert_resolved"], "fault_proof_undeployed");
-    assert_eq!(done["contract"], FAULT_PROOF.to_string());
+    let done = undeployed_resolutions(&mut resolved);
+    assert_eq!(done.len(), 1, "resolved once: {done:?}");
+    assert_eq!(done[0]["contract"], FAULT_PROOF.to_string());
     // Bound for good: a later window reads nothing more.
     watcher.poll(&node.tx).await.unwrap();
-    assert!(resolved.try_recv().is_err(), "resolved twice");
+    assert_eq!(undeployed_resolutions(&mut resolved).len(), 0, "resolved twice");
     node.stop().await;
 }
 
@@ -205,4 +205,14 @@ fn fault_watcher(chains: &[FakeChain; 3], dir: &Path) -> DepositWatcher<Quorum<F
     let quorum =
         Quorum::new(chains.iter().enumerate().map(|(i, chain)| (format!("p{i}"), chain.clone())).collect()).unwrap();
     DepositWatcher::start(quorum, &cfg, CHAIN_ID, VAULT, None).unwrap()
+}
+
+/// The resolutions of `fault_proof_undeployed` among those captured since the last call; a start's first poll also
+/// ends the episodes of other alerts it cannot know the state of.
+fn undeployed_resolutions(
+    resolved: &mut tokio::sync::mpsc::UnboundedReceiver<crate::test_support::Alert>,
+) -> Vec<crate::test_support::Alert> {
+    std::iter::from_fn(|| resolved.try_recv().ok())
+        .filter(|resolution| resolution["alert_resolved"] == "fault_proof_undeployed")
+        .collect()
 }

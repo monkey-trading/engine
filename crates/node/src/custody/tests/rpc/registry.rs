@@ -46,6 +46,7 @@ fn registry_logs_decode_to_mirrorable_events_with_effective_times_in_millisecond
             candidate: AccountId([0xc1; 20]),
             admin_key: AccountId([0xa1; 20]),
             admin_pq_key_id: B256::repeat_byte(0x91),
+            release: B256::repeat_byte(3),
             effective_at: 1_793_000_000_000,
         }
     );
@@ -62,6 +63,7 @@ fn registry_logs_decode_to_mirrorable_events_with_effective_times_in_millisecond
             candidate: AccountId([0xc2; 20]),
             admin_key: AccountId([0xa2; 20]),
             admin_pq_key_id: B256::repeat_byte(0x92),
+            release: B256::repeat_byte(4),
         }
     );
 }

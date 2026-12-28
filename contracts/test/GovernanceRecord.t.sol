@@ -3,9 +3,11 @@ pragma solidity 0.8.36;
 
 import {FaultProof} from "../src/FaultProof.sol";
 import {GovernanceRecord} from "../src/GovernanceRecord.sol";
+import {LogHeads} from "../src/LogHeads.sol";
 import {OperatorSchedule} from "../src/OperatorSchedule.sol";
 import {ParameterVote} from "../src/ParameterVote.sol";
 import {Vault} from "../src/Vault.sol";
+import {LivenessTest} from "./helpers/LivenessTest.sol";
 import {ScheduleTest} from "./helpers/ScheduleTest.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
@@ -14,7 +16,7 @@ import {Vaults} from "./helpers/Vaults.sol";
 
 /// The record a schedule creates of the vote and fault proof contracts its nodes mirror: created over the
 /// schedule and its vault, filled once and only by the registry's timelock, and only with a vote contract
-/// over the schedule and a fault proof contract over its vault.
+/// over the schedule and a fault proof contract over its vault, neither of which has counted an event.
 contract GovernanceRecordTest is ScheduleTest {
     uint64 internal constant NORMAL = 10 days;
     uint64 internal constant FAST = 1 hours;
@@ -118,5 +120,70 @@ contract GovernanceRecordTest is ScheduleTest {
         OperatorSchedule another = _newSchedule();
         assertTrue(address(another.governanceRecord()) != address(record));
         assertEq(address(another.governanceRecord().schedule()), address(another));
+    }
+}
+
+/// A vote contract that has passed a proposal, or a fault proof contract that has proven a fault, is refused: no
+/// contract an input proof reads through the record comes with events from before its recording.
+contract GovernanceRecordInputsTest is LivenessTest {
+    GovernanceRecord internal record;
+    ParameterVote internal votes;
+    FaultProof internal faults;
+
+    function setUp() public {
+        _deployLiveness();
+        _startTurn();
+        // Alice takes the turn: her first head binds her assignment under the vault's first epoch.
+        _beat();
+        record = schedule.governanceRecord();
+        votes = new ParameterVote(schedule, 10 days, 1 hours);
+        faults = new FaultProof(vault);
+    }
+
+    function test_AVoteThatHasPassedAProposalIsRefused() public {
+        vm.prank(alice);
+        uint256 id = votes.propose(bytes('{"ClearNotice":null}'), false);
+        vm.prank(bob);
+        votes.vote(id);
+        assertEq(votes.inputCount(), 1);
+        _expectRefused(votes, faults);
+        _record(new ParameterVote(schedule, 10 days, 1 hours), faults);
+    }
+
+    function test_AFaultProofThatHasProvenAFaultIsRefused() public {
+        LogHeads.HeadV2 memory a = _nextHead();
+        LogHeads.HeadV2 memory b = _nextHead();
+        b.link = keccak256(abi.encode("rolled back", a.seq));
+        b.signedAt = a.signedAt + 1;
+        faults.prove(
+            vault.signerEpoch(),
+            FaultProof.Evidence(a, _sign(a, _signerKey()), UNCHECKED_PQ, 0),
+            FaultProof.Evidence(b, _sign(b, _signerKey()), UNCHECKED_PQ, 0)
+        );
+        assertEq(faults.inputCount(), 1);
+        _expectRefused(votes, faults);
+        _record(votes, new FaultProof(vault));
+    }
+
+    /// A proposal that has not passed and a vote cast count nothing, so the contracts are recorded.
+    function test_ContractsThatHaveCountedNothingAreRecorded() public {
+        vm.prank(alice);
+        votes.propose(bytes('{"ClearNotice":null}'), false);
+        assertEq(votes.inputCount(), 0);
+        _record(votes, faults);
+    }
+
+    function _expectRefused(ParameterVote vote_, FaultProof faultProof_) internal {
+        vm.expectRevert(GovernanceRecord.GovernanceContractsHaveInputs.selector);
+        vm.prank(address(governance));
+        record.setGovernanceContracts(vote_, faultProof_);
+        assertEq(address(record.vote()), address(0));
+    }
+
+    function _record(ParameterVote vote_, FaultProof faultProof_) internal {
+        vm.prank(address(governance));
+        record.setGovernanceContracts(vote_, faultProof_);
+        assertEq(address(record.vote()), address(vote_));
+        assertEq(address(record.faultProof()), address(faultProof_));
     }
 }

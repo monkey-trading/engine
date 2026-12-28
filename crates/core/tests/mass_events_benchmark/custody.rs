@@ -56,6 +56,7 @@ fn receipt(id: u64, block: u64, client: &Client) -> DepositReceipt {
         deposit_id: id,
         beneficiary: DepositBeneficiary::Trader { account: client.account },
         amount: f("10"),
+        event: None,
     }
 }
 

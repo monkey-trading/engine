@@ -452,6 +452,7 @@ fn receipt(id: u64, account: engine_core::types::AccountId, amount: &str) -> Dep
         deposit_id: id,
         beneficiary: DepositBeneficiary::Trader { account },
         amount: f(amount),
+        event: None,
     }
 }
 

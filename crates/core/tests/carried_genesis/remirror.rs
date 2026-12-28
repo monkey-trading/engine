@@ -52,6 +52,7 @@ fn mirror_source_events(h: &mut Harness) {
         amount: TokenUnits(UNSTAKED),
         block: 4,
         chain_ref: "0xunstake:4".into(),
+        input: None,
     };
     assert!(matches!(h.cmd(unstake).last(), Some(Event::Unstaked { .. })));
 }
@@ -141,8 +142,13 @@ fn no_registry_event_mirrors_and_no_epoch_closes_until_the_stakes_are_mirrored_a
     mirror_source_events(&mut h);
 
     // The source's registry event in the blocks mirrored again is refused.
-    let switch =
-        Command::SwitchRotation { enabled: false, election_cancelled: false, block: 6, chain_ref: "0xr".into() };
+    let switch = Command::SwitchRotation {
+        enabled: false,
+        election_cancelled: false,
+        block: 6,
+        chain_ref: "0xr".into(),
+        input: None,
+    };
     let events = h.cmd(switch);
     assert!(
         matches!(events.last(), Some(Event::ElectionRejected { reason, .. }) if reason.contains("mirrored again")),
@@ -162,8 +168,13 @@ fn no_registry_event_mirrors_and_no_epoch_closes_until_the_stakes_are_mirrored_a
     let time = through.time.expect("a V37 frontier has a time");
     assert!(!frontier(&mut h, AHEAD, time, None).iter().any(|e| matches!(e, Event::AdminRejected { .. })));
     assert!(closes(&h.cmd(Command::Tick)), "the epoch closes once the stakes are mirrored again");
-    let switch =
-        Command::SwitchRotation { enabled: false, election_cancelled: false, block: AHEAD, chain_ref: "0xs".into() };
+    let switch = Command::SwitchRotation {
+        enabled: false,
+        election_cancelled: false,
+        block: AHEAD,
+        chain_ref: "0xs".into(),
+        input: None,
+    };
     let events = h.cmd(switch);
     assert!(
         matches!(events.last(), Some(Event::ElectionRejected { reason, .. }) if reason.contains("carried staking")),
@@ -197,8 +208,13 @@ fn a_source_with_nothing_staked_hands_on_its_frontier() {
     let mut alpha = source();
     for (block, (account, amount)) in (10..).zip(STAKERS) {
         let left = if account == STAKERS[0].0 { amount - UNSTAKED } else { amount };
-        let unstake =
-            Command::Unstake { account, amount: TokenUnits(left), block, chain_ref: format!("0xout:{block}") };
+        let unstake = Command::Unstake {
+            account,
+            amount: TokenUnits(left),
+            block,
+            chain_ref: format!("0xout:{block}"),
+            input: None,
+        };
         assert!(matches!(alpha.cmd(unstake)[..], [Event::Unstaked { .. }]));
     }
     let done =

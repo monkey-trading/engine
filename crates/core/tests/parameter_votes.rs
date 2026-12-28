@@ -4,11 +4,13 @@
 
 mod common;
 
+use alloy_primitives::B256;
 use common::close_spread::{ceilings, install_expect};
+use common::mirrors::passed;
 use common::{AAPL, BTC, ETH, Harness, acct, f};
 use engine_core::command::{AdminCommand, Command};
 use engine_core::event::Event;
-use engine_core::governance::{GovernanceConfig, Limit, PassedProposal, VotedChange, command_hash, decode_command};
+use engine_core::governance::{GovernanceConfig, Limit, VotedChange, command_hash, decode_command};
 use engine_core::market::{MarketSpec, Tier};
 use engine_core::operator_bounds::{NOTICE_MS, ParamsNotice};
 use engine_core::params::{ProtocolParams, StressLevel};
@@ -80,7 +82,7 @@ fn voting_from(mut h: Harness, version: ProtocolVersion, ttl: Millis) -> Harness
 
 fn switch_rotation(h: &mut Harness, enabled: bool) {
     let (block, chain_ref) = (h.log.len() as u64, format!("0xrotation:{}", h.log.len()));
-    let events = h.cmd(Command::SwitchRotation { enabled, election_cancelled: false, block, chain_ref });
+    let events = h.cmd(Command::SwitchRotation { enabled, election_cancelled: false, block, chain_ref, input: None });
     assert!(events.iter().any(|e| matches!(e, Event::RotationSwitched { .. })), "{events:?}");
 }
 
@@ -88,8 +90,7 @@ fn switch_rotation(h: &mut Harness, enabled: bool) {
 fn pass(h: &mut Harness, proposal: u64, fast: bool, command: AdminCommand) -> Vec<Event> {
     let command_hash = command_hash(&command);
     let (block, chain_ref) = (h.log.len() as u64, format!("0xvote:{proposal}:{}", h.log.len()));
-    let passed = PassedProposal { proposal, fast, command_hash, command: Some(command), block, chain_ref };
-    h.cmd(Command::PassProposal(Box::new(passed)))
+    h.cmd(Command::PassProposal(Box::new(passed(proposal, fast, command_hash, Some(command), block, chain_ref))))
 }
 
 /// Sequences the node's `ApplyProposal` for `proposal` with `command`.
@@ -159,14 +160,8 @@ fn a_vote_mirror_needs_v56_and_the_recorded_contract_and_credits_once() {
         "{events:?}"
     );
     // A command that does not hash to the proposal's contradicts the chain, and holds the watcher.
-    let wrong = PassedProposal {
-        proposal: 2,
-        fast: false,
-        command_hash: command_hash(&AdminCommand::SetReduceOnly { market: None, reduce_only: true }),
-        command: Some(command),
-        block: h.log.len() as u64,
-        chain_ref: "0xwrong:0".into(),
-    };
+    let other = command_hash(&AdminCommand::SetReduceOnly { market: None, reduce_only: true });
+    let wrong = passed(2, false, other, Some(command), h.log.len() as u64, "0xwrong:0".into());
     let events = h.cmd(Command::PassProposal(Box::new(wrong)));
     assert!(
         matches!(events.last(), Some(Event::ElectionRejected { reason, .. }) if reason.contains("does not hash")),
@@ -253,15 +248,8 @@ fn while_rotation_is_on_the_operators_and_the_nodes_governed_commands_are_refuse
 #[test]
 fn a_proposal_mirrored_with_no_set_in_effect_or_no_canonical_command_is_credited_and_refused() {
     let mut h = governed();
-    let passed = PassedProposal {
-        proposal: 1,
-        fast: false,
-        command_hash: Default::default(),
-        command: None,
-        block: h.log.len() as u64,
-        chain_ref: "0xbytes:0".into(),
-    };
-    refused(&h.cmd(Command::PassProposal(Box::new(passed))), "not an admin command's canonical JSON");
+    let undecoded = passed(1, false, B256::ZERO, None, h.log.len() as u64, "0xbytes:0".into());
+    refused(&h.cmd(Command::PassProposal(Box::new(undecoded))), "not an admin command's canonical JSON");
     assert!(h.engine.is_staking_credited("0xbytes:0"));
     let mut h = voting(ProtocolVersion::V65, TTL);
     switch_rotation(&mut h, true);

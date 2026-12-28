@@ -48,7 +48,7 @@ fn carried_through(h: &Harness) -> Option<u64> {
 fn second_stake_again(h: &mut Harness) -> Vec<Event> {
     let (account, amount) = STAKERS[1];
     let (block, chain_ref) = SECOND_STAKE;
-    h.cmd(Command::Stake { account, amount: TokenUnits(amount), block, chain_ref: chain_ref.into() })
+    h.cmd(Command::Stake { account, amount: TokenUnits(amount), block, chain_ref: chain_ref.into(), input: None })
 }
 
 /// A completed scan through `block` under `hash`, and whether the engine refused it.
@@ -70,9 +70,16 @@ fn registry_mirrors(h: &Harness, block: u64) -> Vec<(String, Command)> {
         admin_pq_key_id: None,
         block,
         chain_ref: chain_ref("installation"),
+        release: None,
+        input: None,
     };
-    let switch =
-        Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref: chain_ref("rotation") };
+    let switch = Command::SwitchRotation {
+        enabled: true,
+        election_cancelled: false,
+        block,
+        chain_ref: chain_ref("rotation"),
+        input: None,
+    };
     let election = RegistryElection {
         epoch: 1,
         candidate,
@@ -81,6 +88,8 @@ fn registry_mirrors(h: &Harness, block: u64) -> Vec<(String, Command)> {
         effective_at: h.ts,
         block,
         chain_ref: chain_ref("election"),
+        release: None,
+        input: None,
     };
     let member = SetMember { candidate, admin_key: operator, admin_pq_key_id: None, weight: TokenUnits(1) };
     let set = RegistryRotationSet {
@@ -91,6 +100,7 @@ fn registry_mirrors(h: &Harness, block: u64) -> Vec<(String, Command)> {
         members: vec![member],
         block,
         chain_ref: chain_ref("set"),
+        input: None,
     };
     let turn = RegistryTurn {
         turn: 1,
@@ -101,6 +111,9 @@ fn registry_mirrors(h: &Harness, block: u64) -> Vec<(String, Command)> {
         admin_key: operator,
         block,
         chain_ref: chain_ref("turn"),
+        release: None,
+        generation: None,
+        input: None,
     };
     let reduce_only = AdminCommand::SetReduceOnly { market: Some(BTC), reduce_only: true };
     let proposal = PassedProposal {
@@ -110,6 +123,11 @@ fn registry_mirrors(h: &Harness, block: u64) -> Vec<(String, Command)> {
         command: Some(reduce_only),
         block,
         chain_ref: chain_ref("vote"),
+        set: None,
+        yes_weight: None,
+        total_weight: None,
+        command_bytes: None,
+        input: None,
     };
     let fault = ProvenFault {
         member: candidate,
@@ -119,6 +137,7 @@ fn registry_mirrors(h: &Harness, block: u64) -> Vec<(String, Command)> {
         seq: 1,
         block,
         chain_ref: chain_ref("fault"),
+        input: None,
     };
     vec![
         (installation.chain_ref.clone(), Command::InstallOperator(installation)),
@@ -168,7 +187,13 @@ fn every_mirror_at_or_below_the_carried_frontier_is_refused_and_one_above_it_app
         let stake = stake(&mut h, newcomer, 5, block);
         let reason = Reject::CarriedFrontier { through: FRONTIER };
         assert!(matches!(&stake[..], [Event::StakingRejected { reason: r, .. }] if *r == reason), "{stake:?}");
-        let unstake = Command::Unstake { account: staker, amount: staked, block, chain_ref: format!("0xout:{block}") };
+        let unstake = Command::Unstake {
+            account: staker,
+            amount: staked,
+            block,
+            chain_ref: format!("0xout:{block}"),
+            input: None,
+        };
         let unstake = h.cmd(unstake);
         assert!(matches!(&unstake[..], [Event::StakingRejected { reason: r, .. }] if *r == reason), "{unstake:?}");
         for (chain_ref, mirror) in registry_mirrors(&h, block) {
@@ -185,7 +210,8 @@ fn every_mirror_at_or_below_the_carried_frontier_is_refused_and_one_above_it_app
 
     let above = FRONTIER + 1;
     assert_eq!(stake(&mut h, newcomer, 5, above), [Event::Staked { account: newcomer, amount: TokenUnits(5) }]);
-    let unstake = Command::Unstake { account: staker, amount: staked, block: above, chain_ref: "0xout:8".into() };
+    let unstake =
+        Command::Unstake { account: staker, amount: staked, block: above, chain_ref: "0xout:8".into(), input: None };
     assert_eq!(h.cmd(unstake), [Event::Unstaked { account: staker, amount: staked }]);
     for (chain_ref, mirror) in registry_mirrors(&h, above) {
         let events = h.cmd(mirror);
@@ -236,7 +262,8 @@ fn a_replay_of_a_log_whose_mirror_below_the_frontier_took_effect_fails_at_that_c
     // below the frontier would have applied it: the same credit, the same reference, and the frontier unmoved.
     let (account, amount) = STAKERS[1];
     let (_, chain_ref) = SECOND_STAKE;
-    let honest = Command::Stake { account, amount: TokenUnits(amount), block: 9, chain_ref: chain_ref.into() };
+    let honest =
+        Command::Stake { account, amount: TokenUnits(amount), block: 9, chain_ref: chain_ref.into(), input: None };
     assert!(matches!(h.cmd(honest)[..], [Event::Staked { .. }]));
 
     let mut engine = Engine::new();

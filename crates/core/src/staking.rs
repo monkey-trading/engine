@@ -269,7 +269,8 @@ impl Engine {
     /// no other record of, or none, which resolves what `V65`'s activation could not see; from `V67` a
     /// drawn turn not yet started, up to a day after the block's time, may be named. From `V92` a block at or
     /// below the carried frontier is refused, and from `V93` one the stakes mirrored again refuse (`remirror`), the
-    /// source's frontier, reached, becoming the carried one.
+    /// source's frontier, reached, becoming the carried one. From `V121` a block time after the command's stamp is
+    /// refused.
     pub(crate) fn staking_progress(
         &mut self,
         block: u64,
@@ -296,6 +297,13 @@ impl Engine {
             });
         if !valid {
             events.push(Event::AdminRejected { reason: "invalid staking finalized frontier".into() });
+            return;
+        }
+        // From `V121` the chain's time bounds a frontier's: a checkpoint's stamp then bounds every block it covers.
+        if let Some(time) = block_time.filter(|time| self.protocol_version >= ProtocolVersion::V121 && *time > self.now)
+        {
+            let reason = format!("the frontier's block time {time} is after the command's stamp {}", self.now);
+            events.push(Event::AdminRejected { reason });
             return;
         }
         if let Some(reason) = self.remirror_refusal(block, block_hash, named_turn) {

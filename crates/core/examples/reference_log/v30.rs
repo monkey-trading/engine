@@ -26,6 +26,7 @@ pub(crate) fn session(h: &mut Harness) {
             deposit_id: 0,
             beneficiary,
             amount: f("900"),
+            event: None,
         };
         let deposit = engine_core::access::receipt_access_deposit(&receipt, Some(payer));
         let evidence = screened(h, eip712::deposit_screening_hash(&deposit), deposit.account, deposit.payer);

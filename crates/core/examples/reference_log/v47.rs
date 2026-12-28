@@ -64,7 +64,13 @@ pub(crate) fn session(h: &mut Harness) {
         [(FIRST_STAKER, 1_000_000, "0xstake:46:0"), (SECOND_STAKER, 2_000_000, "0xstake:46:1")]
     {
         let block = 46_000_000;
-        let events = h.cmd(Command::Stake { account, amount: TokenUnits(amount), block, chain_ref: chain_ref.into() });
+        let events = h.cmd(Command::Stake {
+            account,
+            amount: TokenUnits(amount),
+            block,
+            chain_ref: chain_ref.into(),
+            input: None,
+        });
         assert!(matches!(events[..], [Event::Staked { .. }]), "{events:?}");
     }
     assert_eq!(h.engine.operator_candidate(), Some(elected.candidate));
@@ -85,6 +91,8 @@ pub(crate) fn session(h: &mut Harness) {
         effective_at,
         block: 46_000_010,
         chain_ref: "0xelect:46:0".into(),
+        release: None,
+        input: None,
     }));
     assert!(matches!(events.last(), Some(Event::OperatorElected { .. })), "{events:?}");
     let (shares, _, _) = close(h);
@@ -103,11 +111,11 @@ pub(crate) fn session(h: &mut Harness) {
 
     // With rotation off nothing goes to the operator, and turning it back on restores the share.
     let (enabled, block, chain_ref) = (false, 46_000_030, "0xrotation:46:0".to_owned());
-    h.cmd(Command::SwitchRotation { enabled, election_cancelled: false, block, chain_ref });
+    h.cmd(Command::SwitchRotation { enabled, election_cancelled: false, block, chain_ref, input: None });
     let (shares, excess, allocated) = close(h);
     assert!(shares.is_empty() && excess.0 > 0 && allocated.0 > 0, "{shares:?} {excess:?} {allocated:?}");
     let (enabled, block, chain_ref) = (true, 46_000_040, "0xrotation:46:1".to_owned());
-    h.cmd(Command::SwitchRotation { enabled, election_cancelled: false, block, chain_ref });
+    h.cmd(Command::SwitchRotation { enabled, election_cancelled: false, block, chain_ref, input: None });
     let (shares, excess, _) = close(h);
     assert_eq!(shares, vec![(NEXT_CANDIDATE, UsdcUnits(excess.0 / 5))]);
 }

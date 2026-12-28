@@ -320,6 +320,7 @@ fn an_automatic_collision_reversal_in_a_credit_is_accounted() {
         deposit_id: 0,
         beneficiary: engine_core::deposits::DepositBeneficiary::Trader { account: TRADER },
         amount: Fixed::from_int(10),
+        event: None,
     };
     let (credited, contested) = {
         let mut apply = |cmd: Command| {
@@ -375,6 +376,7 @@ fn an_activation_that_resolves_a_surviving_duplicate_is_accounted() {
         deposit_id: 0,
         beneficiary: engine_core::deposits::DepositBeneficiary::Trader { account: TRADER },
         amount: Fixed::from_int(10),
+        event: None,
     };
     let events = {
         let mut apply = |cmd: Command| {

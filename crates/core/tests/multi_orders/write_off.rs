@@ -31,7 +31,7 @@ pub(super) fn harness(version: ProtocolVersion) -> Harness {
     h.admin(AdminCommand::SetAccessPolicy(AccessPolicy { source: source_key(), max_age_ms: 1_000 }));
     h.admin(AdminCommand::ActivateProtocol { version });
     let (block, chain_ref) = (h.log.len() as u64, format!("0xswitch:{}", h.log.len()));
-    h.cmd(Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref });
+    h.cmd(Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref, input: None });
     h
 }
 

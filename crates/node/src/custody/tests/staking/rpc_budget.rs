@@ -13,7 +13,7 @@ use alloy::primitives::{Address, B256, Bytes, U256};
 
 use super::*;
 use crate::checkpoints::{LifecycleEvidence, Observation, VaultState, View};
-use crate::custody::evm::{PostedHead, VaultRecord};
+use crate::custody::evm::{GovernanceRecord, PostedHead, VaultRecord};
 use crate::custody::stall::Polled;
 use crate::custody::{QuorumBlock, ReleaseReader};
 use crate::handover::quorum::ReleaseQuorum;
@@ -22,6 +22,12 @@ use crate::liveness::fake::{ChainState, DOMAIN, LOG_HEADS, VAULT as LIVENESS_VAU
 use crate::standby_key::chain::{StandbyChain, StandbyDomain};
 
 const DAY: f64 = 86_400.0;
+
+/// The schedule, vote and fault proof contracts the release configurations name beside the staking contract and the
+/// registry, each counting its inputs.
+const SCHEDULE: Address = Address::repeat_byte(0x5c);
+const VOTE: Address = Address::repeat_byte(0x70);
+const FAULT_PROOF: Address = Address::repeat_byte(0x71);
 
 /// One provider's calls by method.
 type ByMethod = BTreeMap<&'static str, f64>;
@@ -105,6 +111,11 @@ impl<R: VaultReader + Sync> VaultReader for Counted<R> {
         self.1.add("eth_call", 1);
         self.0.schedule_registry(at).await
     }
+    async fn governance_record(&self, at: BlockRef) -> anyhow::Result<GovernanceRecord> {
+        // The record, then its vote and fault proof contracts.
+        self.1.add("eth_call", 3);
+        self.0.governance_record(at).await
+    }
     async fn account_balance(&self, at: BlockRef, account: Address) -> anyhow::Result<U256> {
         self.1.add("eth_getBalance", 1);
         self.0.account_balance(at, account).await
@@ -112,6 +123,10 @@ impl<R: VaultReader + Sync> VaultReader for Counted<R> {
     async fn contract_call(&self, at: BlockRef, to: Address, data: Bytes) -> anyhow::Result<Bytes> {
         self.1.add("eth_call", 1);
         self.0.contract_call(at, to, data).await
+    }
+    async fn contract_call_or_revert(&self, at: BlockRef, to: Address, data: Bytes) -> anyhow::Result<Option<Bytes>> {
+        self.1.add("eth_call", 1);
+        self.0.contract_call_or_revert(at, to, data).await
     }
     async fn log_head(&self, contract: Address, at: BlockRef) -> anyhow::Result<PostedHead> {
         self.1.add("eth_call", 2);
@@ -190,17 +205,37 @@ async fn caught_up(watcher: &mut DepositWatcher<Quorum<Counted<FakeChain>>>, nod
 }
 
 /// The deposit watcher's calls per poll, at `per_poll` new blocks a poll and Arbitrum One's lag of
-/// about 4,800 blocks from the head to the finalized tag, once it follows the chain.
-async fn watcher_per_poll(per_poll: u64) -> ByMethod {
-    let dir = scratch(&format!("rpc-budget-{per_poll}"));
+/// about 4,800 blocks from the head to the finalized tag, once it follows the chain: with `in_turn` while the registry
+/// names the schedule and a turn names the operator, and without while the registry names no schedule yet.
+async fn watcher_per_poll(per_poll: u64, in_turn: bool) -> ByMethod {
+    let dir = scratch(&format!("rpc-budget-{per_poll}-{in_turn}"));
     let node = Node::start_confirmed(&dir);
     init_staking(&node).await;
     let (lag, mut head) = (4_800, 6_000u64);
     let chains = poll_chains(head);
+    // The release configurations' contracts, bound to one another, each counting its inputs: each window reads the
+    // five mirrored contracts' counts.
+    for chain in &chains {
+        let mut state = chain.0.lock().unwrap();
+        if in_turn {
+            state.schedule.named = SCHEDULE;
+            // A turn from the chain's first second, which the registry names the operator by.
+            state.schedule.named_turn_until = Some(crate::seed_relay::schedule::TURN_SECS);
+        }
+        state.schedule.registry = Some(REGISTRY);
+        state.schedule.vote = Some((VOTE, Some(SCHEDULE)));
+        state.schedule.fault_proof = Some((FAULT_PROOF, Some(VAULT)));
+        state.schedule.record = Some((0, GovernanceRecord::Set { vote: VOTE, fault_proof: FAULT_PROOF }));
+        for contract in [Address::repeat_byte(0x5a), REGISTRY, SCHEDULE, VOTE, FAULT_PROOF] {
+            state.inputs.counted.insert(contract, Vec::new());
+        }
+        state.inputs.deposits = Some(Address::repeat_byte(0xd1));
+        state.inputs.counted.insert(Address::repeat_byte(0xd1), Vec::new());
+    }
     let calls = Calls::default();
     let toml = format!(
         r#"{}
-        staking = {{ contract = "0x5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a", cursor_path = "{}", registry = {{ contract = "{REGISTRY}" }} }}
+        staking = {{ contract = "0x5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a", cursor_path = "{}", registry = {{ contract = "{REGISTRY}", schedule = "{SCHEDULE}", vote = {{ contract = "{VOTE}", restriction_ttl = "1d" }}, fault_proof = {{ contract = "{FAULT_PROOF}", penalty = {{ initial_bps = 5000, decay = "10d" }} }} }} }}
         "#,
         evm_toml(&dir, 1_000).replace("start_block = 0", "start_block = 1"),
         dir.join("staking-cursor.json").display()
@@ -381,13 +416,11 @@ fn add(into: &mut ByMethod, calls: &ByMethod, times: f64) {
 async fn rpc_budget() {
     let mut watcher = ByMethod::new();
     for per_poll in [4, 60] {
-        watcher = watcher_per_poll(per_poll).await;
-        println!("== deposit watcher at {per_poll} new blocks a poll: per poll, per provider");
-        for (method, calls) in &watcher {
-            println!("   {method}: {calls:.2}");
-        }
-        println!("   total: {:.2}", watcher.values().sum::<f64>());
+        watcher = watcher_per_poll(per_poll, true).await;
+        print_watcher(&format!("at {per_poll} new blocks a poll while a turn names the operator"), &watcher);
     }
+    let unnamed = watcher_per_poll(60, false).await;
+    print_watcher("at 60 new blocks a poll before the registry names a schedule", &unnamed);
     let reads = reads().await;
     println!("== one read of each fixed-interval reader, per provider");
     for (reader, calls) in &reads {
@@ -421,7 +454,7 @@ async fn rpc_budget() {
     // the turn every 30 s, and every second from just before the day's turn boundary for 30 s and its trusted
     // time sample's width, 36 reads with a sample 3 s either side of true time; three nodes' fixers read at 30 s.
     let unscheduled: Readers = vec![
-        ("operator's deposit watcher", &watcher, DAY / 15.0),
+        ("operator's deposit watcher", &unnamed, DAY / 15.0),
         ("operator's liveness rule", &reads["rule read, no schedule"], DAY / 15.0),
         ("operator's log-head reads", &reads["log-head read"], DAY / 30.0 + 36.0),
         ("operator's log-head turn reads", &reads["log-head turn read, no schedule"], DAY / 30.0 + 36.0),
@@ -429,6 +462,15 @@ async fn rpc_budget() {
         ("fallback fixers, three nodes", &reads["fallback read, no schedule"], 3.0 * DAY / 30.0),
     ];
     day("three nodes before the registry names a schedule", &unscheduled);
+}
+
+/// Prints the deposit watcher's calls a poll, by method, `when` it made them.
+fn print_watcher(when: &str, watcher: &ByMethod) {
+    println!("== deposit watcher {when}: per poll, per provider");
+    for (method, calls) in watcher {
+        println!("   {method}: {calls:.2}");
+    }
+    println!("   total: {:.2}", watcher.values().sum::<f64>());
 }
 
 /// Prints a day of `readers` per provider, by reader and by method, before the seed relays and the

@@ -75,7 +75,7 @@ async fn rotation_on_without_an_election_keeps_the_log_key_in_effect() {
     assert_eq!(status, StatusCode::OK);
 
     // The timelock turns rotation on, with no election recorded.
-    let on = Command::SwitchRotation { enabled: true, election_cancelled: false, block: 1, chain_ref: "0xon:0".into() };
+    let on = switch_rotation(true, false, 1, "0xon:0");
     assert_eq!(
         node.state.submit(on).await.unwrap(),
         [Event::RotationSwitched { enabled: true, election_cancelled: false }]
@@ -102,6 +102,8 @@ async fn rotation_on_without_an_election_keeps_the_log_key_in_effect() {
         effective_at: NOW + 3_600_000,
         block: 2,
         chain_ref: "0xelect:0".into(),
+        release: None,
+        input: None,
     });
     let events = node.state.submit(election).await.unwrap();
     assert!(matches!(events.last(), Some(Event::OperatorElected { .. })), "{events:?}");
@@ -109,14 +111,12 @@ async fn rotation_on_without_an_election_keeps_the_log_key_in_effect() {
     assert!(!authority.admits(rotated).await.unwrap(), "the log's key once an election narrows deliveries");
     assert!(authority.admits(old).await.unwrap(), "the configured key once an election narrows deliveries");
 
-    let off =
-        Command::SwitchRotation { enabled: false, election_cancelled: true, block: 3, chain_ref: "0xoff:0".into() };
+    let off = switch_rotation(false, true, 3, "0xoff:0");
     assert_eq!(
         node.state.submit(off).await.unwrap(),
         [Event::RotationSwitched { enabled: false, election_cancelled: true }]
     );
-    let on =
-        Command::SwitchRotation { enabled: true, election_cancelled: false, block: 4, chain_ref: "0xon2:0".into() };
+    let on = switch_rotation(true, false, 4, "0xon2:0");
     assert_eq!(
         node.state.submit(on).await.unwrap(),
         [Event::RotationSwitched { enabled: true, election_cancelled: false }]
@@ -145,7 +145,7 @@ async fn an_election_waiting_behind_the_last_narrows_deliveries() {
     let handover = sign(&next, &node.state.operator, reduce_only(Some(1)), 0, after_the_notice() + 60_000);
     let (status, _) = node.post("/v1/admin", serde_json::to_value(&handover).unwrap()).await;
     assert_eq!(status, StatusCode::OK);
-    let on = Command::SwitchRotation { enabled: true, election_cancelled: false, block: 1, chain_ref: "0xon:0".into() };
+    let on = switch_rotation(true, false, 1, "0xon:0");
     assert_eq!(
         node.state.submit(on).await.unwrap(),
         [Event::RotationSwitched { enabled: true, election_cancelled: false }]
@@ -162,6 +162,8 @@ async fn an_election_waiting_behind_the_last_narrows_deliveries() {
             effective_at: after_the_notice() + epoch as i64 * 3_600_000,
             block: 1 + epoch,
             chain_ref: format!("0xelect:{epoch}"),
+            release: None,
+            input: None,
         });
         let events = node.state.submit(election).await.unwrap();
         assert!(matches!(events.last(), Some(Event::OperatorElected { .. })), "{events:?}");
@@ -189,7 +191,7 @@ async fn an_election_waiting_to_take_effect_names_this_node_the_successor() {
     let node = Node::staking("delivery-waiting-successor").await;
     let old = node.state.operator.address;
     let elected = |seed: u8| engine_core::eip712::address(SigningKey::from_slice(&[seed; 32]).unwrap().verifying_key());
-    let on = Command::SwitchRotation { enabled: true, election_cancelled: false, block: 1, chain_ref: "0xon:0".into() };
+    let on = switch_rotation(true, false, 1, "0xon:0");
     node.state.submit(on).await.unwrap();
     for (epoch, seed) in [(1_u64, 0x66_u8), (2, 0x67)] {
         let election = Command::ElectOperator(RegistryElection {
@@ -200,12 +202,13 @@ async fn an_election_waiting_to_take_effect_names_this_node_the_successor() {
             effective_at: after_the_notice() + epoch as i64 * 3_600_000,
             block: 1 + epoch,
             chain_ref: format!("0xelect:{epoch}"),
+            release: None,
+            input: None,
         });
         let events = node.state.submit(election).await.unwrap();
         assert!(matches!(events.last(), Some(Event::OperatorElected { .. })), "{events:?}");
     }
-    let off =
-        Command::SwitchRotation { enabled: false, election_cancelled: false, block: 4, chain_ref: "0xoff:0".into() };
+    let off = switch_rotation(false, false, 4, "0xoff:0");
     node.state.submit(off).await.unwrap();
     let (waiting, rotation) =
         node.state.query(|e| (e.operator_election().waiting.len(), e.operator_bounds().rotation)).await.unwrap();
@@ -242,8 +245,7 @@ async fn a_historical_election_does_not_narrow_deliveries_once_rotation_returns(
 
     // The timelock turns rotation off without cancelling the election, and the operator the
     // election seated rotates the key by a signed command.
-    let off =
-        Command::SwitchRotation { enabled: false, election_cancelled: false, block: 3, chain_ref: "0xoff:0".into() };
+    let off = switch_rotation(false, false, 3, "0xoff:0");
     assert_eq!(
         node.state.submit(off).await.unwrap(),
         [Event::RotationSwitched { enabled: false, election_cancelled: false }]
@@ -269,8 +271,7 @@ async fn a_historical_election_does_not_narrow_deliveries_once_rotation_returns(
     assert_eq!(status, StatusCode::OK);
 
     // Rotation turns back on: the earlier election is historical, and the log's key delivers.
-    let on =
-        Command::SwitchRotation { enabled: true, election_cancelled: false, block: 4, chain_ref: "0xon2:0".into() };
+    let on = switch_rotation(true, false, 4, "0xon2:0");
     assert_eq!(
         node.state.submit(on).await.unwrap(),
         [Event::RotationSwitched { enabled: true, election_cancelled: false }]
@@ -408,6 +409,8 @@ async fn an_installed_successor_takes_deliveries_from_its_own_key_and_not_the_fa
         admin_pq_key_id: None,
         block: 11,
         chain_ref: "0x01:0".into(),
+        release: None,
+        input: None,
     };
     let events = node.state.submit(Command::InstallOperator(install)).await.unwrap();
     assert!(events.iter().any(|event| matches!(event, Event::OperatorInstalled { .. })), "{events:?}");
@@ -454,4 +457,11 @@ async fn re_seating_the_recorded_key_takes_deliveries_from_it_and_not_a_due_rota
     let reseated = authority(Some(RegistryOperator { admin_key: old, admin_pq_key_id: None, since: NOW - 30_000 }));
     assert!(reseated.admits(old).await.unwrap(), "the key the registry seated again");
     assert!(!reseated.admits(rotated).await.unwrap(), "the due rotation's key, which the seating supersedes");
+}
+
+// ── Helpers ──
+
+/// The registry's `RotationChanged`, mirrored from `block` under `chain_ref`.
+fn switch_rotation(enabled: bool, election_cancelled: bool, block: u64, chain_ref: &str) -> Command {
+    Command::SwitchRotation { enabled, election_cancelled, block, chain_ref: chain_ref.into(), input: None }
 }

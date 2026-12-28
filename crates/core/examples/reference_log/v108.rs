@@ -114,6 +114,9 @@ fn handovers(h: &mut Harness) {
         admin_key,
         block,
         chain_ref: "0xturn:108:0".into(),
+        release: None,
+        generation: None,
+        input: None,
     };
     let events = h.cmd(Command::AssignTurn(assignment));
     assert!(matches!(events.last(), Some(Event::TurnAssigned { .. })), "{events:?}");
@@ -133,6 +136,8 @@ fn handovers(h: &mut Harness) {
         admin_pq_key_id: None,
         block: 108_000_002,
         chain_ref: "0xinstall:108".into(),
+        release: None,
+        input: None,
     };
     assert!(matches!(h.cmd(Command::InstallOperator(installation)).last(), Some(Event::OperatorInstalled { .. })));
     h.advance(NOTICE_MS);

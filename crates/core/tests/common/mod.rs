@@ -18,6 +18,7 @@ pub mod knock_out;
 pub mod launch_book;
 pub mod levels;
 pub mod micro;
+pub mod mirrors;
 pub mod notes;
 pub mod oco;
 pub mod portfolio;

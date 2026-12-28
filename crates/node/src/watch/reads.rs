@@ -33,8 +33,10 @@ impl<C: WatchChain> Watcher<'_, C> {
                 self.following.catch_up_from_bucket(&posted).await;
                 self.check_head(&observed).await;
                 self.read_stored(&observed).await;
+                self.judge_inputs(&observed).await?;
                 self.judge(&observed)?;
-                self.prove(&observed).await
+                self.prove(&observed).await?;
+                self.prove_inputs(&observed).await
             }
             Err(e) => {
                 self.unread(&e);

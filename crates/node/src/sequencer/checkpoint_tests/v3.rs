@@ -136,8 +136,17 @@ fn a_superseded_checkpoint_is_followed_by_one_over_its_parent() {
 type Mutation = (&'static str, fn(&mut CheckpointV3));
 
 /// A gated sequencer at the latest protocol on a fresh log in a scratch directory named for `name`, its genesis
-/// applied, trusted time set and an empty custody scan completed, with the queue its checkpoints go to.
+/// applied, trusted time set and an empty custody scan completed, with the queue its checkpoints go to; with no custody
+/// watcher, its checkpoints wait for no input counters.
 fn gated(name: &str) -> (std::path::PathBuf, Sequencer, mpsc::Receiver<crate::checkpoints::Work>) {
+    gated_with(name, crate::sequencer::InputHold::default())
+}
+
+/// `gated`, its checkpoints held as `inputs` says (`checkpoints::inputs`).
+pub(super) fn gated_with(
+    name: &str,
+    inputs: crate::sequencer::InputHold,
+) -> (std::path::PathBuf, Sequencer, mpsc::Receiver<crate::checkpoints::Work>) {
     let dir = scratch_dir(name);
     let (work, queued) = mpsc::channel(256);
     let (withdrawals, _) = mpsc::unbounded_channel();
@@ -145,6 +154,7 @@ fn gated(name: &str) -> (std::path::PathBuf, Sequencer, mpsc::Receiver<crate::ch
     let cfg = crate::sequencer::SequencerConfig {
         checkpoint_parent: Default::default(),
         checkpoints: Some(work),
+        inputs,
         ..sequencer_config(&dir, watch::channel(Manifest::default()).0)
     };
     let mut seq = Sequencer::recover(cfg, Arc::new(EnclaveKey::test_key()), stream, withdrawals).unwrap();
@@ -164,7 +174,7 @@ fn ticks(seq: &mut Sequencer, count: usize) {
     }
 }
 
-fn v3_checkpoints(entries: &[LogEntry]) -> Vec<&Checkpoint> {
+pub(super) fn v3_checkpoints(entries: &[LogEntry]) -> Vec<&Checkpoint> {
     entries
         .iter()
         .filter_map(|entry| match entry {

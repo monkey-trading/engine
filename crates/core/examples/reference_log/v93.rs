@@ -91,6 +91,7 @@ fn remirror(h: &mut Harness, alpha: &Harness, through: StakingCheckpoint) {
         election_cancelled: false,
         block: through.block,
         chain_ref: "0xv93".into(),
+        input: None,
     };
     let events = h.cmd(switch);
     let refused = matches!(events.last(), Some(Event::ElectionRejected { reason, .. }) if reason.contains("again"));
@@ -114,8 +115,13 @@ fn remirror(h: &mut Harness, alpha: &Harness, through: StakingCheckpoint) {
 
     // From here `V92`'s rule holds: a stake under a reference the re-mirror did not hold, and the registry event
     // refused above, are refused at the carried frontier.
-    let late =
-        Command::Stake { account: LATE, amount: TokenUnits(1), block: through.block, chain_ref: "0xv93:late".into() };
+    let late = Command::Stake {
+        account: LATE,
+        amount: TokenUnits(1),
+        block: through.block,
+        chain_ref: "0xv93:late".into(),
+        input: None,
+    };
     let events = h.cmd(late);
     let refused = Reject::CarriedFrontier { through: through.block };
     assert!(matches!(&events[..], [Event::StakingRejected { reason, .. }] if *reason == refused), "{events:?}");
@@ -124,6 +130,7 @@ fn remirror(h: &mut Harness, alpha: &Harness, through: StakingCheckpoint) {
         election_cancelled: false,
         block: through.block,
         chain_ref: "0xv93:late".into(),
+        input: None,
     };
     let events = h.cmd(switch);
     let refused = matches!(events.last(), Some(Event::ElectionRejected { reason, .. }) if reason.contains("carried"));

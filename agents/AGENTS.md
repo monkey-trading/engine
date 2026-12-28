@@ -152,7 +152,7 @@ an index: load only the rule whose hint matches the current action.
   each time, which the minter's limit reads, in `tests/fixtures/emissions_released.json`, held to the engine by
   `tests/emissions_released.rs`) and MONKEY staking with
   USDC distributions (`staking.rs`: stake mirroring, V27 authenticated identities and completed scan
-  anchors, epoch closes at NAV above a liquidity floor, from `V47` a fifth to the operator in effect while rotation is on, from `V50` split by time in office (`staking/office.rs`), from `V70` cut by a proven fault's haircut, which starts at the recorded penalty and falls linearly to nothing, the withheld part going to stakers (`operator_faults.rs`), from `V75` a client's unfinalised deposit counted as its own cash, reserving only what its reversal would leave unpaid, and an epoch closed only once the mirror's finalised frontier has passed its end, within a day of it, `tests/staking/unfinalised_deposits.rs` and `tests/staking/mirror_frontier.rs`, from `V83` each such epoch closed in turn however late, none skipped, and the operator's share split by time in office to the epoch's end, the next counted from it, `tests/staking/held_closes.rs`, cumulative distributions proven on chain; `Engine::distributable_excess` in `staking/excess.rs` reads what a close would distribute; from `V110` the staking contract's `Slashed` mirrored as `Slash`, which lowers the account's stake and the total as `Unstake` does and is refused before `V110` (`staking/slash.rs`, `tests/staking/slashes.rs`, and the re-mirror reaching a source's total only with its slashes, `tests/carried_genesis/slashes.rs`); `inputs.rs` the record and running hash of each event `Staking` and the registry count (`InputRecords`), held with the contracts' tests to `tests/fixtures/input_records.json`, `tests/input_records.rs`),
+  anchors, epoch closes at NAV above a liquidity floor, from `V47` a fifth to the operator in effect while rotation is on, from `V50` split by time in office (`staking/office.rs`), from `V70` cut by a proven fault's haircut, which starts at the recorded penalty and falls linearly to nothing, the withheld part going to stakers (`operator_faults.rs`), from `V75` a client's unfinalised deposit counted as its own cash, reserving only what its reversal would leave unpaid, and an epoch closed only once the mirror's finalised frontier has passed its end, within a day of it, `tests/staking/unfinalised_deposits.rs` and `tests/staking/mirror_frontier.rs`, from `V83` each such epoch closed in turn however late, none skipped, and the operator's share split by time in office to the epoch's end, the next counted from it, `tests/staking/held_closes.rs`, cumulative distributions proven on chain; `Engine::distributable_excess` in `staking/excess.rs` reads what a close would distribute; from `V110` the staking contract's `Slashed` mirrored as `Slash`, which lowers the account's stake and the total as `Unstake` does and is refused before `V110` (`staking/slash.rs`, `tests/staking/slashes.rs`, and the re-mirror reaching a source's total only with its slashes, `tests/carried_genesis/slashes.rs`); `inputs/` the record and running hash of each event the vault, `Staking`, the registry, the schedule, the vote and the fault proof contracts count (`InputRecords`), held with the contracts' tests to `tests/fixtures/input_records.json`, `tests/input_records.rs`, and from `V121` the counters a log keeps of them (`inputs/count.rs`: the node's `InitInputCounters`, once and the node's alone, read at a finalised block from the last mirrored event's to the completed scan frontier, or the source's while the carried stakes are mirrored again, whose staking count starts at zero, the vault's at the custody frontier's deposit count; each mirrored command names its event's index and block time and only the next applies, moving the counter before the command's own checks, a gap, repeat, other order or record it cannot rebuild refused as `MirroredInputRefused`, changing nothing, and a repeated reference, a capped input and the re-mirror's hold consuming nothing; the vault's counter moved at each finalised custody frontier over the ids it passes from each receipt's event, one id a unit before the frontier covers any receipt, an id it cannot count refusing the frontier with nothing changed and a unit resuming only a counter counting leaves (`admits_vault_count`), no receipt live without one while it is counted, `inputs/vault.rs`, `tests/input_counters/stepping.rs`; the root commits them and `Engine::inputs_digest` is the digest a checkpoint signs; a scan frontier stamped after its command refused; `tests/input_counters.rs`, `tests/input_counters/` and `tests/carried_genesis/input_counters.rs`),
   from `V89` bug bounty awards (`awards.rs`: an award approved only by a passed normal vote's `ApproveAward`, at the
   scale's amount for its severity and once per advisory id, a second refused when its vote applies, and the cap moved only by a vote's `SetAwardCap` within 5–20% and 50,000–250,000
   USDC, both refused for the operator's and the node's own commands in every state and on the fast path; each close
@@ -322,14 +322,15 @@ an index: load only the rule whose hint matches the current action.
   (`binary/windows.rs`), its holders, then the debts of those paid that are flat and owe, each bet sold back one a
   unit (`binary/settle.rs`, `closeout/`), from `V16` to `V53` a `SetParams`' clamp of each account's toxicity history,
   in a phase after the command acts, its place the frame's cursor (`markouts.rs`, `tests/toxicity.rs`), from #1874, with
-  the custody indexes committed, a finalised frontier's covered receipts (`deposits/frontier.rs`), a reorganisation's
-  moves, each checked before any applies (`deposits/reorganisation.rs`), and at the end of each custody command that
-  changed a receipt or the frontier the exit terms' refresh, each missing run and recorded principal below the base,
-  each principal the exclusion crosses, then each gap by the naming walk `V119`'s build runs, its naming held to one an
-  honest walk leaves (`custody_indexes/refresh.rs` over `naming.rs`, `ReceiptCoverage::admits_naming`), and with the
-  indexes committed or not a credit's repayment of the write-offs kept against its deposit (`deposits/write_offs.rs`),
-  the elections due before a command (`election/due.rs`) and a carried part's entries (`carry/walk.rs`), the custody
-  walks and a carried part's before the dispatch's nested walks and the refresh and repayment after them
+  the custody indexes committed, a finalised frontier's covered receipts, from `V121` after the deposit ids the vault's
+  counter passes (`deposits/frontier.rs`), a reorganisation's moves, each checked before any applies
+  (`deposits/reorganisation.rs`), and at the end of each custody command that changed a receipt or the frontier the exit
+  terms' refresh, each missing run and recorded principal below the base, each principal the exclusion crosses, then
+  each gap by the naming walk `V119`'s build runs, its naming held to one an honest walk leaves
+  (`custody_indexes/refresh.rs` over `naming.rs`, `ReceiptCoverage::admits_naming`), and with the indexes committed or
+  not a credit's repayment of the write-offs kept against its deposit (`deposits/write_offs.rs`), the elections due
+  before a command (`election/due.rs`) and a carried part's entries (`carry/walk.rs`), the custody walks and a carried
+  part's before the dispatch's nested walks and the refresh and repayment after them
   (`machine/program.rs`, `Engine::custody_dispatch`), each walk's state in `apply`'s locals and checked before a unit
   resumes it (`Engine::admits`), with the payouts' tree kept as its frontier (`binary/payouts.rs`), and a walk's next
   member read by `TrackedMap::next_after`; and from #1873 a phase's nested walks, each a task on the
@@ -965,7 +966,27 @@ an index: load only the rule whose hint matches the current action.
   the fault proof contract's proven faults, once it is read to name the vault and, once the schedule's
   governance record names one, only from that one, with the contract and
   penalty the config names recorded once `V70` is in force, at a start or after a passed activation,
-  and a start refused on a log recording others), the
+  and a start refused on a log recording others; from V121 the input counters (`custody/evm/inputs.rs`: the watcher
+  sequences `InitInputCounters` (`inputs/init.rs`) where the log's consumed events line up with a block, each
+  configured contract that answers `inputCount()` counted from its count and hash read through the quorum there: a
+  fresh log from zero before the first window, once a read at the block before the scan's start shows nothing
+  emitted, a carried genesis at the source's frontier with staking from zero before any stake is mirrored again, and
+  otherwise the completed frontier once it reaches the last mirrored event, no code counting from zero and a revert
+  counting nothing; the vault while its `depositInputs()`, read at the finalised tag where the vault has code, names a
+  counter, at the custody frontier's deposit count, once every receipt above it carries its event; a fresh log's staking
+  mirror reading nothing until they are recorded, but where a contract emitted events before the scan's start, and a
+  failed read or refused init stopping no other, its stall's alert raised once with field `stage = input_counters` and
+  resolved once the counters are recorded; with an input proof configured, the contracts it resolves each source to
+  (`inputs/sources.rs`, as `InputProof.sourceOf`: the vault's registry, its staking contract and schedule while the
+  schedule's log heads follow the vault, and the governance record's vote and fault proof) read at the
+  withdrawal-finality tag's block by every poll once 10 minutes have passed since the last good read, a failed read
+  paging Warning `input_sources_unread` once, a counting one the configuration does not name paging Critical
+  `input_source_unconfigured` and one it names that the recorded counters leave out Critical `input_source_uncounted`,
+  each ended by a read that finds otherwise, the first after a start ending those an earlier process left open, and
+  published with the read's time to the input hold (`custody::ProvableSources`), which holds once it is 30 minutes old; each counted event names its index and its block's time from the headers the window
+  reads, and the fields its record holds, once each counted contract's count at the window's end is the engine's
+  plus the window's uncredited events, `custody/staking/count.rs`; each receipt carries its block's time and funding
+  caller while the vault counts, a receipt recorded without one kept so, `lifecycle::as_recorded`)), the
   standby (`standby/`: a `--standby` node follows the operator in effect's signed stream, its chain points
   under the ML-DSA key whose id `[standby] pq_key_id` names, and a member under the key the operator's attestation binds once its enclave's checks
   of the quote, the vault's signer and the release's owner, the named candidate or the newest head's, pass,
@@ -1108,7 +1129,12 @@ an index: load only the rule whose hint matches the current action.
   checkpoint the vault refuses for good (a stamp or an epoch past) superseded durably in the nonce reservation, the
   worker dropping it and every one signed past it under Warning `checkpoint_superseded`, the next signed over the
   same parent (`checkpoints/rpc/submission/supersede.rs`, `checkpoints/supersede.rs`), at most one signed checkpoint on its way to
-  finality at a time (`sequencer/checkpoints/hold_back.rs`), with strict signature replay and startup checks
+  finality at a time (`sequencer/checkpoints/hold_back.rs`), from V121 each signing the engine's inputs digest and held
+  while the carried stakes are mirrored again or the log records no counters and, with `[checkpoints] input_proof`,
+  whose allowed lag the setup reads, until the input proof's sources are read and while one counts and the log does
+  not count it from the configured contract, and while a counted source may hold an event older than the lag less 10 minutes
+  unconsumed, the vault's bounded by the live receipts at the ids its counter has yet to consume and the block time the
+  deposit scan has read through (`custody::ScanTime`, cleared whenever the scan is cut back or dropped), Warning `checkpoint_withheld` cause `inputs` after 30 minutes (`sequencer/checkpoints/inputs.rs`), with strict signature replay and startup checks
   against the vault's finalized commitment before history writes, plus authenticated withdrawal
   authorization replay, bounded finalized claim polling, immutable signer-epoch history independent
   of approval-root history, command-origin seals checked before writable recovery
@@ -1275,7 +1301,22 @@ an index: load only the rule whose hint matches the current action.
   and stamp still compared and its stored record read again in turn (`reread`, `watch/reads.rs`), Warning `watch_log_missing`, Critical `watch_head_forged`
   for a head it does not hold whose ML-DSA half fails (`log_heads::pq::verdict`), with the signed
   heads kept in `evidence/heads.jsonl`, the stream's and `LogHeads`' newest post read from its transaction, held by
-  epoch and seq, and the walk's progress in `state.json` (`watch/state.rs`). With `[prove]` (`watch/prove/`) it proves
+  epoch and seq, and the walk's progress in `state.json` (`watch/state.rs`). With `input_proof` naming the deployment's
+  `InputProof` (checked at a start, as the node's start checks it, to have code, serve the vault and be one of its
+  dispute contracts, `inputs::Refused` stopping the start) it judges each posting's input counters (`watch/inputs/`):
+  once the copy has passed its seq and holds the stored digest there, from the counters the replica keeps with each
+  root it takes and, for a checkpoint entry, for good beside its digest (`LiveReplay::counters_at`, each uncounted
+  source count and hash zero; a digest held without them Warning `watch_inputs_unjudged`, its posting unsettled),
+  what the store keeps captured again at every poll, so a replacement at the seq and root with other fields is judged
+  afresh, each source `InputProof.sourceOf`
+  resolves to a contract answering one word to `inputCount()` read through the quorum at the poll's agreed block
+  (`view_or_revert`), with `InputProof`'s own rules (`rules.rs`): a count past the contract's or another hash after it,
+  else the first event left out, `count + 1`, emitted more than the allowed lag before `stamp / 1000`, and a count
+  below the last held checkpoint's of the same epoch, turn and position; a posting judged when first held and again
+  once final, on what the store kept as that poll read it, and settled only then, each judgment logged with its seq,
+  whether it was final and its vault count (`inputs_judged`); Critical `watch_inputs_false` naming the seq, epoch, source and kind at every
+  poll, kept in `inputs.json`, until a final block shows the vault no longer holds the checkpoint or its epoch struck
+  (`settled`). With `[prove]` (`watch/prove/`) it proves
   each conflict `FaultProof.strike` accepts among what it holds at each seq a page names, and at each kept head's,
   those read at a start included, against the other heads and the postings at its seq at once and against the copy once
   the copy has read past it (`gather.rs`): a posted checkpoint's or head's signed form from its posting transaction's
@@ -1332,7 +1373,16 @@ an index: load only the rule whose hint matches the current action.
   `custody/rpc/transactions.rs`), its reward simulated and settled once due and kept until a final block shows it paid
   (`reward.rs`); a failure to keep the progress stops the watcher; Critical `watch_proof_submitted` and
   `watch_proof_failed`, an unreadable posting's under its epoch and paced to once a 30 s pass, Warning
-  `watch_balance_low`, and a start refused on a key the vault records as a signer or the registry names
+  `watch_balance_low`; with `input_proof` too (`watch/prove/inputs/`), each posting kept with `InputProof.keep`, each
+  poll's new ones in one transaction sent and let go as an orphan, and each input fault its epoch's input proof, one at
+  a time, beside the fault proofs (`Proofs.inputs`, `send::Dispute`, `reward::advance_reward_of`): one whose
+  checkpoint names a turn committed under `InputFault::commitment`, computed locally as the contract's commitment views
+  compute it, only once a voted read shows its checkpoints kept (let go when a strike refused them before any keep),
+  then proven from a later block, one with no turn proven at once, each signed at no less than its gas and the
+  promotion's 6M, landed once `settled` or the epoch's reward is the recipient's, kept until final and sent again if a
+  reorganisation undid it, sent once more from a later block if it claimed nothing, set aside for 30 s on a simulated
+  revert, its reward settled from `InputProof`, and the pages the fault proofs', `contract = "InputProof"`, those an
+  earlier run paged sent again at a start; and a start refused on a key the vault records as a signer or the registry names
   as the operator's admin key, on another key while `proofs.json` keeps transactions its account signed, or on a
   `proofs.json` kept for another vault; with `[availability]` it reads back each range published on chain from its
   publish calls, a list per publisher read in windows back to the challenge's opening, retried each poll (Warning
@@ -1370,7 +1420,9 @@ an index: load only the rule whose hint matches the current action.
   funding caller in its event and takes USDC deposits of
   10 to 1e9 USDC for the caller's trading account (`deposit`), for a named one (`depositFor`), or
   for the house, under one deposit id sequence, and records the running deposit total after each;
-  anyone can book USDC sent outside a deposit as house capital (`bookSurplus`). `test/` holds unit,
+  anyone can book USDC sent outside a deposit as house capital (`bookSurplus`). Each deposit is counted, by id, in
+  `src/DepositInputs.sol`, which the vault creates at its CREATE nonce 3, after its checkpoint store, and records each
+  `Deposited`, `HouseDeposited` and `SurplusBooked` in as it emits it (`InputRecords`, `test/DepositInputs.t.sol`). `test/` holds unit,
   fuzz, and invariant tests, with mock tokens and a contract wallet in `test/mocks/`.
   Dependencies (forge-std, OpenZeppelin) come from the Soldeer registry, pinned with checksums in
   `soldeer.lock` and installed into the gitignored `dependencies/`; there are no git submodules.
@@ -1489,9 +1541,19 @@ an index: load only the rule whose hint matches the current action.
   `maxMultiple` (a power of two, at most 2^64), restarting the halving clock at every such settlement, and that fall by
   one at each `halvingPeriod` since (owner, 2026-12-17, on #1689), so bonds open at once raise it once
   (`test/BondEscrow.t.sol`, `BondEscrowMultiplier.t.sol`, `BondEscrowFuzz.t.sol`, `BondEscrowInvariant.t.sol`,
-  `BondEscrowSlashing.t.sol`, the stand-ins `test/mocks/TestBondDispute.sol` and `SenderFeeToken.sol`). `src/InputRecords.sol`, which it and the registry inherit, counts and hashes the events the
-  engine mirrors from each, with each event's block time (`inputCount`, `inputHashAt`, `inputTimeAt`;
-  `test/InputRecords.t.sol` against `crates/core/tests/fixtures/input_records.json`, computed with `cast`).
+  `BondEscrowSlashing.t.sol`, the stand-ins `test/mocks/TestBondDispute.sol` and `SenderFeeToken.sol`). `src/InputRecords.sol`, which it, the registry, the schedule, the
+  parameter vote, the fault proof contract and the vault's `DepositInputs` inherit, counts and hashes the events the engine mirrors from each, with
+  each event's block time (`inputCount`, `inputHashAt`, `inputTimeAt`; `test/InputRecords.t.sol` and
+  `test/InputRecordsGovernance.t.sol` against `crates/core/tests/fixtures/input_records.json`, computed with `cast`). `src/InputProof.sol` (#1693), a dispute contract
+  with no admin over one vault and an immutable `allowedLag` (an hour to seven days), strikes a held checkpoint whose
+  `inputs` digest's six counters (the vault's `depositInputs()`, staking, the registry, its schedule, the governance record's vote and
+  fault proof, `inputsDigest`; a stored digest of zero commits six zero counters) a source's own records contradict (`proveMismatch`), fall below an earlier
+  checkpoint's of the same signer epoch, turn and position (`proveBelow`) or leave out an event older than the lag
+  before its stamp (`proveStale`), each source resolved through the vault when the proof lands and one that answers no
+  `inputCount()` unprovable, and pays as `FaultProof`'s strike does; each proof names its checkpoints by seq and signer
+  epoch, each strike keeps the checkpoints its proof read and anyone may keep a held one (`keep`, `struck`, by seq,
+  signer epoch and stored digest), so a proof whose checkpoints were kept before it was committed still claims once a
+  strike landed first has refused them, whatever the next epoch posts at their seqs (`test/InputProof.t.sol`).
   `src/OperatorRegistry.sol`
   deploys the staking contract, `src/TurnHolding.sol` (which walks the turns for `holdsTurn`) and
   `src/RegistrationCheck.sol` (which checks a registration's two halves, apart from the registry for EIP-170) and
@@ -1592,7 +1654,8 @@ an index: load only the rule whose hint matches the current action.
   `test/fixtures/standby-vouch-hybrid.json`, a vouch the node's hybrid signer made, to the digest, the store's
   expansion and the pinned verifier; `crates/node/src/standby_key/tests/vector.rs` writes and checks it), and a
   promotion installs the recorded pair (`Vault.promoteSigner(key, pqKeyId)`);
-  `promotionDueAt` is the earliest time a promotion could pass. From #596 it skips a turn whose current
+  `promotionDueAt` is the earliest time a promotion could pass, computed with `skipDueAt` in `src/PromotionClock.sol`,
+  which the schedule deploys and asks alone, apart from it for EIP-170. From #596 it skips a turn whose current
   assignment no head latched within `takeWindow` marked slots to the next member in its order, in a new
   generation with no signer change (`skip`, `skipDueAt`), and promotes past an incumbent that still beats
   once no assignment of a turn of two or more members is latched within `heartbeatMisses + 1`;
@@ -1634,7 +1697,8 @@ an index: load only the rule whose hint matches the current action.
   inner)` whose `engine.response.v2` or `engine.frame.v2` digest (`answerDigest`) the ECDSA half signs, hybrid only
   with an ML-DSA half, so a frame no chain point signs strikes and pays nothing (`test/FaultProofAnswers.t.sol`, and
   `test/SignedAnswerVector.t.sol` over `test/fixtures/signed-answer-v2.json`, which the node's
-  `api/signing_v2_tests.rs` writes).
+  `api/signing_v2_tests.rs` writes). The reward, its commitment, settlement and the promotion are
+  `src/StrikeReward.sol`, which `InputProof` shares.
   `src/SeedSchedule.sol` fixes each operator turn's seed epoch, for the `turnLength` fixed at deployment (a day
   in production; a divisor of a day of at least five minutes for a development stack, whose turns `OperatorSchedule`
   takes from its receiver)
@@ -1654,8 +1718,9 @@ an index: load only the rule whose hint matches the current action.
   it adopted, and the vote that takes the yes weight past two thirds of its total emits `ProposalPassed`, which the
   engine mirrors from `V56` and holds to its own limits. `src/GovernanceRecord.sol` is the record each schedule
   creates as it deploys (`governanceRecord()`): the registry's timelock fills it once (`setGovernanceContracts`) with a
-  vote contract over the schedule and a fault proof contract over its vault, which the node binds the contracts it
-  mirrors to (`test/GovernanceRecord.t.sol`). `test/fixtures/seed-relay/mainnet.json` and `sepolia.json` are recorded Fulu and
+  vote contract over the schedule and a fault proof contract over its vault, neither of which has counted an event
+  (`GovernanceContractsHaveInputs`), so `InputProof` never reads either with history from before its recording, and
+  which the node binds the contracts it mirrors to (`test/GovernanceRecord.t.sol`). `test/fixtures/seed-relay/mainnet.json` and `sepolia.json` are recorded Fulu and
   Gloas data, which `scripts/seed-relay-fixtures.sh` regenerates; `SeedRelay` takes the fork versions it accepts in
   two lists, Electra's layout (Electra and Fulu) and Gloas's, and proves at each layout's generalized indices. `foundry.toml` enables the
   optimizer, without which the vault exceeds EIP-170's size limit.
@@ -1684,6 +1749,13 @@ an index: load only the rule whose hint matches the current action.
   passphrase `test-keys.toml` gives (`operator_pq_key_ids`), `anvil.toml` none, as its scenarios run elections and
   turns, which `V108` alone refuses, `release/production.toml` and the production template a `REPLACE` placeholder, and
   staging's none until its members generate theirs (`DEPLOYMENT_IF_SET` in `tests/release_files.rs`).
+  The optional `[checkpoints] input_proof` names the vault's `InputProof`, whose allowed lag a start reads through the
+  custody quorum at the withdrawal-finality tag's block, refusing one with no code there, over another vault or one
+  the vault does not name, and holds checkpoints by, a start naming none while the vault keeps a deposit counter with
+  code there raising Warning `input_proof_unconfigured`; the
+  production template a `REPLACE` placeholder, `release/production.toml` (the alpha's, whose vault names no
+  InputProof) and staging's none until their contracts are replaced with one (`DEPLOYMENT_IF_SET`); the launch
+  release names it (`ops/runbooks/vault-move.md`, step 4).
   `[genesis.params.portfolio_grid]` names the offset groups, their members' loadings and shocks, each group's floor share
   and the bounds on each (from `V81` close-outs read it, and the launch grid fixes them); `dev.toml` carries a labelled
   BTC-USD/ETH-USD fixture group and, from `V104`, a labelled fixture of option bounds (`[genesis.params.options]`; production's
@@ -1798,7 +1870,7 @@ an index: load only the rule whose hint matches the current action.
   first release, no `[snapshots]`. `engine-node`'s `tests/release_files.rs` holds staging to production but for the
   values each deployment sets (`DEPLOYMENT`) and staging's floor and rotation switch (`STAGING`), each staging
   member to `staging.toml` but for its admin key, API name and relayers (`MEMBER`), and production to
-  `ops/runbooks/production-node.toml` but for those,
+  `ops/runbooks/production-node.toml` but for those and `DEPLOYMENT_IF_SET`,
   the host's product names, the rotation contracts and `[snapshots]`: a change to the template changes them too, and
   a decided value outside those goes into the template as well. Every section
   rejects unknown keys. The optional `[genesis.carry]` names a source log's vault and the carry file `engine carry`
@@ -2142,7 +2214,10 @@ an index: load only the rule whose hint matches the current action.
   MONKEY than the schedule has released is refused with `PastReleased` naming the released total, a claim within it
   pays, and the refused one pays once the periods that release it end;
   `dev-monkey-staking.sh`, the MONKEY staking and USDC distributions scenario on Anvil, a distribution claim refused
-  inside its checkpoint's 10 s challenge window and paid after it, and `engine replay --micro-steps`'s pass over its log;
+  inside its checkpoint's 10 s challenge window and paid after it, on a log counting its inputs (the node's
+  `InitInputCounters` before the first deposit, each receipt carrying its vault event and each staking event its index
+  and time, as the custody watcher builds them, `staking_scenario/inputs.rs`), each counter its contract's at its
+  frontier at the end, and `engine replay --micro-steps`'s pass over its log;
   `dev-launch-values.sh`, the launch values scenario on Anvil: the vault, token, timelock and staking
   contract deploy from `ops/runbooks/production-deployment.toml`, and the node's `InitEmissions` and
   `InitStaking` checks read them back and accept those values and no other budget, epoch or cooldown;
@@ -2160,8 +2235,10 @@ an index: load only the rule whose hint matches the current action.
   rotation on until the three-member set takes effect and is refused after; the set of 40:30:30 votes on
   `ParameterVote`, a margin raise passing with 70% applies seven warped days after it is logged while one with
   60% never passes, a fast-path level-2 stress floor applies at once, survives the operator's own floor and
-  lapses at its lifetime, a fast-path margin cut is refused, the operator's SetParams is refused, and the log
-  replays;
+  lapses at its lifetime, a fast-path margin cut is refused, the operator's SetParams is refused, the node naming
+  the operator's ML-DSA-65 key so its log runs the latest version and its custody watcher counts the vault's, the
+  staking contract's, the registry's, the schedule's and the vote's events, each counter its contract's at its
+  frontier at the end (`election_scenario/counted.rs`), and the log replays;
   `dev-operator-share.sh`, the operator's share of distributions on Anvil: an elected candidate and a
   staker each claim their share, an epoch below the floor pays neither, and the candidate's unclaimed
   leaf registers and pays through the vault's exit; then, from `V50`, an election taking effect halfway
@@ -2309,6 +2386,19 @@ an index: load only the rule whose hint matches the current action.
   commits against a checkpoint forged with epoch 2's key in the block after its posting and strikes in the block
   after that, the vault strikes and pauses, a copier of the submitted proof is paid nothing, and the watcher's
   recipient holds the member's whole self-bond once the window has passed;
+  `dev-input-proofs.sh`, the engine-node lib test `custody/tests/election_scenario/inputs.rs`, each leg on an Anvil of
+  its own whose vault names `InputProof` (the scenario chain's, at the least lag, an hour) beside `FaultProof`: a node
+  whose mock enclave signs counts its inputs and posts checkpoints, and with the custody quorum's proxies paused
+  (`Chain::hold_custody_reads`) the scenario feeds its sequencer a lying log (`inputs/lies.rs`): a deposit the vault
+  never took credited and finalised, a later `Staked` event counted in the place of the one it skips, and a deposit
+  left out while the node's clock passes it by the lag; the checkpoints the node signs over it are relayed from its log
+  (its checkpoint worker posts none over diverged collateral), or, where its gates sign none, one is signed with its
+  key, and a watcher with `input_proof` and `[prove]` over a copy of its log keeps the checkpoints, pages
+  `watch_inputs_false` for each over the lie naming the seq, epoch, source and kind, proves the first and the vault
+  strikes epoch 1 and refuses it, the commitment the watcher computes being the input proof's own; then, on a chain
+  finalising two blocks behind its head, a deposit credited while pending is undone by a reorganisation and lands
+  again, and the watcher judges the latest checkpoint at a final block on a vault count of two, as its logged
+  judgments show, and proves and pages nothing;
   `dev-deposit-finality.sh`, the sequencer confirmation and Ethereum finality scenario on the
   vault's Anvil fixture; `dev-rwa-feeds.sh`, the RWA price feeds dev scenario against local
   stand-ins for the market-data vendors; `dev-toxicity.sh`, the toxicity score's dev scenario against
@@ -2468,9 +2558,10 @@ an index: load only the rule whose hint matches the current action.
   40 s tolerance, three misses, a two-slot take window) with its switch budget, held-head blocks and
   bounds, and `ParameterVote`'s windows, all decided on #1175, and `BondEscrow`'s base bonds and inconclusive
   forfeit, #1675's interim values, and its 8x cap and 30-day halving period, the owner's interim values on #1689, until
-  #1683 sizes them, with a test that holds each to the decision
-  and to the contracts' limits, and the deploy runbook's `init-emissions`, `init-staking`, rotation contract and
-  bond escrow deployments to the file.
+  #1683 sizes them, and `InputProof`'s allowed lag, an interim 12 hours until #1683 sets it, with a test that holds
+  each to the decision
+  and to the contracts' limits, and the deploy runbook's `init-emissions`, `init-staking`, rotation contract, input
+  proof and bond escrow deployments, and both runbooks' vaults naming the input proof, to the file.
 - **.github/workflows/** — `ci.yaml`: fmt, the file line cap, clippy (and of the node with its `ledger` feature, on libudev), tests in parallel jobs, `engine-core`'s in `scripts/test-core.sh`'s groups (`test-core`, a matrix with a timeout about 1.6 times each group's median time on `main` and at least 1.4 times its longest) and every other crate's whose lane runs (`test-rest`), and the node's
   production-build tests, the reference-log examples' tests, the reference-log replay and
   invariant tests on x86_64 and aarch64 Linux, the unchanged-reference-log check, `cargo-deny` (also over the guest's two
@@ -2488,7 +2579,7 @@ an index: load only the rule whose hint matches the current action.
   an artifact with `ENGINE_PREBUILT=1` instead of each compiling it),
   the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test-rest` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, margin discount, tier limits, volume benefits, portfolio margin, position levels, option marks, marks backfill, binary options, multi-leg orders, guaranteed stops, knock-outs, pre-open window, market cap, senior notes, trailing stops, one-cancels-other orders, spreads, hybrid TLS key exchange, daily snapshots, member snapshot start, snapshot start, disk alerts, history retention, flow report, micro-steps and activation steps, and the watcher's late start), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
   score dev scenario (`dev-toxicity`), the venue load dev scenario (`dev-venue-load`), the node load dev scenario at 10,000 accounts (`dev-load`), the soak dev scenario at 10,000 accounts for nine minutes (`dev-soak`), the recovery dev scenario at 10,000 accounts and twenty-one minutes of flow (`dev-recovery-scale`), the house loss trigger dev scenario (`dev-loss-trigger`), the CME Group feed dev scenario, the US share feeds dev scenario (`dev-share-feeds`), the signed API answers dev scenario and the status notice dev scenario (`dev-signed-api`, both on its `engine-build` artifact), the public certificate dev scenario, the executable quotes dev
-  scenario, the production secrets dev scenario, the on-chain log heads dev scenario, the log watcher dev scenario (`dev-watch`, its late-start leg `dev-watch-late.sh` an engine-node lib test that `dev-scenario-tests` runs, and its proof leg `dev-watch-proves.sh` one that `dev-daily-rotation` runs), the review-delta helper's test, the merge approval gate's test, the `changes` classifier's test (`ci-changes`), the SEV-SNP host scripts' fixture tests (`snp-host`), the prose check and its test (`prose`), the release's
+  scenario, the production secrets dev scenario, the on-chain log heads dev scenario, the log watcher dev scenario (`dev-watch`, its late-start leg `dev-watch-late.sh` an engine-node lib test that `dev-scenario-tests` runs, its proof leg `dev-watch-proves.sh` one that `dev-daily-rotation` runs, and its input proofs' `dev-input-proofs.sh` another), the review-delta helper's test, the merge approval gate's test, the `changes` classifier's test (`ci-changes`), the SEV-SNP host scripts' fixture tests (`snp-host`), the prose check and its test (`prose`), the release's
   dry run (`release-dry-run`, `release-build.yaml` called on a PR or merge group only) and actionlint over every
   workflow with pinned actionlint 1.7.12 and the runner's shellcheck, with `scripts/release-test.sh`
   (`release-checks`), both in the `release` area, the browser verifier
@@ -2879,7 +2970,9 @@ Run from the repo root:
   `production` build); its dev scenario: `./scripts/dev-watch.sh` (Anvil, Forge and installed Soldeer
   dependencies; a dev node under trading load, then the watcher's legs through two restarts and a false checkpoint,
   its page bounded by the next block and a poll, and the proof leg, `./scripts/dev-watch-proves.sh`, which also
-  runs alone), and its
+  runs alone), its input proofs' dev scenario: `./scripts/dev-input-proofs.sh` (Anvil, Forge, Python 3 and installed
+  Soldeer dependencies; four Anvil chains, three false checkpoints proven and an honest reorganisation proving
+  nothing), and its
   replay pace on the launch book: `REPLAY_BENCH_DIR=<dir> cargo test -p engine-node --lib
   sequencer::recovery_scale::watch_bench -- --ignored --nocapture` (written beside `replay_bench`'s log)
 - Snapshot restart dev scenario: `./scripts/dev-snapshot-restart.sh` (needs `python3`, `curl`, and
@@ -3103,8 +3196,8 @@ Run from the repo root:
 - MONKEY staking dev scenario: `./scripts/dev-monkey-staking.sh` (starts Anvil, deploys the vault,
   the minter with its token, and the staking contract, and drives staking mirrored into the engine, an epoch above
   the liquidity floor paying pro-rata in USDC against posted checkpoint roots, an unstake through
-  the cooldown, an epoch below the floor paying nothing, and the log replayed unit by unit; needs Anvil, Forge, and
-  installed Soldeer dependencies)
+  the cooldown, an epoch below the floor paying nothing, each input counter its contract's at its frontier, and the
+  log replayed unit by unit; needs Anvil, Forge, and installed Soldeer dependencies)
 - Launch values dev scenario: `./scripts/dev-launch-values.sh` (the same requirements; deploys the
   vault, the minter with its token, the timelock and the staking contract at the values in
   `ops/runbooks/production-deployment.toml`, and posts `InitEmissions` and `InitStaking` to a node whose

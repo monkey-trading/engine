@@ -14,8 +14,8 @@ const SCHEDULE: Address = Address::repeat_byte(0x5c);
 /// An election of `admin_key` at `epoch`, taking effect at `effective_at` milliseconds.
 fn elected(block: u64, tx: u8, epoch: u64, admin_key: AccountId, effective_at: i64) -> StakingEvent {
     let admin_pq_key_id = alloy::primitives::B256::repeat_byte(0x91);
-    let kind =
-        StakingEventKind::Elected { epoch, candidate: AccountId([0xc1; 20]), admin_key, admin_pq_key_id, effective_at };
+    let (candidate, release) = (AccountId([0xc1; 20]), alloy::primitives::B256::repeat_byte(0x81));
+    let kind = StakingEventKind::Elected { epoch, candidate, admin_key, admin_pq_key_id, release, effective_at };
     event(block, tx, kind)
 }
 
@@ -45,7 +45,8 @@ async fn registry_events_mirror_with_the_stakes_once_and_a_refused_one_stalls() 
     // An election that does not move forward contradicts the logged registry: the mirror stalls.
     let stale = StubReader(vec![elected(4, 4, 1, key, effective_at)]);
     let error = mirror_range(&node, &stale, &mut cursor, &dir, 4, 4).await.unwrap_err();
-    assert!(matches!(error, PollError::Stalled(Stall::Refused(_))), "{error:?}");
+    assert!(matches!(error, PollError::Stalled(Stall::Rejected(_))), "{error:?}");
+    assert!(format!("{error:?}").contains("a registry event rejected"), "{error:?}");
     assert_eq!(cursor.next_block, 4, "the cursor holds for the retry");
     node.stop().await;
 }
@@ -60,6 +61,7 @@ async fn an_installation_mirrors_while_rotation_is_off() {
         candidate: AccountId([0xc2; 20]),
         admin_key: installed,
         admin_pq_key_id: alloy::primitives::B256::repeat_byte(0x92),
+        release: alloy::primitives::B256::repeat_byte(0x82),
     };
     let reader = StubReader(vec![event(2, 2, install)]);
     let mut cursor = cursor_at(1);
@@ -155,6 +157,7 @@ async fn events_stall_until_the_registry_binding_is_verified() {
         (1, end_at(3), None),
         (false, true, true, true),
         (None, false),
+        &[],
     )
     .await
     .unwrap_err();
@@ -172,6 +175,7 @@ async fn events_stall_until_the_registry_binding_is_verified() {
         (1, end_at(3), None),
         (true, true, true, true),
         (None, false),
+        &[],
     )
     .await
     .unwrap();

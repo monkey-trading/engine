@@ -207,6 +207,13 @@ rpc_url = "https://checkpoint-rpc.example.com/v2/{checkpoint_rpc_key}" # REPLACE
 relayer = "0x5555555555555555555555555555555555555555" # REPLACE
 retry_interval = "2s"
 rpc_timeout = "10s"
+# The InputProof over the vault, one of its dispute contracts. It strikes a checkpoint whose counts of the
+# events the node mirrors from chain the contracts contradict, or that leaves out an event emitted more than
+# its allowed lag before the checkpoint's stamp. The node reads the allowed lag at each start, refusing an
+# InputProof over another vault or one the vault does not name among its dispute contracts, and holds back a
+# checkpoint such a proof could strike (`checkpoint_withheld`, cause `inputs`). Without it the node does not
+# hold for the lag, so name it wherever the vault names one.
+input_proof = "0x9999999999999999999999999999999999999999" # REPLACE: the InputProof over this vault
 
 # Warns (`checkpoint_relayer_low`) when the relayer holds less than this many ether, read through
 # the custody providers. Set it to several days of posting at the current gas price: a checkpoint takes

@@ -341,11 +341,16 @@ async fn governed_node_at(dir: &Path, version: ProtocolVersion) -> Node {
 /// The passed proposal's event: a fast-path reduce-only restriction.
 fn passed() -> StakingEvent {
     let command = AdminCommand::SetReduceOnly { market: None, reduce_only: true };
+    let bytes = serde_json::to_vec(&command).unwrap().into();
     let kind = StakingEventKind::ProposalPassed {
         proposal: 1,
+        set: 1,
         fast: true,
+        yes_weight: 70,
+        total_weight: 100,
         command_hash: command_hash(&command),
         command: Some(Box::new(command)),
+        bytes,
     };
     event(3, 2, kind)
 }

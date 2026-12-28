@@ -23,6 +23,7 @@ use crate::custody::evm::{
 use crate::custody::rpc::{InvalidRpcResponse, VaultRpc};
 
 mod calls;
+pub(crate) use calls::last_header;
 mod checkpoints;
 mod deposits;
 mod head_half;
@@ -329,6 +330,11 @@ impl<R: VaultReader + Sync> VaultReader for Quorum<R> {
     async fn contract_call(&self, at: BlockRef, to: Address, data: Bytes) -> anyhow::Result<Bytes> {
         self.call_as("contract_call", at, to, data).await
     }
+
+    /// Identical return data, or a revert, of the call at the same canonical block hash (`call_or_revert_as`).
+    async fn contract_call_or_revert(&self, at: BlockRef, to: Address, data: Bytes) -> anyhow::Result<Option<Bytes>> {
+        self.call_or_revert_as("contract_call_or_revert", at, to, data).await
+    }
 }
 
 impl<R: VaultReader + Sync> Quorum<R> {
@@ -472,17 +478,6 @@ fn majority<T: PartialEq>(answers: &[anyhow::Result<T>], required: usize) -> Opt
         .iter()
         .filter_map(|a| a.as_ref().ok())
         .find(|value| answers.iter().filter(|a| a.as_ref().is_ok_and(|other| other == *value)).count() >= required)
-}
-
-/// Requires exactly the header requested, so a lagging absence carries a verified height.
-/// Error cases:
-/// - a missing, extra, or wrong-height header
-pub(crate) fn last_header(headers: Vec<BlockLink>, number: u64) -> anyhow::Result<BlockLink> {
-    let header = headers.first().copied().ok_or(InvalidRpcResponse).context("provider has no requested block")?;
-    if headers.len() != 1 || header.number != number {
-        return Err(anyhow::Error::new(InvalidRpcResponse).context("provider returned the wrong header range"));
-    }
-    Ok(header)
 }
 
 /// Ends one provider's alert once that operation has a healthy response.

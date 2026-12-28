@@ -9,6 +9,7 @@ use engine_core::command::Command;
 use engine_core::deposits::{CustodyCheckpoint, DepositBeneficiary, DepositReceipt, DepositStatus, DepositUpdate};
 use engine_core::eip712::deposit_screening_hash;
 use engine_core::event::Event;
+use engine_core::inputs::ReceiptEvent;
 use engine_core::types::AccountId;
 
 use super::{Scenario, approveCall, mintCall};
@@ -49,8 +50,11 @@ impl Scenario {
             }
         };
         assert_eq!((payer, received), (self.funder, units), "the credited amount and payer come from the vault event");
+        // The vault's event, which the frontier counts the deposit from once it passes it.
+        let block = mined.block_number.unwrap();
+        let event = ReceiptEvent { time: self.block_time(block).await, from: Some(AccountId(payer.into())) };
         let receipt = DepositReceipt {
-            block: mined.block_number.unwrap(),
+            block,
             block_hash: mined.block_hash.unwrap(),
             tx_hash: mined.transaction_hash,
             log_index: log.log_index.unwrap(),
@@ -58,6 +62,7 @@ impl Scenario {
             deposit_id: id.to(),
             beneficiary,
             amount,
+            event: Some(event),
         };
         let payer = Some(AccountId(payer.into()));
         let deposit = receipt_access_deposit(&receipt, payer);
@@ -106,5 +111,7 @@ impl Scenario {
         let events = self.submit(Command::CustodyFinalised(checkpoint)).await;
         assert!(!events.iter().any(|event| matches!(event, Event::AdminRejected { .. })), "{events:?}");
         assert_eq!(self.query(|engine| engine.custody_checkpoint()).await, Some(checkpoint));
+        let counted = self.query(|engine| engine.input_counters().and_then(|counters| counters.vault)).await;
+        assert_eq!(counted.map(|counter| counter.count), Some(checkpoint.deposit_count), "the frontier counts it");
     }
 }

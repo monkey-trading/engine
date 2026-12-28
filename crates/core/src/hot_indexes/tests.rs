@@ -93,6 +93,7 @@ fn recorded(id: u64, block: u64, status: DepositStatus) -> RecordedDeposit {
             deposit_id: id,
             beneficiary: DepositBeneficiary::House,
             amount: Fixed::from_int(1),
+            event: None,
         },
         status,
         updated_at_seq: 1,

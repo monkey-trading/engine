@@ -114,6 +114,7 @@ impl Engine {
     /// - from `V113`, `UpsertMarket` listing a new market when `MAX_LISTED_MARKETS` markets that are not binary
     ///   strikes are listed (`Engine::check_listing`)
     /// - from `V114`, any command carrying a collection or string past its cap (`AdminCommand::check_bounds`)
+    /// - from `V121`, `InitInputCounters` with any error case of `Engine::init_input_counters`
     ///
     /// A `voted` command is a passed vote's, whose seven days' notice replaces the parameter, markup
     /// and ceiling notices. From `V56` new parameters and listings set the baseline, and the values in
@@ -249,6 +250,7 @@ impl Engine {
                 return Err("only the node starts the senior notes, in genesis".into());
             }
             AdminCommand::InitNotes(terms) => self.init_notes(terms, events)?,
+            AdminCommand::InitInputCounters(init) => self.init_input_counters(init)?,
         }
         Ok(())
     }

@@ -36,9 +36,20 @@ pub(crate) fn session(h: &mut Harness) {
         block += 1;
         h.cmd(cmd(block, reference.into()))
     };
-    let on = |block, chain_ref| Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref };
-    let cancel =
-        |block, chain_ref| Command::SwitchRotation { enabled: false, election_cancelled: true, block, chain_ref };
+    let on = |block, chain_ref| Command::SwitchRotation {
+        enabled: true,
+        election_cancelled: false,
+        block,
+        chain_ref,
+        input: None,
+    };
+    let cancel = |block, chain_ref| Command::SwitchRotation {
+        enabled: false,
+        election_cancelled: true,
+        block,
+        chain_ref,
+        input: None,
+    };
 
     let early = RegistryElection {
         epoch: 1,
@@ -48,6 +59,8 @@ pub(crate) fn session(h: &mut Harness) {
         effective_at: h.ts + NOTICE_MS,
         block: 37_000_000,
         chain_ref: "0xelect:37:0".into(),
+        release: None,
+        input: None,
     };
     refused(&h.cmd(Command::ElectOperator(early.clone())));
     mirror(h, on, "0xrotation:37:0");

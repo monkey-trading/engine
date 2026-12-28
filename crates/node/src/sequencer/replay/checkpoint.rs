@@ -88,9 +88,10 @@ impl Replay {
 
     /// Checks what a v3 checkpoint `cp`, signed by `signer`, commits to against the replay at its seq: the
     /// cumulative command prefix and the points root of its interval, which a range from a snapshot that carries no
-    /// replay state does not hold, and so refuses the checkpoint (`holds_prefix`), the stamp of its command, no inputs digest yet, the seal link after
-    /// its command, the signer epoch the command's seal signs when `signer` sealed it in the v2 format, no lower than an
-    /// earlier v3 checkpoint's, and the assignment the engine names. Nothing for a v1 or v2 checkpoint.
+    /// replay state does not hold, and so refuses the checkpoint (`holds_prefix`), the stamp of its command, the
+    /// engine's inputs digest, the seal link after its command, the signer epoch the command's seal signs when
+    /// `signer` sealed it in the v2 format, no lower than an earlier v3 checkpoint's, and the assignment the engine
+    /// names. Nothing for a v1 or v2 checkpoint.
     /// Error cases:
     /// - any of those differs, naming the field and both values
     fn check_v3(&mut self, cp: &Checkpoint, signer: AccountId) -> anyhow::Result<()> {
@@ -107,7 +108,8 @@ impl Replay {
         ensure!(v3.points == points, "checkpoint {seq} signs points root {}, the replay's is {points}", v3.points);
         let stamp = u64::try_from(self.engine.now()).unwrap_or_default();
         ensure!(v3.stamp == stamp, "checkpoint {seq} signs stamp {}, its command's is {stamp}", v3.stamp);
-        ensure!(v3.inputs == B256::ZERO, "checkpoint {seq} signs inputs digest {}, which none counts", v3.inputs);
+        let inputs = self.engine.inputs_digest();
+        ensure!(v3.inputs == inputs, "checkpoint {seq} signs inputs digest {}, the replay's is {inputs}", v3.inputs);
         let link = self.tip_link;
         ensure!(v3.seal_link == link, "checkpoint {seq} signs seal link {}, the replay's is {link}", v3.seal_link);
         if let Some((sealer, Some(epoch))) = self.tip_seal

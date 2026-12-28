@@ -185,6 +185,7 @@ fn receipt(id: u64, block: u64, house: bool, amount: &str) -> DepositReceipt {
         deposit_id: id,
         beneficiary: if house { DepositBeneficiary::House } else { DepositBeneficiary::Trader { account: acct(1) } },
         amount: f(amount),
+        event: None,
     }
 }
 

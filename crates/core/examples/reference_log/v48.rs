@@ -29,6 +29,8 @@ pub(crate) fn session(h: &mut Harness) {
         admin_pq_key_id: None,
         block: 48_000_010,
         chain_ref: "0xinstall:48:0".into(),
+        release: None,
+        input: None,
     }));
     assert!(matches!(refused.last(), Some(Event::ElectionRejected { .. })), "{refused:?}");
     let off = Command::SwitchRotation {
@@ -36,6 +38,7 @@ pub(crate) fn session(h: &mut Harness) {
         election_cancelled: false,
         block: 48_000_020,
         chain_ref: "0xrotation:48:1".into(),
+        input: None,
     };
     h.cmd(off);
 
@@ -46,6 +49,8 @@ pub(crate) fn session(h: &mut Harness) {
         admin_pq_key_id: None,
         block: 48_000_030,
         chain_ref: "0xinstall:48:1".into(),
+        release: None,
+        input: None,
     }));
     assert!(
         matches!(events.last(), Some(Event::OperatorInstalled { admin_key, effective_at: at, .. }) if *admin_key == installed && *at == effective_at),

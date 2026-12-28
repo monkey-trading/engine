@@ -41,6 +41,8 @@ pub(crate) struct Setup {
     pub posted_seq: Option<u64>,
     /// The registry's operator in effect at `observation`, while rotation is off.
     pub registry_operator: Option<RegistryOperator>,
+    /// The allowed lag `[checkpoints] input_proof` names, as read through the custody quorum.
+    pub input_lag: Option<Duration>,
 }
 
 impl Setup {
@@ -291,6 +293,13 @@ async fn connect_with(
     let retire = start == Start::Promoted || crate::standby::kept_rollback(&cfg.node.log_dir)?.is_some();
     chain.authenticate_reservation(&finalized, retire).await?;
     let registry_operator = chain.registry_operator_at(&finalized).await?;
+    let input_lag = match checkpoints.input_proof {
+        Some(input_proof) => Some(crate::custody::input_lag(&cfg.custody, input_proof).await?),
+        None => {
+            crate::custody::warn_input_proof_unconfigured(&cfg.custody).await;
+            None
+        }
+    };
     let parent = match &state.state.checkpoint {
         Some((seq, root)) => crate::log::CheckpointParent { has_checkpoint: true, seq: *seq, root: root.parse()? },
         None => Default::default(),
@@ -324,6 +333,7 @@ async fn connect_with(
         times: Default::default(),
         observation: state,
         registry_operator,
+        input_lag,
     }))
 }
 

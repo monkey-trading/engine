@@ -58,7 +58,7 @@ fn rotating(excess: u128) -> Harness {
 fn switch(h: &mut Harness, enabled: bool) -> Vec<Event> {
     let chain_ref = format!("0xswitch:{}", h.log.len());
     let block = h.log.len() as u64;
-    h.cmd(Command::SwitchRotation { enabled, election_cancelled: false, block, chain_ref })
+    h.cmd(Command::SwitchRotation { enabled, election_cancelled: false, block, chain_ref, input: None })
 }
 
 /// Mirrors an election of `candidate` under `admin_key`, taking effect at `effective_at` on chain.
@@ -72,6 +72,8 @@ fn elect(h: &mut Harness, epoch: u64, candidate: AccountId, admin_key: AccountId
         effective_at,
         block,
         chain_ref,
+        release: None,
+        input: None,
     }));
     assert!(matches!(events.last(), Some(Event::OperatorElected { .. })), "{events:?}");
 }
@@ -97,7 +99,7 @@ fn seat(h: &mut Harness, epoch: u64, candidate: AccountId, admin_key: AccountId)
 
 fn stake(h: &mut Harness, account: AccountId, amount: u128) {
     let (block, chain_ref) = (h.log.len() as u64, format!("0xstake:{}", h.log.len()));
-    let events = h.cmd(Command::Stake { account, amount: TokenUnits(amount), block, chain_ref });
+    let events = h.cmd(Command::Stake { account, amount: TokenUnits(amount), block, chain_ref, input: None });
     assert!(matches!(events[..], [Event::Staked { .. }]), "{events:?}");
 }
 

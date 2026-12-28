@@ -19,7 +19,8 @@
 //! Each transaction is kept before it is sent (`state`, `send`), and a restart finds it on the chain or sends the same
 //! bytes again. Critical `watch_proof_submitted` names each strike that lands, Critical `watch_proof_failed` a proof
 //! that would revert, cannot be sent or does not land, and Warning `watch_balance_low` a submitting account below its
-//! minimum balance. A failure to keep the progress stops the watcher.
+//! minimum balance. A failure to keep the progress stops the watcher. With `input_proof`, the input judgment's faults
+//! go to `InputProof` beside these, on the same account and progress (`inputs`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -37,6 +38,7 @@ use crate::watch::prove::account::Account;
 use crate::watch::prove::artefact::{Signed, commitCall, pair_id, pays, revert_reason};
 use crate::watch::prove::outcome::Earlier;
 use crate::watch::prove::posted::{Deployment, Pair, Signers};
+use crate::watch::prove::send::Dispute;
 use crate::watch::prove::state::{Aside, Epoch, Proof, Proofs, ProofsFile, Stage};
 
 pub(crate) mod account;
@@ -44,6 +46,7 @@ pub(crate) mod artefact;
 mod consider;
 pub(crate) mod copy;
 mod gather;
+mod inputs;
 mod intake;
 pub(in crate::watch) use gather::deployment_keys;
 mod outcome;
@@ -120,13 +123,15 @@ pub(crate) struct Prover {
     sent_at: BTreeMap<B256, (Instant, Option<Instant>)>,
     consumed: BTreeMap<B256, Instant>,
     /// When each epoch's reward, whose settlement failed, is tried again.
-    settle_after: BTreeMap<u64, Instant>,
+    settle_after: BTreeMap<(Dispute, u64), Instant>,
     /// What a final block showed an earlier proof left each epoch, which never changes.
     settled: BTreeMap<u64, consider::Settled>,
     /// When the balance was last read, and whether `watch_balance_low` may be open: so at a start, until a read finds
     /// the balance, as an earlier run may have left the episode open.
     balance_read: Option<Instant>,
     low: bool,
+    /// The input proofs, with `input_proof` naming an `InputProof` (`inputs`).
+    inputs: Option<inputs::Running>,
 }
 
 /// The progress could not be kept: the watcher stops rather than send a transaction it has not kept.
@@ -235,6 +240,7 @@ impl Prover {
             settled: BTreeMap::new(),
             balance_read: None,
             low: true,
+            inputs: None,
         })
     }
 
@@ -291,25 +297,27 @@ impl Prover {
                         return Ok(());
                     }
                 }
-                Stage::Committing { sent } => match self.pending(chain, now, epoch, sent, true).await? {
-                    send::Kept::Waiting => return Ok(()),
-                    send::Kept::Used(_) => {
-                        if !self.committed(chain, now, epoch).await? {
-                            // The block that used its nonce holds no commitment: it reverted, or another transaction
-                            // took the nonce. It is signed again after `RETRY_AFTER`.
+                Stage::Committing { sent } => {
+                    match self.pending(chain, now, epoch, sent, Some(Dispute::Fault)).await? {
+                        send::Kept::Waiting => return Ok(()),
+                        send::Kept::Used(_) => {
+                            if !self.committed(chain, now, epoch).await? {
+                                // The block that used its nonce holds no commitment: it reverted, or another transaction
+                                // took the nonce. It is signed again after `RETRY_AFTER`.
+                                self.set_stage(epoch, Stage::Planned)?;
+                                anyhow::bail!(
+                                    "the commitment's transaction {} used its nonce but committed nothing",
+                                    sent.hash
+                                );
+                            }
+                        }
+                        send::Kept::Blocked => {
+                            self.orphan(sent);
                             self.set_stage(epoch, Stage::Planned)?;
-                            anyhow::bail!(
-                                "the commitment's transaction {} used its nonce but committed nothing",
-                                sent.hash
-                            );
+                            anyhow::bail!("{}", send::blocked(sent));
                         }
                     }
-                    send::Kept::Blocked => {
-                        self.orphan(sent);
-                        self.set_stage(epoch, Stage::Planned)?;
-                        anyhow::bail!("{}", send::blocked(sent));
-                    }
-                },
+                }
                 Stage::Committed => {
                     // A reorganisation may have undone the commitment since it was read: the pair is revealed only
                     // over a commitment the agreed block holds, and committed again otherwise.
@@ -333,7 +341,7 @@ impl Prover {
                     return self.strike(chain, now, epoch, &proof).await;
                 }
                 Stage::Striking { sent } => {
-                    return match self.pending(chain, now, epoch, sent, true).await? {
+                    return match self.pending(chain, now, epoch, sent, Some(Dispute::Fault)).await? {
                         send::Kept::Waiting => Ok(()),
                         send::Kept::Used(receipt) => {
                             self.landed(chain, *now, epoch, &proof, sent, receipt.as_ref()).await
@@ -397,7 +405,7 @@ impl Prover {
         info!(epoch, transaction = %sent.hash, "the strike is sent");
         if self.land(chain, &sent).await? {
             *now = self.observe(chain, *now).await;
-            if let send::Kept::Used(receipt) = self.pending(chain, now, epoch, &sent, true).await? {
+            if let send::Kept::Used(receipt) = self.pending(chain, now, epoch, &sent, Some(Dispute::Fault)).await? {
                 self.landed(chain, *now, epoch, proof, &sent, receipt.as_ref()).await?;
             }
         }

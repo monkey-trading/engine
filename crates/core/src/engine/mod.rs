@@ -262,6 +262,10 @@ pub struct Engine {
     /// (`merkle::counts`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) counts_walk: Option<crate::merkle::CountsWalk>,
+    /// From `V121`, each counted source's count and running hash of the events the log has consumed (`inputs`), absent
+    /// until `InitInputCounters` records them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) input_counters: Option<crate::inputs::InputCounters>,
 
     /// The screening source and freshness bound, recorded once from `V24`.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -98,7 +98,19 @@ pub(crate) fn session(h: &mut Harness) {
 fn pass(h: &mut Harness, proposal: u64, command: AdminCommand) -> Vec<Event> {
     let command_hash = command_hash(&command);
     let (block, chain_ref) = (59_000_000 + proposal, format!("0xvote:59:{proposal}"));
-    let passed = PassedProposal { proposal, fast: false, command_hash, command: Some(command), block, chain_ref };
+    let passed = PassedProposal {
+        proposal,
+        fast: false,
+        command_hash,
+        command: Some(command),
+        block,
+        chain_ref,
+        set: None,
+        yes_weight: None,
+        total_weight: None,
+        command_bytes: None,
+        input: None,
+    };
     h.cmd(Command::PassProposal(Box::new(passed)))
 }
 

@@ -18,7 +18,7 @@ use crate::bounds::{
 };
 use crate::carry::MAX_CARRY_ENTRIES;
 use crate::command::MAX_MULTI_LEGS;
-use crate::governance::MAX_RESTRICTIONS;
+use crate::governance::{MAX_PROPOSAL_BYTES, MAX_RESTRICTIONS};
 use crate::holding_fee::MAX_CURVE_POINTS;
 use crate::house_loss::MAX_SLOTS;
 use crate::levels::MAX_PEAKS_PER_SIDE;
@@ -300,6 +300,8 @@ const TABLE: &[((&str, &str), &[Bound])] = &[
     (("Command", "ceilings"), &[Items(MAX_LISTED_MARKETS)]),
     (("Command", "specs"), &[Items(MAX_LISTED_MARKETS)]),
     (("Command", "members"), &[Items(MAX_SET_MEMBERS)]),
+    // A proposal's bytes, hex with their prefix.
+    (("Command", "command_bytes"), &[Bound::Bytes(2 + 2 * MAX_PROPOSAL_BYTES)]),
     (("BinaryUnderlying", "hour_factor_bps"), &[Items(MAX_HOUR_FACTORS)]),
     (("Engine", "options"), OPTION_SURFACES),
     (("Globals", "options"), OPTION_SURFACES),

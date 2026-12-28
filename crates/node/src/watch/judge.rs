@@ -61,7 +61,7 @@ enum Fields {
 
 /// Compares `stored`, what the checkpoint store keeps at `seq`, with the copy: with the v3 checkpoint entry the replay
 /// verified there, every field (`StoredCheckpoint::check`). With none, the prefix and stamp of the command the replica
-/// holds there, or that a gap's edge proved a checkpoint at (`LiveReplay::proved`), and an inputs digest of zero; then, once the replica has read past `seq` itself, the posting differs
+/// holds there, or that a gap's edge proved a checkpoint at (`LiveReplay::proved`), and the inputs digest the replica holds with its root there, where it holds one; then, once the replica has read past `seq` itself, the posting differs
 /// while its signer epoch is `epoch`, the vault's current one, as the log holds no v3 checkpoint there to sign its seal
 /// link, points root, epoch or assignment. One whose entry a gap the copy took from chain lacks, as the next command's
 /// seal proved, is unauthenticated in those fields, whichever epoch posted it. Otherwise one of an ended epoch matches:
@@ -93,12 +93,14 @@ fn fields(
         None => replica.link_at(seq).map(|held| (held.link, held.ts.to_string())),
     };
     if let Some((prefix, stamp)) = held {
+        // In the store's order; the inputs digest only where the replica holds it at the seq.
+        let inputs = replica.inputs_at(seq).map(|inputs| inputs.to_string());
         let compared = [
-            ("prefix", prefix.to_string(), B256::from(stored.prefix.0).to_string()),
-            ("inputs", B256::ZERO.to_string(), B256::from(stored.inputs.0).to_string()),
-            ("stamp", stamp, stored.stamp.to_string()),
+            Some(("prefix", prefix.to_string(), B256::from(stored.prefix.0).to_string())),
+            inputs.map(|inputs| ("inputs", inputs, B256::from(stored.inputs.0).to_string())),
+            Some(("stamp", stamp, stored.stamp.to_string())),
         ];
-        if let Some((field, held, vault)) = compared.into_iter().find(|(_, held, vault)| held != vault) {
+        if let Some((field, held, vault)) = compared.into_iter().flatten().find(|(_, held, vault)| held != vault) {
             return Fields::Differ(
                 field,
                 format!("checkpoint {seq}'s {field} is {vault} in the vault, and the copy holds {held}"),
@@ -375,10 +377,12 @@ impl<C: WatchChain> Watcher<'_, C> {
     /// Error cases:
     /// - the progress cannot be written
     fn settle(&mut self, observed: &Observed) -> anyhow::Result<()> {
-        let (matched, open) = (&self.matched, &self.open_postings);
+        let (matched, open, inputs) = (&self.matched, &self.open_postings, self.inputs.as_ref());
+        // A posting whose input counters are held but not judged once final waits for that judgment too.
         let moved = self.scan.settle(observed.finalized.map(|block| block.number), |event| {
             let posting = (event.seq, event.root);
-            matched.contains(&posting) || open.contains_key(&posting)
+            (matched.contains(&posting) || open.contains_key(&posting))
+                && inputs.is_none_or(|inputs| !inputs.pending(&posting))
         });
         let settled = self.scan.settled_through();
         // What the replica kept for a posting that has settled is let go, the walk never reading it again, unless the

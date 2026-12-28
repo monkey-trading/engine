@@ -27,7 +27,10 @@ use crate::custody::sizing::AdaptiveSize;
 use crate::custody::stall::{PollError, Stall};
 use crate::sequencer::Request;
 
+mod count;
 mod event;
+#[cfg(test)]
+mod tests;
 pub use event::{StakingEvent, StakingEventKind};
 
 /// A host-stored cache of the staking scan position. The watcher derives its authoritative
@@ -142,6 +145,7 @@ pub(super) async fn mirror<V: VaultReader>(
     (from, end, release): (u64, BlockLink, Option<BlockRef>),
     (bound, schedule_bound, vote_bound, fault_bound): (bool, bool, bool, bool),
     (turns, remirroring): (Option<alloy::primitives::Address>, bool),
+    sources: &[(engine_core::inputs::InputSource, alloy::primitives::Address)],
 ) -> Result<(), PollError> {
     let (to, block_hash) = (end.number, end.hash);
     if from > to {
@@ -161,12 +165,15 @@ pub(super) async fn mirror<V: VaultReader>(
         }
     };
     // A failed read by hash, one a block, narrows the next window and its reads, as a failed range read does.
-    if let Err(stalled) = confirm_event_blocks(reader, end, &events).await {
-        if matches!(stalled, PollError::Stalled(Stall::Rpc(_))) {
-            range.failed();
+    let times = match confirm_event_blocks(reader, end, &events).await {
+        Ok(times) => times,
+        Err(stalled) => {
+            if matches!(stalled, PollError::Stalled(Stall::Rpc(_))) {
+                range.failed();
+            }
+            return Err(stalled);
         }
-        return Err(stalled);
-    }
+    };
     let staked = |event: &StakingEvent| {
         matches!(
             event.kind,
@@ -199,8 +206,9 @@ pub(super) async fn mirror<V: VaultReader>(
             "the window names a proven fault, but the fault proof contract has not been read to name the vault"
         )));
     }
-    for event in events {
-        mirror_one(tx, event).await?;
+    let inputs = count::window_inputs(reader, tx, end, sources, &events, &times, remirroring).await?;
+    for (event, input) in events.into_iter().zip(inputs) {
+        mirror_one(tx, event, input).await?;
     }
     let version = query(tx, |engine| engine.protocol_version()).await.map_err(PollError::Fatal)?;
     if version >= ProtocolVersion::V27 {
@@ -249,7 +257,8 @@ pub(super) async fn mirror<V: VaultReader>(
 /// reader, and requires each to name the one below it as its parent and the last to be `end`: a block's
 /// hash commits to its parent's, so every event block is then on the chain `end` is on, whatever the
 /// backends that answered. Requires each event's block to be the one there, then reads those blocks again,
-/// each by its hash, and requires the same events as the range read holds there.
+/// each by its hash, and requires the same events as the range read holds there. Returns the time, in seconds,
+/// of each block an event is in, from those headers.
 /// Error cases:
 /// - stalled: a read fails, the headers do not link up to `end`, an event is not on the block there, or the
 ///   reads by hash differ
@@ -257,12 +266,14 @@ async fn confirm_event_blocks<V: VaultReader>(
     reader: &V,
     end: BlockLink,
     events: &[StakingEvent],
-) -> Result<(), PollError> {
-    let Some(lowest) = events.iter().map(|event| event.block).min() else { return Ok(()) };
+) -> Result<BTreeMap<u64, u64>, PollError> {
+    let Some(lowest) = events.iter().map(|event| event.block).min() else { return Ok(BTreeMap::new()) };
+    let mut times = BTreeMap::from([(end.number, end.timestamp)]);
     let hashes = if lowest == end.number {
         BTreeMap::from([(end.number, end.hash)])
     } else {
         let links = reader.headers(lowest, end.number).await.map_err(PollError::rpc)?;
+        times.extend(links.iter().map(|link| (link.number, link.timestamp)));
         let mut run = LinkedRun::new(None, lowest);
         run.extend(end.number, &links, |_| false, |_| true).map_err(PollError::unsettled)?;
         if run.last() != Some((end.number, end.hash)) {
@@ -297,16 +308,21 @@ async fn confirm_event_blocks<V: VaultReader>(
         )));
     }
     debug!(blocks = pinned.len(), events = read.len(), "staking events confirmed by block hash");
-    Ok(())
+    Ok(times)
 }
 
-/// Sequences one event's mirror unless the engine has already credited its chain reference.
-/// The sequencer alerts a refused mirror as `staking_rejected` or `election_rejected` at Critical;
-/// the poll retries it, with the cursor unmoved, on the next pass.
+/// Sequences one event's mirror, naming `input` where the log counts its source, unless the engine has already
+/// credited its chain reference. The sequencer alerts a refused mirror as `staking_rejected`, `election_rejected`,
+/// `mirrored_input_refused` or `trace_horizon_refused` at Critical; the poll retries it, with the cursor unmoved, on
+/// the next pass.
 /// Error cases:
 /// - stalled: the sequencer refused the mirror (it stays uncredited for the retry)
 /// - fatal: the sequencer has stopped
-async fn mirror_one(tx: &mpsc::Sender<Request>, event: StakingEvent) -> Result<(), PollError> {
+async fn mirror_one(
+    tx: &mpsc::Sender<Request>,
+    event: StakingEvent,
+    input: Option<engine_core::inputs::MirroredInput>,
+) -> Result<(), PollError> {
     let span = info_span!("staking", id = %event.chain_ref(), block = event.block, kind = ?event.kind);
     async move {
         let reference = event.chain_ref();
@@ -314,17 +330,15 @@ async fn mirror_one(tx: &mpsc::Sender<Request>, event: StakingEvent) -> Result<(
             debug!("staking event already mirrored");
             return Ok(());
         }
-        let events = submit(tx, event.command()).await?;
-        if events.iter().any(|event| matches!(event, Event::StakingRejected { .. } | Event::ElectionRejected { .. })) {
-            return Err(PollError::Stalled(Stall::Refused(anyhow::anyhow!(
-                "the engine refused staking mirror {}",
-                event.chain_ref()
-            ))));
+        let events = submit(tx, event.command(input)).await?;
+        if let Some(rejection) = events.iter().find_map(|refused| rejection(refused, input.is_some())) {
+            let rejected = anyhow::anyhow!("the engine refused mirror {}: {rejection}", event.chain_ref());
+            return Err(PollError::Stalled(Stall::Rejected(rejected)));
         }
         match &event.kind {
             StakingEventKind::Staked { account, amount }
             | StakingEventKind::UnstakeCompleted { account, amount }
-            | StakingEventKind::Slashed { account, amount } => {
+            | StakingEventKind::Slashed { account, amount, .. } => {
                 info!(%account, amount, "staking event mirrored");
             }
             StakingEventKind::RotationChanged { .. }
@@ -352,6 +366,25 @@ async fn mirror_one(tx: &mpsc::Sender<Request>, event: StakingEvent) -> Result<(
     }
     .instrument(span)
     .await
+}
+
+/// What the engine's `event` says it refused a mirror for, if it refused one: a staking or registry event on its merits,
+/// or a counted event before it acted, which consumed nothing, so the events after it would name a gap. A capped input
+/// refuses a counted event only, as an uncounted one consumes nothing either way. A command the dispute's horizon
+/// refuses applied nothing at all, its event's counter included, so it is retried whatever it mirrors.
+fn rejection(event: &Event, counted: bool) -> Option<String> {
+    Some(match event {
+        Event::TraceHorizonRefused { horizon, .. } => {
+            format!("the command was refused at the dispute's horizon of {horizon} units, and applied nothing")
+        }
+        Event::StakingRejected { reason, .. } => format!("a staking event rejected as {reason:?}"),
+        Event::ElectionRejected { reason, .. } => format!("a registry event rejected: {reason}"),
+        Event::MirroredInputRefused { source, reason, .. } => {
+            format!("the {source}'s event refused before it acted: {reason}")
+        }
+        Event::InputRefused { reason } if counted => format!("a counted event refused before it acted: {reason}"),
+        _ => return None,
+    })
 }
 
 /// The time of block `end`, in milliseconds, from its header.

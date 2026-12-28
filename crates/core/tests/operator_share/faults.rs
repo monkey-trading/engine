@@ -24,7 +24,16 @@ fn penalised(excess: u128, penalty: Penalty) -> Harness {
 /// Mirrors a `FaultProven` naming `member` for turn `turn`, under a chain reference of its own.
 fn prove(h: &mut Harness, member: AccountId, turn: u64) -> Vec<Event> {
     let (block, chain_ref) = (h.log.len() as u64, format!("0xfault:{}", h.log.len()));
-    h.cmd(Command::ProveFault(ProvenFault { member, turn, position: 0, signer_epoch: 1, seq: 42, block, chain_ref }))
+    h.cmd(Command::ProveFault(ProvenFault {
+        member,
+        turn,
+        position: 0,
+        signer_epoch: 1,
+        seq: 42,
+        block,
+        chain_ref,
+        input: None,
+    }))
 }
 
 /// Seats `CANDIDATE` and opens a distribution epoch at the next one's start, staked by `STAKER_A`,
@@ -202,7 +211,8 @@ fn a_member_under_a_daily_turn_is_cut_from_its_turn_taken() {
     let members = vec![SetMember { candidate: member, admin_key: key(), admin_pq_key_id: None, weight: TokenUnits(1) }];
     let effective_at = h.ts + NOTICE_MS;
     let (block, chain_ref) = (h.log.len() as u64, "0xset:1".to_owned());
-    let adoption = RegistryRotationSet { set: 1, epoch: 1, effective_at, quorum: true, members, block, chain_ref };
+    let adoption =
+        RegistryRotationSet { set: 1, epoch: 1, effective_at, quorum: true, members, block, chain_ref, input: None };
     assert!(matches!(h.cmd(Command::AdoptRotationSet(adoption)).last(), Some(Event::RotationSetAdopted { .. })));
     let turn = (0..).find(|turn| boundary(*turn).unwrap() > h.ts + NOTICE_MS + DAY_MS).unwrap();
     let begins = boundary(turn).unwrap();
@@ -216,6 +226,9 @@ fn a_member_under_a_daily_turn_is_cut_from_its_turn_taken() {
         admin_key: key(),
         block,
         chain_ref,
+        release: None,
+        generation: None,
+        input: None,
     };
     assert!(matches!(h.cmd(Command::AssignTurn(assignment)).last(), Some(Event::TurnAssigned { .. })));
     // The close before the boundary opens the epoch the turn runs in, and pays no one.
@@ -277,6 +290,7 @@ fn a_mirror_the_log_contradicts_is_rejected_and_credits_nothing() {
         seq: 42,
         block: 1,
         chain_ref: chain_ref.into(),
+        input: None,
     };
     assert!(matches!(h.cmd(Command::ProveFault(fault("0xonce:1"))).last(), Some(Event::OperatorFaultProven { .. })));
     let since = h.engine.operator_faults().haircuts[&CANDIDATE];

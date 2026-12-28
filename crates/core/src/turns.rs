@@ -41,6 +41,8 @@
 
 mod length;
 pub use length::*;
+mod mirror;
+pub use mirror::{RegistryRotationSet, RegistryTurn};
 mod office;
 mod refused;
 mod retention;
@@ -160,41 +162,6 @@ pub struct TakenTurn {
     pub position: u16,
     /// The taking enclave's release: `keccak256` of its launch measurement and config hash.
     pub release: B256,
-}
-
-/// The schedule's finalised `RotationSetAdopted` event, as the node mirrors it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct RegistryRotationSet {
-    pub set: u32,
-    pub epoch: u64,
-    /// When it takes effect on chain, in milliseconds.
-    pub effective_at: Millis,
-    /// Whether the close reached its quorum, so the snapshot replaced the set.
-    pub quorum: bool,
-    pub members: Vec<SetMember>,
-    /// The finalised Ethereum block the event was mirrored from.
-    pub block: u64,
-    /// `<tx hash>:<log index>`, credited once.
-    pub chain_ref: String,
-}
-
-/// The schedule's finalised `TurnAssigned` event, as the node mirrors it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct RegistryTurn {
-    pub turn: u64,
-    pub set: u32,
-    pub position: u16,
-    pub reason: TurnReason,
-    pub candidate: AccountId,
-    pub admin_key: AccountId,
-    /// The finalised Ethereum block the event was mirrored from.
-    pub block: u64,
-    /// `<tx hash>:<log index>`, credited once.
-    pub chain_ref: String,
 }
 
 impl DailyTurns {
@@ -368,7 +335,7 @@ impl Engine {
     /// ended turn that no later turn in effect superseded is not refused for that, and from `V72` the
     /// set of a turn's first refused assignment is kept for it.
     pub(crate) fn assign_turn(&mut self, assignment: &RegistryTurn, events: &mut Events) {
-        let RegistryTurn { turn, set, position, reason, candidate, admin_key, block, ref chain_ref } = *assignment;
+        let RegistryTurn { turn, set, position, reason, candidate, admin_key, block, ref chain_ref, .. } = *assignment;
         let refusal = self.turns_mirror_refusal(chain_ref, block).or_else(|| {
             let zero = AccountId([0; 20]);
             if candidate == zero || admin_key == zero {

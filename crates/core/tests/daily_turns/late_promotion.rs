@@ -81,6 +81,9 @@ fn a_late_promotion_still_needs_a_key_its_set_names() {
         admin_key: AccountId([0x99; 20]),
         block: h.log.len() as u64,
         chain_ref: "0xturn:stranger".into(),
+        release: None,
+        generation: None,
+        input: None,
     };
     turn_refused(&h.cmd(Command::AssignTurn(stranger)), "does not name candidate");
     assert_eq!(operator_key(&h), key(0));
@@ -105,6 +108,9 @@ fn a_late_promotion_still_needs_seven_days_notice_at_its_mirror() {
         admin_key: AccountId([0x98; 20]),
         block: h.log.len() as u64,
         chain_ref: "0xturn:new-key".into(),
+        release: None,
+        generation: None,
+        input: None,
     };
     turn_refused(&h.cmd(Command::AssignTurn(promotion)), "less than seven days before the turn applies");
     assert_eq!(operator_key(&h), key(0));
@@ -174,6 +180,9 @@ fn refused_draw(earlier: bool) -> (Harness, u64) {
         admin_key: AccountId([0x99; 20]),
         block: h.log.len() as u64,
         chain_ref: "0xturn:stranger-draw".into(),
+        release: None,
+        generation: None,
+        input: None,
     };
     turn_refused(&h.cmd(Command::AssignTurn(stranger)), "does not name candidate");
     h.advance_to(boundary(turn).unwrap() + DAY_MS + 600_000);
@@ -251,6 +260,9 @@ fn stranger_draw(h: &mut Harness, set: u32, turn: u64) -> Vec<Event> {
         admin_key: AccountId([0x99; 20]),
         block: h.log.len() as u64,
         chain_ref: format!("0xturn:stranger-draw:{turn}"),
+        release: None,
+        generation: None,
+        input: None,
     };
     h.cmd(Command::AssignTurn(stranger))
 }
@@ -310,7 +322,7 @@ fn an_installation_ends_the_record_of_refused_draws() {
     let (mut h, _) = refused_from_another_set(ProtocolVersion::V72, false);
     assert!(!h.engine.daily_turns().refused.is_empty());
     let (block, chain_ref) = (h.log.len() as u64, "0xoff".to_owned());
-    h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: false, block, chain_ref });
+    h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: false, block, chain_ref, input: None });
     h.advance(DAY_MS);
     let (block, chain_ref) = (h.log.len() as u64, "0xinstall".to_owned());
     let installation = engine_core::election::RegistryInstallation {
@@ -319,6 +331,8 @@ fn an_installation_ends_the_record_of_refused_draws() {
         admin_pq_key_id: None,
         block,
         chain_ref,
+        release: None,
+        input: None,
     };
     let events = h.cmd(Command::InstallOperator(installation));
     assert!(matches!(events.last(), Some(Event::OperatorInstalled { .. })), "{events:?}");

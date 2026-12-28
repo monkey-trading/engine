@@ -367,4 +367,5 @@ mod slow_poster;
 
 mod reorg;
 
+mod inputs;
 mod v3;

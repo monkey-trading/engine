@@ -19,6 +19,12 @@ pub(super) enum Polled {
 
 /// What a refused stamp is logged under: trusted time alerts it, so it raises no alert of its own.
 const REFUSED: &str = "custody_stamp_refused";
+/// What a mirrored event the engine rejected is logged under: the sequencer pages the rejection itself
+/// (`staking_rejected`, `election_rejected`, `mirrored_input_refused`), so it raises no alert of its own.
+const REJECTED: &str = "custody_mirror_rejected";
+
+/// The field that keeps the input counters' init's stall alerts apart from the poll's, which carry none.
+const INIT_STAGE: &str = "input_counters";
 
 /// An uninterrupted run of stalled polls.
 struct StallEpisode {
@@ -49,6 +55,9 @@ pub(super) enum Stall {
     /// The sequencer refused a deposit's stamp, as it does until trusted time admits one, which
     /// trusted time alerts itself.
     Refused(anyhow::Error),
+    /// The engine rejected a mirrored staking, registry, schedule, vote or fault event, which the sequencer
+    /// pages itself; the next poll retries it.
+    Rejected(anyhow::Error),
 }
 
 impl PollError {
@@ -72,25 +81,26 @@ impl Stall {
     /// What stopped the poll.
     pub(super) fn error(&self) -> &anyhow::Error {
         match self {
-            Stall::Rpc(e) | Stall::Unsettled(e) | Stall::Inconsistent(e) | Stall::Refused(e) => e,
+            Stall::Rpc(e) | Stall::Unsettled(e) | Stall::Inconsistent(e) | Stall::Refused(e) | Stall::Rejected(e) => e,
         }
     }
 
-    /// The alert this stall raises, or for a refused stamp the name it is logged under, so a
-    /// repeat of the same stall stays quiet.
+    /// The alert this stall raises, or for a refused stamp or a rejected mirror the name it is logged
+    /// under, so a repeat of the same stall stays quiet.
     pub(super) fn alert(&self) -> &'static str {
         match self {
             Stall::Rpc(_) => "custody_rpc_failed",
             Stall::Unsettled(_) => "custody_chain_unsettled",
             Stall::Inconsistent(_) => "custody_chain_inconsistent",
             Stall::Refused(_) => REFUSED,
+            Stall::Rejected(_) => REJECTED,
         }
     }
 
     /// Raises the alert: a Warning when a retry may clear it (a stall that lasts escalates
     /// separately), Critical when it contradicts the configuration or the cursor. A refused stamp
-    /// only logs, since trusted time alerts it. The block goes in the message, so the alert's key
-    /// is its kind alone.
+    /// only logs, since trusted time alerts it, and so does a rejected mirror, which the sequencer
+    /// pages. The block goes in the message, so the alert's key is its kind alone.
     pub(super) fn raise(&self, next_block: u64) {
         match self {
             Stall::Rpc(e) | Stall::Unsettled(e) => {
@@ -98,6 +108,40 @@ impl Stall {
             }
             Stall::Inconsistent(e) => error!(alert = self.alert(), "deposits paused at block {next_block}: {e:#}"),
             Stall::Refused(e) => info!(next_block, "deposits wait for trusted time: {e:#}"),
+            Stall::Rejected(e) => warn!(next_block, "the staking mirror stops at an event the engine rejected: {e:#}"),
+        }
+    }
+}
+
+impl Stall {
+    /// Raises the alert of a stall of the input counters' init (`evm::inputs::init`), at `raise`'s level, under
+    /// field `stage`, so its episode is apart from the poll's, which goes on; whether the staking mirror goes on with
+    /// it is `mirrors`, as it does but on a fresh log.
+    pub(super) fn raise_init(&self, mirrors: bool) {
+        let (alert, mirror) = (self.alert(), if mirrors { "goes on" } else { "waits for them" });
+        match self {
+            Stall::Rpc(e) | Stall::Unsettled(e) => {
+                warn!(alert, stage = INIT_STAGE, "the input counters wait, and the staking mirror {mirror}: {e:#}")
+            }
+            Stall::Inconsistent(e) => {
+                error!(alert, stage = INIT_STAGE, "the input counters wait, and the staking mirror {mirror}: {e:#}")
+            }
+            Stall::Refused(e) | Stall::Rejected(e) => info!("the input counters wait: {e:#}"),
+        }
+    }
+
+    /// Ends the episode of `alert`, which `raise_init` raised, once the input counters are recorded.
+    pub(super) fn resolve_init(alert: &'static str) {
+        if alert != REFUSED && alert != REJECTED {
+            info!(alert_resolved = alert, stage = INIT_STAGE, "the input counters are recorded");
+        }
+    }
+
+    /// Ends every episode `raise_init` can open, as at the first poll after a start that finds the counters recorded,
+    /// whose earlier process may have left one open.
+    pub(super) fn resolve_init_all() {
+        for alert in ["custody_rpc_failed", "custody_chain_unsettled", "custody_chain_inconsistent"] {
+            Stall::resolve_init(alert);
         }
     }
 }
@@ -106,7 +150,8 @@ impl StallEpisode {
     /// Resolves each alert the episode raised, now that a read has gone through.
     fn resolve(&self) {
         let escalated = self.escalated.then_some("custody_deposits_stalled");
-        for alert in self.raised.iter().copied().filter(|alert| *alert != REFUSED).chain(escalated) {
+        let logged_only = |alert: &&str| *alert != REFUSED && *alert != REJECTED;
+        for alert in self.raised.iter().copied().filter(logged_only).chain(escalated) {
             info!(alert_resolved = alert, "vault deposits are read again");
         }
     }

@@ -5,6 +5,7 @@ use crate::bounds::{
     MAX_CONTRACT_CODE_BYTES, MAX_QUOTE_SOURCES, MAX_REFERENCE_BYTES, MAX_SOURCE_NAME_BYTES, check_bytes, check_count,
 };
 use crate::command::Command;
+use crate::governance::MAX_PROPOSAL_BYTES;
 use crate::price::SourceQuote;
 
 impl Command {
@@ -27,7 +28,10 @@ impl Command {
             Command::InstallOperator(installation) => staking(&installation.chain_ref),
             Command::AdoptRotationSet(adoption) => staking(&adoption.chain_ref),
             Command::AssignTurn(assignment) => staking(&assignment.chain_ref),
-            Command::PassProposal(passed) => staking(&passed.chain_ref),
+            Command::PassProposal(passed) => staking(&passed.chain_ref).or_else(|| {
+                let bytes = passed.command_bytes.as_ref().map_or(0, |bytes| bytes.len());
+                check_count("bytes in a proposal's command", bytes, MAX_PROPOSAL_BYTES).err()
+            }),
             Command::ProveFault(fault) => staking(&fault.chain_ref),
             _ => None,
         }

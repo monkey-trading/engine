@@ -5,7 +5,7 @@
 # 2026-11-14 (#436), and for #1175 the operator schedule's heartbeat rule on 2026-11-21 and its other
 # values and the parameter vote's on 2026-11-22.
 # deploy-and-rollback.md uses them: "Deploy the contracts", "Deploy the rotation contracts" and "Deploy the bond
-# escrow" for the contracts' constructors, and steps 9 and 10 of "First deployment" for `init-emissions` and
+# escrow" for the contracts' constructors, and steps 8 and 9 of "First deployment" for `init-emissions` and
 # `init-staking`.
 # A test (`tests/production_deployment.rs`) holds each value to the decision and the runbook's
 # commands to this file.
@@ -17,7 +17,7 @@
 # 00:00:00 UTC on the day restricted mainnet trading opens. The minter takes it in seconds and mints no
 # more than the emissions released since, and the trading server accepts only an emission schedule that
 # starts here. Settle it before the minter deploys: if it passes before `init-emissions` is sequenced,
-# emissions start only from a new deployment (deploy-and-rollback.md, "First deployment" step 9). Sign
+# emissions start only from a new deployment (deploy-and-rollback.md, "First deployment" step 8). Sign
 # both initialisations before it, and never reset it (#36): a start before trading opens cancels each
 # idle period's budget for good.
 start = "2027-01-01T00:00:00Z" # OWNER: 00:00:00 UTC on the day restricted mainnet trading opens
@@ -44,8 +44,8 @@ stamp_tolerance = 900 # 15 minutes
 challenge_window = 3600 # 60 minutes
 young_cap_bps = 1000 # 10% of the vault's USDC per rolling 24 hours
 young_for = 86400 # 1 day
-# The vault's last constructor argument is the list of its dispute contracts, which names the launch `FaultProof` at its
-# planned address and has no value here.
+# The vault's last constructor argument is the list of its dispute contracts, which names the launch `FaultProof` and
+# `InputProof` at their planned addresses and has no value here.
 
 # The `MonkeyMinter` constructor, which deploys the MONKEY token: the timelock, `period_budget`, and
 # `start` in seconds since the Unix epoch. The minter never mints more, in total, than the schedule from
@@ -146,7 +146,7 @@ maximum = 4
 # `ParameterVote`'s constructor: how long a proposal takes votes on the normal path, whose change applies
 # seven days after the log records it, and on the fast path, whose restriction applies at once, in seconds.
 # The schedule creates a governance record as it deploys, and the timelock records this vote and the
-# `FaultProof` in it once ("Deploy the rotation contracts", step 7), from their deployed addresses: no value
+# `FaultProof` in it once ("Deploy the rotation contracts", step 8), from their deployed addresses: no value
 # here. A trading server binds the vote and fault proof contracts it mirrors to that record.
 [parameter_vote]
 normal_window = 259200 # 3 days
@@ -175,6 +175,15 @@ halving_period = 2592000 # 30 days
 [availability]
 deadline = 7200 # 2 hours
 gas_rate = 64 # USDC base units per calldata byte, about $67 a MiB
+
+# `InputProof`'s constructor, after the vault (deploy-and-rollback.md, "Deploy the rotation contracts" step 7): the
+# allowed lag, the seconds before a checkpoint's stamp by which the checkpoint must count every event a contract the
+# engine mirrors emitted. The contract takes 3,600 (an hour) to 604,800 (7 days), and the value cannot change once it
+# is deployed. A node naming the contract in `[checkpoints] input_proof` reads the lag at each start and holds back a
+# checkpoint from 10 minutes before an event it has not consumed would pass the lag. An interim value until the
+# watcher calibration (#1683) sets it.
+[input_proof]
+allowed_lag = 43200 # 12 hours
 
 # The vault's ML-DSA-65 verifier as deployed ("Deploy the contracts", step 2): each part's address and the commit of
 # `main` that built it. A repoint's reviewer builds each part the repoint keeps at the commit recorded here, and

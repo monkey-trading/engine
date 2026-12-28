@@ -217,7 +217,7 @@ fn source_after(change: fn(&mut Harness)) -> Result<(), String> {
 /// Mirrors the registry turning rotation on or off in `block`, and the mirror's frontier completing it.
 fn switch(h: &mut Harness, enabled: bool, block: u64) {
     let chain_ref = format!("0xrotation:{enabled}:{block}");
-    h.cmd(Command::SwitchRotation { enabled, election_cancelled: false, block, chain_ref });
+    h.cmd(Command::SwitchRotation { enabled, election_cancelled: false, block, chain_ref, input: None });
     let block_hash = B256::repeat_byte(block as u8);
     h.cmd(Command::StakingProgress { block, block_hash, block_time: None, named_turn: None });
 }
@@ -250,6 +250,11 @@ fn a_source_whose_carry_would_lose_state_builds_no_parts() {
                     command,
                     block: 9,
                     chain_ref: "0xvote:9".into(),
+                    set: None,
+                    yes_weight: None,
+                    total_weight: None,
+                    command_bytes: None,
+                    input: None,
                 };
                 let events = h.cmd(Command::PassProposal(Box::new(passed)));
                 assert!(matches!(events.last(), Some(Event::ProposalScheduled { .. })), "{events:?}");

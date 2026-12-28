@@ -95,7 +95,13 @@ fn legacy_staking_references_need_genuine_seals_before_writable_recovery() {
         &ClientAuth::Unsigned,
         ProtocolVersion::V25,
         genesis.clone(),
-        vec![Command::Stake { account, amount: TokenUnits(500), block: 10, chain_ref: "original-stake".into() }],
+        vec![Command::Stake {
+            account,
+            amount: TokenUnits(500),
+            block: 10,
+            chain_ref: "original-stake".into(),
+            input: None,
+        }],
     );
     // A release from before the journal wrote the logs this test stands for.
     let original = crate::test_support::without_journal(log_entries(&original_dir));

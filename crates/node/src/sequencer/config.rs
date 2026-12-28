@@ -90,4 +90,29 @@ pub struct SequencerConfig<'a> {
     /// custody watcher: the node records `governance` and `fault_proof` only while it names no others. `None`
     /// records them unchecked.
     pub(crate) governance_record: Option<tokio::sync::watch::Receiver<crate::custody::GovernanceRecord>>,
+    /// What holds a checkpoint near the allowed lag of `[checkpoints] input_proof` (`checkpoints::inputs`).
+    pub(crate) inputs: InputHold,
+}
+
+/// What the input hold reads beside the engine (`checkpoints::inputs`).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct InputHold {
+    /// Whether a checkpoint waits for the log's input counters, as every trading server's does, its custody watcher
+    /// recording them; a sequencer with no watcher, as a test's, signs without them.
+    pub(crate) awaited: bool,
+    /// The allowed lag `[checkpoints] input_proof` names, past which a proof strikes a checkpoint that leaves an
+    /// event out: a checkpoint near it is held. `None` holds none for it.
+    pub(crate) lag: Option<Duration>,
+    /// The block time the deposit watcher's scan has read through, which bounds the vault's unconsumed deposits.
+    pub(crate) scanned: crate::custody::ScanTime,
+    /// The contracts the input proof resolves each source to, which the deposit watcher reads with a lag.
+    pub(crate) provable: crate::custody::ProvableSources,
+}
+
+impl InputHold {
+    /// A trading server's hold, which awaits the counters, for `lag`, read beside the block time the deposit watcher
+    /// publishes.
+    pub(crate) fn new(lag: Option<Duration>) -> Self {
+        InputHold { awaited: true, lag, ..Default::default() }
+    }
 }

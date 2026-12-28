@@ -70,9 +70,11 @@ pub(super) async fn replacement_update(
     let reference = replacement.reference();
     let current =
         query(tx, move |engine| engine.recorded_deposit(&reference).cloned()).await.map_err(PollError::Fatal)?;
-    let replacement_reversed_at_seq = match current {
-        None => None,
-        Some(recorded) if recorded.status == DepositStatus::Reversed => Some(recorded.updated_at_seq),
+    let (replacement, replacement_reversed_at_seq) = match current {
+        None => (replacement, None),
+        Some(recorded) if recorded.status == DepositStatus::Reversed => {
+            (as_recorded(&replacement, &recorded.receipt), Some(recorded.updated_at_seq))
+        }
         Some(_) => return Err(PollError::inconsistent(anyhow!("a replacement receipt is live beside its orphan"))),
     };
     Ok(DepositUpdate::Replace {
@@ -81,4 +83,16 @@ pub(super) async fn replacement_update(
         replacement,
         replacement_reversed_at_seq,
     })
+}
+
+/// `canonical` as the engine records `recorded`, the receipt at its reference: without its vault event where the
+/// engine recorded the receipt without one, before the scan read events (`receipt_events`), so a transition names
+/// the receipt the engine holds.
+pub(in crate::custody::evm) fn as_recorded(canonical: &DepositReceipt, recorded: &DepositReceipt) -> DepositReceipt {
+    DepositReceipt { event: canonical.event.filter(|_| recorded.event.is_some()), ..canonical.clone() }
+}
+
+/// Whether `canonical`, as the scan read it, is the receipt the engine records as `recorded` (`as_recorded`).
+pub(in crate::custody::evm) fn holds(canonical: &DepositReceipt, recorded: &DepositReceipt) -> bool {
+    as_recorded(canonical, recorded) == *recorded
 }

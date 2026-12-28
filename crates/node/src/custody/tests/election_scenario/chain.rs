@@ -25,6 +25,8 @@ mod abi;
 pub(super) use abi::*;
 pub(super) mod availability;
 pub(super) use availability::Deployed as AvailabilityContracts;
+mod disputes;
+pub(super) use disputes::INPUT_LAG_SECS;
 mod proxies;
 pub(super) use proxies::proxies;
 mod registration;
@@ -66,6 +68,8 @@ pub(super) struct Chain {
     pub(super) fault_proof: Option<(Address, engine_core::operator_faults::Penalty)>,
     /// The `FaultProof` the vault names as its dispute contract at its deployment, which strikes and slashes.
     pub(super) dispute_fault_proof: Address,
+    /// The `InputProof` the vault names beside it, at `INPUT_LAG_SECS`.
+    pub(super) input_proof: Address,
     /// The tag the custody watcher's staking mirror and the vault's readers take as final: the head,
     /// or on a chain started with `start_with_trailing_finality`, Anvil's finalized block.
     pub(super) release_tag: FinalityTag,
@@ -158,16 +162,17 @@ impl Chain {
         let signer = Address::from(enclave.address());
         let (tolerance, _, cap, young, _) =
             crate::test_support::checkpoint_terms(crate::test_support::WARPED_STAMP_TOLERANCE);
-        // The fault proof names the vault the next deployment makes, which names it among its dispute contracts.
+        // The dispute contracts name the vault the deployment after them makes, which names them: the fault proof and
+        // the input proof take the two nonces before the vault's, and the availability plan follows the vault.
         let nonce: U64 = provider.request("eth_getTransactionCount", (from, "pending")).await.unwrap();
-        let vault_at = from.create(nonce.to::<u64>() + 1);
-        let plan = availability::Plan::at(with_availability, from, nonce.to());
+        let plan = availability::Plan::at(with_availability, from, nonce.to::<u64>() + 1);
         let terms = (tolerance, window, cap, young, plan.holds);
-        let fault_proof =
-            deploy(&provider, from, "FaultProof.sol/FaultProof.json", &(vault_at,).abi_encode_params()).await;
+        let (vault_at, fault_proof, input_proof) = disputes::deploy_disputes(&provider, from).await;
         let verifiers = (pq_verifier, crate::checkpoints::scenario::exit_verifier_blueprint(&provider).await);
+        let mut disputes = plan.disputes(fault_proof);
+        disputes.push(input_proof);
         // The verifiers and the exit's timings, static tuples, encode as their members in a row.
-        let args = (usdc, signer, signer_pq, verifiers, governance, from, exit, terms, plan.disputes(fault_proof));
+        let args = (usdc, signer, signer_pq, verifiers, governance, from, exit, terms, disputes);
         let vault = deploy(&provider, from, "Vault.sol/Vault.json", &args.abi_encode_params()).await;
         assert_eq!(vault, vault_at, "the vault the fault proof names");
         let availability = plan.deploy(&provider, from, (vault, usdc)).await;
@@ -196,6 +201,7 @@ impl Chain {
             vote: None,
             fault_proof: None,
             dispute_fault_proof: fault_proof,
+            input_proof,
             release_tag,
             carry: None,
             hybrid_operator: false,

@@ -21,6 +21,14 @@ use crate::watch::prove::artefact;
 use crate::watch::prove::state::{Proof, Stage};
 use crate::watch::prove::{FILL_GAS, LAND_EVERY, LAND_WAIT, Prover, RESEND_AFTER, STUCK_AFTER};
 
+/// The dispute contract a proof's transactions go to: `FaultProof`, or `InputProof` for an input proof
+/// (`prove::inputs`). Each keeps its own proof and reward of a signer epoch, and pages under its own name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Dispute {
+    Fault,
+    Inputs,
+}
+
 /// What became of a kept transaction.
 pub(super) enum Kept {
     /// Its nonce is used, as the voted mined nonce at the agreed block shows, by one of its hashes or by another
@@ -95,7 +103,7 @@ impl Prover {
     /// What became of `sent`, kept from an earlier poll, at the agreed block `now`'s. While its nonce is unused it is
     /// sent again every `RESEND_AFTER`; past `STUCK_AFTER` it is `Blocked` behind a nonce no kept transaction holds, or
     /// else signed again at its nonce with higher fees the account can pay, kept in its place by `replace`, and, when
-    /// `pages`, the epoch's proof pages as failed.
+    /// `pages` names a dispute contract, the epoch's proof to it pages as failed.
     /// Error cases:
     /// - the mined nonce has no quorum, or the progress cannot be kept
     pub(super) async fn pending(
@@ -104,7 +112,7 @@ impl Prover {
         now: &Observed,
         epoch: u64,
         sent: &Sent,
-        pages: bool,
+        pages: Option<Dispute>,
     ) -> anyhow::Result<Kept> {
         let mined = chain.mined_nonce(now.at, self.account.address).await?;
         if mined > sent.nonce {
@@ -144,10 +152,10 @@ impl Prover {
                     )
                 }
             };
-            if pages {
-                self.fail(epoch, &why);
-            } else {
-                warn!(epoch, transaction = %sent.hash, "{why}");
+            match pages {
+                Some(Dispute::Fault) => self.fail(epoch, &why),
+                Some(Dispute::Inputs) => self.fail_inputs(epoch, &why),
+                None => warn!(epoch, transaction = %sent.hash, "{why}"),
             }
             return Ok(Kept::Waiting);
         }
@@ -173,17 +181,28 @@ impl Prover {
         sent: &Sent,
     ) -> anyhow::Result<Option<Sent>> {
         let Some(replaced) = self.repriced(chain, now, sent).await? else { return Ok(None) };
-        let held = self.epoch(epoch);
-        if let Some(Stage::Committing { sent: slot } | Stage::Striking { sent: slot }) =
-            held.proof.as_mut().map(|proof| &mut proof.stage)
-            && slot.hash == sent.hash
-        {
-            *slot = replaced.clone();
-        }
-        if let Some(slot) = held.reward.as_mut().and_then(|reward| reward.settle.as_mut())
-            && slot.hash == sent.hash
-        {
-            *slot = replaced.clone();
+        // The epoch's fault and input proofs and rewards, whichever holds the transaction.
+        let fault = self
+            .proofs
+            .epochs
+            .get_mut(&epoch)
+            .map(|held| (held.proof.as_mut().map(|p| &mut p.stage), held.reward.as_mut()));
+        let inputs = self
+            .proofs
+            .inputs
+            .get_mut(&epoch)
+            .map(|held| (held.proof.as_mut().map(|p| &mut p.stage), held.reward.as_mut()));
+        for (stage, reward) in fault.into_iter().chain(inputs) {
+            if let Some(Stage::Committing { sent: slot } | Stage::Striking { sent: slot }) = stage
+                && slot.hash == sent.hash
+            {
+                *slot = replaced.clone();
+            }
+            if let Some(slot) = reward.and_then(|reward| reward.settle.as_mut())
+                && slot.hash == sent.hash
+            {
+                *slot = replaced.clone();
+            }
         }
         self.save()?;
         if let Err(e) = self.broadcast(chain, &replaced).await {

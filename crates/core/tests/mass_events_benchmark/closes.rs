@@ -87,9 +87,10 @@ fn staking_epoch_close(units: bool) {
     let end = book.h.engine.staking().expect("staking is initialised").config.epoch_end(0);
     // Periods end every ten minutes, the epoch between two of them, and the first command after each
     // finalises it. From `V75` an epoch also waits for the staking mirror's finalised frontier to pass its
-    // end, which the node's watcher reports.
+    // end, which the node's watcher reports, and from `V121` stamps no earlier than the end's block time.
     book.h.advance_to(end - 1);
     book.apply(Command::Tick);
+    book.h.advance_to(end);
     let frontier = Command::StakingProgress {
         block: 1,
         block_hash: B256::repeat_byte(1),
@@ -98,7 +99,6 @@ fn staking_epoch_close(units: bool) {
     };
     let events = book.apply(frontier);
     assert!(events.is_empty(), "{events:?}");
-    book.h.advance_to(end);
     if units {
         let name = "mass_staking_epoch_close";
         let stepped = unit_reads(name, copy(&book.h.engine), (end, Command::Tick), Phase::StakingClose);

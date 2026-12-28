@@ -134,6 +134,11 @@ fn a_refused_due_change_alerts_though_its_command_pays_queued_withdrawals() {
         command: Some(doubled),
         block: 12,
         chain_ref: "0x09:0".into(),
+        set: None,
+        yes_weight: None,
+        total_weight: None,
+        command_bytes: None,
+        input: None,
     };
     let events = sequenced(&mut seq, Command::PassProposal(Box::new(passed)));
     // Its own command pays sixteen more, leaving the tick ahead of the change sixteen and the change eight.
@@ -251,6 +256,11 @@ fn voted_relistings_that_retire_a_benchmark_end_its_alerts() {
             command: Some(relist),
             block: 12 + proposal,
             chain_ref,
+            set: None,
+            yes_weight: None,
+            total_weight: None,
+            command_bytes: None,
+            input: None,
         };
         let events = seq.sequence(Command::PassProposal(Box::new(passed))).unwrap().expect("admitted");
         let Some(Event::ProposalScheduled { applies_at: at, .. }) = events.last().cloned() else {
@@ -317,6 +327,11 @@ fn a_voted_ceiling_adoption_waiting_for_its_time_is_listed_with_it() {
         command: Some(adoption),
         block: 12,
         chain_ref: "0x0b:0".into(),
+        set: None,
+        yes_weight: None,
+        total_weight: None,
+        command_bytes: None,
+        input: None,
     };
     let events = seq.sequence(Command::PassProposal(Box::new(passed))).unwrap().expect("admitted");
     let Some(Event::ProposalScheduled { applies_at, .. }) = events.last().cloned() else { panic!("{events:?}") };
@@ -347,6 +362,11 @@ fn pass_raise_on(seq: &mut Sequencer, market: u32, proposal: u64) -> (Millis, Ve
         command: Some(raise),
         block: 12,
         chain_ref: format!("0x{proposal:02x}:0"),
+        set: None,
+        yes_weight: None,
+        total_weight: None,
+        command_bytes: None,
+        input: None,
     };
     let events = seq.sequence(Command::PassProposal(Box::new(passed))).unwrap().expect("admitted");
     let Some(Event::ProposalScheduled { applies_at, .. }) = events.last().cloned() else { panic!("{events:?}") };
@@ -362,8 +382,13 @@ fn rotation_on(seq: &mut Sequencer) {
 
 /// Turns rotation on in the log.
 fn switch_on(seq: &mut Sequencer) {
-    let switch =
-        Command::SwitchRotation { enabled: true, election_cancelled: false, block: 11, chain_ref: "0x01:0".into() };
+    let switch = Command::SwitchRotation {
+        enabled: true,
+        election_cancelled: false,
+        block: 11,
+        chain_ref: "0x01:0".into(),
+        input: None,
+    };
     let events = seq.sequence(switch).unwrap().expect("admitted");
     assert!(matches!(events.last(), Some(Event::RotationSwitched { .. })), "{events:?}");
 }
@@ -377,7 +402,16 @@ pub(super) fn adopt_set(seq: &mut Sequencer, effective_at: Millis) {
         weight: TokenUnits(1),
     };
     let (members, chain_ref) = (vec![member], "0x01:1".to_owned());
-    let set = RegistryRotationSet { set: 1, epoch: 1, effective_at, quorum: true, members, block: 11, chain_ref };
+    let set = RegistryRotationSet {
+        set: 1,
+        epoch: 1,
+        effective_at,
+        quorum: true,
+        members,
+        block: 11,
+        chain_ref,
+        input: None,
+    };
     let events = seq.sequence(Command::AdoptRotationSet(set)).unwrap().expect("admitted");
     assert!(matches!(events.last(), Some(Event::RotationSetAdopted { .. })), "{events:?}");
 }

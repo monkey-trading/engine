@@ -37,7 +37,7 @@ use prometheus_client::registry::Registry;
 const PRICES_REJECT_REASONS: [&str; 6] =
     ["unknown_market", "malformed_quote", "quote_ahead", "market_closed", "contract_not_taken", "other"];
 /// Every custody receipt rejection reason; see `deposit_reject_kind`.
-const DEPOSIT_REJECT_KINDS: [&str; 7] = [
+const DEPOSIT_REJECT_KINDS: [&str; 8] = [
     "protocol_not_active",
     "invalid_receipt",
     "invalid_amount",
@@ -45,6 +45,7 @@ const DEPOSIT_REJECT_KINDS: [&str; 7] = [
     "unknown_receipt",
     "conflicting_receipt",
     "settled_receipt",
+    "invalid_receipt_event",
 ];
 /// Every delivery outcome of an alert page.
 const DELIVERY_OUTCOMES: [&str; 3] = ["sent", "failed", "dropped"];
@@ -332,7 +333,11 @@ impl Metrics {
             .flat_map(|event| REJECT_KINDS.map(|reason| (*event, reason)))
             .chain(DEPOSIT_REJECT_KINDS.map(|reason| ("custody_deposit_rejected", reason)))
             .chain(PRICES_REJECT_REASONS.map(|reason| ("prices_rejected", reason)))
-            .chain([("admin_rejected", "other"), ("corporate_action_failed", "other")]);
+            .chain([
+                ("admin_rejected", "other"),
+                ("corporate_action_failed", "other"),
+                ("mirrored_input_refused", "other"),
+            ]);
         rejections.for_each(|(event, reason)| {
             let _ = metrics.rejections.get_or_create(&RejectionLabels { event, reason });
         });
@@ -404,6 +409,9 @@ impl Metrics {
             Event::OperatorFaultRefused { .. } => {
                 rejection("operator_fault_refused", "other");
             }
+            Event::MirroredInputRefused { .. } => {
+                rejection("mirrored_input_refused", "other");
+            }
             Event::CustodyDepositRejected { reason, .. } => {
                 rejection("custody_deposit_rejected", deposit_reject_kind(reason));
             }
@@ -448,6 +456,7 @@ fn deposit_reject_kind(reason: &DepositReject) -> &'static str {
         DepositReject::UnknownReceipt => "unknown_receipt",
         DepositReject::ConflictingReceipt => "conflicting_receipt",
         DepositReject::SettledReceipt => "settled_receipt",
+        DepositReject::InvalidReceiptEvent => "invalid_receipt_event",
     }
 }
 

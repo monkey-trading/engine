@@ -49,7 +49,8 @@ approval, and an approval for one step does not cover the next.
   the launch vault's checkpoints, and nothing is minted twice.
 - **The minter's limit.** The minter limits the total that it mints to the emissions released by the
   block's time. That limit counts what both vaults' claims minted. Claims pause from the retirement
-  of the alpha's signer in step 8 until the launch log's first checkpoint in step 11.
+  of the alpha's signer in step 8 until the launch log's first checkpoint in step 11. The launch
+  trading server signs that checkpoint once it has mirrored the stakes again.
 - **Emission periods before the launch log allocate nothing.** The period that the alpha was in at
   its final checkpoint, and every period until the launch log's first instruction after its genesis,
   allocate no MONKEY. Their budgets are cancelled. The halving schedule continues from the alpha's
@@ -65,9 +66,9 @@ approval, and an approval for one step does not cover the next.
   checkpoint, so anyone who verifies the launch log needs the alpha's whole log.
 - **Contracts.** `MonkeyToken`, `MonkeyMinter`, `Staking`, `OperatorRegistry`, the timelock,
   `SeedReceiver`, `SeedRelay` and `RegistryLens` are kept. The launch vault is deployed, with its
-  exit verifier and checkpoint store. New `LogHeads`, `OperatorSchedule`, `ParameterVote`,
-  `FaultProof` and `BondEscrow` contracts are deployed for it. The alpha's contracts stay on chain.
-  The console must show only the launch contracts.
+  exit verifier, checkpoint store and deposit counter. New `LogHeads`, `OperatorSchedule`,
+  `ParameterVote`, `FaultProof`, `InputProof` and `BondEscrow` contracts are deployed for it. The
+  alpha's contracts stay on chain. The console must show only the launch contracts.
 - **Dispute contracts.** `Staking` accepts reservations and slashes only from the dispute contracts
   of the vault that the registry follows (`isDisputeContract`). The alpha's vault names none. When
   batch B moves the registry to the launch vault, the alpha's vault stops being asked, and the
@@ -92,6 +93,7 @@ export SCHEDULE=0x...          # the launch schedule: custody.evm.staking.regist
 export RECORD=0x...            # its governance record: cast call $SCHEDULE 'governanceRecord()(address)'
 export VOTE=0x...              # the launch ParameterVote: custody.evm.staking.registry.vote.contract
 export FAULT_PROOF=0x...       # the launch FaultProof: custody.evm.staking.registry.fault_proof.contract
+export INPUT_PROOF=0x...       # the launch InputProof: checkpoints.input_proof
 export BOND_ESCROW=0x...       # the launch BondEscrow, which holds challenge bonds for the launch vault's disputes
 export HOLDS=0x...             # the launch CheckpointHolds: cast call $STORE 'holds()(address)'
 export AVAILABILITY=0x...      # the launch Availability: availability.contract
@@ -194,15 +196,17 @@ First deploy the launch vault's ML-DSA-65 verifier from another account, as step
 account, deploy the exit verifier's blueprint, as step 3 there describes. Then, from one deployer
 account, deploy these in this order:
 
-1. `Vault` on real USDC, which creates its exit verifier from the blueprint and its checkpoint
-   store, with the checkpoint store's terms and its dispute contracts as its last two arguments;
+1. `Vault` on real USDC, with the checkpoint store's terms and its dispute contracts as its last
+   two arguments. The vault creates its exit verifier from the blueprint, its checkpoint store and
+   its deposit counter;
 2. `CheckpointHolds` over the launch vault;
 3. `LogHeads` for the launch vault;
 4. `OperatorSchedule` over the kept registry, the kept `SeedReceiver` and the new `LogHeads`;
 5. `ParameterVote` over the new schedule;
 6. `FaultProof` for the launch vault;
-7. `BondEscrow` for the launch vault on real USDC;
-8. `Availability` over the launch vault and the escrow.
+7. `InputProof` for the launch vault, with the allowed lag;
+8. `BondEscrow` for the launch vault on real USDC;
+9. `Availability` over the launch vault and the escrow.
 
 Plan the addresses with `cast compute-address`. Use the constructor values that these sections give:
 
@@ -232,12 +236,16 @@ They are the tuple `(900,3600,1000,86400,$HOLDS)` from `[vault]` in
 - the planned address of the vault's holds.
 
 The last argument is the list of dispute contracts that the vault names. It holds the launch
-`FaultProof` and `Availability`, written `"[$FAULT_PROOF,$AVAILABILITY]"`. Their addresses and the
-holds' address are planned with the others, so they are known before the vault deploys.
+`FaultProof`, `InputProof` and `Availability`, written `"[$FAULT_PROOF,$INPUT_PROOF,$AVAILABILITY]"`.
+Their addresses and the holds' address are planned with the others, so they are known before the
+vault deploys.
 
 The vault creates its exit verifier at its CREATE nonce 1, and its checkpoint store at nonce 2,
-where the trading server will look for the store. Check that each is at the address that the vault
-names, and that the store holds the terms:
+where the trading server will look for the store. It creates its deposit counter, `DepositInputs`,
+at nonce 3. The deposit counter keeps a count and a running hash of the vault's deposits. The input
+proof holds each checkpoint's count of deposits to that record.
+
+Check that each is at the address that the vault names, and that the store holds the terms:
 
 ```shell
 STORE=$(cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC)
@@ -250,10 +258,12 @@ cast call $STORE 'youngFor()(uint64)' --rpc-url $RPC
 cast call $STORE 'holds()(address)' --rpc-url $RPC
 cast compute-address $VAULT --nonce 1
 cast call $VAULT 'exitVerifier()(address)' --rpc-url $RPC
+cast compute-address $VAULT --nonce 3
+cast call $VAULT 'depositInputs()(address)' --rpc-url $RPC
 ```
 
 The first two commands print the same address. The next five print 900, 3600, 1000, 86400 and
-`$HOLDS`, and the last two print the same address. The launch log's first release writes
+`$HOLDS`. Each of the last two pairs of commands prints one address twice. The launch log's first release writes
 checkpoints as `engine.checkpoint.v3` from its first one, so the launch vault posts only to the
 store.
 
@@ -291,16 +301,22 @@ cast call $VAULT 'pqVerifier()(address)' --rpc-url $RPC
 The commands print `$PLACEHOLDER`, `$PLACEHOLDER_PQ` and `$PQ_VERIFIER`. If any prints another
 value, deploy the launch vault again.
 
-Check that the vault names the launch fault proof, which must have deployed at the planned address:
+Check that the vault names the launch fault proof and input proof, which must have deployed at
+their planned addresses. Check also that the input proof holds the allowed lag:
 
 ```shell
 cast call $VAULT 'isDisputeContract(address)(bool)' $FAULT_PROOF --rpc-url $RPC
 cast call $FAULT_PROOF 'vault()(address)' --rpc-url $RPC
+cast call $VAULT 'isDisputeContract(address)(bool)' $INPUT_PROOF --rpc-url $RPC
+cast call $INPUT_PROOF 'vault()(address)' --rpc-url $RPC
+cast call $INPUT_PROOF 'allowedLag()(uint64)' --rpc-url $RPC
 ```
 
-The first command prints `true`, and the second prints `$VAULT`. The vault's list is fixed at
-deployment, and only the timelock can add to it later. If the fault proof is at another address,
-deploy the launch vault, and the contracts that name it, again.
+The first and third commands print `true`, and the second and fourth print `$VAULT`. The last
+prints `43200`, the `[input_proof]` value in
+[production-deployment.toml](production-deployment.toml).
+The vault's list is fixed at deployment, and only the timelock can add to it later. If either
+contract is at another address, deploy the launch vault, and the contracts that name it, again.
 
 Check the holds and the availability contract with the checks that
 [Deploy the holds and availability challenges](deploy-and-rollback.md#deploy-the-holds-and-availability-challenges)
@@ -327,8 +343,12 @@ the escrow again.
 
 Prepare the launch release no later than T0 − 3 days, as
 [Prepare a release](deploy-and-rollback.md#prepare-a-release) describes. Its configuration names the
-launch contracts from step 3 and the kept registry, staking contract, minter and seed receiver. Its
-genesis initialises staking in `[genesis.staking]`, and it carries the alpha's state:
+launch contracts from step 3 and the kept registry, staking contract, minter and seed receiver.
+
+The configuration names the launch input proof in `[checkpoints] input_proof`, set to
+`$INPUT_PROOF`. The trading server then holds back any checkpoint that the input proof could strike.
+The configuration's genesis initialises staking in `[genesis.staking]`, and it carries the alpha's
+state:
 
 ```toml
 [genesis.carry]
@@ -424,7 +444,7 @@ PAYLOADS="[$(cast calldata 'setCustody(address,address)' $VAULT $SCHEDULE),$(cas
 Batch C names the launch release on the launch vault, and records the release's guest program, as
 [Record the release's guest](deploy-and-rollback.md#record-the-releases-guest) describes. It also
 records the launch `ParameterVote` and `FaultProof` in the launch schedule's governance record,
-once and for good, as step 7 of
+once and for good, as step 8 of
 [Deploy the rotation contracts](deploy-and-rollback.md#deploy-the-rotation-contracts) describes:
 
 ```shell
@@ -691,13 +711,19 @@ Once every condition holds, the trading server checks the carry itself:
 - The genesis with the carry applies in full.
 - The carried emission schedule has the minter's budget and start.
 
-It sequences its genesis with the carry, and then its first checkpoint. Carried MONKEY is claimable
-from that checkpoint.
+The trading server sequences its genesis with the carry. Its custody watcher then mirrors the
+staking contract's events again, from `deployment_block` to the point to which the alpha had
+mirrored them. It reads one window after another, with no wait between them. No distribution epoch
+closes until it reaches that point with the alpha's total staked. The catch-up takes hours, as step
+4 estimates. `/v1/monkey` shows how far it has read.
 
-Its custody watcher then mirrors the staking contract's events again, from `deployment_block` to the
-point to which the alpha had mirrored them. It reads one window after another, with no wait between
-them. No distribution epoch closes until it reaches that point with the alpha's total staked. The
-catch-up takes hours, as step 4 estimates. `/v1/monkey` shows how far it has read.
+The trading server signs no checkpoint until the catch-up ends, because its stakes trail the
+staking contract's count of events until then. After 30 minutes, the Warning `checkpoint_withheld`
+fires with cause `inputs`. The page is expected. It resolves with the first checkpoint, from which
+carried MONKEY is claimable.
+
+Until that checkpoint, the launch vault rejects deposits with `CheckpointsStale`, because it has
+gone more than a day without a checkpoint.
 
 **Changes the live system.** The owner approved the execution when D was scheduled.
 
@@ -779,7 +805,9 @@ Publish the results with the carry file.
 ### 13. Deposit house capital
 
 Deposit the house's capital in real USDC with `depositToHouse`, as step 11 of
-[First deployment](deploy-and-rollback.md#first-deployment) describes.
+[First deployment](deploy-and-rollback.md#first-deployment) describes. The launch vault accepts the
+deposit only once the launch trading server has posted its first checkpoint. That checkpoint follows
+the end of the stakes' catch-up, after check 3 of step 12 prints `null`.
 
 **Changes the live system.** The owner approves the deposit.
 

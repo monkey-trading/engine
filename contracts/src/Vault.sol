@@ -10,6 +10,7 @@ import {TimelockController} from "@openzeppelin-contracts/governance/TimelockCon
 import {Math} from "@openzeppelin-contracts/utils/math/Math.sol";
 
 import {CheckpointStore} from "./CheckpointStore.sol";
+import {DepositInputs} from "./DepositInputs.sol";
 import {ExitVerifier, HELD_DEPOSIT_LEAF, PENDING_DEPOSIT_LEAF} from "./ExitVerifier.sol";
 import {OperatorRegistry} from "./OperatorRegistry.sol";
 import {PqVerifier} from "./PqVerifier.sol";
@@ -22,6 +23,9 @@ bytes32 constant EXIT_VERIFIER_BLUEPRINT_CODEHASH = 0x2eec837d36c1209f1e17113fbe
 /// @title Vault
 /// @notice Holds the engine's USDC collateral. The chain handles custody only: the engine credits
 /// each deposit event once it is final, keyed by transaction hash and log index.
+/// @notice Every deposit is also counted and hashed with the time it was made, in the `DepositInputs`
+/// the vault deploys, so a checkpoint's claim about which deposits its state consumed can be checked
+/// against the vault's own records (`InputProof`).
 /// @notice A trading account must be able to sign the engine's EIP-712 requests with its own key:
 /// the engine accepts no contract signatures. A contract wallet funds a key that signs for it
 /// through `depositFor`; a balance credited to a contract account can be recovered only through
@@ -210,6 +214,9 @@ contract Vault is ReentrancyGuardTransient {
     /// @notice The record of every checkpoint this vault accepts, which alone takes them; deployed with
     /// the vault, at its CREATE nonce 2.
     CheckpointStore public immutable checkpointStore;
+    /// @notice The count, running hash and emission times of the vault's deposits, which the constructor creates at
+    /// the vault's CREATE nonce 3.
+    DepositInputs public immutable depositInputs;
     /// @notice Each deposit's payer and amount, by id, for the exit's refunds.
     mapping(uint256 id => DepositRecord record) public depositRecords;
     /// @notice Each trader deposit's beneficiary, by id, the zero address for the house's, which the
@@ -419,6 +426,8 @@ contract Vault is ReentrancyGuardTransient {
         exitVerifier = _createExitVerifier(exitVerifierBlueprint_);
         // Second, at CREATE nonce 2, where the node finds it.
         checkpointStore = new CheckpointStore(usdc_, checkpointTerms_, disputeContracts_);
+        // Third, at CREATE nonce 3.
+        depositInputs = new DepositInputs();
     }
 
     /// @dev Reverts `InvalidExitSchedule` unless the exit period is longer than the timelock's delay `delay` and the
@@ -1066,7 +1075,7 @@ contract Vault is ReentrancyGuardTransient {
     /// @return id The deposit's id, one more than the previous deposit's.
     function depositToHouse(uint256 amount) external nonReentrant returns (uint256 id) {
         uint256 received = _pull(amount);
-        id = _record(received, msg.sender);
+        id = _record(received, msg.sender, address(0));
         emit HouseDeposited(id, msg.sender, received);
     }
 
@@ -1083,14 +1092,14 @@ contract Vault is ReentrancyGuardTransient {
         uint256 surplus = held > totalDeposited ? held - totalDeposited : 0;
         if (surplus < MIN_DEPOSIT) revert NoSurplus(surplus);
         uint256 amount = surplus < MAX_DEPOSIT ? surplus : MAX_DEPOSIT;
-        id = _record(amount, address(0));
+        id = _record(amount, address(0), address(0));
         emit SurplusBooked(id, amount);
     }
 
     /// @dev Pulls `amount` from the caller and credits what arrived to trading account `account`.
     function _deposit(address account, uint256 amount) private returns (uint256 id) {
         uint256 received = _pull(amount);
-        id = _record(received, msg.sender);
+        id = _record(received, msg.sender, account);
         depositAccounts[id] = account;
         emit Deposited(id, account, msg.sender, received);
     }
@@ -1107,10 +1116,12 @@ contract Vault is ReentrancyGuardTransient {
     }
 
     /// @dev Assigns the next deposit id to `amount` from `payer`, none for a booked surplus, records
-    /// both, and the running totals through it. `amount` is at most `MAX_DEPOSIT`, so it fits a
-    /// `uint96`.
-    function _record(uint256 amount, address payer) private returns (uint256 id) {
+    /// both, and the running totals through it, and counts it in `depositInputs` as a deposit to
+    /// trader account `account`, or to the house when `account` is zero. `amount` is at most
+    /// `MAX_DEPOSIT`, so it fits a `uint96`.
+    function _record(uint256 amount, address payer, address account) private returns (uint256 id) {
         id = depositCount++;
+        depositInputs.record(id, account, payer, amount);
         totalDeposited += amount;
         depositedThrough[id] = totalDeposited;
         // A booked surplus is recorded too, with no payer, so a held receipt the root keeps for it
