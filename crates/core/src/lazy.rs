@@ -18,44 +18,6 @@ pub struct Lazy<T> {
     json: Option<(Arc<[u8]>, Range<usize>)>,
 }
 
-impl<T> Lazy<T> {
-    /// A decoded value.
-    pub fn new(value: T) -> Self {
-        Self { decoded: OnceLock::from(value), json: None }
-    }
-
-    /// A value as its canonical JSON, which a root commits: the bytes `range` spans in `bytes`, which other values'
-    /// JSON may share. It decodes when first read.
-    /// Panics on a range outside the bytes, which no caller gives.
-    pub(crate) fn encoded(bytes: Arc<[u8]>, range: Range<usize>) -> Self {
-        assert!(range.start <= range.end && range.end <= bytes.len(), "a value's JSON lies within its bytes");
-        Self { decoded: OnceLock::new(), json: Some((bytes, range)) }
-    }
-
-    /// The value's canonical JSON, while it is unchanged since it was given so.
-    pub(crate) fn json(&self) -> Option<&[u8]> {
-        self.json.as_ref().map(|(bytes, range)| &bytes[range.clone()])
-    }
-
-    /// The value, if it has been decoded.
-    pub(crate) fn get(&self) -> Option<&T> {
-        self.decoded.get()
-    }
-
-    /// Whether the value has been decoded, for the tests of what a step decodes.
-    #[cfg(test)]
-    pub(crate) fn is_decoded(&self) -> bool {
-        self.decoded.get().is_some()
-    }
-}
-
-impl<T: Clone> Lazy<T> {
-    /// A copy, still encoded while this one is.
-    pub(crate) fn duplicate(&self) -> Self {
-        Self { decoded: self.decoded.clone(), json: self.json.clone() }
-    }
-}
-
 impl<T: DeserializeOwned> Deref for Lazy<T> {
     type Target = T;
 
@@ -63,8 +25,9 @@ impl<T: DeserializeOwned> Deref for Lazy<T> {
     fn deref(&self) -> &T {
         self.decoded.get_or_init(|| {
             let json = self.json().expect("a value is decoded or encoded");
-            // The JSON is the canonical encoding of a value the engine held, which a root commits.
-            serde_json::from_slice(json).expect("a committed value decodes")
+            // A value's JSON a root commits decodes; a witness that splits a market's JSON elsewhere gives JSON that is
+            // no value, and a unit reading it ends the step with no claim.
+            serde_json::from_slice(json).unwrap_or_else(|_| crate::tracked::missing(crate::tracked::Missing::Value))
         })
     }
 }
@@ -108,6 +71,44 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Lazy<T> {
     /// Decodes as the value.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         T::deserialize(deserializer).map(Self::new)
+    }
+}
+
+impl<T> Lazy<T> {
+    /// A decoded value.
+    pub fn new(value: T) -> Self {
+        Self { decoded: OnceLock::from(value), json: None }
+    }
+
+    /// A value as its canonical JSON, which a root commits: the bytes `range` spans in `bytes`, which other values'
+    /// JSON may share. It decodes when first read.
+    /// Panics on a range outside the bytes, which no caller gives.
+    pub(crate) fn encoded(bytes: Arc<[u8]>, range: Range<usize>) -> Self {
+        assert!(range.start <= range.end && range.end <= bytes.len(), "a value's JSON lies within its bytes");
+        Self { decoded: OnceLock::new(), json: Some((bytes, range)) }
+    }
+
+    /// The value's canonical JSON, while it is unchanged since it was given so.
+    pub(crate) fn json(&self) -> Option<&[u8]> {
+        self.json.as_ref().map(|(bytes, range)| &bytes[range.clone()])
+    }
+
+    /// The value, if it has been decoded.
+    pub(crate) fn get(&self) -> Option<&T> {
+        self.decoded.get()
+    }
+
+    /// Whether the value has been decoded, for the tests of what a step decodes.
+    #[cfg(test)]
+    pub(crate) fn is_decoded(&self) -> bool {
+        self.decoded.get().is_some()
+    }
+}
+
+impl<T: Clone> Lazy<T> {
+    /// A copy, still encoded while this one is.
+    pub(crate) fn duplicate(&self) -> Self {
+        Self { decoded: self.decoded.clone(), json: self.json.clone() }
     }
 }
 

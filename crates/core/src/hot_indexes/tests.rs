@@ -102,7 +102,7 @@ fn recorded(id: u64, block: u64, status: DepositStatus) -> RecordedDeposit {
 }
 
 #[test]
-fn a_level_index_built_once_read_is_the_one_kept_through_every_change() {
+fn a_level_index_built_once_read_holds_a_change_to_levels_made_while_unbuilt() {
     use crate::common::BTC;
     use crate::common::levels::{funded, levels, open_with};
     use crate::types::Side;

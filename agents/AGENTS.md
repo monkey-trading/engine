@@ -402,7 +402,8 @@ an index: load only the rule whose hint matches the current action.
   open bet holdings complete against its count leaf (kind 44, `merkle/counts.rs`, absent while all zero; the account
   leaf and `ExitVerifier` unchanged), every committed market's market and markout-spread leaves (each market apart
   from the engine's encoding as its leaf's fields and the JSON its state hash covers, `witness/markets.rs`, which the
-  step hashes and rebuilds the market from, its spec and quotes kept as that JSON until a unit reads them,
+  step hashes and rebuilds the market from, its spec and quotes kept as that JSON until a unit reads them (one given at a length not its own ends the step
+  if read, `Missing::Value`),
   `lazy.rs`, `market::LazySpec`, the part's subtree hashes taken once and only the written paths' again,
   `Part::rehash`, and the level index built only once a unit reads a level, `Engine::ensure_level_index`), and the
   remaining

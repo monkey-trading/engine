@@ -30,13 +30,6 @@ fn a_changed_spec_encodes_as_changed_and_not_as_given() {
     assert_eq!(serde_json::from_str::<LazySpec>(&json).expect("decodes").deref(), &spec);
 }
 
-// ── Helpers ──
-
-/// `json`, a spec's encoding, as a witness gives it.
-fn encoded(json: &str, quote_currency: QuoteCurrency) -> LazySpec {
-    LazySpec::encoded(json.as_bytes().into(), 0..json.len(), quote_currency)
-}
-
 #[test]
 fn whether_a_spec_names_a_binary_reads_from_its_json_as_from_the_spec() {
     let plain = (*Harness::new().engine.markets[&BTC].spec).clone();
@@ -53,9 +46,9 @@ fn whether_a_spec_names_a_binary_reads_from_its_json_as_from_the_spec() {
     for spec in [plain, binary] {
         let json = serde_json::to_string(&spec).expect("a spec encodes");
         let lazy = encoded(&json, spec.quote_currency);
-        assert_eq!(lazy.is_binary(), spec.binary.is_some(), "{}", spec.symbol);
+        assert_eq!(lazy.is_binary(), Some(spec.binary.is_some()), "{}", spec.symbol);
         assert!(!lazy.is_decoded(), "{}: whether it names a binary reads its JSON's end", spec.symbol);
-        assert_eq!(LazySpec::new(spec.clone()).is_binary(), spec.binary.is_some());
+        assert_eq!(LazySpec::new(spec.clone()).is_binary(), Some(spec.binary.is_some()));
     }
 }
 
@@ -79,11 +72,19 @@ fn a_binary_member_of_something_the_spec_holds_is_not_the_specs_own() {
 }
 
 #[test]
-fn json_that_is_no_specs_names_no_binary_and_decodes_nothing_to_say_so() {
-    // A forged witness's JSON, which the market's leaf then refuses; reading it before that refuses nothing here.
-    for json in [r#"[1,2]"#, r#"{"binary":{"x":1}}"#, r#"{"a":1,"binary":{"model":0}}"#] {
+fn json_whose_end_says_nothing_and_that_is_no_specs_is_neither_binary_nor_not() {
+    // A forged witness's JSON, which the step then refuses as no spec, with no panic reading it.
+    for json in [r#"{"a":1,"binary":{"x":1}}"#, r#"{"a":1,"binary":{"model":0}}"#] {
+        assert_eq!(ends_with_binary(json.as_bytes()), None, "{json}: its end does not say");
         let lazy = encoded(json, QuoteCurrency::Usd);
-        assert!(!lazy.is_binary(), "{json}");
+        assert_eq!(lazy.is_binary(), None, "{json}");
         assert!(!lazy.is_decoded(), "{json}");
     }
+}
+
+// ── Helpers ──
+
+/// `json`, a spec's encoding, as a witness gives it.
+fn encoded(json: &str, quote_currency: QuoteCurrency) -> LazySpec {
+    LazySpec::encoded(json.as_bytes().into(), 0..json.len(), quote_currency)
 }

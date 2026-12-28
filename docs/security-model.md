@@ -2526,13 +2526,14 @@ because every step reads them. It also gives the leaf of the remaining state, wh
 that no other leaf holds. That leaf names every listed market and holds the size of each set that a
 step counts or tests for emptiness.
 
-The witness gives each market as the JSON that its leaf hashes, beside the length of the listing and
-the quotes that open it. The step hashes that JSON, so the market it rebuilds is the one the root
-commits, and it decodes a market's listing and quotes only when the step reads them.
+The witness gives each market as the JSON that its leaf hashes. It also gives the lengths of the
+listing and the quotes, which open that JSON. The step hashes the JSON, so the market it rebuilds
+is the one the root commits. It decodes a market's listing and quotes only when the step reads
+them.
 
-What follows the quotes must decode as one object that holds every later member of the market, so
-no other length splits the JSON. A step that reads a listing or quotes given at a wrong length ends
-with no claim, because that JSON never decodes as one value.
+The market's other fields follow the quotes, and the step decodes them at once. They must decode
+as the market's own fields and nothing else, which fixes where the quotes end. A listing or quotes
+taken at any other length is not valid JSON. A step that reads one ends with no claim.
 
 Some records of the operators, the votes and the binary markets have leaves of their own:
 

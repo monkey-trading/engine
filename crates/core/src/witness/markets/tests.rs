@@ -115,6 +115,8 @@ fn splits_only_at_its_own_lengths(h: &Harness) {
         let spec = serde_json::to_vec(&*market.spec).expect("encodes").len();
         let quotes = serde_json::to_vec(&*market.quotes).expect("encodes").len();
         // Every comma in the JSON, those in a string included, is a place a given length could end the spec or quotes.
+        // Each length moved alone moves where the quotes end, which the members after them refuse; both moved to keep
+        // that end is `a_split_at_a_quotes_source_named_quotes_leaves_a_spec_and_quotes_that_decode_as_nothing`.
         let commas: Vec<usize> = json.iter().enumerate().filter(|(_, byte)| **byte == b',').map(|(at, _)| at).collect();
         let quotes_at = REST_OPENING.len() + spec + REST_QUOTES.len();
         let specs = commas.iter().filter_map(|at| at.checked_sub(REST_OPENING.len())).map(|len| (len, quotes));
@@ -136,12 +138,56 @@ fn splits_only_at_its_own_lengths(h: &Harness) {
                     };
                     assert!(decodes(given.spec.json(), serde_json::to_vec(&*market.spec).unwrap()), "{id}: {spec_len}");
                     assert!(decodes(given.quotes.json(), serde_json::to_vec(&*market.quotes).unwrap()), "{id}");
-                    assert_eq!((spec_len, quotes_len), (spec, quotes), "market {id}: only its own lengths split it");
+                    assert_eq!(
+                        (spec_len, quotes_len),
+                        (spec, quotes),
+                        "market {id}: only its quotes' own end splits it"
+                    );
                 }
                 Err(WitnessError::Malformed(_)) => assert_ne!((spec_len, quotes_len), (spec, quotes), "market {id}"),
                 Err(other) => panic!("market {id}: {other}"),
             }
         }
+    }
+}
+
+#[test]
+fn a_split_at_a_quotes_source_named_quotes_leaves_a_spec_and_quotes_that_decode_as_nothing() {
+    // A source named `quotes` puts `,"quotes":` inside the quotes too: a spec length ending there and a quotes length
+    // ending where the true quotes do keep what follows them, so the section decodes, but neither part is a value.
+    let mut h = trading();
+    for source in ["a", "quotes"] {
+        let mid = crate::Fixed::from_int(1);
+        let quote = crate::price::SourceQuote { source: source.into(), mid, ts: 0, contract: None };
+        h.engine.markets.get_mut(&BTC).expect("BTC").quotes.insert(source.into(), quote);
+    }
+    let section = encode(&h.engine, &BTreeSet::new());
+    let span = spans(&section).expect("spans").into_iter().find(|(id, _)| *id == BTC).expect("BTC").1;
+    let (head, json) = parts(&section[span]);
+    let head = &head[..head.len() - 16];
+    let market = &h.engine.markets[&BTC];
+    let spec = serde_json::to_vec(&*market.spec).expect("encodes").len();
+    let quotes = serde_json::to_vec(&*market.quotes).expect("encodes").len();
+    let quotes_at = REST_OPENING.len() + spec + REST_QUOTES.len();
+    let inner =
+        json[quotes_at..].windows(REST_QUOTES.len()).position(|w| w == REST_QUOTES).expect("the source") + quotes_at;
+    let (spec_len, quotes_len) = (inner - REST_OPENING.len(), quotes_at + quotes - inner - REST_QUOTES.len());
+    let mut one = 1u64.to_le_bytes().to_vec();
+    one.extend_from_slice(head);
+    one.extend_from_slice(&(spec_len as u64).to_le_bytes());
+    one.extend_from_slice(&(quotes_len as u64).to_le_bytes());
+    put(&mut one, json);
+    let given = decoded(&one).expect("what follows the quotes is the market's own");
+    let forged = &given.markets[&BTC];
+    let value = |json: Option<&[u8]>| serde_json::from_slice::<serde_json::Value>(json.expect("encoded")).is_ok();
+    assert!(!value(forged.spec.json()) && !value(forged.quotes.json()), "neither part is a JSON value");
+    assert_eq!(forged.spec.is_binary(), Some(false), "BTC's JSON holds no binary, so its end says it names none");
+    let version = h.engine.protocol_version;
+    assert_eq!(MarketLeaf::rest_json(forged, version).0, json, "the parts spliced back are the market's JSON");
+    let read = |read: &dyn Fn()| std::panic::catch_unwind(std::panic::AssertUnwindSafe(read)).err();
+    for ended in [read(&|| _ = forged.spec.symbol.len()), read(&|| _ = forged.quotes.len())] {
+        let payload = ended.expect("a unit reading either part ends the step");
+        assert_eq!(payload.downcast_ref::<crate::tracked::Missing>(), Some(&crate::tracked::Missing::Value));
     }
 }
 

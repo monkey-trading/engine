@@ -74,6 +74,75 @@ pub(super) struct GivenMarkets {
     pub(super) leaves: BTreeMap<B256, B256>,
 }
 
+/// Reads a section's parts in order.
+struct Reader<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Reader<'a> {
+    /// The next `N` bytes.
+    /// Error cases:
+    /// - fewer than `N` bytes left
+    fn array<const N: usize>(&mut self) -> Result<[u8; N], WitnessError> {
+        let bytes = self.take(N)?;
+        Ok(bytes.try_into().expect("N bytes"))
+    }
+
+    /// The next `len` bytes.
+    /// Error cases:
+    /// - fewer than `len` bytes left
+    fn take(&mut self, len: usize) -> Result<&'a [u8], WitnessError> {
+        let end = self.at.checked_add(len).filter(|end| *end <= self.bytes.len());
+        let end = end.ok_or_else(|| malformed("the markets end early"))?;
+        let taken = &self.bytes[self.at..end];
+        self.at = end;
+        Ok(taken)
+    }
+
+    /// Moves past the next `len` bytes.
+    /// Error cases:
+    /// - fewer than `len` bytes left
+    fn skip(&mut self, len: usize) -> Result<(), WitnessError> {
+        self.take(len).map(drop)
+    }
+
+    /// The next little-endian `u64`.
+    /// Error cases:
+    /// - fewer than eight bytes left
+    fn u64(&mut self) -> Result<u64, WitnessError> {
+        self.array().map(u64::from_le_bytes)
+    }
+
+    /// The next amount, its raw little-endian `i128`.
+    /// Error cases:
+    /// - fewer than sixteen bytes left
+    fn fixed(&mut self) -> Result<Fixed, WitnessError> {
+        self.array().map(|raw| Fixed::from_raw(i128::from_le_bytes(raw)))
+    }
+
+    /// The next optional amount: a flag, then the amount, zero when absent.
+    /// Error cases:
+    /// - fewer than seventeen bytes left, a flag other than 0 or 1, or an absent amount that is not zero
+    fn option(&mut self) -> Result<Option<Fixed>, WitnessError> {
+        let [flag] = self.array()?;
+        let value = self.fixed()?;
+        match flag {
+            0 if value == Fixed::ZERO => Ok(None),
+            1 => Ok(Some(value)),
+            _ => Err(malformed("an optional amount")),
+        }
+    }
+
+    /// The next part: a little-endian `u64` length, then that many bytes.
+    /// Error cases:
+    /// - a length running past the bytes
+    fn part(&mut self) -> Result<&'a [u8], WitnessError> {
+        let len = usize::try_from(self.u64()?).map_err(|_| malformed("a part's length"))?;
+        self.take(len)
+    }
+}
+
 /// Every market of `engine` as a witness gives them, each with its peaks if `peaks` names it, and otherwise the count of
 /// stops they cover.
 pub(super) fn encode(engine: &Engine, peaks: &BTreeSet<MarketId>) -> Vec<u8> {
@@ -147,7 +216,11 @@ pub(super) fn decode(bytes: &Arc<[u8]>) -> Result<GivenMarkets, WitnessError> {
         let spec_len = usize::try_from(reader.u64()?).map_err(|_| malformed("a spec's length"))?;
         let quotes_len = usize::try_from(reader.u64()?).map_err(|_| malformed("the quotes' length"))?;
         let json = reader.part()?;
-        let (spec, quotes, rest) = split(json, spec_len, quotes_len)?;
+        let named = |e: WitnessError| match e {
+            WitnessError::Malformed(reason) => WitnessError::Malformed(format!("market {id}: {reason}")),
+            other => other,
+        };
+        let (spec, quotes, rest) = split(json, spec_len, quotes_len).map_err(named)?;
         // The spec and quotes keep their JSON as ranges of the section's bytes, which they share.
         let at = reader.at - json.len();
         let (spec, quotes) = (at + spec.start..at + spec.end, at + quotes.start..at + quotes.end);
@@ -155,9 +228,9 @@ pub(super) fn decode(bytes: &Arc<[u8]>) -> Result<GivenMarkets, WitnessError> {
             None => TrailPeaks::counting(rest.trail_stops),
             Some(peaks) => {
                 let peaks: TrailPeaks =
-                    serde_json::from_slice(peaks).map_err(|e| WitnessError::Malformed(e.to_string()))?;
+                    serde_json::from_slice(peaks).map_err(|e| named(WitnessError::Malformed(e.to_string())))?;
                 if peaks.held() != rest.trail_stops {
-                    return Err(malformed("peaks covering other stops than the market's"));
+                    return Err(named(malformed("peaks covering other stops than the market's")));
                 }
                 peaks
             }
@@ -286,75 +359,6 @@ fn put(out: &mut Vec<u8>, part: &[u8]) {
 /// A malformed section's refusal.
 fn malformed(what: &str) -> WitnessError {
     WitnessError::Malformed(what.to_owned())
-}
-
-/// Reads a section's parts in order.
-struct Reader<'a> {
-    bytes: &'a [u8],
-    at: usize,
-}
-
-impl<'a> Reader<'a> {
-    /// The next `N` bytes.
-    /// Error cases:
-    /// - fewer than `N` bytes left
-    fn array<const N: usize>(&mut self) -> Result<[u8; N], WitnessError> {
-        let bytes = self.take(N)?;
-        Ok(bytes.try_into().expect("N bytes"))
-    }
-
-    /// The next `len` bytes.
-    /// Error cases:
-    /// - fewer than `len` bytes left
-    fn take(&mut self, len: usize) -> Result<&'a [u8], WitnessError> {
-        let end = self.at.checked_add(len).filter(|end| *end <= self.bytes.len());
-        let end = end.ok_or_else(|| malformed("the markets end early"))?;
-        let taken = &self.bytes[self.at..end];
-        self.at = end;
-        Ok(taken)
-    }
-
-    /// Moves past the next `len` bytes.
-    /// Error cases:
-    /// - fewer than `len` bytes left
-    fn skip(&mut self, len: usize) -> Result<(), WitnessError> {
-        self.take(len).map(drop)
-    }
-
-    /// The next little-endian `u64`.
-    /// Error cases:
-    /// - fewer than eight bytes left
-    fn u64(&mut self) -> Result<u64, WitnessError> {
-        self.array().map(u64::from_le_bytes)
-    }
-
-    /// The next amount, its raw little-endian `i128`.
-    /// Error cases:
-    /// - fewer than sixteen bytes left
-    fn fixed(&mut self) -> Result<Fixed, WitnessError> {
-        self.array().map(|raw| Fixed::from_raw(i128::from_le_bytes(raw)))
-    }
-
-    /// The next optional amount: a flag, then the amount, zero when absent.
-    /// Error cases:
-    /// - fewer than seventeen bytes left, a flag other than 0 or 1, or an absent amount that is not zero
-    fn option(&mut self) -> Result<Option<Fixed>, WitnessError> {
-        let [flag] = self.array()?;
-        let value = self.fixed()?;
-        match flag {
-            0 if value == Fixed::ZERO => Ok(None),
-            1 => Ok(Some(value)),
-            _ => Err(malformed("an optional amount")),
-        }
-    }
-
-    /// The next part: a little-endian `u64` length, then that many bytes.
-    /// Error cases:
-    /// - a length running past the bytes
-    fn part(&mut self) -> Result<&'a [u8], WitnessError> {
-        let len = usize::try_from(self.u64()?).map_err(|_| malformed("a part's length"))?;
-        self.take(len)
-    }
 }
 
 #[cfg(test)]
