@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.36;
 
+import {IReleasePrograms} from "./IReleasePrograms.sol";
+
 /// @title ReleasePrograms
 /// @notice The program hash of each release's replay dispute guest: the SP1 program that proves a micro-step of the
 /// commands a checkpoint of that release covers. A dispute game selects the guest by the release a checkpoint binds,
@@ -10,7 +12,7 @@ pragma solidity 0.8.36;
 /// the release, from the hash the release's manifest pins (`release.toml`'s `[guest] program`).
 /// @dev Not upgradeable. A recorded program never changes, so every checkpoint a release made proves under the same
 /// guest; a program recorded in error is answered by a new release, under a new config hash.
-contract ReleasePrograms {
+contract ReleasePrograms is IReleasePrograms {
     /// @notice The timelock that records programs: the registry's.
     address public immutable governance;
 
