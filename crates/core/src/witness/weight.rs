@@ -1,0 +1,60 @@
+//! The weight a MONKEY period close's allocation unit takes. The continuation commits the weights the close weighed by
+//! their accumulator (`EmissionClose::weights`), which stays one hash a level however many accounts the period weighed,
+//! and the witness gives the one weight the unit reads, with the hashes beside its path to the accumulator's root.
+
+use alloy_primitives::B256;
+use serde::{Deserialize, Serialize};
+
+use crate::Fixed;
+use crate::emissions::{Weighed, weight_leaf};
+use crate::engine::Engine;
+use crate::machine::{Continuation, Cursor, Phase};
+use crate::merkle::accumulator::Accumulator;
+use crate::types::AccountId;
+use crate::witness::WitnessError;
+
+/// A weight the close weighed, at its place in the close's accumulator, with the hashes beside its path from the leaf
+/// up (`Accumulator::verify`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GivenWeight {
+    pub(crate) at: u64,
+    pub(crate) account: AccountId,
+    pub(crate) weight: Fixed,
+    pub(crate) siblings: Vec<B256>,
+}
+
+impl GivenWeight {
+    /// The weight the unit `continuation` runs next takes, from a whole engine that holds every weight the close
+    /// weighed: none but for an allocation unit with a weight left to take, or for an engine standing at a restore
+    /// point, whose return takes none.
+    pub(crate) fn next(engine: &Engine, continuation: &Continuation) -> Option<Self> {
+        let frame = continuation.program.frame();
+        let at = match (frame.phase, frame.cursor) {
+            (Phase::EmissionAllocate, Some(Cursor::Index(at))) => at,
+            (Phase::EmissionAllocate, None) => 0,
+            _ => return None,
+        };
+        let close = continuation.program.locals.emission.as_ref()?;
+        let weighed = &engine.emission_weights;
+        if at >= close.weights.len() || weighed.len() as u64 != close.weights.len() {
+            return None;
+        }
+        let leaves: Vec<B256> = weighed.values().map(|(account, weight)| weight_leaf(*account, *weight)).collect();
+        let (account, weight) = weighed[&at];
+        let siblings = Accumulator::siblings(&leaves, usize::try_from(at).ok()?);
+        Some(GivenWeight { at, account, weight, siblings })
+    }
+
+    /// The weights a step's engine holds: none, or the given one once it is the close's at its place.
+    /// Error cases:
+    /// - a weight given where the continuation closes no period, or that its close's accumulator does not hold there
+    pub(crate) fn proven(given: Option<&Self>, continuation: &Continuation) -> Result<Weighed, WitnessError> {
+        let Some(given) = given else { return Ok(Weighed::new()) };
+        let close = continuation.program.locals.emission.as_ref().ok_or(WitnessError::Weight)?;
+        if !close.weights.verify(given.at, weight_leaf(given.account, given.weight), &given.siblings) {
+            return Err(WitnessError::Weight);
+        }
+        Ok(Weighed::from([(given.at, (given.account, given.weight))]))
+    }
+}

@@ -21,8 +21,8 @@ pub enum TransientClass {
     Irrelevant,
     /// A constant of the release, which a step's program holds: the horizon.
     Release,
-    /// The state at a root the continuation commits, which a step returning there takes as its witness: the state
-    /// at a horizon restore point.
+    /// What the continuation commits by a hash and a step takes from its witness: the state at a horizon restore
+    /// point, by its root, and the weight a period close's allocation takes next, by the close's accumulator.
     Witnessed,
 }
 
@@ -121,6 +121,7 @@ pub fn classify_transients() -> Vec<(&'static str, TransientClass)> {
         closeout_index: _,
         horizon: _,
         restore_states: _,
+        emission_weights: _,
         trace_units: _,
     } = &Engine::default();
     vec![
@@ -143,6 +144,8 @@ pub fn classify_transients() -> Vec<(&'static str, TransientClass)> {
         ("tracked records", Irrelevant),
         ("horizon", Release),
         ("restore_states", Witnessed),
+        // The weights a period close has weighed, which the continuation commits and the witness gives.
+        ("emission_weights", Witnessed),
         ("trace_units", Irrelevant),
     ]
 }
@@ -248,6 +251,8 @@ impl Engine {
             horizon: _,
             // The witness of a restore point's root, which the continuation commits.
             restore_states: _,
+            // The weights a period close weighed, which the continuation commits by their accumulator.
+            emission_weights: _,
             // Irrelevant: only `apply` sets it.
             trace_units,
         } = self;

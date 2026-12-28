@@ -25,6 +25,8 @@ pub struct Stepped {
     pub largest: Option<(Phase, UnitReads)>,
     /// The longest continuation encoding between two units, in bytes.
     pub largest_continuation: usize,
+    /// The longest continuation encoding a unit of each phase resumed from, in bytes, drain units left out.
+    pub largest_continuation_in: BTreeMap<Phase, usize>,
     /// The phase of each unit but a drain unit, in order.
     pub phases: Vec<Phase>,
     /// The entries each unit but a drain unit read, in order.
@@ -68,6 +70,7 @@ pub fn step_through(
         largest_read: 0,
         largest: None,
         largest_continuation: 0,
+        largest_continuation_in: BTreeMap::new(),
         phases: vec![],
         reads: vec![],
         drains: 0,
@@ -78,7 +81,8 @@ pub fn step_through(
     };
     while continuation.halted().is_none() {
         let encoded = continuation.encode();
-        stepped.largest_continuation = stepped.largest_continuation.max(encoded.len());
+        let size = encoded.len();
+        stepped.largest_continuation = stepped.largest_continuation.max(size);
         continuation = Continuation::decode(&encoded).expect("a continuation decodes from its encoding");
         if rebuild {
             engine.rebuild_transients();
@@ -102,6 +106,8 @@ pub fn step_through(
         } else {
             let largest = stepped.largest_read_in.entry(report.phase).or_default();
             *largest = (*largest).max(report.reads.entries());
+            let largest = stepped.largest_continuation_in.entry(report.phase).or_default();
+            *largest = (*largest).max(size);
             stepped.phases.push(report.phase);
             stepped.reads.push(report.reads.entries());
             step.into_iter().for_each(|step| *stepped.migration_units.entry(step).or_default() += 1);

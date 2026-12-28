@@ -192,6 +192,56 @@ fn a_price_unit_that_reads_peaks_its_witness_leaves_out_ends_the_step() {
     assert!(ended > 0, "no price unit read the peaks the witness left out ({units} units)");
 }
 
+/// Each allocation unit of a MONKEY period close takes the weight its witness gives once its path reaches the
+/// accumulator the continuation holds: a weight forged in any part is refused, and one left out ends the step with the
+/// panic `Missing::Weight`.
+#[test]
+fn a_period_close_weight_the_witness_forges_or_leaves_out_is_refused() {
+    use engine_core::witness::Missing;
+    let h = emission_close();
+    let (mut allocations, mut given) = (0, None);
+    prove_log(&h.log, |unit| {
+        let (header, engine, part) = sections(unit.witness);
+        let step = |header: &Value| catch_unwind(AssertUnwindSafe(|| joined(header, &engine, &part).step(unit.input)));
+        let (phase, weight) = (unit.outcome.report.phase, &header["given"]["weight"]);
+        if weight.is_null() {
+            // A weight given where no period closes.
+            if let Some(weight) = given.clone().filter(|_| unit.continuation.frames()[0].phase > Phase::EmissionClose) {
+                let mut forged = header.clone();
+                forged["given"]["weight"] = weight;
+                assert_eq!(step(&forged).expect("a refusal").err(), Some(WitnessError::Weight), "at {phase:?}");
+            }
+            return;
+        }
+        assert_eq!(phase, Phase::EmissionAllocate, "only an allocation unit is given a weight");
+        allocations += 1;
+        given = Some(weight.clone());
+        let at = weight["at"].as_u64().expect("the weight's place");
+        let mut forgeries = Vec::new();
+        for (field, value) in [
+            ("at", json!(at + 1)),
+            ("account", json!(format!("0x{}", "ee".repeat(20)))),
+            ("weight", json!("12345.678")),
+            ("siblings", json!(weight["siblings"].as_array().unwrap()[1..])),
+        ] {
+            let mut forged = header.clone();
+            forged["given"]["weight"][field] = value;
+            forgeries.push((field, forged));
+        }
+        let mut forged = header.clone();
+        forged["given"]["weight"]["siblings"][0] = json!(format!("0x{}", "33".repeat(32)));
+        forgeries.push(("a sibling", forged));
+        for (what, forged) in forgeries {
+            assert_eq!(step(&forged).expect("a refusal").err(), Some(WitnessError::Weight), "{what} at {at}");
+        }
+        let mut left_out = header.clone();
+        left_out["given"].as_object_mut().unwrap().remove("weight");
+        let payload = step(&left_out).expect_err("the step ends");
+        assert_eq!(payload.downcast_ref::<Missing>(), Some(&Missing::Weight), "the panic's payload at {at}");
+    });
+    assert_eq!(allocations, 5, "every account that lost is allocated in a unit of its own");
+}
+
 /// A catch-up that reads every pending corporate action, given a witness with one dropped, is refused as incomplete.
 #[test]
 fn a_witness_missing_a_corporate_action_is_refused_by_the_unit_that_reads_them_all() {

@@ -104,6 +104,8 @@ impl Engine {
     fn emission_weigh(&mut self, run: &mut Run<'_>) -> Flow {
         if run.program.frame().left == 0 && run.program.frame().cursor.is_none() {
             run.program.locals.emission = self.open_emission_close();
+            // No weight an earlier close left, as one a refused command's return left behind, stands in this one.
+            self.emission_weights.clear();
         }
         let Some(close) = run.program.locals.emission.as_mut() else { return Flow::Next };
         if !run.stepping {
@@ -123,19 +125,23 @@ impl Engine {
     /// Allocates the closing period's budget to each weighed account, one a unit.
     fn emission_allocate(&mut self, run: &mut Run<'_>) -> Flow {
         let Some(close) = run.program.locals.emission.as_ref() else { return Flow::Next };
-        let from = run.program.frame().cursor.map_or(0, Cursor::index);
-        let to = if run.stepping { (from + 1).min(close.weights.len()) } else { close.weights.len() };
+        let weighed = close.weights.len();
+        let from = run.program.frame().cursor.map_or(0, Cursor::index) as u64;
+        let to = if run.stepping { (from + 1).min(weighed) } else { weighed };
         let mut allocated = 0;
         for at in from..to {
-            let (account, weight) = close.weights[at];
+            // The engine that weighed the period holds every weight; a micro-step's holds the one its witness gives.
+            let Some(&(account, weight)) = self.emission_weights.get(&at) else {
+                crate::tracked::missing(crate::tracked::Missing::Weight)
+            };
             allocated += self.allocate_emission(account, weight, close, &mut run.events);
         }
         let close = run.program.locals.emission.as_mut().expect("read above");
         close.allocated.0 += allocated;
-        let left = close.weights.len() - to;
+        let left = weighed - to;
         let frame = run.program.frame_mut();
-        frame.cursor = Some(Cursor::Index(to as u64));
-        frame.left = left as u64;
+        frame.cursor = Some(Cursor::Index(to));
+        frame.left = left;
         if left == 0 { Flow::Next } else { Flow::More }
     }
 

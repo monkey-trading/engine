@@ -9,7 +9,7 @@ use crate::event::{Event, Events};
 use crate::machine::horizon::{Foresight, Standing, Verdict};
 use crate::machine::work::Task;
 use crate::machine::{
-    Claim, CommandInput, Continuation, EVENT_BYTES_PER_UNIT, Flow, Mode, Phase, Program, Run, StepError, Unit,
+    Claim, CommandInput, Continuation, Cursor, EVENT_BYTES_PER_UNIT, Flow, Mode, Phase, Program, Run, StepError, Unit,
     UnitReads, UnitReport,
 };
 use crate::protocol::ProtocolVersion;
@@ -249,6 +249,13 @@ impl Engine {
             return false;
         }
         let (locals, now) = (&continuation.program.locals, continuation.ts);
+        // The allocation takes the weight at its cursor next, which the engine holds: a micro-step's from its witness.
+        let frame = continuation.program.frame();
+        let next = match (frame.phase, frame.cursor) {
+            (Phase::EmissionAllocate, Some(Cursor::Index(at))) => self.emission_weights.get(&at),
+            (Phase::EmissionAllocate, _) => self.emission_weights.get(&0),
+            _ => None,
+        };
         let emission_fits = locals.emission.as_ref().is_none_or(|close| {
             self.emissions.as_ref().is_some_and(|emissions| {
                 let schedule = emissions.schedule;
@@ -256,7 +263,7 @@ impl Engine {
                     && close.current > close.open
                     && schedule.period_at(now) == Some(close.current)
                     && close.budget.0 == schedule.budget(close.open)
-            })
+            }) && close.allocatable(next.map(|&(_, weight)| weight))
         });
         let voted_fits = locals.voted.as_ref().is_none_or(|walk| match cmd {
             Command::ApplyProposal(voted) => self.admits_voted_walk(voted, walk, now),

@@ -8,13 +8,14 @@ use crate::withdrawal::MAX_WITHDRAWAL_APPROVALS_PER_COMMAND;
 impl Continuation {
     /// Whether a unit can resume from this continuation over `input`: one frame, the halt only at `Finish`, the
     /// input read within its chunks, each pending input segment within the input, each walk's cursor of its phase's
-    /// kind and within what it walks, an emission close within its budget, each other walk under way only in its own
-    /// phase, an admin command's last event held back exactly from its first phase to the stress refresh, no fills
-    /// noted before the command begins, the phase's nested walks ones a unit resumes from (`work::Work::fits`), the
-    /// first the walk its command sets off (`work::Work::runs_for`) and none while a walk of the dispatch's own is under
-    /// way (`Locals::dispatch_walk`), a multi-order's events held only while its legs are under way, an activation's
-    /// migration alone and where its command applies it (`Continuation::migration_fits`), every count far from
-    /// overflow, and from `V120` the horizon guard's part (`Continuation::horizon_fits`).
+    /// kind and within what it walks, an emission close within its budget and with weights an accumulator `push`
+    /// builds commits, each other walk under way only in its own phase, an admin command's last event held back
+    /// exactly from its first phase to the stress refresh, no fills noted before the command begins, the phase's
+    /// nested walks ones a unit resumes from (`work::Work::fits`), the first the walk its command sets off
+    /// (`work::Work::runs_for`) and none while a walk of the dispatch's own is under way (`Locals::dispatch_walk`), a
+    /// multi-order's events held only while its legs are under way, an activation's migration alone and where its
+    /// command applies it (`Continuation::migration_fits`), every count far from overflow, and from `V120` the horizon
+    /// guard's part (`Continuation::horizon_fits`).
     pub(in crate::machine) fn well_formed(&self, input: &CommandInput) -> bool {
         let [frame] = self.program.frames.as_slice() else { return false };
         let bounded = |at: u64, bound: usize| at.checked_add(frame.left) == Some(bound as u64);
@@ -23,7 +24,7 @@ impl Continuation {
             (Phase::EmissionWeigh | Phase::ToxicityClamp, Some(Cursor::Account(_))) => true,
             (Phase::StressMarkets, Some(Cursor::Market(_))) => frame.left > 0,
             (Phase::EmissionAllocate, Some(Cursor::Index(at))) => {
-                self.program.locals.emission.as_ref().is_some_and(|close| at <= close.weights.len() as u64)
+                self.program.locals.emission.as_ref().is_some_and(|close| at <= close.weights.len())
             }
             (Phase::Withdrawals, Some(Cursor::Index(at))) => bounded(at, MAX_WITHDRAWAL_APPROVALS_PER_COMMAND),
             (Phase::NotePayments, Some(Cursor::Index(at))) => bounded(at, MAX_PAYMENTS_PER_COMMAND),
@@ -34,10 +35,13 @@ impl Continuation {
             Segment::Input { at, len } => at.checked_add(*len).is_some_and(|end| end <= input.bytes().len() as u64),
         });
         let read_fits = self.read < input.chunks() || (self.read == input.chunks() && frame.phase != Phase::Input);
-        // The allocation takes the weight at its cursor next, a position `cursor_fits` holds within the weights.
-        let next = (frame.phase == Phase::EmissionAllocate)
-            .then(|| frame.cursor.map_or(0, |cursor| if let Cursor::Index(at) = cursor { at as usize } else { 0 }));
-        let emission_fits = self.program.locals.emission.as_ref().is_none_or(|close| close.allocatable(next));
+        // The weight the allocation takes next, which the engine holds, is the engine's to check (`Engine::admits`).
+        let emission_fits = self
+            .program
+            .locals
+            .emission
+            .as_ref()
+            .is_none_or(|close| close.weights.well_formed() && close.allocatable(None));
         // An admin command holds its last event back from its first phase's first unit until the stress refresh takes
         // it: a `Begin` taking waiting elections has had that unit (`Continuation::begun`).
         let earlier = &self.stream.earlier;

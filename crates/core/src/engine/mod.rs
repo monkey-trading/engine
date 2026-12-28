@@ -334,6 +334,10 @@ pub struct Engine {
     /// In a micro-stepped command under the horizon guard, the state at its restore points where the bound kept it.
     #[serde(skip)]
     pub(crate) restore_states: crate::machine::RestoreStates,
+    /// While a MONKEY period closes, the weights it has weighed by their place, which the continuation commits by its
+    /// accumulator's frontier (`EmissionClose::weights`) and a micro-step's witness gives the one a unit reads.
+    #[serde(skip)]
+    pub(crate) emission_weights: crate::emissions::Weighed,
     /// The units the last command `apply` ran took, when it counted them (`Engine::trace_units`).
     #[serde(skip)]
     pub(crate) trace_units: Option<u64>,

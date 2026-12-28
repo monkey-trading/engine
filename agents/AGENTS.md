@@ -332,7 +332,9 @@ an index: load only the rule whose hint matches the current action.
   before a command (`election/due.rs`) and a carried part's entries (`carry/walk.rs`), the custody walks and a carried
   part's before the dispatch's nested walks and the refresh and repayment after them
   (`machine/program.rs`, `Engine::custody_dispatch`), each walk's state in `apply`'s locals and checked before a unit
-  resumes it (`Engine::admits`), with the payouts' tree kept as its frontier (`binary/payouts.rs`), and a walk's next
+  resumes it (`Engine::admits`), with the payouts' tree kept as its frontier (`binary/payouts.rs`) and the emission
+  close's weights as an append-only keccak accumulator's (`merkle/accumulator.rs`), the engine holding the weights and a
+  step's witness the one its unit allocates, with its path (`witness/weight.rs`), and a walk's next
   member read by `TrackedMap::next_after`; and from #1873 a phase's nested walks, each a task on the
   continuation's work stack (`machine/work/`, its checks in `shape.rs`): a price's consequences (`marks.rs::Indices`:
   guaranteed stops, resting orders one a unit, `execution/trigger.rs`, level rounds whose candidates are taken one a

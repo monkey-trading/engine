@@ -7,18 +7,19 @@
 //! markouts and bets complete against its count leaf (`merkle::counts`); every committed market's leaves; the
 //! remaining-state leaf, whose committed sizes stand for the members of each set the witness leaves out
 //! (`merkle::SetCounts`); every holder of each corporate action whose holders the unit reads as a group, against the
-//! count the action's leaf holds, and each holding a walk of them reaches (`corporate::holdings`); and each other
-//! entry the unit reads. Its part of the state tree (`Part`) proves all of it against the claim's root, and takes each
-//! subtree off its paths by its two children's hashes.
+//! count the action's leaf holds, and each holding a walk of them reaches (`corporate::holdings`); the weight a MONKEY
+//! period close's allocation unit takes, proven against the accumulator its continuation holds (`weight`); and each
+//! other entry the unit reads. Its part of the state tree (`Part`) proves all of it against the claim's root, and
+//! takes each subtree off its paths by its two children's hashes.
 //!
 //! The step checks the witness, runs the unit on it with every read recorded but those a check makes of entries the
 //! witness gives whole for another reason (`Engine::unrecorded`: a multi-order's matched markouts, its account's own),
 //! checks each read against the classes of the kind of leaf it reads (`classes`), writes what the unit changed into the part, and gives the claim after it with
 //! each side's weight: how many addresses its list names once closed over families, and how many other keys. A step
 //! from a witness that lacks what a unit reads is refused: by an error, or for an entry the unit reads in place, a
-//! trailing-stop peak or a pending markout, by a panic whose payload names it (`Missing`). From `V120` a unit that
-//! returns to a restore point (`machine::horizon`) runs on the state at that point, which its witness proves against
-//! the root the continuation holds for it.
+//! trailing-stop peak, a pending markout or a period close's weight, by a panic whose payload names it (`Missing`).
+//! From `V120` a unit that returns to a restore point (`machine::horizon`) runs on the state at that point, which its
+//! witness proves against the root the continuation holds for it.
 //!
 //! The step is sound only while every genuine superset of what a unit reads, closed under families, gives the same
 //! result, which `docs/security-model.md` argues for each kind of unit. It refuses three kinds of unit: one under a
@@ -37,6 +38,7 @@ mod part;
 mod reads;
 mod state;
 mod view;
+mod weight;
 pub use build::{Builder, honest_lists};
 pub use classes::{Class, LeafKind, collection_kind};
 pub use part::{OffPath, Part};
@@ -112,13 +114,16 @@ pub struct Witness {
 }
 
 /// What a witness gives beside the engine's encoding: the committed sizes it fills the sets out to, the pending
-/// markouts at their indices, and the markets whose trailing-stop peaks it gives.
+/// markouts at their indices, the markets whose trailing-stop peaks it gives, and the weight a period close's
+/// allocation unit takes.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Given {
     pub(crate) sets: SetCounts,
     pub(crate) markouts: Vec<(u64, Markout)>,
     pub(crate) peaks: BTreeSet<MarketId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) weight: Option<weight::GivenWeight>,
 }
 
 /// What a witness encodes before the engine and the part.
@@ -173,6 +178,8 @@ pub enum WitnessError {
     Custody,
     #[error("a unit of an activation's walk, which counts or moves what no root before it bounds")]
     Activation,
+    #[error("the weight the witness gives is not the period close's at its place")]
+    Weight,
     #[error(transparent)]
     Step(#[from] StepError),
 }
@@ -381,6 +388,7 @@ impl Witness {
         }
         let (mut engine, markets) = state::sparse_engine(&self.engine, &self.markets, &self.given)?;
         engine.horizon = horizon;
+        engine.emission_weights = weight::GivenWeight::proven(self.given.weight.as_ref(), &self.continuation)?;
         // A unit that returns to a restore point stands on the state there, at the root the continuation holds for it.
         let returns = self.continuation.next_return(horizon, self.claim.root, input);
         // Nothing the root committed before the walk bounds an account's orders or markouts, so no witness shows the

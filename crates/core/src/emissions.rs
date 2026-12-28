@@ -35,13 +35,15 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
-use alloy_primitives::U256;
+use alloy_primitives::{B256, U256};
 use alloy_sol_types::SolValue;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::Fixed;
 use crate::engine::Engine;
 use crate::event::{Event, Events};
+use crate::merkle::accumulator::Accumulator;
+use crate::merkle::keccak;
 use crate::params::MAX_RATE_BPS;
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MAX_STAMP_MS, Millis};
@@ -84,8 +86,9 @@ pub struct Emissions {
     pub cancelled: TokenUnits,
 }
 
-/// The close of a period under way across a command's units: the accounts weighed so far with their weights' total,
-/// and the budget allocated so far.
+/// The close of a period under way across a command's units: the accounts weighed so far, committed by an accumulator
+/// of their weights, which the engine holds while the close is under way (`Weighed`), with the weights' total, and the
+/// budget allocated so far. It stays the same size however many accounts the period weighed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct EmissionClose {
@@ -94,21 +97,25 @@ pub(crate) struct EmissionClose {
     /// The period the sequenced time is in.
     pub(crate) current: u64,
     pub(crate) budget: TokenUnits,
-    /// Each account with weight, in account order.
-    pub(crate) weights: Vec<(AccountId, Fixed)>,
+    /// Each account with weight, in account order, by its leaf (`weight_leaf`).
+    pub(crate) weights: Accumulator,
     pub(crate) total: U256,
     pub(crate) allocated: TokenUnits,
 }
 
+/// The weights a period close has weighed, by their place in its accumulator: every one while the close runs in the
+/// engine that weighed them, and in a micro-step's engine the one its witness gives.
+pub(crate) type Weighed = BTreeMap<u64, (AccountId, Fixed)>;
+
 impl EmissionClose {
-    /// Whether the close stays within its budget: no more allocated than the budget, and the allocation of the weight
-    /// at `next`, the one the allocation takes next, a positive weight at most the total whose share fits what the
-    /// budget has left.
-    pub(crate) fn allocatable(&self, next: Option<usize>) -> bool {
+    /// Whether the close stays within its budget: no more allocated than the budget, and the allocation of `next`,
+    /// the weight the allocation takes next where it is known, a positive weight at most the total whose share fits
+    /// what the budget has left.
+    pub(crate) fn allocatable(&self, next: Option<Fixed>) -> bool {
         let Some(left) = self.budget.0.checked_sub(self.allocated.0) else { return false };
         let fits =
             |weight: Fixed| weight.is_positive() && weight_units(weight) <= self.total && self.share(weight) <= left;
-        next.and_then(|at| self.weights.get(at)).is_none_or(|(_, weight)| fits(*weight))
+        next.is_none_or(fits)
     }
 
     /// The share of the budget `weight` of the total takes, rounded down: at most the budget, for a positive weight
@@ -394,7 +401,15 @@ impl Engine {
         let (schedule, open) = (emissions.schedule, emissions.period);
         let current = schedule.period_at(self.now).filter(|current| *current > open)?;
         let budget = TokenUnits(schedule.budget(open));
-        Some(EmissionClose { open, current, budget, weights: Vec::new(), total: U256::ZERO, allocated: TokenUnits(0) })
+        let weights = Accumulator::default();
+        Some(EmissionClose { open, current, budget, weights, total: U256::ZERO, allocated: TokenUnits(0) })
+    }
+
+    /// Holds `account`'s `weight` at `place` among the weights a period close weighed, as a micro-step's witness gives
+    /// the one its unit allocates: for a test that writes a continuation by hand.
+    #[doc(hidden)]
+    pub fn hold_emission_weight(&mut self, place: u64, account: AccountId, weight: Fixed) {
+        self.emission_weights.insert(place, (account, weight));
     }
 
     /// Weighs `account`'s `result` in the closing period, taken from the open results, into `close`.
@@ -410,7 +425,8 @@ impl Engine {
         let weight = self.boosted(account, weight, period_end);
         if weight.is_positive() {
             close.total += weight_units(weight);
-            close.weights.push((account, weight));
+            self.emission_weights.insert(close.weights.len(), (account, weight));
+            close.weights.push(weight_leaf(account, weight));
         }
     }
 
@@ -449,11 +465,19 @@ impl Engine {
                 cancelled: TokenUnits(skipped),
             });
         }
+        self.emission_weights.clear();
         let emissions = self.emissions.as_mut().expect("read above");
         emissions.period = current;
         emissions.entitled.0 += allocated;
         emissions.cancelled.0 += dust + skipped;
     }
+}
+
+/// The leaf of `account`'s `weight` in a close's accumulator: keccak-256 of the address and the weight's raw `i128`,
+/// big-endian, 36 bytes, which no node's 65 bytes can be.
+#[doc(hidden)]
+pub fn weight_leaf(account: AccountId, weight: Fixed) -> B256 {
+    keccak(&[&account.0, &weight.raw().to_be_bytes()])
 }
 
 /// A positive weight as an unsigned integer: weights are positive `i128`s, so their sum fits 2^160 and its product

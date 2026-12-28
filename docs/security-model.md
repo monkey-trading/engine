@@ -2805,8 +2805,10 @@ left comes from the committed size.
 #### Allocating a reward period's MONKEY
 
 The command then allocates the reward period's MONKEY to the weighed accounts by their weights. The
-claim commits to the list of weights. Each step takes one account, at its place in that list, and
-reads it by address. No other account is read.
+claim commits to the list of weights by the root of a Merkle tree over them, which it holds in a
+fixed size however many accounts were weighed. Each step takes one account at its place in that
+list. The witness gives that account's weight with its path to the root, and the step checks the
+path before it reads the account by address. No other account is read.
 
 #### The stress refresh
 
