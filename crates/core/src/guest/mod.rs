@@ -11,12 +11,13 @@
 //!
 //! Command bytes that hash to I but are no canonical encoding of a command at the claim's seq and stamp, or a canonical
 //! command the state before it cannot sequence there, make a statement of their own, `malformed`, so the defender that
-//! posted I loses rather than leaving the dispute inconclusive. The guest refuses, proving nothing: an input that does
-//! not decode; command bytes that do not hash to the I the claim's continuation holds; a pre-state's `protocol_version`
-//! or a command's `version` naming a protocol version its build does not know, which is any version newer than its
-//! `ProtocolVersion::LATEST`, an activation command's target included (`GuestError::VersionAhead`), while a witness
-//! that fails to decode elsewhere, as a continuation part way through an activation to such a version does, refuses
-//! as malformed; a step index other than the units the claim before it counts; and whatever the witness's step
+//! posted I loses rather than leaving the dispute inconclusive. A command naming a protocol version its build does not
+//! know, any version newer than its `ProtocolVersion::LATEST`, an activation command's target included, does not decode
+//! and is stated malformed with the rest, since no honest release signs a checkpoint over it. The guest refuses,
+//! proving nothing: an input that does not decode; command bytes that do not hash to the I the claim's continuation
+//! holds; a pre-state's `protocol_version` naming such a version (`GuestError::VersionAhead`), while a witness that
+//! fails to decode elsewhere, as a continuation part way through an activation to such a version does, refuses as
+//! malformed; a step index other than the units the claim before it counts; and whatever the witness's step
 //! refuses, as a pre-state before `V116`.
 
 mod inputs;
@@ -196,7 +197,7 @@ pub fn run(bytes: &[u8]) -> Result<Statement, GuestError> {
     let (pre, list_hashes) = (witness.claim(), lists.map(keccak256));
     let malformed = || Statement::malformed(binding, commitment, pre, list_hashes);
     witness.lists = lists.map(posted_list);
-    let Some(sequenced) = canonical(command, &witness.continuation)? else {
+    let Some(sequenced) = canonical(command, &witness.continuation) else {
         // A command is stated malformed only over the claim's state, proven, and one the step would take.
         taken_state(&witness)?;
         return Ok(malformed());
@@ -225,23 +226,14 @@ pub fn run(bytes: &[u8]) -> Result<Statement, GuestError> {
 }
 
 /// The command `bytes` encode, when they are its canonical encoding and it is at the seq and stamp `continuation`
-/// names; none otherwise.
-/// Error cases:
-/// - bytes that fail to decode only for naming a protocol version this build does not know
-fn canonical(bytes: &[u8], continuation: &Continuation) -> Result<Option<Sequenced>, GuestError> {
-    let sequenced: Sequenced = match serde_json::from_slice(bytes) {
-        Ok(sequenced) => sequenced,
-        Err(e) => {
-            return match version::refusal::<Sequenced>(bytes, e) {
-                ahead @ GuestError::VersionAhead { .. } => Err(ahead),
-                _ => Ok(None),
-            };
-        }
-    };
+/// names; none otherwise, bytes that do not decode as a command included, one naming a protocol version past this
+/// build's latest as well, which no honest release signs a checkpoint over, so such a command is the poster's fault.
+fn canonical(bytes: &[u8], continuation: &Continuation) -> Option<Sequenced> {
+    let sequenced: Sequenced = serde_json::from_slice(bytes).ok()?;
     // Every command is a struct of encodable fields.
     let encoded = serde_json::to_vec(&sequenced).expect("a sequenced command encodes");
     let placed = (sequenced.seq, sequenced.ts) == (continuation.seq, continuation.ts);
-    Ok((encoded == bytes && placed).then_some(sequenced))
+    (encoded == bytes && placed).then_some(sequenced)
 }
 
 /// The entries a side's posted list names that a witness can give: none for bytes that do not decode as a list, and of

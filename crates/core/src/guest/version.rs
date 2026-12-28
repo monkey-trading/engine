@@ -1,6 +1,6 @@
-//! Naming the refusal of a step whose pre-state or command names a protocol version newer than this build's latest.
-//! Such a state or command does not decode, since no version past `ProtocolVersion::LATEST` is a variant this build
-//! knows. Bytes that fail to decode are held to be ahead only when naming the latest version in place of each version
+//! Naming the refusal of a step whose pre-state names a protocol version newer than this build's latest. Such a state
+//! does not decode, since no version past `ProtocolVersion::LATEST` is a variant this build knows. A command naming
+//! one is no refusal but a statement of its own, `malformed`. Bytes that fail to decode are held to be ahead only when naming the latest version in place of each version
 //! past it, at a version field as a compact encoding writes it, makes the bytes themselves decode: bytes that fail for
 //! any other reason, an unknown variant elsewhere or a field given twice included, are not. The check runs only on that
 //! path, so it costs an honest step nothing.
