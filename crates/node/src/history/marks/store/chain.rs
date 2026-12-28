@@ -89,6 +89,7 @@ pub(crate) fn retag(
 /// - Any other row with a row above it must carry the tag that the row above recorded. The row above must itself
 ///   authenticate and carry its pin.
 /// - A row with nothing above it is the head, which the committed head anchor already checked.
+///
 /// Error cases:
 /// - the row is not the pinned version, or not the one the authentic row above it recorded, or the row above it
 ///   fails authentication
