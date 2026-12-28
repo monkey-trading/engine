@@ -42,6 +42,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::Fixed;
 use crate::engine::Engine;
 use crate::event::{Event, Events};
+use crate::machine::Continuation;
 use crate::merkle::accumulator::Accumulator;
 use crate::merkle::keccak;
 use crate::params::MAX_RATE_BPS;
@@ -88,7 +89,7 @@ pub struct Emissions {
 
 /// The close of a period under way across a command's units: the accounts weighed so far, committed by an accumulator
 /// of their weights, which the engine holds while the close is under way (`Weighed`), with the weights' total, and the
-/// budget allocated so far. It stays the same size however many accounts the period weighed.
+/// budget allocated so far. The accumulator holds at most 32 hashes however many accounts the period weighed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct EmissionClose {
@@ -97,15 +98,55 @@ pub(crate) struct EmissionClose {
     /// The period the sequenced time is in.
     pub(crate) current: u64,
     pub(crate) budget: TokenUnits,
-    /// Each account with weight, in account order, by its leaf (`weight_leaf`).
+    /// Each account with weight, in account order, by its leaf (`weight_leaf`), while the close runs unit by unit. A
+    /// close `Engine::apply` runs whole, whose continuation nothing reads, keeps its weights in the engine alone and
+    /// commits none here.
     pub(crate) weights: Accumulator,
     pub(crate) total: U256,
     pub(crate) allocated: TokenUnits,
 }
 
 /// The weights a period close has weighed, by their place in its accumulator: every one while the close runs in the
-/// engine that weighed them, and in a micro-step's engine the one its witness gives.
-pub(crate) type Weighed = BTreeMap<u64, (AccountId, Fixed)>;
+/// engine that weighed them, and in a micro-step's engine the one its witness gives. Run unit by unit, they come with
+/// the accumulator they extend, which an allocation unit's continuation must hold (`Engine::admits`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Weighed {
+    pub(crate) accumulator: Accumulator,
+    /// The place of the first weight held.
+    first: u64,
+    /// The weights held, at their places from `first` on.
+    weights: Vec<(AccountId, Fixed)>,
+}
+
+impl Weighed {
+    /// The weight `one` alone, at `place`, with the accumulator it extends.
+    pub(crate) fn one(accumulator: Accumulator, place: u64, one: (AccountId, Fixed)) -> Self {
+        Weighed { accumulator, first: place, weights: vec![one] }
+    }
+
+    /// The weight at `place`, where it is held.
+    pub(crate) fn get(&self, place: u64) -> Option<&(AccountId, Fixed)> {
+        self.weights.get(usize::try_from(place.checked_sub(self.first)?).ok()?)
+    }
+
+    /// Every weight held, by place, and the place past the last.
+    pub(crate) fn all(&self) -> (&[(AccountId, Fixed)], u64) {
+        (&self.weights, self.end())
+    }
+
+    /// The place past the last weight held.
+    pub(crate) fn end(&self) -> u64 {
+        self.first + self.weights.len() as u64
+    }
+
+    /// Holds `weight` at `place`: after those held where it is the place past the last, else in place of them.
+    fn push(&mut self, place: u64, weight: (AccountId, Fixed)) {
+        if place != self.end() {
+            (self.first, self.weights) = (place, Vec::new());
+        }
+        self.weights.push(weight);
+    }
+}
 
 impl EmissionClose {
     /// Whether the close stays within its budget: no more allocated than the budget, and the allocation of `next`,
@@ -405,15 +446,25 @@ impl Engine {
         Some(EmissionClose { open, current, budget, weights, total: U256::ZERO, allocated: TokenUnits(0) })
     }
 
-    /// Holds `account`'s `weight` at `place` among the weights a period close weighed, as a micro-step's witness gives
-    /// the one its unit allocates: for a test that writes a continuation by hand.
+    /// Holds `account`'s `weight` alone, at `place` among the weights the period close `continuation` runs weighed,
+    /// with the accumulator that close holds, as a micro-step's witness gives the one its unit allocates: for a test
+    /// that writes a continuation by hand.
     #[doc(hidden)]
-    pub fn hold_emission_weight(&mut self, place: u64, account: AccountId, weight: Fixed) {
-        self.emission_weights.insert(place, (account, weight));
+    pub fn hold_emission_weight(&mut self, continuation: &Continuation, place: u64, account: AccountId, weight: Fixed) {
+        let close = continuation.program.locals.emission.as_ref();
+        let accumulator = close.map(|close| close.weights.clone()).unwrap_or_default();
+        self.emission_weights = Weighed::one(accumulator, place, (account, weight));
     }
 
-    /// Weighs `account`'s `result` in the closing period, taken from the open results, into `close`.
-    pub(crate) fn weigh_emission(&mut self, account: AccountId, result: &PeriodResult, close: &mut EmissionClose) {
+    /// Weighs `account`'s `result` in the closing period, taken from the open results, into `close`, committing its
+    /// weight to the close's accumulator when `commit`: a close run unit by unit, whose continuation each claim hashes.
+    pub(crate) fn weigh_emission(
+        &mut self,
+        account: AccountId,
+        result: &PeriodResult,
+        close: &mut EmissionClose,
+        commit: bool,
+    ) {
         let version = self.protocol_version;
         let period_end = self.emissions.as_ref().expect("a close is open").schedule.period_end(close.open);
         // From `V98` an owner's weight is forfeited while any of its accounts holds negative cash.
@@ -425,8 +476,14 @@ impl Engine {
         let weight = self.boosted(account, weight, period_end);
         if weight.is_positive() {
             close.total += weight_units(weight);
-            self.emission_weights.insert(close.weights.len(), (account, weight));
-            close.weights.push(weight_leaf(account, weight));
+            let held = &mut self.emission_weights;
+            if commit {
+                held.push(close.weights.len(), (account, weight));
+                close.weights.push(weight_leaf(account, weight));
+                held.accumulator = close.weights.clone();
+            } else {
+                held.push(held.end(), (account, weight));
+            }
         }
     }
 
@@ -465,7 +522,7 @@ impl Engine {
                 cancelled: TokenUnits(skipped),
             });
         }
-        self.emission_weights.clear();
+        self.emission_weights = Weighed::default();
         let emissions = self.emissions.as_mut().expect("read above");
         emissions.period = current;
         emissions.entitled.0 += allocated;

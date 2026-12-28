@@ -333,19 +333,70 @@ fn a_continuation_naming_a_place_no_unit_resumes_from_is_refused() {
             &closing("emission_allocate", (budget, open + 1, 0), ("1", "0x0")),
         ),
     ];
-    // The engine holds the weight the allocation takes next, as a step's witness gives it.
-    engine.hold_emission_weight(0, acct(1), f("1"));
-    for (case, edit) in cases {
-        assert_eq!(engine.step(altered(edit), &input).map(|(_, report)| report), Err(StepError::Malformed), "{case}");
+    // The engine holds the weight the allocation takes next with the continuation's accumulator, as a step's witness
+    // gives it.
+    let held = |engine: &mut engine_core::Engine, edit: Edit<'_>, weight: &str| {
+        let continuation = altered(edit.1);
+        engine.hold_emission_weight(&continuation, 0, acct(1), f(weight));
+        engine.step(continuation, &input).map(|(_, report)| report)
+    };
+    for case in cases {
+        assert_eq!(held(&mut engine, case, "1"), Err(StepError::Malformed), "{}", case.0);
     }
-    engine.hold_emission_weight(0, acct(1), f("-1"));
-    let negative = altered(&closing("emission_allocate", (budget, open + 1, 0), ("-1", "0x3b9aca00")));
-    let refused = engine.step(negative, &input).map(|(_, report)| report);
+    let negative = closing("emission_allocate", (budget, open + 1, 0), ("-1", "0x3b9aca00"));
+    let refused = held(&mut engine, ("", &negative), "-1");
     assert_eq!(refused, Err(StepError::Malformed), "an emission allocation of a weight that is not positive");
-    engine.hold_emission_weight(0, acct(1), f("1"));
-    let (_, report) =
-        engine.step(altered(&allocating(budget, open + 1, 0)), &input).expect("an allocation within its budget");
+    // A weight the engine holds with another accumulator than the continuation's.
+    let elsewhere = altered(&allocating(budget, open + 1, 0));
+    engine.hold_emission_weight(
+        &altered(&closing("emission_close", (budget, open + 1, 0), ("2", "0x3b9aca00"))),
+        0,
+        acct(1),
+        f("1"),
+    );
+    let refused = engine.step(elsewhere, &input).map(|(_, report)| report);
+    assert_eq!(refused, Err(StepError::Malformed), "a weight held with another accumulator");
+    // An engine decoded from its state holds no weight.
+    let unweighed = replayed(&h.log).step(altered(&allocating(budget, open + 1, 0)), &input);
+    assert_eq!(unweighed.map(|(_, report)| report), Err(StepError::Unweighed), "an engine that holds no weight");
+    let report =
+        held(&mut engine, ("", &allocating(budget, open + 1, 0)), "1").expect("an allocation within its budget");
     assert_eq!(engine.entitlement(acct(1)).0, budget, "{report:?}");
+}
+
+/// A weighing unit appends the next weight to the close's accumulator, so a continuation whose accumulator is full is
+/// refused before the unit weighs anything, and one with room for a weight goes on.
+#[test]
+fn a_weighing_unit_is_refused_an_accumulator_with_no_room() {
+    let mut h = Harness::emitting(1_000_000);
+    let [account] = funded(&mut h);
+    round_trip(&mut h, &[(account, "1")], "100000", "99900");
+    let mut engine = replayed(&h.log);
+    let emissions = engine.emissions().expect("emissions are initialised");
+    let (open, budget) = (emissions.period, emissions.schedule.budget(emissions.period));
+    let tick = Sequenced { seq: h.log.len() as u64, ts: emissions.schedule.period_end(open), cmd: Command::Tick };
+    let input = CommandInput::new(tick.clone(), None);
+    // A close weighing the account that lost, after `count` weights whose frontier is 32 hashes.
+    let weighing = |count: u64| {
+        let init = Continuation::init(tick.seq, tick.ts, input.commitment(), true).encode();
+        let mut value: serde_json::Value = serde_json::from_slice(&init).unwrap();
+        value["read"] = 1.into();
+        let frame = serde_json::json!({ "phase": "emission_weigh", "cursor": { "account": acct(0) }, "left": 1 });
+        value["program"]["frames"] = serde_json::json!([frame]);
+        let frontier = vec![format!("0x{}", "11".repeat(32)); 32];
+        value["program"]["locals"]["emission"] = serde_json::json!({
+            "open": open, "current": open + 1, "budget": budget.to_string(),
+            "weights": { "count": count, "frontier": frontier }, "total": "0x1", "allocated": "0"
+        });
+        Continuation::decode(&serde_json::to_vec(&value).unwrap()).expect("it decodes")
+    };
+    let full = (1u64 << 32) - 1;
+    let refused = engine.step(weighing(full), &input).map(|(_, report)| report);
+    assert_eq!(refused, Err(StepError::Malformed), "a weighing unit with no room in its accumulator");
+    let (after, report) = engine.step(weighing(full - 1), &input).expect("a weighing unit with room for one weight");
+    assert_eq!(report.phase, Phase::EmissionWeigh);
+    let after: serde_json::Value = serde_json::from_slice(&after.encode()).unwrap();
+    assert_eq!(after["program"]["locals"]["emission"]["weights"]["count"], full, "the unit fills the accumulator");
 }
 
 /// The pass takes one markout a unit, each its own entry, and a last unit finds the front not yet due.

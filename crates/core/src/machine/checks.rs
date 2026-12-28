@@ -35,13 +35,12 @@ impl Continuation {
             Segment::Input { at, len } => at.checked_add(*len).is_some_and(|end| end <= input.bytes().len() as u64),
         });
         let read_fits = self.read < input.chunks() || (self.read == input.chunks() && frame.phase != Phase::Input);
-        // The weight the allocation takes next, which the engine holds, is the engine's to check (`Engine::admits`).
-        let emission_fits = self
-            .program
-            .locals
-            .emission
-            .as_ref()
-            .is_none_or(|close| close.weights.well_formed() && close.allocatable(None));
+        // The weight the allocation takes next, which the engine holds, is the engine's to check (`Engine::admits`); a
+        // weighing unit appends a weight to the accumulator, which must have room for it.
+        let emission_fits = self.program.locals.emission.as_ref().is_none_or(|close| {
+            let room = frame.phase != Phase::EmissionWeigh || !close.weights.is_full();
+            close.weights.well_formed() && room && close.allocatable(None)
+        });
         // An admin command holds its last event back from its first phase's first unit until the stress refresh takes
         // it: a `Begin` taking waiting elections has had that unit (`Continuation::begun`).
         let earlier = &self.stream.earlier;

@@ -339,6 +339,8 @@ pub enum StepError {
     Malformed,
     #[error("the unit returns to a horizon restore point at which no state was kept")]
     Unrestorable,
+    #[error("the unit allocates a MONKEY period close's weight the engine does not hold")]
+    Unweighed,
     #[error("the next unit returns to no horizon restore point")]
     NoRestorePoint,
     #[error("the state given for a horizon restore point is not the one its root commits")]

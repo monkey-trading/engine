@@ -17,9 +17,9 @@
 //! checks each read against the classes of the kind of leaf it reads (`classes`), writes what the unit changed into the part, and gives the claim after it with
 //! each side's weight: how many addresses its list names once closed over families, and how many other keys. A step
 //! from a witness that lacks what a unit reads is refused: by an error, or for an entry the unit reads in place, a
-//! trailing-stop peak, a pending markout or a period close's weight, by a panic whose payload names it (`Missing`).
-//! From `V120` a unit that returns to a restore point (`machine::horizon`) runs on the state at that point, which its
-//! witness proves against the root the continuation holds for it.
+//! trailing-stop peak or a pending markout, by a panic whose payload names it (`Missing`). From `V120` a unit that
+//! returns to a restore point (`machine::horizon`) runs on the state at that point, which its witness proves against
+//! the root the continuation holds for it.
 //!
 //! The step is sound only while every genuine superset of what a unit reads, closed under families, gives the same
 //! result, which `docs/security-model.md` argues for each kind of unit. It refuses three kinds of unit: one under a

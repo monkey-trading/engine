@@ -2805,10 +2805,10 @@ left comes from the committed size.
 #### Allocating a reward period's MONKEY
 
 The command then allocates the reward period's MONKEY to the weighed accounts by their weights. The
-claim commits to the list of weights by the root of a Merkle tree over them, which it holds in a
-fixed size however many accounts were weighed. Each step takes one account at its place in that
-list. The witness gives that account's weight with its path to the root, and the step checks the
-path before it reads the account by address. No other account is read.
+claim holds the number of weights and the roots of the complete subtrees over them, at most 32
+hashes. Each weight extends them. Each step takes one account at its place in that list. The
+witness gives that account's weight with the hashes beside its path to the root over the list. The
+step checks the path before it reads the account by address. No other account is read.
 
 #### The stress refresh
 
@@ -2961,9 +2961,6 @@ each forgery with the error that names it.
 - The release that a checkpoint names is stored as signed. Nothing on chain checks it against the
   release that held the signing key. A checkpoint that names a release with no recorded program, or
   a release whose guest refuses its state, cannot be proven under its own release.
-- The weights of a MONKEY reward period's close are held in the continuation, one entry for each
-  account with a weight. A step in that close therefore carries every such account's weight, and its
-  cost grows with the number of accounts that have a result in the reward period.
 - The superset property is a property of the engine's code, not of the root. The tests above check
   it for every kind of step, but they cannot cover every state.
 - A step that changes custody state is rejected, because a witness cannot yet show that the index

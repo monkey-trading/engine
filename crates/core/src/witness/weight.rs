@@ -36,25 +36,28 @@ impl GivenWeight {
             _ => return None,
         };
         let close = continuation.program.locals.emission.as_ref()?;
-        let weighed = &engine.emission_weights;
-        if at >= close.weights.len() || weighed.len() as u64 != close.weights.len() {
+        let held = &engine.emission_weights;
+        let (weights, end) = held.all();
+        let whole = held.accumulator == close.weights && end == close.weights.len() && weights.len() as u64 == end;
+        if at >= close.weights.len() || !whole {
             return None;
         }
-        let leaves: Vec<B256> = weighed.values().map(|(account, weight)| weight_leaf(*account, *weight)).collect();
-        let (account, weight) = weighed[&at];
+        let leaves: Vec<B256> = weights.iter().map(|(account, weight)| weight_leaf(*account, *weight)).collect();
+        let &(account, weight) = held.get(at)?;
         let siblings = Accumulator::siblings(&leaves, usize::try_from(at).ok()?);
         Some(GivenWeight { at, account, weight, siblings })
     }
 
-    /// The weights a step's engine holds: none, or the given one once it is the close's at its place.
+    /// The weights a step's engine holds: none, or the given one, with the accumulator it extends, once it is the
+    /// close's at its place.
     /// Error cases:
     /// - a weight given where the continuation closes no period, or that its close's accumulator does not hold there
     pub(crate) fn proven(given: Option<&Self>, continuation: &Continuation) -> Result<Weighed, WitnessError> {
-        let Some(given) = given else { return Ok(Weighed::new()) };
+        let Some(given) = given else { return Ok(Weighed::default()) };
         let close = continuation.program.locals.emission.as_ref().ok_or(WitnessError::Weight)?;
         if !close.weights.verify(given.at, weight_leaf(given.account, given.weight), &given.siblings) {
             return Err(WitnessError::Weight);
         }
-        Ok(Weighed::from([(given.at, (given.account, given.weight))]))
+        Ok(Weighed::one(close.weights.clone(), given.at, (given.account, given.weight)))
     }
 }

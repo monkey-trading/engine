@@ -193,11 +193,10 @@ fn a_price_unit_that_reads_peaks_its_witness_leaves_out_ends_the_step() {
 }
 
 /// Each allocation unit of a MONKEY period close takes the weight its witness gives once its path reaches the
-/// accumulator the continuation holds: a weight forged in any part is refused, and one left out ends the step with the
-/// panic `Missing::Weight`.
+/// accumulator the continuation holds: a weight forged in any part is refused, and so is a witness that gives none.
 #[test]
 fn a_period_close_weight_the_witness_forges_or_leaves_out_is_refused() {
-    use engine_core::witness::Missing;
+    use engine_core::machine::StepError;
     let h = emission_close();
     let (mut allocations, mut given) = (0, None);
     prove_log(&h.log, |unit| {
@@ -236,8 +235,8 @@ fn a_period_close_weight_the_witness_forges_or_leaves_out_is_refused() {
         }
         let mut left_out = header.clone();
         left_out["given"].as_object_mut().unwrap().remove("weight");
-        let payload = step(&left_out).expect_err("the step ends");
-        assert_eq!(payload.downcast_ref::<Missing>(), Some(&Missing::Weight), "the panic's payload at {at}");
+        let refused = step(&left_out).expect("a refusal").err();
+        assert_eq!(refused, Some(WitnessError::Step(StepError::Unweighed)), "no weight given at {at}");
     });
     assert_eq!(allocations, 5, "every account that lost is allocated in a unit of its own");
 }

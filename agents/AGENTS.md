@@ -416,7 +416,9 @@ an index: load only the rule whose hint matches the current action.
   the stops they cover and its holders, a binary strike's its contracts' (read from `V116` by every test of a market
   for positions and a settlement's count of a strike's holders left, and a test of a market for levels reads its first
   holder's account, so no rebuilt index's emptiness or size decides a step outside the accounts read); peaks and
-  pending markouts a witness leaves out end the step if read (`tracked::Missing`); the part of the tree
+  pending markouts a witness leaves out end the step if read (`tracked::Missing`); a period close's allocation unit
+  takes its weight from the witness with its path, checked against the continuation's accumulator
+  (`WitnessError::Weight`), and is refused with none (`StepError::Unweighed`); the part of the tree
   (`witness/part.rs`, `StateTree::part`) takes each branch off its paths by its two children's hashes; `Witness::step`
   checks the part against the claim's root, every leaf the given engine encodes and every leaf the closure, the
   markets and the lists need, runs `Engine::step`, checks each read against its kind's classes (`witness/classes.rs`:

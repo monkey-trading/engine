@@ -1,19 +1,21 @@
 //! An append-only keccak Merkle accumulator of fixed depth: a list a walk appends to one entry at a time and reads back
-//! by position, committed by its root. It holds only its count and one hash a level, its frontier, so what carries it
-//! across a command's units stays the same size however many entries it holds, and an entry is proven by the hashes
-//! beside its path (`Accumulator::verify`).
+//! by position, committed by its root. It holds only its count and at most one hash a level, its frontier, so what
+//! carries it across a command's units holds at most 32 hashes however many entries it holds, and an entry is proven by
+//! the 32 hashes beside its path (`Accumulator::verify`). The binary payouts' and the financing charges' frontiers
+//! carry a level's odd last node up, so the shape of an entry's path there turns on the count; this tree pads every
+//! level to its depth, so every path has the same length and checks against the root alone.
 
 use alloy_primitives::B256;
 use serde::{Deserialize, Serialize};
 
 use crate::merkle::{EMPTY, node_hash};
 
-/// The accumulator's depth: it holds up to 2^32 entries.
+/// The accumulator's depth: its tree has 2^32 places.
 pub(crate) const DEPTH: usize = 32;
-/// One more than the most entries it holds, 2^32, whose full tree its frontier would hold only above its depth.
-const MAX_ENTRIES: u64 = 1 << DEPTH;
+/// The most entries it holds, 2^32 - 1: a full tree's root would stand above the levels its frontier holds.
+const CAPACITY: u64 = (1 << DEPTH) - 1;
 
-/// An append-only list of fewer than 2^32 leaf hashes, as its count and, for each level, the root of the last full
+/// An append-only list of at most `CAPACITY` leaf hashes, as its count and, for each level, the root of the last full
 /// subtree there that is a left child.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -29,16 +31,21 @@ impl Accumulator {
         self.count
     }
 
-    /// Whether it is one `push` builds: fewer than 2^32 entries and one frontier hash for each bit of the count, from
-    /// the lowest to the highest set, so its root reads only hashes it holds.
+    /// Whether it is one `push` builds: at most `CAPACITY` entries and one frontier hash for each bit of the count,
+    /// from the lowest to the highest set, so its root reads only hashes it holds.
     pub(crate) fn well_formed(&self) -> bool {
-        self.count < MAX_ENTRIES && self.frontier.len() == (u64::BITS - self.count.leading_zeros()) as usize
+        self.count <= CAPACITY && self.frontier.len() == (u64::BITS - self.count.leading_zeros()) as usize
+    }
+
+    /// Whether it holds `CAPACITY` entries, so that no `push` fits.
+    pub(crate) fn is_full(&self) -> bool {
+        self.count >= CAPACITY
     }
 
     /// Appends `leaf`.
-    /// Panics on a full accumulator, which a walk of fewer than 2^32 entries never fills.
+    /// Panics on a full accumulator (`is_full`), which no walk of the accounts fills.
     pub(crate) fn push(&mut self, leaf: B256) {
-        assert!(self.count + 1 < MAX_ENTRIES, "an accumulator holds fewer than 2^32 entries");
+        assert!(!self.is_full(), "an accumulator holds at most 2^32 - 1 entries");
         let (mut node, mut size) = (leaf, self.count);
         for level in 0..DEPTH {
             if size & 1 == 0 {

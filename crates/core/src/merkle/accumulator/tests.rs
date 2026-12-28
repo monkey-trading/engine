@@ -17,6 +17,10 @@ fn every_entry_proves_against_the_root_its_appends_build_and_nothing_else_does()
             assert!(!accumulator.verify(index as u64, *leaf, &siblings[1..]), "{count}: a path cut short");
         }
         assert!(!accumulator.verify(count as u64, leaves[0], &Accumulator::siblings(&leaves, 0)), "past the end");
+        // A place 2^32 on takes the same turns down the tree, so only the count refuses it.
+        let aliased = (1u64 << DEPTH) + count as u64 - 1;
+        let siblings = Accumulator::siblings(&leaves, count - 1);
+        assert!(!accumulator.verify(aliased, leaves[count - 1], &siblings), "{count}: a place past the depth");
     }
 }
 
@@ -34,12 +38,14 @@ fn a_frontier_that_does_not_match_its_count_proves_nothing() {
         Accumulator { count: 3, ..accumulator.clone() },
         Accumulator { count: 5, frontier: accumulator.frontier[..2].to_vec() },
         Accumulator { count: 5, frontier: [accumulator.frontier.clone(), vec![B256::ZERO]].concat() },
-        Accumulator { count: MAX_ENTRIES, frontier: vec![B256::ZERO; DEPTH + 1] },
+        Accumulator { count: CAPACITY + 1, frontier: vec![B256::ZERO; DEPTH + 1] },
     ] {
         assert!(!forged.well_formed(), "{forged:?}");
         assert!(!forged.verify(4, leaves[4], &siblings), "{forged:?}");
     }
     assert!(accumulator.verify(4, leaves[4], &siblings));
+    let full = Accumulator { count: CAPACITY, frontier: vec![B256::ZERO; DEPTH] };
+    assert!(full.well_formed() && full.is_full() && !accumulator.is_full());
 }
 
 #[test]
