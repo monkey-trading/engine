@@ -399,6 +399,36 @@ fn a_weighing_unit_is_refused_an_accumulator_with_no_room() {
     assert_eq!(after["program"]["locals"]["emission"]["weights"]["count"], full, "the unit fills the accumulator");
 }
 
+/// The weights an engine holds belong to the accumulator it built, so a continuation whose frontier commits other
+/// weights is refused at the next weighing unit, before the engine extends the weights it holds.
+#[test]
+fn a_weighing_unit_is_refused_a_frontier_other_than_the_weights_the_engine_holds() {
+    let mut h = Harness::emitting(1_000_000);
+    let accounts: [_; 2] = funded(&mut h);
+    let trades: Vec<_> = accounts.iter().map(|account| (*account, "1")).collect();
+    round_trip(&mut h, &trades, "100000", "99900");
+    let mut engine = replayed(&h.log);
+    let emissions = engine.emissions().expect("emissions are initialised");
+    let tick =
+        Sequenced { seq: h.log.len() as u64, ts: emissions.schedule.period_end(emissions.period), cmd: Command::Tick };
+    let input = CommandInput::new(tick.clone(), None);
+    let mut continuation = Continuation::init(tick.seq, tick.ts, input.commitment(), true);
+    loop {
+        let report;
+        (continuation, report) = engine.step(continuation, &input).expect("a unit");
+        if report.phase == Phase::EmissionWeigh {
+            break;
+        }
+    }
+    let mut value: serde_json::Value = serde_json::from_slice(&continuation.encode()).unwrap();
+    assert_eq!(value["program"]["locals"]["emission"]["weights"]["count"], 1, "the first account is weighed");
+    value["program"]["locals"]["emission"]["weights"]["frontier"][0] = serde_json::json!(weight_leaf(acct(9), f("1")));
+    let forged = Continuation::decode(&serde_json::to_vec(&value).unwrap()).expect("it decodes");
+    let refused = engine.step(forged, &input).map(|(_, report)| report);
+    assert_eq!(refused, Err(StepError::Malformed), "a frontier other than the weights the engine holds");
+    engine.step(continuation, &input).expect("the genuine continuation goes on");
+}
+
 /// The pass takes one markout a unit, each its own entry, and a last unit finds the front not yet due.
 #[test]
 fn the_markout_pass_takes_one_markout_a_unit() {

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::Fixed;
 use crate::emissions::{Weighed, weight_leaf};
 use crate::engine::Engine;
-use crate::machine::{Continuation, Cursor, Phase};
+use crate::machine::{Continuation, next_weight_at};
 use crate::merkle::accumulator::Accumulator;
 use crate::types::AccountId;
 use crate::witness::WitnessError;
@@ -29,12 +29,7 @@ impl GivenWeight {
     /// weighed: none but for an allocation unit with a weight left to take, or for an engine standing at a restore
     /// point, whose return takes none.
     pub(crate) fn next(engine: &Engine, continuation: &Continuation) -> Option<Self> {
-        let frame = continuation.program.frame();
-        let at = match (frame.phase, frame.cursor) {
-            (Phase::EmissionAllocate, Some(Cursor::Index(at))) => at,
-            (Phase::EmissionAllocate, None) => 0,
-            _ => return None,
-        };
+        let at = next_weight_at(continuation)?;
         let close = continuation.program.locals.emission.as_ref()?;
         let held = &engine.emission_weights;
         let (weights, end) = held.all();

@@ -193,28 +193,28 @@ fn a_price_unit_that_reads_peaks_its_witness_leaves_out_ends_the_step() {
 }
 
 /// Each allocation unit of a MONKEY period close takes the weight its witness gives once its path reaches the
-/// accumulator the continuation holds: a weight forged in any part is refused, and so is a witness that gives none.
+/// accumulator the continuation holds: a weight forged in any part is refused, and so is a witness that gives none or
+/// gives another place's genuine weight.
 #[test]
 fn a_period_close_weight_the_witness_forges_or_leaves_out_is_refused() {
     use engine_core::machine::StepError;
     let h = emission_close();
-    let (mut allocations, mut given) = (0, None);
+    let mut allocations: Vec<(Value, Value, Vec<u8>, CommandInput)> = Vec::new();
     prove_log(&h.log, |unit| {
         let (header, engine, part) = sections(unit.witness);
         let step = |header: &Value| catch_unwind(AssertUnwindSafe(|| joined(header, &engine, &part).step(unit.input)));
         let (phase, weight) = (unit.outcome.report.phase, &header["given"]["weight"]);
         if weight.is_null() {
             // A weight given where no period closes.
-            if let Some(weight) = given.clone().filter(|_| unit.continuation.frames()[0].phase > Phase::EmissionClose) {
+            let closed = unit.continuation.frames()[0].phase > Phase::EmissionClose;
+            if let Some((given, ..)) = allocations.last().filter(|_| closed) {
                 let mut forged = header.clone();
-                forged["given"]["weight"] = weight;
+                forged["given"]["weight"] = given["given"]["weight"].clone();
                 assert_eq!(step(&forged).expect("a refusal").err(), Some(WitnessError::Weight), "at {phase:?}");
             }
             return;
         }
         assert_eq!(phase, Phase::EmissionAllocate, "only an allocation unit is given a weight");
-        allocations += 1;
-        given = Some(weight.clone());
         let at = weight["at"].as_u64().expect("the weight's place");
         let mut forgeries = Vec::new();
         for (field, value) in [
@@ -237,8 +237,20 @@ fn a_period_close_weight_the_witness_forges_or_leaves_out_is_refused() {
         left_out["given"].as_object_mut().unwrap().remove("weight");
         let refused = step(&left_out).expect("a refusal").err();
         assert_eq!(refused, Some(WitnessError::Step(StepError::Unweighed)), "no weight given at {at}");
+        allocations.push((header.clone(), engine.clone(), part.clone(), unit.input.clone()));
     });
-    assert_eq!(allocations, 5, "every account that lost is allocated in a unit of its own");
+    assert_eq!(allocations.len(), 5, "every account that lost is allocated in a unit of its own");
+    // Every weight proves against every allocation unit's accumulator, so the step reads it at its own place alone.
+    for (unit, (header, engine, part, input)) in allocations.iter().enumerate() {
+        for other in
+            [unit.checked_sub(1), Some(unit + 1).filter(|next| *next < allocations.len())].into_iter().flatten()
+        {
+            let mut forged = header.clone();
+            forged["given"]["weight"] = allocations[other].0["given"]["weight"].clone();
+            let refused = joined(&forged, engine, part).step(input).err();
+            assert_eq!(refused, Some(WitnessError::Step(StepError::Unweighed)), "unit {unit} given unit {other}'s");
+        }
+    }
 }
 
 /// A catch-up that reads every pending corporate action, given a witness with one dropped, is refused as incomplete.

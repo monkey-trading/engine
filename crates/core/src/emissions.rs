@@ -102,8 +102,8 @@ pub(crate) struct EmissionClose {
     pub(crate) current: u64,
     pub(crate) budget: TokenUnits,
     /// Each account with weight, in account order, by its leaf (`weight_leaf`), while the close runs unit by unit. A
-    /// close `Engine::apply` runs whole, whose continuation nothing reads, keeps its weights in the engine alone and
-    /// commits none here.
+    /// close run in one call, as `Engine::apply` runs a command it does not count, whose continuation nothing reads,
+    /// keeps its weights in the engine alone and commits none here.
     pub(crate) weights: Accumulator,
     pub(crate) total: U256,
     pub(crate) allocated: TokenUnits,

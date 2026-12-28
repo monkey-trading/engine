@@ -35,7 +35,7 @@ pub(crate) struct Locals {
     /// A benchmark batch's or an activation's outcome, applied before the catch-up and reported by the dispatch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) early_outcome: Option<Event>,
-    /// The emission close under way: the weights, their total and what is allocated.
+    /// The emission close under way: the accumulator of its weights, their total and what is allocated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) emission: Option<EmissionClose>,
     /// The stress refresh under way: its NAV and the admin outcome it re-appends.

@@ -8,6 +8,7 @@ use crate::access::CreditScreening;
 use crate::closeout::{CloseoutWalk, Site};
 use crate::command::Command;
 use crate::derived::DerivedOutput;
+use crate::emissions::Weighed;
 use crate::engine::Engine;
 use crate::event::{Event, Events};
 use crate::machine::work::Task;
@@ -105,7 +106,7 @@ impl Engine {
         if run.program.frame().left == 0 && run.program.frame().cursor.is_none() {
             run.program.locals.emission = self.open_emission_close();
             // No weight an earlier close left, as one a step that stopped mid-close did, stands in this one.
-            self.emission_weights = crate::emissions::Weighed::default();
+            self.emission_weights = Weighed::default();
         }
         let Some(close) = run.program.locals.emission.as_mut() else { return Flow::Next };
         if !run.stepping {

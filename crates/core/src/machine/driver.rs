@@ -141,9 +141,6 @@ impl Engine {
         if !continuation.well_formed(input) || !(standing.at_point || self.admits(continuation, &sequenced.cmd)) {
             return Err(StepError::Malformed);
         }
-        if !(standing.at_point || self.holds_next_weight(continuation)) {
-            return Err(StepError::Unweighed);
-        }
         let reads = UnitReads::default;
         if continuation.halted.is_some() {
             let report =
@@ -199,6 +196,10 @@ impl Engine {
                     // A `Begin` taking waiting elections has had its first unit, which took the command's seq.
                     return Err(StepError::Malformed);
                 }
+                // A return, a drain or the halt reads no weight; a unit of a close's allocation reads one.
+                if !self.holds_next_weight(continuation) {
+                    return Err(StepError::Unweighed);
+                }
                 self.compute(continuation, input)
             }
         }))
@@ -238,13 +239,13 @@ impl Engine {
 
     /// Whether this engine's state is one `continuation`'s locals can belong to, for `cmd`: an activation under way only
     /// as `Engine::admits_migration` admits it; an emission close under way only of the engine's open period, at its
-    /// budget, closing to the later period the command's stamp is in, and the weight its allocation takes next, where
-    /// the engine holds it, held with the close's accumulator and within the budget; each other walk under way one its
-    /// next unit can take from here (`Engine::admits_notes_settle`, `admits_staking_close`, `admits_voted_walk`,
-    /// `admits_terms_change`, `admits_binary_settlement`, `admits_due_elections`, `admits_frontier_advance`,
-    /// `admits_reorganisation`, `admits_terms_refresh`, `admits_repayment` and `admits_carry_walk`); nested walks that
-    /// name only what the state holds where they read it (`Engine::admits_work`); and a corporate timeline to the
-    /// command's stamp.
+    /// budget, closing to the later period the command's stamp is in, with any weights the engine holds held with
+    /// the close's accumulator and the weight its allocation takes next within the budget; each other walk under way
+    /// one its next unit can take from here (`Engine::admits_notes_settle`, `admits_staking_close`,
+    /// `admits_voted_walk`, `admits_terms_change`, `admits_binary_settlement`, `admits_due_elections`,
+    /// `admits_frontier_advance`, `admits_reorganisation`, `admits_terms_refresh`, `admits_repayment` and
+    /// `admits_carry_walk`); nested walks that name only what the state holds where they read it
+    /// (`Engine::admits_work`); and a corporate timeline to the command's stamp.
     fn admits(&self, continuation: &Continuation, cmd: &Command) -> bool {
         if continuation.migration.as_ref().is_some_and(|migration| !self.admits_migration(migration)) {
             return false;
@@ -266,8 +267,8 @@ impl Engine {
             return false;
         }
         let (locals, now) = (&continuation.program.locals, continuation.ts);
-        // The weight the allocation takes next, where the engine holds it (`Engine::holds_next_weight`), is one the
-        // continuation's accumulator commits, as the engine weighed it or the witness proved it, and fits the budget.
+        // The weights the engine holds are the close's, as the engine weighed them or the witness proved one, and the
+        // weight the allocation takes next, where the engine holds it (`Engine::holds_next_weight`), fits the budget.
         let next = next_weight_at(continuation).and_then(|at| self.emission_weights.get(at));
         let emission_fits = locals.emission.as_ref().is_none_or(|close| {
             self.emissions.as_ref().is_some_and(|emissions| {
@@ -276,9 +277,8 @@ impl Engine {
                     && close.current > close.open
                     && schedule.period_at(now) == Some(close.current)
                     && close.budget.0 == schedule.budget(close.open)
-            }) && next.is_none_or(|&(_, weight)| {
-                self.emission_weights.accumulator == close.weights && close.allocatable(Some(weight))
-            })
+            }) && self.emission_weights.held_with(&close.weights)
+                && next.is_none_or(|&(_, weight)| close.allocatable(Some(weight)))
         });
         let voted_fits = locals.voted.as_ref().is_none_or(|walk| match cmd {
             Command::ApplyProposal(voted) => self.admits_voted_walk(voted, walk, now),
@@ -402,7 +402,7 @@ fn halt(continuation: &mut Continuation, input: &CommandInput) -> UnitReport {
 }
 
 /// The place of the weight a period close's allocation unit at `continuation` takes next: none outside the allocation.
-fn next_weight_at(continuation: &Continuation) -> Option<u64> {
+pub(crate) fn next_weight_at(continuation: &Continuation) -> Option<u64> {
     let frame = continuation.program.frame();
     match (frame.phase, frame.cursor) {
         (Phase::EmissionAllocate, Some(Cursor::Index(at))) => Some(at),

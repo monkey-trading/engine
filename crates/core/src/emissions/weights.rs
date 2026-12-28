@@ -28,6 +28,11 @@ impl Weighed {
         Weighed { accumulator, first: place, weights: vec![one] }
     }
 
+    /// Whether they belong to the close whose weights `accumulator` commits: none are held, or they are held with it.
+    pub(crate) fn held_with(&self, accumulator: &Accumulator) -> bool {
+        self.weights.is_empty() || self.accumulator == *accumulator
+    }
+
     /// The weight at `place`, where it is held.
     pub(crate) fn get(&self, place: u64) -> Option<&(AccountId, Fixed)> {
         self.weights.get(usize::try_from(place.checked_sub(self.first)?).ok()?)
