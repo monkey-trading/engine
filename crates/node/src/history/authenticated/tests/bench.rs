@@ -1,12 +1,23 @@
-//! The index's ingest rate on a recorded log's commands, run by hand: `HISTORY_BENCH_LOG` names a log
-//! directory whose first command is seq 0, and `HISTORY_BENCH_COMMANDS` how many of its commands to
-//! take (20,000), each update of `HISTORY_BENCH_BATCH` commands (the history owner's `INDEX_BATCH`),
-//! collecting retired versions every 1,024 commands as the owner does. It prints the elapsed time every
-//! 10,000 commands and, at the end, the head's root, which two builds with the same stage and batch sizes
-//! given one log must agree on: those sizes set the store's versions and retirement receipts. It derives
-//! no rows: a rollover's financing rows, which the owner indexes beside its events, are left out, so a log
-//! spanning a rollover reads faster here than the owner indexes it. `ingest_and_collection_at_scale`
-//! measures indexing and collection against the index's size, from a store it keeps between runs.
+//! These benchmarks measure how fast the authenticated index indexes a recorded log's commands. They are run by
+//! hand.
+//!
+//! `ingest_rate_on_a_recorded_log` reads these variables:
+//!
+//! - `HISTORY_BENCH_LOG` is a log directory whose first command is seq 0.
+//! - `HISTORY_BENCH_COMMANDS` is how many of its commands to index, 20,000 by default.
+//! - `HISTORY_BENCH_BATCH` is the number of commands in each update, by default the history owner's
+//!   `INDEX_BATCH`.
+//!
+//! The benchmark collects retired versions every 1,024 commands, in the same way as the owner. It prints the
+//! elapsed time every 10,000 commands. At the end, it prints the head's root. Two builds with the same stage and
+//! batch sizes must print the same root for one log, because those sizes set the store's versions and
+//! retirement receipts.
+//!
+//! The benchmark derives no rows. It leaves out a rollover's financing rows, which the owner indexes beside the
+//! rollover's events. A log that spans a rollover is therefore indexed faster here than by the owner.
+//!
+//! `ingest_and_collection_at_scale` measures indexing and collection against the index's size. It uses a store
+//! that it reuses between runs.
 
 use std::time::Instant;
 
@@ -71,29 +82,45 @@ fn ingest_rate_on_a_recorded_log() {
     );
 }
 
-/// Indexing and collection against the index's size, run by hand on a recorded log (`HISTORY_BENCH_LOG`):
-/// the store at `HISTORY_SCALE_STORE` grows, or with `HISTORY_SCALE_HEAD` naming a head this bench saved or a
-/// history-head certificate resumes, from the log's next command, in updates of `INDEX_BATCH` commands, its
-/// retired versions collected every 1,024 commands in up to `HISTORY_SCALE_COLLECTION_CALLS` (32, the owner's)
-/// calls, until `HISTORY_SCALE_UNTIL`; then it runs `HISTORY_SCALE_PROBE` (10,240) commands in updates of each
-/// size in `HISTORY_SCALE_BATCHES` (8,32,128,512). `HISTORY_SCALE_PASSES` (1) reads the log that many times,
-/// each pass's seqs and times moved past the last's, so a short recording feeds a long run, and
-/// `HISTORY_SCALE_RETENTION_MS` sets a new store's retention (the dev config's), so expiry starts once that
-/// much sequenced time is indexed. As a node's recovery caches do, it pins the head every
-/// `HISTORY_SCALE_CACHE_INTERVAL_MS` (300,000) of sequenced time and keeps the newest `HISTORY_SCALE_CACHE_RETAIN`
-/// (2) pins, so collection retires only what is older than the oldest of them; a retain of 0 pins nothing.
-/// `HISTORY_SCALE_FREE_SHARE` makes collection leave one in that many of the file's pages free for later writes,
-/// where the store's own share applies without it. `HISTORY_SCALE_GROW_BATCH` sets the commands an update takes
-/// until `HISTORY_SCALE_UNTIL` (`INDEX_BATCH`). A rollover's financing rows, which the log does not hold, are
-/// synthesised: `HISTORY_SCALE_ROLLOVER_ROWS` (0) rows, over 100,000 accounts and as many markets as that takes,
-/// on the first command of each `HISTORY_SCALE_ROLLOVER_EVERY_MS` (a day) of sequenced time, whose update's time
-/// each step prints apart.
-/// Every `HISTORY_SCALE_STEP` (20,480) commands, and after each probe, it
-/// prints the store's size, the commands a second, indexing's and collection's time a command, what collection
-/// retired, the head's proof that a capture's signed head takes, what the updates wrote a command (nodes and
-/// their bytes, values and theirs), the events the index holds, its free pages and its bytes an event held,
-/// and saves the head beside it. With `HISTORY_SCALE_BREAKDOWN` set it prints, at the end, each table's and
-/// index's pages and bytes, and the values and nodes by kind.
+/// Measures indexing and collection against the index's size, on a recorded log that `HISTORY_BENCH_LOG` specifies.
+/// The benchmark is run by hand.
+///
+/// The benchmark grows the store at `HISTORY_SCALE_STORE` from the log's next command. When `HISTORY_SCALE_HEAD`
+/// is set, it first resumes the store at that head. The head is one this benchmark saved, or a history-head
+/// certificate. The benchmark then runs in two phases:
+///
+/// - Until `HISTORY_SCALE_UNTIL`, it indexes in updates of `HISTORY_SCALE_GROW_BATCH` commands, by default
+///   `INDEX_BATCH`. Every 1,024 commands, it collects retired versions in up to `HISTORY_SCALE_COLLECTION_CALLS`
+///   calls, 32 by default, which is the owner's number.
+/// - It then indexes `HISTORY_SCALE_PROBE` commands, 10,240 by default, in updates of each size in
+///   `HISTORY_SCALE_BATCHES`, by default 8, 32, 128 and 512.
+///
+/// These variables shape the run:
+///
+/// - `HISTORY_SCALE_PASSES`, 1 by default, reads the log that many times. Each pass's seqs and timestamps are
+///   moved past the last pass's, so a short recording can feed a long run.
+/// - `HISTORY_SCALE_RETENTION_MS` sets a new store's retention, by default the dev config's. Expiry starts once
+///   that much of the sequencer's time is indexed.
+/// - `HISTORY_SCALE_CACHE_INTERVAL_MS`, 300,000 by default, is how often the benchmark pins the head, in the
+///   sequencer's time, in the same way as a node's recovery caches.
+/// - `HISTORY_SCALE_CACHE_RETAIN`, 2 by default, is how many of the newest pins it holds. Collection retires only
+///   versions older than the oldest pin. A value of 0 pins nothing.
+/// - `HISTORY_SCALE_FREE_SHARE` makes collection leave one in that many of the file's pages free for later
+///   writes. Without it, the store's own share applies.
+/// - `HISTORY_SCALE_ROLLOVER_ROWS`, 0 by default, is the number of financing rows to synthesise for a rollover,
+///   because the log does not hold them. The rows cover 100,000 accounts and as many markets as that takes.
+/// - `HISTORY_SCALE_ROLLOVER_EVERY_MS`, a day by default, is how often a rollover occurs, in the sequencer's
+///   time. The rows go on the first command of each period, and each step prints that update's time separately.
+///
+/// Every `HISTORY_SCALE_STEP` commands, 20,480 by default, and after each probe, the benchmark prints:
+///
+/// - the store's size, the commands a second, and the time a command takes to index and to collect;
+/// - what collection retired, and the time to prove the head that a capture's signed head takes;
+/// - what the updates wrote for each command, as nodes and their bytes and as values and their bytes;
+/// - the events the index holds, its free pages, and its bytes for each event held.
+///
+/// It also saves the head beside the store. When `HISTORY_SCALE_BREAKDOWN` is set, it prints at the end each
+/// table's and index's pages and bytes, and the values and nodes by kind.
 #[test]
 #[ignore = "indexing and collection against the index's size, by hand"]
 fn ingest_and_collection_at_scale() {
@@ -208,8 +235,9 @@ fn ingest_and_collection_at_scale() {
     }
 }
 
-/// The index of the store at `path` resumed at the head in `head`: a head this bench saved, or a
-/// history-head certificate's statement, the versions after it discarded.
+/// Returns the index of the store at `path`, resumed at the head in the file `head`. The file holds a head this
+/// benchmark saved, or a history-head certificate whose statement holds the head. The store's versions after
+/// that head are discarded.
 fn resumed(path: &Path, head: &Path) -> Index {
     let store = Store::open_existing(path).expect("the store");
     store.enable_writes().expect("the store takes writes");

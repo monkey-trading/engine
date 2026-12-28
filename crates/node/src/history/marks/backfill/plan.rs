@@ -1,8 +1,12 @@
-//! What a Massive or Alpaca market's bars are asked for and built from. A share or a futures market is read
-//! as minute bars, fetched once for its deepest series and cut into every series from there, because a
-//! session's edge or a roll falls inside an hour or a day; a forex pair is read as minute bars for its minutes and
-//! hour bars for its hours and days, its sessions being whole hours. A bar outside the market's trading hours is
-//! dropped, and a series with no bar is left out, which fails the market only when its deepest series has none.
+//! This module decides which bars a Massive or Alpaca market requests, and builds the market's buckets from them.
+//!
+//! A share or a futures market is read as minute bars. The minute bars are fetched once for the deepest series and
+//! cut into every series from there. The reason is that a session's edge or a roll falls inside an hour or a day. A
+//! forex pair is read as minute bars for its minute series, and as hour bars for its hour and day series, because
+//! its sessions are whole hours.
+//!
+//! A bar outside the market's trading hours is dropped. A series with no bar is left out. A series with no bar fails
+//! the market only when it is the deepest series.
 
 use std::collections::BTreeMap;
 
@@ -19,26 +23,26 @@ use crate::history::marks::backfill::vendor::{Providers, Vendor};
 use crate::history::marks::backfill::{Candle, Kind, Lacking, Source, alpaca, massive};
 use crate::history::marks::store::Seed;
 
-/// What the engine's listing says of a market that decides how its bars are read.
+/// The parts of the engine's listing of a market that decide how its bars are read.
 #[derive(Clone, Debug)]
 pub struct Listing {
-    /// A futures market's contracts and where it stands in them.
+    /// A futures market's contracts and the market's position among them.
     pub roll: Option<Roll>,
-    /// When the market prices: a bar outside its hours is not history of its index.
+    /// When the market prices. A bar outside these hours is not history of the market's index.
     pub hours: Schedule,
-    /// The market a knock-out market follows: its history is its underlying's.
+    /// The market that a knock-out market follows. The knock-out market's history is its underlying's history.
     pub underlying: Option<MarketId>,
 }
 
 impl Listing {
-    /// A market that is always open and priced from one instrument.
+    /// Returns the listing of a market that is always open and priced from one instrument.
     #[cfg(test)]
     pub fn always_open() -> Self {
         Self { roll: None, hours: Schedule::AlwaysOpen, underlying: None }
     }
 }
 
-/// The listing of each market `engine` lists.
+/// Returns the listing of each market that `engine` lists.
 pub(crate) fn listings(engine: &engine_core::Engine) -> BTreeMap<MarketId, Listing> {
     engine
         .markets()
@@ -60,7 +64,7 @@ pub(crate) fn listings(engine: &engine_core::Engine) -> BTreeMap<MarketId, Listi
         .collect()
 }
 
-/// The seed rows of the stretches `lacking` names, from `source`'s provider, none past `now`.
+/// Returns the seed rows of the stretches that `lacking` lists, from `source`'s provider, with none past `now`.
 /// Error cases:
 /// - a request fails, a futures market has no listing to follow, a roll's gap cannot be measured, or the
 ///   provider answers with no bar in the market's hours for a series of a market it has not seeded before
@@ -76,8 +80,8 @@ pub(super) async fn rows(
         _ => providers.alpaca.as_ref(),
     }
     .context("no backfill client for the venue")?;
-    // The providers read a window half-open, so each range, which ends at the start of its last bucket, is read to the
-    // end of that bucket, and one that runs to `now` ends there.
+    // The providers read a window as half-open. Each range ends at the start of its last bucket, so it is read to the
+    // end of that bucket. A range that runs to `now` ends at `now`.
     let windows: Vec<(Resolution, Vec<(Millis, Millis)>)> = lacking
         .iter()
         .map(|lacking| {
@@ -88,7 +92,8 @@ pub(super) async fn rows(
         .collect();
     let mut seeds = Vec::new();
     if matches!(source.kind, Kind::Futures | Kind::Stock) {
-        // The minute bars of every stretch, fetched once over the ranges joined, and cut into each series from there.
+        // Fetch the minute bars of every stretch once, over the joined ranges, and cut them into each series from
+        // there.
         let joined = merged(windows.iter().flat_map(|(_, ranges)| ranges.iter().copied()).collect());
         let mut minutes = Vec::new();
         for window in joined {
@@ -113,9 +118,11 @@ pub(super) async fn rows(
     first_served(source, lacking, seeds)
 }
 
-/// `seeds` once the deepest series is known to have a bar, when the provider is expected to answer with bars: a
-/// shorter series, or a stretch past a cache's newest bucket, may fall wholly in a closure, but nothing at all for a
-/// market the provider has not seeded before is a plan or a ticker it does not serve, not history of nothing.
+/// Returns `seeds`, after checking that the deepest series has a bar when the provider is expected to answer with
+/// bars.
+/// A shorter series, or a stretch past a cache's newest bucket, may fall wholly in a closure. However, no bars at all,
+/// for a market that the provider has not seeded before, show a plan or a ticker that the provider does not serve.
+/// Such an answer is not a history of nothing.
 /// Error cases:
 /// - the deepest series is expected to have bars and has no seed
 fn first_served(source: &Source, lacking: &[Lacking], seeds: Vec<Seed>) -> anyhow::Result<Vec<Seed>> {
@@ -131,7 +138,7 @@ fn first_served(source: &Source, lacking: &[Lacking], seeds: Vec<Seed>) -> anyho
     Ok(seeds)
 }
 
-/// The minute bars of a share or a futures market over `window`, oldest first.
+/// Returns the minute bars of a share or a futures market over `window`, oldest first.
 /// Error cases:
 /// - a request fails, a futures market's listing is unknown, or a roll's gap cannot be measured
 async fn minutes(
@@ -148,7 +155,8 @@ async fn minutes(
     }
 }
 
-/// A futures market's minute bars: each contract's for the time it held the index, shifted to the engine's index.
+/// Returns a futures market's minute bars. Each contract's bars cover the time that the contract held the index, and
+/// they are shifted to the engine's index.
 /// Error cases:
 /// - the market's listing is unknown, a request fails, or a roll's gap cannot be measured
 async fn futures(
@@ -158,8 +166,8 @@ async fn futures(
     between: &mut impl FnMut() -> anyhow::Result<()>,
 ) -> anyhow::Result<Vec<Candle>> {
     let roll = listing.roll.as_ref().context("the futures market's listing is unknown")?;
-    // The contracts from the window's start to now, since a roll after the window moves the adjustment its bars take,
-    // though only the window's own bars are read.
+    // Read the contracts from the window's start to `now`, because a roll after the window moves the adjustment that
+    // applies to the window's bars. Only the window's own bars are fetched.
     let (segments, mut parts) = (roll::segments(roll, from, now.max(end)), Vec::new());
     for segment in &segments {
         let window = (segment.from.max(from), segment.to.min(end));
@@ -184,8 +192,8 @@ async fn futures(
     Ok(roll::shift(parts, &gaps, roll.adjustment))
 }
 
-/// `bars`, oldest first, as `resolution`'s buckets: each bucket opens on its first bar, closes on its
-/// last, and spans their extremes. A bucket past `now` is the endpoint's noise and is left out.
+/// Returns `bars`, oldest first, as `resolution`'s buckets. Each bucket opens on its first bar, closes on its last
+/// bar, and spans their extremes. A bucket past `now` is the endpoint's noise and is left out.
 pub(super) fn aggregate(market: MarketId, resolution: Resolution, now: Millis, bars: Vec<Candle>) -> Vec<Seed> {
     let mut buckets: BTreeMap<Millis, Seed> = BTreeMap::new();
     for bar in bars.into_iter().filter(|bar| bar.ts <= now) {

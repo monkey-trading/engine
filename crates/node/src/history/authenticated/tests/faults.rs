@@ -1,4 +1,5 @@
-//! Semantic guard tests use deliberately inconsistent roots, not forged host proofs.
+//! These tests check the index's semantic guards. They use roots that are deliberately inconsistent in meaning,
+//! not proofs the host forged.
 
 use super::*;
 

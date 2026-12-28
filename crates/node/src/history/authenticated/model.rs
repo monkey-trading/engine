@@ -1,5 +1,22 @@
-//! Fixed-size list/queue headers and authenticated, scope-qualified payload chunk addresses. A header is
-//! stored as its fields in order, each fixed-width and big-endian (`Stored`), a few dozen bytes each.
+//! This module defines the values the authenticated index stores and the keys it stores them under.
+//!
+//! The index stores lists for each account. One list holds the account's events of every kind, and each kind of event
+//! the account has also has a list of its own. Each event therefore sits in two lists. A list is dense, which means its
+//! events sit at consecutive ranks from `lo` up to, but not including, `hi`, with no gap. Each rank stores a header
+//! (`Row`) that locates one event, not the event itself.
+//!
+//! A list generation is a number that the index allocates from `State::next_generation` each time it creates a
+//! list. Rank keys include the generation, which is unique across the tree. A list that empties and is created
+//! again therefore never reuses the keys of its earlier ranks.
+//!
+//! The expiry queue holds one item (`Queued`) for every event, in the order the index took them. Expiry removes
+//! events from the front of the queue.
+//!
+//! An event's payload is its JSON, stored in chunks of `PAYLOAD_CHUNK_BYTES`. A chunk's key includes the account,
+//! the kind, the event's cursor and the chunk's ordinal, so no two events share a chunk.
+//!
+//! A header is stored as its fields in order, each of a fixed width and big-endian (`Stored`). Each header is a
+//! few dozen bytes.
 
 use anyhow::{Context, Result, bail, ensure};
 use engine_core::event::Event;
@@ -12,14 +29,14 @@ use crate::log::Offset;
 
 pub(super) const PAYLOAD_CHUNK_BYTES: usize = crate::authenticated::CHUNK_BYTES;
 
-/// A value the index stores under a key: its bytes, and back from exactly those bytes.
+/// A value the index stores under a key. The value encodes to bytes, and decodes back from exactly those bytes.
 pub(super) trait Stored: Sized {
-    /// The value's stored bytes.
+    /// Returns the value's stored bytes.
     fn encode(&self) -> Vec<u8>;
 
-    /// The value whose stored bytes are `bytes`.
+    /// Returns the value whose stored bytes are `bytes`.
     /// Error cases:
-    /// - the bytes are not exactly one value's
+    /// - the bytes are not exactly one value's encoding
     fn decode(bytes: &[u8]) -> Result<Self>;
 }
 
@@ -48,7 +65,8 @@ pub(super) struct Payload {
     pub chunks: u64,
 }
 
-/// Dense lists carry headers, never unbounded serialized events.
+/// The header of one event. It is stored at the event's rank in the account's list of every kind, and in the
+/// account's list of the event's kind. A list stores headers, never serialized events, whose size has no limit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Row {
     pub account: AccountId,
@@ -58,7 +76,8 @@ pub(super) struct Row {
     pub payload: Payload,
 }
 
-/// A queued event's lists and its rank in each, from which expiry reads its header.
+/// One item of the expiry queue: the queued event's account and kind, and its position in each of its two lists.
+/// Expiry reads the event's header from the lists at those positions.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Queued {
     pub account: AccountId,
@@ -68,11 +87,12 @@ pub(super) struct Queued {
 }
 
 impl Stored for Metadata {
-    /// Its generation, lo and hi.
+    /// Returns the bytes of the list's generation, `lo` and `hi`, in that order.
     fn encode(&self) -> Vec<u8> {
         [self.generation, self.lo, self.hi].iter().flat_map(|field| field.to_be_bytes()).collect()
     }
 
+    /// Returns the list metadata that `bytes` encode.
     /// Error cases:
     /// - the bytes are not exactly three counters
     fn decode(bytes: &[u8]) -> Result<Self> {
@@ -84,7 +104,8 @@ impl Stored for Metadata {
 }
 
 impl Stored for Row {
-    /// Its account, kind, cursor's seq and index, time, and payload's length and chunks.
+    /// Returns the bytes of the header's account, kind, cursor seq, cursor index, timestamp, payload length and
+    /// chunk count, in that order.
     fn encode(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(57);
         bytes.extend_from_slice(&self.account.0);
@@ -97,8 +118,9 @@ impl Stored for Row {
         bytes
     }
 
+    /// Returns the header that `bytes` encode.
     /// Error cases:
-    /// - the bytes are not exactly one row's fields
+    /// - the bytes are not exactly one header's fields
     fn decode(bytes: &[u8]) -> Result<Self> {
         let mut fields = Fields::new(bytes);
         let row = Self {
@@ -114,7 +136,8 @@ impl Stored for Row {
 }
 
 impl Stored for Queued {
-    /// Its account, kind, and the all-kind and individual-kind lists' generations and ranks.
+    /// Returns the bytes of the item's account and kind, then its generation and rank in the all-kind list, then
+    /// its generation and rank in the list of its kind.
     fn encode(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(53);
         bytes.extend_from_slice(&self.account.0);
@@ -126,6 +149,7 @@ impl Stored for Queued {
         bytes
     }
 
+    /// Returns the queue item that `bytes` encode.
     /// Error cases:
     /// - the bytes are not exactly one queue item's fields
     fn decode(bytes: &[u8]) -> Result<Self> {
@@ -142,7 +166,8 @@ impl Stored for Queued {
 }
 
 impl ListId {
-    /// Separates the account's all-kind and individual-kind metadata keys.
+    /// Returns the key of the list's metadata. The key separates the account's all-kind list from its list of each
+    /// kind.
     pub fn key(self) -> Vec<u8> {
         let mut key = b"history/v2/meta/".to_vec();
         key.extend_from_slice(&self.account.0);
@@ -155,23 +180,24 @@ impl ListId {
 }
 
 impl Metadata {
-    /// Checks a populated dense interval and its allocated generation.
+    /// Checks that the list holds at least one rank and that its generation has been allocated.
     /// Error cases:
-    /// - empty/reversed interval or unallocated generation
+    /// - `lo` is not below `hi`
+    /// - the generation is not below `State::next_generation`
     pub fn validate(&self, state: &State) -> Result<()> {
         ensure!(self.lo < self.hi, "empty or reversed history list");
         ensure!(self.generation < state.next_generation, "unallocated history list generation");
         Ok(())
     }
 
-    /// Identifies a rank within this list's globally unique generation.
+    /// Returns the position of `rank` in this list's generation, which is unique across the tree.
     pub fn position(&self, rank: u64) -> Position {
         Position { generation: self.generation, rank }
     }
 }
 
 impl Position {
-    /// Addresses one fixed-size rank header in the global tree.
+    /// Returns the key of the fixed-size header stored at this position.
     pub fn key(self) -> Vec<u8> {
         let mut key = b"history/v2/rank/".to_vec();
         key.extend_from_slice(&self.generation.to_be_bytes());
@@ -181,9 +207,10 @@ impl Position {
 }
 
 impl Payload {
-    /// Checks the exact chunk count derived from the authenticated serialized length.
+    /// Checks that the chunk count is the one the authenticated length gives, which is the length divided by
+    /// `PAYLOAD_CHUNK_BYTES` and rounded up.
     /// Error cases:
-    /// - zero length or inconsistent count
+    /// - the length is zero, or the chunk count differs
     pub fn validate(self) -> Result<()> {
         let size = PAYLOAD_CHUNK_BYTES as u64;
         let expected = self.length / size + u64::from(!self.length.is_multiple_of(size));
@@ -191,9 +218,11 @@ impl Payload {
         Ok(())
     }
 
-    /// Computes an individual chunk's exact expected length without wrapping.
+    /// Returns the length that chunk `ordinal` must have. Every chunk is `PAYLOAD_CHUNK_BYTES` long except the last,
+    /// which holds the rest. The arithmetic is checked and never wraps.
     /// Error cases:
-    /// - invalid descriptor/index or arithmetic/representation overflow
+    /// - the payload is invalid, or `ordinal` is not below the chunk count
+    /// - the arithmetic overflows, or the length does not fit a `usize`
     pub fn chunk_len(self, ordinal: u64) -> Result<usize> {
         self.validate()?;
         ensure!(ordinal < self.chunks, "history payload chunk outside descriptor");
@@ -204,21 +233,25 @@ impl Payload {
 }
 
 impl Queued {
-    /// Identifies the all-kind list.
+    /// Returns the identity of the account's all-kind list.
     pub fn all_list(&self) -> ListId {
         ListId { account: self.account, kind: None }
     }
 
-    /// Identifies the individual-kind list.
+    /// Returns the identity of the account's list of this item's kind.
     pub fn kind_list(&self) -> ListId {
         ListId { account: self.account, kind: Some(self.kind) }
     }
 }
 
 impl Row {
-    /// Checks header identity, cursor/time progress, exact retention and chunk geometry.
+    /// Checks that the header belongs to `list`, lies within the indexed commands and the retention, and has a
+    /// valid payload.
     /// Error cases:
-    /// - invalid account/kind, cursor/time/horizon, or payload descriptor
+    /// - the account or kind is unknown or differs from the list's
+    /// - the cursor's seq or the timestamp is past the last indexed command
+    /// - the timestamp is negative, or is older than the horizon
+    /// - the payload is invalid
     pub fn validate(&self, list: ListId, state: &State) -> Result<()> {
         ensure!(self.account == list.account, "history account mismatch");
         ensure!(usize::from(self.kind) < KINDS.len(), "unknown history event kind");
@@ -230,17 +263,18 @@ impl Row {
         self.payload.validate()
     }
 
-    /// Identifies the all-kind list.
+    /// Returns the identity of the account's all-kind list.
     pub fn all_list(&self) -> ListId {
         ListId { account: self.account, kind: None }
     }
 
-    /// Identifies the individual-kind list.
+    /// Returns the identity of the account's list of this event's kind.
     pub fn kind_list(&self) -> ListId {
         ListId { account: self.account, kind: Some(self.kind) }
     }
 
-    /// Scope includes namespace (in Store), account, kind, original event cursor and chunk ordinal.
+    /// Returns the key of the payload chunk `ordinal`. The key includes the account, the kind, the event's cursor
+    /// and the ordinal, and the `Store` adds the namespace.
     pub fn chunk_key(&self, ordinal: u64) -> Vec<u8> {
         let mut key = b"history/v2/payload/".to_vec();
         key.extend_from_slice(&self.account.0);
@@ -251,23 +285,24 @@ impl Row {
         key
     }
 
-    /// Restores the unchanged public API shape after the complete event was verified.
+    /// Returns the event in the API's shape. The caller passes `event` only after verifying the complete payload.
     pub fn into_event(self, event: Event) -> HistoryEvent {
         HistoryEvent { cursor: self.cursor, ts: self.ts, event }
     }
 }
 
-/// Resolves an existing public event kind to its storage tag.
+/// Returns the storage tag of `kind`, which is the kind's position in `KINDS`.
 /// Error cases:
-/// - unknown kind or an unrepresentable tag
+/// - the kind is not in `KINDS`, or its position does not fit a byte
 pub(super) fn kind_id(kind: &str) -> Result<u8> {
     let index = KINDS.iter().position(|known| *known == kind).context("unknown history kind")?;
     u8::try_from(index).context("history kind tag overflow")
 }
 
-/// Selects only the type tag without materializing an unbounded event JSON value.
+/// Returns the storage tag of `event`'s kind. The match reads only the event's variant, so no JSON value of the
+/// event, whose size has no limit, is built.
 /// Error cases:
-/// - non-account event or kind missing from the existing public set
+/// - the event is not an account-history kind, or its kind is missing from `KINDS`
 pub(super) fn event_kind(event: &Event) -> Result<u8> {
     let kind = match event {
         Event::Deposited { .. } => "deposited",
@@ -322,7 +357,8 @@ pub(super) fn event_kind(event: &Event) -> Result<u8> {
         Event::NotesRedemptionQueued(_) => "notes_redemption_queued",
         Event::NotesRedeemed(_) => "notes_redeemed",
         Event::NotesRejected { .. } => "notes_rejected",
-        // Listed, not matched by a wildcard, so a new event does not compile until it is classified.
+        // These variants are listed rather than matched by a wildcard. A new event therefore does not compile
+        // until it is classified.
         Event::HouseCapitalMoved { .. }
         | Event::BinaryListed(_)
         | Event::BinarySettled(_)
@@ -379,7 +415,8 @@ pub(super) fn event_kind(event: &Event) -> Result<u8> {
     kind_id(kind)
 }
 
-/// Addresses one chronological queue ordinal outside the Store's reserved internal prefix.
+/// Returns the key of the expiry queue's item at `ordinal`. The key lies outside the `Store`'s reserved internal
+/// prefix.
 pub(super) fn queue_key(ordinal: u64) -> Vec<u8> {
     let mut key = b"history/v2/queue/".to_vec();
     key.extend_from_slice(&ordinal.to_be_bytes());

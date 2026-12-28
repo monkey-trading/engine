@@ -1,4 +1,5 @@
-//! What a backfill requests: the stretches of each resolution's depth that the cache does not hold.
+//! This module plans what a backfill requests, which is the stretches of each resolution's depth that the cache does
+//! not hold.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -9,37 +10,43 @@ use engine_core::types::Millis;
 use crate::history::marks::store::Coverage;
 use crate::history::marks::{Resolution, Retentions};
 
-/// The oldest and newest bucket a cache holds for one market at one resolution.
+/// The oldest and newest bucket that a cache holds for one market at one resolution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Span {
     pub oldest: Millis,
     pub newest: Millis,
-    /// Whether any of its buckets came from a provider. A retention and the log's own marks erase this at a series, so
-    /// whether a market was fetched before is read across its series.
+    /// Whether any of the span's buckets came from a provider. A retention and the log's own marks can erase this
+    /// evidence from one series. Whether a market was fetched before is therefore read across all of its series.
     pub seeded: bool,
 }
 
-/// What a cache holds of one market, by resolution; a resolution with no bucket is absent.
+/// What a cache holds of one market, by resolution. A resolution with no bucket is absent.
 pub type Held = BTreeMap<Resolution, Span>;
 
-/// The time ranges, each from its first bucket's start to its last, that one resolution lacks of its depth.
+/// The time ranges that one resolution lacks of its depth. Each range runs from its first bucket's start to its last
+/// bucket's start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lacking {
     pub resolution: Resolution,
-    /// The depth asked of the resolution, held to its retention.
+    /// The depth asked of the resolution, limited to its retention.
     pub depth: Millis,
-    /// Newest first.
+    /// The ranges, newest first.
     pub ranges: Vec<(Millis, Millis)>,
-    /// Whether the provider is expected to answer with bars: this is the market's first fetch, or the stretch is its
-    /// whole depth, so an answer with none is a plan or a ticker the provider does not serve.
+    /// Whether the provider is expected to answer with bars. Bars are expected when the fetch is the market's first,
+    /// or when the stretch is the whole depth. An answer with no bars then shows a plan or a ticker that the provider
+    /// does not serve.
     pub expects_bars: bool,
 }
 
-/// The ranges `resolution` lacks of the `depth` before `now`, given what the cache `held` of it: the stretch from the
-/// newest bucket held to `now` once a whole bucket past it has gone by, and the stretch from `depth` before `now` up
-/// to the oldest bucket held, unless that reaches within a bucket of it. A cache that holds nothing within the depth
-/// lacks the whole of it. `first` is whether the market has no provider-seeded bucket at any resolution, which makes
-/// a gap's answer with no bars a refusal too.
+/// Returns the ranges that `resolution` lacks of the `depth` before `now`, given what the cache `held` of it. There
+/// are two possible ranges:
+///
+/// - the stretch from the newest bucket held to `now`, once a whole bucket past the newest has gone by;
+/// - the stretch from `depth` before `now` up to the oldest bucket held, unless that start is within a bucket of the
+///   oldest.
+///
+/// A cache that holds nothing within the depth lacks the whole depth. `first` is whether the market has no
+/// provider-seeded bucket at any resolution. When `first` is set, an answer with no bars for a gap is also rejected.
 pub(super) fn lacking(
     held: Option<&Span>,
     resolution: Resolution,
@@ -51,8 +58,8 @@ pub(super) fn lacking(
         return Lacking { resolution, depth, ranges: vec![(wanted, now)], expects_bars: true };
     };
     let mut ranges = Vec::new();
-    // The newest bucket held may have been cut short when it was written, and a seed never replaces a bucket, so the
-    // stretch starts past it and runs to the bucket still forming.
+    // The newest bucket held may have been cut short when it was written, and a seed never replaces a bucket. The
+    // stretch therefore starts past the newest bucket and runs to the bucket still forming.
     if now.saturating_sub(held.newest) >= 2 * width {
         ranges.push((held.newest + width, now));
     }
@@ -62,8 +69,8 @@ pub(super) fn lacking(
     Lacking { resolution, depth, ranges, expects_bars: first }
 }
 
-/// What each resolution of `depths` lacks, given what the cache `held`, each depth held to its resolution's retention,
-/// which prunes what lies past it; a resolution that lacks nothing is left out.
+/// Returns what each resolution of `depths` lacks, given what the cache `held`. Each depth is limited to its
+/// resolution's retention, which prunes what lies past it. A resolution that lacks nothing is left out.
 /// Error cases:
 /// - a depth that does not fit in milliseconds
 pub(crate) fn plan(
@@ -85,7 +92,7 @@ pub(crate) fn plan(
     Ok(wanted)
 }
 
-/// `ranges` joined where they overlap or touch, oldest first.
+/// Returns `ranges` joined where they overlap or touch, oldest first.
 pub(super) fn merged(mut ranges: Vec<(Millis, Millis)>) -> Vec<(Millis, Millis)> {
     ranges.sort_unstable();
     let mut joined: Vec<(Millis, Millis)> = Vec::new();
@@ -98,7 +105,7 @@ pub(super) fn merged(mut ranges: Vec<(Millis, Millis)>) -> Vec<(Millis, Millis)>
     joined
 }
 
-/// Whether a cache holding `held` lacks any of what `covers` records a backfill as covering, as of `now`.
+/// Returns whether a cache holding `held` lacks any of what `covers` records a backfill as covering, as of `now`.
 /// Error cases:
 /// - a depth that does not fit in milliseconds
 pub(crate) fn lacks(held: &Held, covers: &Coverage, now: Millis) -> anyhow::Result<bool> {

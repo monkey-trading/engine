@@ -1,4 +1,4 @@
-//! A member's catch-up beside the sequencer: the marks task keeps taking live samples while its
+//! This test checks a member's catch-up beside the sequencer. The marks task keeps receiving live samples while its
 //! blocking thread merges what the replica folded, so the sequencer's queue drops none.
 
 use std::collections::BTreeMap;
@@ -13,17 +13,20 @@ use crate::history::marks::store::Store;
 use crate::history::marks::{Report, Resolution, Retentions};
 use crate::test_support::scratch_dir;
 
-/// The most the test waits for the catch-up to end: a ceiling only a catch-up that never ends reaches.
+/// The longest that the test waits for the catch-up to end, 600 seconds. Only a catch-up that never ends reaches this
+/// ceiling.
 const HANG: std::time::Duration = std::time::Duration::from_secs(600);
 
-/// While the catch-up merges a day of one-second marks in four markets, the task takes more than a
-/// queue's worth of the sequencer's live samples, and while the backlog is written after it every
-/// later one; none is dropped and every one is written. The sender sends only as the task takes
-/// samples from the queue, as the sequencer's rate stays below what its disk writes: a sender that
-/// outpaced a slow disk would drop samples by design (see `run`), whatever `caught_up` does.
+/// While the catch-up merges a day of one-second marks in four markets, the task receives more than a queue's worth of
+/// the sequencer's live samples. While the backlog is written after the catch-up, the task receives every later
+/// sample. No sample is dropped, and every sample is written.
+///
+/// The sender sends only as the task receives samples from the queue. The test models a sequencer whose rate stays
+/// below what its disk writes. A sender that outpaced a slow disk would drop samples by design, as `run` describes,
+/// whatever `caught_up` does.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_catch_up_drops_no_live_sample_while_it_merges_a_large_fold() {
-    // One-second buckets kept for ten days, so however many samples a run sends, none expires.
+    // One-second buckets stay for ten days, so however many samples a run sends, none expires.
     let retentions = Retentions { s1: 10 * 86_400_000, ..Retentions::defaults() };
     let store = Store::open_in(&scratch_dir("marks-catch-up"), retentions, [0x42; 32]).unwrap();
     store.defer();
@@ -47,11 +50,11 @@ async fn the_catch_up_drops_no_live_sample_while_it_merges_a_large_fold() {
         live,
         catch_up,
     ));
-    // Twice the queue is sent while the merge runs, unless it ends first, and twice the queue after.
+    // Send twice the queue's size while the merge runs, unless the merge ends first, and twice the queue's size after.
     let (mut sent, mut while_catching_up) = (0_i64, 0);
     while sent < 2 * run::QUEUE as i64 {
-        // A free slot is the task having taken a sample, so a send stuck behind a task that takes
-        // none ends only once the merge has, and is not counted as sent during it.
+        // A free slot means that the task has received a sample. A send stuck behind a task that receives none
+        // therefore ends only once the merge has ended, and it is not counted as sent during the merge.
         let slot = tx.reserve().await.expect("the task takes samples");
         while_catching_up += i64::from(!reader.ready());
         slot.send(Report::Sample((5, base + 86_400_000 + sent * 1_000, mark(sent))));
@@ -61,7 +64,8 @@ async fn the_catch_up_drops_no_live_sample_while_it_merges_a_large_fold() {
         while_catching_up > run::QUEUE as i64,
         "the task took no more than the queue while merging: {while_catching_up}"
     );
-    // The merge's length is the disk's, so the wait is for the catch-up to end, bounded only against a hang.
+    // The merge takes as long as the disk needs, so the test waits for the catch-up to end, with a limit only against
+    // a hang.
     let ended = async {
         while !reader.ready() {
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
@@ -83,7 +87,7 @@ async fn the_catch_up_drops_no_live_sample_while_it_merges_a_large_fold() {
     assert_eq!(folded.entries.len(), 1_440, "the fold was not merged whole");
 }
 
-/// A mark that moves with `i`.
+/// Returns a mark that moves with `i`.
 fn mark(i: i64) -> Fixed {
     Fixed::from_int(67_000 + i % 100)
 }

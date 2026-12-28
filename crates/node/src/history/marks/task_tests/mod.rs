@@ -1,5 +1,5 @@
-//! The marks task end to end: recovery seeding from a short log, live maintenance through the
-//! sequencer's mark reports, and a member's catch-up beside them.
+//! These tests run the marks task end to end. They cover recovery seeding from a short log, live maintenance through
+//! the sequencer's mark reports, and a member's catch-up beside them.
 
 mod backfill_fault;
 mod catch_up;
@@ -18,16 +18,15 @@ use crate::clock::test_clock::TestClock;
 use crate::sequencer::genesis_commands;
 use crate::test_support::{TestSequencer, dev_config, sources_of};
 
-/// A dev-genesis sequencer on a clock the test moves, so mark samples land in distinct buckets.
-/// The clock starts on a minute boundary: which minute a sample lands in never depends on when
-/// the test runs.
+/// Starts a dev-genesis sequencer on a clock that the test moves, so mark samples land in distinct buckets. The clock
+/// starts on a minute boundary, so the minute a sample lands in never depends on when the test runs.
 fn priced_node(dir: &std::path::Path) -> (TestSequencer, Arc<TestClock>) {
     let clock = Arc::new(TestClock::at(1_792_489_800_000));
     let node = TestSequencer::start_at(dir, 1024, clock.clone(), genesis_commands(&dev_config().genesis));
     (node, clock)
 }
 
-/// Three fresh venue quotes for `market` at the clock's time, which the engine's median takes.
+/// Returns three fresh venue quotes for `market` at the clock's time, from which the engine takes the median.
 fn prices(market: MarketId, ts: i64, mid: &str) -> Command {
     let quotes = sources_of(market)
         .iter()

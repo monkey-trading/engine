@@ -1,4 +1,5 @@
-//! List and queue headers are stored as fixed-width fields and read back only from exactly those bytes.
+//! These tests check that list and queue headers are stored as fixed-width fields, and that each decodes only from
+//! exactly its stored bytes.
 
 use super::*;
 
@@ -27,7 +28,8 @@ fn each_header_reads_back_from_exactly_its_stored_bytes() {
 
 // ── Helpers ──
 
-/// `value` encodes to `length` bytes, which decode back to it, while a byte fewer or a byte more is refused.
+/// Checks that `value` encodes to `length` bytes and that those bytes decode back to it. One byte fewer, or one
+/// byte more, is rejected.
 fn check<T: Stored + PartialEq + std::fmt::Debug>(value: &T, length: usize) {
     let bytes = value.encode();
     assert_eq!(bytes.len(), length, "{value:?}");

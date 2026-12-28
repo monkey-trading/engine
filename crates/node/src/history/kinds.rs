@@ -1,7 +1,8 @@
-//! The kinds of account history: the `type` of each event that names an account.
+//! This module lists the kinds of account history, which are the `type` values of the events that identify an
+//! account.
 
-/// The `type` of every event that names an account: what the `kind` filter accepts. A kind's
-/// position is its authenticated history storage tag, so new kinds are only ever appended.
+/// The `type` of every event that identifies an account, which is what the `kind` filter accepts. A kind's position
+/// in the list is its storage tag in the authenticated index. New kinds are therefore only ever appended.
 pub const KINDS: [&str; 52] = [
     "deposited",
     "deposit_rejected",

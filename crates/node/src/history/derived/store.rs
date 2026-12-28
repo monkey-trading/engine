@@ -1,12 +1,22 @@
-//! Each command's derived rows on disk, for the history's retention, so the financing and payout reads prove a
-//! row the history lists once the rows have left memory (`DerivedRows`). The history writes a command's rows
-//! as it takes them, and a rotation member's replica writes them as it follows, leaving a file that already
-//! holds a command's rows, so the index finds them at its turn. One file a command for each kind of row it
-//! derived, `<seq>.rows` for its financing and `<seq>.payouts` for its settlements' payouts: its stamp, its row
-//! count and its rows. The host holds the files, so a reader takes a file's rows only once they give the roots
-//! the log holds for the command (`Derived::checked`). The files sit in `<history.dir>/financing/`, about 18 MB a
-//! rollover at 440k positions and 5.6 MB a settlement at 100k holders. A rebuild of an authenticated history
-//! generation writes the rows of its own replay (`keep`), which rewrites a damaged file.
+//! This module stores each command's derived rows on disk for the history's retention.
+//!
+//! Rows leave memory after a while (`DerivedRows`). The financing and payout endpoints can still prove a row that
+//! the history lists, by reading it from these files. The history writes a command's rows as it indexes the command.
+//! A rotation member's replica writes them as it follows, and leaves alone a file that already holds a command's
+//! rows. The member's index then finds the rows at its turn.
+//!
+//! A command has one file for each kind of row it derived:
+//!
+//! - `<seq>.rows` holds its financing rows;
+//! - `<seq>.payouts` holds its settlements' payouts.
+//!
+//! Each file holds the command's timestamp, its row count and its rows. The files sit in
+//! `<history.dir>/financing/`. A rollover's file is about 18 MB at 440k positions, and a settlement's is 5.6 MB at
+//! 100k holders.
+//!
+//! The host holds the files. A reader therefore accepts a file's rows only once they give the roots that the log
+//! holds for the command (`Derived::checked`). A rebuild of an authenticated history generation writes the rows of
+//! its own replay (`keep`), which rewrites a damaged file.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
@@ -27,14 +37,15 @@ use crate::history::derived::{Derived, apply_logged, covered, engine_from};
 use crate::log::{CommandEntry, LogEntry, LogReader, Manifest, Offset, SegmentedLog, Stop};
 use crate::paced::Paced;
 
-/// The directory under the history's own.
+/// The name of the directory, under the history's own, that holds the files.
 const DIR: &str = "financing";
-/// A file's magic, the command's stamp and the row count.
+/// The length of a file's header in bytes, 24. The header holds the magic, the command's timestamp and the row
+/// count, 8 bytes each.
 const HEADER: usize = 24;
 
-/// A kind of derived row, stored one file of them a command.
+/// A kind of derived row. Each command's rows of one kind are stored in one file.
 trait Stored: Sized {
-    /// The file's extension and magic, and one row's bytes.
+    /// The file's extension. `MAGIC` is the file's magic, and `SIZE` is one row's length in bytes.
     const EXTENSION: &str;
     const MAGIC: &[u8; 8];
     const SIZE: usize;
@@ -42,14 +53,14 @@ trait Stored: Sized {
     /// Appends the row's bytes.
     fn put(&self, bytes: &mut Vec<u8>);
 
-    /// The row whose bytes are `bytes`, `SIZE` of them.
+    /// Returns the row whose bytes are `bytes`, which are `SIZE` long.
     fn take(bytes: &[u8]) -> Self;
 }
 
 impl Stored for FinancingRow {
     const EXTENSION: &str = "rows";
     const MAGIC: &[u8; 8] = b"engrows1";
-    /// An account's 20 bytes, its market's 4 and the amount's 16, big-endian.
+    /// A row is 40 bytes long. It holds the account's 20 bytes, the market's 4 and the amount's 16, each big-endian.
     const SIZE: usize = 40;
 
     fn put(&self, bytes: &mut Vec<u8>) {
@@ -70,7 +81,8 @@ impl Stored for FinancingRow {
 impl Stored for BinaryPayoutRow {
     const EXTENSION: &str = "payouts";
     const MAGIC: &[u8; 8] = b"engpays1";
-    /// An account's 20 bytes, its market's 4, the contracts' 16 and the payout's 16, big-endian.
+    /// A row is 56 bytes long. It holds the account's 20 bytes, the market's 4, the contracts' 16 and the payout's
+    /// 16, each big-endian.
     const SIZE: usize = 56;
 
     fn put(&self, bytes: &mut Vec<u8>) {
@@ -91,53 +103,54 @@ impl Stored for BinaryPayoutRow {
     }
 }
 
-/// The derived rows of the commands the history took, by seq, and the last ones a read checked
-/// against the log.
+/// The derived rows of the commands that the history indexed, by seq, and the last rows that a read checked against
+/// the log.
 pub(crate) struct RowsStore {
     dir: PathBuf,
     retention_ms: Millis,
     /// The directory of the node's daily snapshots, from which a derivation starts (`derive_through`).
     snapshots: Option<PathBuf>,
     checked: Mutex<Option<(u64, Derived)>>,
-    /// One permit, held by the read that owns `derived_at`'s turn (`turn`).
+    /// A single permit, held by the read whose turn it is to call `derived_at` (`turn`).
     gate: Arc<Semaphore>,
 }
 
 impl RowsStore {
-    /// The store under `history_dir`, keeping a command's rows `retention_ms` from its stamp, as the
-    /// history keeps its rows.
+    /// Returns the store under `history_dir`. The store holds a command's rows for `retention_ms` from the command's
+    /// timestamp, in the same way as the history holds its rows.
     pub(crate) fn new(history_dir: &Path, retention_ms: Millis) -> Self {
         let (dir, gate) = (history_dir.join(DIR), Arc::new(Semaphore::new(1)));
         Self { dir, retention_ms, snapshots: None, checked: Mutex::default(), gate }
     }
 
-    /// This store, its derivations starting from the daily snapshots in `dir`, when given.
+    /// Returns this store, whose derivations start from the daily snapshots in `dir`, when `dir` is given.
     pub(crate) fn with_snapshots(self, dir: Option<PathBuf>) -> Self {
         Self { snapshots: dir, ..self }
     }
 
-    /// The directory of the node's daily snapshots, if derivations start from them.
+    /// Returns the directory of the node's daily snapshots, if derivations start from them.
     pub(crate) fn snapshots(&self) -> Option<&Path> {
         self.snapshots.as_deref()
     }
 
-    /// Waits for the turn to read from this store, which `derived_at` takes one at a time. A reader holds
-    /// it from before it takes any permit the log's other readers share, so those waiting hold none.
+    /// Waits for the turn to read from this store, because `derived_at` serves one read at a time. A reader takes
+    /// this turn before any permit that the log's other readers share. Readers waiting for the turn therefore hold
+    /// no such permit.
     pub(crate) async fn turn(&self) -> OwnedSemaphorePermit {
         self.gate.clone().acquire_owned().await.expect("the store's gate is never closed")
     }
 
-    /// Writes `rows`, the derived rows of the command at `seq` stamped `ts`, over any file for `seq`,
-    /// and removes the files of commands stamped more than the retention before it.
+    /// Writes `rows`, the derived rows of the command at `seq` stamped `ts`, over any file for `seq`. It then
+    /// removes the files of commands stamped more than the retention before `ts`.
     /// Error cases:
     /// - the directory or the file cannot be written, or an old file cannot be removed
     pub(crate) fn record(&self, seq: u64, ts: Millis, rows: &DerivedOutput) -> anyhow::Result<()> {
         self.write(seq, ts, rows, true)
     }
 
-    /// Writes the rows a replay derived for the command at `seq` stamped `ts`, as the history's rebuilds
-    /// and a replica's replay do, leaving a file that already holds them. A failure is a Warning and
-    /// leaves the rows to the next replay.
+    /// Writes the rows that a replay derived for the command at `seq` stamped `ts`. The history's rebuilds and a
+    /// replica's replay write rows this way. A file that already holds the rows is left alone. A failure raises a
+    /// Warning and leaves the rows to the next replay.
     pub(crate) fn keep(&self, seq: u64, ts: Millis, rows: &DerivedOutput) {
         if !self.holds(seq, ts, rows)
             && let Err(e) = self.record_unsynced(seq, ts, rows)
@@ -149,17 +162,22 @@ impl RowsStore {
         }
     }
 
-    /// Applies the log in `dir` through the command at `through` to an engine of its own, checked against each
-    /// command's logged events (`apply_logged`), and keeps each command's rows (`keep`), until `stop` is set: the
-    /// rows a whole replay of the log would have left in the store, for a replica that applied only the commands
-    /// after `through`. The store keeps a command's rows for its retention, so the engine starts at the newest
-    /// daily snapshot stamped more than that before `through`'s command, or else at genesis, and reads only the
-    /// log after it. How many commands' rows it kept, or none for a log that starts past genesis, which no empty
-    /// engine applies, or a derivation `stop` ended.
+    /// Applies the log in `dir`, through the command at `through`, to an engine of its own, and stores each
+    /// command's rows (`keep`). Each command is checked against its logged events (`apply_logged`). The work stops
+    /// once `stop` is set.
+    ///
+    /// The result is the rows that a whole replay of the log would have left in the store. A replica that applied
+    /// only the commands after `through` needs them. The store holds a command's rows for its retention. The engine
+    /// therefore starts at the newest daily snapshot stamped more than the retention before `through`'s command, or
+    /// else at genesis. It reads only the log after its start.
+    ///
+    /// Returns how many commands' rows it stored. Returns `None` for a log that starts past genesis, which no empty
+    /// engine can apply. Also returns `None` when `stop` ended the derivation.
     /// Error cases:
-    /// - the log cannot be read, from where the engine starts included (`log::NotLocal` before the first segment
-    ///   on this host), a command does not apply, or logs no events, or its logged events differ from the engine's
-    /// - a command's rows are not those its events cover
+    /// - the log cannot be read, including from where the engine starts (`log::NotLocal` before the first segment
+    ///   on this host)
+    /// - a command does not apply, logs no events, or logs events that differ from the engine's
+    /// - a command's rows are not those that its events cover
     #[cfg(test)]
     pub(crate) fn derive_through(&self, dir: &Path, through: u64, stop: &AtomicBool) -> anyhow::Result<Option<u64>> {
         let stamped = match self.snapshots {
@@ -172,12 +190,14 @@ impl RowsStore {
         self.derive_retained(dir, (through, stamped), stop)
     }
 
-    /// `derive_through`, its engine starting at the newest daily snapshot stamped more than the retention before
-    /// `now`, the stamp of the log's newest command, rather than before `through`'s, when given: the rows of the
-    /// commands before that are past the retention, and a copy the local window trimmed keeps the log from that
-    /// snapshot on (`archive::window::Floors`), not from an earlier one.
+    /// Derives rows in the same way as `derive_through`, except where the engine starts. When `now` is given, the
+    /// engine starts at the newest daily snapshot stamped more than the retention before `now`, rather than before
+    /// `through`'s command. `now` is the timestamp of the log's newest command.
+    ///
+    /// The rows of the commands before that snapshot are past the retention. A copy of the log that the local window
+    /// trimmed also holds the log from that snapshot on (`archive::window::Floors`), not from an earlier one.
     /// Error cases:
-    /// - as `derive_through`
+    /// - as for `derive_through`
     pub(crate) fn derive_retained(
         &self,
         dir: &Path,
@@ -201,8 +221,8 @@ impl RowsStore {
             if engine.last_seq().is_none() && seq != 0 {
                 return Err(Stop.into());
             }
-            // The rows are kept as a whole replay would leave them only from a log whose every command gives the
-            // events it logged, as the engine, from a snapshot the host keeps, is checked by them alone.
+            // The rows match what a whole replay would leave only when every command gives the events it logged. The
+            // engine starts from a snapshot that the host holds, so those events are the only check on the engine.
             ensure!(command.events.is_some(), "seq {seq} logs no events, against which its rows are checked");
             let events = apply_logged(&mut engine, &command)?;
             if let Some(derived) = Derived::of(seq, &events, engine.take_derived())? {
@@ -218,30 +238,31 @@ impl RowsStore {
         Ok(ended)
     }
 
-    /// `record`, without syncing the file or its directory: for rows a crash may lose, because the replay
-    /// that derived them runs again and `holds` finds the file missing or short. A file the crash tore is
-    /// rejected on read, as the host's changes are.
+    /// Writes rows in the same way as `record`, without syncing the file or its directory. It is for rows that a
+    /// crash may lose, because the replay that derived them runs again and `holds` finds the file missing or short.
+    /// A file that the crash tore is rejected on read, in the same way as a file that the host changed.
     pub(crate) fn record_unsynced(&self, seq: u64, ts: Millis, rows: &DerivedOutput) -> anyhow::Result<()> {
         self.write(seq, ts, rows, false)
     }
 
     fn write(&self, seq: u64, ts: Millis, rows: &DerivedOutput, sync: bool) -> anyhow::Result<()> {
         fs::create_dir_all(&self.dir).with_context(|| format!("creating {}", self.dir.display()))?;
-        // The history, a repair's rebuild and a replica each hold a store on this directory, and a write's
-        // prune removes partial files, so one writes at a time.
+        // The history, a repair's rebuild and a replica each hold a store on this directory. A write's prune removes
+        // partial files, so only one store writes at a time.
         let guard = File::create(self.dir.join(".lock")).with_context(|| format!("locking {}", self.dir.display()))?;
         guard.lock().with_context(|| format!("locking {}", self.dir.display()))?;
         self.write_file(seq, ts, &rows.financing, sync)?;
         self.write_file(seq, ts, &rows.binary_payouts, sync)?;
-        // The renames, and the directory's own entry, survive a crash once the history moves past them.
+        // These syncs make the renames, and the directory's own entry, survive a crash once the history moves past
+        // them.
         for dir in [Some(self.dir.as_path()), self.dir.parent()].into_iter().flatten().filter(|_| sync) {
             File::open(dir).and_then(|dir| dir.sync_all()).with_context(|| format!("syncing {}", dir.display()))?;
         }
         self.prune(ts.saturating_sub(self.retention_ms))
     }
 
-    /// Writes `rows`, one kind of the command at `seq`'s, over any file of that kind for `seq`; none when there are
-    /// none.
+    /// Writes `rows`, the command at `seq`'s rows of one kind, over any file of that kind for `seq`. Writes nothing
+    /// when there are no rows.
     fn write_file<T: Stored>(&self, seq: u64, ts: Millis, rows: &[T], sync: bool) -> anyhow::Result<()> {
         if rows.is_empty() {
             return Ok(());
@@ -268,15 +289,15 @@ impl RowsStore {
         fs::rename(&partial, &path).with_context(|| format!("replacing {}", path.display()))
     }
 
-    /// Whether the store holds `rows` for the command at `seq` stamped `ts`, as `record` would write them:
-    /// files of those rows exactly. A missing, damaged or other file is not held.
+    /// Returns whether the store holds `rows` for the command at `seq` stamped `ts`, exactly as `record` would write
+    /// them. A missing, damaged or different file does not count as holding them.
     pub(crate) fn holds(&self, seq: u64, ts: Millis, rows: &DerivedOutput) -> bool {
         let counts = (rows.financing.len(), rows.binary_payouts.len());
         self.rows(seq, ts, counts).is_ok_and(|found| found.is_some_and(|found| found == *rows))
     }
 
-    /// `command`'s rows, which the log holds, from this store when its files give the roots `command`
-    /// logs; none when it logs none or a file is missing.
+    /// Returns the rows of `command`, which the log holds, from this store when its files give the roots that
+    /// `command` logs. Returns `None` when the command logs no rows or a file is missing.
     /// Error cases:
     /// - a file cannot be read, or its rows are not the ones `command`'s events cover
     pub(crate) fn derived(&self, command: &CommandEntry) -> anyhow::Result<Option<Derived>> {
@@ -289,8 +310,8 @@ impl RowsStore {
         Derived::checked(seq, events, rows)
     }
 
-    /// The rows of the command at `seq`, which the log in `dir` holds durably, as `derived` finds them.
-    /// One read at a time reads the log and a file, and the last rows found are kept for the next.
+    /// Returns the rows of the command at `seq`, which the log in `dir` holds durably, in the same way as `derived`
+    /// finds them. One read at a time reads the log and a file. The last rows found are stored for the next read.
     /// Error cases:
     /// - the log cannot be read at `seq`, or as for `derived`
     pub(crate) fn derived_at(
@@ -303,13 +324,13 @@ impl RowsStore {
         if let Some((_, derived)) = checked.as_ref().filter(|(at, _)| *at == seq) {
             return Ok(Some(derived.clone()));
         }
-        // A command with no file, as most are, costs no read of the log.
+        // Most commands have no file, and a command with no file costs no read of the log.
         let exists = |path: PathBuf| path.try_exists().with_context(|| format!("looking for {}", path.display()));
         if !exists(self.path::<FinancingRow>(seq))? && !exists(self.path::<BinaryPayoutRow>(seq))? {
             return Ok(None);
         }
         let context = || format!("reading the log at seq {seq} for its rows file");
-        // Rows are vouched for only against a command this node's start verified.
+        // Rows are vouched for only against a command that this node's start verified.
         manifest.borrow().ensure_served(Offset::start_of(seq)).with_context(context)?;
         let mut reader = LogReader::open(dir, Offset::start_of(seq), manifest).with_context(context)?;
         while let Some((_, entry)) = reader.next_entry().with_context(context)? {
@@ -324,10 +345,10 @@ impl RowsStore {
         Ok(None)
     }
 
-    /// The rows stored for the command at `seq` stamped `ts`, `expected` of each kind, as the host left them; none
-    /// when a file is missing.
+    /// Returns the rows stored for the command at `seq` stamped `ts`, as the host left them. `expected` gives the
+    /// number of rows of each kind. Returns `None` when a file is missing.
     /// Error cases:
-    /// - a file cannot be read, or is not a file of its count of rows of that command
+    /// - a file cannot be read, or does not hold its expected count of that command's rows
     fn rows(
         &self,
         seq: u64,
@@ -339,10 +360,10 @@ impl RowsStore {
         Ok(Some(DerivedOutput { financing, binary_payouts }))
     }
 
-    /// The `expected` rows of one kind stored for the command at `seq` stamped `ts`; none when there is no file,
-    /// and no read when none are expected.
+    /// Returns the `expected` rows of one kind stored for the command at `seq` stamped `ts`. Returns `None` when
+    /// there is no file. Reads nothing when no rows are expected.
     /// Error cases:
-    /// - the file cannot be read, or is not a file of `expected` rows of that command
+    /// - the file cannot be read, or does not hold `expected` rows of that command
     fn read_file<T: Stored>(&self, seq: u64, ts: Millis, expected: usize) -> anyhow::Result<Option<Vec<T>>> {
         if expected == 0 {
             return Ok(Some(Vec::new()));
@@ -354,7 +375,8 @@ impl RowsStore {
             Err(e) => return Err(e).with_context(|| format!("opening {}", path.display())),
         };
         let len = HEADER + T::SIZE * expected;
-        // Bounded by the logged count before a byte is read, so a host's file cannot size the read.
+        // The file's size must match the logged count before a byte is read, so a file that the host wrote cannot set
+        // the size of the read.
         let size = file.metadata().with_context(|| format!("reading the size of {}", path.display()))?.len();
         ensure!(size == len as u64, "{} is not {expected} rows long", path.display());
         let mut bytes = vec![0; len];
@@ -369,8 +391,8 @@ impl RowsStore {
         self.dir.join(format!("{seq}.{}", T::EXTENSION))
     }
 
-    /// Removes the files of commands stamped before `oldest`, files that hold no stamp, and the partial
-    /// files a crash left.
+    /// Removes the files of commands stamped before `oldest`, the files that hold no timestamp, and the partial
+    /// files that a crash left.
     /// Error cases:
     /// - the directory cannot be listed, or a file cannot be read or removed
     fn prune(&self, oldest: Millis) -> anyhow::Result<()> {

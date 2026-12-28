@@ -1,6 +1,6 @@
-//! Massive's aggregates (bars) REST API: custom bars for forex (`C:EURUSD`) and stocks, and the
-//! futures aggregates endpoint for a contract (`ESZ6`). Forex and stock bars carry `t` in
-//! milliseconds; futures bars carry `window_start` in nanoseconds.
+//! This module reads Massive's aggregates (bars) REST API. It reads custom bars for forex, such as `C:EURUSD`, and
+//! for stocks. It reads the futures aggregates endpoint for a contract, such as `ESZ6`. Forex and stock bars carry `t`
+//! in milliseconds, and futures bars carry `window_start` in nanoseconds.
 
 use anyhow::{Context, bail, ensure};
 use engine_core::types::Millis;
@@ -11,7 +11,7 @@ use crate::history::marks::backfill::candles::price;
 use crate::history::marks::backfill::vendor::{MAX_PAGES, Vendor, segment};
 use crate::history::marks::backfill::{Candle, Kind};
 
-/// A bar width the aggregates endpoints take.
+/// A bar width that the aggregates endpoints accept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Step {
     Minute,
@@ -19,7 +19,7 @@ pub(super) enum Step {
 }
 
 impl Step {
-    /// The custom bars endpoints' name for the width.
+    /// Returns the custom bars endpoints' name for the width.
     fn timespan(self) -> &'static str {
         match self {
             Step::Minute => "minute",
@@ -27,7 +27,7 @@ impl Step {
         }
     }
 
-    /// The futures endpoint's name for the width.
+    /// Returns the futures endpoint's name for the width.
     fn futures_resolution(self) -> &'static str {
         match self {
             Step::Minute => "1min",
@@ -36,10 +36,10 @@ impl Step {
     }
 }
 
-/// The bars of `symbol` whose windows start in [`from`, `to`), oldest first.
+/// Returns the bars of `symbol` whose windows start in [`from`, `to`), oldest first.
 /// Error cases:
-/// - the symbol is not one safe path segment, a request fails, a page leaves the vendor's origin or
-///   the page bound, or a bar does not parse
+/// - the symbol is not one safe path segment, a request fails, a page leaves the vendor's origin or passes the page
+///   limit, or a bar does not parse
 pub(super) async fn bars(
     vendor: &Vendor,
     (kind, symbol): (Kind, &str),
@@ -59,7 +59,7 @@ pub(super) async fn bars(
         )),
         _ => {
             let ticker = if kind == Kind::Forex { format!("C:{}", ticker.replace('-', "")) } else { ticker.to_owned() };
-            // Both bounds are inclusive, so the last bucket before `to` ends the window.
+            // Both ends of the range are inclusive, so the last bucket before `to` ends the window.
             Url::parse(&format!(
                 "{}/v2/aggs/ticker/{ticker}/range/1/{}/{from}/{}?adjusted=false&sort=asc&limit=50000",
                 vendor.base,
@@ -81,7 +81,7 @@ pub(super) async fn bars(
     bail!("{span} runs past {MAX_PAGES} pages")
 }
 
-/// The bars a page holds.
+/// Returns the bars that a page holds. A page with no `results` holds none.
 /// Error cases:
 /// - a bar lacks a field, or a time or price does not parse
 fn parse(page: &Value, kind: Kind) -> anyhow::Result<Vec<Candle>> {

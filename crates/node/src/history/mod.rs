@@ -1,21 +1,42 @@
-//! Account history derived from verified log events, served newest first with exclusive cursors.
-//! With snapshots enabled, independently signed complete heads authenticate immutable JMT versions.
-//! Dense account/kind ordinals and point proofs establish every returned row and lookahead; exact
-//! update proofs protect untouched siblings. A bad dependent read withholds the generation until
-//! the supervised owner rebuilds a fresh one from the authenticated log.
+//! This module stores each account's history, which is the account's events in the verified log, and serves it in
+//! pages.
 //!
-//! Authenticated readiness checks fixed metadata, not every unread SQLite page. Unread payload
-//! damage is diagnosed by the first dependent query, which fails before incomplete success. A
-//! legacy index retains its full physical integrity scan; migration never certifies its SQL rows.
-//! A valid paired restart verifies the real suffix without hydrating the historical index/catalog.
+//! A page lists an account's events newest first, and its `before` and `after` cursors are exclusive. The index
+//! takes one of two forms:
 //!
-//! TODO: without snapshots, the legacy SQLite index sits on host disk, which the host can rewrite
-//! between runs and during one. SQLite reads it in defensive mode and refuses a schema this code did
-//! not create, which bounds what a rewritten file can make it run, but the rows themselves are
-//! unchecked. The startup check compares one command, the last the index has taken, so it rebuilds
-//! after a log rolled back, truncated, or replaced by another, but not after one forged to end with
-//! that same command; a host able to forge the log can rewrite the index anyway. Each event served
-//! names its place in the log, where anyone can check it; the authenticated index above bounds both.
+//! - The legacy index is one SQLite file (`store`). The node uses it when snapshots are not enabled.
+//! - The authenticated index stores history in a Jellyfish Merkle tree (`authenticated`). The node uses it when
+//!   snapshots are enabled.
+//!
+//! # The authenticated index
+//!
+//! Each complete version of the authenticated index has a head, which is signed on its own and identifies an
+//! immutable version of the tree. Each account's events sit at consecutive ranks in dense lists, one list for
+//! every kind together and one for each kind. A point proof establishes every event that a page returns,
+//! including the lookahead event that shows whether an older page follows. Each update is proved exactly, so it
+//! cannot change a value it does not touch.
+//!
+//! A generation is one store of the authenticated index, built from the log. A read that fails a check marks the
+//! generation damaged, and pages are withheld from then on. The history owner (`runtime`), which a supervisor
+//! runs, then builds a fresh generation from the authenticated log.
+//!
+//! Readiness checks only the index's fixed metadata, not every SQLite page that nothing has read yet. Damage to a
+//! payload that nothing has read is found by the first query that depends on it. That query fails rather than
+//! return an incomplete result. A legacy index still runs its full physical integrity scan, and a migration never
+//! certifies the legacy index's SQL rows. A valid restart from a paired recovery cache verifies the actual suffix
+//! of the log, without loading the earlier index or catalog.
+//!
+//! # The legacy index
+//!
+//! TODO: Without snapshots, the legacy SQLite index sits on the host's disk. The host can rewrite the file between
+//! runs and during one. SQLite reads the file in defensive mode and rejects a schema that this code did not
+//! create. That limits what a rewritten file can make SQLite run, but the rows themselves are not checked.
+//!
+//! The startup check compares one command, the last that the index has indexed. The index is therefore rebuilt after
+//! the log is rolled back, truncated or replaced by another log. It is not rebuilt after a log forged to end with
+//! that same command. A host able to forge the log can rewrite the index anyway. Each event served states its
+//! place in the log, where anyone can check it. The authenticated index limits both risks, the forged log and the
+//! rewritten index.
 
 mod preflight;
 pub(crate) use preflight::HistoryPlan;
@@ -51,12 +72,13 @@ use crate::history::store::{Writer, discard};
 use crate::log::{CommandEntry, LogEntry, Offset};
 use crate::sequencer::StreamBody;
 
-/// The SQLite file of the index, in `history.dir`; SQLite keeps its `-wal` and `-shm` files beside it.
+/// The name of the legacy index's SQLite file in `history.dir`. SQLite writes its `-wal` and `-shm` files beside it.
 pub const INDEX_FILE: &str = "history.sqlite";
-/// Commands queued between the log feed and the index writer.
+/// The number of commands that can wait between the log feed and the index's writer, 1,024.
 const QUEUE: usize = 1024;
 
-/// One page's account, filter, exclusive bounds, and size.
+/// A request for one page of an account's history: the account, an optional kind filter, the exclusive `before`
+/// and `after` cursors, and the page size.
 pub struct PageQuery {
     pub account: AccountId,
     pub kind: Option<String>,
@@ -66,9 +88,10 @@ pub struct PageQuery {
 }
 
 impl PageQuery {
-    /// Rejects caller mistakes before a proof error can mark a healthy generation as damaged.
+    /// Checks the query for the caller's mistakes. The check runs before any proof, so a bad query cannot cause a
+    /// proof error that marks a healthy generation as damaged.
     /// Error cases:
-    /// - page size or event-kind filter is outside the existing API contract
+    /// - the page size is outside 1 to 200, or the kind filter is not a known event kind
     pub(crate) fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!((1..=200).contains(&self.limit), "history page limit must be 1..=200");
         anyhow::ensure!(self.kind.as_deref().is_none_or(|kind| KINDS.contains(&kind)), "unknown history event kind");
@@ -80,10 +103,11 @@ impl PageQuery {
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Page {
     pub events: Vec<HistoryEvent>,
-    /// The `before` for the next, older page; `None` when no older event matches.
+    /// The cursor to pass as `before` for the next, older page. `None` when no older event matches.
     pub next: Option<Offset>,
-    /// Where the index's history begins: it holds every event from this time on, the time of the newest
-    /// command it holds less `history.retention`, and none before it. `None` until it holds a command.
+    /// The timestamp at which the index's history begins, which is the newest indexed command's timestamp less
+    /// `history.retention`. The index holds every event from this time on, and none before it. `None` until the
+    /// index holds a command.
     pub retained_from_ms: Option<Millis>,
 }
 
@@ -93,7 +117,7 @@ pub struct HistoryEvent {
     /// The seq of the command that produced the event, and the event's index among that command's
     /// events, written `<seq>:<index>`.
     pub cursor: Offset,
-    /// The command's sequenced time.
+    /// The command's timestamp, which the sequencer assigned.
     pub ts: Millis,
     #[serde(flatten)]
     pub event: Event,
@@ -112,35 +136,38 @@ enum Backend {
 struct LegacyHistory {
     writer: Writer,
     reader: Reader,
-    /// Set once the index has taken every command the log held at startup; readers wait for it.
+    /// Set once the index has indexed every command that the log held at startup. Readers wait for it.
     ready: watch::Sender<bool>,
-    /// The last command the log held at startup, while the index has yet to take it.
+    /// The seq of the last command that the log held at startup, while the index has not yet indexed it.
     ready_at: Option<u64>,
-    /// The first command the index has not taken.
+    /// The first command the index has not indexed.
     resume_at: Offset,
 }
 
-/// The index, opened but not yet checked against the log recovery is about to replay: that read
-/// hands `observe` each entry as it goes, and `finish` then resumes the index or rebuilds it.
+/// The legacy index, opened but not yet checked against the log that recovery is about to replay. As recovery reads
+/// the log, it passes each entry to `observe`, and `finish` then resumes the index or rebuilds it.
 pub struct HistoryCheck {
     dir: PathBuf,
     retention_ms: Millis,
-    /// The index and the last command it took, or why it must be rebuilt.
+    /// The index and the last command it indexed, or why it must be rebuilt.
     opened: anyhow::Result<(Writer, Option<CommandEntry>)>,
-    /// Whether the log held the last command the index took, unchanged, once its seq was read.
+    /// Whether the log holds the last command that the index indexed, unchanged. `None` until recovery has read the
+    /// log as far as that command's seq.
     found: Option<bool>,
-    /// Where an index that holds nothing, or is discarded, starts taking the log: the log's start, unless its
-    /// oldest segments left the host (`HistoryPlan::fresh_from`).
+    /// Where an index that holds nothing, or that is discarded, starts reading the log. This is the log's start,
+    /// unless the log's oldest segments have left the host (`HistoryPlan::fresh_from`).
     fresh_from: Offset,
 }
 
 impl History {
-    /// Installs the authenticated owner after read-only recovery and external custody preflight.
+    /// Returns the history backed by the authenticated owner, `runtime`. The caller installs it only after the
+    /// read-only recovery and the external custody preflight.
     pub(crate) fn authenticated(runtime: runtime::Runtime) -> Self {
         Self { backend: Backend::Authenticated(Box::new(runtime)) }
     }
 
-    /// Sets the actual startup command tip that must be indexed before successful queries.
+    /// Records `tip`, the last command in the log at startup. Queries succeed only once the index has indexed that
+    /// command.
     pub fn catch_up_to(&mut self, tip: Option<u64>) {
         match &mut self.backend {
             Backend::Legacy(history) => history.catch_up_to(tip),
@@ -148,7 +175,8 @@ impl History {
         }
     }
 
-    /// Starts after the indexed command while preserving authenticated physical fences.
+    /// Returns where the index's feed resumes, which is after the last indexed command. For the authenticated
+    /// index, the offset still delivers the log entries that act as fences at that command's seq.
     pub fn resume_at(&self) -> Offset {
         match &self.backend {
             Backend::Legacy(history) => history.resume_at(),
@@ -156,7 +184,8 @@ impl History {
         }
     }
 
-    /// The same API reader shape serves legacy SQL or proof-verified immutable history.
+    /// Returns a reader of the index. The reader has the same shape for the legacy SQL index and for the
+    /// authenticated index, whose immutable versions are verified by proofs.
     pub fn reader(&self) -> Reader {
         match &self.backend {
             Backend::Legacy(history) => history.reader(),
@@ -172,7 +201,8 @@ impl History {
         }
     }
 
-    /// Connects optional causal checkpoint capture only for the authenticated storage owner.
+    /// Returns the endpoint through which optional checkpoint captures reach the authenticated owner, in causal
+    /// order with the history. Returns `None` for the legacy index, which receives no captures.
     pub(crate) fn sealing(&self) -> Option<crate::snapshot::sealing::Endpoint> {
         match &self.backend {
             Backend::Legacy(_) => None,
@@ -180,7 +210,8 @@ impl History {
         }
     }
 
-    /// A handle that stops the authenticated owner at a turn boundary; the legacy index has none.
+    /// Returns a handle that stops the authenticated owner between two of its turns. Returns `None` for the legacy
+    /// index, which has no such handle.
     pub(crate) fn stopper(&self) -> Option<runtime::Stopper> {
         match &self.backend {
             Backend::Legacy(_) => None,
@@ -188,10 +219,11 @@ impl History {
         }
     }
 
-    /// Runs the supervised history owner and its feed until shutdown, each command's derived rows
-    /// from `deriver`.
+    /// Runs the history owner and its feed until shutdown. A supervisor runs the owner, which receives each command's
+    /// derived rows from `deriver`.
     /// Error cases:
-    /// - authenticated source IO, proof, required update, repair or worker supervision fails
+    /// - for the authenticated index, a source read, a proof, a required update, a repair or the workers'
+    ///   supervision fails
     /// - a command's derived rows cannot be found (`Deriver::rows`)
     pub(crate) async fn run(self, feed: Feed, deriver: Deriver) -> anyhow::Result<()> {
         match self.backend {
@@ -202,8 +234,8 @@ impl History {
 }
 
 impl LegacyHistory {
-    /// Records `tip`, the last command in the log recovery replayed, the same read `HistoryCheck`
-    /// saw: readers are let in once the index has taken it, or now when it already has.
+    /// Records `tip`, the last command in the log that recovery replayed. `HistoryCheck` saw the same pass over the
+    /// log. Readers are let in once the index has indexed that command, or at once when it already has.
     pub fn catch_up_to(&mut self, tip: Option<u64>) {
         self.ready_at = tip.filter(|tip| *tip >= self.resume_at.seq);
         if self.ready_at.is_none() {
@@ -212,25 +244,26 @@ impl LegacyHistory {
         }
     }
 
-    /// Where the index resumes: the first command it has not taken.
+    /// Returns where the index resumes, which is the first command it has not indexed.
     pub fn resume_at(&self) -> Offset {
         self.resume_at
     }
 
-    /// A reader of this index.
+    /// Returns a reader of this index.
     pub fn reader(&self) -> Reader {
         self.reader.clone()
     }
 
-    /// Takes every command `feed` yields into the index until the sequencer stops, letting readers
-    /// in once it has taken the tip `catch_up_to` recorded. A blocking thread writes, so neither a
-    /// slow disk nor a long catch-up reaches the sequencer: whatever the live channel drops
-    /// meanwhile, the feed reads from the log on disk.
+    /// Indexes every command that `feed` yields until the sequencer stops. Readers are let in once the index has
+    /// indexed the tip that `catch_up_to` recorded.
+    ///
+    /// A blocking thread does the writing, so neither a slow disk nor a long catch-up holds up the sequencer. The
+    /// feed reads from the log on disk any entry that the live channel drops meanwhile.
     /// Error cases:
     /// - the feed fails (see `Feed::next`)
     /// - the writer fails (see `Writer::run`) or panics
     pub(crate) async fn run(self, mut feed: Feed, deriver: Deriver) -> anyhow::Result<()> {
-        // An aborted task drops this, which stops a replay the writer runs for derived rows.
+        // An aborted task drops this guard, which stops any replay that the writer runs for derived rows.
         let stop = StopOnDrop(Default::default());
         let deriver = deriver.stopped_by(stop.0.clone());
         let (tx, rx) = mpsc::channel(QUEUE);
@@ -238,7 +271,7 @@ impl LegacyHistory {
         let mut written = spawn_blocking(move || writer.run(rx, deriver, ready, ready_at));
         let forward = async move {
             while let Some(msg) = feed.next().await? {
-                // A closed queue means the writer stopped; its result says why.
+                // A closed queue means that the writer stopped. The writer's result says why.
                 if matches!(msg.body, StreamBody::Command(_)) && tx.send(msg).await.is_err() {
                     break;
                 }
@@ -259,19 +292,26 @@ impl LegacyHistory {
 }
 
 impl HistoryCheck {
-    /// Opens the index in `cfg.dir`, creating it if missing, to be checked against the log recovery
-    /// replays next (see `finish`). An index whose file is damaged or holds another schema, or
-    /// whose rows were pruned under another retention than `cfg` gives, is left for `finish` to
-    /// discard. Finish the check before recovery writes to the log.
+    /// Opens the legacy index in `cfg.dir`, creating it if it is missing. The index is then checked against the log
+    /// that recovery replays next (see `finish`).
+    ///
+    /// The index is left for `finish` to discard when:
+    ///
+    /// - its file is damaged;
+    /// - it holds another schema;
+    /// - its rows were pruned under a retention other than the one `cfg` gives.
+    ///
+    /// Finish the check before recovery writes to the log.
     /// Error cases:
     /// - the retention is invalid
-    /// - no index was on disk and a new one cannot be opened (see `Writer::open`)
+    /// - no index was on disk, and a new one cannot be opened (see `Writer::open`)
     #[cfg(test)]
     pub fn open(cfg: &HistorySection) -> anyhow::Result<Self> {
         Self::open_with(cfg, true)
     }
 
-    /// `open`, checking the file's integrity only with `integrity` (see `Writer::open_with`).
+    /// Opens the index in the same way as `open`, but checks the file's integrity only when `integrity` is set (see
+    /// `Writer::open_with`).
     /// Error cases:
     /// - as for `open`
     pub(crate) fn open_with(cfg: &HistorySection, integrity: bool) -> anyhow::Result<Self> {
@@ -285,7 +325,8 @@ impl HistoryCheck {
             )),
             progress => Ok((writer, progress.map(|progress| progress.command))),
         });
-        // With no index on disk there is nothing to discard: a new one that cannot be opened fails.
+        // With no index on disk, there is nothing to discard. A new index that cannot be opened is therefore an
+        // error.
         let opened = match opened {
             Err(e) if !found_file => return Err(e),
             opened => opened,
@@ -293,28 +334,35 @@ impl HistoryCheck {
         Ok(Self { dir: cfg.dir.clone(), retention_ms, opened, found: None, fresh_from: Offset::start_of(0) })
     }
 
-    /// This check, an index that holds nothing, or is discarded, taking the log from `from`.
+    /// Returns this check, in which an index that holds nothing, or that is discarded, reads the log from `from`.
     pub(crate) fn fresh_from(self, from: Offset) -> Self {
         Self { fresh_from: from, ..self }
     }
 
-    /// Notes the next entry of the log recovery reads.
+    /// Records the next entry of the log that recovery reads.
     pub fn observe(&mut self, entry: &LogEntry) {
         if let (LogEntry::Command(command), Ok((_, Some(last)))) = (entry, &self.opened)
             && command.sequenced.seq == last.sequenced.seq
         {
-            // The same command however its seal is spelt, as the command prefix reads it.
+            // The command counts as the same however its seal is spelt, in the same way as the command prefix
+            // reads it.
             self.found = Some(crate::log::same_command(command, last));
         }
     }
 
-    /// The index, resumed after the last command it took when the log observed holds that command
-    /// unchanged. An index `open` found damaged, of another schema, or pruned under another
-    /// retention, or whose last command the log does not hold unchanged, is discarded with a
-    /// Warning alert and rebuilt from `fresh_from`, the start of the log unless its oldest segments left the host,
-    /// as an index that holds nothing starts; so is one that ends before `fresh_from`. A power loss can leave the index
-    /// ahead of the log, and a log rolled back, truncated, or replaced does the same; a log forged to end
-    /// with that same command passes (see the module's TODO).
+    /// Returns the history. The index resumes after the last command it indexed when the observed log holds that
+    /// command unchanged.
+    ///
+    /// The index is discarded with a Warning alert, and rebuilt from `fresh_from`, when:
+    ///
+    /// - `open` found it damaged, of another schema, or pruned under another retention;
+    /// - the log does not hold its last command unchanged;
+    /// - it ends before `fresh_from`.
+    ///
+    /// `fresh_from` is the start of the log, unless the log's oldest segments have left the host. An index that
+    /// holds nothing also starts there. A power loss can leave the index ahead of the log. A log that is rolled
+    /// back, truncated or replaced does the same. A log forged to end with that same command passes (see the
+    /// module's TODO).
     /// Error cases:
     /// - a discarded index cannot be removed or replaced (see `Writer::open`)
     pub fn finish(self) -> anyhow::Result<History> {
@@ -325,7 +373,8 @@ impl HistoryCheck {
                 return Ok((writer, fresh_from));
             };
             let seq = last.sequenced.seq;
-            // The commands between are past the retention, and their rows' snapshot may have left the host.
+            // The commands in between are past the retention, and the snapshot that holds their rows may have left
+            // the host.
             ensure!(
                 seq.saturating_add(1) >= fresh_from.seq,
                 "the index ends at seq {seq}, before seq {}, where an index re-derives from the log on the host",
@@ -363,7 +412,7 @@ impl HistoryCheck {
     }
 }
 
-/// The account an event belongs to, or `None` for an event that names no account.
+/// Returns the account that `event` belongs to, or `None` for an event that identifies no account.
 pub fn account_of(event: &Event) -> Option<AccountId> {
     match event {
         Event::DepositHeld { account, .. } | Event::DepositPending { account, .. } => *account,
@@ -476,7 +525,8 @@ pub fn account_of(event: &Event) -> Option<AccountId> {
     }
 }
 
-/// A legacy index at `path` holding `command`, with `rows` as the rows it derived, for a read's test.
+/// Writes a legacy index at `path` that holds `command`, with `rows` as the command's derived rows. A test of a
+/// read uses it.
 #[cfg(test)]
 pub(crate) fn index_with_rows(
     path: &std::path::Path,

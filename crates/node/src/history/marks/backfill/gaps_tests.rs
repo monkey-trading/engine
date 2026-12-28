@@ -1,5 +1,5 @@
-//! What a backfill asks for of a cache that holds some of it: the ranges each resolution lacks, and a start fetching
-//! only those.
+//! These tests check what a backfill asks for from a cache that holds part of the depth. They check the ranges that
+//! each resolution lacks, and that a start fetches only those ranges.
 
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
@@ -17,8 +17,9 @@ use crate::test_support::scratch_dir;
 
 const MIN: Millis = 60_000;
 
-/// What a cache lacks of a resolution's depth: all of it with nothing held, nothing when it reaches the depth and the
-/// present, else the stretch past its newest bucket or the one before its oldest.
+/// Checks what a cache lacks of a resolution's depth. A cache that holds nothing lacks all of it. A cache that reaches
+/// the depth and the present lacks nothing. Otherwise, the cache lacks the stretch past its newest bucket or the
+/// stretch before its oldest bucket.
 #[test]
 fn a_backfill_requests_only_the_stretches_the_cache_lacks() {
     let (now, depth) = (NOW, 600 * MIN);
@@ -27,14 +28,14 @@ fn a_backfill_requests_only_the_stretches_the_cache_lacks() {
 
     let whole = m1(None);
     assert_eq!((whole.ranges, whole.expects_bars), (vec![(now - depth, now)], true));
-    // It reaches the depth and the present, or the bucket before it.
+    // The cache reaches the depth and the present, or comes within one bucket of each.
     assert!(m1(held(now - depth, now)).ranges.is_empty());
     assert!(m1(held(now - depth + MIN, now - MIN)).ranges.is_empty());
-    // A gap since its newest bucket: only the stretch after it, from the next bucket.
+    // With a gap since the newest bucket, only the stretch after it is lacking, starting at the next bucket.
     assert_eq!(m1(held(now - depth, now - 30 * MIN)).ranges, [(now - 29 * MIN, now)]);
-    // A depth the cache does not reach back to: only the stretch before its oldest bucket.
+    // When the cache does not reach back to the depth, only the stretch before its oldest bucket is lacking.
     assert_eq!(m1(held(now - 100 * MIN, now)).ranges, [(now - depth, now - 101 * MIN)]);
-    // Both at once, the newest stretch first.
+    // When both happen at once, the newest stretch comes first.
     assert_eq!(
         m1(held(now - 100 * MIN, now - 30 * MIN)).ranges,
         [(now - 29 * MIN, now), (now - depth, now - 101 * MIN)]
@@ -42,14 +43,16 @@ fn a_backfill_requests_only_the_stretches_the_cache_lacks() {
     // A cache whose newest bucket is older than the depth lacks the whole of it, not more.
     let stale = m1(held(now - 2 * depth, now - depth - 5 * MIN));
     assert_eq!((stale.ranges, stale.expects_bars), (vec![(now - depth, now)], true));
-    // A gap is a first fetch, so bars are expected of it, only in a market no series of which a provider seeded; the
-    // 1m series alone loses its seeded buckets to the log's marks and the retention, so one never decides it.
+    // A gap counts as a first fetch, so bars are expected of it, only in a market where a provider seeded no series.
+    // The 1m series alone loses its seeded buckets to the log's marks and the retention, so no single series decides
+    // whether a gap counts as a first fetch.
     let live = Some(Span { oldest: now - 50 * MIN, newest: now, seeded: false });
     assert!(lacking(live.as_ref(), Resolution::M1, depth, (now, true)).expects_bars);
     assert!(!m1(held(now - 50 * MIN, now - 30 * MIN)).expects_bars);
 }
 
-/// A plan names each resolution's ranges, leaves out one that lacks nothing and holds a depth to the retention.
+/// A plan lists each resolution's ranges, leaves out a resolution that lacks nothing, and limits a depth to the
+/// retention.
 #[test]
 fn a_plan_leaves_out_a_resolution_that_lacks_nothing_and_asks_no_further_back_than_a_retention_keeps() {
     let now = NOW;
@@ -74,7 +77,8 @@ fn ranges_that_overlap_or_touch_join() {
     assert_eq!(merged(vec![(50, 60), (10, 20), (20, 30), (70, 80), (55, 65)]), [(10, 30), (50, 65), (70, 80)]);
 }
 
-/// A start's backfill requests only what its own cache lacks: with the minutes up to a gap held, the stretch since.
+/// A start's backfill requests only what its own cache lacks. With the minutes held up to a gap, it requests only the
+/// stretch since the gap.
 #[tokio::test]
 async fn a_start_fetches_only_what_its_cache_lacks() {
     let asked = Arc::<Mutex<Vec<(i64, i64, i64)>>>::default();
@@ -91,7 +95,7 @@ async fn a_start_fetches_only_what_its_cache_lacks() {
         low: price,
         close: price,
     };
-    // The minutes from ten before NOW to three before it, and the hour and the day back to their depths.
+    // Seed the minutes from ten before `NOW` to three before it, and the hour and the day back to their depths.
     let rows: Vec<_> = (NOW - 600_000..=NOW - 180_000)
         .step_by(60_000)
         .map(|ts| seed(Resolution::M1, ts))
@@ -115,7 +119,8 @@ async fn a_start_fetches_only_what_its_cache_lacks() {
     )
     .await
     .unwrap();
-    // The three minutes from the one after its newest to NOW, and nothing at the hour or the day.
+    // The backfill seeds the three minutes from the one after the newest held to `NOW`, and nothing at the hour or
+    // the day.
     assert_eq!(seeded, 3);
     assert_eq!(*asked.lock().unwrap(), [(60, NOW - 120_000, NOW)]);
 }

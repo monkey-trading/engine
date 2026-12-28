@@ -1,6 +1,6 @@
-//! A cache write that fails during a backfill stops the marks task: the run loop must not file it
-//! under the provider failures it retries, because tagged rows of the aborted write may already sit
-//! in pages the host can read, and a retry would carry on under the same run key.
+//! This test checks that a cache write that fails during a backfill stops the marks task. The run loop must not treat
+//! the failure as one of the provider failures it retries. Tagged rows of the aborted write may already sit in pages
+//! that the host can read, and a retry would continue under the same run key.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -16,7 +16,7 @@ use crate::test_support::scratch_dir;
 
 #[tokio::test]
 async fn a_cache_write_failure_during_a_backfill_stops_the_task() {
-    // A candles stand-in with nothing to give: the seed still opens its transaction.
+    // A candles stand-in that answers with no candles. The seed still opens its transaction.
     let app = axum::Router::new()
         .route("/products/BTC-USD/candles", axum::routing::get(|| async move { axum::Json(serde_json::json!([])) }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -37,12 +37,12 @@ async fn a_cache_write_failure_during_a_backfill_stops_the_task() {
     let (node, clock) = priced_node(&dir);
     node.submit(prices(1, clock.now_ms(), "67000")).await;
 
-    // The host changes the cache's schema: every write now refuses.
+    // The host changes the cache's schema, so every later write is rejected.
     let cache = scratch_dir("marks-backfill-fault-cache");
     let store = Store::open_in(&cache, Retentions::defaults(), [0x42; 32]).unwrap();
     rusqlite::Connection::open(cache.join("marks.sqlite")).unwrap().execute("CREATE TABLE host_note (x)", []).unwrap();
 
-    // No live samples, so the only write is the backfill's.
+    // There are no live samples, so the only write is the backfill's.
     let (_samples, rx) = tokio::sync::mpsc::channel(run::QUEUE);
     let live = run::Live::new(rx);
     let sources = BTreeMap::from([(1, Source::coinbase("BTC-USD"))]);

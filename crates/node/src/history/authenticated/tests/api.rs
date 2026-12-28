@@ -1,4 +1,5 @@
-//! Public API equivalence, cursor boundaries, and root pinning.
+//! These tests check that the authenticated index answers pages as the API expects, at cursor boundaries and
+//! under a pinned root.
 
 use super::*;
 

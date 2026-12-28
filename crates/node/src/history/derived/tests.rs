@@ -132,7 +132,7 @@ fn a_commands_payout_rows_are_the_ones_its_settlements_cover_after_its_financing
     let mut altered = output.clone();
     altered.binary_payouts[0].payout = Fixed::ZERO;
     assert!(Derived::of(7, &events, altered.clone()).is_ok() && Derived::checked(7, &events, altered).is_err());
-    // The history lists the financing rows, then the payout rows, past the logged events.
+    // The history lists the financing rows and then the payout rows, after the logged events.
     let command = command(7, events.to_vec());
     let listed: Vec<Event> = indexed(&command, Some(&Arc::new(output.clone()))).map(Cow::into_owned).collect();
     let financing = output.financing.iter().map(FinancingRow::event);
@@ -169,18 +169,18 @@ fn account(seed: u8) -> AccountId {
     AccountId([seed; 20])
 }
 
-/// A rollover's aggregate over `positions` rows, its root not checked here.
+/// Returns a rollover's aggregate over `positions` rows. The test does not check its root.
 fn aggregate(positions: u64) -> Event {
     Event::FinancingApplied { at: 0, span: 0, positions, accounts: 0, net: Fixed::ZERO, root: B256::ZERO }
 }
 
-/// A rollover's aggregate over `rows`, with their root.
+/// Returns a rollover's aggregate over `rows`, with their root.
 fn rooted(rows: &[FinancingRow]) -> Event {
     let (positions, root) = (rows.len() as u64, ChargesTree::new(rows).root());
     Event::FinancingApplied { at: 0, span: 0, positions, accounts: 0, net: Fixed::ZERO, root }
 }
 
-/// `count` rows over accounts 1, 2, 2, 3, ..., each in its own market, in a rollover's order.
+/// Returns `count` rows for accounts 1, 2, 2, 3 and so on, each in its own market, in a rollover's order.
 fn rows(count: u32) -> Vec<FinancingRow> {
     (0..count)
         .map(|market| FinancingRow {
@@ -191,7 +191,7 @@ fn rows(count: u32) -> Vec<FinancingRow> {
         .collect()
 }
 
-/// `count` payouts of `market`, to accounts 1, 2, ..., in a settlement's order.
+/// Returns `count` payouts in `market`, to accounts 1, 2 and so on, in a settlement's order.
 fn payouts(market: u32, count: u8) -> Vec<BinaryPayoutRow> {
     (1..=count)
         .map(|seed| BinaryPayoutRow {
@@ -203,7 +203,7 @@ fn payouts(market: u32, count: u8) -> Vec<BinaryPayoutRow> {
         .collect()
 }
 
-/// A strike's settlement over `rows`, with their root.
+/// Returns a strike's settlement over `rows`, with their root.
 fn settled(market: u32, rows: &[BinaryPayoutRow]) -> Event {
     Event::BinarySettled(BinarySettled {
         market,

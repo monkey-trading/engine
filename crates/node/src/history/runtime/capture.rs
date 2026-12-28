@@ -1,5 +1,8 @@
-//! Completing a checkpoint capture into the paired cache, at its checkpoint or, for an owner behind its
-//! input, before it, and the alert its failures raise.
+//! This module completes each checkpoint capture into a paired recovery cache, and raises the alert when that
+//! fails.
+//!
+//! A capture is normally completed when the owner reaches its checkpoint. When the owner is behind its input, the
+//! capture is completed before its checkpoint instead.
 
 use std::fmt::Display;
 
@@ -10,9 +13,12 @@ use crate::history::runtime::Actor;
 use crate::snapshot::sealing::{Capture, HistorySeal};
 
 impl Actor {
-    /// Holds `capture` until the owner takes its checkpoint, or until a full turn shows the input running
-    /// ahead of the owner (`complete_behind`), or completes it at once when the owner stands at its
-    /// checkpoint.
+    /// Receives `capture` from the sequencer. The owner holds the capture until one of these comes first:
+    ///
+    /// - the owner reaches the capture's checkpoint;
+    /// - a full turn shows the input running ahead of the owner (`complete_behind`).
+    ///
+    /// When the owner already stands at the capture's checkpoint, it completes the capture at once.
     /// Error cases:
     /// - another capture is in flight, or indexing the turn's commands fails
     pub(super) fn seal(&mut self, capture: Box<Capture>) -> Result<()> {
@@ -20,8 +26,8 @@ impl Actor {
         if let Err(error) = self.settle_pins() {
             warn!(alert = "snapshot_cleanup_failed", "skipping another optional capture: {error:#}");
         } else if self.last_entry == Some(capture.snapshot.offset) {
-            // Shutdown's capture of the checkpoint this owner has just taken: the index stands exactly
-            // at it once the turn's commands are indexed.
+            // This is shutdown's capture of the checkpoint that this owner has just taken. The index stands exactly
+            // at that checkpoint once the turn's commands are indexed.
             self.index_commands()?;
             let checkpoint = self.at_checkpoint.clone();
             self.complete_capture(capture, checkpoint.as_ref());
@@ -33,8 +39,8 @@ impl Actor {
         Ok(())
     }
 
-    /// Publishes the paired cache for a capture whose checkpoint is the last entry taken, `taken`
-    /// when that entry is a checkpoint, with the history indexed by then; any other entry drops the
+    /// Publishes the paired cache for `capture`, with the history indexed by then. The capture's checkpoint must be
+    /// the last entry read, which `taken` holds when that entry is a checkpoint. Any other last entry drops the
     /// capture.
     pub(super) fn complete_capture(&mut self, capture: Box<Capture>, taken: Option<&crate::log::Checkpoint>) {
         let offset = capture.snapshot.offset;
@@ -45,9 +51,11 @@ impl Actor {
         self.store_capture(capture);
     }
 
-    /// Publishes the paired cache for the capture waiting for its checkpoint, if any, with the history
-    /// indexed so far, which is before its checkpoint: for an owner its input runs ahead of, whose backlog
-    /// the capture would otherwise wait for. An owner that has indexed no command keeps it waiting.
+    /// Publishes the paired cache for the capture waiting for its checkpoint, if there is one, with the history
+    /// indexed so far. That history ends before the checkpoint.
+    ///
+    /// The owner calls this when its input runs ahead of it, so the capture does not wait for the backlog. An owner
+    /// that has indexed no command keeps the capture waiting.
     pub(super) fn complete_behind(&mut self) {
         if self.current.index.head().last_seq().is_none() {
             return;
@@ -57,14 +65,14 @@ impl Actor {
         }
     }
 
-    /// Publishes the paired cache for `capture` with the history indexed so far, at or before its
-    /// checkpoint, which is durable in the log: the sequencer syncs the log before it hands a capture over.
+    /// Publishes the paired cache for `capture` with the history indexed so far, at or before its checkpoint. The
+    /// checkpoint is durable in the log, because the sequencer syncs the log before it hands a capture over.
     fn store_capture(&mut self, capture: Box<Capture>) {
         let offset = capture.snapshot.offset;
-        // A rename followed by failed directory sync must not release this version's data.
+        // A rename followed by a failed directory sync must not release this version's data.
         self.retained_catalog.insert(offset, capture.catalog_pin.clone());
-        // `stored` resolves only failures raised before this take; one raised later, such as the
-        // shutdown wait's, stays open for the next stored capture.
+        // `stored` resolves only the failures raised before this take. A failure raised later, such as one from the
+        // shutdown wait, stays open for the next stored capture.
         let taken = self.write_alert.take();
         let mut history = HistorySeal {
             id: self.current.id,
@@ -74,7 +82,7 @@ impl Actor {
         };
         match (*capture).complete(&self.cfg, &mut history, (&self.key, &self.lifecycle), &self.stopped) {
             Ok(()) => {
-                // The pair's history certificate is a signed head at the history it took.
+                // The pair's history certificate is a signed head at the history that the pair indexed.
                 let head = self.current.index.head();
                 self.certified_seq = head.last_seq();
                 self.last_certified = Some(head.root);
@@ -85,9 +93,9 @@ impl Actor {
         self.refresh_pins();
     }
 
-    /// Raises `snapshot_write_failed` for the capture of the checkpoint at `seq`, which the next
-    /// stored capture resolves. The seq is span context, not an event field, because alert fields
-    /// key episodes: failures at successive checkpoints stay one episode.
+    /// Raises `snapshot_write_failed` for the capture of the checkpoint at `seq`. The next stored capture resolves
+    /// the alert. The seq goes in the span's context, not in an event field, because an alert's fields identify its
+    /// episode. Failures at successive checkpoints therefore stay one episode.
     pub(super) fn capture_failed(&self, seq: u64, reason: impl Display) {
         self.write_alert
             .failed(|| warn_span!("capture", seq).in_scope(|| warn!(alert = "snapshot_write_failed", "{reason}")));

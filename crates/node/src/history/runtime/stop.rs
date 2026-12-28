@@ -1,4 +1,5 @@
-//! How the history owner stops: on request, when its task is dropped, and the drain that ends its input.
+//! This module stops the history owner. The owner stops on request or when its task is dropped. A drain ends the
+//! owner's input.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -8,7 +9,8 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::history::runtime::{Input, Stopper};
 
-/// Cancellation wakes an idle owner and a full queue already guarantees a pending wakeup.
+/// A guard that stops the owner when it is dropped, as when its task is cancelled. Dropping it wakes an idle owner.
+/// When the queue is full, the send fails, but a full queue already guarantees that the owner will wake.
 pub(super) struct Stop {
     pub input: mpsc::Sender<Input>,
     pub stopped: Arc<AtomicBool>,
@@ -22,13 +24,13 @@ impl Drop for Stop {
 }
 
 impl Stopper {
-    /// Stops the owner after its current turn; `History::run` then returns without an error.
+    /// Stops the owner after its current turn. `History::run` then returns without an error.
     pub(crate) fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
         let _ = self.input.try_send(Input::Stop);
     }
 
-    /// A stopper of no owner, with the flag `stop` sets.
+    /// Returns a stopper connected to no owner, and the flag that `stop` sets.
     #[cfg(test)]
     pub(crate) fn detached() -> (Self, Arc<AtomicBool>) {
         let stopped = Arc::new(AtomicBool::new(false));
@@ -36,10 +38,10 @@ impl Stopper {
     }
 }
 
-/// Asks the owner to take the rest of its input, and waits for it. A requested stop may end the owner
-/// before it answers, which is no failure.
+/// Asks the owner to handle the rest of its input, and waits for the owner to answer. A requested stop may end the
+/// owner before it answers, which is not a failure.
 /// Error cases:
-/// - the owner ended unasked before it answered
+/// - the owner ended without a requested stop before it answered
 pub(super) async fn drain(input: &mpsc::Sender<Input>, stopped: &AtomicBool) -> Result<()> {
     let (drained, done) = oneshot::channel();
     if input.send(Input::Drain(drained)).await.is_ok() && done.await.is_err() {
@@ -52,8 +54,9 @@ pub(super) async fn drain(input: &mpsc::Sender<Input>, stopped: &AtomicBool) -> 
 mod tests {
     use super::*;
 
-    /// A drain waits for the owner's answer. An owner that ends unasked before it answers fails it, one
-    /// a requested stop ended does not, and an owner already gone leaves nothing to drain.
+    /// A drain waits for the owner's answer. The drain fails when the owner ends without a requested stop before it
+    /// answers. It does not fail when a requested stop ended the owner. When the owner is already gone, there is
+    /// nothing to drain.
     #[tokio::test]
     async fn a_drain_left_unanswered_by_a_requested_stop_is_no_failure() {
         let stopped = AtomicBool::new(false);

@@ -1,15 +1,29 @@
-//! The derived marks cache: each market's index-mark history, kept as per-resolution OHLC buckets
-//! in SQLite beside the account history index and served signed at `/v1/markets/{id}/marks`. The
-//! cache is rebuildable state, never sequenced: a full recovery without `[snapshots]` seeds it from the
-//! log's replay (the same derivation as the live index), a start from a daily snapshot from the frozen
-//! copy of the cache at its checkpoint that the snapshot's anchors vouch for (`store::Frozen`) and the
-//! replay of the log after it, live commands keep it current, and an optional provider backfill
-//! seeds the depth a fresh log cannot have. Every bucket says whether it is log-derived or
-//! provider-seeded, so a client can weigh seeded history against what the public log proves. The
-//! buckets are chained: each row names the bucket below it under its authentication tag, and
-//! per-pair chain heads committed in memory at recovery re-derivation anchor the index, so a host
-//! that deletes, reorders, or rolls the cache back mid-run is refused at serve time — the read
-//! over the broken span fails before anything is signed.
+//! This module owns the marks cache, the derived history of each market's index mark.
+//!
+//! The cache stores the history as OHLC buckets at several resolutions, in SQLite beside the account history index.
+//! A bucket is one window of one resolution, identified by the window's start in milliseconds since the epoch. The
+//! node serves the buckets, signed, at `/v1/markets/{id}/marks`.
+//!
+//! # Where the history comes from
+//!
+//! The cache is state that can be rebuilt, and the sequencer never sequences it. Four sources fill it:
+//!
+//! - A full recovery without `[snapshots]` seeds the cache from the log's replay, by the same derivation as the live
+//!   index.
+//! - A start from a daily snapshot imports the frozen copy of the cache at the snapshot's checkpoint, which the
+//!   snapshot's anchors vouch for (`store::Frozen`). The start then replays the log after the checkpoint.
+//! - Live commands keep the cache current.
+//! - An optional provider backfill seeds the depth that a fresh log cannot have.
+//!
+//! Every bucket states whether it is log-derived or provider-seeded. A client can therefore weigh seeded history
+//! against what the public log proves.
+//!
+//! # Tamper detection
+//!
+//! The buckets are chained. Each row records the bucket below it, and the row's authentication tag covers that
+//! record. Each market and resolution pair has a chain head committed in memory at recovery re-derivation, which
+//! anchors the index. A host that deletes, reorders or rolls back the cache while the node runs is therefore rejected
+//! at serve time. The read over the broken span fails before anything is signed.
 
 mod backfill;
 pub(crate) mod fold;
@@ -33,31 +47,34 @@ use tracing::warn;
 
 use crate::config::{MarksSection, default_marks_retention_1h, default_marks_retention_1m, default_marks_retention_1s};
 
-/// One mark a command left: the market, the sequenced time, and the index mark it held once the
-/// command applied.
+/// One mark that a command left. It holds the market, the sequencer's timestamp, and the market's index mark once the
+/// command applied. The sequencer's timestamp is the time, in milliseconds since the epoch, that the sequencer
+/// stamped on the command.
 pub(crate) type MarkSample = (MarketId, Millis, Fixed);
 
-/// What the sequencer hands the marks task, in the order the commands behind it are durable.
+/// A message that the sequencer sends to the marks task, in the order in which the commands behind it become durable.
 pub(crate) enum Report {
-    /// A mark a command left.
+    /// A mark that a command left.
     Sample(MarkSample),
-    /// A daily snapshot's freeze, behind the marks of every command its checkpoint covers.
+    /// A daily snapshot's freeze, which follows the marks of every command that its checkpoint covers.
     Freeze(Freeze),
 }
 
-/// A daily snapshot's request for a frozen copy of the cache at its checkpoint (`Store::freeze`), whose offset
-/// names the copy, and the end the cache's committed anchors then go to.
+/// A daily snapshot's request for a frozen copy of the cache at its checkpoint, made through `Store::freeze`. The
+/// request's offset identifies the copy. `reply` is the end to which the cache's committed anchors at that moment
+/// are sent.
 pub(crate) struct Freeze {
     pub offset: crate::log::Offset,
     pub reply: std::sync::mpsc::SyncSender<store::Frozen>,
-    /// The directory of the daily snapshots, whose newest listed keep their frozen copies (`Store::freeze_keeping`).
+    /// The directory of the daily snapshots. The newest snapshots it lists retain their frozen copies, as
+    /// `Store::freeze_keeping` describes.
     pub snapshots: Option<std::path::PathBuf>,
 }
-/// The sink recovery's replay hands each changed mark to, to seed the cache.
+/// The sink to which recovery's replay passes each changed mark, to seed the cache.
 pub(crate) type MarkSink = Box<dyn FnMut(MarketId, Millis, Fixed)>;
 
-/// A bucket width the cache keeps, each with its own retention. The storage tag is the column
-/// value, so new resolutions are only ever appended.
+/// A bucket width that the cache stores, each with its own retention. The storage tag is the value stored in the
+/// `resolution` column, so a new resolution is only ever appended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Resolution {
     S1 = 0,
@@ -68,7 +85,7 @@ pub enum Resolution {
 
 impl Resolution {
     pub const ALL: [Resolution; 4] = [Resolution::S1, Resolution::M1, Resolution::H1, Resolution::D1];
-    /// The bucket width in milliseconds.
+    /// Returns the bucket width in milliseconds.
     pub const fn ms(self) -> Millis {
         match self {
             Resolution::S1 => 1_000,
@@ -77,11 +94,11 @@ impl Resolution {
             Resolution::D1 => 86_400_000,
         }
     }
-    /// The bucket `ts` falls in: the window start, which orders buckets in time.
+    /// Returns the bucket that `ts` falls in. A bucket is identified by its window start, which orders buckets in time.
     pub fn bucket(self, ts: Millis) -> Millis {
         ts - ts.rem_euclid(self.ms())
     }
-    /// The wire name the endpoint accepts and serves.
+    /// Returns the wire name that the endpoint accepts and serves.
     pub const fn as_str(self) -> &'static str {
         match self {
             Resolution::S1 => "1s",
@@ -90,7 +107,7 @@ impl Resolution {
             Resolution::D1 => "1d",
         }
     }
-    /// The storage tag's resolution.
+    /// Returns the resolution for a storage tag. Returns `None` for a tag that no resolution uses.
     pub fn from_tag(tag: u8) -> Option<Self> {
         match tag {
             0 => Some(Resolution::S1),
@@ -101,7 +118,7 @@ impl Resolution {
         }
     }
 
-    /// The wire name's resolution.
+    /// Returns the resolution for a wire name. Returns `None` for an unknown name.
     pub fn parse(text: &str) -> Option<Self> {
         match text {
             "1s" => Some(Resolution::S1),
@@ -113,8 +130,8 @@ impl Resolution {
     }
 }
 
-/// Where a bucket's prices come from: derived from the sequenced log, or seeded from a provider's
-/// historical candles. A bucket a log mark has touched is log-derived, whatever seeded it.
+/// Where a bucket's prices come from, either derived from the sequenced log or seeded from a provider's historical
+/// candles. A bucket that a log mark has touched is log-derived, whatever seeded it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Provenance {
@@ -123,14 +140,14 @@ pub enum Provenance {
 }
 
 impl Provenance {
-    /// The value the store keeps.
+    /// Returns the value that the store holds.
     pub const fn as_str(self) -> &'static str {
         match self {
             Provenance::LogDerived => "log_derived",
             Provenance::SeededFromProvider => "seeded_from_provider",
         }
     }
-    /// The stored value's provenance.
+    /// Returns the provenance for a stored value. Returns `None` for an unknown value.
     pub fn parse(text: &str) -> Option<Self> {
         match text {
             "log_derived" => Some(Provenance::LogDerived),
@@ -140,7 +157,7 @@ impl Provenance {
     }
 }
 
-/// One bucket of a market's marks, as the endpoint serves it: the window start and its OHLC.
+/// One bucket of a market's marks, as the endpoint serves it, with the window start and its OHLC prices.
 #[derive(Debug, PartialEq, Serialize)]
 pub struct MarkEntry {
     /// The bucket's window start, in milliseconds since the epoch.
@@ -159,14 +176,14 @@ pub struct MarksPage {
     pub market: MarketId,
     pub resolution: &'static str,
     pub entries: Vec<MarkEntry>,
-    /// The `from_ms` for the next, newer page; `None` when the window is exhausted.
+    /// The `from_ms` for the next, newer page. It is `None` when the window is exhausted.
     pub next: Option<Millis>,
     /// The most entries one response ever carries.
     pub max_limit: usize,
 }
 
-/// How long each resolution's buckets stay, counted back from the newest mark written; `None`
-/// keeps a resolution unbounded.
+/// How long each resolution's buckets stay, counted back from the newest mark written. A `None` retention leaves a
+/// resolution unbounded.
 #[derive(Debug, Clone, Copy)]
 pub struct Retentions {
     pub s1: Millis,
@@ -176,8 +193,8 @@ pub struct Retentions {
 }
 
 impl Retentions {
-    /// The policy the config's `[history.marks]` defaults describe: 1s for 48h, 1m for 60d, 1h for
-    /// 2y, 1d unbounded.
+    /// Returns the policy that the defaults of the config's `[history.marks]` describe. The 1s buckets stay for 48
+    /// hours, the 1m buckets for 60 days, the 1h buckets for 2 years, and the 1d buckets without limit.
     pub fn defaults() -> Self {
         let millis = |d: Duration| Millis::try_from(d.as_millis()).expect("default retentions fit milliseconds");
         Retentions {
@@ -188,7 +205,7 @@ impl Retentions {
         }
     }
 
-    /// The policy `section` gives, or the defaults without a section.
+    /// Returns the policy that `section` gives, or the defaults when there is no section.
     /// Error cases:
     /// - a configured retention is too long to count in milliseconds
     pub fn of(section: Option<&MarksSection>) -> anyhow::Result<Self> {
@@ -202,7 +219,7 @@ impl Retentions {
         })
     }
 
-    /// This policy's retention for `resolution`.
+    /// Returns this policy's retention for `resolution`. Returns `None` for an unbounded resolution.
     pub fn of_resolution(self, resolution: Resolution) -> Option<Millis> {
         match resolution {
             Resolution::S1 => Some(self.s1),
@@ -213,39 +230,41 @@ impl Retentions {
     }
 }
 
-/// Buffers the mark samples recovery's replay takes and flushes them to the cache in batches, so
-/// seeding a long log costs a transaction per thousand samples, not per sample. The first sample
-/// resets the cache's log-derived content, so recovery re-derives exactly what the verified log
-/// proves and nothing a host wrote into those rows while the node was stopped. A write failure
-/// alerts and sets `failed`, which recovery treats as a refused boot: the cache must never serve
-/// partially seeded history as if it were complete.
+/// Buffers the mark samples that recovery's replay produces, and flushes them to the cache in batches. Seeding a long
+/// log therefore costs one transaction for each thousand samples, not one for each sample.
+///
+/// The first sample resets the cache's log-derived content. Recovery then re-derives exactly what the verified log
+/// proves, and nothing that a host wrote into those rows while the node was stopped. A write failure raises an alert
+/// and sets `failed`. Recovery treats `failed` as a rejected boot, because the cache must never serve partially
+/// seeded history as if it were complete.
 pub(crate) struct Seeder {
     store: Rc<RefCell<Store>>,
     buffered: Vec<MarkSample>,
     reset: bool,
     failed: Rc<Cell<bool>>,
-    /// Set once the log-derived content is reset, so a recovery with zero mark samples still
-    /// resets through the caller.
+    /// Whether the log-derived content has been reset. The flag lets a recovery with no mark samples still reset the
+    /// content through the caller.
     reset_done: Rc<Cell<bool>>,
 }
 
-/// How many samples `Seeder` buffers before one flush.
+/// How many samples `Seeder` buffers before one flush, 1,024.
 const BATCH: usize = 1024;
 
 impl Seeder {
-    /// A seeder writing `store`, which recovery replays into, reporting failure through `failed`
-    /// and reset completion through `reset_done`.
+    /// Returns a seeder that writes `store`, which recovery replays into. The seeder reports failure through `failed`
+    /// and the completed reset through `reset_done`.
     pub fn new(store: Rc<RefCell<Store>>, failed: Rc<Cell<bool>>, reset_done: Rc<Cell<bool>>) -> Self {
         Self { store, buffered: Vec::new(), reset: false, failed, reset_done }
     }
 
-    /// A seeder that extends `store` and resets nothing, for a replay that goes on from a daily snapshot's
-    /// checkpoint into the cache its frozen copy started, reporting failure through `failed`.
+    /// Returns a seeder that extends `store`, resets nothing, and reports failure through `failed`. It serves a replay
+    /// that continues from a daily snapshot's checkpoint, into the cache that the snapshot's frozen copy started.
     pub(crate) fn extending(store: Rc<RefCell<Store>>, failed: Rc<Cell<bool>>) -> Self {
         Self { store, buffered: Vec::new(), reset: true, failed, reset_done: Rc::new(Cell::new(true)) }
     }
 
-    /// Resets the log-derived content on the first sample, then buffers it, flushing at `BATCH`.
+    /// Buffers `sample`, and flushes the buffer when it reaches `BATCH`. On the first sample, the seeder resets the
+    /// log-derived content before it buffers the sample.
     pub fn sample(&mut self, sample: MarkSample) {
         if !self.reset {
             self.reset = true;
@@ -261,7 +280,7 @@ impl Seeder {
         }
     }
 
-    /// Writes the buffered samples, one transaction, and clears them however it went.
+    /// Writes the buffered samples in one transaction, and clears the buffer whether or not the write succeeded.
     fn flush(&mut self) {
         if self.buffered.is_empty() {
             return;
@@ -292,7 +311,8 @@ mod tests {
         assert_eq!(Resolution::M1.bucket(1_792_489_875_714), 1_792_489_860_000);
         assert_eq!(Resolution::H1.bucket(1_792_489_875_714), 1_792_486_800_000);
         assert_eq!(Resolution::D1.bucket(1_792_489_875_714), 1_792_454_400_000);
-        // A whole-window timestamp is its own bucket, and negative times floor, not truncate.
+        // A timestamp at a window's start is its own bucket. A negative time rounds down, and is not truncated toward
+        // zero.
         assert_eq!(Resolution::M1.bucket(1_792_489_860_000), 1_792_489_860_000);
         assert_eq!(Resolution::S1.bucket(-1), -1_000);
     }

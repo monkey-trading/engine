@@ -1,6 +1,9 @@
-//! A member's start from its replica leaves its marks cache empty until after its first command:
-//! the cache its earlier holding left, then the marks its replica folded while it followed, are
-//! taken by the marks task on a blocking thread (`run`), while its readers answer not ready.
+//! This module brings a member's marks cache up to date after the member starts from its replica.
+//!
+//! The member's cache stays empty until after the member's first command. The marks task then imports, on a blocking
+//! thread, the cache that the member's earlier turn left. It next merges the marks that the member's replica folded
+//! while it followed. `run` drives this work. Until the work ends, the cache's readers answer that the cache is not
+//! ready.
 
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -14,19 +17,25 @@ use crate::history::marks::fold::MarkFold;
 use crate::history::marks::follow::Staged;
 use crate::history::marks::store::{ChainAnchors, Store, discard_file, store};
 
-/// How many folded buckets one merge transaction takes, so no one write holds the cache for long.
+/// How many folded buckets one merge transaction writes, 50,000, so that no single write holds the cache for long.
 pub(crate) const MERGE_CHUNK: usize = 50_000;
 
 impl Store {
-    /// Has this store's readers answer not ready until `catch_up` has run.
+    /// Makes this store's readers answer that the cache is not ready until `catch_up` has run.
     pub(crate) fn defer(&self) {
         self.ready.store(false, Ordering::Release);
     }
 
-    /// Takes a member's earlier history into this cache, which holds nothing yet: the cache at
-    /// `prior`, its earlier holding's, imported, validated (one that fails, host-altered, is cleared,
-    /// as a startup rebuilds it) and then discarded, and the buckets its replica `folded` while it
-    /// followed, merged `MERGE_CHUNK` at a time. Its readers are ready once it returns.
+    /// Imports a member's earlier history into this cache, which holds nothing yet. The steps are:
+    ///
+    /// - import the cache at `prior`, which the member's earlier turn left;
+    /// - validate the imported chains, and clear them if they fail because the host altered them, in the same way as
+    ///   a startup rebuilds the cache;
+    /// - discard the file at `prior`;
+    /// - seed the provider history staged in `folded`;
+    /// - merge the buckets that the member's replica `folded` while it followed, `MERGE_CHUNK` at a time.
+    ///
+    /// The cache's readers are ready once this function returns.
     /// Error cases:
     /// - the prior cache cannot be read or discarded, or a merge or the clear fails
     pub(crate) fn catch_up(&mut self, prior: Option<&Path>, mut folded: Option<MarkFold>) -> anyhow::Result<()> {
@@ -40,7 +49,8 @@ impl Store {
             info!(imported, "imported the prior marks cache");
         }
         if let Some(staged) = folded.as_mut().map(MarkFold::take_staged) {
-            // Under the folded marks, as a running node's backfill goes in before the live marks.
+            // Seed the staged history under the folded marks, in the same way as a running node's backfill goes in
+            // before the live marks.
             self.take_staged(staged).context("seeding the provider history the member fetched while following")?;
         }
         if let Some((buckets, newest)) = folded.and_then(MarkFold::into_buckets) {
@@ -53,9 +63,9 @@ impl Store {
         Ok(())
     }
 
-    /// Seeds the provider history a member fetched while it followed, and records a market's backfill as complete,
-    /// so the marks task fetches none of it again, once the cache holds its whole depth: a market the import left
-    /// short is left for the start's backfill.
+    /// Seeds the provider history that a member fetched while it followed. Once the cache holds a market's whole
+    /// depth, the function records the market's backfill as complete, so that the marks task fetches none of it
+    /// again. A market that the import left short is left for the start's backfill.
     /// Error cases:
     /// - the seed or a marker cannot be written
     fn take_staged(&mut self, staged: Staged) -> anyhow::Result<()> {
@@ -77,8 +87,8 @@ impl Store {
         Ok(())
     }
 
-    /// Deletes every row and backfill marker, and the anchors with them, keeping the run key the
-    /// readers verify under.
+    /// Deletes every row and backfill marker, and the anchors with them. The run key that the readers verify under is
+    /// unchanged.
     /// Error cases:
     /// - the delete fails
     pub(crate) fn clear(&mut self) -> anyhow::Result<()> {

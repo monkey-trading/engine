@@ -1,5 +1,5 @@
-//! A command's derived rows are indexed after its logged events, under the cursor indices past them,
-//! and leave the command's identity in the history head as the logged entry alone gives it.
+//! These tests check that a command's derived rows are indexed after its logged events, at cursor indices past
+//! theirs. The derived rows leave the command's identity in the head as the logged entry alone gives it.
 
 use std::sync::Arc;
 

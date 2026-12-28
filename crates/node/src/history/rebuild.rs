@@ -1,5 +1,9 @@
-//! Binds a rebuild to the typed entries authenticated by its read-only pass. Catalog descriptors
-//! separately bind the actual raw segment bytes, including the active-file prefix.
+//! This module ties a rebuild of the authenticated index to the log entries that recovery's read-only pass
+//! authenticated.
+//!
+//! The read-only pass fingerprints every typed entry it replays. The rebuild's writing pass computes the same
+//! fingerprint, and the generation is exposed only when the two agree. The catalog's descriptors separately bind
+//! the raw bytes of the segments, including the prefix of the active file.
 
 use anyhow::{Context, ensure};
 use serde::Serialize;
@@ -7,7 +11,8 @@ use sha2::{Digest, Sha256};
 
 use crate::log::{LogEntry, Offset, offset_of};
 
-/// The complete read-only replay prefix; this is a comparison witness, never root authority.
+/// A fingerprint of the complete prefix that the read-only replay read. The fingerprint is only compared with
+/// another one, and it is never an authority for a root.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub(crate) struct ReplayFingerprint {
     pub entries: u64,
@@ -15,7 +20,8 @@ pub(crate) struct ReplayFingerprint {
     pub digest: [u8; 32],
 }
 
-/// Updated in the same visit that strictly replays each entry, using canonical typed input bytes.
+/// Builds a `ReplayFingerprint`. It is updated in the same visit that strictly replays each entry, from the
+/// entry's canonical typed bytes.
 pub(crate) struct Fingerprinter {
     hash: Sha256,
     entries: u64,
@@ -23,16 +29,16 @@ pub(crate) struct Fingerprinter {
 }
 
 impl Fingerprinter {
-    /// Starts the domain-separated sequence comparison of every entry.
+    /// Returns an empty fingerprinter, whose hash starts with its own domain tag.
     pub(crate) fn new() -> Self {
         let mut hash = Sha256::new();
         hash.update(b"engine.history.rebuild-prefix.v1");
         Self { hash, entries: 0, last: None }
     }
 
-    /// Includes every command, withdrawal, and checkpoint in physical entry order.
+    /// Adds `entry` to the fingerprint. Every command, withdrawal and checkpoint is added, in the order of the log.
     /// Error cases:
-    /// - encoding, physical offset, or entry-count arithmetic fails
+    /// - the entry cannot be encoded, its offset cannot be found, or the entry count overflows
     pub(crate) fn observe(&mut self, entry: &LogEntry) -> anyhow::Result<()> {
         let bytes = serde_json::to_vec(entry).context("encoding rebuild prefix entry")?;
         let offset = offset_of(self.last, entry)?;
@@ -43,16 +49,17 @@ impl Fingerprinter {
         Ok(())
     }
 
-    /// Captures the authenticated input identity, without retaining its event or log history.
+    /// Returns the fingerprint of the entries added. The fingerprint stores none of their events or log history.
     pub(crate) fn finish(self) -> ReplayFingerprint {
         ReplayFingerprint { entries: self.entries, last: self.last, digest: self.hash.finalize().into() }
     }
 }
 
 impl ReplayFingerprint {
-    /// Requires the writing pass to consume the same full prefix before exposing its generation.
+    /// Checks that the writing pass, whose fingerprint is `rebuilt`, read the same full prefix. The rebuilt
+    /// generation is exposed only after this check passes.
     /// Error cases:
-    /// - a command, event, checkpoint, completion, order, or prefix length changed between passes
+    /// - a command, event, checkpoint, completion, order or prefix length changed between the two passes
     pub(crate) fn verify(&self, rebuilt: &Self) -> anyhow::Result<()> {
         ensure!(self == rebuilt, "authenticated log prefix changed during history rebuild");
         Ok(())

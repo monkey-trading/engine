@@ -1,4 +1,4 @@
-//! Live maintenance: the sequencer's mark reports flow through the marks task into the cache, and
+//! These tests check live maintenance. The sequencer's mark reports flow through the marks task into the cache, and
 //! the task flushes what it held and ends when the sequencer stops.
 
 use std::collections::BTreeMap;
@@ -26,8 +26,8 @@ async fn live_marks_reach_the_cache_and_flush_when_the_sequencer_stops() {
         Default::default(),
     ));
 
-    // Two price moves two seconds apart; then the shutdown drops every sender, and the marks
-    // task flushes and ends.
+    // Submit two price moves two seconds apart. The shutdown then drops every sender, and the marks task flushes and
+    // ends.
     node.submit(prices(1, clock.now_ms(), "67000")).await;
     clock.advance(Duration::from_secs(2));
     node.submit(prices(1, clock.now_ms(), "67100")).await;
@@ -42,8 +42,8 @@ async fn live_marks_reach_the_cache_and_flush_when_the_sequencer_stops() {
 }
 
 /// A daily snapshot's freeze is a barrier in the reports, however long the task held them, as a backfill or a
-/// catch-up holds them: its frozen copy holds the marks received before it and none received after, which reach the
-/// cache once the copy is written.
+/// catch-up holds them. The freeze's frozen copy holds the marks received before it and none received after. The
+/// marks received after it reach the cache once the copy is written.
 #[tokio::test]
 async fn a_freeze_copies_the_marks_before_it_and_none_after() {
     use crate::history::marks::{Freeze, Report};

@@ -1,4 +1,4 @@
-//! A failed first ingest leaves the generation for replacement while old readers finish.
+//! This test checks that a failed first update leaves its generation to be replaced while old readers finish.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -21,7 +21,8 @@ use crate::snapshot::pins::Pins;
 fn failed_first_private_ingest_replaces_live_actor_owners_and_preserves_cancelled_actual_reader() -> Result<()> {
     let dir = LifecycleDir::new()?;
     let mut manager = Manager::initialize_new_after_preflight(&dir.path)?;
-    // No first signed complete H exists. The old public view is the complete virtual empty head.
+    // No signed complete head exists yet. The view that readers see is the empty head, which is complete and
+    // which no version of the tree stores.
     let references = Rc::new(RefCell::new(BTreeSet::<StoreId>::new()));
     let mut verify =
         |_locators: &[StoreId]| Ok(VerifiedReferences::from_verified_certificates(references.borrow().iter().copied()));
@@ -43,7 +44,7 @@ fn failed_first_private_ingest_replaces_live_actor_owners_and_preserves_cancelle
         finish_rx.recv()?;
         let value = lease.read(STATE_KEY)?;
         drop(lease);
-        // A cancelled receiver does not cancel the actual blocking read or own its Lease.
+        // Dropping the receiver does not cancel the blocking read, and the receiver does not own the read's lease.
         let _ = producer.send(value.clone());
         Ok(value)
     });
@@ -72,7 +73,8 @@ fn failed_first_private_ingest_replaces_live_actor_owners_and_preserves_cancelle
     assert_eq!(virtual_head.root.version, None);
     assert!(references.borrow().is_empty(), "no failed/private head was published");
 
-    // The factory runs before Actor replaces its old Index/Store/Pins; none may be dropped for space.
+    // The rebuild runs before the owner replaces its old index, store and pins. None of them may be dropped to
+    // free space.
     let replacement = manager.allocate(Allocate::Pair, &mut verify)?.expect("replacement despite old owners");
     let history = replacement.history.as_ref().expect("new history");
     let mut repaired = Index::empty(history.store.clone(), history.id.history_namespace(), 1_000)?;
@@ -117,9 +119,9 @@ struct LifecycleDir {
 }
 
 impl LifecycleDir {
-    /// Creates private storage for this cross-module real-file case.
+    /// Creates a directory of this test's own for its real files, which several modules use.
     /// Error cases:
-    /// - test directory creation fails
+    /// - the test directory cannot be created
     fn new() -> Result<Self> {
         let path = std::env::temp_dir().join(format!("engine-first-ingest-lifecycle-{:032x}", rand::random::<u128>()));
         fs::create_dir(&path)?;
@@ -133,9 +135,10 @@ impl Drop for LifecycleDir {
     }
 }
 
-/// Measures actual retry file growth independently of the fixed journal's slot count.
+/// Returns the number of database files in the test's directory. The count measures how the files grow across
+/// retries, apart from the journal's fixed number of slots.
 /// Error cases:
-/// - test directory enumeration fails
+/// - the test directory cannot be listed
 fn database_count(dir: &LifecycleDir) -> Result<usize> {
     fs::read_dir(&dir.path)?
         .try_fold(0, |count, entry| Ok(count + usize::from(entry?.file_name().to_string_lossy().ends_with(".sqlite"))))

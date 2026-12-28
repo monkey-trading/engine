@@ -1,8 +1,13 @@
-//! The walk of a frozen copy's rows, in the order the copy is read: each pair's chain checked against the anchors a
-//! daily snapshot carries, each row's tag checked under a run key when one is given, and every row folded into the
-//! root over them (`Root`). The freeze walks its copy under the key that wrote it to find the root the snapshot
-//! carries; a start walks the copy it imports to check the rows against that root, or, for a snapshot that carries
-//! none, under its own key.
+//! This module walks a frozen copy's rows. A walk reads every row once, in the order the copy is read, and does
+//! three things:
+//!
+//! - it checks each pair's chain against the anchors that a daily snapshot carries;
+//! - it checks each row's tag under a run key, when one is given;
+//! - it adds every row to the root over the rows, `Root`.
+//!
+//! The freeze walks its copy under the key that wrote it, to find the root that the snapshot carries. A start walks
+//! the copy it imports to check the rows against that root. For a snapshot that carries no root, the start walks the
+//! copy under its own key instead.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -21,8 +26,8 @@ use crate::history::marks::store::setup::read_epoch;
 use crate::history::marks::store::{ChainAnchor, ChainHead, Mac, SCHEMA_VERSION, SnapRow, read_only, store};
 use crate::history::store::SchemaRow;
 
-/// One row the walk of a frozen copy passed, in order: its pair, the row as the copy holds it, and the tag of the row
-/// below it as the import binds it, none for its pair's floor.
+/// One row that the walk of a frozen copy passed, in order. It holds the row's pair, the row as the copy holds it,
+/// and the tag of the row below it as the import binds it. That tag is `None` for the pair's floor.
 pub(super) struct Passed<'a> {
     pub market: MarketId,
     pub resolution: Resolution,
@@ -30,8 +35,8 @@ pub(super) struct Passed<'a> {
     pub prev_tag: Option<[u8; 16]>,
 }
 
-/// What the walk of one pair's rows in a frozen copy has passed: the pair's anchor, the last row read, its tag as
-/// imported, and the pins it met.
+/// The state of the walk over one pair's rows in a frozen copy. It holds the pair's anchor, the last row read, that
+/// row's tag as imported, and the pins that the walk has met.
 struct Walk {
     pair: (MarketId, Resolution),
     anchor: ChainAnchor,
@@ -42,10 +47,10 @@ struct Walk {
 }
 
 impl Walk {
-    /// The walk of `pair`'s chain from its first row, `row`, which must be the floor `anchor` names, with the tag
-    /// the import binds it to.
+    /// Starts the walk of `pair`'s chain at its first row, `row`, which must be the floor that `anchor` records.
+    /// Returns the walk with the tag that the import binds the row to.
     /// Error cases:
-    /// - the row is not the anchored floor, or names a row below it
+    /// - the row is not the anchored floor, or points to a row below it
     fn start(
         pair: (MarketId, Resolution),
         anchor: ChainAnchor,
@@ -61,10 +66,11 @@ impl Walk {
         Ok((walk.pinning()?, None))
     }
 
-    /// The walk on to `row`, the next row of its pair, which must name the last one and bind the tag it carries,
-    /// unless that one is pinned, with the tag the import binds it to: the last one's as imported.
+    /// Advances the walk to `row`, the next row of its pair. The row must point to the last row and bind the tag that
+    /// the last row carries, unless the last row is pinned. Returns the walk with the tag that the import binds the
+    /// row to, which is the last row's tag as imported.
     /// Error cases:
-    /// - the row's link names another bucket, or binds another version of the row below it
+    /// - the row's link points to another bucket, or binds another version of the row below it
     fn step(self, row: SnapRow) -> anyhow::Result<(Self, Option<[u8; 16]>)> {
         let pair = self.pair;
         ensure!(row.prev == Some(self.last.bucket), "the {pair:?} chain is broken at {}", row.bucket);
@@ -77,7 +83,7 @@ impl Walk {
         Ok((Self { last: row, ..self }.pinning()?, imported))
     }
 
-    /// This walk, its last row counted if it is pinned.
+    /// Returns this walk, with its last row counted if that row is pinned.
     /// Error cases:
     /// - the row is pinned at another tag
     fn pinning(mut self) -> anyhow::Result<Self> {
@@ -93,7 +99,8 @@ impl Walk {
         Ok(self)
     }
 
-    /// Ends the walk of its pair at its last row, which must be the head its anchor names, every pin met.
+    /// Ends the walk of its pair at its last row. That row must be the head that the anchor records, and the walk
+    /// must have met every pin.
     /// Error cases:
     /// - the last row is not the anchored head, or a pinned row was not met
     fn end(self) -> anyhow::Result<()> {
@@ -107,8 +114,8 @@ impl Walk {
     }
 }
 
-/// Opens the frozen copy at `copy` read-only, once it holds this build's schema, `schema`, and the run nonce `frozen`
-/// names.
+/// Opens the frozen copy at `copy` read-only, after checking that it holds this build's schema, `schema`, and the
+/// run nonce that `frozen` records.
 /// Error cases:
 /// - the copy cannot be read, or holds another schema or another run nonce
 pub(super) fn open_copy(copy: &Path, schema: &[SchemaRow], frozen: &Frozen) -> anyhow::Result<Connection> {
@@ -120,12 +127,14 @@ pub(super) fn open_copy(copy: &Path, schema: &[SchemaRow], frozen: &Frozen) -> a
     Ok(from)
 }
 
-/// Reads the rows of the frozen copy `from` in key order and passes each to `take`, which gives the tag the import
-/// binds it to: each row's tag authenticated under `tags`, when given, and each pair's chain the one `frozen` anchors
-/// (`Walk`), with no pair more or fewer. Gives the pairs walked and the root over every row read (`Root`).
+/// Reads the rows of the frozen copy `from` in key order, and passes each row to `take`. `take` returns the tag that
+/// the import binds the row to. When `tags` is given, each row's tag must authenticate under it. Each pair's chain
+/// must be the one that `frozen` anchors, as `Walk` checks, with no pair more or fewer. Returns the pairs walked and
+/// the root over every row read, computed by `Root`.
 /// Error cases:
 /// - a row does not read or is out of order, a tag fails `tags`, or a pair's chain is not the one `frozen` anchors
-/// - `frozen` names a resolution this build does not keep or names a pair twice, or a pair it anchors holds no row
+/// - `frozen` contains a resolution this build does not keep or contains a pair twice, or a pair it anchors holds no
+///   row
 /// - `take` fails
 pub(super) fn walk(
     from: &Connection,
@@ -176,9 +185,9 @@ pub(super) fn walk(
     Ok((pairs, root.finish()))
 }
 
-/// Each pair's anchor and pins `frozen` names.
+/// Returns each pair's anchor and pins from `frozen`.
 /// Error cases:
-/// - a pair names a resolution this build does not keep, or is named twice
+/// - a pair has a resolution this build does not keep, or appears twice
 fn anchored(frozen: &Frozen) -> anyhow::Result<BTreeMap<(MarketId, Resolution), (ChainAnchor, Pins)>> {
     let mut anchors = BTreeMap::new();
     for pair in &frozen.pairs {

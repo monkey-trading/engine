@@ -1,4 +1,4 @@
-//! The history index store: schema checks, integrity, retention and reads.
+//! These tests check the legacy index's store: its schema checks, its integrity check, its retention and its reads.
 
 use super::*;
 
@@ -10,8 +10,8 @@ use engine_core::types::AccountId;
 use crate::log::LogEntry;
 use crate::test_support::{assert_a_dropped_read_keeps_its_permit, scratch_dir};
 
-/// A schema the host altered is refused when the writer opens the file and when a reader opens
-/// it later, so no trigger, view, or index it added runs.
+/// A schema that the host altered is rejected when the writer opens the file and when a reader opens it later. No
+/// trigger, view or index that the host added therefore runs.
 #[tokio::test]
 async fn a_schema_this_code_did_not_create_is_refused_by_the_writer_and_every_read() {
     let alterations = [
@@ -33,8 +33,8 @@ async fn a_schema_this_code_did_not_create_is_refused_by_the_writer_and_every_re
     }
 }
 
-/// A schema the host changes while the node runs stops the writer's next write, which then
-/// changes nothing; the trigger it added never runs.
+/// A schema that the host changes while the node runs stops the writer's next write, which then changes nothing.
+/// The trigger that the host added never runs.
 #[test]
 fn a_schema_changed_while_the_writer_runs_stops_its_next_write() {
     let path = scratch_dir("history-schema-live").join("history.sqlite");
@@ -71,14 +71,14 @@ fn every_connection_to_the_index_runs_defensive_with_an_untrusted_schema() {
         let checked: bool = conn.pragma_query_value(None, "cell_size_check", |row| row.get(0)).unwrap();
         assert!(checked, "{side}");
     }
-    // Defensive mode refuses to rewrite the schema even with writable_schema on.
+    // Defensive mode rejects a rewrite of the schema, even with `writable_schema` on.
     let rewrite = "PRAGMA writable_schema = ON; UPDATE sqlite_schema SET sql = sql WHERE name = 'events'";
     assert!(writer.conn.execute_batch(rewrite).is_err());
 }
 
 #[tokio::test]
 async fn a_dropped_page_request_keeps_its_permit_until_its_read_ends() {
-    // Without a write-ahead log, a held write lock stalls readers too.
+    // Without a write-ahead log, a held write lock also stalls readers.
     let dir = scratch_dir("history-read-permit");
     fs::create_dir_all(&dir).unwrap();
     let lock = Connection::open(dir.join("history.sqlite")).unwrap();
@@ -101,19 +101,27 @@ fn a_page_reads_its_account_index_in_order_without_sorting() {
         while let Some(row) = rows.next().unwrap() {
             plan.push(row.get(3).unwrap());
         }
-        // One search of the index, bounded on both sides by the cursors, in index order.
+        // The plan is one search of the index, limited on both sides by the cursors, in the index's order.
         assert_eq!(plan.len(), 1, "{plan:?}");
         assert!(plan[0].starts_with(&format!("SEARCH events USING INDEX {index} (")), "{plan:?}");
         assert!(plan[0].contains("(seq,idx)>(?,?) AND (seq,idx)<(?,?)"), "{plan:?}");
     }
 }
 
-/// The index's size against its retention on a recorded log, run by hand: `HISTORY_BENCH_LOG` names a log whose
-/// first command is seq 0, read `HISTORY_LEGACY_PASSES` (1) times, each pass's seqs and times moved past the
-/// last's, into a new index at `HISTORY_LEGACY_STORE` under a retention of `HISTORY_LEGACY_RETENTION_MS`, in
-/// writes of up to `WRITE_BATCH` commands as the writer takes them. Every `HISTORY_LEGACY_STEP` (204,800) commands
-/// it prints the commands a second, the events the index holds, its file's and its write-ahead log's bytes, its
-/// free pages and its bytes an event held. It derives no rollover rows.
+/// Measures the legacy index's size against its retention on a recorded log. The benchmark is run by hand, and it
+/// reads these variables:
+///
+/// - `HISTORY_BENCH_LOG` is a log whose first command is seq 0.
+/// - `HISTORY_LEGACY_PASSES`, 1 by default, is how many times the log is read. Each pass's seqs and timestamps are
+///   moved past the last pass's.
+/// - `HISTORY_LEGACY_STORE` is the path of a new index.
+/// - `HISTORY_LEGACY_RETENTION_MS` is the index's retention.
+/// - `HISTORY_LEGACY_STEP`, 204,800 by default, is how often the benchmark prints its figures, in commands.
+///
+/// The benchmark writes up to `WRITE_BATCH` commands at a time, in the same way as the writer receives them. Each
+/// print gives the commands a second, the events the index holds, and the bytes of its file and its write-ahead
+/// log. It also gives the index's free pages, and its bytes for each event held. The benchmark derives no rollover
+/// rows.
 #[test]
 #[ignore = "the index's size on a recorded log, by hand"]
 fn index_size_on_a_recorded_log() {

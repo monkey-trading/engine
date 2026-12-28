@@ -1,4 +1,9 @@
-//! A page pins one complete history version through the end of its actual blocking read.
+//! This module reads pages of account history from whichever index the node runs, and gives access to the
+//! derived rows beside them.
+//!
+//! A page read from the authenticated index pins one complete version of the index until its blocking read ends.
+//! A read that fails for a reason other than a transient error (`transient`) invalidates the generation and asks
+//! the owner for a repair.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -16,12 +21,15 @@ use crate::history::derived::{DerivedRows, RowsStore};
 use crate::history::{Page, PageQuery, store};
 use crate::snapshot::head::StoreId;
 
-/// Matches the legacy reader's per-node blocking-IO admission bound.
+/// The number of pages read at once, 16, each on a blocking thread. The value matches the legacy reader's limit for
+/// the node.
 const MAX_READS: usize = 16;
 
-/// Either the legacy SQL index or the authenticated actor's latest complete immutable version, and
-/// the newest commands' derived rows and the stored ones, which the financing read proves an
-/// account's rows from.
+/// A reader of account history. It reads either the legacy SQL index or the latest complete version that the
+/// authenticated owner published, which is immutable.
+///
+/// The reader also holds the newest commands' derived rows and the stored ones. The financing endpoint proves an
+/// account's rows from them.
 #[derive(Clone)]
 pub struct Reader {
     backend: Backend,
@@ -44,13 +52,15 @@ struct AuthenticatedReader {
     permits: Arc<Semaphore>,
 }
 
-/// A failed proof invalidates the generation, including heads published after that reader began.
+/// Whether one generation of the authenticated index is still valid. A failed proof invalidates the generation,
+/// including the heads published after the failed read began.
 pub(super) struct Generation {
     pub store: StoreId,
     valid: AtomicBool,
 }
 
-/// The actor publishes this only after a complete durable update or completed verified repair.
+/// One complete version of the authenticated index, as the owner published it. The owner publishes a version only
+/// after a complete durable update or a completed verified repair.
 pub(super) struct Published {
     pub store: Store,
     pub head: Head,
@@ -59,26 +69,30 @@ pub(super) struct Published {
 }
 
 impl Generation {
-    /// Creates trusted liveness state; it is never restored from host metadata.
+    /// Returns a new generation in `store`, marked valid. This state is trusted, so it is never restored from
+    /// metadata on the host.
     pub(super) fn new(store: StoreId) -> Arc<Self> {
         Arc::new(Self { store, valid: AtomicBool::new(true) })
     }
 
-    /// False until the owner replaces a detected-damaged generation with verified rebuilt data.
+    /// Returns whether the generation is valid. Once damage is detected, it returns false until the owner replaces
+    /// the generation with verified rebuilt data.
     pub(super) fn valid(&self) -> bool {
         self.valid.load(Ordering::Acquire)
     }
 
-    /// Requests repair without changing protocol state, roots, or any persisted input.
+    /// Marks the generation invalid, which requests a repair. It changes no protocol state, no root and no stored
+    /// input.
     pub(super) fn invalidate(&self) {
         self.valid.store(false, Ordering::Release);
     }
 }
 
 impl Published {
-    /// Checks fixed metadata and keeps the exact version alive for every cloned reader snapshot.
+    /// Returns the published version at `head`, after checking the index's fixed metadata there. A lease keeps that
+    /// version alive for every reader that holds a clone of it.
     /// Error cases:
-    /// - metadata verification, root leasing, or generation validity fails
+    /// - the metadata check fails, the root cannot be leased, or the generation is invalid
     pub(super) fn new(store: Store, head: Head, generation: Arc<Generation>) -> anyhow::Result<Arc<Self>> {
         anyhow::ensure!(generation.valid(), "history generation requires repair");
         let lease = store.lease(&head.root)?;
@@ -88,7 +102,8 @@ impl Published {
 }
 
 impl Reader {
-    /// Preserves the legacy reader's public constructor and eager legacy-integrity contract.
+    /// Returns a reader of the legacy index at `path`, which serves pages once `ready` is set. The constructor
+    /// preserves the legacy reader's public signature and its eager integrity check.
     pub fn new(path: PathBuf, ready: watch::Receiver<bool>) -> Self {
         Self {
             backend: Backend::Legacy(store::Reader::new(path, ready)),
@@ -98,7 +113,8 @@ impl Reader {
         }
     }
 
-    /// Connects the single storage owner's complete-head publication and bounded repair queue.
+    /// Returns a reader of the authenticated index. It reads the complete versions that the owner publishes, and
+    /// sends repair requests to the owner's bounded queue.
     pub(super) fn authenticated(
         ready: watch::Receiver<bool>,
         published: watch::Receiver<Option<Arc<Published>>>,
@@ -117,34 +133,35 @@ impl Reader {
         }
     }
 
-    /// This reader, with the derived rows `derived` publishes and those `stored` holds.
+    /// Returns this reader with the derived rows that `derived` publishes and those that `stored` holds.
     pub(crate) fn with_derived(self, derived: watch::Receiver<DerivedRows>, stored: Option<Arc<RowsStore>>) -> Self {
         Self { derived, stored, ..self }
     }
 
-    /// This reader, naming each binary row's strike from `terms`.
+    /// Returns this reader, which describes each binary row's strike from `terms`.
     pub(crate) fn with_terms(self, terms: Arc<BinaryTerms>) -> Self {
         Self { terms: Some(terms), ..self }
     }
 
-    /// The questions the strikes ask, where the node keeps them.
+    /// Returns the strikes' questions, when the node stores them.
     pub(crate) fn terms(&self) -> Option<&Arc<BinaryTerms>> {
         self.terms.as_ref()
     }
 
-    /// The newest commands' derived rows (`history::derived`).
+    /// Returns the newest commands' derived rows (`history::derived`).
     pub(crate) fn derived(&self) -> &watch::Receiver<DerivedRows> {
         &self.derived
     }
 
-    /// The derived rows the history stored, for its retention (`RowsStore`).
+    /// Returns the derived rows that the history stored for its retention (`RowsStore`).
     pub(crate) fn stored(&self) -> Option<&Arc<RowsStore>> {
         self.stored.as_ref()
     }
 
-    /// Returns an exact page, or CatchingUp while startup/repair has not reached its required tip.
+    /// Returns the page that `query` asks for. Returns `None` while startup or a repair has not reached its
+    /// required tip, which the API answers as `CatchingUp`.
     /// Error cases:
-    /// - storage, proof, page validation, or the blocking worker fails
+    /// - the storage, a proof, the page's validation or the blocking worker fails
     pub async fn page(&self, query: PageQuery) -> anyhow::Result<Option<Page>> {
         match &self.backend {
             Backend::Legacy(reader) => reader.page(query).await,
@@ -154,7 +171,9 @@ impl Reader {
 }
 
 impl AuthenticatedReader {
-    /// Moves both the admission permit and immutable-version lease into the blocking closure.
+    /// Returns the page that `query` asks for, read on a blocking thread. The read holds both its admission permit
+    /// and the lease on the immutable version until it ends. A read that fails for a reason other than
+    /// `transient` invalidates the generation and requests a repair.
     /// Error cases:
     /// - required data cannot be proved or decoded, or the blocking worker panics
     async fn page(&self, query: PageQuery) -> anyhow::Result<Option<Page>> {
@@ -181,8 +200,8 @@ impl AuthenticatedReader {
                 && !transient(error)
             {
                 published.generation.invalidate();
-                // A full queue already wakes the owner. It always checks current validity, so
-                // an older generation's queued signal cannot lose a newer repair request.
+                // A full queue already wakes the owner. The owner always checks the current generation's validity, so
+                // an older generation's queued signal cannot cause a newer repair request to be lost.
                 let _ = repair.try_send(published.generation.store);
             }
             page.map(Some)
@@ -192,9 +211,12 @@ impl AuthenticatedReader {
     }
 }
 
-/// Lock contention, or a file the process cannot open or memory it cannot get, in SQLite or for a
-/// returned value, does not establish
-/// corrupt data, and a rebuild would not fix it; none triggers a full verified rebuild.
+/// Returns whether `error` is transient. A transient error does not show that data is corrupt, and a rebuild would
+/// not fix it, so it triggers no full verified rebuild. These errors are transient:
+///
+/// - lock contention in SQLite;
+/// - a file that SQLite cannot open;
+/// - memory that SQLite, or the read of a returned value, cannot obtain.
 pub(crate) fn transient(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
         cause.downcast_ref::<std::collections::TryReserveError>().is_some()
@@ -206,7 +228,7 @@ pub(crate) fn transient(error: &anyhow::Error) -> bool {
     })
 }
 
-/// A receiver of no derived rows, for a reader no sequencer publishes them to.
+/// Returns a receiver of no derived rows, for a reader that no sequencer publishes rows to.
 fn no_rows() -> watch::Receiver<DerivedRows> {
     watch::channel(DerivedRows::default()).1
 }

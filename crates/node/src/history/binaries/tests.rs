@@ -24,7 +24,8 @@ fn a_listing_is_kept_with_its_place_in_the_log_across_a_restart() {
     assert_eq!(question.listed, Some(Offset { seq: 5, index: 1 }));
     assert_eq!(terms.through(), Some(6));
     drop(terms);
-    // Only a listing or a marker is written, so a restart reads from the last of them again.
+    // Only listings and markers are written to the file. A restart therefore reads the log again from the last of
+    // them.
 
     let again = BinaryTerms::open(&dir, WEEK, &KEY);
     assert_eq!(again.get(7), Some(question), "the listing outlives the process");
@@ -67,11 +68,12 @@ fn a_deriver_names_each_command_once_and_reads_the_log_for_those_the_terms_misse
     let terms = Arc::new(BinaryTerms::open(&history, WEEK, &KEY));
     let (_, manifest) = watch::channel(Manifest::default());
     let new = || Deriver::new(watch::channel(DerivedRows::default()).1, Some((dir.clone(), manifest.clone())));
-    // The index takes seq 4 first, which the terms have never read: the listing at seq 2 comes from the log.
+    // The index receives seq 4 first, which the terms have never read. The listing at seq 2 therefore comes from the
+    // log.
     new().with_terms(terms.clone()).rows(&entries[4]).unwrap();
     assert_eq!(terms.get(7).and_then(|question| question.listed), Some(Offset { seq: 2, index: 0 }));
     assert_eq!(terms.through(), Some(4));
-    // A command the terms hold is not read again, and the next one follows it.
+    // A command that the terms hold is not read again, and the next command follows it.
     new().with_terms(terms.clone()).rows(&entries[3]).unwrap();
     assert_eq!(terms.through(), Some(4));
     new().with_terms(terms.clone()).rows(&entries[5]).unwrap();
@@ -105,7 +107,8 @@ fn a_line_the_host_changed_is_dropped_with_those_after_it_and_read_again_from_th
     assert_eq!(terms.get(9).map(|question| question.strike), Some(Fixed::from_int(100)));
     drop(terms);
 
-    // The host raises the first strike on disk: its line fails its tag, and the line after it goes with it.
+    // The host raises the first strike on disk, from 100 to 999. That line fails its tag, and the line after it is
+    // dropped with it.
     let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
     let changed = text.replacen("100", "999", 1);
     assert_ne!(text, changed);
@@ -115,7 +118,7 @@ fn a_line_the_host_changed_is_dropped_with_those_after_it_and_read_again_from_th
     assert_eq!(reopened.through(), Some(0), "only the line before the changed one holds");
     drop(reopened);
 
-    // The index takes the next command, and the terms read the log from its start for the listings they lost.
+    // The index receives the next command, and the terms read the log from its start for the listings they lost.
     let (_, manifest) = watch::channel(Manifest::default());
     let terms = Arc::new(BinaryTerms::open(&dir, WEEK, &KEY));
     let mut deriver =

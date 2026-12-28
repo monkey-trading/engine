@@ -1,4 +1,5 @@
-//! Large payloads remain exact and every scoped piece is required for returned and lookahead events.
+//! These tests check that large payloads are stored exactly. Every chunk of an event is required, both for the
+//! events a page returns and for its lookahead event.
 
 use super::*;
 
@@ -145,8 +146,9 @@ fn complete_expiry_removes_every_large_payload_piece_while_an_old_reader_keeps_e
     assert_eq!(old.page(query(A)).expect("old complete payload"), expected(&[initial], &query(A), 1));
 }
 
-/// A stage holds no more than `STAGED_BYTES` of a large event's chunks, with one chunk past them and its
-/// small headers, whether it writes them or proves them old to expire them, however many keys it may take.
+/// A stage holds no more than `STAGED_BYTES` of a large event's chunks, plus one more chunk and the small headers.
+/// The limit holds when the stage writes the chunks, and when it proves them old to expire them. It holds
+/// however many keys the stage may take.
 #[test]
 fn a_stage_holds_a_large_events_chunks_to_its_byte_bound_written_or_expired() {
     let (mut index, _) = fixture("payload-stage-bytes", 1);
@@ -170,7 +172,7 @@ fn a_stage_holds_a_large_events_chunks_to_its_byte_bound_written_or_expired() {
 #[test]
 fn a_touched_missing_expiry_piece_blocks_publication_and_requires_verified_rebuild() {
     let (mut index, path) = fixture("payload-expiry-missing", 1);
-    // Enough pieces that expiring them commits a private stage before the missing last one.
+    // The event has enough chunks that expiring them commits a private stage before the missing last chunk.
     let length = 4 * STAGED_BYTES + 16 * PAYLOAD_CHUNK_BYTES + 123;
     index.ingest(command(0, 0, Some(vec![large_event(A, length)]))).expect("initial");
     let list = meta(&index, A, None);
