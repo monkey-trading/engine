@@ -9,8 +9,10 @@ mod availability;
 mod bond_escrow;
 mod bounty_awards;
 mod chain;
+mod counted;
 mod daily_turns;
 mod faults;
+mod inputs;
 mod launch_schedule;
 mod liveness;
 mod node;
@@ -121,7 +123,9 @@ async fn dev_scenario_stakers_elect_the_key_that_signs_from_the_effective_time()
     let staked = TokenUnits(monkey(20_000).to());
     node.wait("the stakes to mirror", move |e| e.staked(AccountId(c.into())) == staked).await;
 
-    // 5. An epoch closes while rotation is off: it elects nothing, and the engine mirrors nothing.
+    // 5. An epoch closes while rotation is off: it elects nothing, and the engine mirrors nothing. Sequenced time
+    //    moves past the close first, as from `V121` a scan frontier's block time is not after its command's stamp.
+    node.advance_to((OFF_CLOSE_SECS as Millis + 60) * 1000).await;
     let block = chain.close_epoch_at(OFF_CLOSE_SECS).await.block_number.unwrap();
     node.wait("the staking mirror to pass the close", move |e| completed_through(e) >= Some(block)).await;
     assert!(node.query(|e| e.operator_election().is_default()).await);

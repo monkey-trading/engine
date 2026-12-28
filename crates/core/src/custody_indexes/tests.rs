@@ -223,6 +223,7 @@ fn receipt(
             deposit_id: id,
             beneficiary: DepositBeneficiary::Trader { account: AccountId([id as u8; 20]) },
             amount: Fixed::from_int(10 * id as i64 + variant as i64),
+            event: None,
         },
         status,
         updated_at_seq: seq,

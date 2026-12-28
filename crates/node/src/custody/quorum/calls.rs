@@ -1,11 +1,14 @@
 //! The quorum's contract reads: a call's return data or its revert and a contract's code, each voted under its own
-//! operation, and the schedule's governance record.
+//! operation, and the schedule's governance record; and the check of a provider's single header.
 
 use alloy::primitives::{Address, Bytes};
+use anyhow::Context;
 use futures_util::future::join_all;
 
 use super::Quorum;
+use crate::custody::chain::BlockLink;
 use crate::custody::evm::{BlockRef, GovernanceRecord, VaultReader};
+use crate::custody::rpc::InvalidRpcResponse;
 
 impl<R: VaultReader + Sync> Quorum<R> {
     /// `contract_call`, its quorum and provider alerts kept under `operation`, so each distinct call
@@ -82,4 +85,15 @@ impl<R: VaultReader + Sync> Quorum<R> {
         .await;
         self.vote("governance_record", answers).map(|v| v.0)
     }
+}
+
+/// Requires exactly the header requested, so a lagging absence carries a verified height.
+/// Error cases:
+/// - a missing, extra, or wrong-height header
+pub(crate) fn last_header(headers: Vec<BlockLink>, number: u64) -> anyhow::Result<BlockLink> {
+    let header = headers.first().copied().ok_or(InvalidRpcResponse).context("provider has no requested block")?;
+    if headers.len() != 1 || header.number != number {
+        return Err(anyhow::Error::new(InvalidRpcResponse).context("provider returned the wrong header range"));
+    }
+    Ok(header)
 }

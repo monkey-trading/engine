@@ -152,6 +152,7 @@ async fn old_funded_anchor(name: &str) -> (NodeConfig, CheckpointParent) {
         deposit_id: 0,
         beneficiary: DepositBeneficiary::House,
         amount: Fixed::from_int(10),
+        event: None,
     };
     let (reply, applied) = oneshot::channel();
     tx.send(Request::Submit {

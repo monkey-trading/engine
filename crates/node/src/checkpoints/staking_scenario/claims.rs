@@ -17,6 +17,7 @@ use super::{balanceOfCall, latestRootCall, latestSeqCall};
 use crate::checkpoints::scenario::transact;
 use crate::checkpoints::staking_scenario::{claimDistributionCall, claimEmissionsCall};
 use crate::checkpoints::store::payableFromCall;
+use crate::clock::Clock;
 
 use super::Scenario;
 
@@ -122,20 +123,41 @@ impl Scenario {
     /// Mirrors a stake transaction's `Staked` event into the engine under its chain reference.
     pub(super) async fn mirror_stake(&self, receipt: TransactionReceipt, account: AccountId, amount: TokenUnits) {
         let (chain_ref, block) = self.chain_ref(&receipt).await;
-        let events = self.submit(Command::Stake { account, amount, block, chain_ref }).await;
+        let input = Some(self.staking_input(block).await);
+        let events = self.submit(Command::Stake { account, amount, block, chain_ref, input }).await;
         assert!(matches!(events[..], [Event::Staked { .. }]), "{events:?}");
     }
 
     /// Completes the staking mirror's scan through Anvil's latest block, stamped with its time, as the
     /// custody watcher does for a finalised range: from `V75` an epoch closes only once that time has
     /// passed its end. Anvil's clock follows the scenario's (`advance_to`), so a scan after the clock
-    /// passes an epoch's end passes it too.
+    /// passes an epoch's end passes it too; and as from `V121` a scan's block time is not after its
+    /// command's stamp, the scenario's clock first moves to a block Anvil stamped ahead of it.
     pub(super) async fn mirror_progress(&self) {
+        self.scan_to_latest(true).await;
+    }
+
+    /// As `mirror_progress`, once the chain's clock has passed the checkpoint store's tolerance of the node's stamps:
+    /// the scenario's clock moves without waiting for the node's checkpoints to post, which the store would refuse.
+    pub(super) async fn mirror_progress_unposted(&self) {
+        self.scan_to_latest(false).await;
+    }
+
+    /// Completes the scan through Anvil's latest block, first waiting for the node's checkpoints to post when `post`.
+    async fn scan_to_latest(&self, post: bool) {
         let block: serde_json::Value =
             self.provider.request("eth_getBlockByNumber", ("latest", false)).await.expect("the latest block");
         let field = |name: &str| block[name].as_str().unwrap_or_else(|| panic!("the block's {name}")).to_owned();
         let number = u64::from_str_radix(field("number").trim_start_matches("0x"), 16).expect("a block number");
         let time = u64::from_str_radix(field("timestamp").trim_start_matches("0x"), 16).expect("a block time");
+        let block_ms = i64::try_from(time).expect("a block time in range") * 1_000;
+        if block_ms > self.clock.now_ms() {
+            if post {
+                self.advance_to(block_ms).await;
+            } else {
+                self.move_clock(block_ms).await;
+            }
+        }
         let progress = Command::StakingProgress {
             block: number,
             block_hash: field("hash").parse::<B256>().expect("a block hash"),
@@ -150,7 +172,8 @@ impl Scenario {
     /// reference.
     pub(super) async fn mirror_unstake(&self, receipt: TransactionReceipt, account: AccountId, amount: TokenUnits) {
         let (chain_ref, block) = self.chain_ref(&receipt).await;
-        let events = self.submit(Command::Unstake { account, amount, block, chain_ref }).await;
+        let input = Some(self.staking_input(block).await);
+        let events = self.submit(Command::Unstake { account, amount, block, chain_ref, input }).await;
         assert!(matches!(events[..], [Event::Unstaked { .. }]), "{events:?}");
     }
 

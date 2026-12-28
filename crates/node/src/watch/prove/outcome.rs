@@ -24,7 +24,7 @@ use crate::watch::prove::state::{Proof, Reward, Stage};
 
 /// How long a strike whose nonce is used waits for a receipt a majority of the providers agree on, to tell its own
 /// success from another proof's when the epoch's reward does not show it.
-const RECEIPT_WAIT: Duration = Duration::from_secs(30);
+pub(super) const RECEIPT_WAIT: Duration = Duration::from_secs(30);
 
 /// Whether an earlier proof leaves a new proof of an epoch nothing to do.
 pub(crate) enum Earlier {
@@ -323,7 +323,7 @@ impl Prover {
 /// none while it has not.
 /// Error cases:
 /// - no quorum, or the answer does not decode
-async fn commitment_block(
+pub(super) async fn commitment_block(
     chain: &impl WatchChain,
     at: BlockRef,
     fault_proof: Address,
@@ -336,7 +336,7 @@ async fn commitment_block(
 }
 
 /// What a strike's `CheckpointsStruck` event says it did, for the page.
-fn struck_text(strike: Option<&CheckpointsStruck>) -> String {
+pub(super) fn struck_text(strike: Option<&CheckpointsStruck>) -> String {
     match strike {
         Some(strike) if strike.retired != Address::ZERO => format!(
             "the strike refused {} checkpoints from seq {}, retired signer {} and paused withdrawals and claims",

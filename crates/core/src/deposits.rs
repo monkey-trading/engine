@@ -9,6 +9,7 @@ use crate::Fixed;
 use crate::access::{CreditScreening, UncreditedReceipt};
 use crate::engine::Engine;
 use crate::event::{Event, Events};
+use crate::inputs::ReceiptEvent;
 use crate::types::AccountId;
 mod cash;
 mod conflicts;
@@ -47,6 +48,10 @@ pub struct DepositReceipt {
     pub deposit_id: u64,
     pub beneficiary: DepositBeneficiary,
     pub amount: Fixed,
+    /// From `V121`, the vault's event its record is rebuilt from (`inputs::vault`), which a credit, replacement or
+    /// move needs while the vault is counted; left out of the encoding while absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<ReceiptEvent>,
 }
 
 /// The recorded disposition of one exact receipt, retained across retries and restarts.
@@ -131,6 +136,8 @@ pub enum DepositReject {
     UnknownReceipt,
     ConflictingReceipt,
     SettledReceipt,
+    /// From `V121`, while the vault is counted, a receipt with no event its record can be rebuilt from.
+    InvalidReceiptEvent,
 }
 
 impl DepositReceipt {
@@ -229,6 +236,8 @@ impl Engine {
     /// - invalid amounts, arithmetic overflow, or an inconsistent receipt or transition
     /// - from `V88`, a credit, reinstatement or replacement above the finalised frontier at an id
     ///   below its deposit count (`check_id_above_frontier`)
+    /// - from `V121`, while the vault is counted, a credit, reinstatement or replacement whose receipt carries no
+    ///   event its record can be rebuilt from (`check_receipt_event`)
     fn apply_deposit_update(
         &mut self,
         update: &DepositUpdate,
@@ -253,6 +262,7 @@ impl Engine {
                 return Err(DepositReject::SettledReceipt);
             }
             self.check_id_above_frontier(receipt)?;
+            self.check_receipt_event(receipt)?;
             let recorded = recorded.ok_or(DepositReject::UnknownReceipt)?;
             if recorded.updated_at_seq > *reversed_at_seq && recorded.status != DepositStatus::Reversed {
                 return Ok(());
@@ -281,6 +291,7 @@ impl Engine {
                 return Err(DepositReject::SettledReceipt);
             }
             self.check_id_above_frontier(receipt)?;
+            self.check_receipt_event(receipt)?;
             self.check_transaction_available(receipt)?;
             self.reverse_conflicting_receipts(receipt, None, events)?;
             if self.adopt_legacy_deposit(receipt)? {

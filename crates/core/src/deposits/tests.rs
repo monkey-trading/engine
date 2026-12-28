@@ -413,6 +413,7 @@ fn receipt(id: u64, cash: i64) -> DepositReceipt {
         deposit_id: id,
         beneficiary: DepositBeneficiary::Trader { account: TRADER },
         amount: amount(cash),
+        event: None,
     }
 }
 

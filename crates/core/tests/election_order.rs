@@ -94,8 +94,13 @@ fn cancelling_the_successor_leaves_the_waiting_election_to_take_effect() {
     elect(&mut h, 2, SECOND_SEED, key(SECOND_SEED), first_at + REGISTRY_NOTICE_MS);
     // Rotation turned off cancels the second, which the registry has not seated.
     let block = h.log.len() as u64;
-    let events =
-        h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: true, block, chain_ref: "0xoff:0".into() });
+    let events = h.cmd(Command::SwitchRotation {
+        enabled: false,
+        election_cancelled: true,
+        block,
+        chain_ref: "0xoff:0".into(),
+        input: None,
+    });
     assert_eq!(events, vec![Event::RotationSwitched { enabled: false, election_cancelled: true }]);
     let last = h.engine.operator_election().last.expect("an election is recorded");
     assert_eq!((last.epoch, last.cancelled), (1, false), "the first is the last again");
@@ -143,8 +148,13 @@ fn cancelling_the_third_of_three_caught_up_elections_leaves_the_second_to_follow
     let now = h.ts;
     finalised(&mut h, now);
     let block = h.log.len() as u64;
-    let events =
-        h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: true, block, chain_ref: "0xoff:0".into() });
+    let events = h.cmd(Command::SwitchRotation {
+        enabled: false,
+        election_cancelled: true,
+        block,
+        chain_ref: "0xoff:0".into(),
+        input: None,
+    });
     assert_eq!(events, vec![Event::RotationSwitched { enabled: false, election_cancelled: true }]);
     let last = h.engine.operator_election().last.expect("an election is recorded");
     assert_eq!((last.epoch, last.cancelled), (2, false), "the second is the last again");
@@ -173,6 +183,8 @@ fn an_installation_while_an_election_waits_takes_over_at_its_time() {
         admin_pq_key_id: None,
         block,
         chain_ref: "0xinstall:0".into(),
+        release: None,
+        input: None,
     };
     let events = h.cmd(Command::InstallOperator(installation));
     assert!(matches!(events.last(), Some(Event::OperatorInstalled { .. })), "{events:?}");
@@ -241,8 +253,16 @@ fn a_turn_due_with_caught_up_elections_keeps_its_key() {
     };
     let (block, chain_ref) = (h.log.len() as u64, "0xset:1".to_owned());
     let effective_at = logged + REGISTRY_NOTICE_MS;
-    let set =
-        RegistryRotationSet { set: 1, epoch: 1, effective_at, quorum: true, members: vec![member], block, chain_ref };
+    let set = RegistryRotationSet {
+        set: 1,
+        epoch: 1,
+        effective_at,
+        quorum: true,
+        members: vec![member],
+        block,
+        chain_ref,
+        input: None,
+    };
     assert!(matches!(h.cmd(Command::AdoptRotationSet(set)).last(), Some(Event::RotationSetAdopted { set: 1, .. })));
     let turn = (0..).find(|turn| boundary(*turn).expect("in range") > effective_at).expect("a later turn");
     let (block, chain_ref) = (h.log.len() as u64, format!("0xturn:{turn}"));
@@ -255,6 +275,9 @@ fn a_turn_due_with_caught_up_elections_keeps_its_key() {
         admin_key: key(THIRD_SEED),
         block,
         chain_ref,
+        release: None,
+        generation: None,
+        input: None,
     };
     assert!(matches!(h.cmd(Command::AssignTurn(drawn)).last(), Some(Event::TurnAssigned { .. })));
     let now = h.ts;
@@ -307,8 +330,13 @@ fn caught_up_third_cancelled(h: &mut Harness, first_seed: u8) {
     elect(h, 3, FOURTH_SEED, key(FOURTH_SEED), logged + REGISTRY_NOTICE_MS);
     finalised(h, logged);
     let block = h.log.len() as u64;
-    let events =
-        h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: true, block, chain_ref: "0xoff:0".into() });
+    let events = h.cmd(Command::SwitchRotation {
+        enabled: false,
+        election_cancelled: true,
+        block,
+        chain_ref: "0xoff:0".into(),
+        input: None,
+    });
     assert_eq!(events, vec![Event::RotationSwitched { enabled: false, election_cancelled: true }]);
     let last = h.engine.operator_election().last.expect("an election is recorded");
     assert_eq!((last.epoch, last.cancelled), (2, false), "the second is the last again");
@@ -345,6 +373,8 @@ fn elect(h: &mut Harness, epoch: u64, seed: u8, admin_key: AccountId, effective_
         effective_at,
         block,
         chain_ref: format!("0xelect:{epoch}"),
+        release: None,
+        input: None,
     }));
     assert!(matches!(events.last(), Some(Event::OperatorElected { .. })), "{events:?}");
     events

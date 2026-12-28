@@ -51,13 +51,20 @@ pub(crate) fn session(h: &mut Harness) {
     assert!(sum > 0, "the session staked");
     assert_eq!(total(h), sum);
     let block = 90_000_000 + h.log.len() as u64;
-    let stake = Command::Stake { account: STAKER, amount: TokenUnits(9_000), block, chain_ref: "0xv90:stake".into() };
+    let stake = Command::Stake {
+        account: STAKER,
+        amount: TokenUnits(9_000),
+        block,
+        chain_ref: "0xv90:stake".into(),
+        input: None,
+    };
     assert_eq!(h.cmd(stake), [Event::Staked { account: STAKER, amount: TokenUnits(9_000) }]);
     let unstake = Command::Unstake {
         account: STAKER,
         amount: TokenUnits(4_000),
         block: block + 1,
         chain_ref: "0xv90:unstake".into(),
+        input: None,
     };
     assert_eq!(h.cmd(unstake), [Event::Unstaked { account: STAKER, amount: TokenUnits(4_000) }]);
     assert_eq!(total(h), sum + 5_000);
@@ -124,6 +131,7 @@ fn freeze(alpha: &mut Harness) {
         election_cancelled: false,
         block,
         chain_ref: "0xv90:rotation".into(),
+        input: None,
     };
     let events = alpha.cmd(switch);
     assert!(events.iter().any(|event| matches!(event, Event::RotationSwitched { enabled: false, .. })), "{events:?}");
@@ -159,14 +167,20 @@ fn check_carried(h: &Harness, alpha: &Harness, carried: StateCarried) {
 pub(crate) fn after_genesis(h: &mut Harness, alpha: &Harness) {
     let (&staker, &staked) = h.engine.staked_balances().iter().next().expect("the session staked");
     let completed = h.engine.staking().and_then(|staking| staking.completed_through).expect("carried").block;
-    let unstake =
-        Command::Unstake { account: staker, amount: staked, block: completed + 1, chain_ref: "0xv90:out".into() };
+    let unstake = Command::Unstake {
+        account: staker,
+        amount: staked,
+        block: completed + 1,
+        chain_ref: "0xv90:out".into(),
+        input: None,
+    };
     assert_eq!(h.cmd(unstake), [Event::Unstaked { account: staker, amount: staked }]);
     let stake = Command::Stake {
         account: STAKER,
         amount: TokenUnits(1_000),
         block: completed + 2,
         chain_ref: "0xv90:in".into(),
+        input: None,
     };
     assert_eq!(h.cmd(stake), [Event::Staked { account: STAKER, amount: TokenUnits(1_000) }]);
 

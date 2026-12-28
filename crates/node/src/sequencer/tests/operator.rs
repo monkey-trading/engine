@@ -152,11 +152,25 @@ fn a_key_installed_again_is_a_new_seating() {
         admin_pq_key_id: None,
         block: 11,
         chain_ref: "0x01:0".into(),
+        release: None,
+        input: None,
     };
     for cmd in [
         Command::InstallOperator(install),
-        Command::SwitchRotation { enabled: true, election_cancelled: false, block: 12, chain_ref: "0x02:0".into() },
-        Command::SwitchRotation { enabled: false, election_cancelled: false, block: 13, chain_ref: "0x03:0".into() },
+        Command::SwitchRotation {
+            enabled: true,
+            election_cancelled: false,
+            block: 12,
+            chain_ref: "0x02:0".into(),
+            input: None,
+        },
+        Command::SwitchRotation {
+            enabled: false,
+            election_cancelled: false,
+            block: 13,
+            chain_ref: "0x03:0".into(),
+            input: None,
+        },
     ] {
         let events = seq.sequence(cmd).unwrap().expect("admitted");
         assert!(!events.iter().any(|event| matches!(event, Event::ElectionRejected { .. })), "{events:?}");
@@ -190,6 +204,8 @@ fn a_rotation_no_installation_made_keeps_the_hold() {
                 effective_at: clock.now_ms() + NOTICE_MS,
                 block: 12,
                 chain_ref: "0x0b:0".into(),
+                release: None,
+                input: None,
             };
             vec![
                 Command::SwitchRotation {
@@ -197,6 +213,7 @@ fn a_rotation_no_installation_made_keeps_the_hold() {
                     election_cancelled: false,
                     block: 11,
                     chain_ref: "0x0a:0".into(),
+                    input: None,
                 },
                 Command::ElectOperator(election),
             ]
@@ -240,6 +257,8 @@ fn a_due_key_an_unscanned_installation_supersedes_ends_no_hold() {
         admin_pq_key_id: None,
         block: 11,
         chain_ref: "0x01:0".into(),
+        release: None,
+        input: None,
     };
     let events = seq.sequence(Command::InstallOperator(install)).unwrap().expect("admitted");
     assert!(events.iter().any(|event| matches!(event, Event::OperatorInstalled { .. })), "{events:?}");

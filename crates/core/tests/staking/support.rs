@@ -35,7 +35,7 @@ pub fn harness_with(version: ProtocolVersion, epoch_ms: Millis) -> Harness {
     h.admin(AdminCommand::SetAccessPolicy(AccessPolicy { source: source_key(), max_age_ms: 1_000 }));
     h.admin(AdminCommand::ActivateProtocol { version });
     let (block, chain_ref) = (h.log.len() as u64, format!("0xswitch:{}", h.log.len()));
-    h.cmd(Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref });
+    h.cmd(Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref, input: None });
     h
 }
 
@@ -44,8 +44,17 @@ pub fn harness_with(version: ProtocolVersion, epoch_ms: Millis) -> Harness {
 pub fn elect(h: &mut Harness, candidate: AccountId, key_seed: u8, effective_at: Millis) {
     let (block, chain_ref) = (h.log.len() as u64, format!("0xelect:{}", h.log.len()));
     let admin_key = Client::new(key_seed).account;
-    let election =
-        RegistryElection { epoch: 1, candidate, admin_key, admin_pq_key_id: None, effective_at, block, chain_ref };
+    let election = RegistryElection {
+        epoch: 1,
+        candidate,
+        admin_key,
+        admin_pq_key_id: None,
+        effective_at,
+        block,
+        chain_ref,
+        release: None,
+        input: None,
+    };
     let events = h.cmd(Command::ElectOperator(election));
     assert!(matches!(events.last(), Some(Event::OperatorElected { .. })), "{events:?}");
 }
@@ -58,7 +67,7 @@ pub fn end_of(h: &Harness, epoch: u64) -> Millis {
 /// Mirrors `account`'s stake of `amount` in block `block`.
 pub fn stake_in(h: &mut Harness, account: AccountId, amount: u128, block: u64) {
     let chain_ref = format!("0xstake:{}", h.log.len());
-    let events = h.cmd(Command::Stake { account, amount: TokenUnits(amount), block, chain_ref });
+    let events = h.cmd(Command::Stake { account, amount: TokenUnits(amount), block, chain_ref, input: None });
     assert!(matches!(events[..], [Event::Staked { .. }]), "{events:?}");
 }
 

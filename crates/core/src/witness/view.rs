@@ -252,6 +252,7 @@ impl Engine {
             sessions_at,
             relayout,
             counts_walk,
+            input_counters,
             access_policy,
             eligibility,
             held_deposits,
@@ -390,6 +391,7 @@ impl Engine {
         put("sessions_at", serde_json::to_value(sessions_at));
         put("relayout", serde_json::to_value(relayout));
         put("counts_walk", serde_json::to_value(counts_walk));
+        put("input_counters", serde_json::to_value(input_counters));
         put("access_policy", serde_json::to_value(access_policy));
         put("eligibility", serde_json::to_value(Picked { map: eligibility, keep: &keep.accounts }));
         put("held_deposits", serde_json::to_value(Picked { map: held_deposits, keep: &keep.held_deposits }));

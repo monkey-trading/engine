@@ -82,6 +82,7 @@ fn lifecycle(h: &mut Harness, depositor: &Client) -> DepositReceipt {
         deposit_id: DEPOSIT_ID,
         beneficiary: DepositBeneficiary::Trader { account: depositor.account },
         amount: f("1000"),
+        event: None,
     };
     changed(&h.cmd(credit(h, &first, depositor)), DepositStatus::Unfinalised);
     let observed_at_seq = revision(h, &first);

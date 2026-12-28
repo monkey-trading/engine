@@ -26,6 +26,9 @@ use sha2::Digest;
 mod configs;
 #[path = "release_files/pre_release.rs"]
 mod pre_release;
+#[path = "release_files/sets.rs"]
+mod sets;
+use sets::{DEPLOYMENT, DEPLOYMENT_IF_SET, MEMBER, STAGING, STAGING_SNP_FLOOR};
 #[path = "common/production_config.rs"]
 mod production_config;
 
@@ -48,69 +51,6 @@ const MEASUREMENT: &str = r#"{
   "vcpus": 4,
   "vmm_type": "QEMU"
 }"#;
-/// The values each deployment sets for itself: its chain, contracts, accounts, providers and domain.
-const DEPLOYMENT: [&str; 40] = [
-    "api.allowed_origins",
-    "api.tls.acme.domain",
-    "api.tls.acme.contact",
-    "tee.sealing.handover.mirrors",
-    "operator.public_key",
-    "custody.chain_id",
-    "custody.vault",
-    "custody.evm.providers",
-    "custody.evm.usdc",
-    "custody.evm.minter",
-    "custody.evm.start_block",
-    "custody.evm.staking.contract",
-    "custody.evm.staking.registry.contract",
-    "custody.evm.staking.registry.lens",
-    "custody.evm.staking.registry.schedule",
-    "custody.evm.staking.registry.vote.contract",
-    "custody.evm.staking.registry.fault_proof.contract",
-    "custody.sub_accounts.factory",
-    "custody.sub_accounts.init_code_hash",
-    "checkpoints.rpc_url",
-    "checkpoints.relayer",
-    "checkpoints.relayer_gas.min_balance",
-    "log_heads.contract",
-    "log_heads.relayer",
-    "liveness.caller",
-    "liveness.min_balance",
-    "seed_relay.providers",
-    "seed_relay.chain_id",
-    "seed_relay.rpc_url",
-    "seed_relay.relayer",
-    "seed_relay.beacon_api",
-    "seed_relay.relay",
-    "seed_relay.receiver",
-    "seed_relay.min_balance",
-    "seed_relay.l2_max_fee_per_gas",
-    "access.source",
-    "access.endpoint",
-    "archive.endpoint",
-    "archive.bucket",
-    "archive.public_url",
-];
-/// Values each deployment sets for itself when its config holds them: the enclave a later release's recovery caches
-/// pin, and the operator's ML-DSA-65 key, which staging's members name once they have generated theirs.
-const DEPLOYMENT_IF_SET: [&str; 2] = ["snapshots.trusted_signers", "operator.pq_public_key"];
-/// What staging sets apart from production beyond `DEPLOYMENT`: its CPU floor, one below AMD's while the SEV-SNP
-/// host's firmware reports 0x1C, its rotation switch, on from its first release, with `[snapshots]`, which a
-/// rotation-set member leaves out, the host's proxy in front of its guests' APIs, and its trusted clock's debug log.
-const STAGING: [&str; 5] =
-    ["tee.cpu_models", "operator.rotation_enabled", "snapshots.", "api.proxy_protocol.", "logging.level"];
-/// Staging's TCB[SNP] floor, one below AMD's while the SEV-SNP host's firmware reports 0x1C.
-const STAGING_SNP_FLOOR: u8 = 0x1C;
-/// What each member of a rotation set sets for itself (operator-candidate.md, "The candidate's
-/// configuration"): staging's members share everything else, providers and endpoints included.
-const MEMBER: [&str; 6] = [
-    "operator.public_key",
-    "api.tls.acme.domain",
-    "checkpoints.relayer",
-    "log_heads.relayer",
-    "liveness.caller",
-    "seed_relay.relayer",
-];
 
 #[test]
 fn each_release_config_loads_and_the_manifest_pins_it() {
@@ -191,7 +131,8 @@ fn production_differs_from_the_template_only_in_what_a_deployment_sets() {
         assert!(production.keys().any(|path| path.starts_with(prefix)), "{prefix}");
     }
     let host = ["tee.processor", "tee.cpu_models"];
-    let except: Vec<&str> = DEPLOYMENT.into_iter().chain(host).chain(rotation).chain(["snapshots."]).collect();
+    let except: Vec<&str> =
+        DEPLOYMENT.into_iter().chain(DEPLOYMENT_IF_SET).chain(host).chain(rotation).chain(["snapshots."]).collect();
     assert_eq!(differences(&template, &production, &except), Vec::<String>::new());
 }
 

@@ -79,14 +79,19 @@ fn dev_scenario_inputs_past_their_caps_are_refused_and_six_queued_elections_appl
 
     // A staking mirror's 257-byte reference is refused before the command acts.
     let chain_ref = "0".repeat(MAX_REFERENCE_BYTES + 1);
-    let stake = Command::Stake { account: address(0x99), amount: TokenUnits(1), block: 12, chain_ref };
+    let stake = Command::Stake { account: address(0x99), amount: TokenUnits(1), block: 12, chain_ref, input: None };
     let events = seq.sequence(stake).unwrap().expect("admitted").to_vec();
     let reason = format!("a chain mirror's reference is over {MAX_REFERENCE_BYTES} bytes");
     assert_eq!(events, [Event::InputRefused { reason }]);
 
     // Six elections queue behind the held mirror: the first five wait behind the last.
-    let on =
-        Command::SwitchRotation { enabled: true, election_cancelled: false, block: 13, chain_ref: "0x13:0".into() };
+    let on = Command::SwitchRotation {
+        enabled: true,
+        election_cancelled: false,
+        block: 13,
+        chain_ref: "0x13:0".into(),
+        input: None,
+    };
     seq.sequence(on).unwrap().expect("admitted");
     let first = clock.now_ms() + NOTICE_MS;
     for (epoch, seed) in (1..).zip(ELECTED) {
@@ -98,6 +103,8 @@ fn dev_scenario_inputs_past_their_caps_are_refused_and_six_queued_elections_appl
             effective_at: first + i64::try_from(epoch).unwrap() * 3_600_000,
             block: 13 + epoch,
             chain_ref: format!("0x{seed:x}:0"),
+            release: None,
+            input: None,
         };
         let events = seq.sequence(Command::ElectOperator(election)).unwrap().expect("admitted").to_vec();
         assert!(matches!(events.last(), Some(Event::OperatorElected { .. })), "{events:?}");

@@ -56,6 +56,7 @@ fn a_capture_whose_log_sync_fails_keeps_its_checkpoint() {
             deposit_id: 0,
             beneficiary: engine_core::deposits::DepositBeneficiary::House,
             amount: Fixed::from_int(7),
+            event: None,
         };
         let command =
             engine_core::command::Command::CustodyDeposit(Box::new(engine_core::deposits::DepositUpdate::Credit {

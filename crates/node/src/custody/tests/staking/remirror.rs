@@ -18,7 +18,8 @@ async fn mirror_window(
     let (reader, mut cursor, mut range) = (StubReader(events.to_vec()), cursor_at(1), AdaptiveSize::new(1_000));
     let path = dir.join("staking-cursor.json");
     let bound = (true, false, false, false);
-    mirror(&reader, &node.tx, &mut cursor, &path, &mut range, (1, end_at(3), None), bound, (None, remirroring))
+    let window = (1, end_at(3), None);
+    mirror(&reader, &node.tx, &mut cursor, &path, &mut range, window, bound, (None, remirroring), &[])
         .await
         .map(|()| cursor)
 }
@@ -57,7 +58,7 @@ async fn while_the_stakes_are_mirrored_again_a_slash_mirrors_with_them() {
     init_staking(&node).await;
     assert_eq!(node.read(|engine| engine.protocol_version()).await, ProtocolVersion::LATEST);
     let account = AccountId([9; 20]);
-    let slash = StakingEventKind::Slashed { account, amount: 200 };
+    let slash = super::slashed_kind(account, 200);
     let switch = StakingEventKind::RotationChanged { enabled: true, election_cancelled: false };
     let events = [staked(1, 1, account, 500), event(2, 2, slash), event(3, 3, switch)];
 
@@ -87,7 +88,7 @@ async fn a_refused_frontier_while_the_stakes_are_mirrored_again_pages_at_once() 
         async move {
             let bound = (true, false, false, false);
             let window = (1, end_at(2), None);
-            mirror(&reader, &node.tx, &mut cursor, &path, &mut range, window, bound, (None, remirroring)).await
+            mirror(&reader, &node.tx, &mut cursor, &path, &mut range, window, bound, (None, remirroring), &[]).await
         }
     };
     let refused = behind(true).await.expect_err("the frontier is behind the one completed");
@@ -100,7 +101,7 @@ async fn a_refused_frontier_while_the_stakes_are_mirrored_again_pages_at_once() 
 
 /// The reference source's carry, applied to `node` after its `InitStaking`: its stakes are left to mirror again, to
 /// the source's frontier, whose block this returns.
-async fn carried_node(node: &Node) -> u64 {
+pub(super) async fn carried_node(node: &Node) -> u64 {
     let path = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/reference/v90-carried.jsonl"));
     let file = crate::carry::build(path, None).unwrap();
     init_staking(node).await;

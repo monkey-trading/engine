@@ -269,8 +269,13 @@ fn governed_without_turns(name: &str, before_set: impl FnOnce(Millis) -> Vec<Com
     let block_hash = B256::repeat_byte(1);
     let progress = Command::StakingProgress { block: 10, block_hash, block_time: Some(FRONTIER), named_turn: None };
     seq.sequence(progress).unwrap().expect("admitted");
-    let switch =
-        Command::SwitchRotation { enabled: true, election_cancelled: false, block: 11, chain_ref: "0x01:0".into() };
+    let switch = Command::SwitchRotation {
+        enabled: true,
+        election_cancelled: false,
+        block: 11,
+        chain_ref: "0x01:0".into(),
+        input: None,
+    };
     seq.sequence(switch).unwrap().expect("admitted");
     seq.sequence(Command::Admin(AdminCommand::SetGovernance(super::sub_accounts::governance()))).unwrap();
     // Under a version before `V65`, rotation's switch alone lets votes govern, so only a vote activates `V107`; a
@@ -287,11 +292,28 @@ fn governed_without_turns(name: &str, before_set: impl FnOnce(Millis) -> Vec<Com
     let ended = (0..).take_while(|turn| boundary(turn + 1).unwrap() <= now).last().expect("a turn has ended");
     let (candidate, admin_key) = (AccountId([0xc1; 20]), AccountId([0xa1; 20]));
     let (reason, block, chain_ref) = (TurnReason::Draw, 20, "0x14:0".to_owned());
-    let late = RegistryTurn { turn: ended, set: 1, position: 0, reason, candidate, admin_key, block, chain_ref };
+    let late = RegistryTurn {
+        turn: ended,
+        set: 1,
+        position: 0,
+        reason,
+        candidate,
+        admin_key,
+        block,
+        chain_ref,
+        release: None,
+        generation: None,
+        input: None,
+    };
     let events = seq.sequence(Command::AssignTurn(late)).unwrap().expect("admitted");
     assert!(matches!(events.last(), Some(Event::TurnRefused { .. })), "{events:?}");
-    let off =
-        Command::SwitchRotation { enabled: false, election_cancelled: false, block: 21, chain_ref: "0x15:0".into() };
+    let off = Command::SwitchRotation {
+        enabled: false,
+        election_cancelled: false,
+        block: 21,
+        chain_ref: "0x15:0".into(),
+        input: None,
+    };
     seq.sequence(off).unwrap().expect("admitted");
     assert!(!crate::sequencer::turns::runs_daily_turns(&seq.engine));
     seq.flush().unwrap();
@@ -323,8 +345,13 @@ fn waiting_elections_of(
     // Two hours off a staking epoch's end, which the frontier would pass with the elections' times.
     let first_at = clock.now_ms() + NOTICE_MS + 3 * 3_600_000;
     let [(first, _), (second, second_after)] = elections;
-    let switch =
-        Command::SwitchRotation { enabled: true, election_cancelled: false, block: 11, chain_ref: "0x0a:0".into() };
+    let switch = Command::SwitchRotation {
+        enabled: true,
+        election_cancelled: false,
+        block: 11,
+        chain_ref: "0x0a:0".into(),
+        input: None,
+    };
     for cmd in [switch, elected(1, first, first_at), elected(2, second, first_at + second_after)] {
         let events = seq.sequence(cmd).unwrap().expect("admitted");
         assert!(!events.iter().any(|event| matches!(event, Event::ElectionRejected { .. })), "{events:?}");
@@ -358,6 +385,8 @@ fn elected(epoch: u64, admin_key: AccountId, effective_at: Millis) -> Command {
         effective_at,
         block,
         chain_ref,
+        release: None,
+        input: None,
     })
 }
 

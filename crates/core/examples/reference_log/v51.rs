@@ -37,7 +37,8 @@ pub(crate) fn session(h: &mut Harness) {
         .collect();
     let effective_at = h.ts + NOTICE_MS + 60 * 60 * 1000;
     let (block, chain_ref) = (51_000_000, "0xset:51:0".to_owned());
-    let adoption = RegistryRotationSet { set: 1, epoch: 51, effective_at, quorum: true, members, block, chain_ref };
+    let adoption =
+        RegistryRotationSet { set: 1, epoch: 51, effective_at, quorum: true, members, block, chain_ref, input: None };
     let events = h.cmd(Command::AdoptRotationSet(adoption));
     assert!(matches!(events.last(), Some(Event::RotationSetAdopted { set: 1, .. })), "{events:?}");
 
@@ -53,6 +54,9 @@ pub(crate) fn session(h: &mut Harness) {
         admin_key: Client::new(MEMBER_SEEDS[0]).account,
         block: 51_000_010,
         chain_ref: "0xturn:51:0".into(),
+        release: None,
+        generation: None,
+        input: None,
     };
     let events = h.cmd(Command::AssignTurn(drawn.clone()));
     assert!(

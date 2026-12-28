@@ -35,6 +35,7 @@ fn a_house_receipt_credited_or_reversed_is_no_loss() {
         deposit_id: 1,
         beneficiary: DepositBeneficiary::House,
         amount: f("100"),
+        event: None,
     };
     let (before, cash) = (loss(&h), h.engine.house_cash());
     // The vault's deposit for the house, screened as its payer's.
@@ -56,7 +57,7 @@ fn a_distribution_out_of_the_house_is_not_a_loss() {
     install_expect(&mut h, ceilings());
     h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V62 });
     let (block, chain_ref) = (h.log.len() as u64, "0xstake:1".to_string());
-    h.cmd(Command::Stake { account: acct(1), amount: TokenUnits(1_000), block, chain_ref });
+    h.cmd(Command::Stake { account: acct(1), amount: TokenUnits(1_000), block, chain_ref, input: None });
     let before = h.engine.house_loss().expect("V62").loss;
     let cash = h.engine.house_cash();
     let staking = h.engine.staking().expect("initialised");

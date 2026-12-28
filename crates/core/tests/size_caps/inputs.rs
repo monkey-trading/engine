@@ -70,6 +70,7 @@ fn the_widest_reference_the_engine_builds_is_within_the_cap() {
         deposit_id: u64::MAX,
         beneficiary: DepositBeneficiary::House,
         amount: f("1"),
+        event: None,
     };
     assert!(receipt.reference().len() <= MAX_REFERENCE_BYTES, "{} bytes", receipt.reference().len());
     assert!(receipt.transaction_reference().len() <= MAX_REFERENCE_BYTES);
@@ -79,7 +80,8 @@ fn the_widest_reference_the_engine_builds_is_within_the_cap() {
 fn a_reference_past_its_cap_is_refused_before_the_command_acts() {
     let mut h = harness(ProtocolVersion::LATEST);
     let chain_ref = format!("ECHO{}", "0".repeat(MAX_REFERENCE_BYTES));
-    let stake = Command::Stake { account: acct(1), amount: TokenUnits(1), block: 1, chain_ref: chain_ref.clone() };
+    let stake =
+        Command::Stake { account: acct(1), amount: TokenUnits(1), block: 1, chain_ref: chain_ref.clone(), input: None };
     let events = h.cmd(stake);
     let reason = format!("a chain mirror's reference is over {MAX_REFERENCE_BYTES} bytes");
     assert_eq!(events, [Event::InputRefused { reason }]);

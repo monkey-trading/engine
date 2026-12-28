@@ -441,6 +441,12 @@ cannot both be true. The artefacts are checkpoints, log heads or command seals. 
 roots, prefixes or seal links at one sequence number. The strike is the vault's own act, and no
 guardian call is needed to make it.
 
+A proof submitted to the vault's input proof contract, `InputProof`, strikes an epoch in the same
+way. Such a proof shows that a checkpoint's counts of the chain events that the trading server
+mirrors are wrong. The counts may differ from a contract's own records, or fall below an earlier
+checkpoint's counts. They may also leave out an event emitted more than the allowed lag before the
+checkpoint.
+
 The vault invalidated that epoch's checkpoints whose challenge window had not passed, together with
 every checkpoint after them. It moved its latest checkpoint back to the last one left.
 
@@ -489,6 +495,24 @@ nothing and pauses nothing.
 
    Work out which artefact is false. A forged checkpoint or head means that the key or the enclave
    may be compromised. Follow [Key recovery](key-recovery.md) for the key.
+
+   A strike through the input proof carries no second artefact. Save the proof's event instead. The
+   event names the signer epoch, the checkpoint's sequence number, the kind of proof and the source
+   whose events the proof counted:
+
+   ```shell
+   cast logs --address $INPUT_PROOF 'InputsProven(uint64 indexed,uint64 indexed,address indexed,uint8,uint8,address,address,uint256)' --from-block <a block before the strike> --rpc-url $RPC
+   ```
+
+   The kind is the first unindexed value, and the source is the second:
+
+   - Kind 0 means that the source's own records contradict the checkpoint's counts. Kind 1 means
+     that the counts fall below an earlier checkpoint's. Kind 2 means that the checkpoint leaves out
+     an event older than the allowed lag.
+   - Sources 0 to 5 are, in order, the vault, the staking contract, the registry, the schedule, the
+     parameter vote and the fault proof.
+
+   Call the owner with both values.
 
 3. **Expect the trading server to be frozen.** When the strike retired this trading server's signing
    key, the trading server rejects every client request with status 503. The exceptions are the

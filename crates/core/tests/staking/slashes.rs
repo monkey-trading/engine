@@ -17,7 +17,17 @@ const KEPT: AccountId = AccountId([0xb2; 20]);
 
 fn slash(h: &mut Harness, account: AccountId, amount: u128, chain_ref: &str) -> Vec<Event> {
     let block = h.log.len() as u64;
-    h.cmd(Command::Slash(StakeSlash { account, amount: TokenUnits(amount), block, chain_ref: chain_ref.into() }))
+    h.cmd(Command::Slash(StakeSlash {
+        account,
+        amount: TokenUnits(amount),
+        block,
+        chain_ref: chain_ref.into(),
+        slasher: None,
+        recipient: None,
+        unstaking: None,
+        bond: None,
+        input: None,
+    }))
 }
 
 fn rejected(events: &[Event]) -> Option<&Reject> {

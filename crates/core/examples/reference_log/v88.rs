@@ -62,6 +62,7 @@ pub(crate) fn session(h: &mut Harness) {
         deposit_id: 0,
         beneficiary: DepositBeneficiary::Trader { account: client.account },
         amount: f("1000"),
+        event: None,
     };
     let deposit = receipt_access_deposit(&stray, Some(client.account));
     let evidence = evidence(h, eip712::deposit_screening_hash(&deposit), deposit.account, deposit.payer);

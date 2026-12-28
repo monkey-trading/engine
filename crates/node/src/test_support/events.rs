@@ -10,6 +10,7 @@ use engine_core::corporate::{Adjustment, CorporateAction};
 use engine_core::deposits::{DepositBeneficiary, DepositReceipt, DepositReject, DepositStatus};
 use engine_core::emissions::TokenUnits;
 use engine_core::event::{CancelReason, Event, Fill, Reject};
+use engine_core::inputs::InputSource;
 use engine_core::levels::{LevelKind, LevelsRemoved};
 use engine_core::notes::{
     NoteTerms, NoteTermsSet, NotesAccrued, NotesRedeemed, NotesRedemptionQueued, NotesSubscribed,
@@ -171,6 +172,7 @@ pub fn every_event() -> Vec<Event> {
         deposit_id: 0,
         beneficiary: DepositBeneficiary::Trader { account },
         amount,
+        event: None,
     };
     events.push(Event::CustodyDepositChanged {
         receipt: receipt.clone(),
@@ -267,6 +269,11 @@ pub fn every_event() -> Vec<Event> {
         Event::InputRefused { reason: "a custody reference is over 256 bytes".into() },
         Event::TraceHorizonRefused { horizon: 1 << 32, boundary: None },
         Event::TraceHorizonRefused { horizon: 1 << 32, boundary: Some(1_700_000_000_000) },
+        Event::MirroredInputRefused {
+            source: InputSource::Staking,
+            chain_ref: "0xstake:0".into(),
+            reason: "the staking contract's event 2 is next, not 3".into(),
+        },
         Event::EmissionAllocated { account, period: 3, weight: amount, amount: TokenUnits(250_000) },
         Event::EmissionPeriodClosed {
             period: 3,

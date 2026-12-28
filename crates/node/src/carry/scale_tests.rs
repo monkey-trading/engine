@@ -47,6 +47,7 @@ fn dusted(stakers: u32) -> Engine {
             amount: TokenUnits(1),
             block,
             chain_ref: format!("0xdust:{n}"),
+            input: None,
         };
         let events = engine.apply(&Sequenced { seq: next, ts, cmd }).expect("a mirrored stake applies");
         assert!(matches!(events.last(), Some(Event::Staked { .. })), "{events:?}");

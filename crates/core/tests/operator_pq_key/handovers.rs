@@ -113,6 +113,8 @@ fn elections_due_together_are_each_refused_and_the_incumbents_candidate_keeps_it
         effective_at: seated_at,
         block: h.log.len() as u64,
         chain_ref: "0xelect:1".into(),
+        release: None,
+        input: None,
     };
     assert!(matches!(h.cmd(Command::ElectOperator(incumbent)).last(), Some(Event::OperatorElected { .. })));
     h.advance_to(seated_at);
@@ -154,6 +156,8 @@ fn an_installation_mirrored_after_the_activation_is_refused_when_due() {
         admin_pq_key_id: None,
         block,
         chain_ref: "0xinstall:0".into(),
+        release: None,
+        input: None,
     };
     assert!(matches!(h.cmd(Command::InstallOperator(installation)).last(), Some(Event::OperatorInstalled { .. })));
     h.advance(NOTICE_MS);
@@ -183,6 +187,8 @@ fn a_refused_installation_keeps_the_pair_but_ends_the_turns_and_the_seat_as_on_c
         effective_at: seated_at,
         block: h.log.len() as u64,
         chain_ref: "0xelect:1".into(),
+        release: None,
+        input: None,
     };
     assert!(matches!(h.cmd(Command::ElectOperator(incumbent)).last(), Some(Event::OperatorElected { .. })));
     h.advance_to(seated_at);
@@ -197,7 +203,7 @@ fn a_refused_installation_keeps_the_pair_but_ends_the_turns_and_the_seat_as_on_c
 
     let switch = |h: &mut Harness, enabled: bool| {
         let (block, chain_ref) = (h.log.len() as u64, format!("0xswitch:{}", h.log.len()));
-        h.cmd(Command::SwitchRotation { enabled, election_cancelled: false, block, chain_ref })
+        h.cmd(Command::SwitchRotation { enabled, election_cancelled: false, block, chain_ref, input: None })
     };
     assert!(matches!(switch(&mut h, false).last(), Some(Event::RotationSwitched { .. })));
     let block = h.log.len() as u64;
@@ -207,6 +213,8 @@ fn a_refused_installation_keeps_the_pair_but_ends_the_turns_and_the_seat_as_on_c
         admin_pq_key_id: None,
         block,
         chain_ref: "0xinstall:2".into(),
+        release: None,
+        input: None,
     };
     assert!(matches!(h.cmd(Command::InstallOperator(installation)).last(), Some(Event::OperatorInstalled { .. })));
     assert!(h.engine.daily_turns().assigned.is_empty() && h.engine.daily_turns().in_effect.is_none());
@@ -366,7 +374,7 @@ pub(crate) fn rotating() -> Harness {
     install_expect(&mut h, ceilings());
     h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V107 });
     let (block, chain_ref) = (h.log.len() as u64, "0xon:0".to_owned());
-    h.cmd(Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref });
+    h.cmd(Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref, input: None });
     h
 }
 
@@ -399,8 +407,8 @@ fn adopt_set(h: &mut Harness) -> Millis {
         })
         .collect();
     let set_at = h.ts + NOTICE_MS + 60_000;
-    let (block, chain_ref) = (h.log.len() as u64, "0xset:1".to_owned());
-    let set = RegistryRotationSet { set: 1, epoch: 1, effective_at: set_at, quorum: true, members, block, chain_ref };
+    let (block, chain_ref, effective_at, input) = (h.log.len() as u64, "0xset:1".to_owned(), set_at, None);
+    let set = RegistryRotationSet { set: 1, epoch: 1, effective_at, quorum: true, members, block, chain_ref, input };
     assert!(matches!(h.cmd(Command::AdoptRotationSet(set)).last(), Some(Event::RotationSetAdopted { .. })));
     set_at
 }
@@ -436,6 +444,8 @@ fn elect(h: &mut Harness, epoch: u64, seed: u8, effective_at: Millis) {
         effective_at,
         block,
         chain_ref,
+        release: None,
+        input: None,
     };
     let events = h.cmd(Command::ElectOperator(election));
     assert!(matches!(events.last(), Some(Event::OperatorElected { .. })), "{events:?}");
@@ -453,6 +463,9 @@ fn assign(h: &mut Harness, turn: u64, seed: u8) -> Vec<Event> {
         admin_key: key(seed),
         block,
         chain_ref,
+        release: None,
+        generation: None,
+        input: None,
     };
     h.cmd(Command::AssignTurn(assignment))
 }

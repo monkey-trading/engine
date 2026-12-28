@@ -28,10 +28,14 @@ contract InputRecordsTest is SlashingTest {
     }
 
     /// Each vector's record is its kind, block, time and fields as the definition joins them, and the harness's
-    /// chain over them reaches each vector's hash.
+    /// chain over them reaches each vector's hash, for every contract's chain: the vault's, whose invented surplus is
+    /// below the least the vault books, only so.
     function test_EveryVectorChainsAsTheDefinitionSays() public {
-        for (uint256 c = 0; c < 2; ++c) {
+        string[6] memory contracts = ["staking", "registry", "schedule", "vote", "fault_proof", "vault"];
+        assertEq(_count(".chains"), contracts.length);
+        for (uint256 c = 0; c < contracts.length; ++c) {
             string memory chain = string.concat(".chains[", vm.toString(c), "]");
+            assertEq(vm.parseJsonString(fixture, string.concat(chain, ".contract")), contracts[c]);
             InputRecordsHarness harness = new InputRecordsHarness();
             uint256 count = _count(string.concat(chain, ".records"));
             assertGe(count, 4);

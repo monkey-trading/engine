@@ -98,6 +98,7 @@ fn custody_rejections_precreate_and_count_every_public_reason_exactly_once() {
         DepositReject::UnknownReceipt,
         DepositReject::ConflictingReceipt,
         DepositReject::SettledReceipt,
+        DepositReject::InvalidReceiptEvent,
     ];
     let kinds: BTreeSet<_> = reasons.iter().map(deposit_reject_kind).collect();
     assert_eq!(kinds, BTreeSet::from(DEPOSIT_REJECT_KINDS));
@@ -113,7 +114,7 @@ fn custody_rejections_precreate_and_count_every_public_reason_exactly_once() {
         metrics.record(&event);
         assert!(metrics.encode().contains(&format!("{series} 2\n")));
     }
-    assert_eq!(counted(&metrics.encode(), "engine_rejections_total{"), 7, "only the seven custody series moved");
+    assert_eq!(counted(&metrics.encode(), "engine_rejections_total{"), 8, "only the eight custody series moved");
 }
 
 #[test]
@@ -240,6 +241,7 @@ fn every_rejection_and_delivery_series_starts_at_zero() {
         "engine_rejections_total{event=\"prices_rejected\",reason=\"quote_ahead\"} 0\n",
         "engine_rejections_total{event=\"admin_rejected\",reason=\"other\"} 0\n",
         "engine_rejections_total{event=\"corporate_action_failed\",reason=\"other\"} 0\n",
+        "engine_rejections_total{event=\"mirrored_input_refused\",reason=\"other\"} 0\n",
         "engine_alert_deliveries_total{severity=\"critical\",outcome=\"sent\"} 0\n",
         "engine_alert_deliveries_total{severity=\"warning\",outcome=\"dropped\"} 0\n",
     ] {
@@ -247,7 +249,7 @@ fn every_rejection_and_delivery_series_starts_at_zero() {
     }
     assert_eq!(
         text.matches("engine_rejections_total{").count(),
-        8 * REJECT_KINDS.len() + DEPOSIT_REJECT_KINDS.len() + PRICES_REJECT_REASONS.len() + 2
+        8 * REJECT_KINDS.len() + DEPOSIT_REJECT_KINDS.len() + PRICES_REJECT_REASONS.len() + 3
     );
     assert_eq!(text.matches("engine_alert_deliveries_total{").count(), 2 * 3);
     assert!(text.contains("engine_alert_attempts_failed_total{severity=\"warning\"} 0\n"), "{text}");

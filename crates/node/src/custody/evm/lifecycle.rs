@@ -11,6 +11,7 @@ use engine_core::deposits::{
 };
 use engine_core::eip712::deposit_screening_hash;
 use engine_core::event::Event;
+use engine_core::inputs::ReceiptEvent;
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::AccountId;
 use tokio::sync::mpsc;
@@ -27,7 +28,7 @@ use crate::sequencer::Request;
 
 mod revision;
 mod transitions;
-use revision::{observed_revision, refusal_stall, refused};
+use revision::{as_recorded, holds, observed_revision, refusal_stall, refused};
 use transitions::raced_activation;
 
 impl<V: VaultReader> DepositWatcher<V> {
@@ -48,6 +49,7 @@ impl<V: VaultReader> DepositWatcher<V> {
             release.tagged.map(|tag| tag.number),
             release.head_support.as_ref(),
         );
+        self.read_input_sources(tx, release.tagged).await?;
         let (Some(tagged), Some(eligible)) = (confirmation.tagged, eligible) else {
             return Ok(Polled::Waiting);
         };
@@ -66,10 +68,15 @@ impl<V: VaultReader> DepositWatcher<V> {
             }
             self.chain.insert(checkpoint.block, checkpoint.block_hash);
             self.chain.prune_below(checkpoint.block);
+            if eligible < from {
+                // The finalised frontier passed every deposit through its block, and the scan reads none past it yet.
+                self.inputs.hold.scanned.publish(headers[0].timestamp);
+            }
         }
         if eligible < from {
-            let behind =
-                self.mirror_staking(tx, release.tagged, release.tagged.map(|tag| tag.number.min(eligible))).await?;
+            let mirrors = self.init_input_counters(tx, release.tagged).await?;
+            let to = release.tagged.map(|tag| tag.number.min(eligible)).filter(|_| mirrors);
+            let behind = self.mirror_staking(tx, release.tagged, to).await?;
             return Ok(if behind { Polled::Read { caught_up: false } } else { Polled::Waiting });
         }
         let release_at = if let Some(released) = release.tagged {
@@ -83,7 +90,8 @@ impl<V: VaultReader> DepositWatcher<V> {
         let pending = query(tx, move |engine| engine.unfinalised_deposit_records(from, u64::MAX))
             .await
             .map_err(PollError::Fatal)?;
-        self.resume_confirmed_scan(checkpoint, from, next_id)?;
+        let events = self.receipt_events(tx, release.tagged).await?;
+        self.resume_confirmed_scan(checkpoint, from, next_id, events)?;
         // Each provider reads the boundary after its window, in one voted answer, and the window joins the
         // scan only once the boundary holds. A window that fails is checked too, by a read of the boundary
         // alone, as a reorganisation below it can be why.
@@ -128,7 +136,7 @@ impl<V: VaultReader> DepositWatcher<V> {
         let scan = self.confirmed.scan.as_ref().expect("scan retained");
         if pending.iter().any(|record| {
             apart.get(&record.receipt.block) == Some(&record.receipt.block_hash)
-                && !scan.canonical.contains(&record.receipt)
+                && !scan.canonical.iter().any(|receipt| holds(receipt, &record.receipt))
         }) {
             return Err(PollError::unsettled(anyhow!(
                 "a pending receipt the windows omit is still in its block as a read apart from them names it"
@@ -156,6 +164,7 @@ impl<V: VaultReader> DepositWatcher<V> {
             }
             self.reorganise(tx, orphans).await?;
             self.apply_confirmed_scan(tx).await?;
+            self.publish_scan_end();
         } else {
             let applied = match self.transition_each(tx, orphans).await {
                 Ok(()) => self.apply_confirmed_scan(tx).await,
@@ -187,7 +196,8 @@ impl<V: VaultReader> DepositWatcher<V> {
             }
         }
         // A carried genesis's stakes still behind the source's frontier read their next window at once.
-        let remirroring = self.mirror_staking(tx, release.tagged, release_at).await?;
+        let mirrors = self.init_input_counters(tx, release.tagged).await?;
+        let remirroring = self.mirror_staking(tx, release.tagged, release_at.filter(|_| mirrors)).await?;
         let polled = self.finish_confirmed_read(tx, to, eligible).await?;
         Ok(if remirroring { Polled::Read { caught_up: false } } else { polled })
     }
@@ -220,9 +230,10 @@ impl<V: VaultReader> DepositWatcher<V> {
                     .await
                     .map_err(PollError::Fatal)?;
                 let update = match recorded {
-                    Some(recorded) if recorded.status == DepositStatus::Reversed => {
-                        DepositUpdate::Reinstate { receipt: receipt.clone(), reversed_at_seq: recorded.updated_at_seq }
-                    }
+                    Some(recorded) if recorded.status == DepositStatus::Reversed => DepositUpdate::Reinstate {
+                        receipt: as_recorded(&receipt, &recorded.receipt),
+                        reversed_at_seq: recorded.updated_at_seq,
+                    },
                     Some(_) => {
                         self.confirmed.scan.as_mut().expect("scan retained").applied += 1;
                         continue;
@@ -292,11 +303,9 @@ impl<V: VaultReader> DepositWatcher<V> {
                 .await
                 .map_err(PollError::Fatal)?;
             if let Some(recorded) = recorded.filter(|d| d.status == DepositStatus::Unfinalised) {
-                sequence_update(
-                    tx,
-                    DepositUpdate::Finalise { receipt: receipt.clone(), observed_at_seq: recorded.updated_at_seq },
-                )
-                .await?;
+                let receipt = as_recorded(&receipt, &recorded.receipt);
+                sequence_update(tx, DepositUpdate::Finalise { receipt, observed_at_seq: recorded.updated_at_seq })
+                    .await?;
             }
             self.confirmed.scan.as_mut().expect("scan retained").finalised += 1;
         }
@@ -371,7 +380,7 @@ impl<V: VaultReader> DepositWatcher<V> {
                     return Err(PollError::unsettled(anyhow!("deposit is outside the proven canonical chain")));
                 }
                 let ordinal = transaction_ordinals.entry(deposit.tx_hash).or_default();
-                canonical.push(receipt(deposit, *ordinal)?);
+                canonical.push(receipt(deposit, *ordinal, None)?);
                 *ordinal += 1;
             }
             self.chain.clear_window();
@@ -415,7 +424,7 @@ fn reconcile<'a>(
     let mut orphans = Vec::new();
     for recorded in pending {
         let previous = &recorded.receipt;
-        if exact.get(&previous.reference()).is_some_and(|receipt| **receipt == *previous) {
+        if exact.get(&previous.reference()).is_some_and(|receipt| holds(receipt, previous)) {
             continue;
         }
         let hash = hashes
@@ -437,10 +446,15 @@ fn reconcile<'a>(
     Ok(orphans)
 }
 
-/// Converts the chain boundary's base units without rounding or accepting invalid amounts.
+/// Converts the chain boundary's base units without rounding or accepting invalid amounts, carrying the vault
+/// event, `time` the timestamp of the deposit's block in seconds, where the scan reads events.
 /// Error cases:
 /// - the token amount is not representable or exceeds the engine input bounds
-pub(super) fn receipt(deposit: &VaultDeposit, transaction_deposit_index: u64) -> Result<DepositReceipt, PollError> {
+pub(super) fn receipt(
+    deposit: &VaultDeposit,
+    transaction_deposit_index: u64,
+    time: Option<u64>,
+) -> Result<DepositReceipt, PollError> {
     let amount = usdc_to_fixed(deposit.units)
         .filter(|a| a.is_valid_input())
         .ok_or_else(|| PollError::inconsistent(anyhow!("vault deposit amount is outside protocol bounds")))?;
@@ -456,6 +470,7 @@ pub(super) fn receipt(deposit: &VaultDeposit, transaction_deposit_index: u64) ->
             Beneficiary::House => DepositBeneficiary::House,
         },
         amount,
+        event: time.map(|time| ReceiptEvent { time, from: deposit.payer }),
     })
 }
 

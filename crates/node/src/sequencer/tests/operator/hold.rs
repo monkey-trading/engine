@@ -27,6 +27,8 @@ fn install(key: AccountId) -> Command {
         admin_pq_key_id: None,
         block: 11,
         chain_ref: "0x01:0".into(),
+        release: None,
+        input: None,
     })
 }
 
@@ -98,8 +100,13 @@ fn re_seating_the_recorded_key_supersedes_no_election_of_it() {
 /// the second.
 fn queue_elections(dir: &Path, clock: &Arc<TestClock>, seeds: [u8; 2]) {
     let mut seq = recovered(dir, clock, None);
-    let on =
-        Command::SwitchRotation { enabled: true, election_cancelled: false, block: 11, chain_ref: "0x0a:0".into() };
+    let on = Command::SwitchRotation {
+        enabled: true,
+        election_cancelled: false,
+        block: 11,
+        chain_ref: "0x0a:0".into(),
+        input: None,
+    };
     let elections = (1..).zip(seeds).map(|(epoch, seed): (u64, u8)| {
         Command::ElectOperator(RegistryElection {
             epoch,
@@ -109,10 +116,17 @@ fn queue_elections(dir: &Path, clock: &Arc<TestClock>, seeds: [u8; 2]) {
             effective_at: FRONTIER - i64::try_from(3 - epoch).unwrap() * 3_600_000,
             block: 11 + epoch,
             chain_ref: format!("0x0b:{epoch}"),
+            release: None,
+            input: None,
         })
     });
-    let off =
-        Command::SwitchRotation { enabled: false, election_cancelled: false, block: 14, chain_ref: "0x0c:0".into() };
+    let off = Command::SwitchRotation {
+        enabled: false,
+        election_cancelled: false,
+        block: 14,
+        chain_ref: "0x0c:0".into(),
+        input: None,
+    };
     for cmd in std::iter::once(on).chain(elections).chain([off]) {
         let events = seq.sequence(cmd).unwrap().expect("admitted");
         assert!(!events.iter().any(|event| matches!(event, Event::ElectionRejected { .. })), "{events:?}");
@@ -260,6 +274,8 @@ fn no_benchmark_hold_waits_on_a_key_an_installation_supersedes_until_the_install
         admin_pq_key_id: None,
         block: 11,
         chain_ref: "0x01:0".into(),
+        release: None,
+        input: None,
     };
     let events = seq.sequence(Command::InstallOperator(install)).unwrap().expect("admitted past the hold");
     assert!(events.iter().any(|event| matches!(event, Event::OperatorInstalled { .. })), "{events:?}");

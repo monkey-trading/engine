@@ -18,7 +18,8 @@ mod scratch;
 mod staking_rpc;
 mod waits;
 pub use alerts::{
-    capture_alerts, capture_alerts_and_logs, capture_alerts_and_resolutions, capture_alerts_everywhere, capture_field,
+    capture_alerts, capture_alerts_and_field_everywhere, capture_alerts_and_logs, capture_alerts_and_resolutions,
+    capture_alerts_everywhere, capture_field,
 };
 pub use copy::copy_dir;
 pub use dev_config::{
@@ -273,6 +274,16 @@ impl TestSequencer {
         let (reply, rx) = oneshot::channel();
         self.tx.send(Request::Submit { cmd, reply: Some(reply) }).await.expect("sequencer running");
         rx.await.expect("sequencer replied")
+    }
+
+    /// Records the log's input counters, the vault's alone at count zero, so each checkpoint after it signs an inputs
+    /// digest that is not zero.
+    pub async fn count_inputs(&self) {
+        use engine_core::inputs::{InputCounter, InputCounters, InputCountersInit};
+        let counters = InputCounters { vault: Some(InputCounter::default()), ..InputCounters::default() };
+        let init = InputCountersInit { block: 0, block_hash: Default::default(), counters };
+        let events = self.submit(Command::Admin(engine_core::command::AdminCommand::InitInputCounters(init))).await;
+        assert!(events.contains(&Event::AdminApplied), "the counters are recorded: {events:?}");
     }
 
     /// The seq the next command will get.

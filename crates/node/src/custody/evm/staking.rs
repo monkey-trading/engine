@@ -225,6 +225,7 @@ impl<V: VaultReader> DepositWatcher<V> {
                 self.governance_settled = self.check_governance_record(at).await?;
             }
         }
+        let sources = self.chain_sources();
         let (cursor, path, _) = self.staking.as_mut().expect("staking cursor checked above");
         let bound = self.registry.is_some_and(|(_, bound)| bound);
         let schedule_bound = self.schedule.is_none_or(|(_, bound)| bound);
@@ -243,6 +244,7 @@ impl<V: VaultReader> DepositWatcher<V> {
             (from, end, release),
             (bound, schedule_bound, vote_bound, fault_bound),
             (turns, remirror.is_some()),
+            &sources,
         )
         .await?;
         Ok(remirror.is_some_and(|pending| to < pending.through.block.min(final_to)))

@@ -17,6 +17,11 @@ poll_interval = "1s"
 log_grace = "30s"
 # The deployment's LogHeads contract.
 log_heads = "0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9"
+# The deployment's InputProof contract, one of the vault's dispute contracts. Set, the watcher judges each checkpoint
+# the vault accepts by the input counters its copy holds at the checkpoint's seq, against the contracts the input proof
+# reads, and pages `watch_inputs_false` for each fault the input proof would strike; with `[prove]`, it also keeps each
+# checkpoint with the input proof and proves each fault. A start refuses one that is not the vault's.
+# input_proof = "0x0000000000000000000000000000000000000000"
 
 # The node's own `[custody]` section: the chain, the vault and three or more independent RPC providers, read
 # as a strict-majority quorum. Only the chain id, the vault, and `[custody.evm]`'s providers, `start_block`,
@@ -78,8 +83,8 @@ url_env = "ENGINE_WATCH_CRITICAL_URL"
 url_env = "ENGINE_WATCH_WARNING_URL"
 
 # A watcher that proves what it finds: each conflict between two signed artefacts of one signer epoch that it holds goes
-# to the fault proof contract, which strikes the epoch, and the reward a proof claims is collected to `recipient`.
-# Without this section the watcher only pages. `ops/runbooks/watcher.md` says how to fund the account and what a reward
+# to the fault proof contract, and with `input_proof` each input fault to the input proof; each strikes the epoch, and
+# the reward a proof claims is collected to `recipient`. Without this section the watcher only pages. `ops/runbooks/watcher.md` says how to fund the account and what a reward
 # pays. Uncomment it with the deployment's values.
 # [prove]
 # The deployment's FaultProof contract, one of the vault's dispute contracts.

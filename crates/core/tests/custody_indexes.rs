@@ -285,6 +285,7 @@ fn legacy_receipt(tx: u8, log_index: u64, id: u64, account: engine_core::types::
         deposit_id: id,
         beneficiary: DepositBeneficiary::Trader { account },
         amount: f("100"),
+        event: None,
     }
 }
 
@@ -316,6 +317,7 @@ fn populated(version: ProtocolVersion) -> Harness {
             deposit_id: id,
             beneficiary: DepositBeneficiary::Trader { account: client.account },
             amount: f("10"),
+            event: None,
         };
         let events = if n % 5 == 0 {
             credit(&mut h, &deposit, client.account)

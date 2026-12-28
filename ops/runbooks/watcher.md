@@ -11,13 +11,17 @@ own copy of the log, and replays the copy.
 
 The watcher checks every checkpoint that the vault accepts against the replay. It also checks every
 log head that the `LogHeads` contract holds. A watcher that keeps running is how a false checkpoint
-is noticed without anyone replaying the log by hand. With `[availability]`, it also reads back every
-range of the log that is published on chain, and holds its copy to it.
+is noticed without anyone replaying the log by hand.
+
+With the deployment's input proof in its config, the watcher also checks each checkpoint's input
+counters against the contracts that emitted the events. With `[availability]`, it also reads back
+every range of the log that is published on chain, and holds its copy to it.
 
 A watcher can also be configured to prove what it finds. It then holds the key of an account of its
 own. When it holds two signed records of one signing key that cannot both be true, it submits them
-on chain. The proof strikes the false checkpoints, and it can pause withdrawals. It can also pay a
-reward to a recipient that the watcher's config names.
+on chain. It also submits each checkpoint whose input counters the contracts contradict. The proof
+strikes the false checkpoints, and it can pause withdrawals. It can also pay a reward to a recipient
+that the watcher's config names.
 
 With `[availability.challenger]`, the watcher also challenges a range that the operator has not
 served, from another account of its own. That account's transactions approve a challenge's bond,
@@ -25,6 +29,7 @@ challenge the range, and strike or close the watcher's own challenge once that c
 longer be answered.
 
 - [What it checks](#what-it-checks)
+- [Input counters](#input-counters)
 - [What it costs and needs](#what-it-costs-and-needs)
 - [Run one](#run-one)
 - [Prove what it finds](#prove-what-it-finds)
@@ -54,6 +59,8 @@ Each command in the log has a sequence number, `seq`, which the log and the aler
 - **That the log is there.** A posting may name commands that the copy cannot get. The watcher then
   raises a Warning, once the copy holds every command that the operator has and the grace has
   passed.
+- **Each checkpoint's input counters,** when the config names `input_proof`. See
+  [Input counters](#input-counters).
 
 The copy is the one that a standby builds. Each command carries the enclave's seal and extends the
 copy's seal chain. Each checkpoint and typed withdrawal is signed by a key that the vault records.
@@ -61,6 +68,43 @@ Every entry is replayed before the copy accepts it.
 
 If an operator's log stops extending the copy, the watcher raises `operator_log_rollback`. The copy
 then accepts nothing more from that operator.
+
+## Input counters
+
+The contract that emits each event the trading server takes from the chain counts that event. The
+engine counts it too. Each checkpoint commits the engine's counts in its inputs digest.
+[Input counters](../../docs/security-model.md#input-counters) describes the counts, and the
+`InputProof` contract that strikes a checkpoint whose counts a contract contradicts.
+
+With `input_proof` in its config, the watcher judges each checkpoint that the vault accepts once its
+copy has passed the checkpoint's `seq`. It skips a checkpoint whose stored inputs digest differs
+from its copy's, since it holds no counts behind that digest. `watch_checkpoint_mismatch` pages for
+that checkpoint instead.
+
+For each source, the watcher reads the contract that the input proof checks it against
+(`InputProof.sourceOf`). It skips a source with no such contract, and a source whose contract counts
+nothing. It then compares the checkpoint's count and hash with the contract's, as the input proof
+does. A checkpoint is wrong in one of three ways:
+
+- **mismatch:** it counts more events than the contract has emitted, or its hash differs from the
+  contract's hash after that many events;
+- **stale:** the contract emitted the first event that the checkpoint leaves out more than the
+  allowed lag before the checkpoint's timestamp;
+- **below:** it counts fewer of a source's events than the checkpoint before it that was signed
+  under the same signer epoch, turn and position.
+
+A source that the engine does not count is judged with a count and a hash of zero, as the input
+proof judges it.
+
+The watcher judges each checkpoint when its copy first holds the counts, and again once the
+checkpoint's block is final. It reads what the store keeps at every poll until then. A checkpoint
+that a reorganisation posts again at the same `seq` and root with other fields is judged on the new
+fields.
+
+The watcher raises Critical `watch_inputs_false` for each fault. It raises it again at every poll
+until a final block shows that the vault no longer holds the checkpoint, or that a strike has struck
+the checkpoint's signer epoch. It keeps the open faults in `<data_dir>/inputs.json`, so a restart
+pages them again.
 
 ## What it costs and needs
 
@@ -93,6 +137,11 @@ then accepts nothing more from that operator.
   REPLAY_BENCH_DIR=<dir> cargo test -p engine-node --lib sequencer::recovery_scale::watch_bench -- --ignored --nocapture
   ```
 
+- **The input counters' reads.** With `input_proof`, the watcher judges each checkpoint twice: once
+  its copy holds the checkpoint's counters, and again once the checkpoint's block is final. A poll
+  that judges any checkpoint reads the contract and the count of each of the six sources, which is
+  12 requests to each provider. It reads up to 12 more for each checkpoint that it judges. Each
+  finding that stays open adds up to three requests to each provider a poll.
 - **Time to start.** Every start replays the whole copy before it follows. A watcher with an empty
   data directory first fetches the archive's completed segments. At 6,300 commands a second, a
   month of launch flow takes about ten hours to replay.
@@ -117,6 +166,16 @@ then accepts nothing more from that operator.
 
    List every operator that may hold the keys. The watcher follows the first operator that serves
    the vault's signer, and tries the next at once when a stream fails.
+
+   To check the input counters too, name the deployment's `InputProof` contract at the top of the
+   file, beside `log_heads`:
+
+   ```toml
+   input_proof = "0x…"
+   ```
+
+   The watcher refuses to start with an `input_proof` that has no code, that serves another vault,
+   or that the vault does not name as one of its dispute contracts.
 
    `pq_key_id` is the id of the ML-DSA-65 key that the operators' attestation names, which
    `engine verify-attestation` prints. After a promotion moves the vault's signer to a standby's
@@ -283,6 +342,36 @@ A proof pays nothing in these cases:
 - the member has no self-bond. The first operator is installed with none;
 - the member's self-bond could not be slashed;
 - another proof's commitment is earlier.
+
+### Input proofs
+
+With `input_proof` in its config, the watcher also proves each fault that `watch_inputs_false`
+names. It proves one fault of each signer epoch at a time, since one proof strikes the whole epoch.
+
+A strike refuses every checkpoint of its signer epoch that is still inside its challenge window. A
+proof must still read its checkpoints after another proof has struck them. The watcher therefore
+keeps each checkpoint with the input proof (`InputProof.keep`) as the vault accepts it, before any
+fault is known. A checkpoint whose challenge window has already passed needs no keep, since no
+strike refuses it.
+
+Each poll that finds new checkpoints sends one transaction that keeps all of them. In the
+contract's tests, a keep of two checkpoints takes up to about 127,000 gas. A watcher that proves
+input counters therefore pays for a keep at about every checkpoint, whether or not it finds a fault.
+
+A checkpoint that names a turn can pay a reward. The watcher commits to the proof of such a
+checkpoint only once a majority of its providers show every checkpoint that the proof reads kept.
+It then sends the proof from a later block, as it does a fault proof. A checkpoint that names no
+turn names no member and pays nothing. The watcher sends its proof at once, with no commitment.
+
+The watcher takes a proof as landed once nothing is left to strike of the checkpoint. That is when
+the vault no longer holds the checkpoint, or a strike has struck its signer epoch. It collects the
+reward from the input proof as it does a fault proof's reward. A proof whose transaction would
+revert is tried again 30 seconds later.
+
+A proof that pays nothing took between about 164,000 and 176,000 gas in the dev scenario. In the
+contract's tests, a proof that slashes a self-bond and asks the schedule to promote takes up to
+about 1.1 million gas. The watcher signs each proof with a gas limit of at least 9 million. A strike
+that pauses withdrawals keeps 6 million of it to promote a standby key.
 
 ### Set it up
 
@@ -608,9 +697,10 @@ there and served them nowhere else. That gap in the copy lacks the checkpoint en
 checkpoint's `seq`. The next instruction's seal proved that a checkpoint stood there, at the root
 that the copy's replay reached.
 
-The watcher compared the root, the prefix and the timestamp, and they match. No entry stands for the
-checkpoint's seal link, points root, epoch and assignment, so those are unchecked. The alert names
-the `seq` and the gap's first and last sequence numbers.
+The watcher compared the root, the prefix, the inputs digest and the timestamp, and they match. It
+also judges the checkpoint's input counters. No entry stands for the checkpoint's seal link, points
+root, epoch and assignment, so those are unchecked. The alert names the `seq` and the gap's first
+and last sequence numbers.
 
 The copy has passed the `seq`, so it cannot take the entry any more. The watcher reads the vault's
 record of each warned checkpoint again in turn, within each poll's reads. The alert resolves once a
@@ -840,14 +930,52 @@ A write may fail part way and not be able to be cut back. It then leaves a parti
 line is kept as a line of its own, and no head is written onto it. Check the data volume's free
 space and permissions.
 
+### `watch_inputs_false`
+
+Critical. The vault holds a checkpoint whose input counters a contract contradicts, as the input
+proof judges them. The fields name the `seq`, the signer `epoch`, the `source` and the `kind`, which
+is `mismatch`, `stale` or `below`. The message names the counts and the contract.
+
+1. Check that the watcher is not the one that is wrong. `engine replay --log $OPERATOR` checks each
+   checkpoint's inputs digest against its own replay of the log. Then read the source's count from
+   its contract, the one that the message names:
+
+   ```shell
+   cast call $CONTRACT 'inputCount()(uint256)' --rpc-url $RPC
+   cast call $CONTRACT 'inputHashAt(uint256)(bytes32)' $COUNT --rpc-url $RPC
+   ```
+
+   `$COUNT` is the checkpoint's count that the message names.
+2. **Treat it as an attack until shown otherwise.** The checkpoint commits to inputs that the chain
+   does not hold. Follow step 3 of `watch_root_mismatch`.
+3. A watcher configured to prove submits the proof itself, and pages `watch_proof_submitted`. Anyone
+   else can submit the same proof to `InputProof`.
+
+The alert resolves once a final block shows that the vault no longer holds the checkpoint, or that
+a strike has struck its signer epoch.
+
+### `watch_inputs_unjudged`
+
+Warning. The watcher's copy holds the inputs digest that the vault stored for checkpoint `seq`, but
+not the counts behind that digest. The watcher cannot judge the checkpoint's input counters, so it
+does not let the posting settle. The copy keeps the counts beside every digest it holds, so this
+alert means the watcher itself is at fault.
+
+1. Restart the watcher. A start replays the copy and takes the counts again.
+2. If the alert returns, keep the watcher's log and report it as a bug.
+
+The alert resolves once the watcher holds the counts, or the posting is gone.
+
 ### `watch_proof_submitted`
 
 Critical. A proof that the watcher submitted landed on chain. The fields name the signer `epoch`,
-the `seq` and the strike's `transaction`. The message says whether the proof claimed the epoch's
+the `seq` and the strike's `transaction`. For an input proof, `contract` is `InputProof`, and
+`source` and `kind` name the fault. The message says whether the proof claimed the epoch's
 reward, and why not when it did not. It also says what the strike did: how many checkpoints it
 struck, and whether it retired the vault's signer and paused withdrawals and distribution claims.
 
-1. Read the strike's events, `EquivocationProven` and `CheckpointsStruck`:
+1. Read the strike's events, `EquivocationProven` or, for an input proof, `InputsProven`, and
+   `CheckpointsStruck`:
 
    ```shell
    cast receipt <transaction> --rpc-url $RPC
@@ -860,8 +988,9 @@ struck, and whether it retired the vault's signer and paused withdrawals and dis
 
 ### `watch_proof_failed`
 
-Critical. The watcher holds a conflict for the signer `epoch` but has not proven it. The message
-gives one of these reasons:
+Critical. The watcher holds a conflict for the signer `epoch` but has not proven it. When the
+alert's `contract` is `InputProof`, it holds a checkpoint's false input counters instead. The
+message gives one of these reasons:
 
 - the strike would revert, and the message names the contract's error;
 - every provider refused a transaction;
@@ -877,8 +1006,10 @@ Until a proof lands, withdrawals proven against the false checkpoint pay once th
 settled.
 
 1. Read the reason. `NotDisputeContract(address)` means that the vault does not name the configured
-   `fault_proof` as a dispute contract, so check `prove.fault_proof`. A transaction that is refused
-   or has not landed may lack ETH for gas, so check `watch_balance_low`.
+   `fault_proof` as a dispute contract, so check `prove.fault_proof`. `UnknownCheckpoint` from the
+   input proof means that the vault no longer holds the checkpoint and the input proof kept no copy
+   of it. A transaction that is refused or has not landed may lack ETH for gas, so check
+   `watch_balance_low`.
 2. The watcher tries again every 30 seconds. The alert resolves when a proof of the epoch lands.
 3. **Treat the conflict as an attack until a proof lands.** Follow step 3 of
    `watch_root_mismatch`, where the guardian can pause withdrawals.
@@ -924,8 +1055,9 @@ successor's archive.
 
 This watcher is the first of the paid watchers' parts. It does not:
 
-- challenge false inputs, false prices or a false state root over the true history on chain;
-- recompute prices from public sources, or check the counters of the mirrored events;
+- challenge false prices or a false state root over the true history on chain;
+- check the input counters without `input_proof` in its config;
+- recompute prices from public sources;
 - prove a version 2 answer or frame at a `seq` where it holds no other signed record of that epoch;
 - hold a version 1 answer or frame as evidence, since it names no history;
 - check a head older than the latest that `LogHeads` holds;

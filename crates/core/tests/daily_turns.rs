@@ -34,7 +34,7 @@ fn rotating() -> Harness {
     install_expect(&mut h, ceilings());
     h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V51 });
     let (block, chain_ref) = (h.log.len() as u64, "0xon:0".to_owned());
-    h.cmd(Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref });
+    h.cmd(Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref, input: None });
     h
 }
 
@@ -61,8 +61,16 @@ fn adopt(h: &mut Harness, set: u32, members: Vec<SetMember>) -> Vec<Event> {
 /// `adopt`, taking effect on chain at `effective_at`.
 fn adopt_effective(h: &mut Harness, set: u32, members: Vec<SetMember>, effective_at: Millis) -> Vec<Event> {
     let (block, chain_ref) = (h.log.len() as u64, format!("0xset:{set}:{}", h.log.len()));
-    let adoption =
-        RegistryRotationSet { set, epoch: set.into(), effective_at, quorum: true, members, block, chain_ref };
+    let adoption = RegistryRotationSet {
+        set,
+        epoch: set.into(),
+        effective_at,
+        quorum: true,
+        members,
+        block,
+        chain_ref,
+        input: None,
+    };
     h.cmd(Command::AdoptRotationSet(adoption))
 }
 
@@ -83,6 +91,9 @@ fn assign_from(h: &mut Harness, set: u32, turn: u64, member: usize, position: u1
         admin_key: key(member),
         block,
         chain_ref,
+        release: None,
+        generation: None,
+        input: None,
     }))
 }
 
@@ -280,6 +291,9 @@ fn a_key_no_set_named_seven_days_earlier_is_refused_and_the_key_in_effect_stays(
         admin_key: key(1),
         block,
         chain_ref,
+        release: None,
+        generation: None,
+        input: None,
     };
     turn_refused(&h.cmd(Command::AssignTurn(stranger.clone())), "does not name candidate");
     let unknown = RegistryTurn { set: 7, chain_ref: "0xturn:unknown".into(), ..stranger };
@@ -307,6 +321,9 @@ fn a_turn_already_over_is_credited_and_refused() {
         admin_key: key(2),
         block,
         chain_ref,
+        release: None,
+        generation: None,
+        input: None,
     };
     assert!(matches!(h.cmd(Command::AssignTurn(late)).last(), Some(Event::TurnAssigned { .. })));
     h.advance(DAY_MS);
@@ -332,7 +349,7 @@ fn drawn_turns_stand_after_rotation_turns_off_until_an_installation_ends_them() 
     assign(&mut h, turn + 1, 1, 0, TurnReason::Draw);
     h.advance_to(boundary(turn).unwrap());
     let (block, chain_ref) = (h.log.len() as u64, "0xoff".to_owned());
-    h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: false, block, chain_ref });
+    h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: false, block, chain_ref, input: None });
     // The drawn turns still name the operator: no signed rotation, and the next turn's key applies.
     let events = h.operate_as(SEEDS[0], AdminCommand::RotateOperator { address: key(2), pq_key_id: None });
     assert!(matches!(events.last(), Some(Event::AdminRejected { .. })), "{events:?}");
@@ -350,6 +367,8 @@ fn drawn_turns_stand_after_rotation_turns_off_until_an_installation_ends_them() 
         admin_pq_key_id: None,
         block,
         chain_ref,
+        release: None,
+        input: None,
     };
     let events = h.cmd(Command::InstallOperator(installation));
     assert!(matches!(events.last(), Some(Event::OperatorInstalled { .. })), "{events:?}");
@@ -420,6 +439,8 @@ fn an_election_is_refused_once_the_schedule_adopted_a_set() {
         effective_at: h.ts + NOTICE_MS,
         block,
         chain_ref,
+        release: None,
+        input: None,
     };
     refused(&h.cmd(Command::ElectOperator(election)), "whose schedule adopts rotation sets");
 }

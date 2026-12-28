@@ -100,7 +100,6 @@ pub(super) fn watcher<'a, C: WatchChain>(
     chain: C,
     settled: u64,
 ) -> Watcher<'a, C> {
-    let follower = open(copy);
     let deployment = Deployment { chain_id: DOMAIN.chain_id, vault: DOMAIN.vault };
     let state = StateFile::in_dir(&cfg.data_dir);
     let carried = state.load().unwrap().map(|kept| kept.open).unwrap_or_default();
@@ -110,7 +109,7 @@ pub(super) fn watcher<'a, C: WatchChain>(
         reread: Default::default(),
         scan: Scan::after(settled),
         checks: Checks::new(cfg.log_grace),
-        following: Following::over(follower, deployment, cfg.follow.clone()),
+        following: Following::over(open(copy), deployment, cfg.follow.clone()),
         heads: Heads::open(&cfg.data_dir.join("evidence")).unwrap(),
         state,
         matched: BTreeSet::new(),
@@ -131,6 +130,7 @@ pub(super) fn watcher<'a, C: WatchChain>(
         prover: None,
         availability: None,
         observed: None,
+        inputs: None,
     }
 }
 

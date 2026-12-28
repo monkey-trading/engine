@@ -29,6 +29,10 @@ pub struct CheckpointSection {
     /// Present, the node reads the relayer's balance each retry and warns when it runs low.
     #[serde(default)]
     pub relayer_gas: Option<RelayerGasSection>,
+    /// The vault's `InputProof` dispute contract: present, the node reads its allowed lag at each start and holds a
+    /// checkpoint that could leave out an event older than it (`sequencer::checkpoints::inputs`).
+    #[serde(default)]
+    pub input_proof: Option<Address>,
 }
 
 /// When the relayer's gas balance is low enough to warn about.

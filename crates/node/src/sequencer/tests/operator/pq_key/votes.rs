@@ -24,8 +24,19 @@ fn a_votes_activation_records_no_id_at_a_stamp_that_leaves_an_elections_rotation
     seq.trust(sample_around(clock.as_ref())).unwrap();
     let activate = AdminCommand::ActivateProtocol { version: ProtocolVersion::V108 };
     let (command_hash, chain_ref) = (command_hash(&activate), "0x04:0".to_owned());
-    let passed =
-        PassedProposal { proposal: 4, fast: false, command_hash, command: Some(activate), block: 15, chain_ref };
+    let passed = PassedProposal {
+        proposal: 4,
+        fast: false,
+        command_hash,
+        command: Some(activate),
+        block: 15,
+        chain_ref,
+        set: None,
+        yes_weight: None,
+        total_weight: None,
+        command_bytes: None,
+        input: None,
+    };
     let events = seq.sequence(Command::PassProposal(Box::new(passed))).unwrap().expect("admitted");
     let Some(Event::ProposalScheduled { applies_at, .. }) = events.last().cloned() else { panic!("{events:?}") };
 

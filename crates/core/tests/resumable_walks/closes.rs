@@ -38,7 +38,7 @@ fn close(accounts: u8, stakers: u8) -> Stepped {
 /// Mirrors a stake of one base unit for `account`.
 fn stake(h: &mut Harness, account: AccountId) {
     let (block, chain_ref) = (h.log.len() as u64, format!("0xstake:{}", h.log.len()));
-    let events = h.cmd(Command::Stake { account, amount: TokenUnits(1), block, chain_ref });
+    let events = h.cmd(Command::Stake { account, amount: TokenUnits(1), block, chain_ref, input: None });
     assert!(matches!(events[..], [Event::Staked { .. }]), "{events:?}");
 }
 

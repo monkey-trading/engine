@@ -46,6 +46,7 @@ fn a_passed_change_refused_at_the_horizon_is_held_while_the_change_behind_it_app
         members: vec![member],
         block: 11,
         chain_ref: "0x01:1".to_owned(),
+        input: None,
     };
     let events = seq.sequence(Command::AdoptRotationSet(set)).unwrap().expect("admitted");
     assert!(matches!(events.last(), Some(Event::RotationSetAdopted { .. })), "{events:?}");

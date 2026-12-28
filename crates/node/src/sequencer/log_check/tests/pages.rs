@@ -158,7 +158,19 @@ fn a_later_drawn_turn_keeps_its_boundary_after_rotation_is_turned_off() {
     let turn = other_takes_turn(&mut node);
     let (candidate, admin_key, next) = (other().candidate, other().admin_key, turn + 1);
     let (reason, block, chain_ref) = (TurnReason::Draw, 17, "0x07:0".to_owned());
-    let assignment = RegistryTurn { turn: next, set: 1, position: 0, reason, candidate, admin_key, block, chain_ref };
+    let assignment = RegistryTurn {
+        turn: next,
+        set: 1,
+        position: 0,
+        reason,
+        candidate,
+        admin_key,
+        block,
+        chain_ref,
+        release: None,
+        generation: None,
+        input: None,
+    };
     let events = node.seq.sequence(Command::AssignTurn(assignment)).unwrap().expect("admitted");
     assert!(matches!(events.last(), Some(Event::TurnAssigned { .. })), "{events:?}");
     node.turn_rotation_off();
@@ -186,6 +198,8 @@ async fn the_run_loop_withdraws_a_check_once_the_turns_end() {
         admin_pq_key_id: None,
         block: 16,
         chain_ref: "0x06:0".into(),
+        release: None,
+        input: None,
     };
     let (reply, events) = oneshot::channel();
     tx.send(Request::Submit { cmd: Command::InstallOperator(installation), reply: Some(reply) }).await.unwrap();

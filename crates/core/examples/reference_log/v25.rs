@@ -35,6 +35,7 @@ pub(crate) fn session(h: &mut Harness) {
         amount: TokenUnits(1_000),
         block: 25_000_000,
         chain_ref: "0xstake:25:0".into(),
+        input: None,
     });
     assert!(
         staked.iter().any(
@@ -47,6 +48,7 @@ pub(crate) fn session(h: &mut Harness) {
         amount: TokenUnits(1_000),
         block: 25_000_001,
         chain_ref: "0xstake:25:0".into(),
+        input: None,
     });
     assert!(
         repeat.iter().any(|e| matches!(e, Event::StakingRejected { reason: Reject::DuplicateReference, .. })),
@@ -57,6 +59,7 @@ pub(crate) fn session(h: &mut Harness) {
         amount: TokenUnits(400),
         block: 25_000_002,
         chain_ref: "0xunstake:25:0".into(),
+        input: None,
     });
     assert!(
         unstaked.iter().any(
@@ -70,6 +73,7 @@ pub(crate) fn session(h: &mut Harness) {
         amount: TokenUnits(601),
         block: 25_000_003,
         chain_ref: "0xunstake:25:1".into(),
+        input: None,
     });
     assert!(
         over.iter().any(|e| matches!(e, Event::StakingRejected { reason: Reject::InsufficientStake, .. })),

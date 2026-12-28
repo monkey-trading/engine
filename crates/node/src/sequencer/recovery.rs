@@ -338,6 +338,7 @@ impl Sequencer {
             fault_proof: cfg.fault_proof,
             sub_account_factory: cfg.sub_account_factory,
             governance_record: cfg.governance_record,
+            inputs: cfg.inputs,
             roots: roots::Roots::start(cfg.metrics.state_root.reads_refused.clone())?,
             metrics: cfg.metrics,
             gate: cfg.checkpoints.map(|sink| {

@@ -273,6 +273,7 @@ fn receipt(id: u64, beneficiary: DepositBeneficiary, amount: i64) -> DepositRece
         deposit_id: id,
         beneficiary,
         amount: Fixed::from_int(amount),
+        event: None,
     }
 }
 

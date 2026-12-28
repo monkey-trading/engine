@@ -83,6 +83,7 @@ fn receipt_reversal_never_releases_distribution_reserves_and_finality_releases_o
         deposit_id: 0,
         beneficiary: DepositBeneficiary::House,
         amount: f("500"),
+        event: None,
     };
     let deposit = engine_core::access::receipt_access_deposit(&receipt, Some(client.account));
     let evidence = access::evidence(&h, engine_core::eip712::deposit_screening_hash(&deposit), None, deposit.payer);

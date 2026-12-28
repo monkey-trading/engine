@@ -83,8 +83,9 @@ contract LivenessGasTest is LivenessTest {
         assertLt(liveGas - pqCalldata, 160_000);
         assertLt(heldGas - pqCalldata, 170_000);
         assertLt(witnessGas, 95_000);
-        // A promotion reads the vault's latest checkpoint, which the vault reads from its checkpoint store.
-        assertLt(promoteGas, 560_000);
+        // A promotion reads the vault's latest checkpoint, which the vault reads from its checkpoint store, asks the
+        // schedule's clock when it is due, and records its assignment in the schedule's input records, two new words.
+        assertLt(promoteGas, 650_000);
         // The registration under the stand-in verifier and key store: the record, the check's eligibility reads, the
         // stand-in's stored key, the vouch's two halves and the ML-DSA-65 public key in the call and the event. The
         // pinned verifier adds about 1.6M gas for the ML-DSA-65 half, and the key store about 19.3M for a key's blob

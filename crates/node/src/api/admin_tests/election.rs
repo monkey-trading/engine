@@ -35,8 +35,13 @@ impl Node {
     /// Sequences the registry's rotation switch on, then its election of `admin_key` at the
     /// earliest effective time, returning that time.
     pub(super) async fn elect(&self, admin_key: AccountId) -> Millis {
-        let on =
-            Command::SwitchRotation { enabled: true, election_cancelled: false, block: 1, chain_ref: "0xon:0".into() };
+        let on = Command::SwitchRotation {
+            enabled: true,
+            election_cancelled: false,
+            block: 1,
+            chain_ref: "0xon:0".into(),
+            input: None,
+        };
         assert_eq!(
             self.state.submit(on).await.unwrap(),
             [Event::RotationSwitched { enabled: true, election_cancelled: false }]
@@ -50,6 +55,8 @@ impl Node {
             effective_at,
             block: 2,
             chain_ref: "0xelect:0".into(),
+            release: None,
+            input: None,
         };
         let events = self.state.submit(Command::ElectOperator(election)).await.unwrap();
         assert!(matches!(events.last(), Some(Event::OperatorElected { .. })), "{events:?}");

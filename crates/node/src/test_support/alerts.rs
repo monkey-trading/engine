@@ -74,6 +74,18 @@ pub fn capture_alerts_everywhere() -> mpsc::UnboundedReceiver<Alert> {
     rx
 }
 
+/// As `capture_alerts_everywhere`, and the fields of every event that carries a `key` field arrive on the second
+/// receiver.
+pub fn capture_alerts_and_field_everywhere(
+    key: &'static str,
+) -> (mpsc::UnboundedReceiver<Alert>, mpsc::UnboundedReceiver<Alert>) {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let (field_tx, field_rx) = mpsc::unbounded_channel();
+    let subscriber = Registry::default().with(AlertLayer(tx, "alert")).with(AlertLayer(field_tx, key));
+    tracing::subscriber::set_global_default(subscriber).expect("no other global subscriber");
+    (rx, field_rx)
+}
+
 /// Collects the fields of every event that carries a `key` field, as `capture_alerts` does for alerts.
 pub fn capture_field(key: &'static str) -> (DefaultGuard, mpsc::UnboundedReceiver<Alert>) {
     keep_callsites_interested();

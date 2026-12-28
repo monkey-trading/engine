@@ -1,7 +1,8 @@
 //! The watcher's config: one TOML file, loaded and validated once at startup. It holds no key and no
 //! secret of the node's, only the deployment to watch (its chain, vault and LogHeads contract and the
-//! custody providers it reads them through), the operators whose log it follows, where alerts go and, for a
-//! watcher that proves what it finds, its own submitting account's key file and the recipient of its rewards.
+//! custody providers it reads them through), the operators whose log it follows, where alerts go, the input proof
+//! whose rules it judges each checkpoint's input counters by and, for a watcher that proves what it finds, its own
+//! submitting account's key file and the recipient of its rewards.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -31,6 +32,12 @@ pub struct WatchConfig {
     pub log_grace: Duration,
     /// The LogHeads contract of the deployment.
     pub log_heads: Address,
+    /// The deployment's `InputProof`, which the vault names among its dispute contracts. Present, the watcher judges
+    /// each checkpoint the vault accepts by the input counters its copy holds at the checkpoint's seq, against the
+    /// contracts the input proof resolves, and pages `watch_inputs_false` for each fault the input proof would strike;
+    /// with `[prove]`, it also keeps each checkpoint with the input proof and proves each fault.
+    #[serde(default)]
+    pub input_proof: Option<Address>,
     /// The deployment's chain and vault, and the RPC providers read as a strict-majority quorum: the node's
     /// own `[custody]` section, of which only `chain_id`, `vault` and `[custody.evm]`'s providers, tags,
     /// `start_block`, `max_block_range` and `rpc_timeout` are read.
@@ -149,6 +156,7 @@ impl WatchConfig {
     /// - a production build is given `danger_accept_invalid_certs`
     /// - a webhook route names no environment variable
     /// - `[prove]` names a zero fault proof contract or recipient, or a zero minimum balance
+    /// - `input_proof` is the zero address
     pub(super) fn validate(&self, allow_mock: bool) -> anyhow::Result<()> {
         ensure!(!self.data_dir.as_os_str().is_empty(), "data_dir is empty");
         ensure!(
@@ -186,6 +194,7 @@ impl WatchConfig {
                 "an alerts route takes url_env: the watcher has no delivered secrets"
             );
         }
+        ensure!(self.input_proof.is_none_or(|contract| !contract.is_zero()), "input_proof is the zero address");
         if let Some(prove) = &self.prove {
             ensure!(!prove.fault_proof.is_zero(), "prove.fault_proof is the zero address");
             ensure!(

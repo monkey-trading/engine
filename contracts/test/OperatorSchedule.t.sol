@@ -1125,13 +1125,14 @@ contract OperatorScheduleTest is ScheduleTest {
         console.log("close with the quorum carrying 100 members between keys, gas:", keyless);
         console.log("close after it below the quorum, gas:", carried);
         console.log("draw from 101 members, gas:", drawn);
-        assertLt(close, 12_000_000);
-        // Within half an Arbitrum block's 32M.
-        assertLt(again, 16_000_000);
-        assertLt(keyless, 16_000_000);
-        assertLt(carried, 16_000_000);
-        // Each draw records the drawn member's release and the source's, cold here.
-        assertLt(drawn, 500_000);
+        // Each adoption also records its set, members' arrays included, in the schedule's input records.
+        assertLt(close, 12_500_000);
+        // About half an Arbitrum block's 32M.
+        assertLt(again, 16_500_000);
+        assertLt(keyless, 16_500_000);
+        assertLt(carried, 16_500_000);
+        // Each draw records the drawn member's release and the source's, cold here, and its assignment's input record.
+        assertLt(drawn, 540_000);
     }
 
     function _cool() internal {

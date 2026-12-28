@@ -65,6 +65,7 @@ async fn account_view_and_proof_expose_pending_principal_then_finality_releases_
         deposit_id: 0,
         beneficiary: DepositBeneficiary::Trader { account: trader },
         amount: "100".parse().unwrap(),
+        event: None,
     };
     node.state
         .submit(Command::CustodyDeposit(Box::new(DepositUpdate::Credit { receipt: receipt.clone() })))

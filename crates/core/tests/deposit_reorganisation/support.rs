@@ -32,6 +32,7 @@ pub fn receipt(id: u64, block: u64, fork: u8, tx: u8, account: AccountId, amount
         deposit_id: id,
         beneficiary: DepositBeneficiary::Trader { account },
         amount: f(amount),
+        event: None,
     }
 }
 

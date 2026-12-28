@@ -24,6 +24,7 @@ pub(crate) fn session(h: &mut Harness) {
         deposit_id: 1_000_000,
         beneficiary: DepositBeneficiary::House,
         amount: f("10"),
+        event: None,
     };
     let evidence = screening_evidence(h, &original, payer, SanctionsStatus::Clear);
     let events = h.cmd(Command::AccessCustodyDeposit { receipt: original.clone(), payer: Some(payer), evidence });

@@ -446,7 +446,7 @@ pub(crate) fn replay_path_with_authorities_filling(
         && engine_core::eip712::B256::from(replay.engine.state_root()) == parent.root;
     if ended {
         replay.matches_record(parent.seq)?;
-        replay.ended_at_anchor(parent.seq, parent.root);
+        replay.ended_at_anchor(parent.seq, parent.root)?;
     }
     anchored |= ended || replay.proved_checkpoint(parent.seq) == Some(parent.root);
     ensure!(anchored, "public log is shorter than or omits the finalized vault anchor");

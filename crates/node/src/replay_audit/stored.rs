@@ -3,7 +3,7 @@
 //! the store keeps there (`StoredCheckpoint::check`). The replay has checked each entry against itself, so a match
 //! ties the store's fields to the replay. An entry at a seq the store took none at, one the vault refused for good or
 //! a checkpoint past the finalized one, is counted unposted. A checkpoint entry the log lacks that a gap's edge proved
-//! stands for one here: the store's root, prefix and stamp there must be the replay's, and its inputs digest zero.
+//! stands for one here: the store's root, prefix, inputs digest and stamp there must be the replay's.
 
 use std::fmt;
 use std::path::Path;
@@ -95,8 +95,8 @@ pub(crate) async fn check(
     Ok(StoredReport { matched, unposted: checked - matched })
 }
 
-/// Checks the store's record `stored` of a checkpoint the log lacks against the root, cumulative command prefix and
-/// stamp the replay `proved` there, and an inputs digest of zero, as no checkpoint counts one yet.
+/// Checks the store's record `stored` of a checkpoint the log lacks against the root, cumulative command prefix, inputs
+/// digest and stamp the replay `proved` there.
 /// Error cases:
 /// - a field differs, naming it and both values
 fn check_proved(stored: &StoredCheckpoint, proved: &Proved) -> anyhow::Result<()> {
@@ -104,7 +104,7 @@ fn check_proved(stored: &StoredCheckpoint, proved: &Proved) -> anyhow::Result<()
     let fields = [
         ("root", proved.root, B256::from(stored.root.0)),
         ("prefix", proved.prefix, B256::from(stored.prefix.0)),
-        ("inputs", B256::ZERO, B256::from(stored.inputs.0)),
+        ("inputs", proved.inputs, B256::from(stored.inputs.0)),
     ];
     for (field, replayed, vault) in fields {
         ensure!(

@@ -443,6 +443,7 @@ pub fn account_of(event: &Event) -> Option<AccountId> {
         | Event::AdminRejected { .. }
         | Event::InputRefused { .. }
         | Event::TraceHorizonRefused { .. }
+        | Event::MirroredInputRefused { .. }
         | Event::EmissionPeriodClosed { .. }
         | Event::EmissionPeriodsCancelled { .. }
         | Event::DistributionEpochClosed { .. }

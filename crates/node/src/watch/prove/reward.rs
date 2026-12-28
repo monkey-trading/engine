@@ -1,5 +1,6 @@
 //! The reward a strike of the watcher's claimed, collected once it is due: from when it settles, the watcher simulates
-//! and sends `FaultProof.settle`, which pays whoever the reward then names, unless anyone has paid it already. Whether
+//! and sends `settle` to the contract that holds it, `FaultProof`, or `InputProof` for an input proof's, which pays
+//! whoever the reward then names, unless anyone has paid it already. Whether
 //! it is paid is read voted, never from a receipt, and the reward is kept until a final block shows it paid, so a
 //! reorganisation that undoes the payment is settled again. A settlement waits in the contract meanwhile, so one that
 //! fails warns, is tried again after `RETRY_AFTER`, and pages nothing.
@@ -14,7 +15,7 @@ use tracing::{info, warn};
 use crate::custody::{BlockRef, Observed};
 use crate::watch::chain::WatchChain;
 use crate::watch::prove::artefact::{RewardPaid, paidCall, revert_reason, settleCall};
-use crate::watch::prove::send::{Kept, gas_limit};
+use crate::watch::prove::send::{Dispute, Kept, gas_limit};
 use crate::watch::prove::state::Reward;
 use crate::watch::prove::{Prover, RETRY_AFTER, SETTLE_GAS};
 
@@ -29,21 +30,50 @@ impl Prover {
         observed: &Observed,
         epoch: u64,
     ) -> anyhow::Result<()> {
-        let Some(reward) = self.proofs.epochs.get(&epoch).and_then(|held| held.reward.clone()) else { return Ok(()) };
-        if self.settle_after.get(&epoch).is_some_and(|after| Instant::now() < *after) {
+        self.advance_reward_of(chain, observed, epoch, Dispute::Fault).await
+    }
+
+    /// `advance_reward` for the reward of `epoch` that `dispute`'s proofs claimed.
+    /// Error cases:
+    /// - the progress cannot be kept (`ProgressUnsaved`)
+    pub(super) async fn advance_reward_of(
+        &mut self,
+        chain: &impl WatchChain,
+        observed: &Observed,
+        epoch: u64,
+        dispute: Dispute,
+    ) -> anyhow::Result<()> {
+        let Some(reward) = self.reward_held(epoch, dispute) else { return Ok(()) };
+        if self.settle_after.get(&(dispute, epoch)).is_some_and(|after| Instant::now() < *after) {
             return Ok(());
         }
-        match self.collect(chain, observed, epoch, &reward).await {
+        match self.collect(chain, observed, (epoch, dispute), &reward).await {
             Ok(next) => {
-                self.epoch(epoch).reward = next;
+                *self.reward_slot(epoch, dispute) = next;
                 self.save()
             }
             Err(e) if e.is::<super::ProgressUnsaved>() => Err(e),
             Err(e) => {
                 warn!(epoch, "signer epoch {epoch}'s reward could not be collected; it is tried again: {e:#}");
-                self.settle_after.insert(epoch, Instant::now() + RETRY_AFTER);
+                self.settle_after.insert((dispute, epoch), Instant::now() + RETRY_AFTER);
                 Ok(())
             }
+        }
+    }
+
+    /// The reward of `epoch` that `dispute`'s proofs claimed, while it is owed.
+    fn reward_held(&self, epoch: u64, dispute: Dispute) -> Option<Reward> {
+        match dispute {
+            Dispute::Fault => self.proofs.epochs.get(&epoch).and_then(|held| held.reward.clone()),
+            Dispute::Inputs => self.proofs.inputs.get(&epoch).and_then(|held| held.reward.clone()),
+        }
+    }
+
+    /// Where the reward of `epoch` that `dispute`'s proofs claimed is kept, made when first asked for.
+    fn reward_slot(&mut self, epoch: u64, dispute: Dispute) -> &mut Option<Reward> {
+        match dispute {
+            Dispute::Fault => &mut self.epoch(epoch).reward,
+            Dispute::Inputs => &mut self.proofs.inputs.entry(epoch).or_default().reward,
         }
     }
 
@@ -56,7 +86,7 @@ impl Prover {
         &mut self,
         chain: &impl WatchChain,
         observed: &Observed,
-        epoch: u64,
+        (epoch, dispute): (u64, Dispute),
         reward: &Reward,
     ) -> anyhow::Result<Option<Reward>> {
         if let Some(finalized) = observed.finalized
@@ -70,13 +100,13 @@ impl Prover {
             return Ok(None);
         }
         if let Some(sent) = &reward.settle {
-            let receipt = match self.pending(chain, observed, epoch, sent, false).await? {
+            let receipt = match self.pending(chain, observed, epoch, sent, None).await? {
                 // A replacement signed while it waits is kept in the reward's place.
-                Kept::Waiting => return Ok(self.proofs.epochs.get(&epoch).and_then(|held| held.reward.clone())),
+                Kept::Waiting => return Ok(self.reward_held(epoch, dispute)),
                 Kept::Used(landed) => landed,
                 Kept::Blocked => {
                     self.orphan(sent);
-                    self.epoch(epoch).reward = Some(Reward { settle: None, ..reward.clone() });
+                    *self.reward_slot(epoch, dispute) = Some(Reward { settle: None, ..reward.clone() });
                     anyhow::bail!(
                         "the settlement's transaction {} waited behind a nonce no transaction holds",
                         sent.hash
@@ -86,7 +116,7 @@ impl Prover {
             let paid = self.paid(chain, observed.at, reward, epoch).await?;
             // Paid or not, its transaction is done with: a payment is waited on until final, and another is signed if
             // none is shown.
-            self.epoch(epoch).reward = Some(Reward { settle: None, ..reward.clone() });
+            *self.reward_slot(epoch, dispute) = Some(Reward { settle: None, ..reward.clone() });
             if !paid {
                 anyhow::bail!("the settlement's transaction {} used its nonce but paid nothing", sent.hash);
             }
@@ -124,7 +154,7 @@ impl Prover {
         let gas = gas_limit(chain, from_to, input.clone(), SETTLE_GAS, 0).await;
         let sent = self.sign(chain, observed.at, reward.fault_proof, input, gas).await?;
         let kept = Reward { settle: Some(sent.clone()), ..reward.clone() };
-        self.epoch(epoch).reward = Some(kept.clone());
+        *self.reward_slot(epoch, dispute) = Some(kept.clone());
         self.save()?;
         match self.broadcast(chain, &sent).await {
             Ok(()) => info!(epoch, transaction = %sent.hash, "the reward's settlement is sent"),

@@ -57,9 +57,15 @@ fn draw_turn(
     members.extend_from_slice(others);
     let effective_at = clock.now_ms() + NOTICE_MS;
     let (block, chain_ref) = (12, "0x02:0".to_owned());
-    let adoption = RegistryRotationSet { set: 1, epoch: 1, effective_at, quorum: true, members, block, chain_ref };
-    let switch =
-        Command::SwitchRotation { enabled: true, election_cancelled: false, block: 11, chain_ref: "0x01:0".into() };
+    let adoption =
+        RegistryRotationSet { set: 1, epoch: 1, effective_at, quorum: true, members, block, chain_ref, input: None };
+    let switch = Command::SwitchRotation {
+        enabled: true,
+        election_cancelled: false,
+        block: 11,
+        chain_ref: "0x01:0".into(),
+        input: None,
+    };
     for cmd in [switch, Command::AdoptRotationSet(adoption)] {
         let events = seq.sequence(cmd).unwrap().expect("admitted");
         assert!(!events.iter().any(|event| matches!(event, Event::ElectionRejected { .. })), "{events:?}");
@@ -69,7 +75,19 @@ fn draw_turn(
     clock.advance(Duration::from_millis((begins - 3_600_000 - clock.now_ms()) as u64));
     seq.trust(sample_around(clock.as_ref())).unwrap();
     let (reason, block, chain_ref) = (TurnReason::Draw, 13, "0x03:0".to_owned());
-    let assignment = RegistryTurn { turn, set: 1, position: 0, reason, candidate, admin_key: member, block, chain_ref };
+    let assignment = RegistryTurn {
+        turn,
+        set: 1,
+        position: 0,
+        reason,
+        candidate,
+        admin_key: member,
+        block,
+        chain_ref,
+        release: None,
+        generation: None,
+        input: None,
+    };
     let events = seq.sequence(Command::AssignTurn(assignment)).unwrap().expect("admitted");
     assert!(matches!(events.last(), Some(Event::TurnAssigned { .. })), "{events:?}");
     seq.flush().unwrap();

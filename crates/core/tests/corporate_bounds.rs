@@ -9,6 +9,7 @@ mod common;
 
 use common::close_spread::trade;
 use common::events::only_fill;
+use common::mirrors::passed;
 use common::weekend::{client, genesis_at, globex, period, withdraw};
 use common::{AAPL, Client, Harness, f, ny};
 use engine_core::Fixed;
@@ -16,7 +17,7 @@ use engine_core::command::{AdminCommand, Command};
 use engine_core::corporate::{Adjustment, CappedDividend, CorporateAction, CorporateBounds, LAUNCH_CORPORATE_BOUNDS};
 use engine_core::emissions::TokenUnits;
 use engine_core::event::Event;
-use engine_core::governance::{GovernanceConfig, PassedProposal, VotedChange, command_hash};
+use engine_core::governance::{GovernanceConfig, VotedChange, command_hash};
 use engine_core::listing_bounds::ListingNotice;
 use engine_core::market::{MarketSpec, PriceRules};
 use engine_core::operator_bounds::{NOTICE_MS, OperatorBounds, ParamsNotice};
@@ -125,11 +126,17 @@ fn govern(h: &mut Harness) {
         members: vec![member],
         block: 1,
         chain_ref: "0xset:1".into(),
+        input: None,
     };
     let events = h.cmd(Command::AdoptRotationSet(set));
     assert!(events.iter().any(|e| matches!(e, Event::RotationSetAdopted { .. })), "{events:?}");
-    let switch =
-        Command::SwitchRotation { enabled: true, election_cancelled: false, block: 2, chain_ref: "0xon".into() };
+    let switch = Command::SwitchRotation {
+        enabled: true,
+        election_cancelled: false,
+        block: 2,
+        chain_ref: "0xon".into(),
+        input: None,
+    };
     assert!(h.cmd(switch).iter().any(|e| matches!(e, Event::RotationSwitched { .. })));
 }
 
@@ -198,14 +205,7 @@ fn while_votes_govern_only_a_passed_vote_schedules_a_corporate_action() {
     let action = CorporateAction { id: "voted".into(), market: AAPL, previous_close, ex_open, adjustment };
     let voted = AdminCommand::ScheduleCorporateAction(action);
     let (block, chain_ref) = (h.log.len() as u64, "0xvote:1".to_string());
-    let passed = PassedProposal {
-        proposal: 1,
-        fast: false,
-        command_hash: command_hash(&voted),
-        command: Some(voted.clone()),
-        block,
-        chain_ref,
-    };
+    let passed = passed(1, false, command_hash(&voted), Some(voted.clone()), block, chain_ref);
     let events = h.cmd(Command::PassProposal(Box::new(passed)));
     assert!(matches!(events.last(), Some(Event::ProposalScheduled { proposal: 1, .. })), "{events:?}");
     h.advance(NOTICE_MS);
@@ -473,8 +473,7 @@ fn a_passed_vote_schedules_a_split_on_short_notice_but_never_within_two_trading_
     for (proposal, command) in [(2, &split), (3, &dividend)] {
         let (block, chain_ref) = (h.log.len() as u64, format!("0xvote:{proposal}"));
         let command_hash = command_hash(command);
-        let passed =
-            PassedProposal { proposal, fast: false, command_hash, command: Some(command.clone()), block, chain_ref };
+        let passed = passed(proposal, false, command_hash, Some(command.clone()), block, chain_ref);
         let events = h.cmd(Command::PassProposal(Box::new(passed)));
         assert!(matches!(events.last(), Some(Event::ProposalScheduled { .. })), "{events:?}");
     }

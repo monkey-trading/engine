@@ -641,7 +641,7 @@ Trading continues.
 | `custody_head_stale` | Critical | An endpoint's newest block is old, so its head is not advancing. | The provider, or the chain itself, has stopped. |
 | `custody_finality_stalled` | Critical | The `finalized` block has stopped advancing while the head moves. | The chain's finality has stalled, or every provider's view of it has. Withdrawals are slow, but nothing is lost. |
 | `custody_connect_failed` | Critical | At start, the custody adapter could not connect. | Follow [Restart and recovery](restart-and-recovery.md). |
-| `deposit_rejected`, `custody_deposit_rejected`, `house_deposit_rejected`, `deposit_unrepresentable`, `deposit_reversed` | Critical | A deposit was not credited, or the quorum proved that a credited deposit was reversed. | Read the `reason`. None of these can be fixed on the trading server. Call the owner. `deposit_reversed` debits the account once, except for a receipt that moved to its replacement in the same command, whose cash nets out. A reversed deposit that the chain includes again is credited again, less some write-offs, at most the deposit's principal. Those are the write-offs against the account since the reversal that no other returning deposit has repaid. The custody watcher may be moving a reorganisation's deposits one at a time when a protocol activation to V83 or later ([version list](../../crates/core/src/protocol/versions.rs)) applies. The activation can then raise one `custody_deposit_rejected` with reason `conflicting_receipt` for that move or credit. The watcher's next poll moves the deposits together. If the trading server's log then shows `reorganisation moved its receipts together` and no balance changed, nothing more is needed. |
+| `deposit_rejected`, `custody_deposit_rejected`, `house_deposit_rejected`, `deposit_unrepresentable`, `deposit_reversed` | Critical | A deposit was not credited, or the quorum proved that a credited deposit was reversed. | Read the `reason`. None of these can be fixed on the trading server. Call the owner. `deposit_reversed` debits the account once, except for a receipt that moved to its replacement in the same command, whose cash nets out. A reversed deposit that the chain includes again is credited again, less some write-offs, at most the deposit's principal. Those are the write-offs against the account since the reversal that no other returning deposit has repaid. The custody watcher may be moving a reorganisation's deposits one at a time when a protocol activation to V83 or later ([version list](../../crates/core/src/protocol/versions.rs)) applies. The activation can then raise one `custody_deposit_rejected` with reason `conflicting_receipt` for that move or credit. The watcher's next poll moves the deposits together. If the trading server's log then shows `reorganisation moved its receipts together` and no balance changed, nothing more is needed. The reason `invalid_receipt_event` on `custody_deposit_rejected` means that the receipt lacks its vault event, which the engine needs in order to count the deposit. The custody watcher then raises `custody_chain_inconsistent`, and retries the receipt at every poll. It credits no later deposit meanwhile. This is not expected. |
 
 The `quorum` field of a custody quorum alert names the reader whose quorum was lost. The deposit
 watcher's quorum, `quorum=custody`, feeds credits and checkpoints, so its loss is Critical and
@@ -727,7 +727,7 @@ cargo test -p engine-node --lib rpc_budget -- --ignored --nocapture --test-threa
 
 | Reader (interval) | Calls per provider per read | Per day, per provider |
 | --- | --- | --- |
-| Deposit watcher (15 s, `custody.evm.poll_interval`) | 21 | 120,960 |
+| Deposit watcher (15 s, `custody.evm.poll_interval`) | 26 | 149,760 |
 | Liveness rule's chain read (35 s, a quarter of the heartbeat interval, operator in a turn) | 18 | 44,434 |
 | Liveness rule's member list (70 s, the first chain read a minute after the last list, operator in a turn) | 10 | 12,343 |
 | Log-head read-back (every 17.5 s while a turn names the operator) | 6 | 29,623 |
@@ -741,13 +741,28 @@ cargo test -p engine-node --lib rpc_budget -- --ignored --nocapture --test-threa
 | Seed relay (60 s, every member) | 11 to 12 | 17,000 |
 | Operator list (60 s, only with `registry.lens`) | about 14 to 24 | up to 35,000 |
 
-The watcher's 21 calls a poll are 12 block headers, 6 `eth_call`, 2 `eth_getLogs` and one
-`eth_chainId`, however many blocks the poll adds:
+While a turn names the operator, the watcher makes 26 calls a poll, however many blocks the poll
+adds. They are 13 block headers, 10 `eth_call`, 2 `eth_getLogs` and one `eth_chainId`.
+
+Five of the `eth_call` read how many events each mirrored contract has emitted by the staking
+window's last block. The watcher checks that each count matches the events that it has mirrored.
+Those contracts are the staking contract, the registry, the schedule, the parameter vote and the
+fault proof. The harness configures all five, as the release configurations do.
+
+Before the registry names a schedule, the watcher makes 28 calls a poll. Its two extra `eth_call`
+read the schedule that the registry names. One finds the turn by which the registry would name the
+operator. The other checks the schedule's governance record, which the watcher reads only once the
+registry names the configured schedule.
+
+The 13 headers are these:
 
 - Six headers are the two finality tags, each read with the head and voted at a common height.
-- The other six are the finalised frontier, the scanned boundary read again and the deposit window's
-  last block. They are also the staking frontier, the staking window's last block, and the staking
-  range read's binding to it.
+- Two headers are the deposit window's last block. The first is read with the window's deposits,
+  for its hash. The second is read on its own, for its time, while the vault counts its deposits,
+  as the release's vault does. That time bounds the age of any deposit that the scan has not read
+  yet, and the checkpoint hold for the input counters uses it.
+- The other five are the finalised frontier and the scanned boundary read again. They are also the
+  staking frontier, the staking window's last block, and the staking range read's binding to it.
 
 The watcher reads no header for each block. A block's hash commits to every block below it. The
 boundary's header, read again each poll, therefore detects any reorganisation of the blocks that the
@@ -813,16 +828,16 @@ Per provider account, a day's load is the current operator's readers plus the ot
 - **Each member's readers** are the liveness caller, the follow stints, the fixer and the seed
   relay.
 
-While a turn names the operator, the harness counts 780,082 calls a day before the seed relays and
+While a turn names the operator, the harness counts 808,882 calls a day before the seed relays and
 the operator list:
 
-- 437,506 `eth_call`
-- 259,001 `eth_getBlockByNumber`
+- 460,546 `eth_call`
+- 264,761 `eth_getBlockByNumber`
 - 71,767 `eth_chainId`
 - 11,520 `eth_getLogs`
 - 288 `eth_getBalance`
 
-The three seed relays add about 51,000, so the account sees about 831,000 calls a day, about 10 a
+The three seed relays add about 51,000, so the account sees about 860,000 calls a day, about 10 a
 second on average. The costs below count the seed relays' calls at the price of an `eth_call`.
 
 The seed relays' fork watch adds one `eth_call` to each provider a poll. That is about 4,300 a day
@@ -835,31 +850,32 @@ Before the registry names a schedule, no turn names the operator, and members ru
 - **The log-head poster** reads the posted head, and whether a turn names the operator, every 30 s.
   It also reads every second from just before each turn's boundary, for 30 s and its trusted time
   sample's width. That is about 36 reads, of 6 and 7 calls.
-- **The harness counts** 295,956 calls a day for three trading servers then, and about 346,000 with
+- **The harness counts** 336,276 calls a day for three trading servers then, and about 387,000 with
   the seed relays.
 
 | Provider | Published limit | The load against it | Result |
 | --- | --- | --- | --- |
-| Alchemy | Free: 30,000,000 compute units a month and 300 a second. Pay as you go: $0.525 per million compute units and 10,000 a second ([pricing plans](https://www.alchemy.com/docs/reference/pricing-plans)). `eth_getBlockByNumber` costs 20, `eth_call` 26, `eth_getLogs` 60 and `eth_chainId` 0 ([compute unit costs](https://www.alchemy.com/docs/reference/compute-unit-costs)) | About 19 million units a day, 557 million a month, and about 215 a second on average | The free tier does not fit. Pay as you go fits, at about $293 a month. |
-| Infura | Free: 3,000,000 credits a day and 500 a second. Developer: 15,000,000 a day for $50 a month. Team: 75,000,000 a day for $225 a month ([pricing](https://docs.infura.io/get-started/pricing/), [plans](https://www.infura.io/pricing)). `eth_getBlockByNumber`, `eth_call` and `eth_getBalance` cost 80 credits, `eth_getLogs` 255 and `eth_chainId` 5 ([credit costs](https://docs.infura.io/get-started/pricing/credit-cost/)) | About 63 million credits a day | Team fits, at $225 a month, using 84% of its daily credits. The operator list's reads, when `registry.lens` is set, take it to about 88%. |
-| dRPC | Free: 210,000,000 compute units per 30 days, with a dynamic limit of about 2,100 compute units a second ([free plan, 2025-05-13](https://blog.drpc.org/upcoming-changes-to-drpcs-free-plan-effective-june-1-2025/)). Pay as you go: 20 units a request, $6 per million requests ([flat pricing, 2025-05-29](https://blog.drpc.org/announcing-flat-pricing-simple-transparent-fair/)) | About 499 million units per 30 days, 25 million requests | The free tier does not fit. Pay as you go fits, at about $150 a month. |
+| Alchemy | Free: 30,000,000 compute units a month and 300 a second. Pay as you go: $0.525 per million compute units and 10,000 a second ([pricing plans](https://www.alchemy.com/docs/reference/pricing-plans)). `eth_getBlockByNumber` costs 20, `eth_call` 26, `eth_getLogs` 60 and `eth_chainId` 0 ([compute unit costs](https://www.alchemy.com/docs/reference/compute-unit-costs)) | About 19 million units a day, 579 million a month, and about 223 a second on average | The free tier does not fit. Pay as you go fits, at about $304 a month. |
+| Infura | Free: 3,000,000 credits a day and 500 a second. Developer: 15,000,000 a day for $50 a month. Team: 75,000,000 a day for $225 a month ([pricing](https://docs.infura.io/get-started/pricing/), [plans](https://www.infura.io/pricing)). `eth_getBlockByNumber`, `eth_call` and `eth_getBalance` cost 80 credits, `eth_getLogs` 255 and `eth_chainId` 5 ([credit costs](https://docs.infura.io/get-started/pricing/credit-cost/)) | About 65 million credits a day | Team fits, at $225 a month, using 87% of its daily credits. The operator list's reads, when `registry.lens` is set, take it to about 91%. |
+| dRPC | Free: 210,000,000 compute units per 30 days, with a dynamic limit of about 2,100 compute units a second ([free plan, 2025-05-13](https://blog.drpc.org/upcoming-changes-to-drpcs-free-plan-effective-june-1-2025/)). Pay as you go: 20 units a request, $6 per million requests ([flat pricing, 2025-05-29](https://blog.drpc.org/announcing-flat-pricing-simple-transparent-fair/)) | About 516 million units per 30 days, 26 million requests | The free tier does not fit. Pay as you go fits, at about $155 a month. |
 | PublicNode | None published ([publicnode.com](https://www.publicnode.com/)) | | Cannot be budgeted. A free public endpoint can limit any client without notice, so it counts as a provider that may fail, never as one the quorum can rest on. |
 
 Check each limit on the provider's page before relying on it, because they change.
 
-**What fits.** The cheapest set that carries the load with room to spare costs about $375 a month.
+**What fits.** The cheapest set that carries the load with room to spare costs about $380 a month.
 It is dRPC on pay as you go and Infura's Team plan, with PublicNode as the third provider.
 
-- **Infura's plan** leaves about 16% of its daily credits spare, or 12% with the operator list. A
+- **Infura's plan** leaves about 13% of its daily credits spare, or 9% with the operator list. A
   provider past its daily limit fails every read until the day resets.
-- **Alchemy on pay as you go,** in Infura's place, costs about $443 a month with dRPC, and has no
+- **Alchemy on pay as you go,** in Infura's place, costs about $459 a month with dRPC, and has no
   daily limit.
 - **The quorum rests on the two paid providers,** and loses its majority whenever either of them
   fails. A second paid provider in the third seat costs more, and keeps a provider's failure from
   pausing crediting.
 
-Before a schedule is named, the load fits dRPC's free tier with 1% to spare, Infura's Team plan, or
-Alchemy on pay as you go at about $125 a month.
+Before a schedule is named, the load fits Infura's Team plan. It also fits dRPC on pay as you go,
+at about $70 a month, and Alchemy on pay as you go, at about $143 a month. It exceeds dRPC's free
+tier by about 11%.
 
 The timelock names the schedule in
 [Deploy the rotation contracts](deploy-and-rollback.md#deploy-the-rotation-contracts), before
@@ -871,8 +887,8 @@ not a configuration change.
 
 **What would lower it further.**
 
-- **The deposit watcher's 21 calls a poll** do not grow with the chain. `custody.evm.poll_interval`
-  therefore trades 120,960 calls a day at 15 s against a deposit credited up to one interval after
+- **The deposit watcher's 26 calls a poll** do not grow with the chain. `custody.evm.poll_interval`
+  therefore trades 149,760 calls a day at 15 s against a deposit credited up to one interval after
   its block is two blocks deep.
 - **The rule and the callers,** 123,428 calls a day between them, read four times a heartbeat
   interval, every 35 s at 140 s. That gives a caller four chances to witness each slot.

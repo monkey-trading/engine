@@ -158,6 +158,7 @@ fn receipt(id: u64, block: u64, fork: u8, beneficiary: AccountId, tx: u64) -> De
         deposit_id: id,
         beneficiary: DepositBeneficiary::Trader { account: beneficiary },
         amount: Fixed::from_int(10),
+        event: None,
     }
 }
 

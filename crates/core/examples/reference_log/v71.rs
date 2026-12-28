@@ -32,7 +32,8 @@ pub(crate) fn session(h: &mut Harness) {
     assert_eq!(h.engine.protocol_version(), ProtocolVersion::V71);
 
     let (block, chain_ref) = (71_000_000, "0xrotation:71:0".to_owned());
-    let events = h.cmd(Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref });
+    let events =
+        h.cmd(Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref, input: None });
     assert!(matches!(events.last(), Some(Event::RotationSwitched { .. })), "{events:?}");
     let members = [
         (MEMBERS[0], Client::new(MEMBER_SEEDS[0]).account),
@@ -43,7 +44,8 @@ pub(crate) fn session(h: &mut Harness) {
     .map(|(candidate, admin_key)| SetMember { candidate, admin_key, admin_pq_key_id: None, weight: TokenUnits(1) })
     .collect();
     let (block, chain_ref, effective_at) = (71_000_010, "0xset:71:0".to_owned(), h.ts + 60_000);
-    let adoption = RegistryRotationSet { set: 3, epoch: 71, effective_at, quorum: true, members, block, chain_ref };
+    let adoption =
+        RegistryRotationSet { set: 3, epoch: 71, effective_at, quorum: true, members, block, chain_ref, input: None };
     let events = h.cmd(Command::AdoptRotationSet(adoption));
     assert!(matches!(events.last(), Some(Event::RotationSetAdopted { set: 3, .. })), "{events:?}");
 
@@ -60,6 +62,9 @@ pub(crate) fn session(h: &mut Harness) {
         admin_key: Client::new(MEMBER_SEEDS[0]).account,
         block: 71_000_020,
         chain_ref: "0xturn:71:0".into(),
+        release: None,
+        generation: None,
+        input: None,
     };
     let events = h.cmd(Command::AssignTurn(drawn.clone()));
     assert!(matches!(events.last(), Some(Event::TurnAssigned { .. })), "{events:?}");

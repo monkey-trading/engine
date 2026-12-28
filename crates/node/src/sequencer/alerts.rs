@@ -250,6 +250,16 @@ pub(super) fn alert_on(event: &Event) {
         Event::StakingRejected { account, amount, chain_ref, reason } => {
             error!(alert = "staking_rejected", %account, %amount, chain_ref, ?reason, "staking event not mirrored");
         }
+        // A mirrored event refused before it acted leaves its contract's count where it was: the node named a gap, a
+        // repeat or another order, or fields its record cannot be rebuilt from, and the staking mirror stalls behind it.
+        Event::MirroredInputRefused { source, chain_ref, reason } => {
+            error!(
+                alert = "mirrored_input_refused",
+                ?source,
+                chain_ref,
+                "mirrored event refused before it acted: {reason}"
+            );
+        }
         // A finalised registry event the engine will not mirror leaves the operator key diverged
         // from the registry, and stalls the staking mirror behind it.
         Event::ElectionRejected { chain_ref, reason } => {

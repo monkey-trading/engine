@@ -70,6 +70,7 @@ fn a_historical_staking_seal_needs_its_own_authorized_checkpoint_signer() {
         amount: engine_core::emissions::TokenUnits(1),
         block: 1,
         chain_ref: "old-stake".into(),
+        input: None,
     };
     entry.seal = Some(historical.seal_command(domain, command_link(origin.link, &entry).unwrap()));
     origin.command(&entry, ProtocolVersion::V25).unwrap();

@@ -1,23 +1,32 @@
 //! The state roots a watcher asks the replica for at seqs of its choosing: a posted checkpoint may name a command
-//! the copy holds no checkpoint entry for, and the state after it is only there as the replay passes it.
+//! the copy holds no checkpoint entry for, and the state after it is only there as the replay passes it. Each is taken
+//! with the inputs digest there and its preimage, the engine's input counters.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use engine_core::eip712::B256;
 
 use crate::sequencer::replay::LiveReplay;
+use crate::sequencer::replay::gaps::{Counters, counters_of};
 
 /// The state roots a watcher asks the replica for at seqs of its choosing.
 #[derive(Default)]
 pub(super) struct Rooted {
     pub(super) wanted: BTreeSet<u64>,
     pub(super) taken: BTreeMap<u64, B256>,
+    /// The inputs digest the replica took with each root in `taken`, and its preimage.
+    pub(super) taken_inputs: BTreeMap<u64, B256>,
+    pub(super) taken_counters: BTreeMap<u64, Counters>,
     /// The root of the first checkpoint entry the replica verified at each seq, which it keeps for good: a posting
     /// judged long after the entry left the replica's window still finds it.
     pub(super) entries: BTreeMap<u64, B256>,
     /// The same entries, those that are v3, without their signatures: what a watcher compares the vault's stored
     /// fields with.
     pub(super) checkpoints: BTreeMap<u64, crate::log::Checkpoint>,
+    /// The inputs digest after each entry's command and its preimage, both kept for good as `entries` is: a posting
+    /// that lands after its seq was released is still judged on them.
+    pub(super) entry_inputs: BTreeMap<u64, B256>,
+    pub(super) entry_counters: BTreeMap<u64, Counters>,
 }
 
 impl LiveReplay {
@@ -45,10 +54,15 @@ impl LiveReplay {
         self.rooted.wanted.insert(seq);
     }
 
-    /// Records the root of `checkpoint`, an entry the replay has verified against its own state.
+    /// Records the root of `checkpoint`, an entry the replay has verified against its own state, and the inputs digest
+    /// there.
     pub(super) fn record_entry_root(&mut self, checkpoint: &crate::log::Checkpoint) {
         if let Ok(root) = checkpoint.root.parse() {
             self.rooted.entries.entry(checkpoint.seq).or_insert(root);
+            let inputs = self.replay.engine.inputs_digest();
+            self.rooted.entry_inputs.entry(checkpoint.seq).or_insert(inputs);
+            let counters = counters_of(&self.replay.engine);
+            self.rooted.entry_counters.entry(checkpoint.seq).or_insert(counters);
             if checkpoint.v3.is_some() {
                 let unsigned =
                     crate::log::Checkpoint { signature: String::new(), pq_signature: None, ..checkpoint.clone() };
@@ -65,13 +79,16 @@ impl LiveReplay {
         }
     }
 
-    /// Lets go of what was kept for `seq`: its link, checkpoint and root, once its posting has settled.
+    /// Lets go of what was kept for `seq`: its link, checkpoint and taken root, once its posting has settled. A
+    /// checkpoint entry's root, inputs digest and input counters stay.
     pub(crate) fn release(&mut self, seq: u64) {
         self.retained.keeping.remove(&seq);
         self.retained.kept.remove(&seq);
         self.retained.kept_checkpoints.remove(&seq);
         self.rooted.wanted.remove(&seq);
         self.rooted.taken.remove(&seq);
+        self.rooted.taken_inputs.remove(&seq);
+        self.rooted.taken_counters.remove(&seq);
     }
 
     /// The root `want_root` or `keep_rooted` took at `seq`, never a checkpoint entry's.
@@ -89,6 +106,22 @@ impl LiveReplay {
         taken.or_else(|| self.replay.proved_checkpoint(seq))
     }
 
+    /// The inputs digest after the command at `seq`, where `root_at` gives a root: as the replica held it at a
+    /// checkpoint entry of the copy, took it with its root (`want_root`), or took it where a gap's edge proved a
+    /// checkpoint entry the copy lacks stood (`Replay::proved`), which it keeps for good as it does an entry's.
+    pub(crate) fn inputs_at(&self, seq: u64) -> Option<B256> {
+        let entry = self.rooted.entry_inputs.get(&seq).copied();
+        let taken = entry.or_else(|| self.rooted.taken_inputs.get(&seq).copied());
+        taken.or_else(|| self.replay.proved(seq).map(|proved| proved.inputs))
+    }
+
+    /// The input counters after the command at `seq`, the preimage of `inputs_at`'s digest, where the replica holds them.
+    pub(crate) fn counters_at(&self, seq: u64) -> Option<Counters> {
+        let entry = self.rooted.entry_counters.get(&seq).copied();
+        let taken = entry.or_else(|| self.rooted.taken_counters.get(&seq).copied());
+        taken.or_else(|| self.replay.proved(seq).map(|proved| proved.counters))
+    }
+
     /// The first v3 checkpoint entry the replica verified at `seq`, without its signatures.
     pub(crate) fn verified_checkpoint(&self, seq: u64) -> Option<&crate::log::Checkpoint> {
         self.rooted.checkpoints.get(&seq)
@@ -97,6 +130,8 @@ impl LiveReplay {
     /// Drops the root taken at `seq`, once judged.
     pub(crate) fn forget_root(&mut self, seq: u64) {
         self.rooted.taken.remove(&seq);
+        self.rooted.taken_inputs.remove(&seq);
+        self.rooted.taken_counters.remove(&seq);
         self.rooted.wanted.remove(&seq);
     }
 
@@ -107,9 +142,11 @@ impl LiveReplay {
     }
 
     /// Takes the state root as the entries applied so far leave it, as the command at `seq`'s, beside the last
-    /// checkpoint's version (`tip_root`).
+    /// checkpoint's version (`tip_root`), with the inputs digest there.
     pub(super) fn take_root(&mut self, seq: u64) {
         let root = self.tip_root();
         self.rooted.taken.insert(seq, root);
+        self.rooted.taken_inputs.insert(seq, self.replay.engine.inputs_digest());
+        self.rooted.taken_counters.insert(seq, counters_of(&self.replay.engine));
     }
 }

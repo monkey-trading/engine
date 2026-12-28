@@ -32,6 +32,8 @@ mod chain;
 mod credit;
 pub(crate) mod cursor;
 mod evm;
+mod input_proof;
+pub(crate) use input_proof::{input_lag, warn_unconfigured as warn_input_proof_unconfigured};
 pub(crate) mod minter;
 mod mock_frontier;
 pub(crate) mod pending;
@@ -51,8 +53,12 @@ pub(crate) use record::RecordReader;
 mod registry;
 mod release_reads;
 pub(crate) use release_reads::ReleaseReader;
+mod provable;
 mod rpc;
+pub(crate) use provable::{Provable, ProvableSources, STALE_AFTER as SOURCES_STALE_AFTER};
 pub(crate) use rpc::transactions::Receipt;
+mod scan_time;
+pub(crate) use scan_time::ScanTime;
 pub(crate) mod staking;
 mod staking_terms;
 pub(crate) use crate::custody::evm::VaultReader;
@@ -183,13 +189,38 @@ async fn read_final<R: crate::custody::evm::VaultReader + Sync>(
 /// Error cases:
 /// - `admit` refuses the identity
 /// - see `ContractQuorum::read`
-async fn read_final_on<R: crate::custody::evm::VaultReader + Sync>(
+pub(in crate::custody) async fn read_final_on<R: crate::custody::evm::VaultReader + Sync>(
     quorum: &Quorum<R>,
     admit: impl FnOnce(&crate::custody::evm::VaultIdentity) -> anyhow::Result<()>,
     calls: impl FnOnce(u64) -> Vec<(&'static str, Address, Bytes)>,
 ) -> anyhow::Result<(crate::custody::evm::BlockRef, u64, Vec<Bytes>)> {
     admit(&quorum.identity().await?)?;
-    let block = quorum.finality().await?.tagged.context("custody providers name no final block")?;
+    let finality = quorum.finality().await?;
+    read_tagged_on(quorum, finality, calls).await
+}
+
+/// `read_final_on`'s reads at the block the withdrawal-finality tag names, which no reorganisation moves, for a read
+/// the providers' credit tag may name too new a block for.
+/// Error cases:
+/// - see `ContractQuorum::read`
+pub(in crate::custody) async fn read_released_on<R: crate::custody::evm::VaultReader + Sync>(
+    quorum: &Quorum<R>,
+    calls: impl FnOnce(u64) -> Vec<(&'static str, Address, Bytes)>,
+) -> anyhow::Result<(crate::custody::evm::BlockRef, u64, Vec<Bytes>)> {
+    quorum.identity().await?;
+    let finality = quorum.withdrawal_finality().await?;
+    read_tagged_on(quorum, finality, calls).await
+}
+
+/// `calls` at the block `finality`'s tag names, with that block's time.
+/// Error cases:
+/// - the tag names no block, or a read lacks a quorum
+async fn read_tagged_on<R: crate::custody::evm::VaultReader + Sync>(
+    quorum: &Quorum<R>,
+    finality: crate::custody::evm::Finality,
+    calls: impl FnOnce(u64) -> Vec<(&'static str, Address, Bytes)>,
+) -> anyhow::Result<(crate::custody::evm::BlockRef, u64, Vec<Bytes>)> {
+    let block = finality.tagged.context("custody providers name no final block")?;
     let header = quorum.headers(block.number, block.number).await?;
     let time = header.first().filter(|link| link.hash == block.hash).context("the final block's header")?.timestamp;
     let calls = calls(time);
@@ -219,10 +250,17 @@ impl Custody {
         self
     }
 
-    /// Publishes each governance record the deposit watcher reads to `published`, which the sequencer holds.
-    pub(crate) fn with_governance_record(mut self, published: Option<watch::Sender<GovernanceRecord>>) -> Self {
+    /// Publishes each governance record the deposit watcher reads to `published`, and what the input hold reads to
+    /// `inputs`, the block time its deposit scan has read through and the input proof's sources, all of which the
+    /// sequencer holds.
+    pub(crate) fn publishing(
+        mut self,
+        published: Option<watch::Sender<GovernanceRecord>>,
+        inputs: &crate::sequencer::InputHold,
+    ) -> Self {
         if let Some(watcher) = &mut self.evm {
             watcher.governance_record = published;
+            watcher.inputs.hold = inputs.clone();
         }
         self
     }

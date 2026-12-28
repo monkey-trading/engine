@@ -13,8 +13,13 @@ fn json(value: impl serde::Serialize) -> serde_json::Value {
 fn a_recovery_with_no_commands_serves_the_totals_and_a_scan_of_the_recovered_state() {
     let mut rig = Rig::staking();
     for (n, who, amount) in [(0, TRADER, 1_500), (1, OTHER, 500)] {
-        let command =
-            Command::Stake { account: who, amount: TokenUnits(amount), block: 1, chain_ref: format!("0xs:{n}") };
+        let command = Command::Stake {
+            account: who,
+            amount: TokenUnits(amount),
+            block: 1,
+            chain_ref: format!("0xs:{n}"),
+            input: None,
+        };
         rig.apply(T0 + 1_000, command);
     }
     let recovered = stats();

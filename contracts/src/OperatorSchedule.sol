@@ -4,8 +4,10 @@ pragma solidity 0.8.36;
 import {ARB_SYS} from "./ArbSys.sol";
 import {CheckpointStore} from "./CheckpointStore.sol";
 import {GovernanceRecord} from "./GovernanceRecord.sol";
+import {InputRecords} from "./InputRecords.sol";
 import {LogHeads} from "./LogHeads.sol";
 import {OperatorRegistry} from "./OperatorRegistry.sol";
+import {PromotionClock} from "./PromotionClock.sol";
 import {SeedReceiver} from "./SeedReceiver.sol";
 import {SeedSchedule} from "./SeedSchedule.sol";
 import {StandbyCheck, StandbyVouch} from "./StandbyCheck.sol";
@@ -68,6 +70,9 @@ import {Vault} from "./Vault.sol";
 /// past its end, so every member stays in reach and each assignment of a turn takes a later position.
 /// @notice Every assignment of a turn, drawn, skipped to or promoted, is kept by its position with its
 /// releases and generations, and `turns` follows the latest.
+/// @notice `RotationSetAdopted` and `TurnAssigned`, the events the engine mirrors, are counted and hashed as they are
+/// emitted (`InputRecords`). When `promote` and `skip` come due is computed by the `PromotionClock` this schedule
+/// deploys.
 /// @dev Seeds come from `seedReceiver`, which the registry's timelock replaces when an Ethereum fork
 /// needs a new relay and receiver. A turn with no relayed seed draws only once the receiver has fixed
 /// the hash `h` of an Arbitrum block made from its deadline (`SeedReceiver.fixFallback`): the first
@@ -77,7 +82,7 @@ import {Vault} from "./Vault.sol";
 /// the receiver was replaced, so no later draw changes it; only that refusal falls back, and any other
 /// failure of the read reverts the draw, so a caller cannot pick the fallback by limiting gas. Not
 /// upgradeable.
-contract OperatorSchedule is SeedSchedule {
+contract OperatorSchedule is SeedSchedule, InputRecords {
     /// @notice A rotation set's member, its admin key as adopted, and the sum of the weights up to
     /// and including its own.
     struct Member {
@@ -215,6 +220,9 @@ contract OperatorSchedule is SeedSchedule {
 
     /// @notice The check of a standby key pair's registration (`registerStandby`), which this schedule deployed.
     StandbyCheck public immutable standbyCheck;
+
+    /// @dev The clock of `promotionDueAt` and `skipDueAt`, which this schedule deployed.
+    PromotionClock private immutable promotionClock;
 
     /// @dev The checkpoint store of the vault `logHeads` follows, which marks the signer epochs a strike struck.
     CheckpointStore private immutable checkpoints;
@@ -411,6 +419,7 @@ contract OperatorSchedule is SeedSchedule {
         takeWindow = takeWindow_;
         governanceRecord = new GovernanceRecord(registry_, logHeads_.vault());
         standbyCheck = new StandbyCheck();
+        promotionClock = new PromotionClock();
         checkpoints = logHeads_.vault().checkpointStore();
     }
 
@@ -450,11 +459,16 @@ contract OperatorSchedule is SeedSchedule {
         uint256[] calldata weights,
         bool quorum
     ) external onlyRegistry {
-        RotationSet storage latest = sets[setCount];
-        if (candidates.length == 0 && latest.members.length == 0) return;
-        if (effectiveAt < latest.effectiveAt) effectiveAt = latest.effectiveAt;
+        {
+            RotationSet storage latest = sets[setCount];
+            if (candidates.length == 0 && latest.members.length == 0) return;
+            if (effectiveAt < latest.effectiveAt) effectiveAt = latest.effectiveAt;
+        }
         uint32 setId = _record(epoch, effectiveAt, candidates, adminKeys, weights);
         emit RotationSetAdopted(setId, epoch, effectiveAt, quorum, candidates, adminKeys, adminPqKeyIds, weights);
+        bytes memory fields =
+            abi.encode(setId, epoch, effectiveAt, quorum, candidates, adminKeys, adminPqKeyIds, weights);
+        _recordInput(RotationSetAdopted.selector, fields);
     }
 
     /// @notice Whether the set the registry is choosing carries `candidate`, a member of the latest set
@@ -609,7 +623,7 @@ contract OperatorSchedule is SeedSchedule {
         if (_noTurn()) revert NoTurn();
         Vault vault = _vault();
         (address holder, uint64 epoch, bool struck) = logHeads.promotionHolder();
-        uint64 dueAt = _dueAt(vault, epoch);
+        uint64 dueAt = promotionClock.dueAt(epoch);
         if (block.timestamp < dueAt && !struck) revert PromotionNotDue(dueAt);
         if (holder == address(0)) revert KeyHolderUnknown();
         (turn,) = turnAt(uint64(block.timestamp));
@@ -656,10 +670,9 @@ contract OperatorSchedule is SeedSchedule {
     /// `type(uint64).max` while no turn names the operator.
     function promotionDueAt() external view returns (uint64) {
         if (_noTurn()) return type(uint64).max;
-        Vault vault = _vault();
-        uint64 epoch = vault.signerEpoch();
+        uint64 epoch = _vault().signerEpoch();
         if (checkpoints.epochStruck(epoch)) return uint64(block.timestamp);
-        return _dueAt(vault, epoch);
+        return promotionClock.dueAt(epoch);
     }
 
     /// @notice Moves the turn in effect from its current assignment, which no head has latched, to the
@@ -683,7 +696,7 @@ contract OperatorSchedule is SeedSchedule {
     function skip() external returns (uint64 turn, uint16 position) {
         if (_noTurn()) revert NoTurn();
         uint64 dueAt;
-        (turn, dueAt) = _skipDue();
+        (turn, dueAt) = promotionClock.skipDue();
         Turn storage named = turns[turn];
         if (block.timestamp < dueAt) revert SkipNotDue(dueAt);
         Member memory member;
@@ -722,7 +735,7 @@ contract OperatorSchedule is SeedSchedule {
     /// never beats, and while the guardian has retired the signer, when no head can latch.
     function skipDueAt() external view returns (uint64 dueAt) {
         if (_noTurn()) return type(uint64).max;
-        (, dueAt) = _skipDue();
+        (, dueAt) = promotionClock.skipDue();
     }
 
     /// @notice Registers the pair `key` and `pqPublicKey`, a 1,952-byte ML-DSA-65 public key, as the caller's standby
@@ -1092,68 +1105,19 @@ contract OperatorSchedule is SeedSchedule {
             release,
             generation
         );
-    }
-
-    /// @dev The time from which a promotion's count passes, as `promotionDueAt` states, for signer
-    /// epoch `epoch`, while a turn names the operator: each path scans at most `heartbeatMisses + 1`
-    /// slots.
-    function _dueAt(Vault vault, uint64 epoch) private view returns (uint64 due) {
-        Liveness memory rule = liveness;
-        uint64 interval = rule.heartbeatInterval;
-        uint64 misses = rule.heartbeatMisses;
-        uint64 changed = vault.signerSince() / interval;
-        uint64 since = changed;
-        (,,,, uint64 postedAt) = logHeads.heads(epoch);
-        if (postedAt / interval > since) since = postedAt / interval;
-        due = _counted(since, misses, interval);
-        (uint64 turn, Turn memory named) = turnAt(uint64(block.timestamp));
-        if (sets[named.setId].members.length < 2 || _latched(turn, named.position)) return due;
-        since = boundary(turn) / interval;
-        if (changed > since) since = changed;
-        uint64 untaken = _counted(since, misses + 1, interval);
-        if (named.reason == SKIPPED) {
-            (, uint64 window) = _skipDue();
-            if (window > untaken) untaken = window;
-        }
-        if (untaken < due) due = untaken;
-    }
-
-    /// @dev The earliest block time at which `count` complete slots after slot `since` are all marked,
-    /// assuming every later slot is: the latest unmarked one among the `count` complete slots before the
-    /// current one, if after `since`, restarts the count.
-    function _counted(uint64 since, uint64 count, uint64 interval) private view returns (uint64) {
-        uint64 current = uint64(block.timestamp) / interval;
-        for (uint64 slot = current - 1; slot > since && slot + count >= current; --slot) {
-            if (!_marked(slot, interval)) {
-                since = slot;
-                break;
-            }
-        }
-        return (since + count + 1) * interval;
-    }
-
-    /// @dev The turn in effect and the time from which a skip of its current assignment passes, as
-    /// `skipDueAt` states, while a turn names the operator.
-    function _skipDue() private view returns (uint64 turn, uint64) {
-        Turn memory named;
-        (turn, named) = turnAt(uint64(block.timestamp));
-        Vault vault = _vault();
-        if (named.reason == PROMOTED || _latched(turn, named.position) || vault.checkpointSigner() == address(0)) {
-            return (turn, type(uint64).max);
-        }
-        uint64 interval = liveness.heartbeatInterval;
-        uint64 since = boundary(turn) / interval;
-        uint64 at = assignments[turn][named.position].at / interval;
-        if (at > since) since = at;
-        at = vault.signerSince() / interval;
-        if (at > since) since = at;
-        return (turn, _counted(since, takeWindow.slots, interval));
-    }
-
-    /// @dev Whether a head latched turn `turn`'s assignment at `position`.
-    function _latched(uint64 turn, uint16 position) private view returns (bool) {
-        (uint64 at,,,,) = logHeads.latches(turn, position);
-        return at != 0;
+        _recordInput(
+            TurnAssigned.selector,
+            abi.encode(
+                turn,
+                assignment.setId,
+                position,
+                assignment.reason,
+                assignment.candidate,
+                assignment.adminKey,
+                release,
+                generation
+            )
+        );
     }
 
     /// @dev Whether a witness marked `slot` under `interval`.

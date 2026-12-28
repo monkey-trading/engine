@@ -72,6 +72,7 @@ mod mirror;
 mod pairs;
 mod waiting;
 pub(crate) use due::DueElections;
+pub use mirror::{RegistryElection, RegistryInstallation};
 
 /// The registry as the engine mirrors it: whether rotation is on, the last election, the election a
 /// successor superseded before it took effect, kept to restore if the successor is cancelled, from
@@ -157,43 +158,6 @@ pub struct Election {
     pub cancelled: bool,
 }
 
-/// The registry's finalised `Elected` event, as the node mirrors it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct RegistryElection {
-    pub epoch: u64,
-    pub candidate: AccountId,
-    pub admin_key: AccountId,
-    /// The id of the admin key's ML-DSA-65 key, which the event carries for a registry that pairs its admin keys;
-    /// set aside before `V111`, and left out of the encoding while absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub admin_pq_key_id: Option<B256>,
-    /// The registry's effective time, in milliseconds.
-    pub effective_at: Millis,
-    /// The finalised Ethereum block the event was mirrored from.
-    pub block: u64,
-    /// `<tx hash>:<log index>`, credited once.
-    pub chain_ref: String,
-}
-
-/// The registry's finalised `OperatorInstalled` event, as the node mirrors it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct RegistryInstallation {
-    pub candidate: AccountId,
-    pub admin_key: AccountId,
-    /// The id of the admin key's ML-DSA-65 key, which the event carries for a registry that pairs its admin keys;
-    /// set aside before `V111`, and left out of the encoding while absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub admin_pq_key_id: Option<B256>,
-    /// The finalised Ethereum block the event was mirrored from.
-    pub block: u64,
-    /// `<tx hash>:<log index>`, credited once.
-    pub chain_ref: String,
-}
-
 impl OperatorElection {
     /// Whether nothing is recorded, so earlier state encodings stand.
     pub fn is_default(&self) -> bool {
@@ -274,8 +238,9 @@ impl Engine {
     /// (`settle_operator_candidate`). From `V51` an election is refused once the log holds a
     /// rotation set (`turns`).
     pub(crate) fn elect_operator(&mut self, election: &RegistryElection, events: &mut Events) {
-        let RegistryElection { epoch, candidate, admin_key, admin_pq_key_id, effective_at, block, ref chain_ref } =
-            *election;
+        let RegistryElection {
+            epoch, candidate, admin_key, admin_pq_key_id, effective_at, block, ref chain_ref, ..
+        } = *election;
         let admin_pq_key_id = self.mirrored_pq_key_id(admin_pq_key_id);
         let reason = self.registry_mirror_refusal(chain_ref, block).or_else(|| {
             let zero = AccountId([0; 20]);
@@ -342,7 +307,7 @@ impl Engine {
     /// rotation. The registry installs at once, behind the timelock's delay, so the handover takes
     /// effect seven days after it is logged and waits no finalised frontier.
     pub(crate) fn install_operator(&mut self, installation: &RegistryInstallation, events: &mut Events) {
-        let RegistryInstallation { candidate, admin_key, admin_pq_key_id, block, ref chain_ref } = *installation;
+        let RegistryInstallation { candidate, admin_key, admin_pq_key_id, block, ref chain_ref, .. } = *installation;
         let admin_pq_key_id = self.mirrored_pq_key_id(admin_pq_key_id);
         let reason = self.registry_mirror_refusal(chain_ref, block).or_else(|| {
             let zero = AccountId([0; 20]);

@@ -18,15 +18,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use alloy::primitives::{Address, B256};
-use anyhow::anyhow;
+use anyhow::{anyhow, bail};
 use engine_core::deposits::{CustodyCheckpoint, DepositBeneficiary, DepositReceipt};
 use engine_core::types::AccountId;
 use futures_util::future::try_join_all;
 use tracing::info;
 
-use crate::custody::chain::LinkedRun;
+use crate::custody::chain::{BlockLink, LinkedRun};
 use crate::custody::evm::lifecycle::receipt;
-use crate::custody::evm::{BlockRef, DepositWatcher, VaultReader, VaultRecord, check_complete};
+use crate::custody::evm::{BlockRef, DepositWatcher, VaultDeposit, VaultReader, VaultRecord};
 use crate::custody::quorum::last_header;
 use crate::custody::stall::PollError;
 use crate::custody::usdc_to_fixed;
@@ -47,13 +47,19 @@ pub(super) struct Window {
     hashes: BTreeMap<u64, B256>,
     /// The boundary's hash, as the window's answer holds it.
     pub(super) boundary: Option<B256>,
+    /// The time of its last block, read where the scan's receipts carry their vault event.
+    end_time: Option<u64>,
 }
 
 pub(super) struct ConfirmedScan {
     anchor: Option<CustodyCheckpoint>,
+    /// Whether its receipts carry their vault event (`receipt_events`).
+    events: bool,
     start: u64,
     start_count: u64,
     pub(super) end: Option<BlockRef>,
+    /// The time of the end's block, read where its receipts carry their vault event.
+    end_time: Option<u64>,
     count: u64,
     pub(super) canonical: Vec<DepositReceipt>,
     /// Each canonical receipt's vault caller, by exact reference, for access screening.
@@ -65,12 +71,14 @@ pub(super) struct ConfirmedScan {
 
 impl ConfirmedScan {
     /// Starts at the sequenced frontier, without importing a host cursor.
-    fn new(anchor: Option<CustodyCheckpoint>, start: u64, count: u64) -> Self {
+    fn new(anchor: Option<CustodyCheckpoint>, start: u64, count: u64, events: bool) -> Self {
         Self {
             anchor,
+            events,
             start,
             start_count: count,
             end: None,
+            end_time: None,
             count,
             canonical: Vec::new(),
             payers: BTreeMap::new(),
@@ -101,6 +109,7 @@ impl ConfirmedScan {
         self.hashes.insert(kept.number, kept.hash);
         self.payers.split_off(&format!("{:020}:", kept.number + 1));
         self.end = Some(kept);
+        self.end_time = None;
     }
 }
 
@@ -131,7 +140,7 @@ impl<V: VaultReader> DepositWatcher<V> {
             Ok(kept) => kept,
             Err(cause) => {
                 self.chain.prune_above(floor);
-                self.confirmed.scan = None;
+                self.drop_scan();
                 return Err(cause);
             }
         };
@@ -141,11 +150,12 @@ impl<V: VaultReader> DepositWatcher<V> {
             "the chain reorganised at or below the scanned boundary; scanning again above the highest end that matches"
         );
         self.chain.prune_above(kept.map(|(number, _)| number).or(floor));
+        self.inputs.hold.scanned.clear();
         match (kept, &mut self.confirmed.scan) {
             // A stored end above everything the scan holds leaves it as it is.
             (Some((number, _)), Some(scan)) if scan.end.is_none_or(|end| number > end.number) => {}
             (Some((number, hash)), Some(scan)) if number >= scan.start => scan.truncate(BlockRef { number, hash }),
-            _ => self.confirmed.scan = None,
+            _ => self.drop_scan(),
         }
         Ok(false)
     }
@@ -181,22 +191,38 @@ impl<V: VaultReader> DepositWatcher<V> {
     /// Error cases:
     /// - stalled: a read fails, lacks a quorum, or answers for another block
     pub(super) async fn block_hashes(&self, blocks: &BTreeSet<u64>) -> Result<BTreeMap<u64, B256>, PollError> {
+        let headers = self.block_headers(blocks).await?;
+        Ok(headers.into_iter().map(|(number, header)| (number, header.hash)).collect())
+    }
+
+    /// The headers of `blocks`, each read through the quorum, a few at a time.
+    /// Error cases:
+    /// - stalled: a read fails, lacks a quorum, or answers for another block
+    async fn block_headers(&self, blocks: &BTreeSet<u64>) -> Result<BTreeMap<u64, BlockLink>, PollError> {
         let blocks: Vec<u64> = blocks.iter().copied().collect();
-        let mut hashes = BTreeMap::new();
+        let mut headers = BTreeMap::new();
         for chunk in blocks.chunks(HEADER_READS) {
-            let headers = try_join_all(chunk.iter().map(|&number| self.header_at(number))).await?;
-            hashes.extend(headers.into_iter().map(|header| (header.number, header.hash)));
+            let read = try_join_all(chunk.iter().map(|&number| self.header_at(number))).await?;
+            headers.extend(read.into_iter().map(|header| (header.number, header)));
         }
-        Ok(hashes)
+        Ok(headers)
     }
 
     /// Discards all unfinalised evidence after a canonical conflict, retaining only core finality.
     fn reset_confirmed_chain(&mut self, from: u64) {
         self.chain.prune_above(from.checked_sub(1));
         self.confirmed = ConfirmedProgress::default();
+        self.inputs.hold.scanned.clear();
     }
 
-    /// Reuses complete windows only while their endpoint is still a stored boundary.
+    /// Drops the scan, and the time published from it.
+    fn drop_scan(&mut self) {
+        self.confirmed.scan = None;
+        self.inputs.hold.scanned.clear();
+    }
+
+    /// Reuses complete windows only while their endpoint is still a stored boundary, and their receipts carry their
+    /// vault event exactly when `events` says they must.
     /// Trims finalized receipts without discarding the independently verified suffix.
     /// Error cases:
     /// - the core frontier's count contradicts the complete canonical scan
@@ -205,14 +231,12 @@ impl<V: VaultReader> DepositWatcher<V> {
         checkpoint: Option<CustodyCheckpoint>,
         from: u64,
         count: u64,
+        events: bool,
     ) -> Result<(), PollError> {
-        if self
-            .confirmed
-            .scan
-            .as_ref()
-            .is_some_and(|scan| scan.end.is_some_and(|end| self.chain.get(end.number) != Some(end.hash)))
-        {
-            self.confirmed.scan = None;
+        if self.confirmed.scan.as_ref().is_some_and(|scan| {
+            scan.events != events || scan.end.is_some_and(|end| self.chain.get(end.number) != Some(end.hash))
+        }) {
+            self.drop_scan();
         }
         if let Some(scan) = &mut self.confirmed.scan
             && scan.anchor != checkpoint
@@ -235,17 +259,18 @@ impl<V: VaultReader> DepositWatcher<V> {
                 scan.start = from;
                 scan.start_count = count;
             } else {
-                self.confirmed.scan = None;
+                self.drop_scan();
             }
         }
-        self.confirmed.scan.get_or_insert_with(|| ConfirmedScan::new(checkpoint, from, count));
+        self.confirmed.scan.get_or_insert_with(|| ConfirmedScan::new(checkpoint, from, count, events));
         Ok(())
     }
 
     /// Reads and checks at most one window above the scan's end: its deposits, the hash of its last block
     /// and, with `boundary`, that block's hash after them, as one quorum answer; the vault's count in its
-    /// last block; and the header of every block holding a deposit, each through the quorum. Nothing joins
-    /// the scan until `commit_window`, once the boundary holds.
+    /// last block; and the header of every block holding a deposit, each through the quorum, the last block's
+    /// too where the scan's receipts carry their vault event, whose time it gives. Nothing joins the scan until
+    /// `commit_window`, once the boundary holds.
     /// Error cases:
     /// - reads fail or lack a quorum, or a deposit's block is not the canonical one there, or complete event
     ///   ids, counts or economics disagree
@@ -255,7 +280,7 @@ impl<V: VaultReader> DepositWatcher<V> {
         boundary: Option<u64>,
     ) -> Result<Option<Window>, PollError> {
         let scan = self.confirmed.scan.as_ref().expect("scan initialized");
-        let (next, scanned) = (scan.next(), scan.count);
+        let (next, scanned, events) = (scan.next(), scan.count, scan.events);
         if next > eligible {
             return Ok(None);
         }
@@ -269,8 +294,17 @@ impl<V: VaultReader> DepositWatcher<V> {
         };
         let end = BlockRef { number: to, hash: ranged.end };
         let count = self.vault.deposit_count(end).await.map_err(PollError::rpc)?;
-        let blocks: BTreeSet<u64> = ranged.deposits.iter().map(|deposit| deposit.block).filter(|b| *b != to).collect();
-        let mut hashes = self.block_hashes(&blocks).await?;
+        let mut blocks: BTreeSet<u64> = ranged.deposits.iter().map(|deposit| deposit.block).collect();
+        if events {
+            blocks.insert(to);
+        } else {
+            blocks.remove(&to);
+        }
+        let headers = self.block_headers(&blocks).await?;
+        if headers.get(&to).is_some_and(|header| header.hash != end.hash) {
+            return Err(PollError::unsettled(anyhow!("block {to}'s header is not the window's end {}", end.hash)));
+        }
+        let mut hashes: BTreeMap<u64, B256> = headers.iter().map(|(number, header)| (*number, header.hash)).collect();
         hashes.insert(to, end.hash);
         check_complete(&ranged.deposits, next, to, scanned, count).map_err(PollError::unsettled)?;
         let mut ordinals = BTreeMap::<B256, u64>::new();
@@ -285,11 +319,20 @@ impl<V: VaultReader> DepositWatcher<V> {
                 )));
             }
             let ordinal = ordinals.entry(deposit.tx_hash).or_default();
-            receipts.push((receipt(deposit, *ordinal)?, deposit.payer));
+            let time = headers.get(&deposit.block).filter(|_| events).map(|header| header.timestamp);
+            receipts.push((receipt(deposit, *ordinal, time)?, deposit.payer));
             *ordinal += 1;
         }
         self.log_range.succeeded();
-        Ok(Some(Window { end, count, receipts, hashes, boundary: ranged.boundary }))
+        let end_time = headers.get(&to).filter(|_| events).map(|header| header.timestamp);
+        Ok(Some(Window { end, count, receipts, hashes, boundary: ranged.boundary, end_time }))
+    }
+
+    /// Publishes the time of the scan's end, once the engine holds every receipt through it, to the input hold.
+    pub(super) fn publish_scan_end(&self) {
+        if let Some(time) = self.confirmed.scan.as_ref().and_then(|scan| scan.end_time) {
+            self.inputs.hold.scanned.publish(time);
+        }
     }
 
     /// Appends `window`, read by `read_window`, to the scan; its last block becomes the boundary.
@@ -299,6 +342,7 @@ impl<V: VaultReader> DepositWatcher<V> {
         scan.payers.extend(window.receipts.iter().map(|(receipt, payer)| (receipt.reference(), *payer)));
         scan.canonical.extend(window.receipts.into_iter().map(|(receipt, _)| receipt));
         scan.end = Some(window.end);
+        scan.end_time = window.end_time;
         scan.count = window.count;
         self.chain.insert(window.end.number, window.end.hash);
     }
@@ -401,4 +445,26 @@ fn recorded(receipt: &DepositReceipt, payer: Option<AccountId>, record: &VaultRe
     record.payer == payer.map_or(Address::ZERO, |payer| Address::from(payer.0))
         && record.account == account
         && usdc_to_fixed(record.units) == Some(receipt.amount)
+}
+
+/// Checks `deposits` are every vault deposit in blocks `from..=to`: inside the range, with ids
+/// running on from `next_id` with no gap or repeat, up to the vault's own `count` at `to`. A
+/// lagging or partial RPC answer fails here instead of letting the cursor skip a deposit.
+/// Error cases:
+/// - a deposit outside the range, or ids that do not run from `next_id` to `count`
+pub(in crate::custody) fn check_complete(
+    deposits: &[VaultDeposit],
+    from: u64,
+    to: u64,
+    next_id: u64,
+    count: u64,
+) -> anyhow::Result<()> {
+    if let Some(d) = deposits.iter().find(|d| d.block < from || d.block > to) {
+        bail!("deposit {} reported in block {}, outside {from}..={to}", d.id, d.block);
+    }
+    let ids: Vec<u64> = deposits.iter().map(|d| d.id).collect();
+    if !ids.iter().copied().eq(next_id..count) {
+        bail!("the vault counts {count} deposits by block {to}, but its logs carry ids {ids:?} after {next_id}");
+    }
+    Ok(())
 }

@@ -25,7 +25,17 @@ pub(crate) fn session(h: &mut Harness) {
     let before = total(h);
     let block = h.engine.staking().and_then(|staking| staking.mirrored_through).unwrap_or(0) + 1;
     let amount = TokenUnits(staked.0 / 4);
-    let slash = Command::Slash(StakeSlash { account, amount, block, chain_ref: "0xv110:slash".into() });
+    let slash = Command::Slash(StakeSlash {
+        account,
+        amount,
+        block,
+        chain_ref: "0xv110:slash".into(),
+        slasher: None,
+        recipient: None,
+        unstaking: None,
+        bond: None,
+        input: None,
+    });
 
     let activation = AdminCommand::ActivateProtocol { version: ProtocolVersion::V110 };
     settle(h);

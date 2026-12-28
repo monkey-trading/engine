@@ -209,6 +209,7 @@ impl Scenario {
             node: None,
         };
         s.start_node().await;
+        s.init_input_counters().await;
         let house = s.fund(None, FLOOR).await;
         s.finalize_funding(&house).await;
         assert_eq!(s.query(|engine| engine.house_cash()).await, FLOOR);

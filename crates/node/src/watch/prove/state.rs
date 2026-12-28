@@ -1,6 +1,7 @@
 //! A proving watcher's progress, kept between runs in `<data_dir>/proofs.json`: for each signer epoch it proves, the
 //! pairs it has tried, the proof under way with the recipient and contract it commits to and each transaction it
-//! signed, and the reward its proofs claimed; and where each posting it must prove was posted. A transaction is kept
+//! signed, and the reward its proofs claimed; the same of its input proofs (`prove::inputs`); and where each posting it
+//! must prove was posted. A transaction is kept
 //! before it is sent, so a restart finds it on the chain or sends the same bytes again, and each stage is checked
 //! against the chain again as the proof goes on.
 
@@ -11,6 +12,7 @@ use alloy::primitives::{Address, B256};
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
+use crate::watch::inputs::InputFault;
 use crate::watch::prove::account::Sent;
 use crate::watch::prove::artefact::Signed;
 
@@ -30,14 +32,17 @@ pub(crate) struct Proofs {
     /// passed its block.
     #[serde(default)]
     pub locators: Vec<Locator>,
-    /// Transactions whose work is done with or signed again, which may still land: each holds its nonce, and is sent
-    /// again, until the mined nonce passes it.
+    /// Transactions whose work is done with or signed again, which may still land, and the input proof's keeps, which
+    /// are done with once sent: each holds its nonce, and is sent again, until the mined nonce passes it.
     #[serde(default)]
     pub orphans: Vec<Sent>,
     /// The pairs set aside after their strike would revert or reverted, by signer epoch, with their artefacts, so they
     /// are taken again after a restart or once the caches they came from have let them go.
     #[serde(default)]
     pub aside: BTreeMap<u64, Vec<Aside>>,
+    /// The input proofs, by signer epoch.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub inputs: BTreeMap<u64, InputsEpoch>,
 }
 
 /// A pair set aside: the seq its artefacts conflict at, the artefacts, and the strike of theirs that landed and claimed
@@ -94,6 +99,32 @@ pub(crate) struct Proof {
     pub restruck: Option<B256>,
 }
 
+/// One signer epoch's input proofs: every fault tried or passed over, by `InputFault::id`, each once; the proof under
+/// way; and the reward its proofs claimed from `InputProof`, while it is owed.
+#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct InputsEpoch {
+    pub tried: BTreeSet<B256>,
+    pub proof: Option<InputsProof>,
+    pub reward: Option<Reward>,
+}
+
+/// An input proof under way: its fault, the recipient and `InputProof` it was made for, the commitment a proof that
+/// pays is committed under and the block number the contract recorded for it, how far it has gone, and whether it was
+/// sent once more to claim the reward, as a fault proof's strike is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct InputsProof {
+    pub fault: InputFault,
+    pub recipient: Address,
+    pub input_proof: Address,
+    pub commitment: Option<B256>,
+    pub committed: Option<u64>,
+    pub stage: Stage,
+    #[serde(default)]
+    pub restruck: Option<B256>,
+}
+
 /// How far a proof has gone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -116,8 +147,9 @@ pub(crate) enum Stage {
     },
 }
 
-/// A reward a strike of the watcher's claimed for `recipient` from `fault_proof` in block `struck_in`: payable from
-/// `settles_at`, in seconds, as `FaultProof.rewards` holds it, and the settlement's transaction once kept.
+/// A reward a strike of the watcher's claimed for `recipient` from `fault_proof`, the contract that holds it (`FaultProof`,
+/// or `InputProof` for an input proof's), in block `struck_in`: payable from `settles_at`, in seconds, as the contract's
+/// `rewards` holds it, and the settlement's transaction once kept.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Reward {
@@ -137,10 +169,18 @@ impl Proofs {
         self.locators.iter().find(|locator| (locator.seq, locator.root) == (seq, root)).copied()
     }
 
-    /// The nonces of every transaction kept, in every epoch's proof and reward.
+    /// The nonces of every transaction kept, in every epoch's proof and reward, fault and input proofs alike.
     pub(crate) fn kept_nonces(&self) -> BTreeSet<u64> {
         let mut nonces = BTreeSet::new();
         for held in self.epochs.values() {
+            if let Some(Stage::Committing { sent } | Stage::Striking { sent }) = held.proof.as_ref().map(|p| &p.stage) {
+                nonces.insert(sent.nonce);
+            }
+            if let Some(sent) = held.reward.as_ref().and_then(|reward| reward.settle.as_ref()) {
+                nonces.insert(sent.nonce);
+            }
+        }
+        for held in self.inputs.values() {
             if let Some(Stage::Committing { sent } | Stage::Striking { sent }) = held.proof.as_ref().map(|p| &p.stage) {
                 nonces.insert(sent.nonce);
             }

@@ -3,8 +3,10 @@
 # through the Staking contract mirrored into the engine, an epoch above the liquidity floor paying
 # stakers pro-rata in USDC against proofs read before two later checkpoints post, each refused until
 # its checkpoint's challenge window has passed, an unstake through the cooldown, and a second epoch
-# below the floor paying nothing; then `engine replay --micro-steps` runs every command again unit by unit, each
-# close one account a unit for its reserves and one staker a unit for its credits, to its events, digest and roots.
+# below the floor paying nothing. The log counts each deposit and staking event it mirrors against the contract that
+# emitted it, and at the end every counter holds its contract's count and running hash at its frontier. Then
+# `engine replay --micro-steps` runs every command again unit by unit, each close one account a unit for its reserves
+# and one staker a unit for its credits, to its events, digest and roots.
 # Needs Anvil, Forge, Cargo, and installed Soldeer dependencies. No external RPC or keys are used.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"

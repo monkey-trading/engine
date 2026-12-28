@@ -14,8 +14,9 @@ impl AdminCommand {
     /// floors, reduce-only, the emission schedule, corporate actions, the staking config, and from `V35`
     /// parameter notices and operator rotations, from `V49` markup notices, from `V52` listing
     /// notices, from `V78` the status notice, from `V104` an option surface, and from `V81` a relisting of several markets. The
-    /// node alone sequences the others, from its config and build, from `V90` a carried genesis and from `V95` the
-    /// notes' genesis terms, but for an award, the award cap and the notes' terms, which only a passed vote applies.
+    /// node alone sequences the others, from its config and build, from `V90` a carried genesis, from `V95` the notes'
+    /// genesis terms and from `V121` the input counters, but for an award, the award cap and the notes' terms, which
+    /// only a passed vote applies.
     pub fn is_operator_command(&self) -> bool {
         match self {
             AdminCommand::SetParams(_)
@@ -52,7 +53,8 @@ impl AdminCommand {
             | AdminCommand::CarryState(_)
             | AdminCommand::SetSubAccountFactory(_)
             | AdminCommand::InitNotes(_)
-            | AdminCommand::SetNoteTerms(_) => false,
+            | AdminCommand::SetNoteTerms(_)
+            | AdminCommand::InitInputCounters(_) => false,
         }
     }
 }

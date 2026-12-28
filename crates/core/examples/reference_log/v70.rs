@@ -59,6 +59,9 @@ pub(crate) fn session(h: &mut Harness) {
         admin_key,
         block: 70_000_000,
         chain_ref: "0xturn:70:0".into(),
+        release: None,
+        generation: None,
+        input: None,
     };
     let events = h.cmd(Command::AssignTurn(drawn));
     assert!(matches!(events.last(), Some(Event::TurnAssigned { .. })), "{events:?}");
@@ -76,6 +79,7 @@ pub(crate) fn session(h: &mut Harness) {
         seq: h.log.len() as u64 - 2,
         block: 70_000_010,
         chain_ref: "0xfault:70:0".into(),
+        input: None,
     };
     let events = h.cmd(Command::ProveFault(fault.clone()));
     assert!(matches!(events.last(), Some(Event::OperatorFaultProven { member: m, .. }) if *m == member), "{events:?}");

@@ -7,6 +7,7 @@
 mod catch_up;
 mod config;
 mod run;
+pub(crate) use config::InputHold;
 pub use config::SequencerConfig;
 pub(crate) mod history_rebuild;
 pub(crate) mod legacy;
@@ -144,6 +145,8 @@ pub struct Sequencer {
     fault_proof: Option<engine_core::operator_faults::FaultProofConfig>,
     sub_account_factory: Option<engine_core::sub_accounts::SubAccountFactory>,
     governance_record: Option<watch::Receiver<crate::custody::GovernanceRecord>>,
+    /// What holds a checkpoint near the allowed lag `InputProof` names (`checkpoints::inputs`).
+    inputs: InputHold,
     metrics: Arc<Metrics>,
     gate: Option<Gate>,
     roots: roots::Roots,

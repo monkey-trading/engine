@@ -181,7 +181,6 @@ pub(super) async fn serve_node(
             (marks, folded, log, history_plan, log_heads_setup, liveness, anchor, stats),
             (ready, warm, minter_schedule, staking_terms, governance_record, rollback),
         ) = *opened;
-        let promoted = ready.as_ref().and_then(|r| r.promoted);
         let vault: AccountId = cfg.custody.vault.parse().context("custody.vault")?;
         let (client_auth, operator) = (cfg.client_auth()?, cfg.operator()?);
         let registry_operator = checkpoint_setup.as_ref().and_then(|setup| setup.registry_operator);
@@ -223,7 +222,7 @@ pub(super) async fn serve_node(
             checkpoint_signing: Some(signing_tx),
             registry_operator,
             // A promoted start runs only for a promotion naming the candidate of the config's admin key.
-            promoted_operator: promoted.map(|_| operator.address),
+            promoted_operator: ready.as_ref().and_then(|r| r.promoted).map(|_| operator.address),
             log_heads: None,
             turn_release: turn_store.as_ref().map(|store| engine_core::eip712::B256::from(store.release().id())),
             sealed_keys: store.clone(),
@@ -236,12 +235,13 @@ pub(super) async fn serve_node(
             fault_proof: cfg.fault_proof()?,
             sub_account_factory: cfg.sub_account_factory(),
             governance_record: governance_record.as_ref().map(watch::Sender::subscribe),
+            inputs: crate::sequencer::InputHold::new(checkpoint_setup.as_ref().and_then(|setup| setup.input_lag)),
         };
         crate::custody::cursor::forget_cut(&cfg.custody, &cfg.node.log_dir, log.last_seq())?;
         let custody = Custody::connect(&cfg.custody, log.last_seq())
             .inspect_err(|e| error!(alert = "custody_connect_failed", "refusing to serve: {e:#}"))?
             .with_access(access.clone())
-            .with_governance_record(governance_record);
+            .publishing(governance_record, &seq_cfg.inputs);
         authorize(
             checkpoint_setup.as_ref().map(|setup| (&setup.poster, anchor.as_ref())),
             Some((&log, &seq_cfg, AccountId(key.address()))),

@@ -92,6 +92,7 @@ fn a_carried_stake_unstakes_and_the_mirror_resumes_only_past_the_carried_frontie
         amount: TokenUnits(amount - UNSTAKED),
         block: 8,
         chain_ref: "0xunstake:8".into(),
+        input: None,
     };
     assert_eq!(h.cmd(unstake), [Event::Unstaked { account: staker, amount: TokenUnits(amount - UNSTAKED) }]);
     assert_eq!(h.engine.staked(staker), TokenUnits(0));
@@ -159,6 +160,8 @@ fn the_launch_operators_installation_past_the_carried_frontier_keeps_its_key_and
         admin_pq_key_id: None,
         block,
         chain_ref: "0xinstall:launch".into(),
+        release: None,
+        input: None,
     };
     let events = h.cmd(Command::InstallOperator(installation));
     assert!(events.iter().any(|event| matches!(event, Event::OperatorInstalled { .. })), "{events:?}");

@@ -66,3 +66,15 @@ fn skipping_the_certificate_check_needs_a_mock_run() {
     let refused = format!("{:#}", WatchConfig::load(&path, false).unwrap_err());
     assert!(refused.contains("needs --allow-mock"), "refused as {refused}");
 }
+
+#[test]
+fn an_input_proof_is_optional_and_never_the_zero_address() {
+    let commented = "# input_proof = \"0x0000000000000000000000000000000000000000\"";
+    assert_eq!(WatchConfig::load(&dev_config(), true).unwrap().input_proof, None, "the dev config names none");
+    let zero = refusal(commented, "input_proof = \"0x0000000000000000000000000000000000000000\"");
+    assert!(zero.contains("input_proof is the zero address"), "refused as {zero}");
+    let (path, text) = edited(commented, "input_proof = \"0x00000000000000000000000000000000000000f1\"");
+    std::fs::write(&path, text).unwrap();
+    let named = WatchConfig::load(&path, true).expect("a named input proof loads").input_proof;
+    assert_eq!(named, Some(alloy::primitives::address!("0x00000000000000000000000000000000000000f1")));
+}

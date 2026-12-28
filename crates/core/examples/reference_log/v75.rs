@@ -83,6 +83,7 @@ fn held_close_with_a_parked_deposit(h: &mut Harness, client: &Client) {
         deposit_id: 76_000_000,
         beneficiary: DepositBeneficiary::Trader { account: client.account },
         amount: f("1000"),
+        event: None,
     };
     let deposit = receipt_access_deposit(&receipt, Some(client.account));
     let screened = evidence(h, eip712::deposit_screening_hash(&deposit), deposit.account, deposit.payer);
@@ -134,6 +135,9 @@ fn operator_session_key(h: &mut Harness) {
         admin_key,
         block: 77_000_000,
         chain_ref: "0xturn:76:0".into(),
+        release: None,
+        generation: None,
+        input: None,
     };
     let events = h.cmd(Command::AssignTurn(drawn));
     assert!(matches!(events.last(), Some(Event::TurnAssigned { .. })), "{events:?}");

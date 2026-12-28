@@ -10,8 +10,10 @@
 # stress floor at level 2 applies at once, survives the operator's key setting its own floor to 0, and
 # lapses at its one-day lifetime; that a fast-path margin cut passes on chain and the engine refuses
 # it; that the operator's signed profit-fee SetParams is refused while rotation is on; that
-# /v1/house/state lists the waiting change and the restriction with their times; and that the log
-# replays to its roots.
+# /v1/house/state lists the waiting change and the restriction with their times; that every input
+# counter the node's log keeps holds its contract's count and running hash at its frontier, the node
+# naming the operator's ML-DSA-65 key so its log runs the latest version; and that the log replays to
+# its roots.
 # Needs Anvil, Forge, Python 3, Cargo, and installed Soldeer dependencies. No external RPC or keys are used.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"

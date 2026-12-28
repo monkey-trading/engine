@@ -40,6 +40,7 @@ pub(crate) fn session(h: &mut Harness) {
         deposit_id: 2_000_000,
         beneficiary: DepositBeneficiary::House,
         amount: f("25"),
+        event: None,
     };
     let payer = AccountId([0x36; 20]);
     let evidence = screening_evidence(h, &receipt, payer, SanctionsStatus::Unknown);

@@ -72,7 +72,7 @@ fn an_election_naming_the_address_in_effect_with_another_ml_dsa_key_moves_that_h
 fn an_installation_hands_over_its_pair_when_it_comes_due() {
     let mut h = rotating_at(ProtocolVersion::V111);
     let (block, chain_ref) = (h.log.len() as u64, "0xoff".to_owned());
-    h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: false, block, chain_ref });
+    h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: false, block, chain_ref, input: None });
     let before = h.engine.operator().copied().expect("an operator");
     let events = install(&mut h, SECOND_SEED, Some(pq_id(SECOND_SEED)));
     assert!(
@@ -180,7 +180,7 @@ fn an_election_or_installation_naming_a_zero_ml_dsa_key_is_refused() {
     let events = elect(&mut h, 1, FIRST_SEED, Some(B256::ZERO), at);
     assert!(matches!(&events[..], [Event::ElectionRejected { .. }]), "{events:?}");
     let (block, chain_ref) = (h.log.len() as u64, "0xoff".to_owned());
-    h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: false, block, chain_ref });
+    h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: false, block, chain_ref, input: None });
     let events = install(&mut h, FIRST_SEED, Some(B256::ZERO));
     assert!(matches!(&events[..], [Event::ElectionRejected { .. }]), "{events:?}");
 }
@@ -357,6 +357,8 @@ fn elect(h: &mut Harness, epoch: u64, seed: u8, pq_key_id: Option<B256>, effecti
         effective_at,
         block,
         chain_ref,
+        release: None,
+        input: None,
     };
     h.cmd(Command::ElectOperator(election))
 }
@@ -370,6 +372,8 @@ fn install(h: &mut Harness, seed: u8, pq_key_id: Option<B256>) -> Vec<Event> {
         admin_pq_key_id: pq_key_id,
         block,
         chain_ref,
+        release: None,
+        input: None,
     };
     h.cmd(Command::InstallOperator(installation))
 }
@@ -396,6 +400,7 @@ fn adoption(h: &Harness, set: u32, members: &[(u8, Option<B256>)], chain_ref: &s
         members,
         block,
         chain_ref,
+        input: None,
     })
 }
 
@@ -422,6 +427,9 @@ fn assign(h: &mut Harness, turn: u64, set: u32, seed: u8) -> Vec<Event> {
         admin_key: key(seed),
         block,
         chain_ref,
+        release: None,
+        generation: None,
+        input: None,
     };
     h.cmd(Command::AssignTurn(assignment))
 }

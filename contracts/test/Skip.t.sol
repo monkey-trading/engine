@@ -672,7 +672,8 @@ contract SkipScheduleTest is SkipTest {
         schedule.skip();
         uint256 skipGas = vm.lastCallGas().gasTotalUsed;
         console.log("skip, gas:", skipGas);
-        assertLt(skipGas, 365_000);
+        // With the clock's reads back from the schedule and the assignment's input record, two new words.
+        assertLt(skipGas, 460_000);
     }
 
     function test_TheScheduleFitsEip170() public view {

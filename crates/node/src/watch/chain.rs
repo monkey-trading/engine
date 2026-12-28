@@ -68,6 +68,20 @@ pub(crate) trait WatchChain {
         bail!("this chain makes no proofs")
     }
 
+    /// `view`, with none where a strict majority of the providers answers that the call reverts.
+    /// Error cases:
+    /// - no quorum, or a chain that makes no proofs
+    async fn view_or_revert(
+        &self,
+        at: BlockRef,
+        operation: &'static str,
+        to: Address,
+        data: Bytes,
+    ) -> anyhow::Result<Option<Bytes>> {
+        let _ = (at, operation, to, data);
+        bail!("this chain makes no proofs")
+    }
+
     /// The least `block.number` a contract reads in a transaction mined after the agreed block `at`, voted.
     /// Error cases:
     /// - no quorum, or a chain that makes no proofs
@@ -195,6 +209,17 @@ impl WatchChain for WatchReader {
     /// See `WatchReader::view`.
     async fn view(&self, at: BlockRef, operation: &'static str, to: Address, data: Bytes) -> anyhow::Result<Bytes> {
         WatchReader::view(self, at, operation, to, data).await
+    }
+
+    /// See `WatchReader::view_or_revert`.
+    async fn view_or_revert(
+        &self,
+        at: BlockRef,
+        operation: &'static str,
+        to: Address,
+        data: Bytes,
+    ) -> anyhow::Result<Option<Bytes>> {
+        WatchReader::view_or_revert(self, at, operation, to, data).await
     }
 
     /// See `WatchReader::next_block_number`.

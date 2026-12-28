@@ -157,6 +157,7 @@ fn a_real_close_through_the_engine_is_recorded_with_what_it_paid_stakers() {
         amount: TokenUnits(amount),
         block: 1,
         chain_ref: format!("0xs:{n}"),
+        input: None,
     };
     rig.apply(T0 + 1_000, stake(0, TRADER, 100));
     rig.apply(T0 + 2_000, stake(1, OTHER, 300));

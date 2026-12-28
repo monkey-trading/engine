@@ -90,6 +90,7 @@ fn the_junior_equity_and_capacity_count_house_capital_only_once_it_is_final() {
         deposit_id: 0,
         beneficiary: DepositBeneficiary::House,
         amount: f("1000000"),
+        event: None,
     };
     let deposit = receipt_access_deposit(&receipt, Some(DONOR));
     let ev = evidence(&h, eip712::deposit_screening_hash(&deposit), None, Some(DONOR));
@@ -125,6 +126,7 @@ fn written_down_with_a_pending_house_deposit(seed: u8) -> (Harness, Client, Depo
         deposit_id: 0,
         beneficiary: DepositBeneficiary::House,
         amount: f("1000000"),
+        event: None,
     };
     let deposit = receipt_access_deposit(&receipt, Some(DONOR));
     let ev = evidence(&h, eip712::deposit_screening_hash(&deposit), None, Some(DONOR));

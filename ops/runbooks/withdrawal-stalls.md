@@ -211,9 +211,157 @@ and each episode resolves when its hold clears.
 | --- | --- | --- |
 | `collateral` | No checkpoint was signed at the sequence number in the message, because collateral is not yet validated or has diverged. | Follow the `collateral_mismatch` cases in [Collateral does not reconcile](#collateral-does-not-reconcile). |
 | `custody_prefix` | The custody prefix is waiting for a canonical scan. Or a deposit was reversed, and the next finalised custody frontier has not yet applied. That frontier is the point to which the vault's deposits are proven final. | Follow [`collateral_pending_deposits`](#collateral_pending_deposits). After `deposit_reversed`, the hold clears at the next finalised frontier. If it does not, follow the `custody_deposits_stalled` and `custody_finality_stalled` rows in [Find the cause](#find-the-cause). |
+| `inputs` | A proof against the checkpoint's counts of the chain's events could strike the checkpoint. The alert's message gives the reason. | Follow [The cause is `inputs`](#the-cause-is-inputs). |
 | `points` | The checkpoint's prefix points cannot be computed, because the trading server holds no prefix at the checkpoint's parent. Critical `checkpoint_points_unavailable` fires with it, and the trading server keeps sequencing. | Tell the owner, and do not restart the trading server until told. See `checkpoint_points_unavailable` in [Alerts](alerts.md). |
 | `post_diverged` | A checkpoint is not posted while the reconciliation has diverged. | Follow the `collateral_mismatch` cases in [Collateral does not reconcile](#collateral-does-not-reconcile). |
 | `signer_retired` | The vault's signing key has been retired. | Follow [The cause is `signer_retired`](#the-cause-is-signer_retired). |
+
+### The cause is `inputs`
+
+Use this procedure when `checkpoint_withheld` fires with cause `inputs`. The trading server keeps
+sequencing, and withdrawals wait for the next checkpoint.
+
+The trading server mirrors events from six contracts. They are the vault, the staking contract, the
+registry, the operator schedule, the parameter vote and the fault proof. Each of these contracts
+keeps its own count of the events that it has emitted. Each checkpoint commits how many of each
+contract's events the trading server's state has consumed.
+
+The vault names an input proof contract, `InputProof`, among its dispute contracts. Anyone can
+submit a proof to it against a checkpoint that leaves out an event emitted more than the allowed lag
+before the checkpoint's timestamp. The allowed lag is fixed when the input proof is deployed. Its
+proposed launch value is 12 hours.
+
+A valid proof strikes the checkpoint's signer epoch, as
+[A checkpoint was struck](incident-response.md#a-checkpoint-was-struck) describes. It also pays the
+prover the self-bond of the member whose turn the checkpoint names. The trading server therefore
+signs no checkpoint that such a proof could strike.
+
+**Do not remove `[checkpoints] input_proof` from a release to clear the hold.** The input proof
+remains one of the vault's dispute contracts. Anyone could therefore still strike a checkpoint that
+the trading server signs without the hold.
+
+**How to tell it is resolved.** The alert resolves when the trading server next signs a checkpoint.
+`latestSeq()` then rises, as step 2 of [Find the cause](#find-the-cause) shows.
+
+**When to escalate.** Call the owner if the hold lasts for hours, except during a move to a new
+vault. The vault refuses deposits once no checkpoint has been posted for a day. Once none has been
+posted for 14 days, its exit period, anyone can start the vault's permanent exit.
+
+The alert's message ends with the reason for the hold. Find the reason below, and follow its steps.
+
+#### "the carried stakes are mirrored again"
+
+The log's genesis carried another log's state. The trading server is mirroring the staking
+contract's events again, from the contract's deployment. Until it finishes, its stakes trail the
+staking contract's count of events.
+
+1. Expect this hold after a move to a new vault, as step 11 of
+   [Move to a new vault](vault-move.md#11-run-d) describes. The hold clears once this command prints
+   `null`:
+
+   ```shell
+   curl -sf $API/v1/monkey | jq .staking.remirror
+   ```
+
+2. If the catch-up stops, follow
+   [The carried genesis holds or is refused](vault-move.md#the-carried-genesis-holds-or-is-refused).
+
+#### "the log records no input counters yet"
+
+The log has not yet recorded each contract's starting count of its events, which every checkpoint
+commits. The hold applies whether or not the configuration names the input proof. An input proof
+reads a checkpoint with no counts as one that has consumed nothing.
+
+The custody watcher records the counts at the first poll at which they line up with what the log
+has consumed. When that happens depends on the log:
+
+- A fresh log records them from zero, before the staking scan's first window. The scan reads
+  nothing until the log has recorded them.
+- On a fresh log, a contract may have emitted events before the scan's start block. The counts
+  then wait for the scan's first completed window instead.
+- A carried genesis records them at the source log's frontier, before its stakes are mirrored
+  again.
+- A log that mirrored events before it could count them waits for the next completed window that
+  covers those events.
+
+The custody watcher also waits for two more conditions. With staking configured, the staking
+configuration must be recorded. Every deposit above the finalised frontier must also carry its
+vault event.
+
+1. On a first deployment, expect this hold until step 9 of
+   [First deployment](deploy-and-rollback.md#first-deployment) has recorded the staking
+   configuration.
+2. Otherwise, look for `custody_chain_inconsistent`, `custody_rpc_failed` or
+   `custody_chain_unsettled` with the field `stage` set to `input_counters`. The staking mirror goes
+   on while they are open. On a fresh log, the staking scan waits for the counts instead.
+3. If the message of `custody_chain_inconsistent` says `the engine refused the input counters`,
+   call the owner with the engine's reason. For any other message, follow
+   [Custody RPC providers](feed-and-custody-failures.md#custody-rpc-providers).
+
+#### "the contracts the input proof resolves are not read yet"
+
+The configuration names the input proof. The custody watcher has not yet read which contract the
+input proof checks for each kind of event. The watcher reads them at its first poll after a start,
+and every 10 minutes after that.
+
+1. Wait for the custody watcher's first poll, which clears the hold.
+2. If the hold lasts, look for Warning `input_sources_unread`, and follow
+   [Custody RPC providers](feed-and-custody-failures.md#custody-rpc-providers).
+
+#### "the contracts the input proof resolves were last read <n>s ago"
+
+For more than 30 minutes, the custody watcher has not managed to read which contract the input
+proof checks for each kind of event. The list that it last read may therefore be out of date. One
+of two kinds of alert says why:
+
+- Warning `input_sources_unread` fires when that read itself fails.
+- The custody watcher's own alerts fire when its poll fails before that read. The poll can fail at
+  its reads of the chain's identity, finality or withdrawal finality. It can also find that the
+  withdrawal-finality tag names no block.
+
+1. For either kind of alert, follow
+   [Custody RPC providers](feed-and-custody-failures.md#custody-rpc-providers). The hold clears at
+   the next read that succeeds.
+
+#### "the input proof can prove the <source>'s events at <contract>, which the configuration does not name"
+
+The input proof checks `<contract>`'s count of its events. The configuration names no contract for
+that kind of event, or names another one. Critical `input_source_unconfigured` fires with the hold.
+
+1. Call the owner with the source and the contract.
+
+Before the log records its counts, a restart under a configuration that names the contract clears
+the hold. After that, the log does not count the contract, and only a new log recovers.
+
+#### "the input proof can prove the <source>'s events at <contract>, which the log does not count"
+
+The configuration names `<contract>`, but the log recorded its starting counts without that
+contract. That happens when the contract answered no count at the time. Critical
+`input_source_uncounted` fires with the hold.
+
+1. Call the owner with the source and the contract.
+
+A restart does not clear the hold, because the log keeps the counts that it recorded. Only a new
+log recovers.
+
+#### "a counted source may hold an event from <time> s unconsumed"
+
+An event emitted after `<time>` may not yet be in the log. `<time>` is a Unix time, in seconds. It
+lies more than the allowed lag, less 10 minutes, before the checkpoint's timestamp. It is the
+oldest of three times:
+
+- the time of the newest block that the staking scan has completed;
+- the time of the oldest deposit whose id the vault's count has not yet passed, final or not;
+- the time of the block that the deposit scan has read through, which reads 0 from a start until
+  the scan's first read.
+
+1. A `<time>` of 0 just after a start clears at the deposit watcher's first poll.
+2. Otherwise, find from the open alerts why the scan or finality has fallen behind:
+   - For `mirrored_input_refused`, `staking_rejected` or `election_rejected`, call the owner. The
+     staking mirror holds behind the refused event.
+   - `custody_finality_stalled` means that the chain's finality has stalled.
+   - For any other custody alert, follow
+     [Custody RPC providers](feed-and-custody-failures.md#custody-rpc-providers).
 
 ## `checkpoint_backlog`
 

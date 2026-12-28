@@ -58,15 +58,17 @@ pub(crate) use voted::VotedWalk;
 
 use std::collections::BTreeMap;
 
-use alloy_primitives::keccak256;
+use alloy_primitives::{Bytes, keccak256};
 use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
 use crate::awards::check_award_vote;
 use crate::command::AdminCommand;
 use crate::eip712::B256;
+use crate::emissions::TokenUnits;
 use crate::engine::Engine;
 use crate::event::{Event, Events};
+use crate::inputs::MirroredInput;
 use crate::market::Tier;
 use crate::merkle::Relaid;
 use crate::notes::check_note_terms;
@@ -78,6 +80,8 @@ use crate::types::{AccountId, MarketId, Millis};
 pub const MAX_PENDING_CHANGES: usize = 64;
 /// The most fast-path restrictions that may be in force at once.
 pub const MAX_RESTRICTIONS: usize = 64;
+/// The most bytes a proposal's command takes, the vote contract's `MAX_COMMAND_BYTES`.
+pub const MAX_PROPOSAL_BYTES: usize = 32_768;
 
 /// The vote contract the log follows and how long a fast-path restriction lasts, recorded once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -227,6 +231,21 @@ pub struct PassedProposal {
     pub block: u64,
     /// `<tx hash>:<log index>`, credited once.
     pub chain_ref: String,
+    /// From `V121`, the event's fields the engine does not act on, which its record holds (`inputs`): the set the
+    /// proposal was put to, its yes and total weights, and the bytes where they decode to no command. Each left out
+    /// of the encoding while absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yes_weight: Option<TokenUnits>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_weight: Option<TokenUnits>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "bounds", schemars(with = "Option<String>"))]
+    pub command_bytes: Option<Bytes>,
+    /// From `V121`, its event's index in the vote contract's count and its block's time (`inputs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<MirroredInput>,
 }
 
 /// A passed normal change, as the node sequences it once its notice has run: the proposal and the
@@ -347,7 +366,7 @@ impl Engine {
     /// From `V65`, one passed while any set is in effect applies, and if the engine sees no rotation then
     /// it records a drawn turn naming the operator from now.
     pub(crate) fn pass_proposal(&mut self, passed: &PassedProposal, events: &mut Events) {
-        let PassedProposal { proposal, fast, command_hash: hash, ref command, block, ref chain_ref } = *passed;
+        let PassedProposal { proposal, fast, command_hash: hash, ref command, block, ref chain_ref, .. } = *passed;
         let refusal = if self.protocol_version < ProtocolVersion::V56 {
             Some(format!("parameter votes need protocol {:?}", ProtocolVersion::V56))
         } else {

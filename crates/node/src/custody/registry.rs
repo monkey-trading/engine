@@ -96,6 +96,7 @@ pub(super) fn decode(log: &Log) -> anyhow::Result<StakingEventKind> {
                 candidate: AccountId(event.candidate.into()),
                 admin_key: AccountId(event.adminKey.into()),
                 admin_pq_key_id: event.adminPqKeyId,
+                release: event.release,
                 effective_at,
             })
         }
@@ -105,6 +106,7 @@ pub(super) fn decode(log: &Log) -> anyhow::Result<StakingEventKind> {
                 candidate: AccountId(event.candidate.into()),
                 admin_key: AccountId(event.adminKey.into()),
                 admin_pq_key_id: event.adminPqKeyId,
+                release: event.release,
             })
         }
         other => bail!("unexpected registry event {other:?}"),
@@ -163,6 +165,8 @@ pub(super) fn decode_schedule(log: &Log) -> anyhow::Result<StakingEventKind> {
                 reason,
                 candidate: AccountId(event.candidate.0.0),
                 admin_key: AccountId(event.adminKey.0.0),
+                release: event.release,
+                generation: event.generation,
             })
         }
         other => bail!("unexpected schedule event {other:?}"),
@@ -176,7 +180,7 @@ pub(super) const VOTE_SIGNATURES: [B256; 1] = [ProposalPassed::SIGNATURE_HASH];
 /// canonical JSON of, or none when they are not.
 /// Error cases:
 /// - the log is not `ProposalPassed`, or does not decode
-/// - an id past `u64`, or a command that does not hash to the hash the event carries
+/// - an id past `u64`, a weight past `u128`, or a command that does not hash to the hash the event carries
 pub(super) fn decode_vote(log: &Log) -> anyhow::Result<StakingEventKind> {
     match log.topic0() {
         Some(&ProposalPassed::SIGNATURE_HASH) => {
@@ -186,11 +190,18 @@ pub(super) fn decode_vote(log: &Log) -> anyhow::Result<StakingEventKind> {
                 keccak256(&event.command) == event.commandHash,
                 "proposal {proposal}'s command does not hash to the hash its event carries"
             );
+            let weight = |weight: alloy::primitives::U256| {
+                u128::try_from(weight).with_context(|| format!("proposal {proposal}'s weight {weight} exceeds u128"))
+            };
             Ok(StakingEventKind::ProposalPassed {
                 proposal,
+                set: event.setId,
                 fast: event.fast,
+                yes_weight: weight(event.yesWeight)?,
+                total_weight: weight(event.totalWeight)?,
                 command_hash: event.commandHash,
                 command: decode_command(&event.command).map(Box::new),
+                bytes: event.command,
             })
         }
         other => bail!("unexpected vote event {other:?}"),

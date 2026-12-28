@@ -328,6 +328,7 @@ fn population_receipt(index: u64) -> DepositReceipt {
         deposit_id: index,
         beneficiary: DepositBeneficiary::Trader { account: account(index) },
         amount: Fixed::from_int(10),
+        event: None,
     }
 }
 

@@ -68,6 +68,7 @@ fn negative_cash_and_unfinalised_principal_are_reserved_independently_until_fina
         deposit_id: 0,
         beneficiary: DepositBeneficiary::House,
         amount: f("500"),
+        event: None,
     };
     let events = h.cmd(Command::CustodyDeposit(Box::new(DepositUpdate::Credit { receipt: receipt.clone() })));
     assert!(events.iter().any(|event| matches!(event, Event::CustodyDepositChanged { principal_delta, .. } if *principal_delta == f("500"))), "{events:?}");

@@ -34,11 +34,23 @@ fn the_total_starts_at_the_activation_and_follows_every_stake_and_unstake() {
     assert_eq!(total(&h), Some(TokenUnits(400)));
     stake(&mut h, B, 50, 3);
     assert_eq!(total(&h), Some(TokenUnits(450)));
-    let unstake = Command::Unstake { account: A, amount: TokenUnits(300), block: 4, chain_ref: "0xunstake:4".into() };
+    let unstake = Command::Unstake {
+        account: A,
+        amount: TokenUnits(300),
+        block: 4,
+        chain_ref: "0xunstake:4".into(),
+        input: None,
+    };
     assert_eq!(h.cmd(unstake), [Event::Unstaked { account: A, amount: TokenUnits(300) }]);
     assert_eq!(total(&h), Some(TokenUnits(150)));
     // A refused unstake leaves it.
-    let over = Command::Unstake { account: B, amount: TokenUnits(151), block: 5, chain_ref: "0xunstake:5".into() };
+    let over = Command::Unstake {
+        account: B,
+        amount: TokenUnits(151),
+        block: 5,
+        chain_ref: "0xunstake:5".into(),
+        input: None,
+    };
     assert!(matches!(h.cmd(over)[..], [Event::StakingRejected { reason: Reject::InsufficientStake, .. }]));
     assert_eq!(total(&h), Some(TokenUnits(150)));
 }

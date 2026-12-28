@@ -133,6 +133,12 @@ send() {
   out="$(cast send "$@" --rpc-url "$rpc" --json)" || fail "cast send $1 $2 failed"
   [[ "$(jq -r .status <<<"$out")" == 0x1 ]] || fail "cast send $1 $2 reverted in $(jq -r .transactionHash <<<"$out")"
 }
+# Publishes the signed transaction `$1` and checks it took effect, as `send` does.
+publish() {
+  local out
+  out="$(cast publish "$1" --rpc-url "$rpc")" || fail "cast publish failed"
+  [[ "$(jq -r .status <<<"$out")" == 0x1 ]] || fail "a published transaction reverted in $(jq -r .transactionHash <<<"$out")"
+}
 
 # Starts the node on config `$1` (default the scenario's), logging to `$2` (default node.log).
 start_node() {
@@ -333,9 +339,10 @@ stays trader_balance 1300
 step "A deposit reorged away before it is final is never credited"
 snapshot="$(cast rpc evm_snapshot --rpc-url "$rpc" | tr -d '"')"
 nonce="$(cast nonce "$trader" --rpc-url "$rpc")"
+# A deposit takes about 220,000 gas, with the vault's deposit counter, so the limit leaves room.
 raw="$(cast mktx "$vault" "deposit(uint256)" $((77 * usdc_units)) --private-key "$trader_key" --nonce "$nonce" \
-  --gas-limit 200000 --rpc-url "$rpc")"
-cast publish "$raw" --rpc-url "$rpc" >/dev/null
+  --gas-limit 400000 --rpc-url "$rpc")"
+publish "$raw"
 mine 1
 stays trader_balance 1300
 cast rpc evm_revert "$snapshot" --rpc-url "$rpc" >/dev/null
@@ -343,7 +350,7 @@ mine 5
 stays trader_balance 1300
 
 step "The same transaction included again is credited once"
-cast publish "$raw" --rpc-url "$rpc" >/dev/null
+publish "$raw"
 mine 3
 wait_for trader_balance 1377
 mine 3

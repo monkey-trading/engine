@@ -58,6 +58,7 @@ impl Engine {
     ///   transaction-local deposit with the same beneficiary and amount
     /// - the replacement is recorded but not reversed at the named revision
     /// - from `V88`, the replacement's id is below the finalised frontier's deposit count
+    /// - from `V121`, while the vault is counted, a replacement with no event its record can be rebuilt from
     pub(super) fn check_replacement(
         &self,
         orphan: &DepositReceipt,
@@ -92,6 +93,7 @@ impl Engine {
             return Err(DepositReject::SettledReceipt);
         }
         self.check_id_above_frontier(replacement)?;
+        self.check_receipt_event(replacement)?;
         match (current, replacement_reversed_at_seq) {
             (None, None) => {}
             (Some(d), _) if d.receipt != *replacement => return Err(DepositReject::ConflictingReceipt),

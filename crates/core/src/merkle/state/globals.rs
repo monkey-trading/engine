@@ -19,6 +19,7 @@ use crate::emissions::Emissions;
 use crate::engine::Engine;
 use crate::governance::Governance;
 use crate::house_loss::HouseLoss;
+use crate::inputs::InputCounters;
 use crate::merkle::RelayoutCursor;
 use crate::merkle::state::is_zero;
 use crate::merkle::state::rest::{
@@ -137,6 +138,9 @@ pub(super) struct Globals<'a> {
     /// From `V118`'s activation until its walk ends; omitted otherwise, so earlier roots stand.
     #[serde(skip_serializing_if = "Option::is_none")]
     snapshot_split: &'a Option<SnapshotSplit>,
+    /// From `V121`; omitted until the counters are recorded, so earlier roots stand.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input_counters: &'a Option<InputCounters>,
 }
 
 /// The shape of the remaining-state leaf, for the bounds test.
@@ -222,6 +226,7 @@ impl Engine {
             sessions_at,
             relayout,
             counts_walk,
+            input_counters,
             close_spread_ceilings,
             pending_ceiling,
             session_keys: _,
@@ -304,6 +309,7 @@ impl Engine {
             counts_walk,
             sets: (*protocol_version >= ProtocolVersion::V116).then(|| self.set_counts()),
             snapshot_split,
+            input_counters,
         }
     }
 }

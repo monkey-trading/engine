@@ -715,4 +715,12 @@ pub enum ProtocolVersion {
     /// the guard's restore points, which every claim after them commits to, and each catch-up boundary past the first
     /// starts a unit of its own.
     V120,
+    /// Input counters (`inputs`): the node's `InitInputCounters` records, for each source it counts, the count and
+    /// running hash of the events the log has consumed, as the custody quorum read them at a finalised block the log
+    /// has consumed through. Each mirrored command of a counted source names its event's index and block time, and only
+    /// the next index applies, moving the counter before the command's own checks; a gap, a repeat or another order
+    /// changes nothing. The vault's counter moves as the finalised custody frontier passes each deposit id, from the
+    /// event each receipt carries. The root commits the counters, and the inputs digest a checkpoint signs. A scan
+    /// frontier whose block time is after its command's stamp is refused.
+    V121,
 }

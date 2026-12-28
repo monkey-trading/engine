@@ -42,7 +42,7 @@ fn open_epoch(version: ProtocolVersion) -> (Harness, Millis) {
 /// `Staked` in block `first + 11`, both finalised at `chain_time`, then completes a scan through them.
 fn deliver(h: &mut Harness, first: u64, chain_time: Millis) {
     let chain_ref = "0xbb:0".into();
-    let left = Command::Unstake { account: LEAVER, amount: TokenUnits(1), block: first + 10, chain_ref };
+    let left = Command::Unstake { account: LEAVER, amount: TokenUnits(1), block: first + 10, chain_ref, input: None };
     assert!(matches!(h.cmd(left)[..], [Event::Unstaked { .. }]));
     stake_in(h, JOINER, 1, first + 11);
     progress(h, first + 11, chain_time);

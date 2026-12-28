@@ -19,7 +19,17 @@ const OTHER: AccountId = AccountId([0x52; 20]);
 /// Mirrors a slash of `amount` from `account` in `block`.
 fn slash(h: &mut Harness, account: AccountId, amount: u128, block: u64) -> Vec<Event> {
     let chain_ref = format!("0xslash:{block}");
-    h.cmd(Command::Slash(StakeSlash { account, amount: TokenUnits(amount), block, chain_ref }))
+    h.cmd(Command::Slash(StakeSlash {
+        account,
+        amount: TokenUnits(amount),
+        block,
+        chain_ref,
+        slasher: None,
+        recipient: None,
+        unstaking: None,
+        bond: None,
+        input: None,
+    }))
 }
 
 /// The staking contract's events: two stakes, then a slash of part of the first.

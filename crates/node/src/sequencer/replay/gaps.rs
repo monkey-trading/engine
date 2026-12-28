@@ -7,7 +7,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, ensure};
+use engine_core::Engine;
 use engine_core::eip712::B256;
+use engine_core::inputs::{InputCounter, InputSource};
 
 use crate::availability::published::Published;
 use crate::log::command_seal::checkpoint_link_of;
@@ -45,13 +47,26 @@ impl std::fmt::Display for Gap {
 }
 
 /// A checkpoint entry the log lacks that a gap's edge proved stood after the command at `seq`, with the replay's root,
-/// cumulative command prefix and stamp there, which `engine replay --custody-config` holds to the vault's record.
+/// cumulative command prefix, stamp and inputs digest there, which `engine replay --custody-config` holds to the vault's
+/// record, and the input counters behind that digest, which a watcher judges the posting's counters on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Proved {
     pub seq: u64,
     pub root: B256,
     pub prefix: B256,
     pub stamp: u64,
+    pub inputs: B256,
+    pub counters: Counters,
+}
+
+/// The engine's input counters in the digest's order, each source it does not count at count and hash zero, as a
+/// proof against the inputs digest names them.
+pub type Counters = [InputCounter; InputSource::ALL.len()];
+
+/// `engine`'s input counters, as `Counters` names them.
+pub(crate) fn counters_of(engine: &Engine) -> Counters {
+    let counters = engine.input_counters();
+    InputSource::ALL.map(|source| counters.and_then(|counters| counters.get(source)).unwrap_or_default())
 }
 
 /// The gaps a replay knows of, by first seq, and the ranges published on chain it fills the log's missing commands
@@ -218,6 +233,7 @@ impl Replay {
     pub(super) fn restarted_at(&mut self, at: u64) -> anyhow::Result<()> {
         let root = self.gaps.edge.take().filter(|(seq, _)| *seq == at).map(|(_, root)| root);
         let root = root.with_context(|| format!("no root was noted at the gap's edge at seq {at}"))?;
+        let proved = self.proved_here(at, root)?;
         if let Some(authority) = self.authorities.get(&at) {
             let accepted: B256 = authority.root.parse().context("the vault's checkpoint root")?;
             ensure!(
@@ -231,8 +247,7 @@ impl Replay {
             self.points.checkpoint(at, self.command_prefix.into());
         }
         self.gaps.restarted(at);
-        let (prefix, stamp) = (B256::from(self.command_prefix), u64::try_from(self.engine.now()).unwrap_or_default());
-        self.gaps.proved.insert(at, Proved { seq: at, root, prefix, stamp });
+        self.gaps.proved.insert(at, proved);
         self.payout_checkpoints.insert(at, root);
         if let Some(parent) = self.recovery_parent
             && (!parent.has_checkpoint || at > parent.seq)
@@ -244,11 +259,35 @@ impl Replay {
     }
 
     /// Names the anchor at `seq`, whose checkpoint entry a gap lacks where the replay ends with the gap at the anchor's
-    /// `root`, on that gap, as a proven checkpoint is named, with the replay's prefix and stamp there.
-    pub(crate) fn ended_at_anchor(&mut self, seq: u64, root: B256) {
+    /// `root`, on that gap, as a proven checkpoint is named, with the replay's prefix, stamp, inputs digest and input
+    /// counters there.
+    /// Error cases:
+    /// - the replay is not at `seq` (`proved_here`)
+    pub(crate) fn ended_at_anchor(&mut self, seq: u64, root: B256) -> anyhow::Result<()> {
+        let proved = self.proved_here(seq, root)?;
         self.gaps.restarted(seq);
-        let (prefix, stamp) = (B256::from(self.command_prefix), u64::try_from(self.engine.now()).unwrap_or_default());
-        self.gaps.proved.insert(seq, Proved { seq, root, prefix, stamp });
+        self.gaps.proved.insert(seq, proved);
+        Ok(())
+    }
+
+    /// The checkpoint the log lacks that stood after the command at `seq` at `root`: the replay's cumulative command
+    /// prefix, stamp, inputs digest and input counters as the engine stands after that command.
+    /// Error cases:
+    /// - the replay is not at `seq`: it has applied no command, another before it, or one past it
+    fn proved_here(&self, seq: u64, root: B256) -> anyhow::Result<Proved> {
+        let at = self.engine.last_seq();
+        ensure!(
+            at == Some(seq),
+            "the replay is at seq {at:?}, not at the checkpoint the gap's edge proved at seq {seq}"
+        );
+        Ok(Proved {
+            seq,
+            root,
+            prefix: B256::from(self.command_prefix),
+            stamp: u64::try_from(self.engine.now()).unwrap_or_default(),
+            inputs: self.engine.inputs_digest(),
+            counters: counters_of(&self.engine),
+        })
     }
 
     /// Holds each checkpoint the log lacks at a seq of `recorded` to the cumulative command prefix and stamp the vault's
@@ -297,7 +336,7 @@ impl Replay {
     }
 
     /// The checkpoint entry the log lacks at `seq` that a gap's edge proved stood there, with the replay's root,
-    /// cumulative command prefix and stamp.
+    /// cumulative command prefix, stamp, inputs digest and input counters.
     pub(crate) fn proved(&self, seq: u64) -> Option<Proved> {
         self.gaps.proved.get(&seq).copied()
     }

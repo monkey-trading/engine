@@ -132,6 +132,11 @@ candidate's trading server. A staging candidate's SHA-256 is in `release-staging
 The log records the incumbent's pair until the election takes effect. A configuration that names the
 admin key pair of a pending election, on the same chain and vault, is accepted.
 
+Name the vault's input proof in `[checkpoints] input_proof`, as every member's configuration does. The
+log does not record it, so a configuration without it still starts. Without it, the trading server can
+sign a checkpoint that leaves out an event older than the input proof's allowed lag. Anyone can then
+prove that checkpoint stale, which strikes it and takes your whole self-bond.
+
 A start whose configuration differs from what the log records is refused with `log_recovery_failed`.
 The timelock approves the configuration's hash, so every change after the approval needs a new
 approval.

@@ -7,6 +7,18 @@ use tokio::time::sleep;
 
 use crate::checkpoints::scenario::Anvil;
 
+impl super::Chain {
+    /// Pauses the custody quorum's three proxies, so a node's custody watcher reads nothing until they `resume`, or
+    /// resumes them; the scenario's own reads and the checkpoint worker's posts go to Anvil directly.
+    pub(in crate::custody::tests::election_scenario) fn hold_custody_reads(&self, held: bool) {
+        let signal = if held { "-STOP" } else { "-CONT" };
+        for proxy in &self._proxies {
+            let status = Process::new("kill").args([signal, &proxy.0.id().to_string()]).status().expect("kill runs");
+            assert!(status.success(), "signalling the proxy {} with {signal}", proxy.0.id());
+        }
+    }
+}
+
 /// Three local proxies to the same Anvil, for the custody quorum; production uses independent
 /// operators.
 pub(in crate::custody::tests::election_scenario) async fn proxies(target: &str) -> (Vec<Anvil>, Vec<String>) {

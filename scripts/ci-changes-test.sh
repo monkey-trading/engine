@@ -378,6 +378,7 @@ case_ pull_request "scenario_tests watch engine_build" scripts/dev-watch-late.sh
 case_ pull_request "$node_code" crates/node/src/watch/tests/check.rs
 case_ pull_request "$node_input watch daily_rotation vault_deposits engine_build" config/watch.toml
 case_ pull_request "daily_rotation" scripts/dev-watch-proves.sh
+case_ pull_request "daily_rotation" scripts/dev-input-proofs.sh
 case_ pull_request "watch engine_build" scripts/dev-watch.sh
 case_ pull_request "watch engine_build" scripts/dev-watch-load.sh
 case_ pull_request "watch engine_build" scripts/dev-watch-load-test.sh

@@ -41,6 +41,8 @@ fn install(h: &mut Harness, admin_key: AccountId, chain_ref: &str) -> Vec<Event>
         admin_pq_key_id: None,
         block,
         chain_ref: chain_ref.into(),
+        release: None,
+        input: None,
     }))
 }
 
@@ -121,10 +123,22 @@ fn the_timelock_installs_an_operator_while_rotation_is_off() {
 fn an_installation_while_rotation_is_on_or_naming_nothing_is_refused() {
     let mut h = v48();
     let block = h.log.len() as u64;
-    h.cmd(Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref: "0xon:0".into() });
+    h.cmd(Command::SwitchRotation {
+        enabled: true,
+        election_cancelled: false,
+        block,
+        chain_ref: "0xon:0".into(),
+        input: None,
+    });
     refused(&install(&mut h, installed(), "0xinstall:0"), "an installation while rotation is on");
     let block = h.log.len() as u64;
-    h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: false, block, chain_ref: "0xoff:0".into() });
+    h.cmd(Command::SwitchRotation {
+        enabled: false,
+        election_cancelled: false,
+        block,
+        chain_ref: "0xoff:0".into(),
+        input: None,
+    });
     refused(&install(&mut h, AccountId([0; 20]), "0xinstall:0"), "an installation names a nonzero candidate and key");
     assert_eq!(h.engine.operator_election().installed, None);
     assert_eq!(h.engine.operator_bounds().rotation, None);
@@ -193,7 +207,13 @@ fn turning_rotation_on_drops_an_installed_handover_still_pending() {
     let mut h = v48();
     install(&mut h, installed(), "0xinstall:0");
     let block = h.log.len() as u64;
-    h.cmd(Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref: "0xon:0".into() });
+    h.cmd(Command::SwitchRotation {
+        enabled: true,
+        election_cancelled: false,
+        block,
+        chain_ref: "0xon:0".into(),
+        input: None,
+    });
     assert_eq!(h.engine.operator_bounds().rotation, None);
     // The dropped handover never applies: while rotation is on, only an election moves the key.
     h.advance(2 * NOTICE_MS);
@@ -211,7 +231,13 @@ fn an_election_after_an_installation_applies_normally() {
     // The registry installed at once; the mirror delivers the installation, then rotation turns
     // on and an election names another key before the installed handover's time.
     let block = h.log.len() as u64;
-    h.cmd(Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref: "0xon:0".into() });
+    h.cmd(Command::SwitchRotation {
+        enabled: true,
+        election_cancelled: false,
+        block,
+        chain_ref: "0xon:0".into(),
+        input: None,
+    });
     let elected = Client::new(0x79).account;
     let election_at = h.ts + NOTICE_MS;
     h.cmd(Command::ElectOperator(engine_core::election::RegistryElection {
@@ -222,6 +248,8 @@ fn an_election_after_an_installation_applies_normally() {
         effective_at: election_at,
         block: h.log.len() as u64,
         chain_ref: "0xelect:0".into(),
+        release: None,
+        input: None,
     }));
     // The election's handover replaced the dropped one and moves the key at its time.
     h.advance_to(election_at);
@@ -241,7 +269,13 @@ fn an_election_after_an_installation_applies_normally() {
 fn deferred_election() -> (Harness, AccountId, Millis) {
     let mut h = v48();
     let block = h.log.len() as u64;
-    h.cmd(Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref: "0xon:0".into() });
+    h.cmd(Command::SwitchRotation {
+        enabled: true,
+        election_cancelled: false,
+        block,
+        chain_ref: "0xon:0".into(),
+        input: None,
+    });
     let elected = Client::new(0x79).account;
     let registry_at = h.ts + DAY_MS;
     h.cmd(Command::ElectOperator(engine_core::election::RegistryElection {
@@ -252,6 +286,8 @@ fn deferred_election() -> (Harness, AccountId, Millis) {
         effective_at: registry_at,
         block: h.log.len() as u64,
         chain_ref: "0xelect:0".into(),
+        release: None,
+        input: None,
     }));
     // On chain the election has taken effect; the engine notice still runs.
     h.advance_to(registry_at);
@@ -272,11 +308,23 @@ fn an_installation_supersedes_the_elections_a_cancellation_could_restore() {
     // chain), the timelock installs a fallback, rotation turns on, a promotion is made and then
     // cancelled before its time.
     let block = h.log.len() as u64;
-    h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: false, block, chain_ref: "0xoff:0".into() });
+    h.cmd(Command::SwitchRotation {
+        enabled: false,
+        election_cancelled: false,
+        block,
+        chain_ref: "0xoff:0".into(),
+        input: None,
+    });
     install(&mut h, installed(), "0xinstall:0");
     assert_eq!(h.engine.operator_election().last.map(|last| last.cancelled), Some(true));
     let block = h.log.len() as u64;
-    h.cmd(Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref: "0xon:1".into() });
+    h.cmd(Command::SwitchRotation {
+        enabled: true,
+        election_cancelled: false,
+        block,
+        chain_ref: "0xon:1".into(),
+        input: None,
+    });
     let promoted = Client::new(0x7a).account;
     let promoted_at = h.ts + DAY_MS;
     h.cmd(Command::ElectOperator(engine_core::election::RegistryElection {
@@ -287,10 +335,17 @@ fn an_installation_supersedes_the_elections_a_cancellation_could_restore() {
         effective_at: promoted_at,
         block: h.log.len() as u64,
         chain_ref: "0xelect:1".into(),
+        release: None,
+        input: None,
     }));
     let block = h.log.len() as u64;
-    let events =
-        h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: true, block, chain_ref: "0xoff:1".into() });
+    let events = h.cmd(Command::SwitchRotation {
+        enabled: false,
+        election_cancelled: true,
+        block,
+        chain_ref: "0xoff:1".into(),
+        input: None,
+    });
     assert_eq!(events.last(), Some(&Event::RotationSwitched { enabled: false, election_cancelled: true }));
     // The cancelled promotion restores nothing: the superseded election's handover is gone, and
     // the registry names the installed operator, not the election it replaced.
@@ -318,7 +373,13 @@ fn an_installation_seats_no_candidate_even_under_the_key_in_effect() {
     // Rotation off, then the timelock installs a new candidate under the very key in effect: no
     // handover is recorded, but the superseded candidate keeps no claim on the operator's share.
     let block = h.log.len() as u64;
-    h.cmd(Command::SwitchRotation { enabled: false, election_cancelled: false, block, chain_ref: "0xoff:0".into() });
+    h.cmd(Command::SwitchRotation {
+        enabled: false,
+        election_cancelled: false,
+        block,
+        chain_ref: "0xoff:0".into(),
+        input: None,
+    });
     install(&mut h, elected, "0xinstall:0");
     assert_eq!(h.engine.operator_bounds().rotation, None);
     assert_eq!(h.engine.operator_candidate(), None);

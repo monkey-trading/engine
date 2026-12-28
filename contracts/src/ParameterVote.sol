@@ -3,6 +3,7 @@ pragma solidity 0.8.36;
 
 import {Math} from "@openzeppelin-contracts/utils/math/Math.sol";
 
+import {InputRecords} from "./InputRecords.sol";
 import {OperatorRegistry} from "./OperatorRegistry.sol";
 import {OperatorSchedule} from "./OperatorSchedule.sol";
 
@@ -18,8 +19,9 @@ import {OperatorSchedule} from "./OperatorSchedule.sol";
 /// command bytes nor limits the parameters: the engine decodes the command and holds every change to
 /// its own limits, and `fast` asks for the engine's fast path, which it keeps for risk-reducing
 /// restrictions and applies without notice. A proposal keeps the set it opened under, so a newer set
-/// taking effect changes neither its voters nor its weights. Not upgradeable; no owner, no funds.
-contract ParameterVote {
+/// taking effect changes neither its voters nor its weights. `ProposalPassed`, the event the engine mirrors, is
+/// counted and hashed as it is emitted (`InputRecords`). Not upgradeable; no owner, no funds.
+contract ParameterVote is InputRecords {
     /// @notice A proposal: the hash of its command, the member that proposed it, the set in effect when
     /// it opened, its path, whether it passed, its window in seconds since the Unix epoch, and the
     /// set's total weight with the weight voting yes.
@@ -218,8 +220,15 @@ contract ParameterVote {
         emit Voted(id, msg.sender, weight, yesWeight);
         if (!passes(yesWeight, proposal.totalWeight)) return;
         proposal.passed = true;
+        bytes memory command = commands[id];
         emit ProposalPassed(
-            id, proposal.setId, proposal.fast, yesWeight, proposal.totalWeight, proposal.commandHash, commands[id]
+            id, proposal.setId, proposal.fast, yesWeight, proposal.totalWeight, proposal.commandHash, command
+        );
+        _recordInput(
+            ProposalPassed.selector,
+            abi.encode(
+                id, proposal.setId, proposal.fast, yesWeight, proposal.totalWeight, proposal.commandHash, command
+            )
         );
     }
 }

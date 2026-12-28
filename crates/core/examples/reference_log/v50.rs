@@ -24,7 +24,7 @@ const CANDIDATE: AccountId = AccountId([0x5b; 20]);
 pub(crate) fn session(h: &mut Harness) {
     h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V50 });
     let (enabled, block, chain_ref) = (true, 50_000_000, "0xrotation:50:0".to_owned());
-    h.cmd(Command::SwitchRotation { enabled, election_cancelled: false, block, chain_ref });
+    h.cmd(Command::SwitchRotation { enabled, election_cancelled: false, block, chain_ref, input: None });
     let installed = Client::new(INSTALLED_SEED).account;
     let (shares, excess, _) = close(h);
     assert_eq!(shares, vec![(installed, UsdcUnits(excess.0 / 5))]);
@@ -42,6 +42,8 @@ pub(crate) fn session(h: &mut Harness) {
         effective_at,
         block: 50_000_010,
         chain_ref: "0xelect:50:0".into(),
+        release: None,
+        input: None,
     }));
     assert!(matches!(events.last(), Some(Event::OperatorElected { .. })), "{events:?}");
     // The close that opens the handover's epoch pays the installed key, in office throughout.

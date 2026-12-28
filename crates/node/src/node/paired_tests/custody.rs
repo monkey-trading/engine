@@ -139,5 +139,6 @@ fn receipt(id: u64, amount: i64) -> DepositReceipt {
         deposit_id: id,
         beneficiary: DepositBeneficiary::Trader { account: TRADER },
         amount: Fixed::from_int(amount),
+        event: None,
     }
 }

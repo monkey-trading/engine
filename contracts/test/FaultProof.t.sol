@@ -135,7 +135,8 @@ contract FaultProofTest is LivenessTest {
         faults.prove(epoch, first, second);
     }
 
-    /// A proof costs about 120k gas, held here under 150k after 300 revisions.
+    /// A proof costs about 120k gas, and its input record of `FaultProven` about 70k more, the first record's three new
+    /// words here: held under 230k after 300 revisions.
     function test_AProofCostsTheSameHoweverManyRevisionsTheMemberAdds() public {
         // The member moves to its own release again and again, each move a revision of the turn.
         for (uint256 i = 0; i < 300; ++i) {
@@ -152,7 +153,7 @@ contract FaultProofTest is LivenessTest {
         faults.prove(
             epoch, FaultProof.Evidence(a, sigA, UNCHECKED_PQ, 300), FaultProof.Evidence(b, sigB, UNCHECKED_PQ, 300)
         );
-        assertLt(before - gasleft(), 150_000, "a proof reads one revision per head");
+        assertLt(before - gasleft(), 230_000, "a proof reads one revision per head");
     }
 
     function test_AnUnassignedPositionProvesNothing() public {

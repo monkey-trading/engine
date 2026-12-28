@@ -243,6 +243,7 @@ fn legacy() -> (Engine, LegacyDeposit, DepositReceipt) {
         deposit_id: 0,
         beneficiary: DepositBeneficiary::Trader { account: TRADER },
         amount: cash(100),
+        event: None,
     };
     let old = LegacyDeposit {
         chain_ref: format!("{}:{}", receipt.tx_hash, receipt.log_index),

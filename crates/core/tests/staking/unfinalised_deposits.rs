@@ -43,6 +43,7 @@ fn park(h: &mut Harness, client: &Client, amount: &str) -> DepositReceipt {
         deposit_id: 0,
         beneficiary: DepositBeneficiary::Trader { account: client.account },
         amount: f(amount),
+        event: None,
     };
     let deposit = receipt_access_deposit(&receipt, Some(client.account));
     let ev = evidence(h, engine_core::eip712::deposit_screening_hash(&deposit), deposit.account, deposit.payer);

@@ -347,19 +347,15 @@ async fn write_member_log(cfg: &mut NodeConfig) -> u64 {
         applied.await.unwrap();
     };
     let (member, candidate) = (cfg.operator().unwrap().address, AccountId([0xc1; 20]));
-    let progress = Command::StakingProgress {
-        block: 10,
-        block_hash: B256::repeat_byte(1),
-        block_time: Some(START),
-        named_turn: None,
-    };
-    let switch =
-        Command::SwitchRotation { enabled: true, election_cancelled: false, block: 11, chain_ref: "0x01:0".into() };
+    let (block_hash, block_time) = (B256::repeat_byte(1), Some(START));
+    let progress = Command::StakingProgress { block: 10, block_hash, block_time, named_turn: None };
+    let (block, chain_ref, input) = (11, "0x01:0".to_owned(), None);
+    let switch = Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref, input };
     let weight = engine_core::emissions::TokenUnits(1);
     let members = vec![SetMember { candidate, admin_key: member, admin_pq_key_id: None, weight }];
     let (block, chain_ref) = (12, "0x02:0".to_owned());
     let effective_at = START + NOTICE_MS;
-    let set = RegistryRotationSet { set: 1, epoch: 1, effective_at, quorum: true, members, block, chain_ref };
+    let set = RegistryRotationSet { set: 1, epoch: 1, effective_at, quorum: true, members, block, chain_ref, input };
     for cmd in [progress, switch, Command::AdoptRotationSet(set)] {
         submit(cmd).await;
     }
@@ -377,6 +373,9 @@ async fn write_member_log(cfg: &mut NodeConfig) -> u64 {
         admin_key: member,
         block,
         chain_ref,
+        release: None,
+        generation: None,
+        input: None,
     }))
     .await;
     drop(tx);
@@ -494,6 +493,7 @@ fn setup(cfg: &NodeConfig, data: &std::path::Path, anchor: &crate::log::Checkpoi
         parent,
         posted_seq: Some(anchor.seq),
         registry_operator: None,
+        input_lag: None,
     }
 }
 

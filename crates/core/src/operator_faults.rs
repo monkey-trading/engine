@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::engine::Engine;
 use crate::event::{Event, Events};
+use crate::inputs::MirroredInput;
 use crate::merkle::Relaid;
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, Millis};
@@ -94,6 +95,9 @@ pub struct ProvenFault {
     pub block: u64,
     /// `<tx hash>:<log index>`, credited once.
     pub chain_ref: String,
+    /// From `V121`, its event's index in the fault proof contract's count and its block's time (`inputs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<MirroredInput>,
 }
 
 impl OperatorFaults {

@@ -1,11 +1,13 @@
 //! MONKEY staking and USDC distributions dev scenario on a local Anvil: staking through the real
 //! Staking contract, mirrored into the real sequencer, distributions at epoch ends above and below
 //! the liquidity floor, USDC claims against posted checkpoint roots, unstaking through the
-//! cooldown, and a restart across an epoch boundary.
+//! cooldown, and a restart across an epoch boundary. The log counts each mirrored input against
+//! the contract that emitted it (`inputs`).
 
 pub(crate) mod access;
 mod claims;
 mod funding;
+mod inputs;
 mod scenario;
 
 use alloy::primitives::{Address, U256};
@@ -97,7 +99,7 @@ async fn dev_scenario_staking_pays_stakers_above_the_floor_and_nothing_below_it(
     }
 
     // 2. Both stakers stake everything through the Staking contract; each Staked event mirrors
-    //    into the engine under its own chain reference.
+    //    into the engine under its own chain reference, the next in the contract's count.
     for staker in s.stakers {
         let address = Address::from(staker.0);
         let amount = s.monkey_balance(staker).await;
@@ -174,6 +176,10 @@ async fn dev_scenario_staking_pays_stakers_above_the_floor_and_nothing_below_it(
     assert_eq!(s.staked(s.stakers[0]).await, TokenUnits(quarter), "the stake persists through the cooldown");
     s.mirror_unstake(receipt, s.stakers[0], TokenUnits(unstaking)).await;
     assert_eq!(s.staked(s.stakers[0]).await, TokenUnits(quarter / 2));
+    // The scan completes past the unstake, a day on, as the custody watcher's would. Each counter then holds its
+    // contract's count and running hash at its frontier: three deposits, and two stakes and the unstake.
+    s.mirror_progress_unposted().await;
+    assert_eq!(s.assert_counted().await, (3, 3));
     s.stop().await;
 
     // 7. `engine replay --micro-steps` runs every command again unit by unit, each epoch close one account a unit for
@@ -218,6 +224,11 @@ impl Scenario {
         if self.node.is_some() {
             self.checkpoint_posted().await;
         }
+        self.move_clock(ts).await;
+    }
+
+    /// Moves the clock to `ts`, and trusted time and the chain's clock with it.
+    async fn move_clock(&self, ts: Millis) {
         let by = u64::try_from(ts - self.clock.now_ms()).expect("time only moves forward");
         self.clock.advance(std::time::Duration::from_millis(by));
         crate::test_support::follow_clock(&self.provider, ts).await;

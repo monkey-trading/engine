@@ -102,6 +102,7 @@ fn receipt(id: u64, beneficiary: DepositBeneficiary, amount: &str) -> DepositRec
         deposit_id: id,
         beneficiary,
         amount: f(amount),
+        event: None,
     }
 }
 

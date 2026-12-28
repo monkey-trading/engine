@@ -120,6 +120,7 @@ fn receipt(id: u8, amount: i64) -> DepositReceipt {
         deposit_id: u64::from(id),
         beneficiary: DepositBeneficiary::Trader { account: crate::test_support::TRADER },
         amount: Fixed::from_int(amount),
+        event: None,
     }
 }
 

@@ -58,6 +58,7 @@ fn cache_restores_each_outstanding_checkpoint_with_its_original_accounting() {
             deposit_id: expected.len() as u64,
             beneficiary: engine_core::deposits::DepositBeneficiary::House,
             amount: Fixed::from_int(amount),
+            event: None,
         };
         seq.stamp(
             seq.last_ts,

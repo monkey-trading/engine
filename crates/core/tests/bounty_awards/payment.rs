@@ -195,7 +195,7 @@ fn a_close_with_nobody_staked_pays_no_award() {
     vote_in(&mut h, 1, &award(RESEARCHER, Severity::Low, "GHSA-1"));
     for (account, amount) in [(STAKER_A, 3), (STAKER_B, 1)] {
         let (block, chain_ref) = (h.log.len() as u64, format!("0xunstake:{}", h.log.len()));
-        let events = h.cmd(Command::Unstake { account, amount: TokenUnits(amount), block, chain_ref });
+        let events = h.cmd(Command::Unstake { account, amount: TokenUnits(amount), block, chain_ref, input: None });
         assert!(matches!(events[..], [Event::Unstaked { .. }]), "{events:?}");
     }
     let cash = h.engine.house_cash();

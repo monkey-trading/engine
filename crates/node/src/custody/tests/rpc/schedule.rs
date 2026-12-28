@@ -84,6 +84,8 @@ fn schedule_logs_decode_to_rotation_sets_and_turns() {
                 reason: expected,
                 candidate: AccountId([0xc2; 20]),
                 admin_key: AccountId([0xa2; 20]),
+                release: B256::repeat_byte(5),
+                generation: 11,
             }
         );
     }

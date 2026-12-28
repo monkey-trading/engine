@@ -231,6 +231,22 @@ books.
      provider's `custody_rpc_provider_failed` warning says `execution reverted`. Either means that
      the configuration is wrong, so act as for `sub_account_factory_mismatch` in the table.
      Otherwise the custody providers have failed, as for the staking contract.
+   - **A failed check of the input proof,** with `[checkpoints] input_proof`. At each start, the
+     trading server reads the configured input proof and checks it against the vault. Each of these
+     causes means that the configuration is wrong:
+
+     - `InputProof <address> has no code` names an address that holds no contract.
+     - `InputProof <address> serves vault <vault>, not custody.vault <vault>` names an input proof
+       over another vault.
+     - `custody.vault <vault> does not name InputProof <address> among its dispute contracts`
+       names an input proof that the vault was not deployed with.
+
+     A contract that is not the input proof reverts the trading server's reads of it. The quorum is
+     then lost while each provider's `custody_rpc_provider_failed` warning says
+     `execution reverted`. That also means that the configuration is wrong.
+
+     Replace a wrong configuration through a new release that names the input proof that the vault
+     was deployed with. Otherwise the custody providers have failed, as for the staking contract.
 
 3. To compare the configuration with what the log records, replay a downloaded archive, as
    [Download the public log and verify it](reference.md#download-the-public-log-and-verify-it)

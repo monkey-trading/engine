@@ -1,7 +1,64 @@
-//! Crediting a registry mirror: why one cannot apply, and its record under its chain reference.
+//! The registry's events as the node mirrors them, and crediting one: why one cannot apply, and its record under its
+//! chain reference.
 
+use serde::{Deserialize, Serialize};
+
+use crate::eip712::B256;
 use crate::engine::Engine;
+use crate::inputs::MirroredInput;
 use crate::protocol::ProtocolVersion;
+use crate::types::{AccountId, Millis};
+
+/// The registry's finalised `Elected` event, as the node mirrors it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct RegistryElection {
+    pub epoch: u64,
+    pub candidate: AccountId,
+    pub admin_key: AccountId,
+    /// The id of the admin key's ML-DSA-65 key, which the event carries for a registry that pairs its admin keys;
+    /// set aside before `V111`, and left out of the encoding while absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_pq_key_id: Option<B256>,
+    /// The registry's effective time, in milliseconds.
+    pub effective_at: Millis,
+    /// The finalised Ethereum block the event was mirrored from.
+    pub block: u64,
+    /// `<tx hash>:<log index>`, credited once.
+    pub chain_ref: String,
+    /// From `V121`, the release the event names, which its record holds (`inputs`); left out of the encoding while
+    /// absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<B256>,
+    /// From `V121`, its event's index in the registry's count and its block's time (`inputs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<MirroredInput>,
+}
+
+/// The registry's finalised `OperatorInstalled` event, as the node mirrors it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct RegistryInstallation {
+    pub candidate: AccountId,
+    pub admin_key: AccountId,
+    /// The id of the admin key's ML-DSA-65 key, which the event carries for a registry that pairs its admin keys;
+    /// set aside before `V111`, and left out of the encoding while absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_pq_key_id: Option<B256>,
+    /// The finalised Ethereum block the event was mirrored from.
+    pub block: u64,
+    /// `<tx hash>:<log index>`, credited once.
+    pub chain_ref: String,
+    /// From `V121`, the release the event names, which its record holds (`inputs`); left out of the encoding while
+    /// absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<B256>,
+    /// From `V121`, its event's index in the registry's count and its block's time (`inputs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<MirroredInput>,
+}
 
 impl Engine {
     /// Why a registry mirror under `chain_ref`, from `block`, cannot apply, if it cannot: from `V92` a block at

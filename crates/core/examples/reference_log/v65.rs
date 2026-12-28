@@ -52,6 +52,9 @@ pub(crate) fn session(h: &mut Harness) {
         admin_key: Client::new(MEMBER_SEEDS[0]).account,
         block: 65_000_020,
         chain_ref: "0xturn:65:0".into(),
+        release: None,
+        generation: None,
+        input: None,
     };
     let events = h.cmd(Command::AssignTurn(drawn));
     assert!(matches!(events.last(), Some(Event::TurnAssigned { .. })), "{events:?}");
@@ -95,7 +98,7 @@ fn refused(events: &[Event]) {
 /// Mirrors the registry turning rotation on or off, the `n`th switch of this part.
 fn switch(h: &mut Harness, enabled: bool, n: u64) {
     let (block, chain_ref) = (65_000_000 + n, format!("0xrotation:65:{n}"));
-    let events = h.cmd(Command::SwitchRotation { enabled, election_cancelled: false, block, chain_ref });
+    let events = h.cmd(Command::SwitchRotation { enabled, election_cancelled: false, block, chain_ref, input: None });
     assert!(matches!(events.last(), Some(Event::RotationSwitched { .. })), "{events:?}");
 }
 
@@ -110,6 +113,8 @@ fn install(h: &mut Harness, n: u64) {
         admin_pq_key_id: None,
         block,
         chain_ref,
+        release: None,
+        input: None,
     }));
     assert!(matches!(events.last(), Some(Event::OperatorInstalled { .. })), "{events:?}");
 }
@@ -118,6 +123,18 @@ fn install(h: &mut Harness, n: u64) {
 fn pass(h: &mut Harness, proposal: u64, fast: bool, command: AdminCommand) -> Vec<Event> {
     let (block, chain_ref) = (65_000_100 + proposal, format!("0xvote:65:{proposal}"));
     let command_hash = command_hash(&command);
-    let passed = PassedProposal { proposal, fast, command_hash, command: Some(command), block, chain_ref };
+    let passed = PassedProposal {
+        proposal,
+        fast,
+        command_hash,
+        command: Some(command),
+        block,
+        chain_ref,
+        set: None,
+        yes_weight: None,
+        total_weight: None,
+        command_bytes: None,
+        input: None,
+    };
     h.cmd(Command::PassProposal(Box::new(passed)))
 }

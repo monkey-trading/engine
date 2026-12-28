@@ -8,8 +8,12 @@
 //! never passes; a fast-path stress floor at level 2 applies at once, survives the operator's attempt
 //! to clear it, and lapses at its lifetime; a fast-path margin cut passes on chain and the engine
 //! refuses it; and the operator's signed profit-fee `SetParams` is refused. `/v1/house/state` lists
-//! the waiting change and the restriction, `/v1/operators` the open proposal, and the log replays.
+//! the waiting change and the restriction, `/v1/operators` the open proposal, and the log replays. The node names
+//! the operator's ML-DSA-65 key, so its log runs the latest version: the custody watcher records the input counters
+//! as it starts, each stake, election, set and passed proposal it mirrors carries its place in its contract's count,
+//! and at the end every counter holds its contract's count and running hash at the frontier.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use alloy::primitives::{Address, Bytes, U256};
@@ -18,6 +22,7 @@ use alloy::sol;
 use alloy::sol_types::{SolCall, SolEvent, SolValue};
 use axum::http::StatusCode;
 use engine_core::command::{AdminCommand, Command};
+use engine_core::inputs::InputSource;
 use engine_core::market::{MarketSpec, Tier};
 use engine_core::types::{MarketId, Millis};
 use k256::ecdsa::SigningKey;
@@ -74,7 +79,7 @@ async fn dev_scenario_members_vote_parameter_changes_by_stake() {
     let _tracing = tracing::subscriber::set_default(
         tracing_subscriber::fmt().with_ansi(false).with_writer(std::io::stderr).finish(),
     );
-    let (mut chain, mut node, members, operator) = adopted_set(false).await;
+    let (mut chain, mut node, members, operator) = adopted_set_with(false, true).await;
     let [a, b, c] = members;
     let vote = chain.vote.expect("the setup deploys the vote contract").0;
     // Rotation is on, but until the set takes effect no member can propose: the operator keeps its
@@ -152,7 +157,14 @@ async fn dev_scenario_members_vote_parameter_changes_by_stake() {
     assert_eq!((&governance["pending"], &governance["restrictions"]), (&Value::Null, &Value::Null), "{governance}");
     println!("PASS: the BTC raise applied seven warped days after it was logged, and the 60% ETH raise never applied");
 
-    // 8. The log replays to its roots, with the same votes and markets.
+    // 8. Every counter holds its contract's count and running hash at its frontier, the three passed proposals
+    //    and the one set among them; and the log replays to its roots, with the same votes and markets.
+    let sources =
+        [InputSource::Vault, InputSource::Staking, InputSource::Registry, InputSource::Schedule, InputSource::Vote];
+    let counted: BTreeMap<_, _> = super::counted::assert_counted(&chain, &node, &sources).await.into_iter().collect();
+    assert_eq!((counted[&InputSource::Schedule], counted[&InputSource::Vote]), (1, 3), "{counted:?}");
+    assert!(counted[&InputSource::Staking] > 0 && counted[&InputSource::Registry] > 0, "{counted:?}");
+    println!("PASS: every counter holds its contract's count and running hash at its frontier: {counted:?}");
     let live = node.query(|e| (e.governance().clone(), e.markets()[&BTC].spec.clone())).await;
     let dir = node.dir.clone();
     node.stop().await;
@@ -168,11 +180,18 @@ async fn dev_scenario_members_vote_parameter_changes_by_stake() {
 /// checkpoints and screens through a signed source when `posting`. Returns the chain, the node, the
 /// members and the dev operator key, the operator in effect throughout.
 pub(super) async fn adopted_set(posting: bool) -> (Chain, Node, [Address; 3], SigningKey) {
+    adopted_set_with(posting, false).await
+}
+
+/// As `adopted_set`, with the node naming the operator's ML-DSA-65 key when `hybrid` (`Chain::hybrid_operator`), so
+/// its log runs the latest version and counts its inputs.
+async fn adopted_set_with(posting: bool, hybrid: bool) -> (Chain, Node, [Address; 3], SigningKey) {
     // The dev operator key `config/dev.toml` names.
     let operator = SigningKey::from_slice(&[0x42; 32]).unwrap();
     let keys = [0x55, 0x56, 0x57].map(|byte| SigningKey::from_slice(&[byte; 32]).unwrap());
     let enclave = Arc::new(EnclaveKey::generate());
     let mut chain = Chain::start(&enclave, &operator).await;
+    chain.hybrid_operator = hybrid;
     let members = [chain.accounts[2], chain.accounts[3], chain.accounts[4]];
     let receiver = deploy(
         &chain.provider,

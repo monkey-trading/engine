@@ -608,7 +608,7 @@ The release itself does not exist when the registry deploys. Step 5 gives the re
 release, and [Move the registry to the first release](#move-the-registry-to-the-first-release)
 replaces it.
 
-Deploy the nine contracts on Arbitrum from one deployer account that sends nothing else in between.
+Deploy the ten contracts on Arbitrum from one deployer account that sends nothing else in between.
 Deploy them in this order:
 
 1. the vault;
@@ -619,19 +619,21 @@ Deploy them in this order:
 6. the operator schedule;
 7. the parameter vote;
 8. the fault proof;
-9. the registry lens.
+9. the input proof;
+10. the registry lens.
 
-`<deployer>` is that account's Foundry keystore name. Compute the nine addresses in that order from
+`<deployer>` is that account's Foundry keystore name. Compute the ten addresses in that order from
 the account's address and its next nonce:
 
 ```shell
 DEPLOYER=$(cast wallet address --account <deployer>)
 NONCE=$(cast nonce $DEPLOYER --rpc-url $RPC)
-for i in 0 1 2 3 4 5 6 7 8; do cast compute-address $DEPLOYER --nonce $((NONCE + i)); done
+for i in 0 1 2 3 4 5 6 7 8 9; do cast compute-address $DEPLOYER --nonce $((NONCE + i)); done
 ```
 
-The vault names the fault proof as a dispute contract in its constructor. The vault's deployment
-therefore needs the fault proof's address, the eighth in that order. Set `FAULT_PROOF` to it now.
+The vault names the fault proof and the input proof as its dispute contracts in its constructor.
+The vault's deployment therefore needs their addresses, the eighth and the ninth in that order. Set
+`FAULT_PROOF` and `INPUT_PROOF` to them now.
 
 - **The MONKEY token.** The minter deploys the token itself, at
   `cast compute-address <minter address> --nonce 1`.
@@ -652,6 +654,8 @@ vote and the fault proof, since without them the release mirrors no turn.
 - `custody.evm.staking.registry.schedule`;
 - `custody.evm.staking.registry.vote.contract`, with its `restriction_ttl`;
 - `custody.evm.staking.registry.fault_proof.contract`, with its `penalty`;
+- `checkpoints.input_proof`, the input proof, whose allowed lag the trading server reads at each
+  start;
 - `custody.sub_accounts.factory` and `custody.sub_accounts.init_code_hash`, from step 7, beside the
   code hashes the release configurations already pin.
 
@@ -753,8 +757,8 @@ prepared again before the registry records it.
    9. the checkpoint store's terms. They are the tuple of the `[vault]` values `stamp_tolerance`,
       `challenge_window`, `young_cap_bps` and `young_for`, and the planned address of the vault's
       holds, written `(900,3600,1000,86400,$HOLDS)` for `forge create`;
-   10. as the last argument, the vault's dispute contracts. The list holds the planned fault proof
-       and availability contract, written `"[$FAULT_PROOF,$AVAILABILITY]"`.
+   10. as the last argument, the vault's dispute contracts. The list holds the planned fault proof,
+       input proof and availability contract, written `"[$FAULT_PROOF,$INPUT_PROOF,$AVAILABILITY]"`.
 
    **The placeholders must be an address whose private key nobody holds, and a key id that no ML-DSA
    key hashes to.** Until the enclave's pair replaces it, the placeholder pair is the only one whose
@@ -770,20 +774,25 @@ prepared again before the registry records it.
    ```
 
    Pass `$PLACEHOLDER` and `$PLACEHOLDER_PQ` as the signing key pair. The vault creates its exit
-   verifier and its checkpoint store itself, the exit verifier at the vault's CREATE nonce 1 and the
-   store at nonce 2.
-   `cast compute-address $VAULT --nonce 2` gives the store's address, and
+   verifier, its checkpoint store and its deposit counter itself, at the vault's CREATE nonces 1, 2
+   and 3. `cast compute-address $VAULT --nonce 2` gives the store's address, and
    `cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC` reads it.
 
-   The store holds the dispute contracts. This command reads them back through the vault, and
-   prints `true` from the vault's deployment on, whatever is deployed at that address:
+   The deposit counter, `DepositInputs`, keeps a count and a running hash of the vault's deposits.
+   The input proof holds each checkpoint's count of deposits to that record.
+   `cast compute-address $VAULT --nonce 3` gives the counter's address, and
+   `cast call $VAULT 'depositInputs()(address)' --rpc-url $RPC` reads it.
+
+   The store holds the dispute contracts. These commands read them back through the vault. Each
+   prints `true` from the vault's deployment on, whatever is deployed at the address:
 
    ```shell
    cast call $VAULT 'isDisputeContract(address)(bool)' $FAULT_PROOF --rpc-url $RPC
+   cast call $VAULT 'isDisputeContract(address)(bool)' $INPUT_PROOF --rpc-url $RPC
    ```
 
-   Step 6 of [Deploy the rotation contracts](#deploy-the-rotation-contracts) checks the fault
-   proof's address.
+   Steps 6 and 7 of [Deploy the rotation contracts](#deploy-the-rotation-contracts) check the two
+   addresses.
 
    - **The store's records.** The store records every checkpoint with its signing key, and the block
      time at which it was posted.
@@ -827,10 +836,10 @@ prepared again before the registry records it.
    - **The schedule.** It never mints more in total than the emission schedule from `start` has
      released by the block's time. The schedule releases each ten-minute period's budget once the
      period ends, halved every 26,280 periods.
-   - **Neither value can change.** The trading server accepts only the emission schedule that step 9
+   - **Neither value can change.** The trading server accepts only the emission schedule that step 8
      of [First deployment](#first-deployment) signs with both.
-   - **Settle the opening day before this step.** If `start` passes before step 9 is sequenced,
-     emissions can start only from a new deployment, as step 9 says.
+   - **Settle the opening day before this step.** If `start` passes before step 8 is sequenced,
+     emissions can start only from a new deployment, as step 8 says.
    - **The constructor reverts** with `InvalidGovernance` when the timelock has no code or no delay.
      It reverts with `InvalidPeriodBudget` for a budget of zero, or one whose cap would not fit 128
      bits. It reverts with `InvalidEmissionsStart` for a start after the year 9999, such as one in
@@ -920,8 +929,8 @@ prepared again before the registry records it.
    [Move the registry to the first release](#move-the-registry-to-the-first-release) makes it so.
 
    `Staking` takes reservations and slashes only from a contract that the vault the registry follows
-   names in `isDisputeContract(address)`. This vault names the fault proof alone. The fault proof is
-   therefore the only contract that can slash stake while the registry follows the vault.
+   names in `isDisputeContract(address)`. This vault names the fault proof and the input proof. They
+   are therefore the only contracts that can slash stake while the registry follows the vault.
 
 6. Through the timelock, set the vault's registry with `setRegistry(address)` and the minter's vault
    with `setVault(address)`, as
@@ -968,7 +977,8 @@ need six more contracts:
 - the parameter vote;
 - the fault proof.
 
-The registry lens follows them.
+The input proof, the vault's second dispute contract, deploys after the fault proof, and the
+registry lens follows them.
 
 **Changes the live system.** The owner must approve each deployment and each timelock call.
 
@@ -1078,6 +1088,11 @@ Run the commands from `contracts/` in a checkout of the release's commit.
    rotation is off and no drawn turn of either schedule runs. It may do so only once the guardian
    has retired the signing key of the vault that the registry follows.
 
+   **Never name another schedule for the same vault.** The input proof judges each checkpoint the
+   vault holds against the schedule the registry names when the proof is submitted. A new schedule
+   would make the vault's older checkpoints provable against contracts they never counted. A change
+   of schedule goes with a move to a new vault.
+
 5. **Deploy the parameter vote** on Arbitrum, over the schedule, with the `[parameter_vote]`
    windows.
 
@@ -1147,7 +1162,40 @@ Run the commands from `contracts/` in a checkout of the release's commit.
    cast call $VAULT 'isDisputeContract(address)(bool)' $NEW_DISPUTE --rpc-url $RPC
    ```
 
-7. **Record the parameter vote and the fault proof in the schedule's governance record,** through
+7. **Deploy the input proof** on Arbitrum, naming the vault and the `[input_proof]` allowed lag.
+
+   The input proof strikes a checkpoint whose counts of the chain events that the trading server
+   mirrors disagree with the contracts that emitted them. It also strikes a checkpoint that leaves
+   out an event emitted more than the allowed lag before the checkpoint's timestamp. The proposed
+   allowed lag is 43,200 seconds, which is 12 hours, and the owner has still to confirm it. Nothing
+   changes the lag once the contract is deployed.
+
+   **Changes the live system.** The owner must approve the deployment.
+
+   ```shell
+   forge create src/InputProof.sol:InputProof --rpc-url $RPC --account <deployer> --broadcast --constructor-args $VAULT 43200
+   ```
+
+   The constructor reverts with `InvalidAllowedLag` for a lag under 3,600 seconds, an hour, or over
+   604,800 seconds, 7 days. The address that the command prints must be the planned `INPUT_PROOF`,
+   which the vault named as a dispute contract when it deployed. Check it:
+
+   ```shell
+   cast call $VAULT 'isDisputeContract(address)(bool)' $INPUT_PROOF --rpc-url $RPC
+   cast call $INPUT_PROOF 'vault()(address)' --rpc-url $RPC
+   cast call $INPUT_PROOF 'allowedLag()(uint64)' --rpc-url $RPC
+   ```
+
+   The commands print `true`, `$VAULT` and `43200`. **If the input proof is at another address, the
+   vault does not name it, and its proofs strike nothing.** Act as step 6 says for a fault proof at
+   another address.
+
+   The trading server reads the allowed lag from the contract that `checkpoints.input_proof` names,
+   at each start. It does not start on an input proof over another vault. Once running, it holds
+   back any checkpoint that a proof of a missing event could strike, as
+   [The cause is `inputs`](withdrawal-stalls.md#the-cause-is-inputs) describes.
+
+8. **Record the parameter vote and the fault proof in the schedule's governance record,** through
    the timelock, as
    [Calling a contract through the timelock](reference.md#calling-a-contract-through-the-timelock)
    describes, with these values:
@@ -1177,7 +1225,7 @@ Run the commands from `contracts/` in a checkout of the release's commit.
    records either contract in its log. A running one stalls its custody watcher before it mirrors
    anything from either.
 
-8. **Deploy the registry lens** on Arbitrum, naming the registry. The lens is a read-only view over
+9. **Deploy the registry lens** on Arbitrum, naming the registry. The lens is a read-only view over
    the registry and its staking contract, with no owner and no state of its own. The trading server
    reads it through `custody.evm.staking.registry.lens` to serve `GET /v1/operators`. It is last in
    the deployer's order, so that its address is the one that
@@ -1202,6 +1250,7 @@ Run the commands from `contracts/` in a checkout of the release's commit.
 
 - the registry names the schedule;
 - the schedule's governance record names the parameter vote and the fault proof;
+- the vault names the input proof;
 - the lens names the registry;
 - every contract is at the address that the release's configuration names;
 - every check above prints what it should;
@@ -1464,6 +1513,7 @@ Before step 1, complete and check each of the following:
   cast call $MINTER 'vault()(address)' --rpc-url $RPC
   cast call $STAKING 'epoch()(uint256)' --rpc-url $RPC
   cast call $STAKING 'cooldown()(uint256)' --rpc-url $RPC
+  cast call $INPUT_PROOF 'allowedLag()(uint64)' --rpc-url $RPC
   ```
 
   Each value equals the one in [production-deployment.toml](production-deployment.toml), and the
@@ -1575,6 +1625,22 @@ Before step 1, complete and check each of the following:
    configuration's genesis does not apply to the log. Do not edit the log. Fix the configuration and
    make a new release.**
 
+   The release configurations name the input proof in `[checkpoints] input_proof`. With it named,
+   the trading server signs no checkpoint until both of these hold:
+
+   - Step 9 has recorded the staking configuration, and the trading server has then recorded how
+     many events each contract it mirrors has emitted.
+   - The custody watcher's scan of the staking contract has reached blocks less than 11 hours and 50
+     minutes old. That age is the input proof's allowed lag, a proposed 12 hours, less 10 minutes.
+
+   Until both hold, `latestSeq()` does not move, and after 30 minutes the Warning
+   `checkpoint_withheld` fires with cause `inputs`. The page is expected, and it resolves with the
+   first checkpoint.
+
+   **Finish steps 8 and 9 well within 14 days of the vault's deployment.** The vault's exit period
+   is 14 days. Once the vault has gone that long without a checkpoint, anyone can start its
+   permanent exit, which ends checkpoints, deposits and signed withdrawals on it for good.
+
 7. **Check the certificate.** `curl -sf $API/v1/health` succeeds without `-k`, and the following
    command prints `0`:
 
@@ -1585,12 +1651,7 @@ Before step 1, complete and check each of the following:
    `<metrics host>` is the address of the trading server's metrics listener. If either check fails,
    follow [Certificate renewal failure](certificate-renewal-failure.md).
 
-8. **Check checkpoints and withdrawals.** After a few minutes of trading or a test deposit,
-   `cast call $VAULT 'latestSeq()(uint64)' --rpc-url $RPC` rises, and the metric
-   `engine_withdrawals_paused` reads `0`. The metric reads `1` until the first reconciliation, which
-   is normal. If it stays at `1`, follow [Withdrawal stalls](withdrawal-stalls.md).
-
-9. **Record the emission schedule.** The values are the owner's, held in
+8. **Record the emission schedule.** The values are the owner's, held in
    [production-deployment.toml](production-deployment.toml). `$START` is that file's `start`,
    00:00:00 UTC on the day that restricted mainnet trading opens. It is the origin of both emission
    period 0 and staking epoch 0. The same file's `[minter]` and `[staking]` values are the ones the
@@ -1628,36 +1689,46 @@ Before step 1, complete and check each of the following:
    - Name them in a new release configuration. Start the trading server on new data and log disks,
      with a fresh log for the new vault.
 
-10. **Record the staking configuration,** with the same `$START`.
+9. **Record the staking configuration,** with the same `$START`.
 
-    **Changes the live system.** The owner must approve the exact command, including its values.
-    **Sign this instruction before `$START`, and only once for each log.**
+   **Changes the live system.** The owner must approve the exact command, including its values.
+   **Sign this instruction before `$START`, and only once for each log.**
 
-    ```shell
-    $ENGINE admin --config node.toml --node $API --pin $PIN init-staking --start $START --liquidity-floor 30500000 --epoch-ms 86400000 --cooldown-ms 2419200000 --secrets-file secrets.toml
-    ```
+   ```shell
+   $ENGINE admin --config node.toml --node $API --pin $PIN init-staking --start $START --liquidity-floor 30500000 --epoch-ms 86400000 --cooldown-ms 2419200000 --secrets-file secrets.toml
+   ```
 
-    The epoch is one day, and the cooldown is 28 days. They are the staking contract's own `epoch()`
-    and `cooldown()`, in milliseconds. The liquidity floor is $30.5 million.
+   The epoch is one day, and the cooldown is 28 days. They are the staking contract's own `epoch()`
+   and `cooldown()`, in milliseconds. The liquidity floor is $30.5 million.
 
-    - The tool reads the contract through the configuration's custody providers, only once the
-      configuration's registry records it as its `staking()`. It rejects another contract or a
-      different value before it signs.
-    - The trading server reads the contract again, and rejects a different value before it sequences
-      the instruction.
-    - `--secrets-file` is the bundle delivered at step 3, whose keys fill in the providers' URLs for
-      that read.
-    - A rejection names both values. **Fix the command, never the contract.**
+   - The tool reads the contract through the configuration's custody providers, only once the
+     configuration's registry records it as its `staking()`. It rejects another contract or a
+     different value before it signs.
+   - The trading server reads the contract again, and rejects a different value before it sequences
+     the instruction.
+   - `--secrets-file` is the bundle delivered at step 3, whose keys fill in the providers' URLs for
+     that read.
+   - A rejection names both values. **Fix the command, never the contract.**
 
-    Confirm both instructions:
+   Confirm both instructions:
 
-    ```shell
-    curl -sf $API/v1/monkey | jq '{e: .emissions, s: .staking, d: .distribution}'
-    ```
+   ```shell
+   curl -sf $API/v1/monkey | jq '{e: .emissions, s: .staking, d: .distribution}'
+   ```
 
-    The output shows `start_ms` equal to `$START` in milliseconds, `period_budget`
-    `100000000000000000000000`, `cooldown_ms` `2419200000`, `epoch_ms` `86400000` and
-    `liquidity_floor` `30500000`. The engine rejects a second run of either instruction.
+   The output shows `start_ms` equal to `$START` in milliseconds, `period_budget`
+   `100000000000000000000000`, `cooldown_ms` `2419200000`, `epoch_ms` `86400000` and
+   `liquidity_floor` `30500000`. The engine rejects a second run of either instruction.
+
+10. **Check checkpoints and withdrawals.** The trading server signs its first checkpoint once it has
+    recorded each mirrored contract's count of events, after step 9, as step 6 describes. A few
+    minutes later, `cast call $VAULT 'latestSeq()(uint64)' --rpc-url $RPC` rises, and the metric
+    `engine_withdrawals_paused` reads `0`. The metric reads `1` until the first reconciliation,
+    which is normal. If it stays at `1`, follow [Withdrawal stalls](withdrawal-stalls.md).
+
+    Make any test deposit only after the first checkpoint is posted. The vault's `stale_after` is a
+    day. A vault that has gone that long without a checkpoint since its deployment rejects deposits
+    with `CheckpointsStale`.
 
 11. **Deposit house capital, if any.** House capital enters only through a vault deposit to the
     house, `depositToHouse`.
@@ -2049,15 +2120,15 @@ runbook and the ones it links, is `release-staging.toml`'s, and in production `r
         `setCurrentRelease` while rotation is on. With rotation on, `setSigner` accepts only the
         enclave that the operator's candidacy names. A's candidate account therefore first calls the
         registry's `setEnclave` with the enclave address that A's attestation names.
-      - **The emission start.** For steps 9 and 10, `$START` is staging's own, the start that its
+      - **The emission start.** For steps 8 and 9, `$START` is staging's own, the start that its
         minter was deployed with. `cast call $MINTER 'emissionsStart()(uint256)'` prints it in
         seconds. It is not `production-deployment.toml`'s `start`.
       - **Refusals.** The engine rejects a start before its sequenced time. The trading server
         rejects an emission start other than the minter's. A rejected instruction records nothing.
-      - **A start that passes.** If the start passes before step 9 is sequenced, replace staging's
-        contracts as step 4 describes, with a later start. If it passes after step 9 but before step
-        10, choose a later start for step 10 alone, and have the owner approve it again.
-      - **Why staging's start differs.** Step 9's midnight start applies to production alone.
+      - **A start that passes.** If the start passes before step 8 is sequenced, replace staging's
+        contracts as step 4 describes, with a later start. If it passes after step 8 but before step
+        9, choose a later start for step 9 alone, and have the owner approve it again.
+      - **Why staging's start differs.** Step 8's midnight start applies to production alone.
         Staging's members earn their stake from staging's emissions, and a log records its schedule
         once. With production's start, the day that mainnet trading opens, no member could stake and
         no turn would rotate before that day.
@@ -2096,18 +2167,21 @@ runbook and the ones it links, is `release-staging.toml`'s, and in production `r
      factory, and the vault's ML-DSA-65 verifier and key store.
    - **Deploy the rest** from a deployer key that has sent nothing, so that each address is known
      before its deployment. Deploy them in this order: the vault, the minter, the registry, the log
-     heads, the operator schedule, the parameter vote, the fault proof, and the registry lens. The
-     lens's only constructor argument is the registry.
-   - **Name the new fault proof in the new vault.** The new vault names the new fault proof's
-     planned address as its dispute contract, as step 3 of
-     [Deploy the contracts](#deploy-the-contracts) describes. Check the deployed fault proof's
-     address against it, as step 6 of
-     [Deploy the rotation contracts](#deploy-the-rotation-contracts) describes.
+     heads, the operator schedule, the parameter vote, the fault proof, the input proof, and the
+     registry lens. The lens's only constructor argument is the registry.
+   - **Name the new fault proof and input proof in the new vault.** The new vault names their
+     planned addresses as its dispute contracts, as step 3 of
+     [Deploy the contracts](#deploy-the-contracts) describes. Check the deployed addresses against
+     them, as steps 6 and 7 of
+     [Deploy the rotation contracts](#deploy-the-rotation-contracts) describe.
    - **Wire them in one timelock batch,** with the calls in step 6 of
-     [Deploy the contracts](#deploy-the-contracts) and steps 4 and 7 of
+     [Deploy the contracts](#deploy-the-contracts) and steps 4 and 8 of
      [Deploy the rotation contracts](#deploy-the-rotation-contracts).
-   - **Name the new addresses** in the three configurations. List the new vault, log heads, schedule
-     and registry in the host's `relay.json`, and the vault in `screen.json`.
+   - **Name the new addresses** in the three configurations, with the input proof in
+     `[checkpoints] input_proof`. Staging's configurations leave that key out until this step
+     deploys an input proof, because no input proof serves staging's current vault.
+   - **List the new vault, log heads, schedule and registry** in the host's `relay.json`, and the
+     vault in `screen.json`.
    - **Run step 1 again,** with new data and log disks for every guest.
 
 Every step that changes staging needs its own approval, as the same step in production does. **An

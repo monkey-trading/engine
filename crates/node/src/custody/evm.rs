@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use alloy::primitives::{Address, B256};
-use anyhow::{anyhow, bail};
+use anyhow::anyhow;
 use engine_core::protocol::ProtocolVersion;
 use tokio::sync::{mpsc, watch};
 use tokio::task::spawn_blocking;
@@ -29,9 +29,11 @@ pub use types::{
     Beneficiary, BlockRef, Finality, GovernanceRecord, HeadPost, HeadSupport, PostedCheckpoint, PostedHead,
     RangedDeposits, StakingEvent, StakingEventKind, VaultDeposit, VaultIdentity, VaultReader, VaultRecord,
 };
+pub(super) mod inputs;
 mod legacy;
 mod lifecycle;
 mod progress;
+pub(super) use progress::check_complete;
 mod staking;
 
 /// One block range's reads, checked against each other and the proven chain.
@@ -67,6 +69,8 @@ pub struct DepositWatcher<V> {
     vote: Option<(Address, bool)>,
     /// The fault proof contract mirrored with them, and whether it has been read to name the vault.
     fault_proof: Option<(Address, bool)>,
+    /// The input counters' state (`inputs`).
+    pub(super) inputs: inputs::InputWatch,
     /// Whether the schedule's governance record has been read to name the configured vote and fault
     /// proof contracts, or found absent, so it is never read again.
     governance_settled: bool,
@@ -163,6 +167,7 @@ impl<V: VaultReader> DepositWatcher<V> {
                 .as_ref()
                 .and_then(|staking| staking.registry.fault_proof.as_ref())
                 .map(|fault_proof| (fault_proof.contract, false)),
+            inputs: Default::default(),
             governance_settled: false,
             governance_record: None,
             confirmations: cfg.confirmations,
@@ -475,26 +480,4 @@ impl<V: VaultReader> DepositWatcher<V> {
         }
         Ok(RangeRead { deposits, count, hash_to })
     }
-}
-
-/// Checks `deposits` are every vault deposit in blocks `from..=to`: inside the range, with ids
-/// running on from `next_id` with no gap or repeat, up to the vault's own `count` at `to`. A
-/// lagging or partial RPC answer fails here instead of letting the cursor skip a deposit.
-/// Error cases:
-/// - a deposit outside the range, or ids that do not run from `next_id` to `count`
-pub(super) fn check_complete(
-    deposits: &[VaultDeposit],
-    from: u64,
-    to: u64,
-    next_id: u64,
-    count: u64,
-) -> anyhow::Result<()> {
-    if let Some(d) = deposits.iter().find(|d| d.block < from || d.block > to) {
-        bail!("deposit {} reported in block {}, outside {from}..={to}", d.id, d.block);
-    }
-    let ids: Vec<u64> = deposits.iter().map(|d| d.id).collect();
-    if !ids.iter().copied().eq(next_id..count) {
-        bail!("the vault counts {count} deposits by block {to}, but its logs carry ids {ids:?} after {next_id}");
-    }
-    Ok(())
 }

@@ -313,6 +313,7 @@ fn receipt(byte: u8) -> DepositReceipt {
         deposit_id: u64::from(byte),
         beneficiary: DepositBeneficiary::Trader { account: ACCOUNT },
         amount: Fixed::ONE,
+        event: None,
     }
 }
 

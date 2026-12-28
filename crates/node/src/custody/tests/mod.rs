@@ -15,6 +15,7 @@ mod contract_read;
 mod cursor;
 mod election_scenario;
 mod fakes;
+mod input_proof;
 mod legacy;
 mod reorg;
 use crate::custody::tests::fakes::*;

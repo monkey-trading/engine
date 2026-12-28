@@ -347,6 +347,7 @@ pub(super) fn event_kind(event: &Event) -> Result<u8> {
         | Event::AdminRejected { .. }
         | Event::InputRefused { .. }
         | Event::TraceHorizonRefused { .. }
+        | Event::MirroredInputRefused { .. }
         | Event::EmissionPeriodClosed { .. }
         | Event::EmissionPeriodsCancelled { .. }
         | Event::DistributionEpochClosed { .. }

@@ -347,6 +347,7 @@ fn fund(seq: &mut Sequencer) {
         deposit_id: 0,
         beneficiary: DepositBeneficiary::Trader { account: TRADER },
         amount: Fixed::from_int(DEPOSIT),
+        event: None,
     };
     seq.sequence(Command::CustodyDeposit(Box::new(DepositUpdate::Credit { receipt: receipt.clone() }))).unwrap();
     let observed_at_seq = seq.engine.recorded_deposit(&receipt.reference()).unwrap().updated_at_seq;

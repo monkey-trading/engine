@@ -172,8 +172,13 @@ async fn a_member_takes_no_delivery_from_the_turns_key_while_a_drawn_turn_stands
     assert!(!authority.admits(member).await.unwrap(), "the turn member's key reached another member's enclave");
     assert!(authority.admits(own).await.unwrap(), "the member's own key was refused");
 
-    let off =
-        Command::SwitchRotation { enabled: false, election_cancelled: false, block: 14, chain_ref: "0x04:0".into() };
+    let off = Command::SwitchRotation {
+        enabled: false,
+        election_cancelled: false,
+        block: 14,
+        chain_ref: "0x04:0".into(),
+        input: None,
+    };
     let events = submit(off).await;
     assert!(!events.iter().any(|event| matches!(event, Event::ElectionRejected { .. })), "{events:?}");
     assert!(
@@ -188,6 +193,8 @@ async fn a_member_takes_no_delivery_from_the_turns_key_while_a_drawn_turn_stands
         admin_pq_key_id: None,
         block: 16,
         chain_ref: "0x06:0".into(),
+        release: None,
+        input: None,
     };
     let events = submit(Command::InstallOperator(installation)).await;
     assert!(events.iter().any(|event| matches!(event, Event::OperatorInstalled { .. })), "{events:?}");
@@ -331,7 +338,7 @@ fn a_narrowed_delivery_needs_the_ml_dsa_key_the_log_records_for_the_nodes_addres
     h.cmd(Command::Tick);
     assert_eq!(h.engine.operator(), Some(&new));
     let (block, chain_ref) = (h.log.len() as u64, "0xon:0".to_owned());
-    h.cmd(Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref });
+    h.cmd(Command::SwitchRotation { enabled: true, election_cancelled: false, block, chain_ref, input: None });
     let (block, chain_ref) = (h.log.len() as u64, "0xelect:1".to_owned());
     let effective_at = h.ts + NOTICE_MS + day;
     let election = RegistryElection {
@@ -342,6 +349,8 @@ fn a_narrowed_delivery_needs_the_ml_dsa_key_the_log_records_for_the_nodes_addres
         effective_at,
         block,
         chain_ref,
+        release: None,
+        input: None,
     };
     assert!(matches!(h.cmd(Command::ElectOperator(election)).last(), Some(Event::OperatorElected { .. })));
     assert!(h.engine.election_governs_key(), "the election narrows deliveries");

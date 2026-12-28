@@ -30,8 +30,13 @@ fn a_cancelled_election_names_no_successor() {
     let recorded = crate::test_support::classical_dev_operator();
     let mut seq = recover_installed(&dir, clock.clone(), recorded, None).unwrap();
     seq.trust(sample_around(clock.as_ref())).unwrap();
-    let off =
-        Command::SwitchRotation { enabled: false, election_cancelled: true, block: 20, chain_ref: "0x0c:0".into() };
+    let off = Command::SwitchRotation {
+        enabled: false,
+        election_cancelled: true,
+        block: 20,
+        chain_ref: "0x0c:0".into(),
+        input: None,
+    };
     let events = seq.sequence(off).unwrap().expect("admitted");
     assert!(!events.iter().any(|event| matches!(event, Event::ElectionRejected { .. })), "{events:?}");
     seq.flush().unwrap();
@@ -48,8 +53,13 @@ fn queued_log(name: &str) -> (PathBuf, Arc<TestClock>) {
     let (dir, clock) = staked_log(name, Some(FRONTIER));
     let mut seq = recover_installed(&dir, clock.clone(), crate::test_support::classical_dev_operator(), None).unwrap();
     seq.trust(sample_around(clock.as_ref())).unwrap();
-    let on =
-        Command::SwitchRotation { enabled: true, election_cancelled: false, block: 11, chain_ref: "0x0a:0".into() };
+    let on = Command::SwitchRotation {
+        enabled: true,
+        election_cancelled: false,
+        block: 11,
+        chain_ref: "0x0a:0".into(),
+        input: None,
+    };
     let elections = (1..).zip(ELECTED).map(|(epoch, seed): (u64, u8)| {
         Command::ElectOperator(RegistryElection {
             epoch,
@@ -59,6 +69,8 @@ fn queued_log(name: &str) -> (PathBuf, Arc<TestClock>) {
             effective_at: clock.now_ms() + NOTICE_MS + i64::try_from(epoch).unwrap() * 3_600_000,
             block: 11 + epoch,
             chain_ref: format!("0x0b:{epoch}"),
+            release: None,
+            input: None,
         })
     });
     for cmd in std::iter::once(on).chain(elections) {

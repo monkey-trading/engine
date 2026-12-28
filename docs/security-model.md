@@ -36,6 +36,7 @@ finding.
   - [The log check before withdrawals](#the-log-check-before-withdrawals)
   - [Liveness and promotion](#liveness-and-promotion)
   - [Fault proofs](#fault-proofs)
+  - [Input counters](#input-counters)
   - [Challenge bonds](#challenge-bonds)
   - [The log watcher](#the-log-watcher)
   - [Parameter votes](#parameter-votes)
@@ -2163,7 +2164,8 @@ root, and these values:
 - the cumulative command prefix after its last command, and a root over the prefix points through
   its interval. These commit the checkpoint to the log that produced its root;
 - the timestamp, in milliseconds, of its last command;
-- a digest of the input counters that its state consumed, zero while the engine counts none;
+- a digest of the input counters that its state consumed (see [input counters](#input-counters)), zero while the
+  engine counts none;
 - the vault signer epoch that it was signed under;
 - the assignment that it was signed under, described below;
 - the command seal chain's link at its last command.
@@ -3077,10 +3079,12 @@ every respect but the entry's own fields. A later checkpoint may name it as its 
 may be signed against it.
 
 With `--custody-config`, the vault's record of the checkpoint stands in for the entry. The replay's
-root there must match that record. So must its cumulative command prefix and timestamp, where the
-checkpoint store keeps them. This holds for every such checkpoint up to the vault's finalized one,
-and for a vault anchor where a gap ends the log. The replay rejects a log that lacks a checkpoint
-the vault holds, unless a gap's edge proves it. The vault anchor is the one exception.
+root there must match that record. So must its cumulative command prefix, inputs digest and
+timestamp, where the checkpoint store keeps them. This holds for every such checkpoint up to the
+vault's finalized one, and for a vault anchor where a gap ends the log.
+
+The replay rejects a log that lacks a checkpoint the vault holds, unless a gap's edge proves it. The
+vault anchor is the one exception.
 
 The watcher challenges a range that neither the operator's stream nor the archive has served. It
 challenges only a checkpoint that its missing-log check finds its copy has stopped short of. It
@@ -5891,6 +5895,171 @@ Known limits:
 - The guardian stays a backstop for a failure that no artefact proves, such as a soundness failure
   in the zero-knowledge verifier, since a strike needs two conflicting signatures.
 
+## Input counters
+
+The engine counts the events it mirrors from the chain, and each checkpoint commits what the engine counted. Each
+contract whose events the engine mirrors keeps its own count of those events. It also keeps a running hash over them
+and the time at which each was emitted. There are six such sources:
+
+- the vault's deposits, which the `DepositInputs` contract deployed by the vault records: `Deposited`,
+  `HouseDeposited` and `SurplusBooked`, one for each deposit id;
+- the staking contract: `Staked`, `UnstakeCompleted` and `Slashed`;
+- the operator registry: `RotationChanged`, `Elected` and `OperatorInstalled`;
+- the schedule: `RotationSetAdopted` and `TurnAssigned`;
+- the parameter vote: `ProposalPassed`;
+- the fault proof contract: `FaultProven`.
+
+Each event's record holds the event's signature hash, its block number, its block time and every field of the event.
+The running hash after an event is the keccak-256 hash of two values: the running hash before the event, and the
+keccak-256 hash of the event's record.
+
+**How the engine counts.** Each mirrored instruction carries its event's position in the source's count and the time
+of the event's block. The engine rebuilds the event's record from the instruction's own fields and extends its count
+for that source.
+
+The engine rejects an instruction whose position leaves a gap, repeats an event or comes out of order. Nothing
+changes when it does. The engine can also reject an instruction for other reasons, such as an election while
+rotation is off. Such an instruction still uses up its event, so the engine's count stays equal to the contract's
+count.
+
+The engine counts the vault's deposits as the finalised frontier passes them. A deposit above the frontier can still
+move in a reorganisation, so the engine counts only the deposits below the frontier. A receipt above the frontier
+that differs from the vault's records is therefore not a fault, and the exit refunds it as before.
+
+The engine also rejects a scan frontier whose block time is later than the instruction's timestamp. The checkpoint
+store limits how far a checkpoint's timestamp may lie from the time of its block. That limit therefore also bounds
+every frontier the checkpoint covers.
+
+**What a checkpoint commits.** A checkpoint's inputs digest is the keccak-256 hash of the text `engine.inputs.v1`,
+followed by each source's count and hash in the order listed above. A source that the engine does not count has a
+count and a hash of zero. `engine replay` checks each checkpoint's digest against its own replay.
+
+The log watcher checks the digest that the vault stored against the digest of its own copy of the log. With
+`InputProof` named in its config, it also judges the counts behind that digest against the contracts, as the
+[log watcher](#the-log-watcher) describes.
+
+**Proofs.** Anyone can submit a proof to `InputProof`, which is one of the vault's dispute contracts. A proof names
+a checkpoint that the vault holds and gives the counts and hashes that the checkpoint's digest commits. It then shows
+one of the following:
+
+- A source's count or hash differs from the source's own records. Either the checkpoint counts more events than the
+  source has emitted, or its hash differs from the source's hash after that many events.
+- A source's count is lower than the same source's count in an earlier checkpoint. The earlier checkpoint must have
+  been signed under the same epoch of the signing key and the same turn assignment. The member who signed both is
+  then the one punished.
+- The checkpoint is stale. The source emitted an event more than the allowed lag before the checkpoint's timestamp,
+  and the checkpoint does not count that event.
+
+The allowed lag is fixed when `InputProof` is deployed. An old count with its true hash passes the first two proofs.
+The third proof limits how far behind a checkpoint may report.
+
+A valid proof strikes the epoch of the checkpoint's signing key, as an equivocation proof does. See
+[fault proofs](#fault-proofs) for what a strike does. The proof also pays a reward. The reward is the self-bond of
+the member that the checkpoint's turn names, if that member held office under the epoch. The reward goes to the
+earliest prover that committed to a proof in an earlier block.
+
+A strike rejects every checkpoint of the epoch that is still inside its challenge window. A prover's proof must
+still be able to read the checkpoints it names after another proof has struck them. Anyone can therefore ask
+`InputProof` to keep a copy of a checkpoint that the vault holds. A proof that has struck a checkpoint keeps it too.
+A prover keeps its checkpoints before it commits to a proof. A watcher keeps each checkpoint as the vault accepts it,
+before any fault is known, so that a member cannot strike first to make the evidence unreadable.
+
+A stored digest of zero commits six counts and hashes of zero. The launch vault's log counts from its first
+checkpoint, so an honest checkpoint never has a digest of zero.
+
+**What the start of counting trusts.** A log that already holds mirrored events records each source's starting count
+and hash once, in an `InitInputCounters` instruction. The trading server reads them through the custody RPC quorum at
+a finalised block:
+
+- for the staking contract, the registry, the schedule, the vote and the fault proof contract, at the completed
+  staking frontier;
+- for a log carried from an earlier vault, at the source log's frontier, with the stakes mirrored again counted from
+  zero;
+- for the vault, at the finalised custody frontier, where the vault's count is the frontier's deposit count.
+
+A new log records counts of zero before it mirrors anything. Its staking scan reads nothing until those counts are
+recorded, so the trading server checks every scan window against the contracts' counts from the start. A contract can have emitted events before the block where the log's scan
+starts. The new log then records its starting counts at its first completed staking frontier instead, as a log that
+starts counting part of the way through does.
+
+The engine rejects a starting point that does not match what the log has mirrored. It rejects a block past the
+staking frontier and a block before the last event that the log mirrored. It also rejects a vault count other than
+the frontier's deposit count.
+
+The engine cannot check the counts and hashes themselves, so it takes them as the quorum read them. Every later count
+extends them. A false starting count or hash therefore makes every later checkpoint provable by the first proof.
+
+**Checkpoints that the trading server holds back.** The trading server signs no checkpoint in two cases:
+
+- while the carried stakes are mirrored again, since the stakes are then behind the staking contract's count;
+- before the starting counts are recorded.
+
+Its configuration can also name the `InputProof` contract, as the launch release does. When it does, the trading
+server holds back a checkpoint in two more cases:
+
+- while a counted source may hold an event that the log has not used up and that is older than the allowed lag, less
+  ten minutes;
+- while `InputProof` can read a source that the engine does not count, such as a vote contract the configuration
+  leaves out.
+
+To find those sources, the trading server reads which contract `InputProof` checks for each source, as `InputProof`
+itself resolves them. It reads them at the withdrawal-finality block, at its first scan and then every ten minutes.
+It holds back checkpoints until the first read. It holds them back again once the last good read is 30 minutes
+old.
+
+A read that fails raises the Warning `input_sources_unread`. A source left out of the configuration raises the
+Critical alert `input_source_unconfigured`. A source that the recorded starting counts leave out raises the Critical
+alert `input_source_uncounted`, which only a new log ends.
+
+For the vault, the first of these covers every deposit not yet counted, whether the trading server holds its receipt
+or has not yet read it. A reorganisation that cuts the deposit scan back clears the time the scan has read through,
+until the scan has read and applied its window again. After a restart, the trading server also holds back checkpoints
+until its first scan of the vault's deposits.
+
+A checkpoint held back for 30 minutes raises the Warning `checkpoint_withheld`. A trading server whose vault counts
+its deposits but whose configuration names no `InputProof` raises the Warning `input_proof_unconfigured` when it
+starts.
+
+The engine can reject a mirrored instruction for its position in the count. The trading server then pages the
+Critical alert `mirrored_input_refused`, since it fed the engine a gap.
+
+**What the counts do not cover.** Only a replay dispute settles the following (see
+[replay disputes](#replay-disputes)):
+
+- the order in which the engine applies events from different sources;
+- the storage that the trading server reads rather than events, such as the registry's rotation state and the turn
+  it names;
+- any state that the engine builds from the events it counted.
+
+Known limits:
+
+- A source is judged against its contract's whole history, from the time `InputProof` first resolves it. The
+  governance record therefore refuses a vote or fault proof contract that has already recorded events, so neither
+  source ever becomes readable with events behind it. The vault names its registry once. The deployment names it
+  before the vault's first checkpoint, since a registry named later would bring its staking contract's and its own
+  past events with it.
+- A source's count is judged against the contract that its position resolves to when the proof is submitted. The
+  registry can name another schedule for the same vault once the vault's signing key is retired. Checkpoints past
+  their challenge window would then be judged against the new schedule. A move to a new vault therefore deploys a new
+  vault rather than naming a new schedule for the old one.
+- A source that resolves to no contract, or to a contract that does not count, proves nothing. The vote and the fault
+  proof contract resolve to none until the schedule's governance record names them.
+- A log records its starting counts once. A source that the configuration left out at that point cannot be counted
+  later. Checkpoints then stay held back, with the Critical alert `input_source_uncounted`, until the operator moves
+  to a new log.
+- A log that starts counting part of the way through does not check the scan windows before the start for
+  completeness. The starting count includes any event those windows missed. A new log whose contracts emitted
+  events before its scan starts has the same limit.
+- A proof can be submitted after the checkpoint's challenge window has passed. It then strikes the epoch, as a late
+  equivocation proof does, but rejects no checkpoint.
+- The reward shares the limits that [fault proofs](#fault-proofs) list. A member that holds its own epoch's signing
+  key can commit to a proof against itself before it signs a false checkpoint. The reward then pays its self-bond
+  back to it.
+- A hold that lasts past a turn's take window keeps the turn's member from taking over. The turn then passes to the
+  next member and, failing that, to a promotion. A promotion drops the commands logged since the last checkpoint the
+  vault accepted. A hold lasts that long only while the trading server cannot sign a checkpoint that no proof could
+  strike.
+
 ## Challenge bonds
 
 The bond escrow holds the USDC bonds that challenges of a vault's checkpoints post. It takes a bond
@@ -5984,9 +6153,9 @@ A promotion can leave the outgoing key's last checkpoint with no entry. A missin
 checkpoint of an ended epoch therefore only logs a warning.
 
 A gap that the copy took from chain can lack a checkpoint entry too. The watcher still compares the
-root, the cumulative command prefix and the timestamp there. A root that differs raises Critical
-`watch_root_mismatch`, and a prefix or timestamp that differs raises Critical
-`watch_checkpoint_mismatch`.
+root, the cumulative command prefix, the inputs digest and the timestamp there, and judges the
+input counters. A root that differs raises Critical `watch_root_mismatch`. A prefix, inputs digest
+or timestamp that differs raises Critical `watch_checkpoint_mismatch`.
 
 No entry stands for the seal link, points root, epoch and assignment. For those, the watcher raises
 Warning `watch_checkpoint_unauthenticated`, naming the gap. It reads the vault's record of each warned
@@ -6052,6 +6221,36 @@ Two artefacts conflict as [Fault proofs](#fault-proofs) defines. For each signer
 submits one conflicting pair at a time, and prefers a pair that can pay. A pair can pay only when
 both artefacts carry both signatures. One of them must also name a turn. An epoch that is already
 struck is proven again only to claim a reward that no proof has claimed.
+
+**Input counters.** A watcher whose config names the deployment's `InputProof` also judges each
+checkpoint's input counters, as [input counters](#input-counters) defines them. Its copy holds the
+counts behind each checkpoint's inputs digest. The watcher judges a checkpoint once its copy has
+passed the checkpoint's sequence number, and only where the stored digest is its copy's.
+
+For each source, the watcher reads the contract that `InputProof.sourceOf` names, through the same
+quorum. It then applies the rules of the three proofs:
+
+- a count past the contract's count, or a hash other than the contract's;
+- an event left out for longer than the allowed lag;
+- a count below that of the checkpoint before it of the same epoch, turn and position.
+
+The watcher judges each checkpoint when its copy first holds the counts, and again once the
+checkpoint's block is final. It reads what the vault stored at every poll until then, so a
+checkpoint that a reorganisation posts again with other fields is judged on the new fields.
+
+The watcher raises Critical `watch_inputs_false` for each fault, naming the sequence number, the
+epoch, the source and the kind. It raises it until a final block shows that the vault no longer
+holds the checkpoint, or that a strike has struck its epoch. A posting whose digest the copy holds
+without the counts behind it raises Warning `watch_inputs_unjudged`, and does not settle.
+
+With a `[prove]` section, the watcher keeps each checkpoint that the vault accepts with `InputProof`.
+It sends one transaction at each poll that finds new checkpoints, and that transaction keeps all of
+them. It skips a checkpoint whose challenge window has passed, which no strike refuses.
+
+The watcher then submits a proof of each fault, one for each signer epoch at a time. A proof that
+can pay goes through a commitment, as a fault proof's does. The watcher commits only once a majority
+of its providers show the checkpoints that the proof reads kept. A proof of a checkpoint that names
+no turn goes at once.
 
 **How it submits a proof.** Before the watcher submits a pair that can pay, it commits to the pair
 and to the recipient that its config names. `FaultProof` pays a strike only when the strike's block
@@ -6134,7 +6333,7 @@ Known limits:
 - The watcher checks the latest head that `LogHeads` holds at each poll, and heads that the stream
   carries. A head that the copy has passed by more than 65,536 commands is no longer retained, and
   is not checked.
-- It does not check the mirrored events' counters or the venue prices.
+- It does not check the venue prices.
 - It proves a version 2 answer or frame only against another signed artefact at its sequence number.
 - Of the frames that its own stream carries, it holds only those that a chain point signs. It
   drops the rest.
@@ -6145,6 +6344,16 @@ Known limits:
   that the copy had not agreed with. The watcher warns of an emptied file at its start.
 - A trading server that cannot serve version 2 frames is followed on version 1 for ten minutes at a
   time. The watcher holds none of its frames meanwhile.
+- Without `InputProof` in its config, it does not judge the input counters. With it, the watcher
+  judges a checkpoint only where its copy holds the counts behind the stored digest. A checkpoint
+  whose digest is not the copy's raises `watch_checkpoint_mismatch` alone, and is left to a replay
+  dispute.
+- The watcher judges a fall against the checkpoint it holds before it under the same epoch, turn and
+  position. It holds the last 16 checkpoints of each of the last 256 assignments, in memory, so a
+  restart forgets them. It holds counts only for checkpoints whose digest its copy holds, and the
+  engine's counts never fall. A false checkpoint whose counts fall below an earlier one's therefore
+  shows a digest other than the copy's, and the watcher proves it by another rule or not at all.
+- A keep costs gas at each poll that finds new checkpoints, whether or not any fault is found.
 - Every start replays the whole copy, which takes hours at a month of launch flow. The data
   directory holds the copy on the host that runs it.
 - A host that alters the copy changes what the watcher replays only after a start, since a start

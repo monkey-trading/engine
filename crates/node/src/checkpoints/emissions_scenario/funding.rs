@@ -81,6 +81,7 @@ impl Scenario {
             deposit_id: id.to(),
             beneficiary,
             amount,
+            event: None,
         };
         let events =
             self.submit(Command::CustodyDeposit(Box::new(DepositUpdate::Credit { receipt: receipt.clone() }))).await;

@@ -38,7 +38,8 @@ pub(crate) fn session(h: &mut Harness) {
         .collect();
     // Mirrored late, already in effect on chain.
     let (effective_at, block, chain_ref) = (h.ts, 52_000_000, "0xset:52:0".to_owned());
-    let adoption = RegistryRotationSet { set: 2, epoch: 52, effective_at, quorum: true, members, block, chain_ref };
+    let adoption =
+        RegistryRotationSet { set: 2, epoch: 52, effective_at, quorum: true, members, block, chain_ref, input: None };
     let events = h.cmd(Command::AdoptRotationSet(adoption));
     assert!(matches!(events.last(), Some(Event::RotationSetAdopted { set: 2, .. })), "{events:?}");
 
@@ -53,6 +54,9 @@ pub(crate) fn session(h: &mut Harness) {
         admin_key,
         block: 52_000_010,
         chain_ref: "0xturn:52:0".into(),
+        release: None,
+        generation: None,
+        input: None,
     };
     let events = h.cmd(Command::AssignTurn(drawn));
     assert!(matches!(events.last(), Some(Event::TurnAssigned { .. })), "{events:?}");
@@ -66,6 +70,7 @@ pub(crate) fn session(h: &mut Harness) {
         election_cancelled: false,
         block,
         chain_ref: chain_ref.into(),
+        input: None,
     };
     h.cmd(switch(false, 52_000_020, "0xrotation:52:0"));
     let installation = RegistryInstallation {
@@ -74,6 +79,8 @@ pub(crate) fn session(h: &mut Harness) {
         admin_pq_key_id: None,
         block: 52_000_030,
         chain_ref: "0xinstall:52:0".into(),
+        release: None,
+        input: None,
     };
     let events = h.cmd(Command::InstallOperator(installation));
     assert!(matches!(events.last(), Some(Event::OperatorInstalled { .. })), "{events:?}");
@@ -92,6 +99,9 @@ pub(crate) fn session(h: &mut Harness) {
         admin_key,
         block: 52_000_050,
         chain_ref: "0xturn:52:1".into(),
+        release: None,
+        generation: None,
+        input: None,
     };
     let events = h.cmd(Command::AssignTurn(drawn));
     assert!(matches!(events.last(), Some(Event::TurnAssigned { .. })), "{events:?}");

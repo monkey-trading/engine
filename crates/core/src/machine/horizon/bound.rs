@@ -16,10 +16,12 @@
 //! command makes at least three passes, whose allowance covers them. The input's entries, which a custody or carry
 //! command walks, are bounded by its encoded size. The walks a command's own action runs once, outside the passes,
 //! take the elections waiting behind the last, which its first phase takes one a unit; for a custody command, the
-//! receipts above the finalised frontier, which its advance covers one a unit, and the missing runs, recorded
-//! principals and gaps the exit terms' refresh forgets, crosses or names, by the committed custody indexes' counts;
-//! and the kept deposits a credit's repayment walks, by those of the accounts the command credits, and for a
-//! reorganisation's move also one for each earlier move crediting the same account, which may keep its deposit there.
+//! receipts above the finalised frontier, which its advance covers one a unit, from `V121` after the deposit ids the
+//! vault's counter passes one a unit, each held by one of them at an id of its own, so no more than the ids they hold,
+//! and the missing runs, recorded principals and gaps the exit terms' refresh forgets, crosses or names, by the
+//! committed custody indexes' counts; and the kept deposits a credit's repayment walks, by those of the accounts the
+//! command credits, and for a reorganisation's move also one for each earlier move crediting the same account, which
+//! may keep its deposit there.
 
 use std::collections::BTreeMap;
 
@@ -28,6 +30,7 @@ use crate::command::{Command, Sequenced};
 use crate::corporate::MAX_CATCH_UP_BOUNDARIES;
 use crate::deposits::{DepositBeneficiary, DepositReceipt};
 use crate::engine::Engine;
+use crate::inputs::InputSource;
 use crate::machine::{INPUT_CHUNK, changes_receipts};
 use crate::merkle::MAX_EXIT_GAPS;
 use crate::notes::{MAX_NOTE_EPOCHS_PER_COMMAND, MAX_PAYMENTS_PER_COMMAND};
@@ -158,11 +161,16 @@ impl Engine {
 
     /// The members the walks of `cmd`'s first phase and own action take once: the elections waiting behind the last;
     /// for a custody command, the receipts above the finalised frontier, the missing runs, the recorded principals and
-    /// the gaps the exit terms name; and the kept deposits its repayments walk (`Engine::repayment_members`).
+    /// the gaps the exit terms name, and for a frontier's advance while the vault is counted the deposit ids its counter
+    /// passes; and the kept deposits its repayments walk (`Engine::repayment_members`).
     fn walked_once(&self, cmd: &Command) -> u64 {
         let custody = self.custody_indexes.as_ref().filter(|_| changes_receipts(cmd)).map_or(0, |custody| {
             let coverage = &custody.coverage;
-            coverage.above.len() + coverage.missing.len() + coverage.unheld.len() + MAX_EXIT_GAPS
+            // Each id the vault's counter passes is held by one live receipt above the frontier, at an id of its own.
+            let counted =
+                matches!(cmd, Command::CustodyFinalised(_)) && self.input_counter(InputSource::Vault).is_some();
+            let ids = if counted { coverage.by_id.len() } else { 0 };
+            coverage.above.len() + ids + coverage.missing.len() + coverage.unheld.len() + MAX_EXIT_GAPS
         });
         let elections = self.operator_election.waiting.len();
         ((custody + elections) as u64).saturating_add(self.repayment_members(cmd))

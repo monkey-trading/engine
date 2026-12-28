@@ -31,7 +31,8 @@ fn with_set_under(version: ProtocolVersion, excess: u128) -> Harness {
     ];
     let (block, chain_ref) = (h.log.len() as u64, "0xset:1".to_owned());
     let effective_at = h.ts + NOTICE_MS;
-    let adoption = RegistryRotationSet { set: 1, epoch: 1, effective_at, quorum: true, members, block, chain_ref };
+    let adoption =
+        RegistryRotationSet { set: 1, epoch: 1, effective_at, quorum: true, members, block, chain_ref, input: None };
     assert!(matches!(h.cmd(Command::AdoptRotationSet(adoption)).last(), Some(Event::RotationSetAdopted { .. })));
     h
 }
@@ -40,8 +41,19 @@ fn with_set_under(version: ProtocolVersion, excess: u128) -> Harness {
 fn assign(h: &mut Harness, turn: u64) {
     let (block, chain_ref) = (h.log.len() as u64, format!("0xturn:{turn}"));
     let reason = TurnReason::Draw;
-    let assignment =
-        RegistryTurn { turn, set: 1, position: 0, reason, candidate: MEMBER, admin_key: key(), block, chain_ref };
+    let assignment = RegistryTurn {
+        turn,
+        set: 1,
+        position: 0,
+        reason,
+        candidate: MEMBER,
+        admin_key: key(),
+        block,
+        chain_ref,
+        release: None,
+        generation: None,
+        input: None,
+    };
     assert!(matches!(h.cmd(Command::AssignTurn(assignment)).last(), Some(Event::TurnAssigned { .. })));
 }
 
@@ -195,8 +207,19 @@ fn a_promotion_applied_after_its_turns_end_earns_until_a_later_turn_applies_from
         // The schedule finalises the turn's promotion of the second member only now.
         let (block, chain_ref) = (h.log.len() as u64, "0xturn:late".to_owned());
         let (reason, admin_key) = (TurnReason::Promotion, Client::new(PROMOTED_SEED).account);
-        let promotion =
-            RegistryTurn { turn, set: 1, position: 1, reason, candidate: PROMOTED, admin_key, block, chain_ref };
+        let promotion = RegistryTurn {
+            turn,
+            set: 1,
+            position: 1,
+            reason,
+            candidate: PROMOTED,
+            admin_key,
+            block,
+            chain_ref,
+            release: None,
+            generation: None,
+            input: None,
+        };
         let events = h.cmd(Command::AssignTurn(promotion));
         if version == ProtocolVersion::V69 {
             assert!(matches!(events.last(), Some(Event::TurnRefused { .. })), "{events:?}");
@@ -222,6 +245,9 @@ fn a_promotion_applied_after_its_turns_end_earns_until_a_later_turn_applies_from
             admin_key: key(),
             block,
             chain_ref,
+            release: None,
+            generation: None,
+            input: None,
         };
         let events = h.cmd(Command::AssignTurn(next));
         assert!(matches!(events.last(), Some(Event::TurnAssigned { .. })), "{events:?}");
@@ -248,8 +274,19 @@ fn a_promotion_mirrored_before_its_turns_end_also_holds_the_office_past_it_from_
     h.advance_to(ends - 5 * 60_000);
     let (block, chain_ref) = (h.log.len() as u64, "0xturn:in-time".to_owned());
     let (reason, admin_key) = (TurnReason::Promotion, Client::new(PROMOTED_SEED).account);
-    let promotion =
-        RegistryTurn { turn, set: 1, position: 1, reason, candidate: PROMOTED, admin_key, block, chain_ref };
+    let promotion = RegistryTurn {
+        turn,
+        set: 1,
+        position: 1,
+        reason,
+        candidate: PROMOTED,
+        admin_key,
+        block,
+        chain_ref,
+        release: None,
+        generation: None,
+        input: None,
+    };
     let events = h.cmd(Command::AssignTurn(promotion));
     assert!(matches!(events.last(), Some(Event::TurnAssigned { .. })), "{events:?}");
     h.advance_to(ends + 5 * 60_000);

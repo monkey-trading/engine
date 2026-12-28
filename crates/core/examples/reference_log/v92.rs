@@ -48,6 +48,7 @@ pub(crate) fn session(h: &mut Harness) {
         amount: TokenUnits(9_200),
         block: completed - 1,
         chain_ref: STAKE_REF.into(),
+        input: None,
     };
     assert_eq!(h.cmd(stake), [Event::Staked { account: STAKER, amount: TokenUnits(9_200) }]);
     let block = mirrored.max(completed) + 1;
@@ -75,8 +76,13 @@ pub(crate) fn carried(alpha: &mut Harness) -> Vec<Sequenced> {
     assert!(matches!(&events[..], [Event::StakingRejected { reason, .. }] if *reason == refused), "{events:?}");
     assert_eq!(h.engine.staked(STAKER), TokenUnits(9_200), "counted once");
     let (&staker, &staked) = h.engine.staked_balances().iter().next().expect("carried stakes");
-    let unstake =
-        Command::Unstake { account: staker, amount: staked, block: frontier - 1, chain_ref: "0xv92:out".into() };
+    let unstake = Command::Unstake {
+        account: staker,
+        amount: staked,
+        block: frontier - 1,
+        chain_ref: "0xv92:out".into(),
+        input: None,
+    };
     let events = h.cmd(unstake);
     assert!(matches!(&events[..], [Event::StakingRejected { reason, .. }] if *reason == refused), "{events:?}");
     let switch = Command::SwitchRotation {
@@ -84,6 +90,7 @@ pub(crate) fn carried(alpha: &mut Harness) -> Vec<Sequenced> {
         election_cancelled: false,
         block: frontier,
         chain_ref: "0xv92:on".into(),
+        input: None,
     };
     let events = h.cmd(switch);
     assert!(

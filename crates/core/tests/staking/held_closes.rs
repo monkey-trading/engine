@@ -223,7 +223,7 @@ fn the_epoch_open_across_v83s_activation_counts_its_unserved_time_to_the_activat
     for (at, enabled) in [(start + 2 * HOUR_MS, false), (start + 4 * HOUR_MS, true)] {
         h.advance_to(at);
         let (block, chain_ref) = (h.log.len() as u64, format!("0xswitch:{}", h.log.len()));
-        h.cmd(Command::SwitchRotation { enabled, election_cancelled: false, block, chain_ref });
+        h.cmd(Command::SwitchRotation { enabled, election_cancelled: false, block, chain_ref, input: None });
     }
     let activated = end + 3 * HOUR_MS;
     h.advance_to(activated);

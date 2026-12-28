@@ -276,7 +276,8 @@ fn source_stakes(path: &Path, file: &CarryFile) -> (BTreeMap<AccountId, TokenUni
 }
 
 /// The log a fresh node writes carrying `file`: its genesis, stamped 0, then `stakes` mirrored again, one stake an
-/// account at the source's frontier `through`, and that frontier, as the watcher sequences them.
+/// account at the source's frontier `through`, and that frontier, as the watcher sequences them, but with no block
+/// time, which from `V121` may not be after the stamp of 0.
 fn carried_log(
     file: &CarryFile,
     stakes: &BTreeMap<AccountId, TokenUnits>,
@@ -298,9 +299,10 @@ fn carried_log(
         amount,
         block,
         chain_ref: format!("0xagain:{account}"),
+        input: None,
     });
     let frontier =
-        Command::StakingProgress { block, block_hash: through.block_hash, block_time: through.time, named_turn: None };
+        Command::StakingProgress { block, block_hash: through.block_hash, block_time: None, named_turn: None };
     let seq = log.len() as u64;
     log.extend((seq..).zip(mirrors.chain([frontier])).map(|(seq, cmd)| Sequenced { seq, ts: 0, cmd }));
     log.into_iter().map(|sequenced| LogEntry::Command(CommandEntry { sequenced, events: None, seal: None })).collect()

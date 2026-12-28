@@ -406,6 +406,7 @@ fn activated_history(dir: &Path, later_funding: bool) -> (Engine, Vec<LogEntry>,
             deposit_id: 1,
             beneficiary: DepositBeneficiary::Trader { account: TRADER },
             amount: Fixed::from_int(200),
+            event: None,
         };
         apply(
             &mut engine,
