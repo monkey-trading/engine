@@ -69,6 +69,11 @@ impl TrailPeaks {
         self.held == 0 && self.highs.is_empty() && self.lows.is_empty()
     }
 
+    /// Whether neither side holds a record price, as peaks a witness gives by their count alone.
+    pub(crate) fn is_empty_of_prices(&self) -> bool {
+        self.highs.is_empty() && self.lows.is_empty()
+    }
+
     /// The trailing stops the market holds.
     pub fn held(&self) -> u32 {
         self.held
@@ -96,9 +101,17 @@ impl TrailPeaks {
         self.elided.is_some()
     }
 
-    /// `market`'s peaks left out of a micro-step's witness, which cover `held` stops.
-    pub(crate) fn left_out(market: MarketId, held: u32) -> Self {
-        Self { highs: BTreeMap::new(), lows: BTreeMap::new(), held, elided: Some(market) }
+    /// Leaves `market`'s peaks out, keeping the count of stops they cover, as a micro-step's witness does.
+    pub(crate) fn elide(&mut self, market: MarketId) {
+        self.highs.clear();
+        self.lows.clear();
+        self.elided = Some(market);
+    }
+
+    /// Peaks with no record price that cover `held` stops: those a micro-step's witness gives of a market only by the
+    /// count its leaf commits (`witness::markets`).
+    pub(crate) fn counting(held: u32) -> Self {
+        Self { held, ..Self::default() }
     }
 
     /// Ends a step that reads peaks its witness left out.

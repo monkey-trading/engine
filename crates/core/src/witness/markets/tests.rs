@@ -17,7 +17,9 @@ fn a_decoded_market_hashes_and_encodes_as_the_engines_with_its_spec_encoded_unti
         assert!(!decoded.spec.is_decoded(), "encoding market {id} reads its spec's JSON as given");
         assert_eq!(decoded.spec.quote_currency(), market.spec.quote_currency(), "market {id}");
         assert_eq!(*decoded.spec, *market.spec, "market {id}");
-        assert_eq!(decoded.trail_peaks.is_elided(), !peaks.contains(id), "market {id}");
+        // Peaks given by their count alone hold no record price; the step leaves out those its header does not name.
+        assert!(!decoded.trail_peaks.is_elided(), "market {id}");
+        assert!(peaks.contains(id) || decoded.trail_peaks.is_empty_of_prices(), "market {id}");
         assert_eq!(decoded.trail_peaks.held(), market.trail_peaks.held(), "market {id}");
     }
     assert!(
@@ -75,7 +77,9 @@ fn peaks_given_or_left_out_cover_the_stops_the_markets_json_counts() {
         one.extend_from_slice(head);
         put(&mut one, &counted);
         match decode(&one) {
-            Ok(decoded) if !given => assert_eq!(decoded.markets[&id].trail_peaks.held(), 1, "left out, they count it"),
+            Ok(decoded) if !given => {
+                assert_eq!(decoded.markets[&id].trail_peaks.held(), 1, "given by count, they count it")
+            }
             Err(WitnessError::Malformed(reason)) if given => assert!(reason.contains("peaks"), "{reason}"),
             other => panic!("peaks given: {given}: {}", other.is_ok()),
         }

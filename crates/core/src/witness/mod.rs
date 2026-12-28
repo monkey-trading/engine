@@ -279,6 +279,21 @@ impl Witness {
         })
     }
 
+    /// The witness with the market `id` it gives changed by `change`, its leaf's fields and JSON written from the market
+    /// as changed and its peaks given while they hold a record price, or `None` when it gives no such market or its
+    /// markets do not decode. For the tests that forge a market.
+    #[doc(hidden)]
+    pub fn with_market(&self, id: MarketId, change: impl FnOnce(&mut crate::engine::MarketState)) -> Option<Witness> {
+        let version = serde_json::from_slice::<serde_json::Value>(&self.engine).ok()?["protocol_version"].clone();
+        let version = serde_json::from_value(version).ok()?;
+        let mut given = markets::decode(&self.markets).ok()?.markets;
+        change(given.get_mut(&id)?);
+        let peaks = given.iter().filter(|(_, market)| !market.trail_peaks.is_empty_of_prices()).map(|(id, _)| *id);
+        let mut witness = self.clone();
+        witness.markets = markets::encode_markets(&given, version, &peaks.collect());
+        Some(witness)
+    }
+
     /// The paths of the entries of the witness's engine below its keyed collections, and of its markets and pending
     /// markouts, as `without` takes them.
     #[doc(hidden)]

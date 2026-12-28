@@ -106,10 +106,10 @@ pub(crate) fn market_rest_schema() -> schemars::Schema {
     schemars::schema_for!(MarketRest<'static>)
 }
 
-/// `json`, a value's JSON as given while unchanged, or else `value`'s JSON.
-fn given_or<'a>(json: Option<&'a [u8]>, value: &impl Serialize) -> Cow<'a, [u8]> {
+/// `json`, a value's JSON as given while unchanged, or else the JSON of the value `value` reads, which decodes it.
+fn given_or<'a, T: Serialize + 'a>(json: Option<&'a [u8]>, value: impl FnOnce() -> &'a T) -> Cow<'a, [u8]> {
     // Engine state is maps, lists, strings, and integers, all of which serde_json encodes.
-    json.map_or_else(|| serde_json::to_vec(value).expect("engine state serialises").into(), Cow::Borrowed)
+    json.map_or_else(|| serde_json::to_vec(value()).expect("engine state serialises").into(), Cow::Borrowed)
 }
 
 /// Whether a count is zero, for the encoding to leave it out.
@@ -138,7 +138,7 @@ impl MarketLeaf {
         // Engine state is maps, lists, strings, and integers, all of which serde_json encodes.
         let tail = serde_json::to_vec(&Self::tail(market, version)).expect("engine state serialises");
         let (spec, quotes) =
-            (given_or(market.spec.json(), &*market.spec), given_or(market.quotes.json(), &*market.quotes));
+            (given_or(market.spec.json(), || &*market.spec), given_or(market.quotes.json(), || &*market.quotes));
         // The tail's members follow the quotes in the one object: its opening brace gives way to a comma.
         let json = [REST_OPENING, &spec, REST_QUOTES, &quotes, b",", &tail[1..]].concat();
         (json, spec.len(), quotes.len())

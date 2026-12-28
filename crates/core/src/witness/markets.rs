@@ -30,6 +30,7 @@ use crate::market::{LazySpec, QuoteCurrency};
 use crate::merkle::{MarketLeaf, REST_OPENING, REST_QUOTES, keccak, market_key};
 use crate::pre_open::PreOpen;
 use crate::price::Index;
+use crate::protocol::ProtocolVersion;
 use crate::types::{MarketId, Millis};
 use crate::weekend::WeekendGap;
 use crate::witness::WitnessError;
@@ -71,12 +72,21 @@ pub(super) struct Given {
     pub(super) leaves: BTreeMap<B256, B256>,
 }
 
-/// Every market of `engine` as a witness gives them, each with its peaks if `peaks` names it.
+/// Every market of `engine` as a witness gives them, each with its peaks if `peaks` names it, and otherwise the count of
+/// stops they cover.
 pub(super) fn encode(engine: &Engine, peaks: &BTreeSet<MarketId>) -> Vec<u8> {
-    let version = engine.protocol_version;
+    encode_markets(&engine.markets, engine.protocol_version, peaks)
+}
+
+/// `markets` as a witness gives them under `version`, each with its peaks if `peaks` names it.
+pub(super) fn encode_markets(
+    markets: &BTreeMap<MarketId, MarketState>,
+    version: ProtocolVersion,
+    peaks: &BTreeSet<MarketId>,
+) -> Vec<u8> {
     let mut out = Vec::new();
-    out.extend_from_slice(&(engine.markets.len() as u64).to_le_bytes());
-    for (id, market) in &*engine.markets {
+    out.extend_from_slice(&(markets.len() as u64).to_le_bytes());
+    for (id, market) in markets {
         let leaf = MarketLeaf::of(market, version);
         out.extend_from_slice(&id.to_le_bytes());
         for value in [leaf.mark, leaf.fx_mark] {
@@ -135,7 +145,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Given, WitnessError> {
         let json = reader.part()?;
         let (spec, quotes, rest) = split(json, spec_len, quotes_len)?;
         let trail_peaks = match peaks {
-            None => TrailPeaks::left_out(id, rest.trail_stops),
+            None => TrailPeaks::counting(rest.trail_stops),
             Some(peaks) => {
                 let peaks: TrailPeaks =
                     serde_json::from_slice(peaks).map_err(|e| WitnessError::Malformed(e.to_string()))?;

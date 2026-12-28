@@ -108,9 +108,14 @@ pub(super) fn sparse_engine(
     if keyed.len() as u64 != engine.relaid_count() {
         return Err(malformed("two records in leaves of their own under one key"));
     }
-    // Each market's peaks are given, or left out and marked so (`markets::decode`), as `given` names them.
-    if (*engine.markets).iter().any(|(id, market)| market.trail_peaks.is_elided() == given.peaks.contains(id)) {
-        return Err(malformed("peaks both given and left out"));
+    for (id, market) in engine.markets.iter_mut() {
+        if !given.peaks.contains(id) {
+            let (highs, lows) = market.trail_peaks.sides();
+            if !highs.is_empty() || !lows.is_empty() {
+                return Err(malformed("peaks both given and left out"));
+            }
+            market.trail_peaks.elide(*id);
+        }
     }
     // A trailing stop's index entry reads its market's peaks.
     let trailed = (*engine.accounts)
