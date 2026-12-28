@@ -57,9 +57,12 @@ pub fn vault_record(receipt: &DepositReceipt) -> Result<OwnedRecord, String> {
 
 /// Whether `vault` is a counter a frontier's advance to deposit count `count` leaves between its units, counting from
 /// `from`, the vault's counter before the command: its count, the next id, from `from`'s to `count`, and its hash, an
-/// accumulator no check short of the walk itself verifies, `from`'s at `from`'s count and nonzero past it.
+/// accumulator no check short of the walk itself verifies, `from`'s at `from`'s count and nonzero past it. The counter
+/// before the command stands only where it is at `count` already, as no unit leaves it while an id remains to count:
+/// the first unit counts one id before it returns.
 pub(crate) fn admits_vault_count(from: InputCounter, vault: InputCounter, count: u64) -> bool {
-    vault.count <= count && (vault == from || (from.count < vault.count && vault.hash != B256::ZERO))
+    let counted = from.count < vault.count && vault.hash != B256::ZERO;
+    vault.count <= count && (counted || (vault == from && from.count == count))
 }
 
 impl Engine {
