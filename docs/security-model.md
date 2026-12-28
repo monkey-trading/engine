@@ -6240,12 +6240,15 @@ checkpoint that a reorganisation posts again with other fields is judged on the 
 
 The watcher raises Critical `watch_inputs_false` for each fault, naming the sequence number, the
 epoch, the source and the kind. It raises it until a final block shows that the vault no longer
-holds the checkpoint, or that a strike has struck its epoch. A posting whose digest the copy holds
-without the counts behind it raises Warning `watch_inputs_unjudged`, and does not settle.
+holds the checkpoint, or that a strike has struck its epoch.
+
+When the watcher holds a posting's digest without the counts behind it, it raises Warning
+`watch_inputs_unjudged`. The watcher keeps its progress at that checkpoint's block and reads the
+vault's events again from there at every poll. The checkpoint settles on chain as usual.
 
 With a `[prove]` section, the watcher keeps each checkpoint that the vault accepts with `InputProof`.
-It sends one transaction at each poll that finds new checkpoints, and that transaction keeps all of
-them. It skips a checkpoint whose challenge window has passed, which no strike refuses.
+It sends one transaction at each poll that finds new checkpoints, and that transaction keeps up to 64
+of them. The next poll's transaction keeps the rest. It skips a checkpoint whose challenge window has passed, which no strike refuses.
 
 The watcher then submits a proof of each fault, one for each signer epoch at a time. A proof that
 can pay goes through a commitment, as a fault proof's does. The watcher commits only once a majority
