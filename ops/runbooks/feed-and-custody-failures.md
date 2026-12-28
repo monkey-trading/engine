@@ -363,15 +363,16 @@ CME Group with the API ID.
 Use this procedure when `venue_message_refused`, `venue_feed_down` or `venue_symbol_silent` names
 Alpaca.
 
-Markets 40 to 59, the US shares, are priced from Massive's stocks feed and from Alpaca's
-consolidated feed, `/v2/sip`. On Alpaca's Algo Trader Plus plan, that feed carries the quotes of
-every US exchange.
+Markets 40 to 59, the US shares, are priced from Alpaca's consolidated feed, `/v2/sip`, alone, with
+`min_sources = 1`. On Alpaca's Algo Trader Plus plan, that feed carries the quotes of every US
+exchange. While Alpaca is down, the shares have no price, and no second source checks an Alpaca
+quote.
 
 An Alpaca connection logs in with the API key ID and the secret key. Those are the delivered secrets
 that its `key_pair` names. A development build may name environment variables instead.
 
-Without both secrets, the connection stays off under `secret_missing`. The shares then have Massive
-as their only source, which is no price at `min_sources = 2`.
+Without both secrets, the connection stays off under `secret_missing`, and the shares have no
+price.
 
 Alpaca's errors are logged by their code and Alpaca's meaning for the code, such as
 `error 402: auth failed`. Alpaca's own text is not logged.
@@ -421,7 +422,6 @@ Match the alert to its case:
   At each market open, the connection has a whole `feeds.venues.timeout` from the open. A connection
   that is still silent then raises `venue_symbol_silent`, and is replaced with `venue_feed_down`. A
   login or subscription that stalls through a closure is replaced, as it would be at any hour.
-  Massive's stocks connection is kept in the same way.
 
 **How to tell it is resolved.** The alerts resolve, and `engine_market_priced` reads `1` for markets
 40 to 59 while their exchange is open.

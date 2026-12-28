@@ -736,7 +736,8 @@ Known limits:
   exchanges. In a liquid share, the best bid on one exchange equals the best ask on another many
   times a minute. The mid of a locked book is therefore a real price on those feeds.
 - On those feeds, a faulty stream that shows equal sides is priced, not rejected. Only the market's
-  divergence check against its other sources limits it.
+  divergence check against its other sources limits it. The US shares price from Alpaca's SIP feed
+  alone, so nothing limits such a stream on them.
 - Every other feed is one venue's book, a blend of providers rather than an NBBO, or both. The blend
   is Massive's forex. These are the single-venue books:
   - Coinbase, Kraken and Bitstamp;

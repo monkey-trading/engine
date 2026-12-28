@@ -75,7 +75,7 @@ hundredth of one percent.
 | BTC-USD, ETH-USD, SOL-USD | Coinbase, Kraken | Always open | 25 bps |
 | EUR-USD, GBP-USD, USD-JPY, AUD-USD | Massive | Sunday 17:00 to Friday 17:00, New York time | 5 bps |
 | US500, US100, US30, JP225, XAU-USD, XAG-USD, WTI | Massive | CME Globex sessions; JP225 follows Osaka Exchange | 10 bps |
-| 20 US shares, from AAPL to ORCL | Massive, Alpaca | 09:30 to 16:00 New York time, excluding NYSE holidays | 10 bps |
+| 20 US shares, from AAPL to ORCL | Alpaca | 09:30 to 16:00 New York time, excluding NYSE holidays | 10 bps |
 
 Every order is executed against the house at the reference price, plus a spread for a buy or less a
 spread for a sell. A market order is rejected if its execution price would be worse than the price

@@ -1226,8 +1226,9 @@ an index: load only the rule whose hint matches the current action.
   futures (`feeds/cme/`, tested code no launch config uses: the seven CME-traded launch markets price from
   Massive's futures feed alone at `min_sources = 1`, the owner's decision of 2026-11-20), whose handshake carries an OAuth bearer token the node fetches with a
   delivered client ID and secret (`feeds/venue/auth.rs`), each connection replaced before its token
-  expires by one opened beside it on the next (`feeds/venue/replace.rs`), and, for the US shares
-  beside Massive, Alpaca's consolidated (SIP) stock feed (`feeds/alpaca/`), whose login message carries
+  expires by one opened beside it on the next (`feeds/venue/replace.rs`), and, for the US shares,
+  Alpaca's consolidated (SIP) stock feed (`feeds/alpaca/`), their one source at `min_sources = 1` since the owner's
+  decision of 2026-12-28 (#2240), whose login message carries
   a delivered key ID and secret key, each quote the national best bid and offer; every
   venue is reached over TLS that ends in the enclave, the only sources that may set a price;
   `feeds/venue/delay.rs`
