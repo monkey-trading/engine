@@ -11,9 +11,15 @@ pub(super) fn challenger_watch(name: &str) -> Watch {
         .unwrap()
 }
 
-/// The subject of range `index` of `own`'s checkpoint at 2499.
+/// The subject of range `index` of `own`'s checkpoint at 2499, as `own`'s challenges name its posting.
 fn at_2499(own: &OwnLog, index: u32) -> B256 {
-    subject_of(2499, B256::from(own.challenge(0).points.0), index)
+    let challenge = own.challenge(index);
+    subject_of(2499, (challenge.epoch, challenge.postedAt), B256::from(challenge.points.0), index)
+}
+
+/// The subject of range `index` of `own`'s checkpoint at 2499, as `postings` posts it, under epoch 1 at 1,000.
+fn posted_2499(own: &OwnLog, index: u32) -> B256 {
+    subject_of(2499, (1, 1_000), B256::from(own.challenge(0).points.0), index)
 }
 
 /// Postings of `list`'s seqs at its times, each missing from the copy, the fake's records posted then.
@@ -62,6 +68,25 @@ async fn a_posting_the_copy_lacks_is_challenged_once_the_grace_has_passed_since_
     assert_eq!((paged["alert"].as_str(), paged["seq"].as_str()), ("watch_range_challenged", "2499"));
     watch.step(&fake, (AT, 1_602), &postings, Some(&lacking)).await;
     assert_eq!(fake.sent.lock().unwrap().len(), 2, "one approval and one challenge, sent once");
+}
+
+/// An open challenge of a struck posting at the same seq and points names another posting: the watcher's read of the
+/// posting made again finds nothing open, and it challenges the new posting.
+#[tokio::test]
+async fn an_open_challenge_of_a_struck_posting_does_not_stand_in_the_way_of_the_one_posted_again() {
+    let own = OwnLog::write("watch-challenge-reposted");
+    let fake = Fake::holding(&own);
+    let mut watch = challenger_watch("watch-challenge-reposted");
+    let postings = postings(&fake, &[(2499, 1_000)]);
+    // The struck posting's challenge of the range the watcher will name, open under epoch 0 at 900.
+    let mut stale = own.challenge(2);
+    (stale.challenger, stale.epoch, stale.postedAt) = (Address::repeat_byte(7), 0, 900);
+    fake.challenges.lock().unwrap().push(stale);
+    let lacking = copy(&own, Some(2350));
+    watch.step(&fake, (AT, 1_000), &postings, Some(&lacking)).await;
+    watch.step(&fake, (AT, 1_300), &postings, Some(&lacking)).await;
+    assert!(!watch.is_challenged(&posted_2499(&own, 2)), "the stale challenge names another posting");
+    assert_eq!(challenges_sent(&fake), [(2499, 2)], "the posting made again is challenged");
 }
 
 /// A copy that holds the checkpoint's commands, and a posting past its window, draw no challenge.
@@ -132,12 +157,12 @@ async fn a_refusal_no_open_or_published_range_explains_pages() {
     let paged = alerts.try_recv().expect("an alert raised during the step");
     assert_eq!((paged["alert"].as_str(), paged["balance"].as_str()), ("watch_challenge_refused", "7"));
     assert!(challenges_sent(&fake).is_empty());
-    assert!(!watch.is_challenged(&at_2499(&own, 2)), "a refused range stays unchallenged");
+    assert!(!watch.is_challenged(&posted_2499(&own, 2)), "a refused range stays unchallenged");
     let mut theirs = own.challenge(2);
-    theirs.postedAt = 999_000;
+    theirs.postedAt = 1_000;
     fake.challenges.lock().unwrap().push(theirs);
     watch.step(&fake, (AT, 1_301), &postings, Some(&lacking)).await;
-    assert!(watch.is_challenged(&at_2499(&own, 2)), "another's open challenge of the range is taken as challenged");
+    assert!(watch.is_challenged(&posted_2499(&own, 2)), "another's open challenge of the range is taken as challenged");
     assert!(alerts.try_recv().is_err());
 }
 
@@ -158,7 +183,7 @@ async fn a_challenge_no_voted_read_shows_open_did_not_take_effect() {
     watch.step(&fake, (AT, 1_302), &postings, Some(&lacking)).await;
     assert!(watch.own.is_some() && challenges_sent(&fake).len() == 1, "waited on for the polls it is given");
     watch.step(&fake, (AT, 1_303), &postings, Some(&lacking)).await;
-    assert!(!watch.is_challenged(&at_2499(&own, 2)), "never counted as challenged");
+    assert!(!watch.is_challenged(&posted_2499(&own, 2)), "never counted as challenged");
     assert!(alerts.try_recv().is_err(), "never paged as challenged");
     assert_eq!(challenges_sent(&fake).len(), 2, "challenged again");
 }
@@ -416,7 +441,7 @@ async fn an_uncertain_index_waits_while_the_range_before_it_is_open() {
     let own = OwnLog::write("watch-challenge-uncertain");
     let fake = Fake::holding(&own);
     let mut theirs = own.challenge(1);
-    theirs.postedAt = 999_000;
+    theirs.postedAt = 1_000;
     fake.challenges.lock().unwrap().push(theirs);
     let mut watch = challenger_watch("watch-challenge-uncertain");
     let postings = postings(&fake, &[(2499, 1_000)]);
@@ -432,5 +457,7 @@ pub(super) fn answered_at_1199(index: u32) -> Challenge {
     (answered.challenger, answered.status, answered.points) = (challenger(), PUBLISHED, FixedBytes::from([1; 32]));
     (answered.index, answered.bounded, answered.firstSeq, answered.endSeq) = (index, true, 1000, 1199);
     answered.dueAt = 1_007_200;
+    // The posting the tests' `postings` name for it.
+    answered.postedAt = 4_000;
     answered
 }

@@ -304,10 +304,10 @@ impl Watch {
     }
 }
 
-/// A challenge's subject, as `Availability.subjectOf` computes it: checkpoint `seq` with points root `points`, and the
-/// range from point `index`.
-fn subject_of(seq: u64, points: B256, index: u32) -> B256 {
-    keccak256((seq, points, index).abi_encode_params())
+/// A challenge's subject, as `Availability.subjectOf` computes it: the posting of checkpoint `seq` under signer epoch
+/// `epoch` at `posted_at`, with points root `points`, and the range from point `index`.
+fn subject_of(seq: u64, (epoch, posted_at): (u64, u64), points: B256, index: u32) -> B256 {
+    keccak256((seq, epoch, posted_at, points, index).abi_encode_params())
 }
 
 /// The view call `call` to `to` at `at`.
