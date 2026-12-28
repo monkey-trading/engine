@@ -1,5 +1,6 @@
 //! Two genuine families of the most expensive kind a witness can name: an owner and its most sub-accounts, each
-//! account holding a position in every market with levels on as many as the volume tier's resting-order limit
+//! account holding a position in every market, long in the even markets and BTC and short in the odd, so each offset
+//! group holds both sides, with levels on as many as the volume tier's resting-order limit
 //! allows beside as many resting orders as fill it, and a bet on every binary strike the house takes one on.
 
 use engine_core::account::Account;
@@ -12,13 +13,14 @@ use engine_core::witness::Listed;
 
 use crate::common::close_spread::{attest, fund};
 use crate::common::sub_accounts::{factory, open, order_as, place_as, rest_for, transfer};
-use crate::common::{Client, Harness, f};
+use crate::common::{BTC, Client, Harness, f};
 use crate::state::{MID, State};
 use crate::write::scaled;
 
 /// An owner and its sub-accounts.
 pub struct Family {
-    owner: Client,
+    pub owner: Client,
+    pub subs: Vec<AccountId>,
 }
 
 impl Family {
@@ -71,17 +73,19 @@ fn family(state: &mut State, owner: Client) -> Family {
     for account in std::iter::once(owner.account).chain(subs.iter().copied()) {
         let levels = (state.max_orders / 2).min(state.open.len());
         for (n, market) in state.open.iter().enumerate() {
+            let long = n % 2 == 0 || *market == BTC;
+            let (take_profit, stop_loss) = if long { ("200", "50") } else { ("50", "200") };
             let request = OrderRequest {
                 account,
                 client_id: 7,
                 market: *market,
-                side: Side::Buy,
+                side: if long { Side::Buy } else { Side::Sell },
                 qty: f("1"),
                 kind: OrderKind::Market { quoted: f(MID), max_slippage_bps: None },
                 reduce_only: false,
                 auth: None,
-                take_profit: (n < levels).then(|| f("200")),
-                stop_loss: (n < levels).then(|| f("50")),
+                take_profit: (n < levels).then(|| f(take_profit)),
+                stop_loss: (n < levels).then(|| f(stop_loss)),
                 trail_bps: None,
                 guaranteed_stop: false,
             };
@@ -122,5 +126,5 @@ fn family(state: &mut State, owner: Client) -> Family {
     assert!(orders > 0, "no account rested an order");
     assert!(state.strikes.is_empty() || bets > 0, "no account took a bet");
     println!("GUEST family of {} accounts: positions={positions} resting_orders={orders} bets={bets}", subs.len() + 1);
-    Family { owner }
+    Family { owner, subs }
 }

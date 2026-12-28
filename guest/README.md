@@ -124,21 +124,22 @@ scripts/guest-budget.sh out/budget
 
 The script is for the SEV-SNP host, which has 24 cores and about 93 GiB of memory. It builds the
 guest and the host tool. It then runs engine-core's ignored `guest_budget` tests in release, which
-write three groups of inputs under `out/budget/inputs`:
+write four groups of inputs under `out/budget/inputs`:
 
 | Group | What its inputs measure |
 | --- | --- |
 | `fixed/` | The part of a step that every unit pays. A witness always carries each market's entries and the rest of the state, so this input is the first unit of a `Tick` on a state with 256 markets. Each market has every size cap filled, a pending listing notice and quotes from 16 sources. The engine also lists as many binary strikes as it allows. |
 | `families/` | The same state with two families, each an owner and ten sub-accounts. Every account holds a position in every market and binary bets on every strike. A top-tier account has 250 slots for working orders and take-profit and stop-loss levels together. Each account takes levels on up to half of them and fills the rest with working orders. The unit's two lists name one family each. The guest does not bound the length of a list that a side posts. The dispute game's bound on it sets the largest pair of lists, and the budget needs measuring again at that bound. |
+| `active/<case>/` | The units that do more work as an account holds more, on that same state, for an account of the first family. It holds a position in every open market, long in the even ones and BTC-USD and short in the odd ones, so that each of the 30 offset groups, which together name the 239 equity markets the state lists beside AAPL, holds both sides. The cases are an order, which runs the account's risk check, a price that takes the account below its close-out level, and the daily rollover. Each case writes the first unit of each kind and the unit of each kind that reads the most entries. |
 | `kinds/<case>/` | The first unit of each kind of work, and the unit of each kind that reads the most entries. The cases are an order, a crash that closes out accounts, the end of an emission period, the end of a staking epoch and a daily rollover. These run on the launch book, which holds 100,000 accounts on 34 markets. |
 
-The tests print the number of strikes and the accounts that the state reached. A cap that the state
+The offset groups are named in the parameters before the protocol activates, so that they are the launch grid. The tests print the number of strikes and the accounts that the state reached. A cap that the state
 does not reach appears there, for example when the engine lists fewer strikes than its limit of
 2,000.
 
 The script then runs the guest on every input in SP1's executor for its cycle count. Proving every
-input would take days, so it proves the `fixed` and `families` inputs and the eight units of `kinds`
-with the most cycles. It proves them one after another under GNU `time`, which measures wall time,
+input would take days, so it proves the `fixed` and `families` inputs and the eight units of `active` and
+`kinds` together with the most cycles. It proves them one after another under GNU `time`, which measures wall time,
 CPU time and peak memory. A proof's time follows its cycles. The worker settings default to one
 worker of each kind, as in `scripts/dev-guest.sh`, and the `SP1_WORKER_` variables override them.
 
@@ -167,8 +168,15 @@ kinds/crash/12-3-prices.input  crash:prices  <cycles>  -             -        - 
 
 The verdict is `within target` at or under 125 million cycles, `within budget` at or under 250
 million, and `OVER BUDGET` above that. The cycles of `families` less those of `fixed` are what two
-families add. A `kinds` input carries only the launch book's 34 markets. Its unit costs more on the
-largest state, by the difference between `fixed` and a `Tick` on the launch book.
+families add. The `active` inputs bound the work of a step on the largest state. A `kinds` input carries only
+the launch book's 34 markets. It samples the shape of each kind of unit and bounds nothing on the largest state.
+
+### Profiling a unit
+
+The executor can sample which functions a unit's cycles go to. `scripts/guest-profile.py` explains how to build the
+host tool with SP1's profiler and run it with `TRACE_FILE` and `TRACE_SAMPLE_RATE`. It then prints the functions with
+the most cycles, on their own and with their callees. A rate of 1,000 suits 1.5 billion cycles, and 4,000 suits 6 billion.
+`budget/` holds a run's table, its logs and the profiles of the `fixed` and `families` inputs.
 
 ## License
 

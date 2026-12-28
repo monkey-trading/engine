@@ -9,6 +9,9 @@
 #      - `families/`, the same state and two families of an owner and ten sub-accounts, each account holding every
 #        market and bets, and its tier's 250 order slots taken by levels on up to half and resting orders on the rest,
 #        in a unit whose two lists name one family each;
+#      - `active/<case>/`, on that state, the first unit and the unit that reads the most entries of each kind of an
+#        order, a crash that closes a family's account out and a rollover, for an account holding a position in every
+#        open market, hedged within the offset groups that name the state's equity markets;
 #      - `kinds/<case>/`, the first unit of each kind of micro-step, and the unit of each kind that reads the most
 #        entries, of an order, a crash, the close of an emission period, the close of a staking epoch and a rollover,
 #        on the launch book of GUEST_BUDGET_ACCOUNTS accounts;
@@ -17,14 +20,15 @@
 #   4. prints a table of each input's cycles, prove wall time, CPU time, peak memory, proof size, cycles per wall second
 #      and its verdict.
 #
-# Reading it: a step pays `fixed` whatever it does, `families` less `fixed` is what two families add, and a `kinds`
-# input is a unit of the launch book, which lists 34 markets, not 256: the worst step's cycles are at most that unit's
-# cycles, less the cycles of a `Tick` on the launch book, plus `families`. A verdict is `within target` at or under
+# Reading it: a step pays `fixed` whatever it does, `families` less `fixed` is what two families add, and an `active`
+# input is a unit of the capped state for an account holding every market. A `kinds` input is a unit of the launch book,
+# which lists 34 markets, not 256, so it samples each kind's shape and bounds nothing on the capped state. A verdict
+# is `within target` at or under
 # 125 million cycles, `within budget` at or under 250 million and `OVER BUDGET` above. Cycles per wall second is the
 # prover's speed on this host with the worker settings below, which is what the 6 hours at launch scale rest on.
 #
 # Every input is executed. Proving them all would take days, so the proofs are of `fixed`, `families` and the
-# GUEST_BUDGET_PROVE_TOP (8) kinds' units with the most cycles, a proof's time following its cycles.
+# GUEST_BUDGET_PROVE_TOP (8) `active` and `kinds` units with the most cycles, a proof's time following its cycles.
 #
 # Environment: GUEST_BUDGET_PROVE=0 only executes (no proof, no memory or time columns); GUEST_BUDGET_ACCOUNTS sizes the
 # launch book (100,000); GUEST_BUDGET_SCALE (per cent) shrinks the fixed part and the families for a check on a small
@@ -87,6 +91,7 @@ for input in "${inputs[@]}"; do
   base="$(basename "$input" .input)"
   case "$name" in
     kinds/*) kind="$(cut -d/ -f2 <<<"$name"):${base##*-}" ;;
+    active/*) kind="active:$(cut -d/ -f2 <<<"$name"):${base##*-}" ;;
     *) kind="${name%%/*}" ;;
   esac
   echo "--- $name"
