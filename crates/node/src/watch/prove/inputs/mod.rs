@@ -4,11 +4,12 @@
 //! signer epoch's input proof, one at a time, as a pair becomes its epoch's fault proof. A proof that can pay, of a
 //! checkpoint that names a turn, is committed under a commitment computed here (`InputFault::commitment`) only once a
 //! voted read shows the checkpoints it reads kept, and proven from a later block than the commitment's; one whose
-//! checkpoints a strike refused before they were kept is let go. One that cannot pay is proven at once. What each transaction did is read through the quorum: a proof landed once nothing is left to
-//! strike of its checkpoint (`watch::inputs::settled`), or once the epoch's reward is the recipient's. A landed proof
-//! is kept until its block is final and sent again if a reorganisation undid it, a proof that would revert is set aside
-//! and taken again after `RETRY_AFTER`, and its reward is settled as a fault proof's is (`reward`). The pages are the
-//! fault proofs', `watch_proof_submitted` and `watch_proof_failed`, with `contract = "InputProof"`.
+//! checkpoints a strike refused before they were kept is let go. One that cannot pay is proven at once. What each
+//! transaction did is read through the quorum: a proof landed once nothing is left to strike of its checkpoint
+//! (`watch::inputs::settled`), or once the epoch's reward is the recipient's. A landed proof is kept until its block is
+//! final and sent again if a reorganisation undid it, a proof that would revert is set aside and taken again after
+//! `RETRY_AFTER`, and its reward is settled as a fault proof's is (`reward`). The pages are the fault proofs',
+//! `watch_proof_submitted` and `watch_proof_failed`, with `contract = "InputProof"`.
 
 use std::collections::{BTreeMap, BTreeSet};
 

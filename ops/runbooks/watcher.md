@@ -359,7 +359,8 @@ keeps each checkpoint with the input proof (`InputProof.keep`) as the vault acce
 fault is known. A checkpoint whose challenge window has already passed needs no keep, since no
 strike refuses it.
 
-Each poll that finds new checkpoints sends one transaction that keeps all of them. In the
+Each poll that finds new checkpoints sends one transaction that keeps up to 64 of them, and the next
+poll's transaction keeps the rest. In the
 contract's tests, a keep of two checkpoints takes up to about 127,000 gas. A watcher that proves
 input counters therefore pays for a keep at about every checkpoint, whether or not it finds a fault.
 
@@ -1059,7 +1060,8 @@ a strike has struck its signer epoch.
 
 Warning. The watcher's copy holds the inputs digest that the vault stored for checkpoint `seq`, but
 not the counts behind that digest. The watcher cannot judge the checkpoint's input counters, so it
-does not let the posting settle. The copy keeps the counts beside every digest it holds, so this
+keeps its progress at the checkpoint's block and reads the vault's events again from there at every
+poll. The checkpoint settles on chain as usual. The copy keeps the counts beside every digest it holds, so this
 alert means the watcher itself is at fault.
 
 1. Restart the watcher. A start replays the copy and takes the counts again.
