@@ -2406,9 +2406,11 @@ check therefore runs as a session of about 70 transactions, which anyone may sen
 only for a program that the release record names for the step's release. It verifies only a proof
 that commits the step's statement.
 
-A session keeps a hash of each state of the check that it has reached, and each transaction goes on
-from one of them. A transaction that starts a false branch leaves the true branch able to go on. The
-session is verified once one branch passes every check.
+Each transaction continues the check from a state that the session has reached, and gives the next
+state. The session keeps a hash of each state that it has reached. Several sequences of states,
+called branches, can therefore grow from the session's start. A transaction that starts a false
+branch leaves the true branch able to go on. The session is verified once one branch passes every
+check.
 
 The verifier has these limits:
 

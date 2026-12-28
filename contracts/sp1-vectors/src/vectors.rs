@@ -2,15 +2,15 @@
 //! and its extension, the Poseidon2 permutation, sponge and compression, the duplex challenger, and the
 //! multilinear helpers. The contracts' tests replay them (`contracts/test/sp1/Primitives.t.sol`).
 
-use rand::{rngs::StdRng, Rng, SeedableRng};
-use serde_json::{json, Map, Value};
+use rand::{Rng, SeedableRng, rngs::StdRng};
+use serde_json::{Map, Value, json};
 use slop_algebra::{
-    extension::BinomialExtensionField, AbstractExtensionField, AbstractField, Field, PrimeField32, TwoAdicField,
+    AbstractExtensionField, AbstractField, Field, PrimeField32, TwoAdicField, extension::BinomialExtensionField,
 };
 use slop_challenger::{CanObserve, CanSample, CanSampleBits, DuplexChallenger, FieldChallenger, GrindingChallenger};
 use slop_jagged::BranchingProgram;
-use slop_koala_bear::{my_kb_16_perm, KoalaBear, KoalaPerm};
-use slop_multilinear::{full_geq, partial_lagrange_blocking, Mle, Point};
+use slop_koala_bear::{KoalaBear, KoalaPerm, my_kb_16_perm};
+use slop_multilinear::{Mle, Point, full_geq, partial_lagrange_blocking};
 use slop_symmetric::{
     CryptographicHasher, PaddingFreeSponge, Permutation, PseudoCompressionFunction, TruncatedPermutation,
 };
@@ -46,7 +46,7 @@ pub fn digest(d: [F; 8]) -> String {
 }
 
 fn ext(rng: &mut StdRng) -> EF {
-    EF::from_base_fn(|_| rng.gen::<F>())
+    EF::from_base_fn(|_| rng.r#gen::<F>())
 }
 
 fn point(rng: &mut StdRng, n: usize) -> Point<EF> {
@@ -65,9 +65,9 @@ fn field_vectors(rng: &mut StdRng, out: &mut Map<String, Value>) {
             0 => F::zero(),
             1 => F::one(),
             2 => -F::one(),
-            _ => rng.gen::<F>(),
+            _ => rng.r#gen::<F>(),
         };
-        let y = if i < 3 { -F::one() } else { rng.gen::<F>() };
+        let y = if i < 3 { -F::one() } else { rng.r#gen::<F>() };
         a.push(f(x));
         b.push(f(y));
         add.push(f(x + y));
@@ -89,7 +89,7 @@ fn field_vectors(rng: &mut StdRng, out: &mut Map<String, Value>) {
         } else {
             ext(rng)
         };
-        let z = rng.gen::<F>();
+        let z = rng.r#gen::<F>();
         a.push(packed(x));
         b.push(packed(y));
         base.push(f(z));
@@ -111,7 +111,7 @@ fn hash_vectors(rng: &mut StdRng, out: &mut Map<String, Value>) {
     let perm = my_kb_16_perm();
     let (mut inputs, mut outputs) = (vec![], vec![]);
     for i in 0..16 {
-        let state: [F; 16] = std::array::from_fn(|_| if i == 0 { F::zero() } else { rng.gen::<F>() });
+        let state: [F; 16] = std::array::from_fn(|_| if i == 0 { F::zero() } else { rng.r#gen::<F>() });
         inputs.push(state.iter().map(|x| f(*x)).collect::<Vec<_>>());
         outputs.push(perm.permute(state).iter().map(|x| f(*x)).collect::<Vec<_>>());
     }
@@ -120,7 +120,7 @@ fn hash_vectors(rng: &mut StdRng, out: &mut Map<String, Value>) {
     let hasher = PaddingFreeSponge::<KoalaPerm, 16, 8, 8>::new(perm.clone());
     let (mut messages, mut digests) = (vec![], vec![]);
     for len in [0usize, 1, 7, 8, 9, 15, 16, 17, 26, 40] {
-        let m: Vec<F> = (0..len).map(|_| rng.gen::<F>()).collect();
+        let m: Vec<F> = (0..len).map(|_| rng.r#gen::<F>()).collect();
         messages.push(m.iter().map(|x| f(*x)).collect::<Vec<_>>());
         digests.push(digest(hasher.hash_iter(m)));
     }
@@ -129,8 +129,8 @@ fn hash_vectors(rng: &mut StdRng, out: &mut Map<String, Value>) {
     let compressor = TruncatedPermutation::<KoalaPerm, 2, 8, 16>::new(perm);
     let (mut left, mut right, mut compressed) = (vec![], vec![], vec![]);
     for _ in 0..16 {
-        let l: [F; 8] = std::array::from_fn(|_| rng.gen::<F>());
-        let r: [F; 8] = std::array::from_fn(|_| rng.gen::<F>());
+        let l: [F; 8] = std::array::from_fn(|_| rng.r#gen::<F>());
+        let r: [F; 8] = std::array::from_fn(|_| rng.r#gen::<F>());
         left.push(digest(l));
         right.push(digest(r));
         compressed.push(digest(compressor.compress([l, r])));
@@ -150,7 +150,7 @@ fn challenger_vectors(rng: &mut StdRng, out: &mut Map<String, Value>) {
         let hex = |v: u64| json!(format!("0x{v:x}"));
         let (arg, result): (Value, Value) = match op {
             0 => {
-                let x = rng.gen::<F>();
+                let x = rng.r#gen::<F>();
                 challenger.observe(x);
                 (hex(x.as_canonical_u32().into()), hex(0))
             }
@@ -161,13 +161,13 @@ fn challenger_vectors(rng: &mut StdRng, out: &mut Map<String, Value>) {
                 (hex(bits as u64), hex(challenger.sample_bits(bits) as u64))
             }
             4 => {
-                let d: [F; 8] = std::array::from_fn(|_| rng.gen::<F>());
+                let d: [F; 8] = std::array::from_fn(|_| rng.r#gen::<F>());
                 challenger.observe(d);
                 (json!(digest(d)), hex(0))
             }
             _ => {
                 let bits = rng.gen_range(0..=3usize);
-                let w = rng.gen::<F>();
+                let w = rng.r#gen::<F>();
                 let ok = challenger.check_witness(bits, w);
                 (hex((u64::from(w.as_canonical_u32()) << 8) | bits as u64), hex(u64::from(ok)))
             }
@@ -226,13 +226,13 @@ fn multilinear_vectors(rng: &mut StdRng, out: &mut Map<String, Value>) {
 /// Each chip's constraints folded at a random row by SP1's own folder (`ShardVerifier::eval_constraints`), and at a
 /// zero row (`compute_padded_row_adjustment`), with random public values.
 fn constraint_vectors(rng: &mut StdRng, out: &mut Map<String, Value>) {
-    use sp1_hypercube::{air::MachineAir, AirOpenedValues, ChipOpenedValues, ShardVerifier, PROOF_MAX_NUM_PVS};
+    use sp1_hypercube::{AirOpenedValues, ChipOpenedValues, PROOF_MAX_NUM_PVS, ShardVerifier, air::MachineAir};
     type V = ShardVerifier<
         sp1_primitives::SP1GlobalContext,
         sp1_hypercube::SP1SC<sp1_primitives::SP1GlobalContext, crate::shape::CompressAir>,
     >;
     let machine = crate::shape::machine();
-    let public_values: Vec<F> = (0..PROOF_MAX_NUM_PVS).map(|_| rng.gen::<F>()).collect();
+    let public_values: Vec<F> = (0..PROOF_MAX_NUM_PVS).map(|_| rng.r#gen::<F>()).collect();
     let (mut chips, mut alphas, mut mains, mut preprocessed, mut folds, mut padded) =
         (vec![], vec![], vec![], vec![], vec![], vec![]);
     for (i, chip) in crate::shape::chips(&machine).iter().enumerate() {

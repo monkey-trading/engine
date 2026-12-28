@@ -392,6 +392,10 @@ jobs:
         run: |
           cargo-deny --log-level warn --manifest-path program/Cargo.toml check
           cargo-deny --log-level warn --manifest-path host/Cargo.toml check
+      # The SP1 verifier's differential tool is a workspace of its own, under its own `deny.toml`.
+      - name: Check the SP1 verifier's tool
+        working-directory: contracts/sp1-vectors
+        run: cargo-deny --log-level warn check
 
   contracts:
     needs: changes
@@ -682,11 +686,12 @@ jobs:
           shared-key: sp1-vectors
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
-      - name: Check the tool's formatting and lints
+      - name: Check the tool's formatting and lints, and run its tests
         working-directory: contracts/sp1-vectors
         run: |
           cargo fmt --check
           cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
       - name: Check the generated contracts and the fixtures against SP1's code
         working-directory: contracts/sp1-vectors
         run: cargo run --locked -- check ..

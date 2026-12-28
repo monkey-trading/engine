@@ -1675,9 +1675,13 @@ an index: load only the rule whose hint matches the current action.
   interactions, and its constraints as programs `AirProgram` interprets, in evaluator contracts within EIP-170);
   `contracts/sp1-vectors`, a Cargo workspace of its own over SP1's verifier crates pinned in its lockfile, also writes
   `test/fixtures/sp1/` (the primitives' vectors; in `proof/` a file for each of the fixture proof's parts, altered
-  proofs SP1 refuses in `mutations/`, a griefer's header, and `meta.json` with each query transaction's positions and
-  SP1's challenger after each phase) and checks all of it (`cargo run -- check ..`), its README the fixture proof's
-  recipe on the SEV-SNP host, the transactions and gas and the departures from SP1's verifier; the fixture verifies in
+  proofs SP1 refuses in `mutations/`, a griefer's header, and `meta.json` with each query transaction's positions,
+  SP1's challenger after each phase and, for each altered proof, the error that refuses it in the first part it
+  changes) and checks all of it (`cargo run -- check ..`), with its own `deny.toml` for the cargo-deny job and its
+  files under the line cap, its README the fixture proof's recipe on the SEV-SNP host, the transactions and gas and
+  the departures from SP1's verifier; `test/sp1/Sp1VerifierChecks.t.sol` the checks that hold a run across its
+  transactions (values read again held to their hashes, each query position counted once in any order) and the
+  verifier's own refusals; the fixture verifies in
   69 transactions, seven of transcript (the GKR proof seven layers a part) and 62 of two queries each, the most 22.2M
   gas, each transcript transaction's gas and the most a query transaction takes held to `snapshots/Sp1StepVerifier.json`
   (`test/sp1/Sp1Verifier.t.sol`); `foundry.toml`'s `gas_limit = "max"` lets a test run a whole verification, and the
@@ -2867,7 +2871,8 @@ Run from the repo root:
   then `forge fmt --check`, `forge build`, and `forge test`
 - The SP1 verifier's generated contracts and fixtures, from `contracts/sp1-vectors/`, each through the build slot:
   `cargo run -- generate ..`, `cargo run -- vectors ..`, `cargo run -- parts fixtures/compressed ..`, and
-  `cargo run -- check ..` to check them against SP1's code; its dev scenario: `./scripts/dev-stark-verifier.sh`
+  `cargo run -- check ..` to check them against SP1's code, `cargo test` for its constraint programs and
+  `cargo deny check` for its dependencies; its dev scenario: `./scripts/dev-stark-verifier.sh`
   (needs Anvil, Forge, Cast, `jq`, Python 3 and installed Soldeer dependencies: the fixture proof verified across its
   transactions in two sessions at once on an Anvil of 32-million-gas blocks, the first to finish deciding, and an
   unregistered program, an altered statement and an altered proof refused)

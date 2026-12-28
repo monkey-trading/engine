@@ -4,18 +4,18 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use anyhow::{anyhow, ensure, Result};
+use anyhow::{Result, anyhow, ensure};
 use slop_algebra::AbstractField;
 use slop_basefold::FriConfig;
 use slop_challenger::{CanObserve, VariableLengthChallenger};
 use slop_commit::Rounds;
 use slop_multilinear::{Evaluations, MleEval};
-use sp1_hypercube::{air::MachineAir, LogUpGkrVerifier, MachineVerifyingKey, ShardVerifier, SP1SC};
-use sp1_primitives::{fri_params::recursion_fri_config, SP1Field, SP1GlobalContext};
+use sp1_hypercube::{LogUpGkrVerifier, MachineVerifyingKey, SP1SC, ShardVerifier, air::MachineAir};
+use sp1_primitives::{SP1Field, SP1GlobalContext, fri_params::recursion_fri_config};
 use sp1_verifier::compressed::{RECURSION_LOG_STACKING_HEIGHT, RECURSION_MAX_LOG_ROW_COUNT};
 
 use crate::proof::Compressed;
-use crate::shape::{machine, CompressAir};
+use crate::shape::{CompressAir, machine};
 use crate::vectors::digest;
 
 type Verifier = ShardVerifier<SP1GlobalContext, SP1SC<SP1GlobalContext, CompressAir>>;

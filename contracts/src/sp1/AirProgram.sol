@@ -104,7 +104,9 @@ library AirProgram {
                 case 4 {
                     let a := and(shr(216, w), 0xffff)
                     bad := or(bad, or(iszero(lt(first, n)), iszero(lt(a, n))))
-                    mstore(add(base, mul(32, first)), esub(0, mload(add(base, mul(32, a)))))
+                    if iszero(bad) {
+                        mstore(add(base, mul(32, first)), esub(0, mload(add(base, mul(32, a)))))
+                    }
                     cursor := add(cursor, 5)
                 }
                 default {

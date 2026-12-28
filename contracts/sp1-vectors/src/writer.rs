@@ -1,7 +1,7 @@
 //! The byte layout `ProofReader.sol` reads: big-endian counts, a base element in four bytes, an extension element as
 //! its four coefficients, and a digest as one 32-byte word holding element i in bits 32i to 32i + 31.
 
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 use slop_algebra::{AbstractExtensionField, PrimeField32};
 use slop_multilinear::MleEval;
 use slop_sumcheck::PartialSumcheckProof;

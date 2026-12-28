@@ -46,7 +46,6 @@ library Jagged {
 
     error IncorrectShape();
     error BaseFieldOverflow();
-    error InvalidPrefixSums();
     error AreaOutOfBounds();
     error IncorrectTableSizes();
     error SumcheckClaimMismatch();

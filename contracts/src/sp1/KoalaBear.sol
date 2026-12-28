@@ -121,10 +121,6 @@ library KoalaBear {
         }
     }
 
-    function eSquare(uint256 a) internal pure returns (uint256) {
-        return eMul(a, a);
-    }
-
     /// @notice `a * b` for a base element `b`.
     function eMulBase(uint256 a, uint256 b) internal pure returns (uint256 r) {
         assembly ("memory-safe") {
@@ -143,11 +139,6 @@ library KoalaBear {
     /// @notice `a - b` for a base element `b`.
     function eSubBase(uint256 a, uint256 b) internal pure returns (uint256) {
         return (a & ~LANE) | addmod(a & LANE, P - b, P);
-    }
-
-    /// @notice `b - a` for a base element `b`.
-    function baseSubE(uint256 b, uint256 a) internal pure returns (uint256) {
-        return eAddBase(eNeg(a), b);
     }
 
     /// @notice `a^-1` in the extension; reverts `ZeroInverse` for zero. With Y = X^2, Y^2 = 3, write

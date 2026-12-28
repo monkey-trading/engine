@@ -5,9 +5,9 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use sp1_hypercube::{HashableKey, SP1PcsProofInner, SP1RecursionProof, SP1VerifyingKey};
-use sp1_primitives::{io::SP1PublicValues, SP1Field, SP1GlobalContext};
-use sp1_verifier::compressed::SP1CompressedVerifier;
+use sp1_primitives::{SP1Field, SP1GlobalContext, io::SP1PublicValues};
 use sp1_verifier::SP1Proof;
+use sp1_verifier::compressed::SP1CompressedVerifier;
 
 /// `sp1_sdk::SP1ProofWithPublicValues`, field for field, as `save` writes it.
 #[derive(Serialize, Deserialize)]

@@ -16,6 +16,10 @@ library CompressShape {
     uint256 internal constant LOG_BLOWUP = 2;
     uint256 internal constant NUM_QUERIES = 124;
     uint256 internal constant POW_BITS = 16;
+    /// @notice The bits of proof of work before the GKR proof's challenges (`GKR_GRINDING_BITS`) and before the dense
+    ///         commitment's batching point (`BATCH_GRINDING_BITS`).
+    uint256 internal constant GKR_GRINDING_BITS = 12;
+    uint256 internal constant BATCH_GRINDING_BITS = 5;
     /// @notice The interaction count's log, rounded up, and the fingerprint seed's dimension.
     uint256 internal constant INTERACTION_VARIABLES = 6;
     uint256 internal constant BETA_SEED_DIMENSION = 3;

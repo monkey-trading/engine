@@ -6,6 +6,7 @@ import {KoalaBear} from "./KoalaBear.sol";
 import {Multilinear} from "./Multilinear.sol";
 import {ProofReader} from "./ProofReader.sol";
 import {Sumcheck} from "./Sumcheck.sol";
+import {CompressShape} from "./generated/CompressShape.sol";
 
 /// @title LogupGkr
 /// @notice `sp1_hypercube::LogUpGkrVerifier::verify_logup_gkr` up to the trace's evaluations: the proof of work,
@@ -17,9 +18,6 @@ library LogupGkr {
     using KoalaBear for uint256;
     using ProofReader for ProofReader.Reader;
     using Challenger for Challenger.State;
-
-    /// @notice The bits of proof of work before the challenges (`GKR_GRINDING_BITS`).
-    uint256 internal constant GRINDING_BITS = 12;
 
     /// @notice Where the layers have reached: the point of the current claim and the claim's numerator and
     ///         denominator evaluations.
@@ -47,7 +45,7 @@ library LogupGkr {
         uint256 interactionVariables,
         uint256 betaSeedDimension
     ) internal view returns (uint256 alpha, uint256[] memory betaSeed, Claim memory claim) {
-        if (!c.checkWitness(GRINDING_BITS, r.base())) revert Pow();
+        if (!c.checkWitness(CompressShape.GKR_GRINDING_BITS, r.base())) revert Pow();
         alpha = c.sampleExt();
         betaSeed = c.samplePoint(betaSeedDimension);
         // The public values' challenge, which the recursion machine's empty public-value interactions never use.

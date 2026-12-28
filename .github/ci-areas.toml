@@ -969,6 +969,16 @@ paths = ["scripts/check-reference-logs.sh"]
 areas = ["reference_logs_frozen"]
 
 [[rules]]
+# The SP1 proof verifier's differential tool's manifest, lockfile and dependency policy, which the cargo-deny job checks.
+paths = ["contracts/sp1-vectors/Cargo.toml", "contracts/sp1-vectors/Cargo.lock", "contracts/sp1-vectors/deny.toml"]
+areas = ["stark_verifier", "cargo_deny"]
+
+[[rules]]
+# Its Rust sources, which the line cap also checks.
+paths = ["contracts/sp1-vectors/*.rs"]
+areas = ["stark_verifier", "rust_sources"]
+
+[[rules]]
 # The SP1 proof verifier's differential tool, which checks the generated contracts and the fixtures against SP1's code.
 paths = ["contracts/sp1-vectors/*"]
 areas = ["stark_verifier"]

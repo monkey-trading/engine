@@ -4,7 +4,7 @@
 
 use std::fmt::Write;
 
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 use slop_algebra::{AbstractField, Field, PrimeField32, PrimeField64};
 use slop_koala_bear::{
     DiffusionMatrixKoalaBear, KoalaBear, KoalaBear_BEGIN_EXT_CONSTS, KoalaBear_END_EXT_CONSTS, KoalaBear_PARTIAL_CONSTS,

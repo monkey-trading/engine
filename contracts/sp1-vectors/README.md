@@ -1,7 +1,7 @@
 <!-- prose-check -->
 # sp1-verifier-vectors
 
-This Rust tool holds the on-chain verifier of SP1 6.10's compressed proof to SP1's own verifier.
+This Rust tool checks the on-chain verifier of SP1 6.10's compressed proof against SP1's own verifier.
 
 The verifier, in [`contracts/src/sp1/`](../src/sp1/), checks an SP1 compressed proof directly on chain, across many
 transactions. This tool builds against SP1's released verifier crates, pinned at version 6.10.0 with their checksums
@@ -46,8 +46,13 @@ cargo run -- check ..
 ```shell
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
+cargo test
 cargo run -- check ..
+cargo deny check
 ```
+
+`cargo test` holds each chip's constraint program to SP1's own evaluation. `cargo deny check` applies
+[`deny.toml`](deny.toml), the repository's dependency policy with the exceptions that SP1's crates need.
 
 The contracts' own tests replay the fixtures, from `contracts/`:
 
@@ -65,8 +70,9 @@ saves it (`proof.bin`), the program's verifying key (`vk.bin`), and its program 
 memory. It took 93 seconds and held a peak of 15 GB. The script builds the guest with SP1's toolchain, pinned by
 SHA-256, and builds this tool with the `prove` feature. It then proves the statement and verifies the proof.
 
-To make the proof again, copy this directory, the script and `statement.hex` into an empty directory on such a server,
-and run the script there. The guest's ELF had the SHA-256
+To make the proof again, you need a Linux x86_64 server with that much memory, rustup with Rust 1.99.1, curl, Python 3
+and GNU time. Copy this directory, the script and `statement.hex` into an empty directory on the server, and run the
+script there. The guest's ELF had the SHA-256
 `bb007e0e6f36d99c5596dda53a3514661113c59ae98a1fc9a8369be7634741fe`. A new proof differs from this one, because
 SP1's prover grinds its proofs of work, so the fixtures must then be written again.
 
@@ -78,8 +84,11 @@ parts of up to seven layers, the zerocheck, the jagged reduction and the dense c
 
 [`snapshots/Sp1StepVerifier.json`](../snapshots/Sp1StepVerifier.json) records the gas of each transcript transaction
 and of the most expensive query transaction, and the contracts' tests fail when a figure changes. No transaction uses
-more than 23 million gas, below the 32 million that an Arbitrum transaction may use. The contract accepts any number
-of queries in one transaction, so a submitter may group them in another way.
+more than 23 million gas, below the 32 million that an Arbitrum transaction may use.
+
+These figures are the fixture's. A proof of a larger trace has wider rows, so each of its queries and its dense
+commitment's part cost more. A submitter chooses how many GKR layers each part holds and how many queries each
+transaction checks, since the contract accepts any number of either.
 
 ## Where the verifier departs from SP1's code
 

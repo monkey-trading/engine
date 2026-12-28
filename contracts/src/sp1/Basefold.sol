@@ -7,6 +7,7 @@ import {KoalaBear} from "./KoalaBear.sol";
 import {MerkleTcs} from "./MerkleTcs.sol";
 import {Multilinear} from "./Multilinear.sol";
 import {ProofReader} from "./ProofReader.sol";
+import {CompressShape} from "./generated/CompressShape.sol";
 
 /// @title Basefold
 /// @notice The dense commitment's check up to its queries: `slop_stacked::StackedPcsVerifier`'s stacking check
@@ -22,9 +23,6 @@ library Basefold {
     using KoalaBear for uint256;
     using ProofReader for ProofReader.Reader;
     using Challenger for Challenger.State;
-
-    /// @notice The bits of proof of work before the batching point (`BATCH_GRINDING_BITS`).
-    uint256 internal constant BATCH_GRINDING_BITS = 5;
 
     struct Params {
         uint256 logStackingHeight;
@@ -179,7 +177,7 @@ library Basefold {
             }
             total += batches[i].length;
         }
-        if (!c.checkWitness(BATCH_GRINDING_BITS, r.base())) revert BatchPow();
+        if (!c.checkWitness(CompressShape.BATCH_GRINDING_BITS, r.base())) revert BatchPow();
         t.batchingCoefficients = Multilinear.partialLagrange(c.samplePoint(_log2Ceil(total)));
         uint256 k;
         for (uint256 i = 0; i < batches.length; ++i) {

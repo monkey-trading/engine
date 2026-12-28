@@ -5,15 +5,15 @@
 use std::borrow::Borrow;
 use std::fmt::Write;
 
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 use slop_air::BaseAir;
 use slop_algebra::{AbstractField, PrimeField32};
-use sp1_hypercube::{air::MachineAir, Chip, Machine, MachineRecord, PROOF_MAX_NUM_PVS};
-use sp1_primitives::{fri_params::recursion_fri_config, SP1Field};
-use sp1_recursion_executor::{RecursionPublicValues, NUM_PV_ELMS_TO_HASH, RECURSIVE_PROOF_NUM_PV_ELTS};
+use sp1_hypercube::{Chip, Machine, MachineRecord, PROOF_MAX_NUM_PVS, air::MachineAir};
+use sp1_primitives::{SP1Field, fri_params::recursion_fri_config};
+use sp1_recursion_executor::{NUM_PV_ELMS_TO_HASH, RECURSIVE_PROOF_NUM_PV_ELTS, RecursionPublicValues};
 use sp1_recursion_machine::RecursionAir;
-use sp1_verifier::compressed::{RECURSION_LOG_STACKING_HEIGHT, RECURSION_MAX_LOG_ROW_COUNT};
 use sp1_verifier::VerifierRecursionVks;
+use sp1_verifier::compressed::{RECURSION_LOG_STACKING_HEIGHT, RECURSION_MAX_LOG_ROW_COUNT};
 
 use crate::vectors::digest;
 
@@ -104,6 +104,10 @@ library CompressShape {{
     uint256 internal constant LOG_BLOWUP = {log_blowup};
     uint256 internal constant NUM_QUERIES = {num_queries};
     uint256 internal constant POW_BITS = {pow_bits};
+    /// @notice The bits of proof of work before the GKR proof's challenges (`GKR_GRINDING_BITS`) and before the dense
+    ///         commitment's batching point (`BATCH_GRINDING_BITS`).
+    uint256 internal constant GKR_GRINDING_BITS = {gkr_grinding_bits};
+    uint256 internal constant BATCH_GRINDING_BITS = {batch_grinding_bits};
     /// @notice The interaction count's log, rounded up, and the fingerprint seed's dimension.
     uint256 internal constant INTERACTION_VARIABLES = {interaction_variables};
     uint256 internal constant BETA_SEED_DIMENSION = {beta_seed_dimension};
@@ -139,6 +143,8 @@ library CompressShape {{
         log_blowup = fri.log_blowup(),
         num_queries = fri.num_queries,
         pow_bits = fri.proof_of_work_bits,
+        gkr_grinding_bits = sp1_hypercube::GKR_GRINDING_BITS,
+        batch_grinding_bits = slop_basefold::BATCH_GRINDING_BITS,
         interaction_variables = interaction_variables(&chips),
         beta_seed_dimension = beta_seed_dimension(&chips),
         num_pvs = PROOF_MAX_NUM_PVS,

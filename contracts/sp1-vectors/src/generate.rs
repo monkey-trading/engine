@@ -1,10 +1,9 @@
 //! The contracts `generate` writes into `contracts/src/sp1/generated/`, and `check` holds the committed ones to.
 
+use std::fmt::Write;
 use std::path::Path;
 
-use anyhow::{bail, Context, Result};
-
-use std::fmt::Write;
+use anyhow::{Context, Result, bail};
 
 use crate::{air, poseidon2, shape};
 

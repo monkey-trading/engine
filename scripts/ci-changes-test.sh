@@ -384,7 +384,8 @@ case_ pull_request "watch engine_build" scripts/dev-watch-load-test.sh
 case_ pull_request "ct_watch engine_build" scripts/dev-ct-log.py
 case_ pull_request "contracts $anvil production_secrets log_heads watch engine_build" contracts/test/mocks/MockUSDC.sol
 # The SP1 proof verifier runs its own job, and the contracts' job for its contracts, fixtures and tests.
-case_ pull_request "stark_verifier" contracts/sp1-vectors/src/main.rs
+case_ pull_request "stark_verifier rust_sources" contracts/sp1-vectors/src/main.rs
+each pull_request "stark_verifier cargo_deny" contracts/sp1-vectors/Cargo.lock contracts/sp1-vectors/deny.toml
 case_ pull_request "stark_verifier prose" contracts/sp1-vectors/README.md
 each pull_request "contracts stark_verifier" contracts/src/sp1/Basefold.sol contracts/src/IStepVerifier.sol \
   contracts/test/fixtures/sp1/proof/meta.json contracts/test/mocks/FirstVerifiedDecides.sol

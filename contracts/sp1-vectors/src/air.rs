@@ -11,14 +11,14 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use anyhow::{bail, ensure, Result};
+use anyhow::{Result, bail, ensure};
 use slop_air::{Air, AirBuilder, AirBuilderWithPublicValues, BaseAir, PairBuilder, PairCol, VirtualPairCol};
 use slop_algebra::PrimeField32;
 use slop_matrix::dense::RowMajorMatrix;
 use slop_uni_stark::{Entry, SymbolicExpression, SymbolicVariable};
 use sp1_hypercube::{
-    air::{EmptyMessageBuilder, MachineAir},
     PROOF_MAX_NUM_PVS,
+    air::{EmptyMessageBuilder, MachineAir},
 };
 
 use crate::shape::CompressChip;
@@ -289,9 +289,9 @@ pub fn interactions(chip: &CompressChip) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
     use crate::vectors::EF;
-    use rand::{rngs::StdRng, Rng, SeedableRng};
+    use rand::{Rng, SeedableRng, rngs::StdRng};
     use slop_algebra::{AbstractExtensionField, AbstractField};
-    use sp1_hypercube::{AirOpenedValues, ChipOpenedValues, ShardVerifier, PROOF_MAX_NUM_PVS};
+    use sp1_hypercube::{AirOpenedValues, ChipOpenedValues, PROOF_MAX_NUM_PVS, ShardVerifier};
 
     type V = ShardVerifier<
         sp1_primitives::SP1GlobalContext,
@@ -336,17 +336,17 @@ mod tests {
     fn each_chips_program_folds_its_constraints_as_sp1s_folder_does() {
         let mut rng = StdRng::seed_from_u64(7);
         let machine = crate::shape::machine();
-        let pv: Vec<F> = (0..PROOF_MAX_NUM_PVS).map(|_| rng.gen::<F>()).collect();
+        let pv: Vec<F> = (0..PROOF_MAX_NUM_PVS).map(|_| rng.r#gen::<F>()).collect();
         for chip in crate::shape::chips(&machine) {
             let rand = |rng: &mut StdRng, n: usize| -> Vec<EF> {
-                (0..n).map(|_| EF::from_base_fn(|_| rng.gen::<F>())).collect()
+                (0..n).map(|_| EF::from_base_fn(|_| rng.r#gen::<F>())).collect()
             };
             let opening = ChipOpenedValues {
                 preprocessed: AirOpenedValues { local: rand(&mut rng, chip.preprocessed_width()) },
                 main: AirOpenedValues { local: rand(&mut rng, chip.width()) },
                 degree: slop_multilinear::Point::from(vec![F::zero()]),
             };
-            let alpha = EF::from_base_fn(|_| rng.gen::<F>());
+            let alpha = EF::from_base_fn(|_| rng.r#gen::<F>());
             let program = constraint_program(&chip).expect("compiles");
             let ours = run(&program, &opening.main.local, &opening.preprocessed.local, &pv, alpha);
             assert_eq!(ours, V::eval_constraints(&chip, &opening, alpha, &pv), "{}", chip.name());

@@ -3,7 +3,13 @@ pragma solidity 0.8.36;
 
 import {Test, Vm} from "forge-std/Test.sol";
 
+import {Basefold} from "../../src/sp1/Basefold.sol";
+import {BasefoldQueries} from "../../src/sp1/BasefoldQueries.sol";
 import {IPoseidon2} from "../../src/sp1/Challenger.sol";
+import {Header} from "../../src/sp1/Header.sol";
+import {Jagged} from "../../src/sp1/Jagged.sol";
+import {LogupGkr} from "../../src/sp1/LogupGkr.sol";
+import {Sumcheck} from "../../src/sp1/Sumcheck.sol";
 import {
     Sp1BasefoldStage,
     Sp1GkrStage,
@@ -221,23 +227,38 @@ contract Sp1VerifierRefusalsTest is Sp1VerifierHarness {
         bytes memory altered = bytes.concat(statement);
         altered[159] = bytes1(uint8(altered[159]) ^ 1);
         uint256 session = verifier.open(program, altered);
-        vm.expectRevert();
+        vm.expectRevert(Header.CommittedDigestMismatch.selector);
         verifier.advance(session, Sp1Phases.HEADER, "", _part("header"));
     }
 
-    /// @notice A byte flipped in any part leaves the session unverified: some transaction of the run reverts.
+    /// @notice A byte flipped in the middle of each part is refused by the part's own transaction, with the error
+    ///         of the check the flip first fails.
     function test_alteredProofIsRefused() public {
         bytes[] memory parts = _transcript();
-        // One flip in each transcript part, past its first bytes, and one in the first queries.
+        assertEq(parts.length, 7, "the fixture's transcript parts");
+        bytes4[8] memory refusedBy = [
+            LogupGkr.CumulativeSumMismatch.selector,
+            LogupGkr.InconsistentEvaluation.selector,
+            Sumcheck.InvalidProofShape.selector,
+            Sumcheck.SumcheckRoundInconsistency.selector,
+            Sumcheck.SumcheckRoundInconsistency.selector,
+            Jagged.IncorrectTableSizes.selector,
+            Basefold.SumcheckMismatch.selector,
+            BasefoldQueries.IncorrectShape.selector
+        ];
+        // One flip in each transcript part, and one in the first queries.
         for (uint256 k = 0; k <= parts.length; ++k) {
             uint256 session = verifier.open(program, statement);
-            assertFalse(_runWithFlip(session, parts, k), "an altered proof never verifies");
+            (uint256 refusedAt, bytes4 selector) = _runWithFlip(session, parts, k);
+            assertEq(refusedAt, k, "the flipped part's transaction is refused");
+            assertEq(selector, refusedBy[k], "by the check the flip fails");
+            assertFalse(verifier.verified(session));
         }
     }
 
     /// @notice Runs the fixture with one byte of part `k` flipped (the queries' first group when `k` is past the
-    ///         transcript), returning whether the session verified; a reverting transaction ends the run.
-    function _runWithFlip(uint256 session, bytes[] memory parts, uint256 k) internal returns (bool) {
+    ///         transcript), returning the index of the part whose transaction reverted and the revert's selector.
+    function _runWithFlip(uint256 session, bytes[] memory parts, uint256 k) internal returns (uint256, bytes4) {
         uint256 phase = Sp1Phases.HEADER;
         bytes memory state;
         for (uint256 i = 0; i < parts.length; ++i) {
@@ -245,21 +266,17 @@ contract Sp1VerifierRefusalsTest is Sp1VerifierHarness {
             if (i == k) part[part.length / 2] = bytes1(uint8(part[part.length / 2]) ^ 0x01);
             try verifier.advance(session, phase, state, part) {
                 (phase, state) = _nextState(session, phase, state, part);
-            } catch {
-                return false;
+            } catch (bytes memory err) {
+                return (i, bytes4(err));
             }
         }
-        for (uint256 g = 0; g < _queryGroups(); ++g) {
-            (uint256[] memory positions, bytes memory openings) = _queryGroup(g);
-            if (k == parts.length && g == 0) {
-                openings[openings.length / 2] = bytes1(uint8(openings[openings.length / 2]) ^ 1);
-            }
-            try verifier.query(session, state, positions, openings) {}
-            catch {
-                return false;
-            }
+        (uint256[] memory positions, bytes memory openings) = _queryGroup(0);
+        openings[openings.length / 2] = bytes1(uint8(openings[openings.length / 2]) ^ 1);
+        try verifier.query(session, state, positions, openings) {}
+        catch (bytes memory err) {
+            return (parts.length, bytes4(err));
         }
-        return verifier.verified(session);
+        return (type(uint256).max, bytes4(0));
     }
 
     /// @notice The state the stage gives for `part`, as `advance` would record it.
@@ -331,19 +348,28 @@ contract Sp1VerifierConcurrencyTest is Sp1VerifierHarness {
 }
 
 /// @notice The on-chain verifier refuses what SP1's own verifier refuses: each altered proof in the fixtures, one
-///         value changed, which SP1 refused when the fixtures were written.
+///         value changed, which SP1 refused when the fixtures were written. Every part before the first one the
+///         mutation changes still continues the run, and that part's transaction is refused by the check its fixture
+///         names.
 contract Sp1VerifierMutationsTest is Sp1VerifierHarness {
     function test_proofsSp1RefusesAreRefused() public {
         string memory meta = _meta();
         string[] memory names = abi.decode(vm.parseJson(meta, ".mutations[*].name"), (string[]));
         assertGt(names.length, 0);
         for (uint256 m = 0; m < names.length; ++m) {
-            string memory entry = string.concat(".mutations[", vm.toString(m), "]");
-            assertFalse(vm.parseJsonBool(meta, string.concat(entry, ".sp1Accepts")), "SP1 refused it");
-            string[] memory changed = vm.parseJsonStringArray(meta, string.concat(entry, ".parts"));
-            uint256 session = verifier.open(program, statement);
-            assertFalse(_runMutated(session, names[m], changed), string.concat("refused: ", names[m]));
+            _checkMutation(meta, string.concat(".mutations[", vm.toString(m), "]"), names[m]);
         }
+    }
+
+    function _checkMutation(string memory meta, string memory entry, string memory name) internal {
+        assertFalse(vm.parseJsonBool(meta, string.concat(entry, ".sp1Accepts")), "SP1 refused it");
+        string[] memory changed = vm.parseJsonStringArray(meta, string.concat(entry, ".parts"));
+        uint256 session = verifier.open(program, statement);
+        (string memory refusedAt, bytes4 selector) = _runMutated(session, name, changed);
+        assertEq(refusedAt, changed[0], string.concat("refused at the first part it changes: ", name));
+        string memory refusedBy = vm.parseJsonString(meta, string.concat(entry, ".refusedBy"));
+        assertEq(selector, bytes4(keccak256(bytes(refusedBy))), string.concat("by its check: ", name));
+        assertFalse(verifier.verified(session));
     }
 
     /// @notice Part `name`, the mutation's own copy where it changes that part.
@@ -360,28 +386,40 @@ contract Sp1VerifierMutationsTest is Sp1VerifierHarness {
         return _part(name);
     }
 
-    function _runMutated(uint256 session, string memory mutation, string[] memory changed) internal returns (bool) {
+    /// @notice Runs the mutated proof, returning the name of the part whose transaction reverted and the revert's
+    ///         selector, or an empty name when every transaction succeeded.
+    function _runMutated(uint256 session, string memory mutation, string[] memory changed)
+        internal
+        returns (string memory, bytes4)
+    {
         string[] memory names = _transcriptNames();
         uint256 phase = Sp1Phases.HEADER;
         bytes memory state;
         for (uint256 i = 0; i < names.length; ++i) {
-            bytes memory part = _mutated(mutation, changed, names[i]);
-            try this.advanceAndRead(session, phase, state, part) returns (uint256 p, bytes memory s) {
+            try this.advanceAndRead(session, phase, state, _mutated(mutation, changed, names[i])) returns (
+                uint256 p, bytes memory s
+            ) {
                 (phase, state) = (p, s);
-            } catch {
-                return false;
+            } catch (bytes memory err) {
+                return (names[i], bytes4(err));
             }
         }
-        uint256 groups = _queryGroups();
-        for (uint256 g = 0; g < groups; ++g) {
+        return _queryMutated(session, state, mutation, changed);
+    }
+
+    function _queryMutated(uint256 session, bytes memory state, string memory mutation, string[] memory changed)
+        internal
+        returns (string memory, bytes4)
+    {
+        for (uint256 g = 0; g < _queryGroups(); ++g) {
             (uint256[] memory positions,) = _queryGroup(g);
-            bytes memory openings = _mutated(mutation, changed, string.concat("queries-", vm.toString(g)));
-            try verifier.query(session, state, positions, openings) {}
-            catch {
-                return false;
+            string memory name = string.concat("queries-", vm.toString(g));
+            try verifier.query(session, state, positions, _mutated(mutation, changed, name)) {}
+            catch (bytes memory err) {
+                return (name, bytes4(err));
             }
         }
-        return verifier.verified(session);
+        return ("", bytes4(0));
     }
 
     /// @notice `advance`, returning the state the verifier's event names; external so a test can catch its revert.
@@ -400,7 +438,7 @@ contract Sp1VerifierMutationsTest is Sp1VerifierHarness {
         (uint256 phase, bytes memory griefed,) = _advance(session, Sp1Phases.HEADER, "", _part("griefing-header"));
         assertEq(phase, Sp1Phases.GKR, "the header's phase took the griefer's part");
         bytes[] memory parts = _transcript();
-        vm.expectRevert();
+        vm.expectRevert(abi.encodeWithSelector(LogupGkr.InconsistentSumcheckClaim.selector, 0));
         verifier.advance(session, Sp1Phases.GKR, griefed, parts[1]);
         bytes memory state = _runTranscript(session, false);
         _runQueries(session, state, false);

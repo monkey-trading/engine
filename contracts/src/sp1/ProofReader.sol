@@ -54,10 +54,6 @@ library ProofReader {
         return uintN(r, 4);
     }
 
-    function word(Reader memory r) internal pure returns (bytes32) {
-        return bytes32(uintN(r, 32));
-    }
-
     /// @notice Reads a base element.
     function base(Reader memory r) internal pure returns (uint256 x) {
         x = uintN(r, 4);
@@ -103,22 +99,6 @@ library ProofReader {
         ds = new uint256[](n);
         for (uint256 i = 0; i < n; ++i) {
             ds[i] = digest(r);
-        }
-    }
-
-    /// @notice The calldata the reader has yet to read, which the caller then skips with `skip`.
-    function remaining(Reader memory r) internal pure returns (uint256) {
-        return r.end - r.cursor;
-    }
-
-    /// @notice The keccak-256 of the next `length` bytes, which it does not consume.
-    function peekHash(Reader memory r, uint256 length) internal pure returns (bytes32 h) {
-        uint256 position = r.cursor;
-        if (position + length > r.end) revert Truncated();
-        assembly ("memory-safe") {
-            let m := mload(0x40)
-            calldatacopy(m, position, length)
-            h := keccak256(m, length)
         }
     }
 

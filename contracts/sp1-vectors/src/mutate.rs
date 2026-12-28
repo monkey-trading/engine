@@ -3,16 +3,16 @@
 //! Also the griefer's header: an honest header with another main commitment and a proof of work ground again for
 //! it, which the header's phase accepts and no valid continuation follows.
 
-use anyhow::{ensure, Result};
-use serde_json::{json, Value};
+use anyhow::{Result, ensure};
+use serde_json::{Value, json};
 use slop_algebra::AbstractField;
 use slop_challenger::GrindingChallenger;
 
-use crate::parts::{cut, Files, Parts};
+use crate::parts::{Files, Parts, cut};
 use crate::proof::{Compressed, Fixture};
 use crate::vectors::{EF, F};
 
-type Mutation = (&'static str, fn(&mut Compressed));
+type Mutation = (&'static str, &'static str, fn(&mut Compressed));
 
 fn bump(x: &mut F) {
     *x += F::one();
@@ -22,59 +22,72 @@ fn bump_ext(x: &mut EF) {
     *x += EF::one();
 }
 
-/// One value changed in each part of the proof.
+/// One value changed in each part of the proof, with the signature of the error the on-chain verifier refuses it with,
+/// in the first part it changes: the check that value first fails.
 const MUTATIONS: &[Mutation] = &[
-    ("publicValue", |p| bump(&mut p.proof.public_values[3])),
-    ("vkPath", |p| bump(&mut p.vk_merkle_proof.path[0][0])),
-    ("mainCommitment", |p| bump(&mut p.proof.main_commitment[0])),
-    ("gkrOutput", |p| bump_ext(&mut p.proof.logup_gkr_proof.circuit_output.numerator.guts_mut().as_mut_slice()[3])),
-    ("gkrLayer", |p| {
+    ("publicValue", "PublicValuesDigestMismatch()", |p| bump(&mut p.proof.public_values[3])),
+    ("vkPath", "InvalidVkey()", |p| bump(&mut p.vk_merkle_proof.path[0][0])),
+    ("mainCommitment", "Pow()", |p| bump(&mut p.proof.main_commitment[0])),
+    ("gkrOutput", "CumulativeSumMismatch()", |p| {
+        bump_ext(&mut p.proof.logup_gkr_proof.circuit_output.numerator.guts_mut().as_mut_slice()[3])
+    }),
+    ("gkrLayer", "SumcheckRoundInconsistency()", |p| {
         bump_ext(&mut p.proof.logup_gkr_proof.round_proofs[5].sumcheck_proof.univariate_polys[2].coefficients[1])
     }),
-    ("gkrOpening", |p| {
+    ("gkrOpening", "DenominatorEvaluationMismatch()", |p| {
         let chip = p.proof.logup_gkr_proof.logup_evaluations.chip_openings.values_mut().nth(1).expect("chips");
         bump_ext(&mut chip.main_trace_evaluations[0]);
     }),
-    ("zerocheckLayer", |p| bump_ext(&mut p.proof.zerocheck_proof.univariate_polys[4].coefficients[0])),
-    ("zerocheckOpening", |p| {
+    ("zerocheckLayer", "SumcheckRoundInconsistency()", |p| {
+        bump_ext(&mut p.proof.zerocheck_proof.univariate_polys[4].coefficients[0])
+    }),
+    ("zerocheckOpening", "InconsistencyWithEval()", |p| {
         let chip = p.proof.opened_values.chips.values_mut().nth(4).expect("chips");
         bump_ext(&mut chip.main.local[7]);
     }),
-    ("jaggedRowCount", |p| p.proof.evaluation_proof.row_counts_and_column_counts.rounds[1][0].0 += 1),
-    ("jaggedExpectedEval", |p| bump_ext(&mut p.proof.evaluation_proof.expected_eval)),
-    ("jaggedEvalSumcheck", |p| {
+    ("jaggedRowCount", "InvalidShape()", |p| p.proof.evaluation_proof.row_counts_and_column_counts.rounds[1][0].0 += 1),
+    ("jaggedExpectedEval", "JaggedEvalProofVerificationFailed()", |p| {
+        bump_ext(&mut p.proof.evaluation_proof.expected_eval)
+    }),
+    ("jaggedEvalSumcheck", "SumcheckRoundInconsistency()", |p| {
         bump_ext(
             &mut p.proof.evaluation_proof.jagged_eval_proof.partial_sumcheck_proof.univariate_polys[9].coefficients[2],
         )
     }),
-    ("batchEvaluation", |p| bump_ext(&mut p.proof.evaluation_proof.pcs_proof.batch_evaluations.rounds[0][2])),
-    ("friCommitment", |p| bump(&mut p.proof.evaluation_proof.pcs_proof.basefold_proof.fri_commitments[0][0])),
-    ("finalPoly", |p| bump_ext(&mut p.proof.evaluation_proof.pcs_proof.basefold_proof.final_poly)),
-    ("powWitness", |p| bump(&mut p.proof.evaluation_proof.pcs_proof.basefold_proof.pow_witness)),
-    ("componentRow", |p| {
+    ("batchEvaluation", "StackingError()", |p| {
+        bump_ext(&mut p.proof.evaluation_proof.pcs_proof.batch_evaluations.rounds[0][2])
+    }),
+    ("friCommitment", "SumcheckMismatch()", |p| {
+        bump(&mut p.proof.evaluation_proof.pcs_proof.basefold_proof.fri_commitments[0][0])
+    }),
+    ("finalPoly", "SumcheckFinalPolyMismatch()", |p| {
+        bump_ext(&mut p.proof.evaluation_proof.pcs_proof.basefold_proof.final_poly)
+    }),
+    ("powWitness", "Pow()", |p| bump(&mut p.proof.evaluation_proof.pcs_proof.basefold_proof.pow_witness)),
+    ("componentRow", "RootMismatch()", |p| {
         let o =
             &mut p.proof.evaluation_proof.pcs_proof.basefold_proof.component_polynomials_query_openings_and_proofs[1];
         bump(&mut o.values.as_mut_slice()[100 * o.proof.width + 3]);
     }),
-    ("friRow", |p| {
+    ("friRow", "RootMismatch()", |p| {
         bump(
             &mut p.proof.evaluation_proof.pcs_proof.basefold_proof.query_phase_openings_and_proofs[7]
                 .values
                 .as_mut_slice()[8 * 50 + 1],
         )
     }),
-    ("friPath", |p| {
+    ("friPath", "RootMismatch()", |p| {
         let o = &mut p.proof.evaluation_proof.pcs_proof.basefold_proof.query_phase_openings_and_proofs[2];
         bump(&mut o.proof.paths.as_mut_slice()[3][5]);
     }),
 ];
 
-/// Each mutation's name, SP1's verdict and the parts it changes, by name, with the files of those parts: each changed
-/// part at `mutations/<mutation>-<part>.bin`.
+/// Each mutation's name, SP1's verdict, the parts it changes, by name, and the error that refuses it, with the files of
+/// those parts: each changed part at `mutations/<mutation>-<part>.bin`.
 pub fn files(f: &Fixture, honest: &Parts, layers: usize, per_query: usize) -> Result<(Value, Files)> {
     let honest = honest.named();
     let (mut list, mut files) = (Vec::new(), Vec::new());
-    for (name, mutate) in MUTATIONS {
+    for (name, refused_by, mutate) in MUTATIONS {
         let mut p = f.proof.clone();
         mutate(&mut p);
         let accepted = Fixture::sp1_accepts(&p, &f.statement, &f.vkey_hash);
@@ -87,7 +100,7 @@ pub fn files(f: &Fixture, honest: &Parts, layers: usize, per_query: usize) -> Re
             }
         }
         ensure!(!changed.is_empty(), "the {name} mutation changes a part");
-        list.push(json!({"name": name, "sp1Accepts": accepted, "parts": changed}));
+        list.push(json!({"name": name, "sp1Accepts": accepted, "parts": changed, "refusedBy": refused_by}));
     }
     Ok((Value::Array(list), files))
 }

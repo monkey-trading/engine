@@ -135,8 +135,6 @@ contract Sp1PrimitivesTest is Test {
             uint256[] memory t = _uints(_key(".lagrange.thresholds", i, ""));
             assertEq(Multilinear.fullLagrangeEval(x, y), eq[i], "eq");
             assertEq(Multilinear.fullGeq(t, y), geq[i], "geq");
-            // The base-point form agrees with the extension form on bits.
-            assertEq(Multilinear.fullLagrangeEvalBase(t, y), Multilinear.fullLagrangeEval(t, y), "eq of bits");
         }
     }
 

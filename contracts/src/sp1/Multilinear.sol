@@ -21,17 +21,6 @@ library Multilinear {
         }
     }
 
-    /// @notice `eq(b, y)` for a point `b` of base elements, each 0 or 1 in a valid proof but taken as given.
-    function fullLagrangeEvalBase(uint256[] memory b, uint256[] memory y) internal pure returns (uint256 r) {
-        if (b.length != y.length) revert DimensionMismatch();
-        r = KoalaBear.ONE;
-        for (uint256 i = 0; i < b.length; ++i) {
-            // 2 b y + 1 - b - y = b (2y - 1) + (1 - y).
-            uint256 oneMinusY = y[i].eOneMinus();
-            r = r.eMul(y[i].eAdd(y[i]).eSubBase(1).eMulBase(b[i]).eAdd(oneMinusY));
-        }
-    }
-
     /// @notice The multilinear extension of "index at least threshold" at `y`, for a threshold given by its bits
     ///         `t`, most significant first (`slop_multilinear::full_geq`).
     function fullGeq(uint256[] memory t, uint256[] memory y) internal pure returns (uint256 acc) {
@@ -44,19 +33,6 @@ library Multilinear {
             // ((1 - y)(1 - x) + y x) acc + y (1 - x).
             uint256 factor = yk.eOneMinus().eMulBase(oneMinusX).eAdd(yk.eMulBase(x));
             acc = factor.eMul(acc).eAdd(yk.eMulBase(oneMinusX));
-        }
-    }
-
-    /// @notice `fullGeq` for a threshold and a point both of base elements: its value in the base field.
-    function fullGeqBase(uint256[] memory t, uint256[] memory y) internal pure returns (uint256 acc) {
-        if (t.length != y.length) revert DimensionMismatch();
-        acc = 1;
-        for (uint256 k = t.length; k > 0; --k) {
-            uint256 x = t[k - 1];
-            uint256 yk = y[k - 1];
-            uint256 oneMinusX = KoalaBear.sub(1, x);
-            uint256 factor = KoalaBear.add(KoalaBear.mul(KoalaBear.sub(1, yk), oneMinusX), KoalaBear.mul(yk, x));
-            acc = KoalaBear.add(KoalaBear.mul(factor, acc), KoalaBear.mul(yk, oneMinusX));
         }
     }
 
@@ -103,14 +79,6 @@ library Multilinear {
             table[i] = values[i];
         }
         return evaluate(table, z);
-    }
-
-    /// @notice The integer whose big-endian bits are the coordinates of `b`, each 0 or 1, as a field element
-    ///         (`Point::bit_string_evaluation`).
-    function bitStringEvaluation(uint256[] memory b) internal pure returns (uint256 v) {
-        for (uint256 i = 0; i < b.length; ++i) {
-            v = KoalaBear.add(KoalaBear.mul(v, 2), b[i]);
-        }
     }
 
     /// @notice `n`'s low `dimension` bits, most significant first (`Point::from_usize`).

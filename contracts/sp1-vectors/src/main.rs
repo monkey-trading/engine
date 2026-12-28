@@ -25,7 +25,7 @@ mod writer;
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{Context, Result, bail, ensure};
 
 /// The GKR layers and the queries each part of a fixture holds: what fits one transaction of 32 million gas.
 const GKR_LAYERS_PER_PART: usize = 7;
@@ -91,16 +91,22 @@ fn main() -> Result<()> {
     }
     if let [command, dir, contracts] = args.as_slice() {
         if command == "parts" {
+            // The files are all made, then written beside the committed ones, which they replace only once written.
+            let files = proof_files(Path::new(dir))?;
             let out = Path::new(contracts).join(PROOF_DIR);
-            if out.exists() {
-                std::fs::remove_dir_all(&out).with_context(|| format!("clearing {}", out.display()))?;
+            let staged = out.with_extension("partial");
+            if staged.exists() {
+                std::fs::remove_dir_all(&staged).with_context(|| format!("clearing {}", staged.display()))?;
             }
-            for (name, bytes) in proof_files(Path::new(dir))? {
-                let path = out.join(name);
+            for (name, bytes) in files {
+                let path = staged.join(name);
                 std::fs::create_dir_all(path.parent().expect("a file has a directory"))?;
                 std::fs::write(&path, bytes).with_context(|| format!("writing {}", path.display()))?;
             }
-            return Ok(());
+            if out.exists() {
+                std::fs::remove_dir_all(&out).with_context(|| format!("clearing {}", out.display()))?;
+            }
+            return std::fs::rename(&staged, &out).with_context(|| format!("moving {}", staged.display()));
         }
     }
     if let [command, dir] = args.as_slice() {

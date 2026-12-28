@@ -2,7 +2,7 @@
 name = "sp1-verifier-vectors"
 description = "Holds the on-chain SP1 compressed proof verifier to SP1 6.10's own Rust verifier: writes its generated contracts, its fixtures and its test vectors"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 license = "Apache-2.0"
 publish = false
 
