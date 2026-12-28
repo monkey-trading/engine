@@ -206,6 +206,7 @@ async fn a_refused_message_is_excerpted_only_from_a_venue_that_holds_no_credenti
             oauth: None,
             key_pair: None,
             warm: None,
+            stamp_margin: None,
             symbols: Vec::new(),
         };
         let mut feed = VenueFeed::new(conn, credentials, fast(TIMEOUT), tls.client.clone(), mpsc::channel(1).0);
@@ -278,6 +279,7 @@ async fn a_credential_or_token_echoed_back_never_reaches_an_alert() {
         oauth: None,
         key_pair: None,
         warm: None,
+        stamp_margin: None,
         symbols: Vec::new(),
     };
     let timing = fast(TIMEOUT);
@@ -364,6 +366,7 @@ async fn an_escaped_credential_or_token_echoed_back_never_reaches_an_alert() {
         oauth: None,
         key_pair: None,
         warm: None,
+        stamp_margin: None,
         symbols: Vec::new(),
     };
     let mut feed =

@@ -13,7 +13,8 @@
 //! ahead of frames waiting in its own outgoing queue. Coinbase, Kraken, Bitstamp, Coinbase Exchange
 //! and Alpaca were measured to on the feeds read here, and Massive on its forex feed and its futures
 //! feed for the contracts read here, though on every futures contract at once, held 9 s behind, it
-//! wrote pongs ahead of up to 1.3 s of queued quotes (`docs/security-model.md`). Massive's stock feed
+//! wrote pongs ahead of up to 1.3 s of queued quotes (`docs/security-model.md`), so a quote stamped past a
+//! connection's stamp margin before the newest answered ping ends it (see `overtaken`). Massive's stock feed
 //! is not measured, nor are TraderMade and CME, which no launch config uses and whose connections a
 //! production build refuses (`Venue::pong_order_measured`).
 
@@ -37,6 +38,8 @@ pub(super) struct DelayProbe {
     /// the connection, which bounds how many there are.
     unanswered: VecDeque<Ping>,
     newest_answered: Option<Instant>,
+    /// The feed's wall clock when the newest answered ping went out (see `behind_answered`).
+    newest_answered_ms: Option<Millis>,
     /// When the bound on the age of each symbol's quotes read and not yet sequenced runs out, by
     /// their stamps: at most one a millisecond within `MAX_QUOTE_LEAD_MS` of the host clock.
     not_after: BTreeMap<String, BTreeMap<Millis, std::time::Instant>>,
@@ -72,7 +75,17 @@ impl DelayProbe {
         }
         let answer = self.unanswered.drain(..answers).next_back()?;
         self.newest_answered = Some(answer.sent);
+        self.newest_answered_ms = Some(answer.sent_ms);
         Some(answer)
+    }
+
+    /// Whether a quote stamped `ts` is stamped more than `margin` before the newest answered ping
+    /// went out, by the feed's wall clock. Read after that ping's pong, an honest venue sent it after
+    /// reading the ping, so only a pong written ahead of quotes already queued brings one this old.
+    /// False before any ping is answered, when nothing bounds the stream.
+    pub(super) fn behind_answered(&self, ts: Millis, margin: Duration) -> bool {
+        let margin = Millis::try_from(margin.as_millis()).unwrap_or(Millis::MAX);
+        self.newest_answered_ms.is_some_and(|sent| ts < sent.saturating_sub(margin))
     }
 
     /// When the newest answered ping was sent: a frame read now was sent by the venue after it.

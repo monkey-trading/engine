@@ -11,8 +11,8 @@
 //! (`docs/security-model.md`), so their pongs bound their quotes' age and re-date their quiet books
 //! (`venue::delay`, `venue::standing`). Its forex stamps are whole seconds, so that order is shown
 //! only to about 1.2 s. On a futures connection to every contract, nine times as busy and held 9 s
-//! behind, it left pings unanswered and wrote later pongs ahead of up to 1.3 s of queued quotes. Its
-//! stock feed is not measured.
+//! behind, it left pings unanswered and wrote later pongs ahead of up to 1.3 s of queued quotes, so a
+//! futures connection has a stamp margin (`venue::overtaken`). Its stock feed is not measured.
 
 use std::collections::BTreeSet;
 

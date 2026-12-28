@@ -22,6 +22,7 @@ const MASSIVE_STOCKS_PATH: &str = "/stocks";
 const MASSIVE_PATHS: [&str; 3] = ["/forex", "/futures", MASSIVE_STOCKS_PATH];
 /// Alpaca's consolidated (SIP) stock feed: the quotes of every US exchange, not one venue's.
 const ALPACA_SIP_PATH: &str = "/v2/sip";
+mod stamp_margin;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -107,14 +108,12 @@ pub struct VenuesSection {
     /// in force then and exempt here would have no price.
     #[serde(default)]
     pub quoted_from: Option<chrono::DateTime<chrono::Utc>>,
-    /// Deadline to connect and subscribe, and the longest a connection, or one of its symbols, may
-    /// go without a fresh quote while its market is open before the connection is replaced and the
-    /// gap alerted.
+    /// Deadline to connect and subscribe, and the longest a connection, or one of its symbols, may go without a fresh
+    /// quote while its market is open before the connection is replaced and the gap alerted.
     #[serde(with = "humantime_serde")]
     pub timeout: Duration,
-    /// The wait after an attempt that sequences no fresh quote of its own; it doubles after each
-    /// further one in a row. A connection that did reconnects at once when it drops, though never
-    /// within this of its own attempt.
+    /// The wait after an attempt that sequences no fresh quote of its own; it doubles after each further one in a
+    /// row. A connection that did reconnects at once when it drops, though never within this of its own attempt.
     #[serde(with = "humantime_serde")]
     pub reconnect_min: Duration,
     #[serde(with = "humantime_serde")]
@@ -123,21 +122,20 @@ pub struct VenuesSection {
     /// does not count as its venue quoting: it ends no outage or silence.
     #[serde(with = "humantime_serde")]
     pub stale_after: Duration,
-    /// The rate a symbol's quotes may be sequenced at: one per spacing, after a burst of a few. A
-    /// book update that moves its mid sequences its symbol's newest quote at once while that budget
-    /// lasts, whatever the quote's stamp; past it, updates coalesce to the newest and wait for the
-    /// budget to refill, bounding the sequencer load venue messages can demand. A book update that
-    /// leaves the mid where it was waits until the quote the engine holds is half of `stale_after`
-    /// or the market's `max_age_ms` old, whichever is shorter, and then sequences.
+    /// The rate a symbol's quotes may be sequenced at: one per spacing, after a burst of a few. A book update that
+    /// moves its mid sequences its symbol's newest quote at once while that budget lasts, whatever the quote's stamp;
+    /// past it, updates coalesce to the newest and wait for the budget to refill, bounding the sequencer load venue
+    /// messages can demand. A book update that leaves the mid where it was waits until the quote the engine holds is
+    /// half of `stale_after` or the market's `max_age_ms` old, whichever is shorter, and then sequences.
     #[serde(with = "humantime_serde")]
     pub min_quote_spacing: Duration,
     /// How often a connection pings its venue. The time since the newest answered ping was sent
     /// bounds how far behind its stream may be.
     #[serde(with = "humantime_serde")]
     pub ping_interval: Duration,
-    /// How far behind a connection's stream may be before what it reads counts as no quote. A
-    /// quote's age when it reaches the engine is at most this under a hostile host, so a price's is
-    /// at most about this plus its market's `max_age_ms`. Past `ping_interval` by more than the round
+    /// How far behind a connection's stream may be before what it reads counts as no quote. A quote's age when it
+    /// reaches the engine is at most this under a hostile host, plus the connection's `stamp_margin` where it has one,
+    /// so a price's is at most about that plus its market's `max_age_ms`. Past `ping_interval` by more than the round
     /// trips and stalls an honest network shows, or the market loses its price without cause.
     #[serde(with = "humantime_serde")]
     pub max_delay: Duration,
@@ -169,12 +167,14 @@ pub struct VenueConnection {
     /// The API key ID and secret key the login message carries: required for Alpaca and refused for
     /// every other venue.
     pub key_pair: Option<KeyPairSection>,
-    /// Whether a rotation-set member opens this connection ahead of its own turn, so its first
-    /// prices are fresh (`WARM_LEAD` before the boundary), or only when its turn starts. A vendor
-    /// allows one live connection per account, and the members share the account, so a connection
-    /// that carries a key opens at the turn unless this says otherwise. Absent, a keyless connection
-    /// warms and a keyed one does not.
+    /// Whether a rotation-set member opens this connection ahead of its own turn, so its first prices are fresh
+    /// (`WARM_LEAD` before the boundary), or only when its turn starts. A vendor allows one live connection per
+    /// account, and the members share the account, so a connection that carries a key opens at the turn unless this
+    /// says otherwise. Absent, a keyless connection warms and a keyed one does not.
     pub warm: Option<bool>,
+    /// How far before the newest answered ping went out a quote may be stamped (`VenueConnection::stamp_margin`).
+    #[serde(default, with = "humantime_serde")]
+    pub stamp_margin: Option<Duration>,
     pub symbols: Vec<VenueSymbol>,
 }
 
@@ -313,7 +313,8 @@ impl VenueConnection {
     /// A connection to `venue` at `url` for `symbols`, with no key.
     #[cfg(test)]
     pub(crate) fn public(venue: Venue, url: String, symbols: Vec<VenueSymbol>) -> Self {
-        Self { venue, url, api_key_env: None, api_key_secret: None, oauth: None, key_pair: None, warm: None, symbols }
+        let (api_key_env, api_key_secret, oauth, key_pair, warm, stamp_margin) = (None, None, None, None, None, None);
+        Self { venue, url, api_key_env, api_key_secret, oauth, key_pair, warm, stamp_margin, symbols }
     }
 
     /// Whether the connection carries a key: an API key from the environment or a delivered secret,
@@ -371,11 +372,10 @@ impl VenuesSection {
     /// - an OAuth login missing for CME or given for another venue, or its token URL not `https://`
     ///   on the venue's own domain
     /// - a key pair missing for Alpaca or given for another venue, half named or named as both environment
-    ///   variables and delivered secrets, or an Alpaca URL other than its
-    ///   consolidated `/v2/sip` feed
+    ///   variables and delivered secrets, or an Alpaca URL other than its consolidated `/v2/sip` feed
     /// - a CME symbol that does not name, as `<product>:<YYYYMM>`, the contract it quotes
-    /// - a symbol, or a market and contract, listed twice on one connection, or a URL listed twice
-    ///   for one venue
+    /// - a symbol, or a market and contract, listed twice on one connection, or a URL listed twice for one venue
+    /// - a `stamp_margin` tighter than an honest feed's stamp lag (see `stamp_margin`)
     pub(super) fn validate(&self) -> anyhow::Result<()> {
         ensure!(
             !self.timeout.is_zero() && !self.reconnect_min.is_zero() && !self.stale_after.is_zero(),
@@ -400,6 +400,7 @@ impl VenuesSection {
                 pair.validate(name)?;
             }
             conn.validate_endpoint()?;
+            conn.validate_stamp_margin()?;
             // A venue's alerts name the connection by its URL, so no two of its connections share one.
             ensure!(endpoints.insert((conn.venue, conn.url.as_str())), "{name} lists url {} twice", conn.url);
             ensure!(

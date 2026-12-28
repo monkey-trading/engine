@@ -15,6 +15,8 @@ impl VenueFeed {
     /// Error cases:
     /// - the venue asked for a reconnect, or the adapter's state no longer matches the venue's,
     ///   including a refused book from an adapter that keeps state
+    /// - a book stamped more than the connection's stamp margin before the newest answered ping went
+    ///   out, so the venue's pong overtook it (see `overtaken`)
     /// - a reply cannot be sent
     pub(super) async fn receive(
         &mut self,
@@ -57,6 +59,9 @@ impl VenueFeed {
             return Ok(());
         }
         for book in books {
+            if self.overtaken(&book) {
+                bail!("its pong overtook quotes queued before its ping: reconnecting with none queued");
+            }
             match to_quote(self.conn.venue, self.consolidated, &self.instruments, book, now) {
                 Ok((symbol, quote)) => match self.take_book(&symbol, quote, now, buffered) {
                     Ok(ts) => {

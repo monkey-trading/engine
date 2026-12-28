@@ -227,6 +227,7 @@ fn a_share_takes_alpaca_while_its_key_is_held_and_massive_otherwise() {
             secret_key_secret: Some(secret("alpaca_secret_key")),
         }),
         warm: None,
+        stamp_margin: None,
         symbols: vec![VenueSymbol { market, symbol: symbol.to_owned(), contract: None }],
     };
     let feeds = FeedsSection {

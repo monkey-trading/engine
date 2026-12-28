@@ -133,6 +133,7 @@ fn venue_feeds() -> FeedsSection {
                     oauth: None,
                     key_pair: None,
                     warm: None,
+                    stamp_margin: None,
                     symbols: vec![
                         VenueSymbol { market: 1, symbol: "BTC-USD".to_owned(), contract: None },
                         VenueSymbol { market: 2, symbol: "ETH-USD".to_owned(), contract: None },
@@ -146,6 +147,7 @@ fn venue_feeds() -> FeedsSection {
                     oauth: None,
                     key_pair: None,
                     warm: None,
+                    stamp_margin: None,
                     symbols: vec![VenueSymbol { market: 1, symbol: "BTC/USD".to_owned(), contract: None }],
                 },
             ],

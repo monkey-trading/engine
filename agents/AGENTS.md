@@ -1259,7 +1259,10 @@ an index: load only the rule whose hint matches the current action.
   venue is reached over TLS that ends in the enclave, the only sources that may set a price;
   `feeds/venue/delay.rs`
   bounds how far behind a connection's stream can be from its pings on the monotonic clock, past
-  which its frames count as no quote, `feeds/venue/standing.rs` re-sequences a quiet book on
+  which its frames count as no quote, `feeds/venue/overtaken.rs` drops, on a connection with a stamp margin
+  (`VenueConnection::stamp_margin`, Massive's futures feed's 2 s unless set, never under 1.5 s, #543), a quote stamped
+  more than the margin before the newest answered ping went out and ends the connection, under Warning
+  `venue_quote_overtaken`, since that feed's pongs overtook queued quotes, `feeds/venue/standing.rs` re-sequences a quiet book on
   Coinbase, Kraken, Bitstamp, Massive and Alpaca connections for up to 5 s, stamped at the answered ping
   (`tests/quiet_vendors.rs` runs a scripted quiet vendor stream through the real feeds and counts the unpriced time),
   `feeds/venue/stale.rs` raises `venue_stale` for a symbol whose books read too old to count for
@@ -1763,7 +1766,8 @@ an index: load only the rule whose hint matches the current action.
   and checks the clock against public Roughtime servers, citing each server's key source;
   `feeds.provider = "venues"` prices its crypto markets from live venues instead, leaving the others
   unpriced. `[feeds.venues]`'s `ping_interval` and `max_delay` bound how far behind a venue's stream
-  may be, with `docs/security-model.md` stating the resulting bound on a price's age. `anvil.toml` runs EVM custody against the vault on a local Anvil chain, its
+  may be, and a connection's `stamp_margin` how far before its newest answered ping a quote may be stamped,
+  with `docs/security-model.md` stating the resulting bound on a price's age. `anvil.toml` runs EVM custody against the vault on a local Anvil chain, its
   `[custody.evm] minter` the `MonkeyMinter` the scenarios deploy right after the vault; with `[checkpoints]` the node
   reads the emission period budget from that minter's token cap and its emission start through the custody quorum at
   a final block (`custody/minter.rs`), which an emission schedule

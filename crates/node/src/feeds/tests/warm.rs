@@ -234,6 +234,7 @@ fn connection(url: &str) -> VenueConnection {
         oauth: None,
         key_pair: None,
         warm: None,
+        stamp_margin: None,
         symbols: symbols.collect(),
     }
 }

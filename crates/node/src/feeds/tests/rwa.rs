@@ -198,6 +198,7 @@ async fn start_vendors(node: &Node, open_at: &Arc<AtomicI64>) -> Vec<AbortHandle
             oauth: None,
             key_pair: None,
             warm: None,
+            stamp_margin: None,
             symbols,
         };
         let credentials = Credentials::ApiKey(key);
