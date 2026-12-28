@@ -236,8 +236,9 @@ mod tests {
                 let (spec, quotes) = (to_vec(&*market.spec), to_vec(&*market.quotes));
                 assert_eq!(MarketLeaf::rest_json(market, version), (expected.clone(), spec.len(), quotes.len()));
                 let mut encoded = market.clone();
-                encoded.spec = crate::market::LazySpec::encoded(spec.into(), market.spec.quote_currency());
-                encoded.quotes = crate::lazy::Lazy::encoded(quotes.into());
+                let (spec_len, quotes_len) = (spec.len(), quotes.len());
+                encoded.spec = crate::market::LazySpec::encoded(spec.into(), 0..spec_len, market.spec.quote_currency());
+                encoded.quotes = crate::lazy::Lazy::encoded(quotes.into(), 0..quotes_len);
                 assert_eq!(MarketLeaf::rest_json(&encoded, version).0, expected, "market {}", market.spec.id);
                 assert!(!encoded.spec.is_decoded() && !encoded.quotes.is_decoded(), "the given JSON is spliced in");
             }

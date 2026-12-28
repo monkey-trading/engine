@@ -404,7 +404,8 @@ an index: load only the rule whose hint matches the current action.
   from the engine's encoding as its leaf's fields and the JSON its state hash covers, `witness/markets.rs`, which the
   step hashes and rebuilds the market from, its spec and quotes kept as that JSON until a unit reads them,
   `lazy.rs`, `market::LazySpec`, the part's subtree hashes taken once and only the written paths' again,
-  `Part::rehash`), and the remaining
+  `Part::rehash`, and the level index built only once a unit reads a level, `Engine::ensure_level_index`), and the
+  remaining
   state, which names the market ids, each counted set's size (`merkle/sets.rs`, a sparse map's length the
   committed one) and the entries of `V114`'s collections in leaves of their own, which every witness gives whole, no
   two under one key; a market's trailing-stop peaks in a leaf of their own (kind 50, `merkle/peaks.rs`), its leaf keeping

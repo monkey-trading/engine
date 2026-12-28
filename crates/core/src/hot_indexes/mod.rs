@@ -60,6 +60,31 @@ impl Engine {
         self.untracked(Self::ensure_hot_indexes_upkeep);
     }
 
+    /// Restores the transient indexes but the level index, which `ensure_level_index` builds once a reader needs it:
+    /// for a micro-step's engine, whose unit seldom reads a level, while keying every level costs a search each.
+    pub(crate) fn build_indexes_but_levels(&mut self) {
+        self.untracked(|engine| {
+            if engine.hot_indexes.is_none() {
+                engine.hot_indexes = Some(engine.build_hot_indexes());
+            }
+        });
+    }
+
+    /// The transient indexes with the level index, for a reader of the level index.
+    pub(crate) fn ensure_level_index(&mut self) {
+        self.ensure_hot_indexes();
+        self.untracked(|engine| {
+            if !engine.level_index_built() {
+                engine.index_all_levels();
+            }
+        });
+    }
+
+    /// Whether the level index holds every level and trailing stop in state, so its upkeep keeps it.
+    pub(crate) fn level_index_built(&self) -> bool {
+        self.hot_indexes.as_ref().is_some_and(|indexes| indexes.levels.built)
+    }
+
     /// `ensure_hot_indexes`'s work, which runs untracked.
     fn ensure_hot_indexes_upkeep(&mut self) {
         if self.hot_indexes.is_none() {

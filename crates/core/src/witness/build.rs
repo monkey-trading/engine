@@ -81,7 +81,7 @@ impl<'a> Builder<'a> {
             peaks: keep.peaks.clone(),
         };
         let encoding = engine.witness_encoding(&keep);
-        let markets = crate::witness::markets::encode(engine, &keep.peaks);
+        let markets: std::sync::Arc<[u8]> = crate::witness::markets::encode(engine, &keep.peaks).into();
         let mut wanted: BTreeSet<B256> = keys.clone();
         wanted.extend([globals_key(), exit_terms_key(), market_key(NOTES_MARKET)]);
         for id in (*engine.markets).keys() {

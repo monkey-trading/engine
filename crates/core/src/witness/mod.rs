@@ -47,6 +47,7 @@ pub(crate) use reads::leaf_key;
 pub use crate::tracked::Missing;
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use alloy_primitives::B256;
 use serde::{Deserialize, Serialize};
@@ -105,7 +106,7 @@ pub struct Witness {
     /// The engine as given (`Engine::witness_encoding`), with its markets apart.
     pub(crate) engine: Vec<u8>,
     /// Every market, as `markets` gives them.
-    pub(crate) markets: Vec<u8>,
+    pub(crate) markets: Arc<[u8]>,
     pub(crate) given: Given,
     pub(crate) part: Part,
 }
@@ -195,7 +196,7 @@ impl Witness {
         // Every field is a map, list, string or integer.
         let header = serde_json::to_vec(&header).expect("a witness's header encodes");
         let mut out = Vec::with_capacity(header.len() + self.engine.len() + self.markets.len() + 1024);
-        for part in [&header, &self.engine, &self.markets] {
+        for part in [&header[..], &self.engine, &self.markets] {
             out.extend_from_slice(&(part.len() as u64).to_le_bytes());
             out.extend_from_slice(part);
         }
@@ -220,7 +221,7 @@ impl Witness {
         };
         let header: Header = serde_json::from_slice(chunk()?).map_err(|e| WitnessError::Malformed(e.to_string()))?;
         let engine = chunk()?.to_vec();
-        let markets = chunk()?.to_vec();
+        let markets = Arc::from(chunk()?);
         let mut cursor = at;
         let part = Part::decode(bytes, &mut cursor).ok_or_else(|| WitnessError::Malformed("the part".into()))?;
         if cursor != bytes.len() {
@@ -258,7 +259,7 @@ impl Witness {
             return Some(witness);
         }
         if let ["markets", id] = path {
-            witness.markets = markets::without(&witness.markets, id.parse().ok()?)?;
+            witness.markets = markets::without(&witness.markets, id.parse().ok()?)?.into();
             return Some(witness);
         }
         let mut engine: serde_json::Value = serde_json::from_slice(&witness.engine).ok()?;
@@ -290,7 +291,7 @@ impl Witness {
         change(given.get_mut(&id)?);
         let peaks = given.iter().filter(|(_, market)| !market.trail_peaks.is_empty_of_prices()).map(|(id, _)| *id);
         let mut witness = self.clone();
-        witness.markets = markets::encode_markets(&given, version, &peaks.collect());
+        witness.markets = markets::encode_markets(&given, version, &peaks.collect()).into();
         Some(witness)
     }
 

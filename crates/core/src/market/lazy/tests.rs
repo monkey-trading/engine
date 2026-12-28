@@ -34,7 +34,7 @@ fn a_changed_spec_encodes_as_changed_and_not_as_given() {
 
 /// `json`, a spec's encoding, as a witness gives it.
 fn encoded(json: &str, quote_currency: QuoteCurrency) -> LazySpec {
-    LazySpec::encoded(json.as_bytes().into(), quote_currency)
+    LazySpec::encoded(json.as_bytes().into(), 0..json.len(), quote_currency)
 }
 
 #[test]

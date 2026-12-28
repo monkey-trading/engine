@@ -3,8 +3,8 @@
 //! market specs and quotes a witness gives, and decoding them all was most of what every step cost.
 
 use std::fmt;
-use std::ops::{Deref, DerefMut};
-use std::sync::OnceLock;
+use std::ops::{Deref, DerefMut, Range};
+use std::sync::{Arc, OnceLock};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -14,8 +14,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 /// `Clone`, so `lazy.clone()` clones the value; a copy that stays encoded is `duplicate`.
 pub struct Lazy<T> {
     decoded: OnceLock<T>,
-    /// The value's canonical JSON while the value is unchanged since it was given so.
-    json: Option<Box<[u8]>>,
+    /// The value's canonical JSON while the value is unchanged since it was given so: a range of bytes others share.
+    json: Option<(Arc<[u8]>, Range<usize>)>,
 }
 
 impl<T> Lazy<T> {
@@ -24,14 +24,17 @@ impl<T> Lazy<T> {
         Self { decoded: OnceLock::from(value), json: None }
     }
 
-    /// A value as its canonical JSON, which a root commits. It decodes when first read.
-    pub(crate) fn encoded(json: Box<[u8]>) -> Self {
-        Self { decoded: OnceLock::new(), json: Some(json) }
+    /// A value as its canonical JSON, which a root commits: the bytes `range` spans in `bytes`, which other values'
+    /// JSON may share. It decodes when first read.
+    /// Panics on a range outside the bytes, which no caller gives.
+    pub(crate) fn encoded(bytes: Arc<[u8]>, range: Range<usize>) -> Self {
+        assert!(range.start <= range.end && range.end <= bytes.len(), "a value's JSON lies within its bytes");
+        Self { decoded: OnceLock::new(), json: Some((bytes, range)) }
     }
 
     /// The value's canonical JSON, while it is unchanged since it was given so.
     pub(crate) fn json(&self) -> Option<&[u8]> {
-        self.json.as_deref()
+        self.json.as_ref().map(|(bytes, range)| &bytes[range.clone()])
     }
 
     /// The value, if it has been decoded.
@@ -59,7 +62,7 @@ impl<T: DeserializeOwned> Deref for Lazy<T> {
     /// The value, decoded from its JSON the first time it is read.
     fn deref(&self) -> &T {
         self.decoded.get_or_init(|| {
-            let json = self.json.as_deref().expect("a value is decoded or encoded");
+            let json = self.json().expect("a value is decoded or encoded");
             // The JSON is the canonical encoding of a value the engine held, which a root commits.
             serde_json::from_slice(json).expect("a committed value decodes")
         })

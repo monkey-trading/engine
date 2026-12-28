@@ -128,7 +128,7 @@ impl Engine {
             if self.protocol_version < ProtocolVersion::V79 || self.trigger_mid(market).is_none() {
                 return Step::Return(Outcome::Done);
             }
-            self.ensure_hot_indexes();
+            self.ensure_level_index();
             self.sync_market_trails(market);
             self.observe_trails(market);
             if !self.holds_levels(market) {
@@ -150,7 +150,7 @@ impl Engine {
             return Step::Yield;
         }
         if !round.built {
-            self.ensure_hot_indexes();
+            self.ensure_level_index();
             let next = self
                 .level_candidates(market, round.mid)
                 .into_iter()
@@ -203,7 +203,7 @@ impl Engine {
     /// account holds levels in it.
     pub(crate) fn begin_reached_levels(&mut self, market: MarketId, events: &mut Events) -> Option<Fixed> {
         let mid = self.trigger_mid(market)?;
-        self.ensure_hot_indexes();
+        self.ensure_level_index();
         self.sync_market_trails(market);
         self.observe_trails(market);
         if !self.holds_levels(market) {
@@ -220,7 +220,7 @@ impl Engine {
     /// with its place in sequence order (`PositionLevels::sequence`, 0 for levels set before it), for a reopening to
     /// fire among its reduce-only orders.
     pub(crate) fn reached_levels(&mut self, market: MarketId, mid: Fixed) -> Vec<(OrderId, AccountId)> {
-        self.ensure_hot_indexes();
+        self.ensure_level_index();
         let candidates = self.level_candidates(market, mid).into_iter();
         let reached = candidates.filter(|account| self.reached_level(*account, market).is_some());
         reached.map(|account| (self.accounts[&account].levels[&market].sequence.unwrap_or(0), account)).collect()
@@ -234,7 +234,7 @@ impl Engine {
         mid: Fixed,
         after: Option<AccountId>,
     ) -> Option<(AccountId, Option<OrderId>)> {
-        self.ensure_hot_indexes();
+        self.ensure_level_index();
         let account =
             self.level_candidates(market, mid).into_iter().find(|account| after.is_none_or(|a| *account > a))?;
         let reached = self.reached_level(account, market).is_some();

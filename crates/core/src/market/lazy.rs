@@ -3,8 +3,8 @@
 //! check of where each position stands reads it of every market a given account holds.
 
 use std::fmt;
-use std::ops::{Deref, DerefMut};
-use std::sync::OnceLock;
+use std::ops::{Deref, DerefMut, Range};
+use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -32,9 +32,10 @@ impl LazySpec {
         Self { spec: Lazy::new(spec), quote_currency, binary: OnceLock::new() }
     }
 
-    /// A spec as its canonical JSON, which a root commits, with the quote currency the market's leaf commits beside it.
-    pub(crate) fn encoded(json: Box<[u8]>, quote_currency: QuoteCurrency) -> Self {
-        Self { spec: Lazy::encoded(json), quote_currency, binary: OnceLock::new() }
+    /// A spec as its canonical JSON, which a root commits, the bytes `range` spans in `bytes`, with the quote currency
+    /// the market's leaf commits beside it.
+    pub(crate) fn encoded(bytes: Arc<[u8]>, range: Range<usize>, quote_currency: QuoteCurrency) -> Self {
+        Self { spec: Lazy::encoded(bytes, range), quote_currency, binary: OnceLock::new() }
     }
 
     /// The spec's quote currency, without decoding it.

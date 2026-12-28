@@ -6,7 +6,7 @@ fn a_decoded_market_hashes_and_encodes_as_the_engines_with_its_spec_encoded_unti
     let h = listed();
     let engine = &h.engine;
     let peaks: BTreeSet<MarketId> = [DE40].into();
-    let given = decode(&encode(engine, &peaks)).expect("an encoded section decodes");
+    let given = decoded(&encode(engine, &peaks)).expect("an encoded section decodes");
     assert_eq!(given.markets.len(), engine.markets.len());
     let version = engine.protocol_version;
     for (id, market) in &*engine.markets {
@@ -33,7 +33,7 @@ fn a_section_that_is_not_one_engines_markets_does_not_decode() {
     let h = listed();
     let section = encode(&h.engine, &BTreeSet::new());
     let spans = spans(&section).expect("an encoded section has spans");
-    let malformed = |bytes: &[u8]| matches!(decode(bytes), Err(WitnessError::Malformed(_)));
+    let malformed = |bytes: &[u8]| matches!(decoded(bytes), Err(WitnessError::Malformed(_)));
     // Cut short, or with a byte past its end.
     assert!(malformed(&section[..section.len() - 1]));
     assert!(malformed(&[section.as_slice(), &[0]].concat()));
@@ -42,7 +42,7 @@ fn a_section_that_is_not_one_engines_markets_does_not_decode() {
     let pair = |a: &[u8], b: &[u8]| [&2u64.to_le_bytes()[..], a, b].concat();
     assert!(malformed(&pair(second, first)));
     assert!(malformed(&pair(first, first)));
-    assert!(decode(&pair(first, second)).is_ok());
+    assert!(decoded(&pair(first, second)).is_ok());
     // A mark flagged absent that holds an amount, a quote currency no tag names, and USD with an FX market.
     let at = spans[0].1.start;
     let mut absent = section.clone();
@@ -76,7 +76,7 @@ fn peaks_given_or_left_out_cover_the_stops_the_markets_json_counts() {
         let mut one = 1u64.to_le_bytes().to_vec();
         one.extend_from_slice(head);
         put(&mut one, &counted);
-        match decode(&one) {
+        match decoded(&one) {
             Ok(decoded) if !given => {
                 assert_eq!(decoded.markets[&id].trail_peaks.held(), 1, "given by count, they count it")
             }
@@ -108,7 +108,7 @@ fn a_market_splits_only_where_its_spec_and_quotes_end() {
             one.extend_from_slice(&(spec_len as u64).to_le_bytes());
             one.extend_from_slice(&(quotes_len as u64).to_le_bytes());
             put(&mut one, json);
-            match decode(&one) {
+            match decoded(&one) {
                 Ok(given) => {
                     let given = &given.markets[&id];
                     // A split the tail allows leaves each part decoding only as what the leaf commits, or not at all.
@@ -132,7 +132,7 @@ fn leaving_a_market_out_keeps_the_others_and_names_none_it_does_not_give() {
     let h = listed();
     let section = encode(&h.engine, &BTreeSet::new());
     let left = without(&section, USDJPY).expect("the section gives USD-JPY");
-    let given = decode(&left).expect("the rest decodes");
+    let given = decoded(&left).expect("the rest decodes");
     assert!(!given.markets.contains_key(&USDJPY));
     assert_eq!(given.markets.len() + 1, h.engine.markets.len());
     assert_eq!(ids(&left).len(), given.markets.len());
@@ -140,6 +140,11 @@ fn leaving_a_market_out_keeps_the_others_and_names_none_it_does_not_give() {
 }
 
 // ── Helpers ──
+
+/// The markets `bytes` give.
+fn decoded(bytes: &[u8]) -> Result<Given, WitnessError> {
+    decode(&Arc::from(bytes))
+}
 
 /// A market's bytes as the part before its JSON, its spec's length included, and the JSON.
 fn parts(market: &[u8]) -> (&[u8], &[u8]) {

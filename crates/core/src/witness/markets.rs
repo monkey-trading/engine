@@ -17,6 +17,8 @@
 //! mark or peaks a zero flag, and a length before the peaks' JSON and the market's.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+use std::sync::Arc;
 
 use alloy_primitives::B256;
 use serde::Deserialize;
@@ -118,7 +120,7 @@ pub(super) fn encode_markets(
 /// - bytes that are not a section's encoding, or that run past it
 /// - markets out of increasing id order, a quote currency or JSON that does not decode, or given peaks that cover a
 ///   count of stops other than the one the market's JSON names
-pub(super) fn decode(bytes: &[u8]) -> Result<Given, WitnessError> {
+pub(super) fn decode(bytes: &Arc<[u8]>) -> Result<Given, WitnessError> {
     let mut reader = Reader { bytes, at: 0 };
     let count = reader.u64()?;
     let (mut markets, mut leaves) = (BTreeMap::new(), BTreeMap::new());
@@ -144,6 +146,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Given, WitnessError> {
         let quotes_len = usize::try_from(reader.u64()?).map_err(|_| malformed("the quotes' length"))?;
         let json = reader.part()?;
         let (spec, quotes, rest) = split(json, spec_len, quotes_len)?;
+        // The spec and quotes keep their JSON as ranges of the section's bytes, which they share.
+        let at = reader.at - json.len();
+        let (spec, quotes) = (at + spec.start..at + spec.end, at + quotes.start..at + quotes.end);
         let trail_peaks = match peaks {
             None => TrailPeaks::counting(rest.trail_stops),
             Some(peaks) => {
@@ -158,8 +163,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Given, WitnessError> {
         let leaf = MarketLeaf { mark, quote_currency, fx_mark, client_qty, client_cost, state_hash: keccak(&[json]) };
         leaves.insert(market_key(id), leaf.value_hash());
         let market = MarketState {
-            spec: LazySpec::encoded(spec.into(), quote_currency),
-            quotes: Lazy::encoded(quotes.into()),
+            spec: LazySpec::encoded(Arc::clone(bytes), spec, quote_currency),
+            quotes: Lazy::encoded(Arc::clone(bytes), quotes),
             open: rest.open,
             reduce_only: rest.reduce_only,
             mark,
@@ -190,12 +195,12 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Given, WitnessError> {
     Ok(Given { markets, leaves })
 }
 
-/// A market's JSON as its spec's, the `spec_len` bytes after `{"spec":`, its quotes', the `quotes_len` bytes after the
-/// spec's and `,"quotes":`, and what follows them, decoded.
+/// A market's JSON as the places in it of its spec's, the `spec_len` bytes after `{"spec":`, and its quotes', the
+/// `quotes_len` bytes after the spec's and `,"quotes":`, and what follows them, decoded.
 /// Error cases:
 /// - JSON that does not open with the spec and quotes, no comma where its quotes end, or what follows them does not
 ///   decode
-fn split(json: &[u8], spec_len: usize, quotes_len: usize) -> Result<(&[u8], &[u8], Tail), WitnessError> {
+fn split(json: &[u8], spec_len: usize, quotes_len: usize) -> Result<(Range<usize>, Range<usize>, Tail), WitnessError> {
     let spec_end = REST_OPENING.len().checked_add(spec_len);
     let quotes_at = spec_end.and_then(|end| end.checked_add(REST_QUOTES.len()));
     let after = quotes_at.and_then(|at| at.checked_add(quotes_len)).filter(|after| *after < json.len());
@@ -208,7 +213,7 @@ fn split(json: &[u8], spec_len: usize, quotes_len: usize) -> Result<(&[u8], &[u8
     let mut tail = json[after..].to_vec();
     tail[0] = b'{';
     let tail = serde_json::from_slice(&tail).map_err(|e| WitnessError::Malformed(e.to_string()))?;
-    Ok((&json[REST_OPENING.len()..spec_end], &json[quotes_at..after], tail))
+    Ok((REST_OPENING.len()..spec_end, quotes_at..after, tail))
 }
 
 /// The ids of the markets `bytes` give, for the tests that leave each one out.
