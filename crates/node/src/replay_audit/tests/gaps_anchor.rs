@@ -22,10 +22,10 @@ pub(super) async fn held_to_the_store(fixture: &Fixture, proved: &[Proved], (seq
         fixture.chain.stored.lock().unwrap().insert(seq, stored);
         crate::replay_audit::stored::check(&fixture.path, &fixture.chain, proved)
     };
-    let refused = check(record(B256::repeat_byte(7), B256::ZERO)).await.expect_err("another root");
+    let refused = check(record(B256::repeat_byte(7), held.inputs)).await.expect_err("another root");
     assert!(format!("{refused:#}").contains("which a gap's edge proved, has root"), "{refused:#}");
     let refused = check(record(held.root, B256::repeat_byte(1))).await.expect_err("another inputs digest");
     assert!(format!("{refused:#}").contains("proved, has inputs"), "{refused:#}");
-    let report = check(record(held.root, B256::ZERO)).await.expect("the store's record of the anchor");
+    let report = check(record(held.root, held.inputs)).await.expect("the store's record of the anchor");
     assert!(report.matched >= 1, "the anchor matches: {report:?}");
 }

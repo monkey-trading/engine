@@ -61,13 +61,15 @@ enum Fields {
 
 /// Compares `stored`, what the checkpoint store keeps at `seq`, with the copy: with the v3 checkpoint entry the replay
 /// verified there, every field (`StoredCheckpoint::check`). With none, the prefix and stamp of the command the replica
-/// holds there, or that a gap's edge proved a checkpoint at (`LiveReplay::proved`), and the inputs digest the replica holds with its root there, where it holds one; then, once the replica has read past `seq` itself, the posting differs
-/// while its signer epoch is `epoch`, the vault's current one, as the log holds no v3 checkpoint there to sign its seal
-/// link, points root, epoch or assignment. One whose entry a gap the copy took from chain lacks, as the next command's
-/// seal proved, is unauthenticated in those fields, whichever epoch posted it. Otherwise one of an ended epoch matches:
-/// a promotion leaves the outgoing key's last checkpoint so when its entry reached no member. Until the replica reads
-/// past `seq` the posting waits, and before the snapshot the replica went on from, it compares what it holds. A store
-/// that keeps nothing there, which a posting's own transaction never leaves, has nothing to compare.
+/// holds there, or that a gap's edge proved a checkpoint at (`LiveReplay::proved`), and the inputs digest the replica
+/// holds there, which it keeps for good where the edge proved one (`LiveReplay::inputs_at`); then, once the replica has
+/// read past `seq` itself, the posting differs while its signer epoch is `epoch`, the vault's current one, as the log
+/// holds no v3 checkpoint there to sign its seal link, points root, epoch or assignment. One whose entry a gap the copy
+/// took from chain lacks, as the next command's seal proved, is unauthenticated in those fields, whichever epoch posted
+/// it. Otherwise one of an ended epoch matches: a promotion leaves the outgoing key's last checkpoint so when its entry
+/// reached no member. Until the replica reads past `seq` the posting waits, and before the snapshot the replica went on
+/// from, it compares what it holds. A store that keeps nothing there, which a posting's own transaction never leaves,
+/// has nothing to compare.
 fn fields(
     stored: Option<&crate::checkpoints::store::StoredCheckpoint>,
     replica: &crate::sequencer::replay::LiveReplay,
@@ -198,9 +200,9 @@ impl<C: WatchChain> Watcher<'_, C> {
                             alert = "watch_checkpoint_unauthenticated", seq, gap_first = first, gap_last = last,
                             posted_root = %root,
                             "the copy took seqs {first} to {last} from chain, which lack the checkpoint entry at seq \
-                             {seq}: its root, prefix and stamp match the copy, and its seal link, points root, epoch \
-                             and assignment are unauthenticated; the copy has passed seq {seq}, so only an entry read \
-                             from outside the copy could close this"
+                             {seq}: its root, prefix, inputs digest and stamp match the copy, and its seal link, \
+                             points root, epoch and assignment are unauthenticated; the copy has passed seq {seq}, so \
+                             only an entry read from outside the copy could close this"
                         );
                         self.open_postings.entry(*posting).or_insert(seen_at(&blocks, posting, observed));
                         follower.keep_link_present(seq);

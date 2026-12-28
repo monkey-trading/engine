@@ -61,7 +61,7 @@ fn after(operator: &Path, last: u64, served: bool) -> Vec<u8> {
 
 /// `filled`, then the operator's entries after the range: without those at `last`, the checkpoint entry among them,
 /// unless `served`, so the next command chains from the checkpoint entry the gap lacks.
-fn gapped(operator: &Path, label: &str, (first, last): (u64, u64), served: bool) -> Follower {
+pub(super) fn gapped(operator: &Path, label: &str, (first, last): (u64, u64), served: bool) -> Follower {
     let (_, mut follower) = filled(operator, label, (first, last));
     let tail = after(operator, last, served);
     follower.take_tail(Offset::start_of(last), &tail).expect("the copy takes the operator's later entries");

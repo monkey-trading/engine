@@ -4,11 +4,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use engine_core::Engine;
 use engine_core::eip712::B256;
-use engine_core::inputs::{InputCounter, InputSource};
 
 use crate::sequencer::replay::LiveReplay;
+use crate::sequencer::replay::gaps::{Counters, counters_of};
 
 /// The state roots a watcher asks the replica for at seqs of its choosing.
 #[derive(Default)]
@@ -29,10 +28,6 @@ pub(super) struct Rooted {
     pub(super) entry_inputs: BTreeMap<u64, B256>,
     pub(super) entry_counters: BTreeMap<u64, Counters>,
 }
-
-/// The engine's input counters in the digest's order, each source it does not count at count and hash zero, as a
-/// proof against the inputs digest names them.
-pub(crate) type Counters = [InputCounter; InputSource::ALL.len()];
 
 impl LiveReplay {
     /// Has the replica take the state root after the command at `seq` as it passes it, for a posted checkpoint
@@ -112,16 +107,19 @@ impl LiveReplay {
     }
 
     /// The inputs digest after the command at `seq`, where `root_at` gives a root: as the replica held it at a
-    /// checkpoint entry of the copy, or took it with its root (`want_root`).
+    /// checkpoint entry of the copy, took it with its root (`want_root`), or took it where a gap's edge proved a
+    /// checkpoint entry the copy lacks stood (`Replay::proved`), which it keeps for good as it does an entry's.
     pub(crate) fn inputs_at(&self, seq: u64) -> Option<B256> {
         let entry = self.rooted.entry_inputs.get(&seq).copied();
-        entry.or_else(|| self.rooted.taken_inputs.get(&seq).copied())
+        let taken = entry.or_else(|| self.rooted.taken_inputs.get(&seq).copied());
+        taken.or_else(|| self.replay.proved(seq).map(|proved| proved.inputs))
     }
 
     /// The input counters after the command at `seq`, the preimage of `inputs_at`'s digest, where the replica holds them.
     pub(crate) fn counters_at(&self, seq: u64) -> Option<Counters> {
         let entry = self.rooted.entry_counters.get(&seq).copied();
-        entry.or_else(|| self.rooted.taken_counters.get(&seq).copied())
+        let taken = entry.or_else(|| self.rooted.taken_counters.get(&seq).copied());
+        taken.or_else(|| self.replay.proved(seq).map(|proved| proved.counters))
     }
 
     /// The first v3 checkpoint entry the replica verified at `seq`, without its signatures.
@@ -151,10 +149,4 @@ impl LiveReplay {
         self.rooted.taken_inputs.insert(seq, self.replay.engine.inputs_digest());
         self.rooted.taken_counters.insert(seq, counters_of(&self.replay.engine));
     }
-}
-
-/// `engine`'s input counters, as `Counters` names them.
-fn counters_of(engine: &Engine) -> Counters {
-    let counters = engine.input_counters();
-    InputSource::ALL.map(|source| counters.and_then(|counters| counters.get(source)).unwrap_or_default())
 }

@@ -276,6 +276,16 @@ impl TestSequencer {
         rx.await.expect("sequencer replied")
     }
 
+    /// Records the log's input counters, the vault's alone at count zero, so each checkpoint after it signs an inputs
+    /// digest that is not zero.
+    pub async fn count_inputs(&self) {
+        use engine_core::inputs::{InputCounter, InputCounters, InputCountersInit};
+        let counters = InputCounters { vault: Some(InputCounter::default()), ..InputCounters::default() };
+        let init = InputCountersInit { block: 0, block_hash: Default::default(), counters };
+        let events = self.submit(Command::Admin(engine_core::command::AdminCommand::InitInputCounters(init))).await;
+        assert!(events.contains(&Event::AdminApplied), "the counters are recorded: {events:?}");
+    }
+
     /// The seq the next command will get.
     pub async fn next_seq(&self) -> u64 {
         let (reply, rx) = oneshot::channel();
