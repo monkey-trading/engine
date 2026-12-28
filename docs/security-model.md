@@ -3014,10 +3014,12 @@ every respect but the entry's own fields. A later checkpoint may name it as its 
 may be signed against it.
 
 With `--custody-config`, the vault's record of the checkpoint stands in for the entry. The replay's
-root there must match that record. So must its cumulative command prefix and timestamp, where the
-checkpoint store keeps them. This holds for every such checkpoint up to the vault's finalized one,
-and for a vault anchor where a gap ends the log. The replay rejects a log that lacks a checkpoint
-the vault holds, unless a gap's edge proves it. The vault anchor is the one exception.
+root there must match that record. So must its cumulative command prefix, inputs digest and
+timestamp, where the checkpoint store keeps them. This holds for every such checkpoint up to the
+vault's finalized one, and for a vault anchor where a gap ends the log.
+
+The replay rejects a log that lacks a checkpoint the vault holds, unless a gap's edge proves it. The
+vault anchor is the one exception.
 
 The watcher challenges a range that neither the operator's stream nor the archive has served. It
 challenges only a checkpoint that its missing-log check finds its copy has stopped short of. It
@@ -6086,9 +6088,9 @@ A promotion can leave the outgoing key's last checkpoint with no entry. A missin
 checkpoint of an ended epoch therefore only logs a warning.
 
 A gap that the copy took from chain can lack a checkpoint entry too. The watcher still compares the
-root, the cumulative command prefix and the timestamp there. A root that differs raises Critical
-`watch_root_mismatch`, and a prefix or timestamp that differs raises Critical
-`watch_checkpoint_mismatch`.
+root, the cumulative command prefix, the inputs digest and the timestamp there, and judges the
+input counters. A root that differs raises Critical `watch_root_mismatch`. A prefix, inputs digest
+or timestamp that differs raises Critical `watch_checkpoint_mismatch`.
 
 No entry stands for the seal link, points root, epoch and assignment. For those, the watcher raises
 Warning `watch_checkpoint_unauthenticated`, naming the gap. It reads the vault's record of each warned

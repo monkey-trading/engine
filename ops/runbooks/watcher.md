@@ -697,9 +697,10 @@ there and served them nowhere else. That gap in the copy lacks the checkpoint en
 checkpoint's `seq`. The next instruction's seal proved that a checkpoint stood there, at the root
 that the copy's replay reached.
 
-The watcher compared the root, the prefix and the timestamp, and they match. No entry stands for the
-checkpoint's seal link, points root, epoch and assignment, so those are unchecked. The alert names
-the `seq` and the gap's first and last sequence numbers.
+The watcher compared the root, the prefix, the inputs digest and the timestamp, and they match. It
+also judges the checkpoint's input counters. No entry stands for the checkpoint's seal link, points
+root, epoch and assignment, so those are unchecked. The alert names the `seq` and the gap's first
+and last sequence numbers.
 
 The copy has passed the `seq`, so it cannot take the entry any more. The watcher reads the vault's
 record of each warned checkpoint again in turn, within each poll's reads. The alert resolves once a

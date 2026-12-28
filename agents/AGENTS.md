@@ -1297,8 +1297,9 @@ an index: load only the rule whose hint matches the current action.
   takes as it passes the seq, `LiveReplay::want_root`) and each posted head against the copy's links:
   Critical `watch_root_mismatch` and `watch_head_mismatch`, and each other field the store holds against the
   copy's checkpoint entry, Critical `watch_checkpoint_mismatch` naming the seq and the field, Warning
-  `watch_checkpoint_unauthenticated` for a posting whose entry a gap the copy took from chain lacks, its root, prefix
-  and stamp still compared and its stored record read again in turn (`reread`, `watch/reads.rs`), Warning `watch_log_missing`, Critical `watch_head_forged`
+  `watch_checkpoint_unauthenticated` for a posting whose entry a gap the copy took from chain lacks, its root, prefix,
+  inputs digest and stamp still compared, from the proved checkpoint (`Proved`) the replica keeps for good with the
+  counters behind its digest, which `inputs_at` and `counters_at` fall back to and the input judgment judges, and its stored record read again in turn (`reread`, `watch/reads.rs`), Warning `watch_log_missing`, Critical `watch_head_forged`
   for a head it does not hold whose ML-DSA half fails (`log_heads::pq::verdict`), with the signed
   heads kept in `evidence/heads.jsonl`, the stream's and `LogHeads`' newest post read from its transaction, held by
   epoch and seq, and the walk's progress in `state.json` (`watch/state.rs`). With `input_proof` naming the deployment's
@@ -2818,7 +2819,8 @@ Run from the repo root:
   payout's checkpoint (`Replay::restarted_at`, `outstanding_proved`), and under `--custody-config` the vault's record
   of it, or of one a payout names, stands in the signed-parent chain, the anchor included, and holds the root the edge
   proved and the store's prefix and stamp (`checkpoints::accepted_history_over_gaps`, `Replay::hold_to_records`), as
-  the custody checks hold every proven checkpoint up to the vault's finalized one (`replay_audit/stored.rs`,
+  the custody checks hold every proven checkpoint up to the vault's finalized one to its root, prefix, stamp and the
+  inputs digest the replay took there with the engine at its seq (`replay_audit/stored.rs`,
   `Replayed::proved`, the anchor a gap ends the log at named as one), a record no gap's edge proves, but for the
   anchor, refused (`held_to_replay`), a failed read of the chain's ranges a warning; `--micro-steps` then runs every command again unit by unit, to its logged events, its
   entry's digest and each checkpoint's root, printing each command's units and largest read; `--snapshots <dir>` replays a log directory in ranges from a directory of daily
