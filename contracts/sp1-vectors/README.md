@@ -91,8 +91,8 @@ more than 23 million gas, below the 32 million that an Arbitrum transaction may 
 These figures are the fixture's. A proof of a larger trace has wider rows, so each of its queries and its dense
 commitment's part cost more. The jagged reduction keeps a trace's padded area below 2^29, so the widest proof has 512
 stacked columns, against the fixture's 86. `test/sp1/Sp1VerifierWidest.t.sol` adds what the extra columns cost to the
-fixture's transactions, and the snapshot records the result. The dense commitment's part then takes about 18 million
-gas, and a transaction of two queries about 26 million.
+fixture's transactions, and the snapshot records the result. The dense commitment's part then takes about 19 million
+gas, the jagged part about 20 million, and a transaction of two queries about 27 million.
 
 A submitter chooses how many GKR layers each part holds and how many queries each transaction checks, since the
 contract accepts any number of either.
