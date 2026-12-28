@@ -30,6 +30,9 @@ script downloads the toolchain once at a pinned tag and checks it against its SH
 for Linux on x86_64 and macOS on Apple silicon. The script also needs rustup with the image's pinned
 Rust release, which `scripts/pinned-rust.sh` prints.
 
+A release's program is built on Linux on x86_64. A build on macOS on Apple silicon runs the guest, but
+it gives another program hash, and `scripts/build-guest.sh` says so when it runs there.
+
 ```shell
 rustup toolchain install "$(scripts/pinned-rust.sh)" --profile minimal
 scripts/build-guest.sh out/guest

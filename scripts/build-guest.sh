@@ -11,6 +11,9 @@
 # outside the workspace, engine-core's, into each crate's symbol names, so the build reads the checkout through a link
 # at one fixed path, /tmp/engine-guest-checkout, which one build at a time holds.
 #
+# A release's program is built on Linux on x86_64. A build on macOS on Apple silicon runs, but its program hash differs
+# from the release's, and the script warns.
+#
 # Needs curl, tar and rustup with the pinned toolchain (`rustup toolchain install "$(scripts/pinned-rust.sh)"
 # --profile minimal`).
 #
@@ -31,6 +34,9 @@ case "$(uname -s)-$(uname -m)" in
     sha256=a8e9e9695af87d8d1277e7febb8ca238004d634ff489158b32fe04e71fea63b3 ;;
   *) echo "build-guest: SP1's toolchain is pinned for Linux on x86_64 and macOS on Apple silicon only" >&2; exit 1 ;;
 esac
+if [[ "$(uname -s)-$(uname -m)" != Linux-x86_64 ]]; then
+  echo "build-guest: warning: a release's program is built on Linux on x86_64; a build here gives another program hash" >&2
+fi
 digest() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 
 # The toolchain, once: a directory holding the pinned archive's rustc, marked by the archive's SHA-256.
