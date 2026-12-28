@@ -74,9 +74,9 @@ async fn a_posting_the_copy_lacks_is_challenged_once_the_grace_has_passed_since_
 /// posting made again finds nothing open, and it challenges the new posting.
 #[tokio::test]
 async fn an_open_challenge_of_a_struck_posting_does_not_stand_in_the_way_of_the_one_posted_again() {
-    let own = OwnLog::write("watch-challenge-reposted");
+    let own = OwnLog::write("watch-challenge-stale-struck");
     let fake = Fake::holding(&own);
-    let mut watch = challenger_watch("watch-challenge-reposted");
+    let mut watch = challenger_watch("watch-challenge-stale-struck");
     let postings = postings(&fake, &[(2499, 1_000)]);
     // The struck posting's challenge of the range the watcher will name, open under epoch 0 at 900.
     let mut stale = own.challenge(2);
