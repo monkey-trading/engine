@@ -228,6 +228,7 @@ fn spawn_alpaca(
         oauth: None,
         key_pair: Some(toml::from_str("key_id_env = 'ALPACA_KEY_ID'\nsecret_key_env = 'ALPACA_SECRET_KEY'").unwrap()),
         warm: None,
+        stamp_margin: None,
         symbols: vec![VenueSymbol { market: AAPL, symbol: "AAPL".into(), contract: None }],
     };
     // The stand-in's key pair reaches the feed through the variables the connection names.
@@ -254,6 +255,7 @@ async fn start_massive(node: &Node, tls: &TlsFront, prices: Prices) -> Vec<Abort
         oauth: None,
         key_pair: None,
         warm: None,
+        stamp_margin: None,
         symbols: vec![VenueSymbol { market: AAPL, symbol: "AAPL".into(), contract: None }],
     };
     let credentials = Credentials::ApiKey(key(KEY));

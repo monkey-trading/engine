@@ -317,6 +317,7 @@ pub(super) fn feed_with_rules(known: bool) -> (VenueFeed, mpsc::Receiver<Request
         oauth: None,
         key_pair: None,
         warm: None,
+        stamp_margin: None,
         symbols,
     };
     let (tx, rx) = mpsc::channel(16);

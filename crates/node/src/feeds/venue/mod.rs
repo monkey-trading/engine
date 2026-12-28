@@ -29,6 +29,7 @@ mod live;
 pub use live::Held;
 mod standing;
 use standing::{StandingBooks, redates};
+mod overtaken;
 mod quotes;
 use quotes::Pending;
 mod receive;
@@ -213,6 +214,10 @@ struct VenueFeed {
     delayed: bool,
     /// The books a ping's answer may re-date (see `standing`).
     standing: StandingBooks,
+    /// The connection's stamp margin, and whether a quote that ended a connection by it is alerted (see
+    /// `overtaken`).
+    stamp_margin: Option<Duration>,
+    overtake_alerted: bool,
     report: status::Report,
     /// The wall clock the feed reads, in milliseconds: the node's (`run_reporting`), or else the host's
     /// or a test's.
@@ -238,6 +243,7 @@ impl VenueFeed {
         let last_quote = instruments.keys().map(|symbol| (symbol.clone(), started)).collect();
         VenueFeed {
             consolidated: conn.consolidated(),
+            stamp_margin: conn.stamp_margin(),
             conn,
             credentials,
             token: None,
@@ -270,6 +276,7 @@ impl VenueFeed {
             refused_since: None,
             delayed: false,
             standing: StandingBooks::default(),
+            overtake_alerted: false,
             report: status::Report::default(),
             wall: Arc::new(now_ms),
         }
@@ -303,6 +310,7 @@ impl VenueFeed {
     /// - its bearer token cannot be had, or expires before a replacement on a fresh one takes over
     ///   (see `auth` and `replace`)
     /// - the connection fails, or the sequencer, or the node its quotes were held back for, has gone away
+    /// - a book shows the venue's pong overtook quotes it had queued (see `overtaken`)
     async fn relay(&mut self) -> anyhow::Result<Infallible> {
         self.open_token().await?;
         let connect = transport::connect(&self.conn, self.bearer(), self.tls.clone());

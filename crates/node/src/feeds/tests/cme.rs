@@ -417,6 +417,7 @@ fn spawn_cme(
         oauth: None,
         key_pair: None,
         warm: None,
+        stamp_margin: None,
         symbols: symbols
             .iter()
             .map(|(market, symbol, contract)| VenueSymbol {
@@ -449,6 +450,7 @@ async fn start_massive(node: &Node, tls: &TlsFront) -> Vec<AbortHandle> {
         oauth: None,
         key_pair: None,
         warm: None,
+        stamp_margin: None,
         symbols: symbols.to_vec(),
     };
     let credentials = Credentials::ApiKey(key(KEY));

@@ -179,3 +179,18 @@ fn forgetting_before_a_kept_quote_keeps_its_bound_and_every_later_one() {
     assert!(probe.peek_not_after("ETH/USD", 1_000).is_some(), "another symbol's stays");
     probe.forget_before("SOL/USD", 1_005);
 }
+
+#[test]
+fn a_quote_is_behind_the_newest_answered_ping_only_past_the_margin_before_it_went_out() {
+    let at = Instant::now();
+    let (mut probe, payloads) = pinged(at, &[0, 500]);
+    let margin = MS * 2_000;
+    assert!(!probe.behind_answered(0, margin), "nothing bounds the stream before an answer");
+    probe.answered(&payloads[1]);
+    // The ping went out at 1_500 on the feed's clock.
+    assert!(!probe.behind_answered(-500, margin));
+    assert!(probe.behind_answered(-501, margin));
+    // An earlier ping answered late moves nothing back.
+    assert!(probe.answered(&payloads[0]).is_none());
+    assert!(probe.behind_answered(-501, margin));
+}

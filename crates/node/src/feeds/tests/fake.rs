@@ -251,6 +251,7 @@ pub fn spawn_feed_into(
         oauth: None,
         key_pair: None,
         warm: None,
+        stamp_margin: None,
         symbols: symbols.collect(),
     };
     tokio::spawn(venue::run(conn, Credentials::Public, timing, venue::tls_config().expect("tls config"), tx))
