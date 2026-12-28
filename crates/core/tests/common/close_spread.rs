@@ -160,6 +160,19 @@ pub fn order(
     quoted: &str,
     reduce_only: bool,
 ) -> Vec<Event> {
+    let cmd = order_command(&h.engine, h.ts, client, (market, side, qty, quoted), reduce_only);
+    h.cmd(cmd)
+}
+
+/// The client's signed, screened market order for `qty` at the house's slippage bound, as the command `engine` takes at
+/// `ts`, which a case that applies it elsewhere sequences itself.
+pub fn order_command(
+    engine: &engine_core::Engine,
+    ts: Millis,
+    client: &Client,
+    (market, side, qty, quoted): (MarketId, Side, &str, &str),
+    reduce_only: bool,
+) -> Command {
     let mut request = OrderRequest {
         account: client.account,
         client_id: 7,
@@ -174,12 +187,12 @@ pub fn order(
         trail_bps: None,
         guaranteed_stop: false,
     };
-    let nonce = h.engine.next_request_nonce(client.account);
-    let expires_at = h.ts + 60_000;
+    let nonce = engine.next_request_nonce(client.account);
+    let expires_at = ts + 60_000;
     let hash = eip712::order_hash(&client.domain, &request, nonce, expires_at);
     request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&client.key, &hash), pq: None });
-    let ev = evidence(h, hash, Some(client.account), None);
-    h.cmd(Command::AccessOrder { request, evidence: ev })
+    let evidence = evidence_at(engine, ts, hash, Some(client.account), None);
+    Command::AccessOrder { request, evidence }
 }
 
 /// Places a signed, screened resting order of `kind`.

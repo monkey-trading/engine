@@ -39,7 +39,7 @@ feeds="toxicity loss_trigger rwa_feeds cme_feeds share_feeds venue_load node_loa
 anvil="vault_deposits sub_accounts daily_rotation short_turns"
 prebuilt="metrics_alerts alert_outbox browser_origin dashboard_data proxy_protocol batch_orders ct_watch \
   snapshot_restart signed_api production_secrets log_heads watch"
-node="$prebuilt $anvil $feeds scenario_tests attestation_verifier recovery_scale trace_horizon acme engine_build"
+node="$prebuilt $anvil $feeds scenario_tests attestation_verifier recovery_scale trace_horizon acme engine_build guest"
 api="signed_api browser_origin proxy_protocol batch_orders dashboard_data acme scenario_tests node_load soak sub_accounts engine_build"
 # The Rust areas: a change to engine-node's code, which no crate depends on; to engine-core's code, which engine-node
 # also builds; to engine-core's tests alone; and to a file outside the crates that engine-node's tests read.
@@ -133,7 +133,7 @@ case_ pull_request "$node_code scenario_tests watch engine_build" crates/node/sr
 case_ pull_request "$node_code vault_deposits" crates/node/src/sequencer/tests/operator/size_caps.rs
 case_ pull_request "$node_code short_turns" crates/node/src/liveness/chain/tests.rs
 case_ pull_request "$node_code trace_horizon" crates/node/src/sequencer/tests/trace_horizon.rs
-case_ pull_request "$core_code scenario_tests recovery_scale image trace_horizon" crates/core/src/machine/horizon/mod.rs
+case_ pull_request "$core_code scenario_tests recovery_scale image guest trace_horizon" crates/core/src/machine/horizon/mod.rs
 case_ pull_request "$node_code scenario_tests recovery_scale soak" crates/node/src/sequencer/recovery_scale/daily.rs
 # The node's shared code runs every scenario and the image.
 for foundation in crates/node/src/sequencer/pipeline.rs crates/node/src/config/mod.rs crates/node/src/node/mod.rs \
@@ -148,38 +148,43 @@ packages pull_request "engine-node engine-verify engine-verify-wasm engine-wire"
   "engine-node engine-verify engine-verify-wasm engine-wire" crates/wire/src/lib.rs
 # The engine runs the scenarios on deterministic time, the recovery scenario and the image, and a part of it that a
 # scenario drives end to end runs that scenario too.
-each pull_request "$core_code scenario_tests recovery_scale image" crates/core/src/engine/mod.rs crates/core/src/pricing.rs
+each pull_request "$core_code scenario_tests recovery_scale image guest" crates/core/src/engine/mod.rs crates/core/src/pricing.rs
 packages pull_request "engine-core engine-node" "engine-node" crates/core/src/engine/mod.rs
-each pull_request "$core_code scenario_tests recovery_scale image vault_deposits sub_accounts" crates/core/src/staking.rs \
+each pull_request "$core_code scenario_tests recovery_scale image guest vault_deposits sub_accounts" crates/core/src/staking.rs \
   crates/core/src/emissions.rs crates/core/src/merkle/exit.rs crates/core/src/withdrawal.rs \
   crates/core/src/custody_indexes/naming.rs
-case_ pull_request "$core_code scenario_tests recovery_scale image sub_accounts" crates/core/src/sub_accounts.rs
-case_ pull_request "$core_code scenario_tests recovery_scale image vault_deposits daily_rotation" crates/core/src/election.rs
-case_ pull_request "$core_code scenario_tests recovery_scale image daily_rotation short_turns" \
+case_ pull_request "$core_code scenario_tests recovery_scale image guest sub_accounts" crates/core/src/sub_accounts.rs
+case_ pull_request "$core_code scenario_tests recovery_scale image guest vault_deposits daily_rotation" crates/core/src/election.rs
+case_ pull_request "$core_code scenario_tests recovery_scale image guest daily_rotation short_turns" \
   crates/core/src/governance/rotation.rs
-each pull_request "$core_code scenario_tests recovery_scale image daily_rotation" crates/core/src/governance/mod.rs \
+each pull_request "$core_code scenario_tests recovery_scale image guest daily_rotation" crates/core/src/governance/mod.rs \
   crates/core/src/carry/mod.rs
-case_ pull_request "$core_code scenario_tests recovery_scale image daily_rotation short_turns" crates/core/src/turns/length.rs
-case_ pull_request "$core_code scenario_tests recovery_scale image toxicity" crates/core/src/toxicity/mod.rs
-case_ pull_request "$core_code scenario_tests recovery_scale image loss_trigger" crates/core/src/house_loss/mod.rs
-each pull_request "$core_code scenario_tests recovery_scale image vault_deposits" crates/core/src/inputs.rs \
+case_ pull_request "$core_code scenario_tests recovery_scale image guest daily_rotation short_turns" crates/core/src/turns/length.rs
+case_ pull_request "$core_code scenario_tests recovery_scale image guest toxicity" crates/core/src/toxicity/mod.rs
+case_ pull_request "$core_code scenario_tests recovery_scale image guest loss_trigger" crates/core/src/house_loss/mod.rs
+each pull_request "$core_code scenario_tests recovery_scale image guest vault_deposits" crates/core/src/inputs.rs \
   crates/core/src/execution/quote.rs
-each pull_request "$core_code scenario_tests recovery_scale image batch_orders engine_build" crates/core/src/execution/batch.rs \
+each pull_request "$core_code scenario_tests recovery_scale image guest batch_orders engine_build" crates/core/src/execution/batch.rs \
   crates/core/src/execution/cancel.rs
-case_ pull_request "$core_code scenario_tests recovery_scale image $feeds" crates/core/src/price.rs
-each pull_request "$core_code scenario_tests recovery_scale image rwa_feeds share_feeds cme_feeds" crates/core/src/session/mod.rs \
+case_ pull_request "$core_code scenario_tests recovery_scale image guest $feeds" crates/core/src/price.rs
+each pull_request "$core_code scenario_tests recovery_scale image guest rwa_feeds share_feeds cme_feeds" crates/core/src/session/mod.rs \
   crates/core/src/futures.rs
-case_ pull_request "$core_code scenario_tests recovery_scale image" crates/core/src/session_keys.rs
+case_ pull_request "$core_code scenario_tests recovery_scale image guest" crates/core/src/session_keys.rs
 # The manifests and the lockfile shape the crate graph this test's answers rest on, so they run it too.
-case_ pull_request "$core_code scenario_tests recovery_scale image short_turns trace_horizon cargo_deny ci_changes" \
+case_ pull_request "$core_code scenario_tests recovery_scale image guest short_turns trace_horizon cargo_deny ci_changes" \
   crates/core/Cargo.toml
 case_ pull_request "$node_code image $node wasm_verifier cargo_deny ci_changes" crates/node/Cargo.toml
 # The workspace's manifest runs every lane, and `fmt`, which formats to its edition.
 case_ pull_request "$lanes rust_sources image $node wasm_verifier cargo_deny ci_changes" Cargo.toml
 each pull_request "rust_sources" rustfmt.toml scripts/check-file-loc.sh
 case_ pull_request "cargo_deny" deny.toml
+# The guest's workspaces, which the cargo-deny job checks beside the guest's builds.
+each pull_request "guest cargo_deny" guest/deny.toml guest/program/Cargo.lock guest/host/Cargo.toml
+case_ pull_request "guest rust_sources" guest/host/src/main.rs
+# The example that writes the inputs the guest job runs.
+case_ pull_request "$core_tests guest" crates/core/examples/guest_inputs.rs
 case_ pull_request "reference_logs_frozen" scripts/check-reference-logs.sh
-case_ pull_request "$core_tests reference_logs_frozen engine_node test_rest" crates/core/tests/reference/v999.jsonl
+case_ pull_request "$core_tests reference_logs_frozen engine_node test_rest guest" crates/core/tests/reference/v999.jsonl
 case_ pull_request "$node_code reference_logs_frozen" crates/node/tests/reference/v999.jsonl
 case_ pull_request "rust_sources clippy test_rest engine_node wasm_verifier" crates/wire/tests/vectors.json
 packages pull_request "engine-node engine-verify-wasm engine-wire" "engine-node engine-verify-wasm engine-wire" \
@@ -293,11 +298,13 @@ case_ pull_request "$node_code metrics_alerts alert_outbox ct_watch production_s
 case_ pull_request \
   "$node_code scenario_tests dashboard_data production_secrets vault_deposits ct_watch signed_api short_turns engine_build" \
   crates/node/src/admin/mod.rs
-case_ pull_request "$node_code $anvil $feeds scenario_tests attestation_verifier recovery_scale trace_horizon" \
+case_ pull_request "$node_code $anvil $feeds scenario_tests attestation_verifier recovery_scale trace_horizon guest" \
   crates/node/src/test_support/mod.rs
 each pull_request "$node_code $anvil" crates/node/src/custody/tests/election_scenario.rs crates/node/src/log_check/tests.rs
-each pull_request "$node_code scenario_tests" crates/node/src/api/access_tests/spreads.rs crates/node/src/stats/launch_bench.rs \
+each pull_request "$node_code scenario_tests" crates/node/src/stats/launch_bench.rs \
   crates/node/src/sequencer/wait_bench/mass.rs crates/node/src/stats/bench.rs
+# The guest scenario's harness, which the guest job's dev node trades through.
+case_ pull_request "$node_code scenario_tests guest" crates/node/src/api/access_tests/spreads.rs
 each pull_request "$core_tests scenario_tests" crates/core/tests/hot_path_benchmark.rs \
   crates/core/tests/launch_book_benchmark.rs crates/core/tests/launch_book_benchmark/cases.rs \
   crates/core/tests/binaries_benchmark.rs crates/core/tests/mass_events_benchmark.rs \
@@ -377,9 +384,9 @@ case_ pull_request "watch engine_build" scripts/dev-watch-load-test.sh
 case_ pull_request "ct_watch engine_build" scripts/dev-ct-log.py
 case_ pull_request "contracts $anvil production_secrets log_heads watch engine_build" contracts/test/mocks/MockUSDC.sol
 case_ pull_request "$node wasm_verifier" scripts/dev-unlisted.sh
-case_ pull_request "image acme release" image/retry
-case_ pull_request "image" image/Dockerfile
-case_ pull_request "image $node_input" scripts/pinned-rust.sh
+case_ pull_request "image acme release guest" image/retry
+case_ pull_request "image guest" image/Dockerfile
+case_ pull_request "image guest $node_input" scripts/pinned-rust.sh
 case_ pull_request "ci_changes" scripts/ci-changes-test.sh
 case_ pull_request "ci_changes clippy engine_core" scripts/test-core.sh
 for snp in scripts/snp-host-check.sh scripts/snp-host-check-test.sh scripts/snp-launch.sh scripts/snp-launch-test.sh; do

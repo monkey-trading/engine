@@ -41,6 +41,8 @@ pub use classes::{Class, LeafKind, collection_kind};
 pub use part::{OffPath, Part};
 pub use view::Keep;
 
+pub(crate) use reads::leaf_key;
+
 pub use crate::tracked::Missing;
 
 use std::collections::BTreeSet;
@@ -332,6 +334,20 @@ impl Witness {
     /// - as `Engine::step`
     pub fn step(self, input: &CommandInput) -> Result<Outcome, WitnessError> {
         self.step_under(input, Horizon::RELEASE)
+    }
+
+    /// Checks the witness's state as `step` does before it runs a unit: the state one the step takes, its part and
+    /// every leaf it encodes proven against the claim's root, for the lists it holds; for a statement that runs no
+    /// unit, as a malformed command's.
+    /// Error cases:
+    /// - the continuation does not hash to the claim's, or the state is not one `step` takes (`state::sparse_engine`,
+    ///   `state::check`)
+    pub(crate) fn check_state(&self) -> Result<(), WitnessError> {
+        if self.continuation.hash() != self.claim.continuation {
+            return Err(WitnessError::Continuation);
+        }
+        let engine = state::sparse_engine(&self.engine, &self.given)?;
+        state::check(&engine, self, self.claim.root).map(drop)
     }
 
     /// `step` under `horizon`: the release's, or a test's that its builder's engine runs to.

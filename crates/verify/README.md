@@ -86,7 +86,7 @@ The crate also provides these items:
 | --- | --- |
 | `verify_quote` | Runs the same chain, revocation, signature and CPU model checks without matching the report to any release, against a list of CPU models that the caller gives. It returns the report's measurement, policy, security version and report data for the caller to judge. An enclave calls `verify_quote` on the next release's report before it hands its keys to that release. |
 | `verify_mock_attestation` | Reads a development server's simulated report, and returns only the v2 bundle that the report binds, because a simulated report never verifies. |
-| `ReleaseManifest` | The release's published TOML, of format 2. It rejects unknown keys and a manifest of another format. |
+| `ReleaseManifest` | The release's published TOML, of format 2, with the release's replay dispute guest in an optional `[guest]` table. It rejects unknown keys and a manifest of another format. |
 | `CpuModel` | One CPU model that a release accepts, which a manifest and a server's configuration list. |
 | `RelayedCollateral` | The vendor's certificates and revocation list as the server relays them, with the limits and checks that the server applies before it serves them. |
 | `Attestation`, `AttestationBundle` | The attestation's JSON, and the bundle whose hash the report data holds, which the server builds. A v2 bundle, `engine.attestation.v2`, carries the PQ key id after the TLS key's hash. A v1 bundle names the enclave by its address alone and binds no ML-DSA key, and this crate decodes it only to reject it. |

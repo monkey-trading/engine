@@ -119,7 +119,8 @@ impl Replay {
             ensure!(v3.epoch >= earlier, "checkpoint {seq} signs epoch {} after one of epoch {earlier}", v3.epoch);
         }
         self.last_v3_epoch = Some(v3.epoch);
-        let named = Assignment::of(&self.engine, Some((v3.assignment.release, v3.assignment.generation)));
+        let signed = Some((v3.assignment.release, v3.assignment.generation));
+        let named = Assignment::of(&self.engine, signed, signed);
         if !v3.assignment.named_by(&self.engine) {
             bail!("checkpoint {seq} signs assignment {:?}, the log names {named:?}", v3.assignment);
         }

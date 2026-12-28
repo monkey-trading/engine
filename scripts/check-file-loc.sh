@@ -30,6 +30,8 @@ check_pkg crates/node 500
 check_pkg crates/verify 500
 check_pkg crates/verify-wasm 500
 check_pkg crates/wire 500
+check_pkg guest/program 500
+check_pkg guest/host 500
 
 if [[ "$fail" -ne 0 ]]; then
   exit 1

@@ -233,6 +233,27 @@ These options set the report:
 The report applies the log's commands, but does not check the log's signatures or roots, which
 `engine replay` does.
 
+## `engine guest-inputs`
+
+`engine guest-inputs` writes the inputs that the replay dispute's guest proves, for steps of a
+published log. A step is one bounded unit of a command's work. Each input holds the step's witness,
+the command and the lists the two sides post. Each input is written beside the statement that its
+proof must make, which the command computes by running the guest's code natively.
+
+These options set the inputs:
+
+- `--log` names the log, as `engine carry` takes it.
+- `--out` names the directory to write, which must be new or empty.
+- `--at SEQ:UNIT` names a step by the command's sequence number and the step's index within the
+  command. Repeat it for each step.
+- `--each-kind` writes the first step of each kind of work instead, under protocol version V116
+  and later.
+- `--game` names the dispute game that the statements bind, the zero address by default.
+
+Each statement binds the chain, the vault and the release that the checkpoint covering the step
+names. Each input goes to `<seq>-<unit>-<kind>.input`, and its statement to the same name with
+`.statement` added. [guest/README.md](../guest/README.md) describes how to run the guest on them.
+
 ## `engine exit-proof`
 
 `engine exit-proof` builds, from a published log alone, the proofs and vault calls with which an

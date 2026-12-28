@@ -9,16 +9,21 @@
 //! contracts it names, and `[snapshots]`. Each pins the sub-account factory's and its implementation's runtime
 //! code as `contracts/test/fixtures/sub_account_code.json` holds it. The script refuses a measurement of the
 //! dev image or without Secure TSC, configurations of one vault whose CPU models differ, a configuration
-//! pinning other sub-account code, and a tag whose configurations still carry a marker.
+//! pinning other sub-account code, and a tag whose configurations still carry a marker. Every manifest names the
+//! release's replay dispute guest, its program hash and its ELF's SHA-256, and a malformed program hash is refused.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use configs::{differences, leaves, unmarked, without_markers, without_snapshots};
 use engine_node::NodeConfig;
 use engine_verify::ReleaseManifest;
+use sha2::Digest;
 
+#[path = "release_files/configs.rs"]
+mod configs;
 #[path = "release_files/pre_release.rs"]
 mod pre_release;
 #[path = "common/production_config.rs"]
@@ -28,6 +33,10 @@ const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 const APPENDED: [&str; 2] = ["config/benchmark-publishers.toml", "config/production-genesis.toml"];
 /// The runtime code hashes of the contracts in this tree, which `contracts/test/SubAccountCode.t.sol` checks.
 const CODE: &str = "contracts/test/fixtures/sub_account_code.json";
+/// The guest's program hash the release workflow passes, as `engine-guest program` prints it.
+const PROGRAM: &str = "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+/// The guest's ELF the release workflow passes.
+const GUEST_ELF: &[u8] = b"\x7fELF the guest";
 /// A production image's measurement.json, as `scripts/build-image.sh` writes it.
 const MEASUREMENT: &str = r#"{
   "cmdline": "console=ttyS0 ip=dhcp panic=-1 no-kvmclock",
@@ -116,6 +125,9 @@ fn each_release_config_loads_and_the_manifest_pins_it() {
         assert_eq!(manifest.name, "v0.1.0");
         assert_eq!(hex::encode(manifest.launch_digest), measurement["launch_digest"].as_str().unwrap());
         assert_eq!((manifest.policy, manifest.guest_features), (0x30000, 0x201));
+        let guest = manifest.guest.expect("the release's guest");
+        assert_eq!(format!("0x{}", hex::encode(guest.program)), PROGRAM);
+        assert_eq!(guest.elf_sha256, <[u8; 32]>::from(sha2::Sha256::digest(GUEST_ELF)));
     }
     let pinned: usize = manifests.iter().map(|manifest| manifest.config_hashes.len()).sum();
     assert_eq!(pinned, environments().len(), "each configuration is in one manifest");
@@ -334,6 +346,13 @@ fn the_script_refuses_a_malformed_name_or_field_and_a_repository_without_product
     refused(release_files_measured(root, &scratch("digits"), &[], &short), "launch_digest is not 48 bytes");
     let not_hex = MEASUREMENT.replace(r#""policy": "0x30000""#, r#""policy": "0xzz""#);
     refused(release_files_measured(root, &scratch("policy"), &[], &not_hex), "policy is not hex");
+    let program = |program: &str, label: &str| {
+        let out = scratch(label);
+        refused(release_files_with(root, &out, &[], MEASUREMENT, "v0.1.0", program), "the guest's program hash")
+    };
+    program(&PROGRAM[..65], "program-short");
+    program(&PROGRAM.to_uppercase().replacen("0X", "0x", 1), "program-upper");
+    program(&PROGRAM[2..], "program-bare");
 
     let bare = scratch("bare");
     write(&bare, "config/release/staging.toml", &read("config/release/staging.toml"));
@@ -376,14 +395,24 @@ fn release_files_measured(repo: &Path, out: &Path, flags: &[&str], measurement: 
 }
 
 fn release_files_named(repo: &Path, out: &Path, flags: &[&str], measurement: &str, name: &str) -> Output {
+    release_files_with(repo, out, flags, measurement, name, PROGRAM)
+}
+
+fn release_files_with(repo: &Path, out: &Path, flags: &[&str], measurement: &str, name: &str, program: &str) -> Output {
     let measured = out.with_extension("measurement.json");
     fs::write(&measured, measurement).unwrap();
+    let guest = out.with_extension("engine-guest");
+    fs::write(&guest, GUEST_ELF).unwrap();
     Command::new("python3")
         .arg("-I")
         .arg(Path::new(ROOT).join("scripts/release-files.py"))
         .args(flags)
         .arg("--repo")
         .arg(repo)
+        .arg("--guest")
+        .arg(&guest)
+        .arg("--guest-program")
+        .arg(program)
         .arg(name)
         .arg(&measured)
         .arg(out)
@@ -441,60 +470,4 @@ fn set_values(text: &str) -> String {
 fn edit_line(text: &str, prefix: &str, edit: impl Fn(&str) -> String) -> String {
     let at = text.lines().position(|line| line.starts_with(prefix)).unwrap_or_else(|| panic!("no {prefix}"));
     text.lines().enumerate().map(|(n, line)| if n == at { edit(line) + "\n" } else { format!("{line}\n") }).collect()
-}
-
-/// `text` without its `[snapshots]` table, from its header to the next table's.
-fn without_snapshots(text: &str) -> String {
-    let mut inside = false;
-    let mut kept = String::new();
-    for line in text.lines() {
-        if line.starts_with('[') {
-            inside = line == "[snapshots]";
-        }
-        if !inside {
-            kept.push_str(line);
-            kept.push('\n');
-        }
-    }
-    kept
-}
-
-/// The file at `path` with every marker comment taken off, as a tag's must be.
-fn without_markers(path: &str) -> String {
-    read(path).lines().map(|line| format!("{}\n", unmarked(line))).collect()
-}
-
-/// `line` without its trailing marker comment.
-fn unmarked(line: &str) -> &str {
-    ["# OWNER", "# REPLACE"]
-        .iter()
-        .filter_map(|marker| line.find(marker))
-        .min()
-        .map_or(line, |at| line[..at].trim_end())
-}
-
-/// Every value in a config by its dotted path, descending into tables but not into arrays.
-fn leaves(text: &str) -> BTreeMap<String, toml::Value> {
-    fn descend(prefix: &str, table: &toml::Table, out: &mut BTreeMap<String, toml::Value>) {
-        for (key, value) in table {
-            let path = if prefix.is_empty() { key.clone() } else { format!("{prefix}.{key}") };
-            match value {
-                toml::Value::Table(inner) => descend(&path, inner, out),
-                _ => {
-                    out.insert(path, value.clone());
-                }
-            }
-        }
-    }
-    let mut out = BTreeMap::new();
-    descend("", &toml::from_str(text).unwrap(), &mut out);
-    out
-}
-
-/// The paths at which `a` and `b` differ, or which only one holds, other than those `except` names
-/// whole or, ending in a dot, by prefix.
-fn differences(a: &BTreeMap<String, toml::Value>, b: &BTreeMap<String, toml::Value>, except: &[&str]) -> Vec<String> {
-    let excepted = |path: &str| except.iter().any(|e| path == *e || (e.ends_with('.') && path.starts_with(e)));
-    let paths: BTreeSet<&String> = a.keys().chain(b.keys()).collect();
-    paths.into_iter().filter(|path| !excepted(path) && a.get(*path) != b.get(*path)).cloned().collect()
 }

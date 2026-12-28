@@ -16,8 +16,8 @@ patterns() {
     # unit and doc tests and the examples.
     state)
       echo "reference_logs root_* state_root invariants protocol micro_steps resumable_walks resumable_custody
-        activation_steps witness read_classes batch_equivalence batch_max_input size_caps input_records carried_genesis
-        mass_event_due *_benchmark launch_book* bench_rerun trace_horizon" ;;
+        activation_steps witness guest guest_budget read_classes batch_equivalence batch_max_input size_caps
+        input_records carried_genesis mass_event_due *_benchmark launch_book* bench_rerun trace_horizon" ;;
     # Orders, pricing, spreads, margin and close-outs, positions and their levels, and the markets they trade in.
     trading)
       echo "batch_orders binaries binary_maths close_spread_* earned_leverage fill_* financing_aggregate futures*

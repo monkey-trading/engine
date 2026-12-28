@@ -71,6 +71,43 @@ fn a_checkpoint_names_the_release_and_generation_the_keys_are_sealed_in() {
     assert!(!Assignment { turn: turn + 1, ..assignment }.named_by(&seq.engine), "the replay refuses another turn");
 }
 
+/// With the turn taken and no keys sealed for turns, as on a node whose rotation switch is off, a checkpoint names the
+/// release and generation the keys are sealed in, not the release that took the turn, and the replay takes it.
+#[test]
+fn a_taken_turn_with_no_turn_keys_names_the_sealed_release() {
+    let Holding { mut seq, turn, store, generations, .. } = holding("turn-sealed-assignment");
+    generations.send_replace(BTreeMap::from([(turn, HELD)]));
+    seq.sequence(Command::Tick).unwrap().expect("admitted");
+    let taken = seq.engine.daily_turns().taken.expect("the turn was taken");
+    let at = seq.last_seq().unwrap();
+    let later = HELD + 2;
+    let sealer = MockSealer { launch_digest: DIGEST };
+    let sealed = KeyStore::create(&scratch_dir("turn-sealed-later"), &sealer, CONFIG, later, store.keys()).unwrap();
+    let release = B256::from(sealed.release().id());
+    assert_ne!(release, taken.release, "the sealed release is not the one that took the turn");
+    (seq.turn_sealing, seq.sealed_keys) = (None, Some(Arc::new(sealed)));
+    let assignment = seq.checkpoint_v3(at, Default::default()).unwrap().assignment;
+    assert_eq!(assignment, Assignment { turn, position: taken.position, release, generation: later });
+    assert!(assignment.named_by(&seq.engine), "the replay takes the sealed release for the turn");
+}
+
+/// While no turn names this node's assignment, a checkpoint names the release and generation the keys are sealed in
+/// beside no turn, so every checkpoint binds the release it was made under, and the replay takes it; with no sealed
+/// keys it names none.
+#[test]
+fn with_no_turn_a_checkpoint_names_the_sealed_release_beside_no_turn() {
+    let Holding { mut seq, store, .. } = holding("turn-none-assignment");
+    seq.sequence(Command::Tick).unwrap().expect("admitted");
+    assert_eq!(seq.engine.daily_turns().taken, None, "the turn waits for its generation");
+    let at = seq.last_seq().unwrap();
+    assert_eq!(seq.checkpoint_v3(at, Default::default()).unwrap().assignment, Assignment::default());
+    seq.sealed_keys = Some(store.clone());
+    let assignment = seq.checkpoint_v3(at, Default::default()).unwrap().assignment;
+    let release = B256::from(store.release().id());
+    assert_eq!(assignment, Assignment { release, generation: HELD, ..Assignment::default() });
+    assert!(assignment.named_by(&seq.engine), "the replay takes the release with no turn");
+}
+
 /// A v2 answer names the epoch and the turn assignment a checkpoint at the same point signs, once the turn is taken.
 #[test]
 fn a_v2_answer_names_the_epoch_and_assignment_a_checkpoint_signs() {

@@ -96,6 +96,9 @@ new one.
      [Calling several contracts in one timelock batch](reference.md#calling-several-contracts-in-one-timelock-batch)
      describes.
 
+     Add a `recordProgram` call for each candidacy's release to the same batch, as
+     [Record the release's guest](#record-the-releases-guest) describes.
+
      Step 2 gives each member only until the next turn boundary, which is shorter than the delay.
 
      **Changes the live system.** The owner must approve the batch.
@@ -334,6 +337,22 @@ new one.
     every contract that names them. Point every configuration at them before a trading server on
     this release runs. The alpha and staging deploy them fresh, as
     [Deploy the contracts](#deploy-the-contracts) describes.
+- **The release that brings in the replay dispute's guest changes the registry, the release manifest
+  and the checkpoints.**
+  - The registry deploys a `ReleasePrograms` contract, which holds each release's guest program
+    hash. A registry deployed from earlier code has none, so
+    [Record the release's guest](#record-the-releases-guest) cannot run against it.
+  - The launch keeps the alpha's registry, as [the vault move](vault-move.md) describes. The
+    alpha's registry must therefore be deployed from this release's contracts or a later release's.
+    Staging redeploys its contracts.
+  - The release manifest carries a `[guest]` table, which an earlier `engine-verify` rejects as an
+    unknown key. Move `engine ct-watch` and the console's browser verifier to this release first.
+  - While no turn is current, every checkpoint names the sealed keys' release. A release before
+    this one refuses such a checkpoint when it replays the log. Members, standbys and `engine
+    watch` log watchers therefore move to this release before the operator does. Anyone who
+    replays the public log with `engine replay` needs this release or a later one.
+  - A rollback past this release needs a fresh log, and goes through
+    [New keys](key-recovery.md#new-keys), never a handover.
 - **Staging is not yet running.** [Staging](#staging) runs each release for 24 hours before
   production does, once its host is in place. Until then, run each procedure against a testnet vault
   first. The steps are the same.
@@ -434,11 +453,11 @@ touches a live system, but a tag and a published release need the owner's approv
    gh workflow run release.yaml -f commit=<sha>
    ```
 
-   The dry run builds the image and the browser verifier twice each, compares the builds, and writes
-   the configurations and `release.toml`. It publishes nothing. The run passes when it succeeds and
-   reports no warning. A warning names what would reject the tag, such as a marker left in a
-   configuration. The run's summary shows the manifest and the release notes, and its `release`
-   artifact holds the files.
+   The dry run builds the image, the browser verifier and the replay dispute's guest twice each,
+   compares the builds, and writes the configurations and `release.toml`. It publishes nothing. The
+   run passes when it succeeds and reports no warning. A warning names what would reject the tag,
+   such as a marker left in a configuration. The run's summary shows the manifest and the release
+   notes, and its `release` artifact holds the files.
 
 4. **Tag the commit.** The owner must approve the tag and its version, `v<MAJOR>.<MINOR>.<PATCH>`,
    starting at `v0.1.0`:
@@ -481,7 +500,7 @@ touches a live system, but a tag and a published release need the owner's approv
        --signer-workflow monkey-trading/engine/.github/workflows/release.yaml \
        --source-ref refs/tags/v<version>
    done
-   (cd <release> && sha256sum -c SHA256SUMS engine-verify.SHA256SUMS)
+   (cd <release> && sha256sum -c SHA256SUMS engine-verify.SHA256SUMS engine-guest.SHA256SUMS)
    ```
 
    Every file verifies and every sum prints `OK`. A tag runs its own commit's release workflow, so
@@ -514,6 +533,65 @@ touches a live system, but a tag and a published release need the owner's approv
 9. If a previous release is running, copy its log off it now, as
    [Download the public log and verify it](reference.md#download-the-public-log-and-verify-it)
    describes. The successor starts from that log.
+
+10. **Take the release's guest program hash.** `engine-guest.program` holds it, and the `[guest]`
+    table of `release.toml` names the same hash. It is `$PROGRAM` in
+    [Record the release's guest](#record-the-releases-guest):
+
+    ```shell
+    PROGRAM=$(cat <release>/engine-guest.program)
+    grep -F "program = \"$PROGRAM\"" <release>/release.toml
+    ```
+
+    The second command prints the line of `release.toml` that names the hash.
+
+## Record the release's guest
+
+Use this procedure when a release is named, approved or installed, and when
+`release_program_missing` fires.
+
+A replay dispute proves a step of a checkpoint's commands with the guest of the release that made
+the checkpoint. The operator registry's `ReleasePrograms` contract holds each release's guest
+program hash. The timelock records it once for each release, and a recorded program never changes.
+
+1. Set the release's values and the call. `$DIGEST` is the launch digest in the release's
+   `measurement.json`, and `$CONFIG_HASH` is the SHA-256 of the release's node configuration.
+   `$PROGRAM` is the program hash that the release manifest's `[guest]` table names.
+
+   ```shell
+   PROGRAMS=$(cast call $REGISTRY 'releasePrograms()(address)' --rpc-url $RPC)
+   TARGET=$PROGRAMS
+   DATA=$(cast calldata 'recordProgram(bytes,bytes32,bytes32)' $DIGEST $CONFIG_HASH $PROGRAM)
+   ```
+
+   The first command prints the address of the `ReleasePrograms` contract.
+
+2. Schedule the call. When the release is being named, approved or installed, add the call to
+   that batch, as
+   [Calling several contracts in one timelock batch](reference.md#calling-several-contracts-in-one-timelock-batch)
+   describes. The batch's other call is `setCurrentRelease`, `setReleaseApproval` or
+   `installOperator`.
+
+   For a release that is already named, schedule the call alone, as
+   [Calling a contract through the timelock](reference.md#calling-a-contract-through-the-timelock)
+   describes.
+
+   **Changes the live system.** The owner must approve this contract call, and the multisig signs
+   the schedule and the execute.
+
+3. After the execute, confirm the record:
+
+   ```shell
+   cast call $PROGRAMS 'programOf(bytes32)(bytes32)' $(cast keccak $(cast concat-hex $DIGEST $CONFIG_HASH)) --rpc-url $RPC
+   ```
+
+   The command prints `$PROGRAM`. `release_program_missing` resolves at the trading server's next
+   read of the record, within 10 minutes.
+
+Recording the program that a release already has changes nothing, so a later batch for the same
+release may carry the call again. If the call reverts with `ProgramRecorded`, the release already
+has another program. A program recorded in error needs a new release, which a new configuration
+hash makes. Stop and tell the owner.
 
 ## Deploy the contracts
 
@@ -1325,7 +1403,8 @@ the first release emits it, unless the registry's minimum self-bond is zero, as 
    ```
 
    **Changes the live system.** The owner must approve this contract call, and the multisig signs
-   the schedule and the execute.
+   the schedule and the execute. Batch it with the call in
+   [Record the release's guest](#record-the-releases-guest).
 
    The call reverts in these cases:
 
@@ -1409,7 +1488,8 @@ Before step 1, complete and check each of the following:
    ```
 
    **Changes the live system.** The owner must approve this contract call, and then the multisig
-   signs the schedule and the execute.
+   signs the schedule and the execute. Batch it with the call in
+   [Record the release's guest](#record-the-releases-guest).
 
    Confirm the release that the vault names:
 

@@ -28,7 +28,7 @@ areas = [
   "browser_origin", "dashboard_data", "proxy_protocol", "batch_orders", "ct_watch", "snapshot_restart", "signed_api",
   "production_secrets", "log_heads", "watch", "scenario_tests", "rwa_feeds", "toxicity", "venue_load", "node_load",
   "soak", "recovery_scale", "loss_trigger", "cme_feeds", "share_feeds", "attestation_verifier", "acme",
-  "wasm_verifier",
+  "wasm_verifier", "guest",
 ]
 
 # The area every changed path in a member's directory sets, unless its rule sets `source = false`: `fmt` and `file-loc`
@@ -68,8 +68,8 @@ prebuilt = [
 anvil = ["vault_deposits", "sub_accounts", "daily_rotation", "short_turns"]
 # The scenarios against loopback venues.
 feeds = ["toxicity", "loss_trigger", "rwa_feeds", "cme_feeds", "share_feeds", "venue_load", "node_load", "soak"]
-# Every scenario that runs engine-node's lib tests.
-lib_tests = ["@anvil", "@feeds", "scenario_tests", "attestation_verifier", "recovery_scale", "trace_horizon"]
+# Every scenario that runs engine-node's lib tests: the guest's dev scenario runs its dev node's.
+lib_tests = ["@anvil", "@feeds", "scenario_tests", "attestation_verifier", "recovery_scale", "trace_horizon", "guest"]
 # The scenarios that drive the API.
 api = [
   "signed_api", "browser_origin", "proxy_protocol", "batch_orders", "dashboard_data", "acme", "scenario_tests",
@@ -83,9 +83,10 @@ scenarios = ["@node", "wasm_verifier"]
 # its lane and every lane above it, `test-inputs` its lane alone.
 [members.engine-core]
 # The scenarios on deterministic time, which replay the engine's logs and hold its latency to the budgets, the recovery
-# scenario, which replays a long log of launch flow, and the image, the one job that builds the node on the release's
-# pinned toolchain. Rules below add the scenarios that drive one part of the engine end to end.
-scenarios = ["scenario_tests", "recovery_scale", "image"]
+# scenario, which replays a long log of launch flow, the image, the one job that builds the node on the release's
+# pinned toolchain, and the replay dispute's guest, which builds engine-core for SP1's target and runs its step. Rules
+# below add the scenarios that drive one part of the engine end to end.
+scenarios = ["scenario_tests", "recovery_scale", "image", "guest"]
 test-inputs = [
   # The agreement tests read the research studies' shared vectors.
   "research/close-spread-calibration/fixtures/*", "research/benchmark-cap/fixtures/*",
@@ -217,7 +218,7 @@ source = false
 # Read by no build, test, scenario, or image.
 paths = [
   "agents/*", "AGENTS.md", "CLAUDE.md", "research/*", "scripts/seed-relay-fixtures.sh", "scripts/snp-local-chain.sh",
-  "scripts/snp-bench-guest.sh",
+  "scripts/snp-bench-guest.sh", "scripts/guest-budget.sh",
 ]
 areas = []
 
@@ -246,8 +247,13 @@ paths = ["contracts/test/fixtures/sub_account_code.json"]
 areas = ["contracts", "release"]
 
 [[rules]]
-# The committed reference logs, which must never change.
-paths = ["crates/core/tests/reference/*", "crates/node/tests/reference/*"]
+# The committed reference logs, which must never change; the guest job runs the latest of engine-core's.
+paths = ["crates/core/tests/reference/*"]
+areas = ["reference_logs_frozen", "guest"]
+
+[[rules]]
+# The node's committed reference logs, which must never change.
+paths = ["crates/node/tests/reference/*"]
 areas = ["reference_logs_frozen"]
 
 # Test-only modules (`tests`, `*_tests`, `scenario`, `*_scenario`, `*bench`, `test_support`) compile under `cfg(test)`
@@ -365,6 +371,20 @@ areas = ["attestation_verifier"]
 # The owner's standing scenario, which the sub-accounts job runs beside its Anvil scenario.
 paths = ["crates/node/src/api/access_tests/sub_accounts/*"]
 areas = ["sub_accounts"]
+
+[[rules]]
+# `engine guest-inputs`, which the guest job's dev scenario writes its inputs with, and engine-core's example that
+# writes the inputs the guest job runs from the latest reference log.
+paths = ["crates/node/src/guest_inputs/*", "crates/core/examples/guest_inputs.rs"]
+areas = ["guest"]
+
+[[rules]]
+# The guest scenario's dev node, whose log the guest job's dev scenario proves from, and the harness it trades through.
+paths = [
+  "crates/node/src/api/access_tests/guest_scenario.rs", "crates/node/src/api/access_tests.rs",
+  "crates/node/src/api/access_tests/spreads.rs", "crates/node/src/api/access_tests/earned_leverage.rs",
+]
+areas = ["scenario_tests", "guest"]
 
 [[rules]]
 # The custody indexes scenario's leg on a dev node, which the vault deposits job runs beside its Anvil leg.
@@ -1139,6 +1159,24 @@ paths = ["scripts/dev-wasm-verifier.sh", "scripts/dev-wasm-verifier.mjs", "scrip
 areas = ["wasm_verifier"]
 
 [[rules]]
+# The guest's manifests, lockfiles and supply-chain policy, which the cargo-deny job checks beside the guest's builds.
+paths = [
+  "guest/deny.toml", "guest/program/Cargo.toml", "guest/program/Cargo.lock", "guest/host/Cargo.toml",
+  "guest/host/Cargo.lock",
+]
+areas = ["guest", "cargo_deny"]
+
+[[rules]]
+# The replay dispute's guest: its program and host, apart from the workspace, the scripts that build and check it, and
+# its dev scenario.
+paths = [
+  "guest/*", "scripts/build-guest.sh", "scripts/build-guest-host.sh", "scripts/check-guest-deps.sh",
+  "scripts/dev-guest.sh",
+]
+# Its Rust files run `file-loc`, which holds them to the line cap.
+areas = ["guest", "rust_sources"]
+
+[[rules]]
 # A scenario file no rule above names.
 paths = ["scripts/dev-*"]
 areas = ["@scenarios"]
@@ -1146,12 +1184,13 @@ areas = ["@scenarios"]
 [[rules]]
 # The ACME scenario downloads its test CA, and the release checks actionlint, under image/retry.
 paths = ["image/retry"]
-areas = ["image", "acme", "release"]
+areas = ["image", "acme", "release", "guest"]
 
 [[rules]]
-# The reader of the image's pinned toolchain, which the image job runs and `test-production` takes its toolchain from.
-paths = ["scripts/pinned-rust.sh"]
-areas = ["image"]
+# The reader of the image's pinned toolchain, which the image job runs and `test-production` and the guest's builds take
+# their toolchain from, and the Dockerfile it reads the toolchain from.
+paths = ["scripts/pinned-rust.sh", "image/Dockerfile"]
+areas = ["image", "guest"]
 
 [[rules]]
 paths = ["image/*", "scripts/build-image.sh", "scripts/check-image.sh", "scripts/check-image-retry.sh"]

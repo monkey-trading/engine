@@ -2,6 +2,7 @@
 //! operator key, which the turn's `TurnTaken` waits for the keys to be sealed in (`sequencer::turns`).
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::anyhow;
@@ -9,9 +10,24 @@ use engine_core::types::AccountId;
 use tokio::sync::{mpsc, oneshot, watch};
 use tracing::warn;
 
-use crate::checkpoints::{CheckpointChain, View};
+use crate::checkpoints::{CheckpointChain, CheckpointRpc, View};
+use crate::config::NodeConfig;
 use crate::sequencer::Request;
-use crate::tee::sealing::Release;
+use crate::tee::sealing::{KeyStore, Release};
+
+/// The sealed keys a rotating node takes its daily turns with, and the vault it reads their generations from. Only a
+/// rotating node with sealed keys holds a release the schedule can name; reading the vault, it takes each turn once the
+/// keys are sealed in the generation the schedule holds for it.
+/// Error cases:
+/// - the vault cannot be read for the turns (`handover::vault_reader`)
+pub(super) fn turn_parts(
+    cfg: &NodeConfig,
+    store: Option<&Arc<KeyStore>>,
+) -> anyhow::Result<(Option<Arc<KeyStore>>, Option<CheckpointRpc>)> {
+    let turn_store = store.cloned().filter(|_| cfg.operator.rotation_enabled);
+    let turn_vault = if turn_store.is_some() { crate::handover::vault_reader(cfg)? } else { None };
+    Ok((turn_store, turn_vault))
+}
 
 /// Publishes to `generations`, every `every`, the generation the finalised schedule holds for each
 /// turn the log assigns `operator` and has yet to see taken, when the schedule names `release` for

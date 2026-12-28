@@ -7,6 +7,7 @@ import {TimelockController} from "@openzeppelin-contracts/governance/TimelockCon
 import {OperatorSchedule} from "./OperatorSchedule.sol";
 import {InputRecords} from "./InputRecords.sol";
 import {RegistrationCheck} from "./RegistrationCheck.sol";
+import {ReleasePrograms} from "./ReleasePrograms.sol";
 import {Staking} from "./Staking.sol";
 import {TurnHolding} from "./TurnHolding.sol";
 
@@ -183,6 +184,10 @@ contract OperatorRegistry is InputRecords {
 
     /// @notice The deployment's timelock.
     TimelockController public immutable governance;
+
+    /// @notice The contract this registry deployed to hold each release's replay dispute guest
+    /// (`ReleasePrograms.programOf`), which its timelock records.
+    ReleasePrograms public immutable releasePrograms;
 
     /// @notice The vault whose checkpoints the liveness clock reads; set by governance after deployment,
     /// since the vault and the registry name each other (`setCustody`).
@@ -383,6 +388,7 @@ contract OperatorRegistry is InputRecords {
         staking = new Staking(monkey_, cooldownSeconds_, epochSeconds_);
         turnHolding = new TurnHolding();
         registrationCheck = new RegistrationCheck();
+        releasePrograms = new ReleasePrograms(address(governance_));
         bytes32 release = _release(initial.launchDigest, initial.configHash);
         current = Operator(initial.adminKey, initial.adminKey, initial.adminPqKeyId, release, uint64(block.timestamp));
         releaseOwner[release] = initial.adminKey;

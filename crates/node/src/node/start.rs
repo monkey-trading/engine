@@ -193,10 +193,7 @@ pub(super) async fn serve_node(
             archive.send_replace(Some(manifest_rx.clone()));
         }
         let (signing_tx, signing_rx) = watch::channel(true);
-        // Only a rotating node with sealed keys holds a release the schedule can name; reading the vault,
-        // it takes each turn once the keys are sealed in the generation the schedule holds for it.
-        let turn_store = store.clone().filter(|_| cfg.operator.rotation_enabled);
-        let turn_vault = if turn_store.is_some() { crate::handover::vault_reader(cfg)? } else { None };
+        let (turn_store, turn_vault) = turn_keys::turn_parts(cfg, store.as_ref())?;
         let (turn_generations, generations) = watch::channel(Default::default());
         let (log_check_setup, log_check_due) = log_check::setup(turn_store.as_ref());
         let mut seq_cfg = SequencerConfig {
@@ -229,6 +226,7 @@ pub(super) async fn serve_node(
             promoted_operator: promoted.map(|_| operator.address),
             log_heads: None,
             turn_release: turn_store.as_ref().map(|store| engine_core::eip712::B256::from(store.release().id())),
+            sealed_keys: store.clone(),
             turn_sealing: turn_store
                 .clone()
                 .filter(|_| turn_vault.is_some())
@@ -330,6 +328,7 @@ pub(super) async fn serve_node(
         let final_signer = promoted.map(|_| AccountId(key.address()));
         let struck = liveness::spawn_checkpoints(&mut tasks, checkpoint_setup, &tx, recovery, final_signer);
         crate::availability::spawn(cfg, manifest_rx.clone(), &mut tasks)?;
+        super::release_program::spawn(cfg, store.as_deref(), &mut tasks)?;
         let released = log_heads_setup.as_ref().map(|setup| setup.released.subscribe());
         if let Some(setup) = log_heads_setup {
             tasks.spawn(setup.spawn(tx.clone(), trusted()));

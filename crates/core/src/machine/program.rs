@@ -27,7 +27,7 @@ impl Engine {
             Phase::EmissionClose => self.emission_close(run),
             Phase::NotesSettle => self.notes_settle(run),
             Phase::StakingClose => self.staking_close(run),
-            Phase::TurnTaken => self.turn_taken(run),
+            Phase::Alone => self.alone(run),
             Phase::Early => self.early(run),
             Phase::Timeline => self.timeline(run),
             Phase::Prices => self.prices(run),
@@ -149,7 +149,7 @@ impl Engine {
 
     /// From `V51` a turn taken, and from `V112` a resumption after a rollback, apply alone (`alone`): no market,
     /// rollover or corporate catch-up runs in its command.
-    fn turn_taken(&mut self, run: &mut Run<'_>) -> Flow {
+    fn alone(&mut self, run: &mut Run<'_>) -> Flow {
         if self.apply_alone(&run.cmd.cmd, &mut run.events) { Flow::Done } else { Flow::Next }
     }
 

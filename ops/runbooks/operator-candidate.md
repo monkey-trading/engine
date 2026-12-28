@@ -308,6 +308,10 @@ be elected or adopted into a rotation set.
 
    The command prints the zero address, or `$CANDIDATE` for a release already approved for it.
 
+   Batch the approval with the record of the release's guest, as
+   [Record the release's guest](deploy-and-rollback.md#record-the-releases-guest) describes. Without
+   it, no checkpoint that the release signs can be proven in a replay dispute.
+
 10. Confirm that the candidate is eligible:
 
    ```shell

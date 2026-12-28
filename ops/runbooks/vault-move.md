@@ -100,6 +100,7 @@ export ADMIN_KEY=0x...         # the launch operator's admin key: operator.publi
 export ADMIN_PQ_KEY_ID=0x...   # its ML-DSA-65 key's id: operator.pq_public_key's, jq -r .key_id <its key file>
 export DIGEST=0x...            # the launch release's launch measurement
 export CONFIG_HASH=0x...       # the launch release's configuration hash
+export PROGRAM=0x...           # the launch release's guest program hash, its manifest's [guest] program
 ```
 
 ## Timeline
@@ -420,14 +421,17 @@ VALUES="[0,0,0,0]"
 PAYLOADS="[$(cast calldata 'setCustody(address,address)' $VAULT $SCHEDULE),$(cast calldata 'setRegistry(address)' $REGISTRY),$(cast calldata 'setVault(address)' $VAULT),$(cast calldata 'installOperator(address,address,bytes32,bytes,bytes32)' $CANDIDATE $ADMIN_KEY $ADMIN_PQ_KEY_ID $DIGEST $CONFIG_HASH)]"
 ```
 
-Batch C names the launch release on the launch vault. It also records the launch `ParameterVote`
-and `FaultProof` in the launch schedule's governance record, once and for good, as step 7 of
+Batch C names the launch release on the launch vault, and records the release's guest program, as
+[Record the release's guest](deploy-and-rollback.md#record-the-releases-guest) describes. It also
+records the launch `ParameterVote` and `FaultProof` in the launch schedule's governance record,
+once and for good, as step 7 of
 [Deploy the rotation contracts](deploy-and-rollback.md#deploy-the-rotation-contracts) describes:
 
 ```shell
-TARGETS="[$VAULT,$RECORD]"
-VALUES="[0,0]"
-PAYLOADS="[$(cast calldata 'setCurrentRelease(bytes,bytes32)' $DIGEST $CONFIG_HASH),$(cast calldata 'setGovernanceContracts(address,address)' $VOTE $FAULT_PROOF)]"
+PROGRAMS=$(cast call $REGISTRY 'releasePrograms()(address)' --rpc-url $RPC)
+TARGETS="[$VAULT,$PROGRAMS,$RECORD]"
+VALUES="[0,0,0]"
+PAYLOADS="[$(cast calldata 'setCurrentRelease(bytes,bytes32)' $DIGEST $CONFIG_HASH),$(cast calldata 'recordProgram(bytes,bytes32,bytes32)' $DIGEST $CONFIG_HASH $PROGRAM),$(cast calldata 'setGovernanceContracts(address,address)' $VOTE $FAULT_PROOF)]"
 ```
 
 **Changes the live system.** The owner approves each batch, and the multisig signs it.
@@ -446,13 +450,14 @@ At T0, run batches A and C.
 cast call $ALPHA_VAULT 'depositsPaused()(bool)' --rpc-url $RPC
 cast call $REGISTRY 'rotationSwitch()(bool)' --rpc-url $RPC
 cast call $VAULT 'currentRelease()(bytes32)' --rpc-url $RPC
+cast call $PROGRAMS 'programOf(bytes32)(bytes32)' $(cast call $VAULT 'currentRelease()(bytes32)' --rpc-url $RPC) --rpc-url $RPC
 cast call $RECORD 'vote()(address)' --rpc-url $RPC
 cast call $RECORD 'faultProof()(address)' --rpc-url $RPC
 ```
 
 The first command prints `true`, the second prints `false`, the third prints the launch release's
-id, `cast keccak $(cast concat-hex $DIGEST $CONFIG_HASH)`, and the last two print `$VOTE` and
-`$FAULT_PROOF`. The alpha mirrors rotation's
+id, `cast keccak $(cast concat-hex $DIGEST $CONFIG_HASH)`, the fourth prints `$PROGRAM`, and the
+last two print `$VOTE` and `$FAULT_PROOF`. The alpha mirrors rotation's
 switch once the block is `finalized`. The turns already drawn keep naming the alpha's operator for
 about two more days. The alpha's checkpoints, withdrawals and claims continue.
 
