@@ -278,6 +278,38 @@ fn a_read_arriving_while_an_encode_is_counted_and_not_queued_is_handed_back() {
     encoded.recv().unwrap().unwrap();
 }
 
+/// A command is counted as sent before the worker can apply it: while its sender is held after queueing it, the
+/// worker is behind by it until it applies it, and then by none, never ahead.
+#[test]
+fn a_command_is_counted_as_sent_before_the_worker_can_apply_it() {
+    let rig = Rig::new();
+    let worker = Background::start(&rig.engine).unwrap();
+    // The worker stays in a read until freed, so it cannot apply the command yet.
+    let (free, worker_held) = std::sync::mpsc::channel::<()>();
+    let (entered, started) = std::sync::mpsc::channel();
+    let hold = Box::new(move |_: &Engine| {
+        entered.send(()).unwrap();
+        worker_held.recv().unwrap();
+    });
+    assert!(worker.reader().read(hold).is_ok());
+    started.recv().unwrap();
+    let reader = worker.reader();
+    let (held, release) = hold_at(&reader, Point::Queued);
+    let sequenced = Sequenced { seq: rig.engine.last_seq().unwrap() + 1, ts: T0 + 1_000, cmd: Command::Tick };
+    let sending = std::thread::spawn(move || reader.send(Job::Apply(Box::new(sequenced), None)));
+    held.recv().unwrap();
+    assert_eq!(worker.behind(), 1, "counted once queued, before the worker applies it");
+    free.send(()).unwrap();
+    // A read queued behind the command runs once the worker has applied it.
+    let (ran, applied) = std::sync::mpsc::channel();
+    assert!(worker.reader().read(Box::new(move |_| ran.send(()).unwrap())).is_ok());
+    applied.recv().unwrap();
+    assert_eq!(worker.behind(), 0, "applied while its sender is still held");
+    release.send(()).unwrap();
+    assert!(sending.join().unwrap());
+    assert_eq!(worker.behind(), 0);
+}
+
 /// A start whose record already runs a worker, as a member's replica keeps one in step as it follows,
 /// keeps it, making no copy of the state, and takes the recovery's full scan from it, delivered with the
 /// first durable batch, rather than scanning every account on the starting thread; the scan is served
