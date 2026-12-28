@@ -58,6 +58,24 @@ async fn until(node: &Node, what: &str, want: impl Fn(Option<(i64, Millis)>) -> 
     found.unwrap_or_else(|_| panic!("the level never reached: {what}"))
 }
 
+/// The alert keys queued from now until `want` is among them, within 60 s: the event itself, not a count of the
+/// worker's passes, which a loaded runner stretches.
+async fn alerted(alerts: &mut crate::alerts::Router, want: &str) -> Vec<String> {
+    let mut seen = Vec::new();
+    let found = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            seen.extend(keys(&alerts.take()));
+            if seen.iter().any(|key| key == want) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(found.is_ok(), "no {want} among {seen:?}");
+    seen
+}
+
 /// Moves the node's time to `to` and sequences a tick, so the engine's own time is there for the worker to read.
 async fn later(node: &Node, to: Millis) {
     node.advance(to).await;
@@ -131,22 +149,17 @@ async fn dev_scenario_binary_vol_worker_keeps_the_level_inside_what_a_set_may_ta
     later(&node, START + 20_000).await;
     let held = level(&node).await.unwrap();
     source.points.store(9900, Ordering::SeqCst);
-    tokio::time::sleep(Duration::from_millis(600)).await;
+    alerted(&mut alerts, "binary_vol_source_implausible{market=1}").await;
     assert_eq!(level(&node).await, Some(held), "an implausible reading is never signed");
-    let lines = alerts.take();
-    assert!(keys(&lines).contains(&"binary_vol_source_implausible{market=1}".to_owned()), "{:?}", keys(&lines));
 
     // A failing source pages, and the worker keeps retrying until it answers again.
     source.failing.store(true, Ordering::SeqCst);
-    tokio::time::sleep(Duration::from_millis(600)).await;
-    let lines = alerts.take();
-    assert!(keys(&lines).contains(&"binary_vol_sync_failed{market=1}".to_owned()), "{:?}", keys(&lines));
+    alerted(&mut alerts, "binary_vol_sync_failed{market=1}").await;
     source.points.store(4600, Ordering::SeqCst);
     source.failing.store(false, Ordering::SeqCst);
     later(&node, START + 30_000).await;
     until(&node, "a set after the source returns", |held| held.is_some_and(|(_, at)| at >= START + 30_000)).await;
-    let lines = alerts.take();
-    assert!(keys(&lines).contains(&"binary_vol_sync_failed{market=1} resolved".to_owned()), "{:?}", keys(&lines));
+    alerted(&mut alerts, "binary_vol_sync_failed{market=1} resolved").await;
 
     // A restarted worker keeps no state of its own: it resumes from the level and time the node holds.
     first.abort();
