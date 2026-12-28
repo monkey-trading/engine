@@ -260,9 +260,10 @@ impl Venue {
 
     /// Whether the venue was measured, on at least one of its feeds, to write each pong behind every
     /// frame it produced before reading the ping (`docs/security-model.md`), on which the limit on
-    /// its quotes' age rests (`feeds::venue::delay`). Massive and Alpaca were measured on their crypto
-    /// feeds, and their order on the feeds a node reads is inferred from those. TraderMade and CME,
-    /// which no launch config uses, were measured on none.
+    /// its quotes' age rests (`feeds::venue::delay`). Massive's stock feed is the one feed a launch
+    /// config reads that is not measured, and Massive's futures feed held its order on a connection as
+    /// quiet as a node's but not on a busier one (`docs/security-model.md`). TraderMade and CME, which
+    /// no launch config uses, were measured on none.
     pub fn pong_order_measured(self) -> bool {
         !matches!(self, Venue::Tradermade | Venue::Cme)
     }

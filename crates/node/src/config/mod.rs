@@ -347,13 +347,11 @@ impl NodeConfig {
     ///   `api.request_bursts` is above them (see `ApiSection::refuse_dev_request_bursts`), `api.quote_max_markets` or
     ///   `custody.evm.max_block_range` above its (see `refuse_dev_quote_markets`, `refuse_wide_custody_scans`),
     ///   `liveness.fallback_interval` is above its (see `LivenessSection::refuse_slow_fallback_fixer`), the
-    ///   access screening slots are below the production value, their shares above theirs or the
-    ///   reserve below it (see `AccessSection::refuse_dev_screening_slots`),
-    ///   a genesis market is quoted by fewer venues than its `min_sources` (see
-    ///   `refuse_unmet_min_sources`), an enabled vendor backfill has no keyed connection of its venue (see
-    ///   `refuse_unkeyed_backfills`), a connection's venue has no measured pong order (see
-    ///   `NodeConfig::refuse_unmeasured_venues`), or a field reads a secret from the environment (see
-    ///   `refuse_environment_secrets`)
+    ///   access screening slots are below the production value, their shares above theirs or the reserve below it
+    ///   (see `AccessSection::refuse_dev_screening_slots`), a genesis market is quoted by fewer venues than its
+    ///   `min_sources` (see `refuse_unmet_min_sources`), an enabled vendor backfill has no keyed connection of its
+    ///   venue (see `refuse_unkeyed_backfills`), a connection's venue has no measured pong order (see
+    ///   `refuse_unmeasured_venues`), or a field reads a secret from the environment (see `refuse_environment_secrets`)
     pub fn load(path: &Path) -> anyhow::Result<Self> {
         let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         let mut cfg: NodeConfig = toml::from_str(&text)
