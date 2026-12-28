@@ -29,9 +29,10 @@ venues. The reference price is the median of the mid prices that the market's ve
 within the last second. The engine and its API also call the reference price the index.
 
 A market can be traded only while at least its minimum number of venues have quoted within that
-second. Their quotes must also agree to within the market's divergence limit. Every market requires
-two venues, except the foreign exchange and futures markets below, which are priced from Massive
-alone. When either condition fails, the market has no price, and no order in it can be executed.
+second. Their quotes must also agree to within the market's divergence limit. The crypto markets
+require two venues. The foreign exchange and futures markets below are priced from Massive alone, and
+the US shares from Alpaca alone. When either condition fails, the market has no price, and no order
+in it can be executed.
 
 | Markets | Venues | Trading hours | Divergence limit |
 | --- | --- | --- | --- |
@@ -39,14 +40,16 @@ alone. When either condition fails, the market has no price, and no order in it 
 | EUR-USD, GBP-USD, USD-JPY, AUD-USD | Massive | Sunday 17:00 to Friday 17:00, New York time | 5 bps |
 | US500, US100, US30, XAU-USD, XAG-USD, WTI | Massive | CME Globex sessions | 10 bps |
 | JP225 | Massive | Osaka Exchange day and night sessions | 10 bps |
-| 20 US shares, from AAPL to ORCL | Massive, Alpaca | 09:30 to 16:00 New York time, excluding NYSE holidays | 10 bps |
+| 20 US shares, from AAPL to ORCL | Alpaca | 09:30 to 16:00 New York time, excluding NYSE holidays | 10 bps |
 
 A market can be traded only during its exchange's trading hours, and a quote received outside those
 hours never sets its price.
 
 Index and commodity markets are priced from their front-month futures contract. Massive is the only
 source for these markets and for the foreign exchange markets. **None of them has a price while
-Massive is unavailable, and no second source checks a Massive quote.**
+Massive is unavailable, and no second source checks a Massive quote.** In the same way, Alpaca is the
+only source for the US shares. **None of them has a price while Alpaca is unavailable, and no second
+source checks an Alpaca quote.**
 
 When the contract rolls to the next month, the engine adds the price gap between the two contracts,
 so that the roll does not move the market's price. A contract may stop being quoted before that gap

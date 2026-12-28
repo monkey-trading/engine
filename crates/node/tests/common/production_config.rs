@@ -99,8 +99,9 @@ pub fn assert_holds_what_a_production_build_requires(cfg: &NodeConfig, text: &st
     for field in ["api_key_env =", "key_id_env =", "secret_key_env =", "url_env ="] {
         assert!(!text.contains(field), "the environment is refused: {field}");
     }
-    // Crypto from Coinbase and Kraken, and the US shares from Massive and Alpaca, meet min_sources 2.
-    // The index and commodity futures, every contract (owner's decision of 2026-11-20), and the four
-    // FX markets (owner's decision of 2026-12-17) meet their min_sources 1 from Massive alone.
+    // Crypto from Coinbase and Kraken meets min_sources 2. The index and commodity futures, every
+    // contract (owner's decision of 2026-11-20), and the four FX markets (owner's decision of
+    // 2026-12-17) meet their min_sources 1 from Massive alone, and the US shares (owner's decision of
+    // 2026-12-28) theirs from Alpaca alone.
     cfg.refuse_unmet_min_sources(true).expect("every launch market has its min_sources over TLS");
 }

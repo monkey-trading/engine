@@ -1,10 +1,10 @@
 //! The production node template. Assembled as the deploy runbook says, with the benchmark
 //! publishers and the production genesis, it loads and validates as a node config, and it holds what
 //! a production build requires of one, two TLS sources for every launch market but the futures and FX
-//! markets (Massive alone, by the owner's decisions of 2026-11-20 and 2026-12-17) included. Every
-//! placeholder carries a marker, so none is mistaken for a value. The share markets are quoted by
-//! Massive and Alpaca's consolidated feed, and without Alpaca would fall short of `min_sources`. Its
-//! signed stream heartbeats, each an ML-DSA chain point, come within a frame verifier's budget.
+//! markets (Massive alone, by the owner's decisions of 2026-11-20 and 2026-12-17) and the shares
+//! (Alpaca alone, by the owner's decision of 2026-12-28) included. Every placeholder carries a marker,
+//! so none is mistaken for a value. Its signed stream heartbeats, each an ML-DSA chain point, come
+//! within a frame verifier's budget.
 
 use std::fs;
 use std::path::Path;
@@ -71,10 +71,14 @@ fn the_template_takes_a_recovery_cache_every_five_minutes() {
     assert!(snapshots.trusted_signers.is_empty(), "a placeholder: a release pins the key a first one created");
 }
 
+/// The owner's decision of 2026-12-28: the US shares price from Alpaca's consolidated feed alone at
+/// `min_sources = 1`, since Massive's stocks feed refuses the launch key, so the template has no Massive
+/// stocks connection.
 #[test]
-fn the_share_markets_are_quoted_by_massive_and_alpacas_consolidated_feed() {
+fn the_share_markets_price_from_alpacas_consolidated_feed_alone_by_the_decision_of_2026_12_28() {
     let mut cfg = assembled("shares");
     let venues = cfg.feeds.venues.as_ref().expect("[feeds.venues]");
+    assert!(venues.connections.iter().all(|conn| !conn.url.ends_with("/stocks")), "no Massive stocks connection");
     let alpaca = venues.connections.iter().find(|conn| conn.venue == Venue::Alpaca).expect("an Alpaca connection");
     assert_eq!(alpaca.url, "wss://stream.data.alpaca.markets/v2/sip");
     let pair = alpaca.key_pair.as_ref().expect("Alpaca's key pair");
@@ -82,25 +86,27 @@ fn the_share_markets_are_quoted_by_massive_and_alpacas_consolidated_feed() {
         (pair.key_id_secret.as_ref().unwrap().to_string(), pair.secret_key_secret.as_ref().unwrap().to_string()),
         ("alpaca_key_id".into(), "alpaca_secret_key".into())
     );
-    let stocks = venues.connections.iter().find(|conn| conn.url == "wss://socket.massive.com/stocks").expect("stocks");
-    // Each share market, by its genesis symbol, on both vendors' connections.
+    // Each share market, by its genesis symbol, on Alpaca's connection alone, needing that one source.
     let shares: Vec<(u32, String)> =
         cfg.genesis.markets.iter().filter(|m| (40..=59).contains(&m.id)).map(|m| (m.id, m.symbol.clone())).collect();
     assert_eq!(shares.len(), 20);
-    for conn in [alpaca, stocks] {
-        // The shares' knock-out markets are named by no feed: the engine prices them from the shares' quotes.
-        let quoted: Vec<(u32, String)> =
-            conn.symbols.iter().filter(|s| s.market > 39).map(|s| (s.market, s.symbol.clone())).collect();
-        assert_eq!(quoted, shares, "{}", conn.url);
+    for market in cfg.genesis.markets.iter().filter(|m| (40..=59).contains(&m.id)) {
+        assert_eq!(market.price_rules.min_sources, 1, "market {}", market.id);
     }
+    // The shares' knock-out markets are named by no feed: the engine prices them from the shares' quotes.
+    let quoted: Vec<(u32, String)> =
+        alpaca.symbols.iter().filter(|s| s.market > 39).map(|s| (s.market, s.symbol.clone())).collect();
+    assert_eq!(quoted, shares);
+    let elsewhere = venues.connections.iter().filter(|conn| conn.venue != Venue::Alpaca);
+    assert!(elsewhere.flat_map(|conn| &conn.symbols).all(|s| s.market < 40), "no other connection quotes a share");
 
-    // Without Alpaca, every share market has Massive alone, short of min_sources 2.
+    // Without Alpaca, every share market has no source, short of the 1 it needs, and every other market keeps its own.
     cfg.feeds.venues.as_mut().unwrap().connections.retain(|conn| conn.venue != Venue::Alpaca);
     let err = cfg.refuse_unmet_min_sources(true).unwrap_err().to_string();
     for short in 40..=59 {
         assert!(err.contains(&format!("market {short} (")), "market {short}: {err}");
     }
-    assert!(err.contains("market 40 (AAPL) has 1 (massive) of 2"), "{err}");
+    assert!(err.contains("market 40 (AAPL) has no venue of 1"), "{err}");
     for met in [1, 2, 3, 10, 11, 12, 13, 20, 21, 22, 25, 30, 31, 32] {
         assert!(!err.contains(&format!("market {met} (")), "market {met}: {err}");
     }

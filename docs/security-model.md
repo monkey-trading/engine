@@ -674,8 +674,8 @@ quote may age. The build compares the market's `min_sources` with the venues tha
 and with the venues that quote each futures contract that its listing names.
 
 Every production market needs fresh quotes from two venues, except the seven CME-traded futures
-markets and the four foreign exchange markets. A delay beyond the limits below on either venue
-therefore leaves the market without a price.
+markets, the four foreign exchange markets and the twenty US shares. A delay beyond the limits below
+on either venue therefore leaves the market without a price.
 
 The seven CME-traded markets are US500, US100, US30, JP225, XAU-USD, XAG-USD and WTI. They take
 `min_sources = 1`, and price from Massive's futures feed alone, because Massive's futures data
@@ -684,6 +684,10 @@ Massive's forex feed alone.
 
 These eleven markets have no price while Massive is unavailable. No second source checks a Massive
 print, so a bad print within `max_age_ms` sets their price.
+
+The twenty US shares, AAPL to ORCL, take `min_sources = 1`, and price from Alpaca's consolidated
+(SIP) feed alone, because Massive's stock feed refuses the launch key. They have no price while
+Alpaca is unavailable, and no second source checks an Alpaca print.
 
 Two connections to one venue carry one source name. Examples are Coinbase's Advanced Trade and
 Exchange feeds, and Kraken's two connections. The engine holds one quote per source, the one
@@ -737,7 +741,8 @@ Known limits:
   exchanges. In a liquid share, the best bid on one exchange equals the best ask on another many
   times a minute. The mid of a locked book is therefore a real price on those feeds.
 - On those feeds, a faulty stream that shows equal sides is priced, not rejected. Only the market's
-  divergence check against its other sources limits it.
+  divergence check against its other sources limits it. The US shares price from Alpaca's SIP feed
+  alone, so nothing limits such a stream on them.
 - Every other feed is one venue's book, a blend of providers rather than an NBBO, or both. The blend
   is Massive's forex. These are the single-venue books:
   - Coinbase, Kraken and Bitstamp;
@@ -804,20 +809,21 @@ Known limits:
   that the trading server reads carried about 16 KB a second, and held their order in every test. On a
   busier futures connection, the limit on a quote's age may be short by more than a second.
 - Massive's stock feed has not been measured, because the account used for the measurements has no
-  access to it.
+  access to it. No production configuration reads it.
 - A connection held back for longer may be closed. Alpaca closed one that was held back for 120
   seconds, before it could answer a ping.
 - Massive's and Alpaca's documentation says nothing of pings, heartbeats or how often a quote is
   sent. Their connections show they are alive by answering the WebSocket ping that every endpoint
   must answer (RFC 6455). A connection whose ping goes unanswered for `feeds.venues.timeout` is
   dropped.
-- Massive's futures and forex feeds price eleven markets with no second source. No divergence check
-  would catch a reply written ahead of queued quotes on those feeds.
+- Massive's futures and forex feeds price eleven markets with no second source, and Alpaca's stock
+  feed prices the twenty US shares with none. No divergence check would catch a reply written ahead
+  of queued quotes on those feeds.
 - TraderMade's and CME's ping replies have not been measured, and no launch configuration uses
   either. The limit on their quotes' age rests on an order that nobody has checked.
 - A production build refuses a TraderMade or CME connection when it loads its configuration, since
   neither venue's ping replies have been measured on any of its feeds. It accepts Massive and
-  Alpaca, which were measured on the feeds that it reads, apart from Massive's stock feed.
+  Alpaca, which were measured on every feed that the production configuration reads.
 - The TraderMade, CME and Coinbase Exchange connections re-date nothing. The `coinbase` source's
   quiet books are re-dated by its Advanced Trade connection.
 - A re-dated vendor quote is never carried across its market's closure. A quote read before the
