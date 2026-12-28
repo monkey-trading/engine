@@ -2449,8 +2449,8 @@ larger trace costs more, and the number of transactions depends on how its sende
 proof's parts.
 
 A session opens only for a program that the release record names for the step's release. It
-verifies only a proof that commits the step's statement. Only the contract that opened a session
-reads whether it is verified.
+verifies only a proof that commits the step's statement. The `verified` function answers true only to the contract
+that opened a session. The outcome itself is public, in the `sessions` getter and the `Verified` event.
 
 Each transaction continues the check from a state that the session has reached, and gives the next
 state. The session keeps a hash of each state that it has reached. A run is a sequence of
