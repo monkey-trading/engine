@@ -5,6 +5,7 @@
 //! at the withdrawal-finality tag.
 
 use super::*;
+use crate::sequencer::Request;
 
 /// The watcher's chains at `head`, the staking contract counting a stake at block 2 and the registry nothing, and the
 /// vault keeping a counter.
@@ -167,6 +168,52 @@ async fn a_refused_init_pages_once_as_the_mirror_goes_on_and_resolves_once_the_c
         .collect();
     assert_eq!(ended.len(), 1, "the episode ends once: {ended:?}");
     assert_eq!(ended[0]["stage"], "input_counters");
+    node.stop().await;
+}
+
+#[tokio::test]
+async fn an_init_refused_at_the_horizon_stalls_the_poll_and_records_no_counters() {
+    let (_guard, mut alerts, _resolved) = crate::test_support::capture_alerts_and_resolutions();
+    let dir = scratch("inputs-horizon");
+    let node = Node::start_confirmed(&dir);
+    init_staking(&node).await;
+    let chains = counting_chains(10);
+    for chain in &chains {
+        chain.0.lock().unwrap().staking.push(staked(2, 1, AccountId([3; 20]), 500));
+    }
+    let mut watcher = watcher_from_block_2(&chains, &dir);
+    // A sequencer in front of the node's that refuses the init, and only it, at the dispute's horizon.
+    let (front, mut requests) = mpsc::channel::<Request>(8);
+    let behind = node.tx.clone();
+    let sequencer = tokio::spawn(async move {
+        let mut inits = 0;
+        while let Some(request) = requests.recv().await {
+            match request {
+                Request::Submit { cmd: Command::Admin(AdminCommand::InitInputCounters(_)), reply } => {
+                    inits += 1;
+                    if let Some(reply) = reply {
+                        let _ = reply.send(vec![Event::TraceHorizonRefused { horizon: 256, boundary: None }]);
+                    }
+                }
+                other => behind.send(other).await.expect("the node's sequencer runs"),
+            }
+        }
+        inits
+    });
+    watcher.poll(&front).await.unwrap();
+    watcher.poll(&front).await.unwrap();
+    let paged = alerts.try_recv().expect("the refusal pages");
+    assert_eq!((paged["alert"].as_str(), paged["level"].as_str()), ("custody_chain_inconsistent", "ERROR"));
+    assert_eq!(paged["stage"], "input_counters");
+    assert!(paged["message"].contains("horizon"), "{paged:?}");
+    assert_eq!(counters(&node).await, None, "no counters are recorded");
+    assert_eq!(completed(&node).await, None, "and a fresh log's staking mirror still waits for them");
+    drop(front);
+    assert_eq!(sequencer.await.unwrap(), 2, "the init was sent at each poll and refused");
+
+    // Past the horizon the same watcher records them.
+    watcher.poll(&node.tx).await.unwrap();
+    assert!(counters(&node).await.is_some());
     node.stop().await;
 }
 

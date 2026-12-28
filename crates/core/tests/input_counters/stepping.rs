@@ -113,6 +113,7 @@ fn a_counter_no_counting_leaves_is_refused() {
         ("a count below the counter's before the command", edited(json!({ "count": 0, "hash": B256::ZERO }))),
         ("a count past the frontier's deposit count", edited(json!({ "count": 5, "hash": other }))),
         ("the counter's count with another hash", edited(json!({ "count": from.count, "hash": other }))),
+        ("the counter before the command, with ids left to count", edited(json!(from))),
         ("a count past the counter's with a zero hash", edited(json!({ "count": 3, "hash": B256::ZERO }))),
     ];
     refused(&mut engine, &input, &honest, &cases, &walk);
