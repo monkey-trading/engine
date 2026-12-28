@@ -780,16 +780,16 @@ Known limits:
   the pre-market session, and Massive's forex and futures feeds, while those markets were open.
 - In each measurement, a test client stopped reading for up to 60 seconds, so that the venue's
   sending backed up behind it, and then sent a ping. On 2026-12-28 the client also sent four pings
-  two seconds apart while it was not reading. It then held each stream about 9 seconds behind for two
-  and a half minutes, and sent a ping every half second, as the trading server does.
+  two seconds apart while it was not reading. It then held each stream 9 seconds or more behind for
+  two and a half minutes, and sent a ping every half second, as the trading server does.
 - Alpaca's stock feed, Massive's futures feed on the contracts that the trading server reads, and
   every crypto feed held their order. Every quote that arrived after a reply was timestamped no more
   than 500 ms before its ping was sent.
 - On Alpaca's stock feed, up to 7 MB of quotes queued ahead of a reply, and up to 35 seconds of them.
-  On Massive's futures feed, up to 1.7 MB queued, which was 60 seconds of quotes. On Massive's crypto
-  feed, up to 5.6 MB queued, and up to 37 seconds of them. On Alpaca's crypto feed, up to 350 KB
-  queued, which was 60 seconds of quotes. On Coinbase Exchange's, up to 185 KB queued, which was 10
-  seconds of messages.
+  On Massive's futures feed for those contracts, up to 1.7 MB queued, which was 60 seconds of quotes.
+- On Massive's crypto feed, up to 5.6 MB of quotes queued, and up to 37 seconds of them. On Alpaca's
+  crypto feed, up to 350 KB queued, which was 60 seconds of quotes. On Coinbase Exchange's, up to
+  185 KB queued, which was 10 seconds of messages.
 - Massive's forex feed held its order as far as its timestamps can show. They are whole seconds, and
   they lag by up to 1.2 seconds even when the client reads at once. No quote that arrived after a
   reply was timestamped more than 1.1 seconds before its ping. Up to 3.1 MB of quotes queued ahead of
@@ -799,9 +799,9 @@ Known limits:
   next replies were timestamped up to 1.3 seconds before their pings. Held 11 seconds or more behind,
   which is past the trading server's 10-second ping timeout, it left more pings unanswered. Quotes
   after its replies were then timestamped up to 38 seconds before their pings.
-- That connection carried about 140 KB of quotes a second. At the same time, the contracts that the
-  trading server reads carried about 16 KB a second, and held their order in every test. On a busier
-  futures connection, the limit on a quote's age may be short by more than a second.
+- That connection carried about 140 KB of quotes a second. Measured minutes before it, the contracts
+  that the trading server reads carried about 16 KB a second, and held their order in every test. On a
+  busier futures connection, the limit on a quote's age may be short by more than a second.
 - Massive's stock feed has not been measured, because the account used for the measurements has no
   access to it.
 - A connection held back for longer may be closed. Alpaca closed one that was held back for 120
