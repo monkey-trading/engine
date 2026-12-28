@@ -114,6 +114,7 @@ mod tests {
     use alloy::primitives::address;
 
     use super::*;
+    use crate::alerts::Severity;
 
     const REGISTRY: Address = address!("0x00000000000000000000000000000000000000aa");
     const PROGRAMS: Address = address!("0x00000000000000000000000000000000000000bb");
@@ -146,12 +147,24 @@ mod tests {
     fn no_program_opens_the_episode_once_and_a_recorded_one_resolves_it_and_ends_the_reads() {
         let release = B256::repeat_byte(1);
         let mut missing = false;
-        assert!(!observe(&mut missing, release, Ok(B256::ZERO)));
-        assert!(missing);
-        assert!(!observe(&mut missing, release, Err(anyhow::anyhow!("no quorum"))));
-        assert!(missing, "a failed read leaves the episode open");
-        assert!(!observe(&mut missing, release, Ok(B256::ZERO)));
-        assert!(observe(&mut missing, release, Ok(B256::repeat_byte(0x5a))));
-        assert!(!missing);
+        let mut ended = Vec::new();
+        let lines = crate::alerts::capture(|| {
+            ended.push(observe(&mut missing, release, Ok(B256::ZERO)));
+            assert!(missing);
+            ended.push(observe(&mut missing, release, Err(anyhow::anyhow!("no quorum"))));
+            assert!(missing, "a failed read leaves the episode open");
+            ended.push(observe(&mut missing, release, Ok(B256::ZERO)));
+            ended.push(observe(&mut missing, release, Ok(B256::repeat_byte(0x5a))));
+            assert!(!missing);
+        });
+        assert_eq!(ended, [false, false, false, true]);
+        // One raise across the missing reads and the failed one, and one resolve at the read that finds the program,
+        // each keyed by the release.
+        let release_field = vec![("release".to_owned(), release.to_string())];
+        let [raised, resolved] = lines.as_slice() else { panic!("expected a raise and a resolve, got {lines:?}") };
+        assert_eq!((raised.name.as_str(), raised.severity), ("release_program_missing", Some(Severity::Warning)));
+        assert_eq!(raised.fields, release_field);
+        assert_eq!((resolved.name.as_str(), resolved.severity), ("release_program_missing", None));
+        assert_eq!(resolved.fields, release_field);
     }
 }
