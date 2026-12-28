@@ -73,18 +73,19 @@ pub fn challenger_before_gkr(p: &Compressed) -> Challenger {
     c
 }
 
-/// Runs the shard verification of `p` piece by piece, failing where SP1 fails.
+/// The GKR proof and the zerocheck verified by SP1's own code, returning the challenger after them, which the jagged
+/// reduction starts from, and the challenger packed after each.
 /// Error cases:
-/// - SP1's GKR, zerocheck or jagged verifier refuses the proof
-pub fn run(p: &Compressed) -> Result<Checkpoints> {
-    let v = verifier();
-    let vk: &MachineVerifyingKey<SP1GlobalContext> = &p.vk;
+/// - SP1's GKR or zerocheck verifier refuses the proof
+/// - a chip of the proof is not the machine's
+fn through_zerocheck(p: &Compressed, v: &Verifier) -> Result<(Challenger, [String; 4], [String; 4])> {
     let proof = &p.proof;
     let mut c = challenger_before_gkr(p);
     let degrees: BTreeMap<_, _> =
         proof.opened_values.chips.iter().map(|(name, chip)| (name.clone(), chip.degree.clone())).collect();
     let shard_chips: BTreeSet<_> =
         v.machine().chips().iter().filter(|chip| degrees.contains_key(chip.name())).cloned().collect();
+    ensure!(shard_chips.len() == proof.opened_values.chips.len(), "every chip is the machine's");
     LogUpGkrVerifier::<SP1GlobalContext, SP1SC<SP1GlobalContext, CompressAir>>::verify_logup_gkr(
         &shard_chips,
         &degrees,
@@ -105,6 +106,26 @@ pub fn run(p: &Compressed) -> Result<Checkpoints> {
     )
     .map_err(|e| anyhow!("zerocheck: {e}"))?;
     let zerocheck = packed(&c)?;
+    Ok((c, gkr, zerocheck))
+}
+
+/// The challenger as SP1's jagged reduction finds it: after the GKR proof and the zerocheck.
+/// Error cases:
+/// - SP1's GKR or zerocheck verifier refuses the proof
+/// - a chip of the proof is not the machine's
+pub fn challenger_before_jagged(p: &Compressed) -> Result<Challenger> {
+    Ok(through_zerocheck(p, &verifier())?.0)
+}
+
+/// Runs the shard verification of `p` piece by piece, failing where SP1 fails.
+/// Error cases:
+/// - SP1's GKR, zerocheck or jagged verifier refuses the proof
+/// - a chip of the proof is not the machine's
+pub fn run(p: &Compressed) -> Result<Checkpoints> {
+    let v = verifier();
+    let vk: &MachineVerifyingKey<SP1GlobalContext> = &p.vk;
+    let proof = &p.proof;
+    let (mut c, gkr, zerocheck) = through_zerocheck(p, &v)?;
     let preprocessed: Vec<MleEval<_>> = proof
         .opened_values
         .chips
@@ -127,6 +148,5 @@ pub fn run(p: &Compressed) -> Result<Checkpoints> {
             &mut c,
         )
         .map_err(|e| anyhow!("jagged: {e}"))?;
-    ensure!(shard_chips.len() == proof.opened_values.chips.len(), "every chip is the machine's");
     Ok(Checkpoints { gkr, zerocheck, basefold: packed(&c)? })
 }

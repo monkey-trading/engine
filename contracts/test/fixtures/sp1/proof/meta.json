@@ -173,6 +173,14 @@
       "sp1Accepts": false
     },
     {
+      "name": "jaggedEvaluation",
+      "parts": [
+        "jagged"
+      ],
+      "refusedBy": "JaggedEvaluationFailed()",
+      "sp1Accepts": false
+    },
+    {
       "name": "jaggedEvalSumcheck",
       "parts": [
         "jagged"
@@ -218,6 +226,30 @@
         "basefold"
       ],
       "refusedBy": "Pow()",
+      "sp1Accepts": false
+    },
+    {
+      "name": "componentTreeRoot",
+      "parts": [
+        "basefold"
+      ],
+      "refusedBy": "InconsistentCommitmentShape()",
+      "sp1Accepts": false
+    },
+    {
+      "name": "friTreeRoot",
+      "parts": [
+        "basefold"
+      ],
+      "refusedBy": "InconsistentCommitmentShape()",
+      "sp1Accepts": false
+    },
+    {
+      "name": "friOwnValue",
+      "parts": [
+        "queries-5"
+      ],
+      "refusedBy": "QueryValueMismatch()",
       "sp1Accepts": false
     },
     {
