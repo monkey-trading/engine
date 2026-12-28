@@ -95,6 +95,8 @@ test-inputs = [
   # The launch book builds on the production genesis, the deployment's inputs and the cap study's market mix.
   "research/cap-calibration/data/derived/market_mix.csv", "config/production-genesis.toml",
   "ops/runbooks/production-deployment.toml",
+  # The statement's vector, which the contracts' tests also read.
+  "contracts/test/fixtures/step-statement.json",
   # The `test-core` jobs run engine-core's tests through it.
   "scripts/test-core.sh",
 ]
@@ -225,7 +227,7 @@ areas = []
 
 [[rules]]
 # The contracts' tests read the engine's proof vectors, its released emission vectors, the sub-account derivation
-# vectors, the mirrored input records, the withdrawal, log-head, standby vouch and signed answer signature vectors and
+# vectors, the mirrored input records, the withdrawal, log-head, standby vouch and signed answer signature vectors, the replay step statement's vector and
 # the ML-DSA-65 keys' blob code hashes, which the engine's, the node's and engine-wire's tests also read.
 paths = [
   "crates/core/tests/fixtures/emissions.json", "crates/core/tests/fixtures/emissions_released.json",
@@ -233,6 +235,7 @@ paths = [
   "crates/core/tests/fixtures/input_records.json", "contracts/test/fixtures/withdrawal.json",
   "contracts/test/fixtures/log-heads-hybrid.json", "contracts/test/fixtures/standby-vouch-hybrid.json",
   "contracts/test/fixtures/ml-dsa-65/keys.json", "contracts/test/fixtures/signed-answer-v2.json",
+  "contracts/test/fixtures/step-statement.json",
 ]
 areas = ["contracts"]
 
