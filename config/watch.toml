@@ -112,3 +112,41 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # A file holding the challenger's private key in hex, funded with ether for gas and USDC for the capped bond: an account
 # apart from `[prove]`'s, which the watcher refuses to share.
 # key_file = "data/watch-challenger.key"
+
+# The price voter, `engine vote --config config/watch.toml --allow-mock`: a process of its own beside `engine watch`.
+# Both check this section as they load the file, so neither starts on a `[vote]` the voter would refuse, but only the
+# voter acts on it. It votes a MONKEY staker's stake in the `PriceVote` contract's challenges, judging each
+# quote from the copy of the log in `data_dir/copy` and the quote's venue's published prices, keeps its decisions and
+# salts in `data_dir/vote`, and resolves or closes every challenge once the contract allows, voted in or not.
+# Optional, and absent here; uncomment it with the deployment's values.
+# [vote]
+# The deployment's `PriceVote` contract.
+# contract = "0x0000000000000000000000000000000000000000"
+# A file holding the staker's own private key in hex: the account whose stake votes, funded with ether for gas, apart
+# from `[prove]`'s and `[availability.challenger]`'s accounts, which the voter refuses to share.
+# key_file = "data/vote.key"
+# The release's node config, as the release wrote it: its `[feeds.venues]` connections name each venue's product for
+# each market and contract. Only its `[feeds]` section is read.
+# node_config = "config/release/production.toml"
+# How often the vote contract is read. Default "30s".
+# poll_interval = "30s"
+# The ETH balance below which `vote_balance_low` warns.
+# min_balance = "0.05"
+# The voter's own alert outbox, apart from `[alerts]`'s, which `engine watch` holds; `[alerts]`' routes and
+# `episode_quiet` are shared.
+# outbox = { dir = "data/vote-alerts", max_pages = 2048, max_bytes = 16777216, max_age = "1h" }
+# The voter's own `GET /metrics` listener, apart from `[metrics]`; optional.
+# metrics = { listen = "127.0.0.1:9466" }
+# The venues whose published history the voter reads, each at its REST API's origin; the voter abstains from a quote
+# of a venue with no section. Vendors' keys come from files, read once at the start and never logged.
+# [vote.sources.coinbase]
+# base_url = "https://api.coinbase.com"
+# [vote.sources.kraken]
+# base_url = "https://api.kraken.com"
+# [vote.sources.massive]
+# base_url = "https://api.massive.com"
+# api_key_file = "data/massive.key"
+# [vote.sources.alpaca]
+# base_url = "https://data.alpaca.markets"
+# key_id_file = "data/alpaca-key-id"
+# secret_key_file = "data/alpaca-secret-key"

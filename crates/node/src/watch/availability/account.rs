@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use alloy::primitives::{Address, Bytes};
-use anyhow::{Context, bail};
+use anyhow::{Context, anyhow, bail};
 
 use crate::custody::BlockRef;
 use crate::watch::WatchConfig;
@@ -18,6 +18,23 @@ const RECEIPT_EVERY: Duration = Duration::from_millis(500);
 /// The most gas a transaction's limit names, its margin included: Arbitrum's per-transaction limit.
 const MAX_LIMIT: u64 = 32_000_000;
 
+/// Why a call failed: before its transaction went out, which takes no nonce, or after, which takes the nonce it was
+/// signed at whether it reverted or has not landed yet.
+#[derive(Debug)]
+pub(crate) enum Failed {
+    Unsent(anyhow::Error),
+    Sent(anyhow::Error),
+}
+
+impl Failed {
+    /// The error, whichever side of the send it came from.
+    pub(crate) fn into_error(self) -> anyhow::Error {
+        match self {
+            Failed::Unsent(e) | Failed::Sent(e) => e,
+        }
+    }
+}
+
 /// Calls `to` with `input` from `account` and waits up to `wait` for it to land, at the nonce voted at the agreed block
 /// `at` and `earlier` more, for the calls it sent since that block that landed.
 /// Error cases:
@@ -25,25 +42,43 @@ const MAX_LIMIT: u64 = 32_000_000;
 pub(crate) async fn call_from(
     account: &Account,
     chain: &impl AvailabilityChain,
-    (at, earlier): (BlockRef, u64),
+    at: (BlockRef, u64),
     to: Address,
     input: Bytes,
     wait: Duration,
 ) -> anyhow::Result<()> {
-    let Some(gas) = chain.estimate(account.address, to, input.clone()).await? else {
-        bail!("the chain would refuse the call to {to}");
+    call_counted(account, chain, at, to, input, wait).await.map_err(Failed::into_error)
+}
+
+/// `call_from`, telling a failure after the transaction went out to the providers (`Failed::Sent`), which takes its
+/// nonce, from one before (`Failed::Unsent`), which does not: a caller sending more from the same block counts every
+/// call that went out in `earlier`.
+/// Error cases:
+/// - as `call_from`'s; from the send on, `Failed::Sent`, but for a send every provider refuses
+pub(crate) async fn call_counted(
+    account: &Account,
+    chain: &impl AvailabilityChain,
+    (at, earlier): (BlockRef, u64),
+    to: Address,
+    input: Bytes,
+    wait: Duration,
+) -> Result<(), Failed> {
+    let Some(gas) = chain.estimate(account.address, to, input.clone()).await.map_err(Failed::Unsent)? else {
+        return Err(Failed::Unsent(anyhow!("the chain would refuse the call to {to}")));
     };
-    let nonce = chain.nonce(at, account.address).await? + earlier;
-    let (price, priority) = chain.fees().await?;
+    let nonce = chain.nonce(at, account.address).await.map_err(Failed::Unsent)? + earlier;
+    let (price, priority) = chain.fees().await.map_err(Failed::Unsent)?;
     let limit = gas.saturating_add(gas / 4).min(MAX_LIMIT);
     let sent = account.sign(nonce, Gas::at(price, priority, limit), to, input);
-    chain.send(&sent.raw).await?;
+    chain.send(&sent.raw).await.map_err(Failed::Unsent)?;
     let until = tokio::time::Instant::now() + wait;
     loop {
-        match chain.landed(sent.hash).await? {
+        match chain.landed(sent.hash).await.map_err(Failed::Sent)? {
             Some(true) => return Ok(()),
-            Some(false) => bail!("transaction {} reverted", sent.hash),
-            None if tokio::time::Instant::now() >= until => bail!("transaction {} has not landed", sent.hash),
+            Some(false) => return Err(Failed::Sent(anyhow!("transaction {} reverted", sent.hash))),
+            None if tokio::time::Instant::now() >= until => {
+                return Err(Failed::Sent(anyhow!("transaction {} has not landed", sent.hash)));
+            }
             None => tokio::time::sleep(RECEIPT_EVERY).await,
         }
     }

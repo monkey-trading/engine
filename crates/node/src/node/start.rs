@@ -42,11 +42,10 @@ use crate::{custody::Custody, feeds, monitor, tls::serve, trusted_time, verify::
 ///   `[checkpoints]` EVM custody to read it
 /// - `feeds.provider = "venues"` without `[feeds.venues]`, an API key variable a venue connection
 ///   names is unset, or the TLS config or the ACME client cannot be built
-/// - opening the sealed certificate (see `keys::certificates`), obtaining the keys (see
-///   `keys::attested`), opening the history index (or a fresh one in place of an index the log does
-///   not match), recovering the log (including a log that records another
-///   client auth or operator, or whose genesis did not apply in full, is not the config's, or is one
-///   no current config can give), connecting custody, or binding a listener fails
+/// - opening the sealed certificate (see `keys::certificates`), obtaining the keys (see `keys::attested`), opening the
+///   history index (or a fresh one in place of an index the log does not match), recovering the log (including a log
+///   that records another client auth or operator, or whose genesis did not apply in full, is not the config's, or is
+///   one no current config can give), connecting custody, or binding a listener fails
 /// - the engine would reject a genesis command
 /// - with checkpoints configured, the minter's emission schedule cannot be read, or the log records another
 ///   period budget or start
@@ -329,6 +328,7 @@ pub(super) async fn serve_node(
         let struck = liveness::spawn_checkpoints(&mut tasks, checkpoint_setup, &tx, recovery, final_signer);
         crate::availability::spawn(cfg, manifest_rx.clone(), &mut tasks)?;
         super::release_program::spawn(cfg, store.as_deref(), &mut tasks)?;
+        crate::price_challenges::spawn(cfg, &mut tasks)?;
         let released = log_heads_setup.as_ref().map(|setup| setup.released.subscribe());
         if let Some(setup) = log_heads_setup {
             tasks.spawn(setup.spawn(tx.clone(), trusted()));

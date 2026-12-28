@@ -36,7 +36,7 @@ pub(super) type Trusted = (BTreeSet<AccountId>, Identities);
 /// between a backfill and its check or on a copy an earlier release backfilled, checks the copy before
 /// following onto it. A takeover's archive refresh removes it until its replay commits the refresh, and
 /// a refresh it never commits is undone with the mark as it was (`begin_refresh`, `undo_refresh`).
-const CHECKED: &str = "backfill.checked";
+pub(crate) const CHECKED: &str = "backfill.checked";
 
 /// What a check found the copy to be.
 #[derive(Debug, PartialEq)]

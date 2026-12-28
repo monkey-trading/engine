@@ -19,7 +19,7 @@ mod staking_rpc;
 mod waits;
 pub use alerts::{
     capture_alerts, capture_alerts_and_field_everywhere, capture_alerts_and_logs, capture_alerts_and_resolutions,
-    capture_alerts_everywhere, capture_field,
+    capture_alerts_and_resolutions_printed, capture_alerts_everywhere, capture_field,
 };
 pub use copy::copy_dir;
 pub use dev_config::{

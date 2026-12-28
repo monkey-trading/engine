@@ -104,3 +104,18 @@ pub fn capture_alerts_and_resolutions() -> (DefaultGuard, mpsc::UnboundedReceive
         Registry::default().with(AlertLayer(alerts_tx, "alert")).with(AlertLayer(resolved_tx, "alert_resolved"));
     (tracing::subscriber::set_default(subscriber), alerts, resolved)
 }
+
+/// As `capture_alerts_and_resolutions`, and every line at `info` and above is also written to standard error, for a
+/// dev scenario whose run a person reads.
+pub fn capture_alerts_and_resolutions_printed()
+-> (DefaultGuard, mpsc::UnboundedReceiver<Alert>, mpsc::UnboundedReceiver<Alert>) {
+    keep_callsites_interested();
+    let (alerts_tx, alerts) = mpsc::unbounded_channel();
+    let (resolved_tx, resolved) = mpsc::unbounded_channel();
+    let lines = fmt::layer().with_writer(std::io::stderr).with_ansi(false).with_filter(LevelFilter::INFO);
+    let subscriber = Registry::default()
+        .with(AlertLayer(alerts_tx, "alert"))
+        .with(AlertLayer(resolved_tx, "alert_resolved"))
+        .with(lines);
+    (tracing::subscriber::set_default(subscriber), alerts, resolved)
+}

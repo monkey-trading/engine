@@ -28,6 +28,10 @@ served, from another account of its own. That account's transactions approve a c
 challenge the range, and strike or close the watcher's own challenge once that challenge can no
 longer be answered.
 
+A MONKEY staker can run `engine vote` beside the watcher, from the same config's `[vote]` section. It
+votes the staker's stake in price challenges, judging each challenged quote from the watcher's copy
+and the venue's published history.
+
 - [What it checks](#what-it-checks)
 - [Input counters](#input-counters)
 - [What it costs and needs](#what-it-costs-and-needs)
@@ -35,6 +39,7 @@ longer be answered.
 - [Prove what it finds](#prove-what-it-finds)
 - [The operator's watcher](#the-operators-watcher)
 - [Availability challenges](#availability-challenges)
+- [Price challenges](#price-challenges)
 - [Alerts](#alerts)
 - [What it does not check yet](#what-it-does-not-check-yet)
 
@@ -606,6 +611,102 @@ doubles after each lost challenge for 30 days. Keep the key file readable by the
 watcher never logs it. The account must not be the one that `[prove]` submits from, because two
 senders at one account take each other's nonces. The watcher refuses to start on such a config.
 
+## Price challenges
+
+Anyone can challenge a venue price in the log on the `PriceVote` contract, with a bond of $25,000 at
+launch. MONKEY stakers decide each challenge by a vote, as
+[Price challenges](../../docs/security-model.md#price-challenges) describes. `engine vote` votes for
+one staker. It is a process of its own beside `engine watch`, and holds no key of the trading
+server's.
+
+For each challenge, the voter reads the quote that the challenge names from the watcher's copy of
+the log. It then reads the venue's published history around the quote's time. For crypto that is the
+venue's trades, and for the other classes the vendor's quotes. With none, it reads the one-minute
+candles or bars.
+
+The voter answers outside when the quote lies more than its market's tolerance outside that history,
+and inside when it does not. It also answers inside when the copy holds no such quote at the named
+sequence number, since the challenge then names no logged price. It answers inconclusive when the
+history cannot settle the quote. That is so when the window holds no history. It is also so when
+every quote in the window shows the market crossed, with its bid above its ask.
+
+A voter that cannot read the venue at all, for want of a key or because its reads fail, abstains. It
+commits nothing and logs why once.
+
+The voter keeps each decision, the reference range it was judged against and the salt of its
+commitment in `<data_dir>/vote/`. `engine vote --config <file> --show <challenge>` prints one. It
+commits its answer in the commit window, 12 hours at launch, and reveals it in the reveal window,
+the next 12 hours.
+
+Once the reveal window ends, the voter resolves every challenge that is still open, whether it
+voted or not. It closes one whose checkpoint another dispute struck. It then settles its own
+commitment and those whose slash pays its share, and claims its share. A claim leaves the voter's
+USDC in the bond escrow, so the voter then pays that USDC out of the escrow to its own account.
+
+```toml
+[vote]
+contract = "0x…"                       # the deployment's PriceVote contract
+key_file = "/etc/engine-vote/staker.key"   # the staker's own private key in hex
+node_config = "/etc/engine-vote/production.toml"   # the release's node config, for its venue symbols
+min_balance = "0.05"
+outbox = { dir = "/var/lib/engine-vote/alerts", max_pages = 2048, max_bytes = 16777216, max_age = "1h" }
+
+[vote.sources.coinbase]
+base_url = "https://api.coinbase.com"
+
+[vote.sources.kraken]
+base_url = "https://api.kraken.com"
+
+[vote.sources.massive]
+base_url = "https://api.massive.com"
+api_key_file = "/etc/engine-vote/massive.key"
+
+[vote.sources.alpaca]
+base_url = "https://data.alpaca.markets"
+key_id_file = "/etc/engine-vote/alpaca-key-id"
+secret_key_file = "/etc/engine-vote/alpaca-secret-key"
+```
+
+Run it from the watcher's config:
+
+```shell
+engine vote --config watch.toml
+```
+
+The voter logs `the voter follows the price challenges`, with its account and the contract, and
+then polls the vote every `poll_interval`, 30 seconds by default.
+
+**What a voter needs.**
+
+- **The staker's own account.** Its weight is its own stake, with its pending unstake and
+  self-bond, at the block before the challenge opened. Stake it delegates still counts, and only
+  this account can cast it. The account must differ from the accounts that `[prove]` and
+  `[availability.challenger]` send from, and the voter refuses to start on such a config.
+
+  **The key file controls the whole stake.** Anyone who reads it can vote that stake and unstake it.
+  Keep the file readable by the voter's user alone, on a host that runs nothing else of value.
+- **Ether for gas.** Voting takes a commit transaction and a reveal transaction. A challenge may also
+  take transactions for resolving it, settling commitments and claiming a share. `vote_balance_low`
+  fires below `min_balance`.
+- **The current release's node config.** The voter finds each venue's product for a market in the
+  node config that `node_config` names. Replace that file with the current release's whenever the
+  release changes, and restart the voter. With an earlier release's file, the voter abstains from a
+  quote of a product that release did not list.
+- **The vendors' accounts.** Coinbase's and Kraken's histories need no key. FX, index, commodity
+  and futures quotes need a Massive key on a paid plan, since only those plans serve quotes. US share
+  quotes need an Alpaca key pair on a plan that serves the consolidated (SIP) feed. With the wrong
+  plan, the vendor refuses the reads and the voter abstains from those votes. A quote from a source
+  with no section is abstained from too.
+- **The watcher.** The voter reads the copy that `engine watch` keeps in `<data_dir>/copy`, and never
+  writes it. While the copy lacks the challenged instruction, the voter waits for the watcher to
+  catch up. With a tenth of the commit window left, it answers inconclusive.
+
+**What a staker risks.** A commitment reserves 10% of the voter's weight until the voter is
+settled. A losing answer loses that 10%. A commitment never revealed loses 1%, so the voter must run
+through the reveal window. `vote_unrevealed` fires when less than a quarter of the window is left. An
+inconclusive answer is never slashed. It is paid only when the vote ends inconclusive with quorum. A
+winning answer shares the losers' slashes, in MONKEY, and its side's share of the bond, in USDC.
+
 ## Alerts
 
 [Alerts](alerts.md#log-watcher) lists each alert with its level. The log of the watcher carries the
@@ -1057,7 +1158,7 @@ This watcher is the first of the paid watchers' parts. It does not:
 
 - challenge false prices or a false state root over the true history on chain;
 - check the input counters without `input_proof` in its config;
-- recompute prices from public sources;
+- recompute prices from public sources beyond the quotes `engine vote` judges;
 - prove a version 2 answer or frame at a `seq` where it holds no other signed record of that epoch;
 - hold a version 1 answer or frame as evidence, since it names no history;
 - check a head older than the latest that `LogHeads` holds;

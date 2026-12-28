@@ -97,6 +97,7 @@ export INPUT_PROOF=0x...       # the launch InputProof: checkpoints.input_proof
 export BOND_ESCROW=0x...       # the launch BondEscrow, which holds challenge bonds for the launch vault's disputes
 export HOLDS=0x...             # the launch CheckpointHolds: cast call $STORE 'holds()(address)'
 export AVAILABILITY=0x...      # the launch Availability: availability.contract
+export PRICE_VOTE=0x...        # the launch PriceVote: price_vote.contract, and [vote] contract for engine vote
 export CANDIDATE=0x...         # the launch operator's candidate account
 export ADMIN_KEY=0x...         # the launch operator's admin key: operator.public_key's address
 export ADMIN_PQ_KEY_ID=0x...   # its ML-DSA-65 key's id: operator.pq_public_key's, jq -r .key_id <its key file>
@@ -206,14 +207,16 @@ account, deploy these in this order:
 6. `FaultProof` for the launch vault;
 7. `InputProof` for the launch vault, with the allowed lag;
 8. `BondEscrow` for the launch vault on real USDC;
-9. `Availability` over the launch vault and the escrow.
+9. `Availability` over the launch vault and the escrow;
+10. `PriceVote` over the launch vault and the escrow.
 
 Plan the addresses with `cast compute-address`. Use the constructor values that these sections give:
 
 - [Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts);
 - [Deploy the rotation contracts](deploy-and-rollback.md#deploy-the-rotation-contracts);
 - [Deploy the bond escrow](deploy-and-rollback.md#deploy-the-bond-escrow);
-- [Deploy the holds and availability challenges](deploy-and-rollback.md#deploy-the-holds-and-availability-challenges).
+- [Deploy the holds and availability challenges](deploy-and-rollback.md#deploy-the-holds-and-availability-challenges);
+- [Deploy the price vote](deploy-and-rollback.md#deploy-the-price-vote).
 
 The launch vault's signer pair is a placeholder until step 11. It must be the keyless `$PLACEHOLDER`
 and `$PLACEHOLDER_PQ` that [Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts)
@@ -236,7 +239,7 @@ They are the tuple `(900,3600,1000,86400,$HOLDS)` from `[vault]` in
 - the planned address of the vault's holds.
 
 The last argument is the list of dispute contracts that the vault names. It holds the launch
-`FaultProof`, `InputProof` and `Availability`, written `"[$FAULT_PROOF,$INPUT_PROOF,$AVAILABILITY]"`.
+`FaultProof`, `InputProof`, `Availability` and `PriceVote`, written `"[$FAULT_PROOF,$INPUT_PROOF,$AVAILABILITY,$PRICE_VOTE]"`.
 Their addresses and the holds' address are planned with the others, so they are known before the
 vault deploys.
 
@@ -363,6 +366,14 @@ from the checkpoint and log-head relayers and the liveness caller:
 [availability]
 contract = "0x..."         # $AVAILABILITY
 relayer = "0x..."          # the publishing relayer the checkpoint endpoint funds
+```
+
+Name the price vote too, so the trading server raises `price_challenged` while a price challenge
+holds one of its checkpoints:
+
+```toml
+[price_vote]
+contract = "0x..."         # $PRICE_VOTE
 ```
 
 Set `[custody.evm.staking]`'s `deployment_block` to the block in which the registry deployed the
@@ -847,6 +858,17 @@ Before opening, check that the operator's watcher is running, as
 runs on a host apart from every trading server, and its config is published for others to run. It
 has followed the launch log from its first instruction. It has raised no `watch_root_mismatch`,
 `watch_head_mismatch`, `watch_head_forged` or `watch_replay_refused`.
+
+Check that the owner's voter is running, as
+[Price challenges](watcher.md#price-challenges) describes. At launch the owner's stake decides the
+price votes, so a vote without the owner's voter can miss its quorum.
+
+`engine vote` runs from the owner's staking key, with the Massive and Alpaca keys it reads history
+with, beside the operator's watcher. Its log shows `the voter follows the price challenges`, and it
+has raised no `vote_failed` for a `read` step.
+
+**The voter's host holds the key that controls the owner's stake.** Anyone who reads that key can
+vote the stake and unstake it. Keep the key file readable by the voter's user alone.
 
 Check also that the publishing relayer, `availability.relayer`, is funded, as
 [Availability challenges](feed-and-custody-failures.md#availability-challenges) describes:

@@ -22,6 +22,7 @@ trading server a node.
 - [Custody RPC providers](#custody-rpc-providers)
 - [Checkpoint endpoint](#checkpoint-endpoint)
 - [Availability challenges](#availability-challenges)
+- [Price challenges](#price-challenges)
 - [The access source](#the-access-source)
 - [How a price exists](#how-a-price-exists)
 
@@ -1070,6 +1071,59 @@ signer, pauses payments and slashes the named member's self-bond, as
 
 **When to escalate.** Tell the owner at once when `availability_unanswered` fires, because a strike
 follows at the deadline.
+
+## Price challenges
+
+Use this procedure when `price_challenged` fires.
+
+Anyone who finds a venue price in the log that the venue's own history does not support can
+challenge it on the `PriceVote` contract. The challenge names one quote of a price instruction
+under a checkpoint the vault holds. It holds that checkpoint and every later one, so payments
+against them wait.
+
+MONKEY stakers decide the challenge by a vote, not the trading server. Each voter commits to a
+hidden answer for 12 hours, then reveals it for 12 hours, at launch. Once the reveal window ends,
+anyone can resolve the vote, and each voter's `engine vote` does. The trading server raises the
+alert from `[price_vote]` and sends nothing to the contract.
+
+An upheld challenge strikes the checkpoint's signing key's epoch, as
+[A checkpoint was struck](incident-response.md#a-checkpoint-was-struck) describes. The strike retires
+the signing key and pauses payments. The next member is promoted. The challenger takes the named
+member's whole self-bond. A rejected or inconclusive vote ends the hold.
+
+1. Find the challenge:
+
+   ```shell
+   cast call $PRICE_VOTE 'challengeOf(uint256)((address,uint64,uint8,uint8,bool,uint64,uint64,uint64,uint16,uint64,uint64,uint64,bytes32,bytes32,address,address,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,(uint64,uint32,string,string,uint64,string)))' <challenge> --rpc-url $RPC
+   ```
+
+   `<challenge>` is the alert's `challenge` field. The answer's third field is the status: `1`
+   while open, `2` once resolved and `3` once closed. The fourth is the outcome: `1` upheld, `2`
+   rejected and `3` inconclusive. The twelfth is when the reveal window ends, in Unix seconds. The
+   last is the quote: its sequence number, market, source, mid, time and futures contract.
+
+2. Check the quote. A challenge claims that the trading server logged a price the venue did not
+   publish. Compare the quote with the venue's published history for its market around its time, and
+   look for a `venue_stale` or `market_no_price` alert from that time. Give what you find to the
+   owner before the vote ends.
+
+3. If the reveal window has ended and the challenge is still open, resolve it:
+
+   ```shell
+   cast send $PRICE_VOTE 'resolve(uint256)' <challenge> --rpc-url $RPC --account <account>
+   ```
+
+   `<account>` is any funded account. The call ends the vote by the revealed weight.
+
+   **Changes the live system.** This is a transaction, and the owner must approve it.
+
+4. If the outcome is upheld, `checkpoint_struck` fires. Follow
+   [A checkpoint was struck](incident-response.md#a-checkpoint-was-struck).
+
+**How to tell it is resolved.** The challenge's status is no longer `1`, and the alert resolves.
+
+**When to escalate.** Tell the owner as soon as the alert fires, because an upheld vote strikes the
+checkpoint and slashes the named member's self-bond.
 
 ## The access source
 

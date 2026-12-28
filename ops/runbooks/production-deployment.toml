@@ -185,6 +185,25 @@ gas_rate = 64 # USDC base units per calldata byte, about $67 a MiB
 [input_proof]
 allowed_lag = 43200 # 12 hours
 
+# `PriceVote`'s constructor (deploy-and-rollback.md, "Deploy the price vote"), after the availability contract: the
+# vote's terms, the bounds its rule sets keep, and its first rule set. The terms are #1677's (owner, 2026-12-09):
+# commit and reveal 12 hours each, a quorum of 20% of total stake, and losers slashed 10%; they cannot change once the
+# contract is deployed. The rule set is the reference window, in seconds either side of a quote's effective time, and
+# each asset class's tolerance in basis points, in the engine's `AssetClass` order (FX, index, commodity, equity, ETF,
+# bond, rates, crypto). The window and crypto's 15 bps are the watcher calibration's (#2129); the other classes'
+# tolerances are interim, each class's `max_divergence_bps`, ETF, bond and rates at equity's. The timelock may set a new
+# rule set within the bounds, and each challenge is judged by the set in force when it opened.
+[price_vote]
+commit = 43200 # 12 hours
+reveal = 43200 # 12 hours
+quorum_bps = 2000 # 20% of total stake
+slash_bps = 1000 # 10% of a losing voter's counted weight
+min_window = 1 # seconds
+max_window = 300 # 5 minutes
+max_tolerance_bps = 500
+window = 30 # seconds either side of the quote's effective time
+tolerance_bps = [5, 10, 10, 10, 10, 10, 10, 15] # FX, index, commodity, equity, ETF, bond, rates, crypto
+
 # The vault's ML-DSA-65 verifier as deployed ("Deploy the contracts", step 2): each part's address and the commit of
 # `main` that built it. A repoint's reviewer builds each part the repoint keeps at the commit recorded here, and
 # each part it deploys at the fix's commit, to compare its code; the repoint then records the parts it deployed

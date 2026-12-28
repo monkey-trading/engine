@@ -22,6 +22,7 @@ This runbook has these sections:
 - [Deploy the rotation contracts](#deploy-the-rotation-contracts)
 - [Deploy the bond escrow](#deploy-the-bond-escrow)
 - [Deploy the holds and availability challenges](#deploy-the-holds-and-availability-challenges)
+- [Deploy the price vote](#deploy-the-price-vote)
 - [Move the registry to the first release](#move-the-registry-to-the-first-release)
 - [First deployment](#first-deployment)
 - [Upgrade to a new release](#upgrade-to-a-new-release)
@@ -1403,6 +1404,65 @@ The launch trading server answers challenges from a relayer of its own, `availab
 which the checkpoint endpoint funds apart from the checkpoint and log-head relayers. Fund it before
 the public opening, as
 [Availability challenges](feed-and-custody-failures.md#availability-challenges) describes.
+
+## Deploy the price vote
+
+Use this procedure for the launch vault only, in step 3 of
+[Move to a new vault](vault-move.md#3-deploy-the-launch-contracts), after the availability contract.
+
+`PriceVote` is the dispute contract through which anyone challenges a logged venue price, and
+through which MONKEY stakers decide the challenge by a vote. Its windows, quorum and slash are fixed
+at deployment. The timelock may later set the rule that voters apply, within the bounds that the
+deployment fixes.
+
+**Changes the live system.** The owner must approve the deployment. The constructor values are in
+`[price_vote]` of [production-deployment.toml](production-deployment.toml).
+
+The vault names the price vote's address among its dispute contracts. The address is therefore
+planned before the vault deploys, and the contract must deploy at it. Its arguments are, in order:
+
+1. `$VAULT`;
+2. `$BOND_ESCROW`;
+3. the terms, `(commit,reveal,quorum_bps,slash_bps)`;
+4. the bounds of the rule, `(min_window,max_window,max_tolerance_bps)`;
+5. the first rule, `(window,[tolerance_bps])`, with the tolerances in the engine's asset class
+   order.
+
+Run the command from `contracts/` in a checkout of the release's commit:
+
+```shell
+forge create src/PriceVote.sol:PriceVote --rpc-url $RPC --account <deployer> --broadcast --constructor-args $VAULT $BOND_ESCROW "(43200,43200,2000,1000)" "(1,300,500)" "(30,[5,10,10,10,10,10,10,15])"
+```
+
+The constructor reverts in these cases:
+
+- `InvalidCommitPeriod` or `InvalidRevealPeriod`, for a window under 60 seconds or over 604,800
+  (7 days);
+- `InvalidQuorum`, for a quorum of 0 or over 10,000 basis points;
+- `InvalidSlash`, for a slash under 100 or over 5,000 basis points;
+- `InvalidWindowBounds`, `InvalidToleranceBound`, `InvalidWindow` or `InvalidTolerance`, for a rule
+  or bounds outside the contract's limits;
+- `WrongVault`, when the escrow names another vault or another token;
+- `NoHolds`, when the vault's store names no holds.
+
+Set `PRICE_VOTE` to the address that the command prints, which must be the planned one, and check
+it:
+
+```shell
+cast call $VAULT 'isDisputeContract(address)(bool)' $PRICE_VOTE --rpc-url $RPC
+cast call $PRICE_VOTE 'escrow()(address)' --rpc-url $RPC
+cast call $PRICE_VOTE 'terms()((uint64,uint64,uint16,uint16))' --rpc-url $RPC
+cast call $PRICE_VOTE 'rulesOf(uint256)((uint32,uint16[8]))' 1 --rpc-url $RPC
+```
+
+The commands print `true`, `$BOND_ESCROW`, and the terms and first rule of
+[production-deployment.toml](production-deployment.toml). **If the contract is at another address,
+deploy the launch vault again.** The vault's dispute contracts are set when it deploys. Only the
+timelock can add one later, after its delay.
+
+Voters run `engine vote` beside `engine watch`, as [Run a watcher](watcher.md) describes. The
+launch trading server needs no relayer for the vote. It only raises `price_challenged` while a
+challenge holds its checkpoint.
 
 ## Move the registry to the first release
 

@@ -16,10 +16,12 @@ use engine_node::flow_report::FlowReportArgs;
 use engine_node::log::{CheckpointDomain, ReplayWorkers, SealChecks};
 use engine_node::{
     AnswerArgs, KDS_BASE_URL, KeyStart, NodeConfig, PqKeyArgs, PublishedLog, PublishedSnapshots, SavedFrames,
-    SentRequest, VerifiedAttestation, VerifyOptions, audit, ensure_signers_verified, init_logging, init_telemetry,
-    load_relayed_collateral, parse_launch_digest, run_dedicated, verify_attestation_files, verify_frames_file,
-    verify_response_files,
+    SentRequest, audit, ensure_signers_verified, init_logging, init_telemetry, parse_launch_digest, run_dedicated,
+    verify_frames_file, verify_response_files,
 };
+
+mod attested;
+use attested::verify;
 
 #[derive(Subcommand)]
 enum Cmd {
@@ -263,6 +265,9 @@ enum Cmd {
     CtWatch(CtWatchArgs),
     /// Follow the operator's log, replay it, and page when a checkpoint the vault accepted does not match it.
     Watch(engine_node::watch::WatchArgs),
+    /// Vote a staker's stake in the price challenges, judging each quote from the watcher's copy of the log and its
+    /// venue's published prices.
+    Vote(engine_node::vote::VoteArgs),
 }
 
 #[derive(Parser)]
@@ -466,32 +471,8 @@ fn main() -> anyhow::Result<()> {
             tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(ct_watch::run(args))
         }
         Cmd::Watch(args) => engine_node::watch::run_blocking(args),
+        Cmd::Vote(args) => engine_node::vote::run_blocking(args),
     }
-}
-
-/// Verifies the attestation file against the release manifest file, on a runtime for the
-/// collateral fetches. See `verify_attestation`'s error cases.
-fn verify(
-    attestation: &std::path::Path,
-    release: &std::path::Path,
-    processor: &Option<String>,
-    (kds, root, collateral): (&str, Option<&std::path::Path>, Option<&str>),
-) -> anyhow::Result<VerifiedAttestation> {
-    let processor = processor.as_deref().context("--processor is required with --attestation")?;
-    let root_pem = root.map(std::fs::read_to_string).transpose()?;
-    let options = VerifyOptions { processor, kds_base: kds, root_pem: root_pem.as_deref(), collateral: None };
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("building the subcommand runtime")
-        .block_on(async {
-            let relayed = match collateral {
-                Some(source) => Some(load_relayed_collateral(source, &options).await?),
-                None => None,
-            };
-            let options = VerifyOptions { collateral: relayed.as_ref(), ..options };
-            verify_attestation_files(attestation, release, &options).await
-        })
 }
 
 #[cfg(test)]

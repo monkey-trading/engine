@@ -63,9 +63,16 @@ impl WatchReader<VaultRpc> {
     /// - EVM custody without its `[custody.evm]` section, fewer than three providers, or `vault` or a client
     ///   does not parse
     pub(crate) fn connect(cfg: &CustodySection, log_heads: Address) -> anyhow::Result<Self> {
+        Self::connect_as(cfg, log_heads, "watch")
+    }
+
+    /// `connect`, its quorum's alerts naming `name`, so another process's reads keep episodes of their own.
+    /// Error cases:
+    /// - as `connect`'s
+    pub(crate) fn connect_as(cfg: &CustodySection, log_heads: Address, name: &'static str) -> anyhow::Result<Self> {
         let evm = cfg.evm.as_ref().context("a watcher reads the chain through [custody.evm]")?;
         let vault: Address = cfg.vault.parse().context("custody.vault")?;
-        let quorum = Quorum::connect(evm, vault)?.named("watch", false);
+        let quorum = Quorum::connect(evm, vault)?.named(name, false);
         Ok(Self { quorum, vault, log_heads, chain_id: cfg.chain_id })
     }
 }
@@ -175,6 +182,7 @@ impl<R: VaultReader + Send + Sync> WatchReader<R> {
 
 mod availability;
 mod proofs;
+mod vote;
 
 #[cfg(test)]
 mod tests;

@@ -33,6 +33,15 @@ the checkpoint until they are published on chain, as
 [Holds and availability challenges](../docs/security-model.md#holds-and-availability-challenges)
 describes.
 
+Anyone can also challenge a price that one of a checkpoint's instructions used. That challenge holds
+the checkpoint while MONKEY stakers vote on the price. At launch, the vote takes 24 hours, as
+[Price challenges](../docs/security-model.md#price-challenges) describes. A held checkpoint pays
+nothing, and neither does any later checkpoint.
+
+A challenge that succeeds strikes the checkpoint's signing key. The store then refuses that key's
+checkpoints whose window has not passed, and every later checkpoint. The vault retires the key and
+pauses payments until the next key's checkpoints pass their window.
+
 To limit what a false checkpoint can pay out in its first day, withdrawals and distribution claims
 against checkpoints younger than a day share a cap. At launch, the cap is a tenth of the vault's
 USDC per rolling 24 hours, and each payment counts against it for 24 to 25 hours. The vault rejects
@@ -64,6 +73,7 @@ deployed on a mainnet or holds real funds yet.
 | `ExitVerifier` | `previewClaim` | The verifier calculates the amount that an account could register as its exit claim, without registering anything. |
 | `MonkeyMinter` | `claimEmissions` | The minter mints the part of an account's proven MONKEY entitlement that it has not yet minted to that account. |
 | `Availability` | `challenge`, `publish`, `strike`, `close` | Anyone challenges a range of a checkpoint's instructions that it cannot get, which holds the checkpoint, and anyone answers by publishing the range. A challenge left unanswered at its deadline strikes the checkpoint's signer epoch. |
+| `PriceVote` | `challenge`, `commit`, `reveal`, `resolve`, `close`, `settle`, `claim` | Anyone challenges a price that one of a checkpoint's instructions used. The challenge holds the checkpoint. MONKEY stakers vote on whether the price was outside its tolerance. A vote that finds it outside strikes the checkpoint's signing key. Voters on the losing side lose part of their stake to the voters on the winning side. |
 | `Staking` | `stake`, `delegate`, `startUnstake`, `completeUnstake` | A staker stakes MONKEY, delegates the stake's votes to operator candidates, and unstakes it after the cooldown. |
 | `Sp1StepVerifier` | `open`, `advance`, `query`, `verified` | A replay dispute opens a session to verify a proof of one step of the engine. The SP1 zero-knowledge virtual machine makes that proof. Anyone submits the proof's parts and its queries, in many transactions: the tests' proof takes 69. A run is a sequence of those transactions from the session's start, each continuing from the state that the one before it gave. The session is verified once one run passes every check, and `verified` answers true only to the session's opener, though the outcome is public. |
 
@@ -98,7 +108,7 @@ the last instruction that the checkpoint covers, and the second prints its 32-by
 | `src/`, custody | [`Vault`](src/Vault.sol) holds the collateral, and [`CheckpointStore`](src/CheckpointStore.sol) records its checkpoints. [`ExitVerifier`](src/ExitVerifier.sol) checks every proof that the vault pays on, with its [`StateTree`](src/StateTree.sol) library, and values the exit's claims. |
 | `src/`, signatures | [`PqVerifier`](src/PqVerifier.sol) checks the ML-DSA-65 half of a hybrid signature, through the vendored verifier in `src/pq/`. |
 | `src/`, MONKEY | [`MonkeyMinter`](src/MonkeyMinter.sol) is the token's only minter, and [`MonkeyToken`](src/MonkeyToken.sol) is the capped token. |
-| `src/`, staking and disputes | [`Staking`](src/Staking.sol) holds staked MONKEY, [`BondEscrow`](src/BondEscrow.sol) holds the bonds that challenges of checkpoints post, and [`FaultProof`](src/FaultProof.sol) proves that an enclave signed two different histories of the log. [`CheckpointHolds`](src/CheckpointHolds.sol) records which checkpoints a dispute holds, and [`Availability`](src/Availability.sol) takes challenges of instructions that a challenger cannot get. |
+| `src/`, staking and disputes | [`Staking`](src/Staking.sol) holds staked MONKEY, [`BondEscrow`](src/BondEscrow.sol) holds the bonds that challenges of checkpoints post, and [`FaultProof`](src/FaultProof.sol) proves that an enclave signed two different histories of the log. [`CheckpointHolds`](src/CheckpointHolds.sol) records which checkpoints a dispute holds. [`Availability`](src/Availability.sol) takes challenges of instructions that a challenger cannot get. [`PriceVote`](src/PriceVote.sol) takes challenges of the prices that the instructions used. MONKEY stakers decide each price challenge by a vote. |
 | `src/`, operator choice | [`OperatorRegistry`](src/OperatorRegistry.sol) registers candidates and names the operator, with [`RegistrationCheck`](src/RegistrationCheck.sol), [`TurnHolding`](src/TurnHolding.sol), [`RegistryLens`](src/RegistryLens.sol) and [`InputRecords`](src/InputRecords.sol). Its [`ReleasePrograms`](src/ReleasePrograms.sol) holds the program hash of each release's replay dispute guest, which the timelock records once. |
 | `src/`, daily turns | [`OperatorSchedule`](src/OperatorSchedule.sol) draws the turns and runs the liveness rule, with [`StandbyCheck`](src/StandbyCheck.sol), [`LogHeads`](src/LogHeads.sol), [`ParameterVote`](src/ParameterVote.sol) and [`GovernanceRecord`](src/GovernanceRecord.sol). |
 | `src/`, seeds | [`SeedSchedule`](src/SeedSchedule.sol), [`SeedRelay`](src/SeedRelay.sol) on Ethereum and [`SeedReceiver`](src/SeedReceiver.sol) give each turn's draw its random seed. |
@@ -115,7 +125,7 @@ the last instruction that the checkpoint covers, and the second prints its 32-by
 | `test/fixtures/` | It holds withdrawal and hybrid signature vectors shared with the engine, ML-DSA-65 vectors, recorded mainnet and Sepolia data for the seed relay, and the SP1 verifier's test vectors and fixture proof in `sp1/`. The tests may read only this directory, `src/pq/f1600/` and the engine's `crates/core/tests/fixtures/`. The engine's fixtures hold the values on which the engine and the contracts must agree, such as the total MONKEY that the emission schedule has released by each time. |
 | `test/pq/` | It holds the vendored verifier's gas probe, and the scripts that measured it on Anvil and Arbitrum. |
 | [`foundry.toml`](foundry.toml) | It holds the compiler and build settings, and its comments give the reason for each. Foundry compiles the vendored verifier through the intermediate representation (IR) pipeline at 1,000,000 optimiser runs, under which the verifier fits the contract size limit of 24,576 bytes. |
-| `snapshots/` | It holds the gas of the hybrid-signature paths, each measured from a cold start, and of the SP1 verifier's transactions. CI compares the tests' gas with these figures. |
+| `snapshots/` | It holds the gas of the hybrid-signature paths, each measured from a cold start, of the SP1 verifier's transactions and of each step of a price vote. CI compares the tests' gas with these figures. |
 
 ## Testing
 
