@@ -1,0 +1,46 @@
+[package]
+name = "sp1-verifier-vectors"
+description = "Holds the on-chain SP1 compressed proof verifier to SP1 6.10's own Rust verifier: writes its generated contracts, its fixtures and its test vectors"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+# Its own workspace, apart from the trading server's: SP1's verifier crates are large dependencies the node never takes.
+[workspace]
+
+[dependencies]
+anyhow = "1"
+bincode = "1"
+hex = "0.4"
+itertools = "0.14"
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tiny-keccak = { version = "2.0.2", features = ["keccak"] }
+sp1-hypercube = "=6.10.0"
+sp1-primitives = "=6.10.0"
+sp1-recursion-executor = "=6.10.0"
+sp1-recursion-machine = "=6.10.0"
+sp1-verifier = "=6.10.0"
+slop-air = "=6.10.0"
+slop-algebra = "=6.10.0"
+slop-basefold = "=6.10.0"
+slop-challenger = "=6.10.0"
+slop-commit = "=6.10.0"
+slop-jagged = "=6.10.0"
+slop-koala-bear = "=6.10.0"
+slop-matrix = "=6.10.0"
+slop-merkle-tree = "=6.10.0"
+slop-multilinear = "=6.10.0"
+slop-poseidon2 = "=6.10.0"
+slop-stacked = "=6.10.0"
+slop-sumcheck = "=6.10.0"
+slop-symmetric = "=6.10.0"
+slop-tensor = "=6.10.0"
+slop-uni-stark = "=6.10.0"
+# Only `prove`, which makes the fixture proofs, takes SP1's prover.
+sp1-sdk = { version = "=6.10.0", features = ["blocking"], optional = true }
+
+[features]
+prove = ["dep:sp1-sdk"]

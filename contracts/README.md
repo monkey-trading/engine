@@ -65,6 +65,7 @@ deployed on a mainnet or holds real funds yet.
 | `MonkeyMinter` | `claimEmissions` | The minter mints the part of an account's proven MONKEY entitlement that it has not yet minted to that account. |
 | `Availability` | `challenge`, `publish`, `strike`, `close` | Anyone challenges a range of a checkpoint's instructions that it cannot get, which holds the checkpoint, and anyone answers by publishing the range. A challenge left unanswered at its deadline strikes the checkpoint's signer epoch. |
 | `Staking` | `stake`, `delegate`, `startUnstake`, `completeUnstake` | A staker stakes MONKEY, delegates the stake's votes to operator candidates, and unstakes it after the cooldown. |
+| `Sp1StepVerifier` | `open`, `advance`, `query`, `verified` | A replay dispute opens a session for a proof of one step of the engine, which the SP1 zero-knowledge virtual machine made. Anyone submits the proof's parts and its queries, in about 70 transactions, and the session is verified once one run of them passes every check. |
 
 For example, a watcher reads the latest checkpoint that a vault holds with `cast`, which comes with
 Foundry:
@@ -103,15 +104,18 @@ the last instruction that the checkpoint covers, and the second prints its 32-by
 | `src/`, seeds | [`SeedSchedule`](src/SeedSchedule.sol), [`SeedRelay`](src/SeedRelay.sol) on Ethereum and [`SeedReceiver`](src/SeedReceiver.sol) give each turn's draw its random seed. |
 | `src/`, sub-accounts | [`SubAccountFactory`](src/SubAccountFactory.sol) deploys a trader's sub-account, a [`SubAccount`](src/SubAccount.sol) clone that pays only its owner. |
 | `src/`, Arbitrum | [`ArbSys`](src/ArbSys.sol) is the interface to Arbitrum's system contract. |
+| `src/sp1/` | [`Sp1StepVerifier`](src/sp1/Sp1StepVerifier.sol) verifies an SP1 6.10 compressed proof directly, with the libraries and stage contracts beside it. `src/sp1/generated/` holds the contracts generated from SP1's own code: the Poseidon2 hash, and the compress machine's shape and constraints. |
+| [`sp1-vectors/`](sp1-vectors/) | It holds the Rust tool that generates `src/sp1/generated/` and the SP1 verifier's fixtures from SP1's own code, and checks them. Its README lists where the verifier departs from SP1's code. |
+| `script/` | It holds the Forge script of the SP1 verifier's development scenario. |
 | `src/pq/` | [`PqKeyStore`](src/pq/PqKeyStore.sol) stores expanded ML-DSA-65 public keys. `src/pq/zknox/` holds `ZKNOX_dilithium65`, ZKNox's ML-DSA-65 verifier from the `mldsa-65` branch of ZKNoxHQ/ETHDILITHIUM at [`4c370bb`](https://github.com/ZKNoxHQ/ETHDILITHIUM/commit/4c370bb). `src/pq/f1600/` holds the Keccak-f[1600] helper that the verifier binds by code hash. Both are vendored unchanged, with their licences. **The vendored verifier is unaudited, so the vault also requires the ECDSA signature.** |
 | `sstore2/`, `InterfaceVerifier/` | They hold the vendored verifier's two dependencies, which sit at the project root so that no remapping is needed. |
 | `test/` | It holds a test file for each contract or area, with unit, fuzz and invariant tests. |
 | `test/helpers/` | It holds shared test bases, a builder for state trees and a helper that signs checkpoints. |
 | `test/mocks/` | It holds stand-ins such as tokens, a contract wallet, an inbox, an `ArbSys`, a vault whose roots for claims anyone sets, and a minter without `emissionsStart()`. |
-| `test/fixtures/` | It holds withdrawal and hybrid signature vectors shared with the engine, ML-DSA-65 vectors, and recorded mainnet and Sepolia data for the seed relay. The tests may read only this directory, `src/pq/f1600/` and the engine's `crates/core/tests/fixtures/`. The engine's fixtures hold the values on which the engine and the contracts must agree, such as the total MONKEY that the emission schedule has released by each time. |
+| `test/fixtures/` | It holds withdrawal and hybrid signature vectors shared with the engine, ML-DSA-65 vectors, recorded mainnet and Sepolia data for the seed relay, and the SP1 verifier's test vectors and fixture proof in `sp1/`. The tests may read only this directory, `src/pq/f1600/` and the engine's `crates/core/tests/fixtures/`. The engine's fixtures hold the values on which the engine and the contracts must agree, such as the total MONKEY that the emission schedule has released by each time. |
 | `test/pq/` | It holds the vendored verifier's gas probe, and the scripts that measured it on Anvil and Arbitrum. |
 | [`foundry.toml`](foundry.toml) | It holds the compiler and build settings, and its comments give the reason for each. Foundry compiles the vendored verifier through the intermediate representation (IR) pipeline at 1,000,000 optimiser runs, under which the verifier fits the contract size limit of 24,576 bytes. |
-| `snapshots/` | It holds the gas of the hybrid-signature paths, each measured from a cold start. CI compares the tests' gas with these figures. |
+| `snapshots/` | It holds the gas of the hybrid-signature paths, each measured from a cold start, and of the SP1 verifier's transactions. CI compares the tests' gas with these figures. |
 
 ## Testing
 

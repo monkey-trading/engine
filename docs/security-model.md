@@ -2373,7 +2373,8 @@ Known limits:
 ## Replay disputes
 
 No dispute contract runs a replay dispute. The engine's code makes the checks that one step of such
-a dispute needs, and each release builds a guest that proves one step.
+a dispute needs, and each release builds a guest that proves one step. A contract verifies the proof
+that decides a step, as [The step proof's verifier](#the-step-proofs-verifier) describes.
 
 A replay dispute settles a checkpoint whose root the published commands do not produce. The two
 sides narrow their disagreement to one command, and then to one step inside that command. A
@@ -2393,6 +2394,30 @@ tree, or that no leaf sits at a key, is therefore checked against the root alone
 A hash commits to the data that it covers, because any change to that data changes the hash. A claim
 therefore commits to its state root and to everything else that the command has kept. The state root
 commits to every leaf.
+
+### The step proof's verifier
+
+The contract `Sp1StepVerifier` checks, on Arbitrum, the proof that decides a step. The proof is a
+compressed proof of the SP1 6.10 zero-knowledge virtual machine. The verifier checks it directly,
+with no pairing-based wrapper, so the check needs no trusted setup.
+
+One check costs about 1.3 billion gas, and an Arbitrum transaction may use at most 32 million. The
+check therefore runs as a session of about 70 transactions, which anyone may send. A session opens
+only for a program that the release record names for the step's release. It verifies only a proof
+that commits the step's statement.
+
+A session keeps a hash of each state of the check that it has reached, and each transaction goes on
+from one of them. A transaction that starts a false branch leaves the true branch able to go on. The
+session is verified once one branch passes every check.
+
+The verifier has these limits:
+
+- It is as sound as SP1's proof system at the parameters that SP1 6.10 sets for compressed proofs:
+  124 queries, with proofs of work.
+- It is a port of SP1's own verifier. Its tests hold it to SP1's code, and the README of
+  [`contracts/sp1-vectors`](../contracts/sp1-vectors/README.md) lists each place where it departs
+  from that code. No third party has audited it.
+- A session that nobody completes stays open. The dispute decides what an unfinished session means.
 
 ### The dispute's horizon
 

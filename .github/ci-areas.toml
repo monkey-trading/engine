@@ -24,7 +24,8 @@
 areas = [
   "contracts", "image", "agent_scripts", "merge_approval", "ci_changes", "snp_host", "prose", "release",
   "rust_sources", "reference_logs_frozen", "cargo_deny",
-  "vault_deposits", "sub_accounts", "daily_rotation", "short_turns", "trace_horizon", "metrics_alerts", "alert_outbox",
+  "vault_deposits", "sub_accounts", "daily_rotation", "short_turns", "trace_horizon", "stark_verifier", "metrics_alerts",
+  "alert_outbox",
   "browser_origin", "dashboard_data", "proxy_protocol", "batch_orders", "ct_watch", "snapshot_restart", "signed_api",
   "production_secrets", "log_heads", "watch", "scenario_tests", "rwa_feeds", "toxicity", "venue_load", "node_load",
   "soak", "recovery_scale", "loss_trigger", "cme_feeds", "share_feeds", "attestation_verifier", "acme",
@@ -968,6 +969,20 @@ paths = ["scripts/check-reference-logs.sh"]
 areas = ["reference_logs_frozen"]
 
 [[rules]]
+# The SP1 proof verifier's differential tool, which checks the generated contracts and the fixtures against SP1's code.
+paths = ["contracts/sp1-vectors/*"]
+areas = ["stark_verifier"]
+
+[[rules]]
+# The SP1 proof verifier, its fixtures and its scenario's script and stand-ins, which its dev scenario deploys and runs.
+paths = [
+  "contracts/src/sp1/*", "contracts/src/IStepVerifier.sol", "contracts/src/IReleasePrograms.sol",
+  "contracts/test/fixtures/sp1/*", "contracts/test/mocks/FirstVerifiedDecides.sol",
+  "contracts/test/mocks/ReleaseProgramsRecord.sol", "contracts/script/Sp1VerifierScenario.s.sol",
+]
+areas = ["contracts", "stark_verifier"]
+
+[[rules]]
 # The scenarios on Anvil deploy the contracts and their mocks; the contracts' own tests stay with the contracts job.
 paths = ["contracts/test/mocks/*"]
 areas = ["contracts", "@anvil", "production_secrets", "log_heads", "watch"]
@@ -979,6 +994,11 @@ areas = ["contracts", "prose"]
 [[rules]]
 paths = ["contracts/test/*"]
 areas = ["contracts"]
+
+[[rules]]
+# The build settings and dependencies, which the SP1 proof verifier compiles under too.
+paths = ["contracts/foundry.toml", "contracts/soldeer.lock"]
+areas = ["contracts", "@anvil", "production_secrets", "log_heads", "watch", "stark_verifier"]
 
 [[rules]]
 paths = ["contracts/*"]
@@ -1015,6 +1035,10 @@ areas = ["short_turns"]
 [[rules]]
 paths = ["scripts/dev-trace-horizon.sh"]
 areas = ["trace_horizon"]
+
+[[rules]]
+paths = ["scripts/dev-stark-verifier.sh"]
+areas = ["stark_verifier"]
 
 [[rules]]
 paths = ["scripts/dev-sub-accounts.sh"]

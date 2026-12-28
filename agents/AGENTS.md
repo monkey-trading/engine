@@ -1659,6 +1659,31 @@ an index: load only the rule whose hint matches the current action.
   Gloas data, which `scripts/seed-relay-fixtures.sh` regenerates; `SeedRelay` takes the fork versions it accepts in
   two lists, Electra's layout (Electra and Fulu) and Gloas's, and proves at each layout's generalized indices. `foundry.toml` enables the
   optimizer, without which the vault exceeds EIP-170's size limit.
+  `src/sp1/Sp1StepVerifier.sol` (#1879) verifies an SP1 6.10 compressed proof directly, with no pairing wrapper, as the
+  replay dispute game's `IStepVerifier` (`src/IStepVerifier.sol`, `src/IReleasePrograms.sol`): `open` takes only a
+  program the release record names for the statement's release (its fourth word) and keeps the statement's SHA-256,
+  which the proof's committed digest must be; anyone then advances a run of the session by transcript parts
+  (`advance`), each through the stage contract of its phase (`src/sp1/Sp1Stages.sol`: the header with the GKR proof's
+  start, the GKR layers, the zerocheck, the jagged commitment, the dense commitment up to its queries), the run's
+  state riding in calldata (`RunStates`) and the session keeping only the keccak-256 of each state it reached, so runs
+  branch and a part a griefer submits never touches an honest run; and checks a complete transcript's 124 queries in
+  any order (`query`, `Sp1QueryStage`), the session verified once a run has checked them all. The libraries port
+  `SP1CompressedVerifier::verify_compressed_with_public_values` and the slop crates' verifiers (`Header`,
+  `LogupGkr`, `GkrFinish`, `Zerocheck`, `Jagged`, `JaggedEval`, `Basefold`, `BasefoldQueries`, `MerkleTcs`,
+  `Sumcheck`, `Multilinear`, `Challenger`, `KoalaBear`, `ProofReader`, `Openings`); `src/sp1/generated/` holds what
+  `contracts/sp1-vectors` generates from SP1's own code (the Poseidon2 contract, the compress machine's shape, its
+  interactions, and its constraints as programs `AirProgram` interprets, in evaluator contracts within EIP-170);
+  `contracts/sp1-vectors`, a Cargo workspace of its own over SP1's verifier crates pinned in its lockfile, also writes
+  `test/fixtures/sp1/` (the primitives' vectors; in `proof/` a file for each of the fixture proof's parts, altered
+  proofs SP1 refuses in `mutations/`, a griefer's header, and `meta.json` with each query transaction's positions and
+  SP1's challenger after each phase) and checks all of it (`cargo run -- check ..`), its README the fixture proof's
+  recipe on the SEV-SNP host, the transactions and gas and the departures from SP1's verifier; the fixture verifies in
+  69 transactions, seven of transcript (the GKR proof seven layers a part) and 62 of two queries each, the most 22.2M
+  gas, each transcript transaction's gas and the most a query transaction takes held to `snapshots/Sp1StepVerifier.json`
+  (`test/sp1/Sp1Verifier.t.sol`); `foundry.toml`'s `gas_limit = "max"` lets a test run a whole verification, and the
+  generated Poseidon2 contract compiles without the optimizer (`sp1-hash` profile); `test/sp1/` and the dev scenario
+  `scripts/dev-stark-verifier.sh` (`script/Sp1VerifierScenario.s.sol`, the stand-ins `test/mocks/FirstVerifiedDecides.sol`
+  and `ReleaseProgramsRecord.sol`).
 - **config/** — node configs. `dev.toml` runs the TEE, custody and feeds as mocks on one machine,
   and checks the clock against public Roughtime servers, citing each server's key source;
   `feeds.provider = "venues"` prices its crypto markets from live venues instead, leaving the others
@@ -2226,6 +2251,9 @@ an index: load only the rule whose hint matches the current action.
   `engine replay --micro-steps --witness` runs it, the refusal's return among them; a rollover that alone passes the
   horizon halts sequencing under Critical `trace_horizon_stalled`; each leg's restart and replay reach the same root,
   and the engine's horizon unit tests run on the same build;
+  `dev-stark-verifier.sh`, the SP1 compressed proof verifier (#1879) on an Anvil of 32-million-gas blocks: the fixture
+  proof's 69 transactions in each of two sessions at once, the second finishing first and deciding through the game's
+  stand-in, and an unregistered program, a statement the proof does not commit and an altered proof refused;
   `dev-short-turns.sh`, the short-turns scenario (#850) on a `short-turns` build, the node binary's own
   start for A, B and C on a chain running on true time with five-minute turns: two boundaries at which
   the turn's member takes the keys by itself, logs `TurnTaken` and its admin key signs while the previous
@@ -2477,7 +2505,7 @@ an index: load only the rule whose hint matches the current action.
   workspaces, under `guest/deny.toml`),
   the contracts' `forge fmt --check` / build /
   test, each job installing the contract dependencies and fetching the pinned solc (by compiling `src/ArbSys.sol`) through `image/retry` (five attempts, a persistent failure still failing the job), the vault deposit and RPC quorum dev scenario with the checkpoint, MONKEY emissions, minter's released emissions and
-  deposit finality scenarios, the MONKEY staking, launch values, operator election, operator's share, stake slashing, bond escrow, staking reads, seed relay, standby and handover dev scenarios, the daily rotation, parameter votes, bug bounty awards, move to a new vault, operator faults, log watcher's proof and availability dev scenarios (`dev-daily-rotation`), the short-turns build's clippy, turn tests and dev scenario (`dev-short-turns`), the short-horizon build's refusal by a production build, clippy and dev scenario (`dev-trace-horizon`), the enclave key
+  deposit finality scenarios, the MONKEY staking, launch values, operator election, operator's share, stake slashing, bond escrow, staking reads, seed relay, standby and handover dev scenarios, the daily rotation, parameter votes, bug bounty awards, move to a new vault, operator faults, log watcher's proof and availability dev scenarios (`dev-daily-rotation`), the short-turns build's clippy, turn tests and dev scenario (`dev-short-turns`), the short-horizon build's refusal by a production build, clippy and dev scenario (`dev-trace-horizon`), the SP1 proof verifier's differential tool's formatting, lints and check and its dev scenario (`dev-stark-verifier`), the enclave key
   lifecycle dev scenario, the signed withdrawal and FIFO dev
   scenario, the exit dev scenario, the API and direct-vault access enforcement dev scenario, the sub-accounts dev scenario
   (`dev-sub-accounts`), the
@@ -2837,6 +2865,12 @@ Run from the repo root:
   `/v1/attestation/collateral` instead of the vendor
 - Contracts, from `contracts/`: `forge soldeer install` (once, fetches the pinned dependencies),
   then `forge fmt --check`, `forge build`, and `forge test`
+- The SP1 verifier's generated contracts and fixtures, from `contracts/sp1-vectors/`, each through the build slot:
+  `cargo run -- generate ..`, `cargo run -- vectors ..`, `cargo run -- parts fixtures/compressed ..`, and
+  `cargo run -- check ..` to check them against SP1's code; its dev scenario: `./scripts/dev-stark-verifier.sh`
+  (needs Anvil, Forge, Cast, `jq`, Python 3 and installed Soldeer dependencies: the fixture proof verified across its
+  transactions in two sessions at once on an Anvil of 32-million-gas blocks, the first to finish deciding, and an
+  unregistered program, an altered statement and an altered proof refused)
 - Alert outbox kill/restart dev scenario: `./scripts/dev-alert-outbox.sh` (needs `python3`,
   `curl`, and `jq`; uses loopback endpoints and private temporary data)
 - Browser-origin dev scenario: `./scripts/dev-browser-origin.sh` (needs `python3`, `curl`, and `jq`; runs a dev node
