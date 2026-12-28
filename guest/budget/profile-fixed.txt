@@ -1,0 +1,53 @@
+samples 1501564
+SELF
+ 14.30% serde_json[f83d641d99c0f89]::ser::format_escaped_str_contents::<&mut alloc::vec::Vec<u8>, serde_json[f83d641d99c0f89]::s
+ 13.07% memcpy
+  5.82% <serde_json[f83d641d99c0f89]::read::SliceRead>::skip_to_escape
+  5.57% core::str::converts::from_utf8
+  4.29% chrono::format::parse::parse_internal::<core::slice::iter::Iter<chrono::format::Item>, &chrono::format::Item>
+  4.26% <embedded_alloc::tlsf::Heap as core::alloc::global::GlobalAlloc>::alloc
+  3.40% <str>::trim_start_matches::<<char>::is_whitespace>
+  3.11% <embedded_alloc::tlsf::Heap as core::alloc::global::GlobalAlloc>::dealloc
+  3.04% <serde_json[f83d641d99c0f89]::read::SliceRead as serde_json[f83d641d99c0f89]::read::Read>::parse_str
+  2.46% memcmp
+  2.35% <<&mut serde_json[f83d641d99c0f89]::ser::Serializer<_, _> as serde_core::ser::Serializer>::collect_str::Adapter<&mut all
+  2.26% <digest::core_api::wrapper::CoreWrapper<sha3::Keccak256Core> as digest::Update>::update::{closure#0}
+  2.22% <&mut serde_json[f83d641d99c0f89]::de::Deserializer<serde_json[f83d641d99c0f89]::read::SliceRead> as serde_core::de::Des
+  1.91% <engine_core::fixed::Fixed as core::str::traits::FromStr>::from_str
+  1.90% chrono::format::scan::number
+  1.72% core::fmt::write
+  1.48% <serde_json[f83d641d99c0f89]::de::MapAccess<_> as serde_core::de::MapAccess>::next_key_seed::has_next_key::<serde_json[f
+  1.39% <chrono::format::parsed::Parsed>::to_naive_date
+  1.27% <serde_json[f83d641d99c0f89]::ser::Compound<&mut alloc::vec::Vec<u8>, serde_json[f83d641d99c0f89]::ser::CompactFormatter
+  0.95% <core::marker::PhantomData<alloc::vec::Vec<engine_core::session::Period>> as serde_core::de::DeserializeSeed>::deseriali
+  0.94% <serde_json[f83d641d99c0f89]::de::Deserializer<serde_json[f83d641d99c0f89]::read::SliceRead>>::parse_integer
+  0.90% <chrono::naive::date::NaiveDate as core::fmt::Debug>::fmt
+  0.77% <serde_json[f83d641d99c0f89]::de::Deserializer<serde_json[f83d641d99c0f89]::read::SliceRead>>::parse_object_colon
+  0.77% compiler_builtins::int::specialized_div_rem::u128_div_rem
+  0.76% <sha3::Keccak256Core as digest::core_api::FixedOutputCore>::finalize_fixed_core
+INCLUSIVE
+100.00% __start
+100.00% main
+ 99.18% <engine_core::witness::Witness>::step_under
+ 55.92% engine_core::witness::state::sparse_engine
+ 55.20% serde_json[f83d641d99c0f89]::de::from_trait::<serde_json[f83d641d99c0f89]::read::SliceRead, engine_core::engine::Engine>
+ 55.20% <<engine_core::engine::Engine as serde_core::de::Deserialize>::deserialize::__Visitor as serde_core::de::Visitor>::visit
+ 52.58% <core::marker::PhantomData<engine_core::tracked::TrackedMap<u32, engine_core::engine::market::MarketState>> as serde_cor
+ 52.14% <&mut serde_json[f83d641d99c0f89]::de::Deserializer<serde_json[f83d641d99c0f89]::read::SliceRead> as serde_core::de::Des
+ 45.90% <engine_core::market::MarketSpec as serde_core::de::Deserialize>::deserialize::<&mut serde_json[f83d641d99c0f89]::de::De
+ 41.59% engine_core::witness::state::check
+ 39.81% <engine_core::engine::Engine>::witness_writes
+ 39.33% <engine_core::engine::Engine>::leaf_updates
+ 32.45% <engine_core::market::MarketSpec as serde_core::ser::Serialize>::serialize::<&mut serde_json[f83d641d99c0f89]::ser::Seri
+ 25.72% core::fmt::write
+ 25.32% <core::marker::PhantomData<engine_core::session::Schedule> as serde_core::de::DeserializeSeed>::deserialize::<&mut serde
+ 21.90% serde_json[f83d641d99c0f89]::ser::format_escaped_str_contents::<&mut alloc::vec::Vec<u8>, serde_json[f83d641d99c0f89]::s
+ 19.45% <serde_json[f83d641d99c0f89]::ser::Compound<&mut alloc::vec::Vec<u8>, serde_json[f83d641d99c0f89]::ser::CompactFormatter
+ 16.47% <serde::private::de::content::ContentDeserializer<serde_json[f83d641d99c0f89]::error::Error> as serde_core::de::Deserial
+ 16.43% <<&mut serde_json[f83d641d99c0f89]::ser::Serializer<_, _> as serde_core::ser::Serializer>::collect_str::Adapter<&mut all
+ 14.53% <serde_json[f83d641d99c0f89]::ser::Compound<&mut alloc::vec::Vec<u8>, serde_json[f83d641d99c0f89]::ser::CompactFormatter
+ 14.43% <serde_json[f83d641d99c0f89]::read::SliceRead as serde_json[f83d641d99c0f89]::read::Read>::parse_str
+ 14.40% <serde_json[f83d641d99c0f89]::ser::Compound<&mut alloc::vec::Vec<u8>, serde_json[f83d641d99c0f89]::ser::CompactFormatter
+ 13.34% memcpy
+ 12.86% <&<chrono::naive::datetime::NaiveDateTime as serde_core::ser::Serialize>::serialize::FormatWrapped<&chrono::naive::datet
+ 12.50% <core::marker::PhantomData<alloc::vec::Vec<engine_core::session::Period>> as serde_core::de::DeserializeSeed>::deseriali

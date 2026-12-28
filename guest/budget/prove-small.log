@@ -1,0 +1,12 @@
+SP1_WORKER_CORE_BUFFER_SIZE=1
+SP1_WORKER_NUM_CORE_WORKERS=2
+SP1_WORKER_NUM_RECURSION_PROVER_WORKERS=4
+SP1_WORKER_NUM_SPLICING_WORKERS=2
+SP1_WORKER_RECURSION_PROVER_BUFFER_SIZE=1
+SP1_WORKER_SPLICING_BUFFER_SIZE=1
+{"input":"<scratch>/out/inputs/kinds/order/250-59-finish.input","program":"0x000618828bb5d184c0a5a2a1dedd859968c0f568a19e96e3f8685c52b6ff4998","setup_s":3.6,"prove_s":471.3,"proof_bytes":1273145,"statement":{"chain_id":0,"game":"0x0000000000000000000000000000000000000000","halt":"0x6070148329f16a489223f5b98a67452953c3289fd2e3c0f8614976d9e676ddb6","input":{"len":856,"root":"0x0f6b3c6eaeaa99ae8371c6abeca8b01681a682f826a0f5e26059db8041020a72"},"lists":["0x518674ab2b227e5f11e9084f615d57663cde47bce1ba168b4c19c7ee22a73d70","0x518674ab2b227e5f11e9084f615d57663cde47bce1ba168b4c19c7ee22a73d70"],"malformed":false,"post":{"continuation":"0x797de690660e4d8dc9b5b7f62a6255abbfefaa35d552feb78498c493ea69277f","root":"0x113bcc6e9146ec91a71004214f14ba35f66325e3225446dc326709ed70d3cadf"},"pre":{"continuation":"0x42476b35f7ce2213206bd7870a055fd164e05128a593cbf11d0d1cc41f08e24e","root":"0x113bcc6e9146ec91a71004214f14ba35f66325e3225446dc326709ed70d3cadf"},"release":"0x0000000000000000000000000000000000000000000000000000000000000000","step":59,"vault":"0x0000000000000000000000000000000000000000","weights":[0,0]}}
+	User time (seconds): 14718.57
+	System time (seconds): 1086.71
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 8:16.20
+	Maximum resident set size (kbytes): 63094320
+-rw-rw-r-- 1 ubuntu ubuntu 1273145 Dec 28 11:26 <scratch>/prove-small.proof

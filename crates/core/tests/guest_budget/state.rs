@@ -10,7 +10,9 @@ use chrono_tz::America::New_York;
 use engine_core::access::AccessPolicy;
 use engine_core::auth::ClientAuth;
 use engine_core::binary::{BinaryParams, BinaryUnderlying, ExpiryKind, MIN_SET_INTERVAL_MS, VolChange};
-use engine_core::bounds::{MAX_FUTURES_CONTRACTS, MAX_MARGIN_BANDS, MAX_QUOTE_SOURCES, MAX_SPREAD_BANDS};
+use engine_core::bounds::{
+    MAX_FUTURES_CONTRACTS, MAX_GRID_GROUPS, MAX_GROUP_MEMBERS, MAX_MARGIN_BANDS, MAX_QUOTE_SOURCES, MAX_SPREAD_BANDS,
+};
 use engine_core::close_spread::CloseSpreadCeiling;
 use engine_core::command::{AdminCommand, Command};
 use engine_core::event::Event;
@@ -18,6 +20,7 @@ use engine_core::listing_bounds::ListingNotice;
 use engine_core::market::{MAX_LISTED_MARKETS, MarketSpec};
 use engine_core::operator_bounds::{NOTICE_MS, ParamsNotice};
 use engine_core::params::ProtocolParams;
+use engine_core::portfolio::{GroupMember, OffsetGroup, PortfolioGrid};
 use engine_core::price::SourceQuote;
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::{MarketId, Millis};
@@ -65,6 +68,14 @@ pub fn build() -> State {
     );
     h.cmd(Command::Admin(AdminCommand::SetCloseSpreadCeilings { ceilings: registry }));
     h.admin(AdminCommand::SetAccessPolicy(AccessPolicy { source: source_key(), max_age_ms: 10 * HOUR_MS }));
+    // BTC, ETH and AAPL are listed; the rest, the binary underlyings first, are crypto markets, then equities on a
+    // calendar at every cap with a futures contract at every cap.
+    let ids: Vec<MarketId> = (0..listed.saturating_sub(3) as MarketId).map(|n| FILL + n).collect();
+    // The equities are named in an offset grid before the activation records it as the launch grid, which a later
+    // notice may only move the shocks of. A member not yet listed counts for nothing until it is.
+    let current = h.engine.params().expect("parameters").clone();
+    let equities = &ids[ids.len().min(underlyings - 2)..];
+    h.operator_admin(AdminCommand::SetParams(ProtocolParams { portfolio_grid: grid(equities), ..current }));
     h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::LATEST });
     // The orders an account may rest at the top volume tier, which its owner's volume reaches (`families`).
     let tiers = h.engine.params().expect("parameters").volume_tiers.clone();
@@ -72,9 +83,6 @@ pub fn build() -> State {
     let benchmark = format!("{:B<width$}", "SOFR", width = engine_core::bounds::MAX_BENCHMARK_NAME_BYTES);
     h.operator_admin(AdminCommand::SetBenchmarkRate { benchmark: benchmark.clone(), annual_bps: 430 });
 
-    // BTC, ETH and AAPL are listed; the rest, the binary underlyings first, are crypto markets, then equities on a
-    // calendar at every cap with a futures contract at every cap.
-    let ids: Vec<MarketId> = (0..listed.saturating_sub(3) as MarketId).map(|n| FILL + n).collect();
     let crypto = h.engine.markets()[&BTC].spec.clone();
     let equity = h.engine.markets()[&AAPL].spec.clone();
     for (n, id) in ids.iter().enumerate() {
@@ -149,6 +157,26 @@ pub fn build() -> State {
     State { h, max_orders, open, strikes }
 }
 
+/// The equities in offset groups of as many members as spread them over the most groups the grid names, each
+/// member loading one and moving 20 bps of its own, so a group holding both sides of its markets offsets them.
+fn grid(equities: &[MarketId]) -> PortfolioGrid {
+    let size = equities.len().div_ceil(MAX_GRID_GROUPS).clamp(2, MAX_GROUP_MEMBERS);
+    let member = |market: &MarketId| GroupMember {
+        market: *market,
+        loading: f("1"),
+        residual_shock_bps: 20,
+        max_residual_shock_bps: 80,
+    };
+    let groups = equities.chunks(size).filter(|chunk| chunk.len() >= 2).take(MAX_GRID_GROUPS).enumerate();
+    let group = |(n, chunk): (usize, &[MarketId])| OffsetGroup {
+        name: format!("G{n:02}"),
+        floor_share_bps: 5_000,
+        max_floor_share_bps: 10_000,
+        members: chunk.iter().map(member).collect(),
+    };
+    PortfolioGrid { groups: groups.map(group).collect() }
+}
+
 /// `template` listed as `id` with every collection at its cap but its calendar and contracts, quoted in sources named
 /// at their cap, financed on the benchmark `benchmark` at its.
 fn at_caps(template: &MarketSpec, id: MarketId, benchmark: &str, ceiling: i64) -> MarketSpec {
@@ -193,6 +221,20 @@ fn open_after(ts: Millis) -> Millis {
     }
 }
 
+/// The command quoting `market` at `mid` from `MAX_QUOTE_SOURCES` sources at `ts`, naming `contract` where the market is
+/// priced from futures.
+pub fn quote_command(market: MarketId, mid: &str, ts: Millis, contract: Option<String>) -> Command {
+    let quotes = (0..MAX_QUOTE_SOURCES)
+        .map(|n| SourceQuote {
+            source: format!("{:V<width$}{n:03}", "SRC", width = engine_core::bounds::MAX_SOURCE_NAME_BYTES - 3),
+            mid: f(mid),
+            ts,
+            contract: contract.clone(),
+        })
+        .collect();
+    Command::Prices { market, quotes }
+}
+
 /// Quotes every market in `markets` at `MID` from `MAX_QUOTE_SOURCES` sources, and the next contract of a market priced
 /// from futures from as many, at the clock. Returns the markets whose quotes were refused for the clock being outside
 /// their hours.
@@ -209,15 +251,7 @@ pub fn quote_all(h: &mut Harness, markets: &[MarketId]) -> Vec<MarketId> {
             if contract.is_none() && !h.engine.markets()[id].spec.contracts.is_empty() {
                 continue;
             }
-            let quotes = (0..MAX_QUOTE_SOURCES)
-                .map(|n| SourceQuote {
-                    source: format!("{:V<width$}{n:03}", "SRC", width = engine_core::bounds::MAX_SOURCE_NAME_BYTES - 3),
-                    mid: f(MID),
-                    ts: h.ts,
-                    contract: contract.clone(),
-                })
-                .collect();
-            let events = h.cmd(Command::Prices { market: *id, quotes });
+            let events = h.cmd(quote_command(*id, MID, h.ts, contract));
             let rejected = |reason: &str| {
                 events.iter().any(|e| matches!(e, Event::PricesRejected { reason: r, .. } if r.contains(reason)))
             };

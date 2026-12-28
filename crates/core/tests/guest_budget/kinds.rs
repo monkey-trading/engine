@@ -112,20 +112,26 @@ fn rollover(accounts: usize) {
 /// the first unit of each kind and the unit of each kind that reads the most entries under `kinds/<case>/`.
 fn kinds(case: &str, mut book: Book, cmd: Command) {
     let ts = book.h.ts;
-    let mut engine = std::mem::replace(&mut book.h.engine, Engine::new());
+    let engine = std::mem::replace(&mut book.h.engine, Engine::new());
     drop(book);
+    units(&format!("kinds/{case}"), engine, ts, cmd);
+}
+
+/// Runs `cmd`, the next command of `engine` at `ts`, unit by unit, and writes the inputs of the first unit of each
+/// kind and the unit of each kind that reads the most entries under `dir`.
+pub fn units(dir: &str, mut engine: Engine, ts: engine_core::types::Millis, cmd: Command) {
     engine.state_root();
     let seq = engine.last_seq().map_or(0, |seq| seq + 1);
     let input = CommandInput::new(Sequenced { seq, ts, cmd }, None);
     let picked = picked(&engine, &input);
     let lead = copy(&engine);
     let mut inputs = Inputs::from_engines(lead, engine, Selection::Sampled(picked));
-    let steps = inputs.command(&input, true, Binding::default()).unwrap_or_else(|e| panic!("{case}: {e}"));
-    assert!(!steps.is_empty(), "{case}: no unit of a kind");
+    let steps = inputs.command(&input, true, Binding::default()).unwrap_or_else(|e| panic!("{dir}: {e}"));
+    assert!(!steps.is_empty(), "{dir}: no unit of a kind");
     for step in &steps {
-        save(&format!("kinds/{case}"), step.name().trim_end_matches(".input"), &step.input, &step.statement);
+        save(dir, step.name().trim_end_matches(".input"), &step.input, &step.statement);
     }
-    println!("GUEST case {case}: {} inputs", steps.len());
+    println!("GUEST case {dir}: {} inputs", steps.len());
 }
 
 /// The first unit of each kind of `input`'s command and the unit of each kind that reads the most entries, the first

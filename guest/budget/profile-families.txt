@@ -1,0 +1,53 @@
+samples 1567885
+SELF
+ 11.92% memcpy
+  7.33% <sha3::Keccak256Core as digest::core_api::FixedOutputCore>::finalize_fixed_core
+  7.01% <alloc::collections::btree::map::BTreeMap<alloy_primitives::bits::fixed::FixedBytes<32usize>, alloc::collections::btree:
+  4.98% compiler_builtins::int::specialized_div_rem::u128_div_rem
+  4.93% engine_core::witness::state::check
+  4.30% serde_json[f83d641d99c0f89]::ser::format_escaped_str_contents::<&mut alloc::vec::Vec<u8>, serde_json[f83d641d99c0f89]::s
+  4.17% memset
+  4.10% <engine_core::engine::Engine>::standing_window
+  3.87% engine_core::witness::state::decided
+  3.79% <embedded_alloc::tlsf::Heap as core::alloc::global::GlobalAlloc>::alloc
+  3.27% memcmp
+  2.78% <embedded_alloc::tlsf::Heap as core::alloc::global::GlobalAlloc>::dealloc
+  2.32% <engine_core::engine::Engine>::price_with::{closure#1}::{closure#0}
+  1.97% <serde_json[f83d641d99c0f89]::read::SliceRead>::skip_to_escape
+  1.90% core::str::converts::from_utf8
+  1.80% engine_core::fixed::mul_div_raw
+  1.52% engine_core::merkle::keccak
+  1.43% <engine_core::engine::Engine>::leaf_updates
+  1.23% core::fmt::write
+  1.12% <serde_json[f83d641d99c0f89]::read::SliceRead as serde_json[f83d641d99c0f89]::read::Read>::parse_str
+  1.07% compiler_builtins::mem::memmove
+  1.03% <engine_core::witness::part::Part>::hash
+  1.03% chrono::format::parse::parse_internal::<core::slice::iter::Iter<chrono::format::Item>, &chrono::format::Item>
+  0.94% <engine_core::fixed::Fixed as core::str::traits::FromStr>::from_str
+  0.90% __divti3
+INCLUSIVE
+100.00% __start
+100.00% main
+ 96.09% <engine_core::witness::Witness>::step_under
+ 52.75% engine_core::witness::state::check
+ 35.84% engine_core::witness::state::sparse_engine
+ 25.31% <engine_core::engine::Engine>::witness_writes
+ 24.54% <engine_core::engine::Engine>::leaf_updates
+ 18.83% engine_core::merkle::keccak
+ 17.60% <engine_core::engine::Engine>::restore_indexes
+ 17.43% serde_json[f83d641d99c0f89]::de::from_trait::<serde_json[f83d641d99c0f89]::read::SliceRead, engine_core::engine::Engine>
+ 17.43% <<engine_core::engine::Engine as serde_core::de::Deserialize>::deserialize::__Visitor as serde_core::de::Visitor>::visit
+ 15.13% <engine_core::engine::Engine>::ensure_hot_indexes
+ 14.57% <engine_core::engine::Engine>::index_all_levels
+ 14.56% <engine_core::engine::Engine>::key_levels
+ 14.56% <engine_core::engine::Engine>::key_levels::{closure#0}
+ 14.34% <engine_core::engine::Engine>::rekey_level
+ 12.68% <core::marker::PhantomData<engine_core::tracked::TrackedMap<u32, engine_core::engine::market::MarketState>> as serde_cor
+ 12.57% <&mut serde_json[f83d641d99c0f89]::de::Deserializer<serde_json[f83d641d99c0f89]::read::SliceRead> as serde_core::de::Des
+ 11.98% memcpy
+ 11.68% <engine_core::witness::part::Part>::hash
+ 11.00% <engine_core::market::MarketSpec as serde_core::de::Deserialize>::deserialize::<&mut serde_json[f83d641d99c0f89]::de::De
+  9.89% core::fmt::write
+  9.47% <engine_core::engine::Engine>::level_keys::{closure#7}
+  9.19% <engine_core::engine::Engine>::price_with
+  9.07% <sha3::Keccak256Core as digest::core_api::FixedOutputCore>::finalize_fixed_core

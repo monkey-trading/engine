@@ -11,6 +11,8 @@
 //!   on the rest, and a unit whose two lists name one family each, on top of the fixed part. The guest does not bound
 //!   a posted list's length, so the dispute game's bound on it sets the worst pair of lists, which this input stands
 //!   for until it is set.
+//! - `active/<case>/`: the first unit and the unit that reads the most entries of each kind, of an order, a crash that
+//!   closes an account out and a rollover, on the same state, for an account that holds a position in every market.
 //! - `kinds/<case>/`: the first unit of each kind of micro-step, and the unit of each kind that reads the most entries,
 //!   of commands that reach the costly phases, on the launch book of `GUEST_BUDGET_ACCOUNTS` accounts (100,000 by
 //!   default).
@@ -21,6 +23,8 @@
 
 mod common;
 
+#[path = "guest_budget/active.rs"]
+mod active;
 #[path = "guest_budget/families.rs"]
 mod families;
 #[path = "guest_budget/kinds.rs"]
@@ -38,6 +42,7 @@ fn the_worst_fixed_part_and_a_pair_of_families() {
     write::tick_input(&mut state.h, "fixed", "tick", Default::default());
     let [first, second] = families::add(&mut state);
     write::tick_input(&mut state.h, "families", "tick", [first.list(), second.list()]);
+    active::write_all(&mut state, &first);
 }
 
 /// The first unit and the unit that reads the most entries of each kind of micro-step of the commands that reach the
