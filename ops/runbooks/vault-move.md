@@ -932,13 +932,20 @@ The restored alpha runs a release of its own configuration, prepared as
    If batch B ran, it calls these, in this order:
 
    ```shell
-   TARGETS="[$REGISTRY,$REGISTRY,$ALPHA_VAULT,$MINTER]"
-   VALUES="[0,0,0,0]"
+   PROGRAMS=$(cast call $REGISTRY 'releasePrograms()(address)' --rpc-url $RPC)
+   TARGETS="[$REGISTRY,$REGISTRY,$ALPHA_VAULT,$PROGRAMS,$MINTER]"
+   VALUES="[0,0,0,0,0]"
    PAYLOADS="[$(cast calldata 'setCustody(address,address)' $ALPHA_VAULT $ALPHA_SCHEDULE),$(cast calldata \
      'installOperator(address,address,bytes32,bytes,bytes32)' <alpha candidate> <alpha admin key> \
      <alpha admin pq key id> <alpha digest> <alpha config hash>),$(cast calldata 'setCurrentRelease(bytes,bytes32)' <alpha digest> <alpha config hash>),$(cast \
+     calldata 'recordProgram(bytes,bytes32,bytes32)' <alpha digest> <alpha config hash> <alpha program>),$(cast \
      calldata 'setVault(address)' $ALPHA_VAULT)]"
    ```
+
+   `<alpha program>` is the program hash that the alpha release manifest's `[guest]` table names. The
+   `recordProgram` call changes nothing when the release already has its program, so it is safe to
+   include, as [Record the release's guest](deploy-and-rollback.md#record-the-releases-guest)
+   describes.
 
    If B has not run, leave out the first and the last call. Execute the batch once the alpha's drawn
    turns have ended: before then, `installOperator` reverts with `TurnsPending`.
@@ -949,10 +956,11 @@ The restored alpha runs a release of its own configuration, prepared as
    cast call $REGISTRY 'operatorInEffect()((address,address,bytes32,bytes32,uint64))' --rpc-url $RPC
    cast call $ALPHA_VAULT 'currentRelease()(bytes32)' --rpc-url $RPC
    cast call $MINTER 'vault()(address)' --rpc-url $RPC
+   cast call $PROGRAMS 'programOf(bytes32)(bytes32)' $(cast keccak $(cast concat-hex <alpha digest> <alpha config hash>)) --rpc-url $RPC
    ```
 
    The first command names `<alpha admin key>`, and its fourth field, the release, equals the second
-   command's output. The third command prints `$ALPHA_VAULT`.
+   command's output. The third command prints `$ALPHA_VAULT`, and the fourth prints `<alpha program>`.
 
 3. The alpha's restored release runs in a new generation. Boot its trading server with `new-key`,
    and verify its attestation. Deploy its ML-DSA-65 key's blob. Then have the timelock call

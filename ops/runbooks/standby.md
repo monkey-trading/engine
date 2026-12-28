@@ -465,17 +465,27 @@ operator's admin key, and the people who can sign the timelock calls.
    4's `setSigner`, and execute it first.
 
    ```shell
-   TARGETS="[$REGISTRY,$VAULT]"
-   VALUES="[0,0]"
+   PROGRAMS=$(cast call $REGISTRY 'releasePrograms()(address)' --rpc-url $RPC)
+   TARGETS="[$REGISTRY,$VAULT,$PROGRAMS]"
+   VALUES="[0,0,0]"
    PAYLOADS="[$(cast calldata 'installOperator(address,address,bytes32,bytes,bytes32)' \
      <candidate> <admin key> <admin pq key id> <fallback digest> <fallback config hash>),$(cast calldata \
-     'setCurrentRelease(bytes,bytes32)' <fallback digest> <fallback config hash>)]"
+     'setCurrentRelease(bytes,bytes32)' <fallback digest> <fallback config hash>),$(cast calldata \
+     'recordProgram(bytes,bytes32,bytes32)' <fallback digest> <fallback config hash> <fallback program>)]"
    ```
 
    `<candidate>` is the fallback's candidate address, `<admin key>` is its admin key's address, and
    `<admin pq key id>` is the id of its admin key's ML-DSA-65 key, `jq -r .key_id <its key file>`.
    `<fallback digest>` is the fallback release's launch measurement, and `<fallback config hash>` is
    its configuration's SHA-256.
+
+   `<fallback program>` is the program hash that the fallback release
+   manifest's `[guest]` table names. Without it, the fallback boots with no guest recorded, and
+   `release_program_missing` fires until a separate `recordProgram` call clears a full timelock
+   delay.
+
+   The call changes nothing when the release already has its program, as
+   [Record the release's guest](deploy-and-rollback.md#record-the-releases-guest) describes.
 
    Before you schedule the batch, confirm that the fallback's release belongs to no other
    candidate:
@@ -522,10 +532,11 @@ operator's admin key, and the people who can sign the timelock calls.
    cast call $REGISTRY 'operatorInEffect()((address,address,bytes32,bytes32,uint64))' --rpc-url $RPC
    cast call $VAULT 'currentRelease()(bytes32)' --rpc-url $RPC
    cast call $VAULT 'syncedRelease()(bytes32)' --rpc-url $RPC
+   cast call $PROGRAMS 'programOf(bytes32)(bytes32)' $(cast call $VAULT 'currentRelease()(bytes32)' --rpc-url $RPC) --rpc-url $RPC
    ```
 
    The first command names the new key pair. Its fourth field, the release, equals the output of the
-   second and third commands. `curl -sf $API/v1/operator | jq .operator` shows the new key from the
+   second and third commands. The fourth command prints `<fallback program>`. `curl -sf $API/v1/operator | jq .operator` shows the new key from the
    effective time.
 
    The installation leaves the failed operator's candidacy listed and approved. To upgrade once
