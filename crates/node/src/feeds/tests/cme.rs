@@ -409,24 +409,12 @@ fn spawn_cme(
     timing: Timing,
     tx: tokio::sync::mpsc::Sender<Request>,
 ) -> JoinHandle<anyhow::Result<()>> {
-    let conn = VenueConnection {
-        venue: Venue::Cme,
-        url: stand_in.stream_url.clone(),
-        api_key_env: None,
-        api_key_secret: None,
-        oauth: None,
-        key_pair: None,
-        warm: None,
-        stamp_margin: None,
-        symbols: symbols
-            .iter()
-            .map(|(market, symbol, contract)| VenueSymbol {
-                market: *market,
-                symbol: (*symbol).into(),
-                contract: contract.map(Into::into),
-            })
-            .collect(),
-    };
+    let symbols = symbols.iter().map(|(market, symbol, contract)| VenueSymbol {
+        market: *market,
+        symbol: (*symbol).into(),
+        contract: contract.map(Into::into),
+    });
+    let conn = VenueConnection::public(Venue::Cme, stand_in.stream_url.clone(), symbols.collect());
     let credentials = Credentials::OAuth(stand_in.client(tls, timing.timeout));
     tokio::spawn(venue::run(conn, credentials, timing, tls.client.clone(), tx))
 }
@@ -443,15 +431,8 @@ async fn start_massive(node: &Node, tls: &TlsFront) -> Vec<AbortHandle> {
         contract: Some(contract.into()),
     });
     let conn = VenueConnection {
-        venue: Venue::Massive,
-        url: format!("{url}/futures"),
         api_key_env: Some("VENDOR_API_KEY".into()),
-        api_key_secret: None,
-        oauth: None,
-        key_pair: None,
-        warm: None,
-        stamp_margin: None,
-        symbols: symbols.to_vec(),
+        ..VenueConnection::public(Venue::Massive, format!("{url}/futures"), symbols.to_vec())
     };
     let credentials = Credentials::ApiKey(key(KEY));
     let feed = tokio::spawn(venue::run(conn, credentials, fast(WAIT), tls.client.clone(), node.tx.clone()));
