@@ -701,6 +701,11 @@ The age of a price is therefore measured and limited on the enclave's monotonic 
 - A quote is processed only within `feeds.venues.max_delay` of the newest ping that had been
   answered when the quote was read. This holds whether the host held the quote back on the network,
   or held back the trading server by stalling its disk or its processor.
+- A venue that writes a reply ahead of quotes it has already queued breaks that order. Massive's
+  futures feed does so, as the known limits below describe. A connection to it therefore has a stamp
+  margin, `stamp_margin`, of 2 seconds. A quote timestamped more than the margin before the newest
+  answered ping went out, by the trading server's clock, ends the connection, with every quote
+  queued behind it. The trading server then connects again.
 - Sequenced time keeps pace with monotonic time whatever the trading server's clock does, falling
   behind by at most 10 milliseconds per second. After a restart, the trading server timestamps
   nothing and drops venue quotes for a time. It waits until sequenced time, advancing at that pace
@@ -723,6 +728,10 @@ A quote that sets the price at which an order is executed was therefore sent by 
 about `max_delay` plus `max_age_ms` earlier. Under the production values of 2 seconds and 1 second,
 that is 3 seconds, whatever the host clock reads and however the host delays the network. A book
 that a venue has stopped updating can be priced for longer, as the limits below describe.
+
+On a connection with a stamp margin, that limit is longer by the margin: 5 seconds on Massive's
+futures feed. The margin is judged on the trading server's clock, so a host that moves the clock back
+lengthens it by as much.
 
 Known limits:
 
@@ -800,8 +809,19 @@ Known limits:
   which is past the trading server's 10-second ping timeout, it left more pings unanswered. Quotes
   after its replies were then timestamped up to 38 seconds before their pings.
 - That connection carried about 140 KB of quotes a second. Measured minutes before it, the contracts
-  that the trading server reads carried about 16 KB a second, and held their order in every test. On a
-  busier futures connection, the limit on a quote's age may be short by more than a second.
+  that the trading server reads carried about 16 KB a second, and held their order in every test.
+- A Massive futures connection therefore drops a quote timestamped more than its 2-second stamp
+  margin before the newest answered ping went out, and ends, under `venue_quote_overtaken`. No
+  configuration may set a margin under 1.5 seconds. Honest quotes lag their timestamps by less: up
+  to 1.2 seconds on Massive's forex feed, whose timestamps are whole seconds, and up to 0.6 seconds
+  on its futures feed.
+- Pings still re-date Massive's futures books. On 2026-12-28, the contracts that price US30, JP225,
+  XAU-USD, XAG-USD and WTI went more than a second without a quote for 23% to 46% of a three-minute
+  window. Without re-dating, those markets would have had no price for that time.
+- A reply that overtakes queued quotes by no more than the margin re-dates a book by at most the
+  margin. A kept quote may be that much older than the limit says, too. A reply that overtakes them
+  by more re-dates the books it finds quiet once. The engine can hold those books for up to
+  `max_age_ms`, until the first quote after that reply ends the connection.
 - Massive's stock feed has not been measured, because the account used for the measurements has no
   access to it.
 - A connection held back for longer may be closed. Alpaca closed one that was held back for 120

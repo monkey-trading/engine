@@ -28,7 +28,10 @@
 //!
 //! This rests on a venue writing its pong behind what it produced before reading the ping. That was
 //! measured on Coinbase, Kraken, Bitstamp and Alpaca, and on Massive's forex feed and its futures feed
-//! for the contracts read here, but not on Massive's stock feed (`docs/security-model.md`).
+//! for the contracts read here, but not on Massive's stock feed (`docs/security-model.md`). On a busier
+//! futures connection held far behind, Massive wrote pongs ahead of quotes it had queued, so that
+//! connection keeps re-dating within its stamp margin and ends at the first quote past it (see
+//! `overtaken`).
 //! Massive's and Alpaca's documentation says nothing of pings, heartbeats or quote cadence, so for
 //! them the proof of life is the RFC 6455 pong itself (their connections stay up on it). Only those
 //! five venues' connections re-date books. Coinbase Exchange's order was measured too, but its
