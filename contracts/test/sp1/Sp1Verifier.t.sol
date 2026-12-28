@@ -306,6 +306,32 @@ contract Sp1VerifierRefusalsTest is Sp1VerifierHarness {
         verifier.query(session, "", new uint256[](0), "");
     }
 
+    /// @notice A state one session reached cannot continue or finish another, even one opened for another statement
+    ///         under the same program: runs are kept apart by session, not by state alone.
+    function test_aStateOneSessionReachedDoesNotContinueAnother() public {
+        bytes memory other = statement;
+        other[300] = bytes1(uint8(other[300]) ^ 1);
+        uint256 a = verifier.open(program, statement);
+        uint256 b = verifier.open(program, other);
+        bytes[] memory parts = _transcript();
+        (uint256 phase, bytes memory state,) = _advance(a, Sp1Phases.HEADER, "", parts[0]);
+        bytes32 key = keccak256(abi.encode(phase, state));
+        vm.expectRevert(abi.encodeWithSelector(Sp1StepVerifier.StateNotReached.selector, b, key));
+        verifier.advance(b, phase, state, parts[1]);
+        // The first session's complete transcript is no way to finish the second.
+        bytes memory queries = _runTranscript(a, false);
+        (uint256[] memory positions, bytes memory openings) = _queryGroup(0);
+        key = keccak256(abi.encode(Sp1Phases.QUERIES, queries));
+        vm.expectRevert(abi.encodeWithSelector(Sp1StepVerifier.StateNotReached.selector, b, key));
+        verifier.query(b, queries, positions, openings);
+    }
+
+    function test_queryOnAnUnknownSessionIsRefused() public {
+        (uint256[] memory positions, bytes memory openings) = _queryGroup(0);
+        vm.expectRevert(abi.encodeWithSelector(Sp1StepVerifier.UnknownSession.selector, 7));
+        verifier.query(7, "", positions, openings);
+    }
+
     function test_unknownSessionIsRefused() public {
         vm.expectRevert(abi.encodeWithSelector(Sp1StepVerifier.UnknownSession.selector, 7));
         verifier.advance(7, Sp1Phases.HEADER, "", _part("header"));
