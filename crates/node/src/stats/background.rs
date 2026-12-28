@@ -107,6 +107,8 @@ pub(super) enum Point {
     Checked,
     /// An encode is counted and not yet queued.
     Counted,
+    /// A command is queued, and its sender not yet returned.
+    Queued,
 }
 
 #[cfg(test)]
@@ -117,7 +119,9 @@ impl Reader {
     fn reached(&self, point: Point) {
         let probe = self.probe.lock().unwrap_or_else(PoisonError::into_inner).clone();
         if let Some(probe) = probe {
-            probe(point, self.admission.try_lock().is_err());
+            // Taken before the probe runs, so a probe that holds its thread does not hold admission with it.
+            let held = self.admission.try_lock().is_err();
+            probe(point, held);
         }
     }
 
@@ -133,8 +137,15 @@ impl Reader {
             #[cfg(test)]
             self.reached(Point::Counted);
         }
+        // A command is counted before it is queued too, so the worker, which counts it once applied, is never
+        // ahead of `sent`.
+        self.sent.fetch_add(u64::from(command), Ordering::Relaxed);
         let sent = self.jobs.send(job).is_ok();
-        self.sent.fetch_add(u64::from(sent && command), Ordering::Relaxed);
+        #[cfg(test)]
+        if command {
+            self.reached(Point::Queued);
+        }
+        self.sent.fetch_sub(u64::from(command && !sent), Ordering::Relaxed);
         self.encodes.fetch_sub(usize::from(encode && !sent), Ordering::AcqRel);
         sent
     }
@@ -224,7 +235,11 @@ impl Background {
     /// Commands handed over that the worker has not applied yet.
     #[cfg(test)]
     pub(super) fn behind(&self) -> u64 {
-        self.sent.load(Ordering::Relaxed) - self.applied.load(Ordering::Relaxed)
+        // `applied` first: a command is counted in `sent` before it is queued, and the worker counts it in
+        // `applied`, with release, only once it has received it, so a later `sent` is at least an earlier
+        // `applied`. The subtraction saturates all the same, so a test reading the counts cannot panic.
+        let applied = self.applied.load(Ordering::Acquire);
+        self.sent.load(Ordering::Relaxed).saturating_sub(applied)
     }
 
     /// Scans requested whose results are not yet taken.
@@ -302,7 +317,7 @@ fn run(
                 // The copy never computes a root, the only thing that drains the engine's record of
                 // changed keys, so it is dropped here or it grows for the life of the process.
                 engine.discard_changed_keys();
-                applied.fetch_add(1, Ordering::Relaxed);
+                applied.fetch_add(1, Ordering::Release);
                 if let Some(folding) = fold.as_mut() {
                     let folded = logged
                         .context("a command came with no link")
