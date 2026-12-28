@@ -1,5 +1,6 @@
-//! Altered copies of a fixture proof, each one value changed, which SP1's own verifier refuses, written as the parts
-//! that differ from the honest proof's, for the contracts' tests to hold the on-chain verifier to the same verdict.
+//! Altered copies of a fixture proof, each changing one value or the few that only together reach one check, which
+//! SP1's own verifier refuses, written as the parts that differ from the honest proof's, for the contracts' tests to
+//! hold the on-chain verifier to the same verdict.
 //! Also the griefer's header: an honest header with another main commitment and a proof of work ground again for
 //! it, which the header's phase accepts and no valid continuation follows.
 
@@ -8,7 +9,8 @@ use std::borrow::BorrowMut;
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use slop_algebra::AbstractField;
-use slop_challenger::GrindingChallenger;
+use slop_challenger::{FieldChallenger, GrindingChallenger, VariableLengthChallenger};
+use slop_sumcheck::partially_verify_sumcheck_proof;
 use sp1_recursion_executor::{RECURSIVE_PROOF_NUM_PV_ELTS, RecursionPublicValues};
 use sp1_verifier::compressed::SP1CompressedVerifier;
 
@@ -43,8 +45,48 @@ fn chip_with_height(p: &mut Compressed) -> &mut sp1_hypercube::ChipOpenedValues<
         .expect("a chip has a height")
 }
 
-/// One value changed in each part of the proof, with the signature of the error the on-chain verifier refuses it with,
-/// in the first part it changes: the check that value first fails.
+/// Observes extension elements as SP1's sumcheck observes a round polynomial.
+fn observe_exts(c: &mut crate::trace::Challenger, es: &[EF]) {
+    VariableLengthChallenger::<F, [F; 8]>::observe_constant_length_extension_slice::<EF>(c, es);
+}
+
+/// The jagged evaluation's sumcheck with its last round polynomial changed to another of the same sum, its last
+/// challenge drawn again from SP1's transcript and its evaluation the new polynomial's there: a sumcheck that checks
+/// out and ends at a value the jagged polynomial does not take.
+fn jagged_evaluation_off(p: &mut Compressed) {
+    let mut c = crate::trace::challenger_before_jagged(p).expect("SP1 verifies the fixture through its zerocheck");
+    let ep = &p.proof.evaluation_proof;
+    // The jagged reduction's transcript before the evaluation, as `JaggedPcsVerifier::verify_trusted_evaluations`
+    // keeps it: the column point, then the reduction's sumcheck.
+    let columns: usize = ep.row_counts_and_column_counts.iter().flat_map(|r| r.iter().map(|&(_, n)| n)).sum();
+    for _ in 0..columns.next_power_of_two().ilog2() {
+        let _: EF = c.sample_ext_element();
+    }
+    let rounds = ep.sumcheck_proof.univariate_polys.len();
+    partially_verify_sumcheck_proof(&ep.sumcheck_proof, &mut c, rounds, 2).expect("the fixture's sumcheck checks out");
+    // `JaggedEvalSumcheckConfig::jagged_evaluation`: the claimed sum, then the sumcheck's rounds.
+    let s = &mut p.proof.evaluation_proof.jagged_eval_proof.partial_sumcheck_proof;
+    c.observe_ext_element(s.claimed_sum);
+    let n = s.univariate_polys.len();
+    observe_exts(&mut c, &s.univariate_polys[0].coefficients);
+    for poly in &s.univariate_polys[1..n - 1] {
+        let _: EF = c.sample_ext_element();
+        observe_exts(&mut c, &poly.coefficients);
+    }
+    let _: EF = c.sample_ext_element();
+    let last = &mut s.univariate_polys[n - 1];
+    // p(0) + p(1) = 2 c0 + c1 + c2, kept.
+    last.coefficients[1] -= EF::one();
+    last.coefficients[2] += EF::one();
+    observe_exts(&mut c, &last.coefficients);
+    let alpha: EF = c.sample_ext_element();
+    // The point's first coordinate is the last challenge drawn.
+    *s.point_and_eval.0[0] = alpha;
+    s.point_and_eval.1 = last.eval_at_point(alpha);
+}
+
+/// One value changed in each part of the proof, or the few that only together reach one check, with the signature of
+/// the error the on-chain verifier refuses it with, in the first part it changes: the check the change first fails.
 const MUTATIONS: &[Mutation] = &[
     ("publicValue", "PublicValuesDigestMismatch()", |p| bump(&mut p.proof.public_values[3])),
     ("vkPath", "InvalidVkey()", |p| bump(&mut p.vk_merkle_proof.path[0][0])),
@@ -87,6 +129,7 @@ const MUTATIONS: &[Mutation] = &[
     ("jaggedExpectedEval", "JaggedEvalProofVerificationFailed()", |p| {
         bump_ext(&mut p.proof.evaluation_proof.expected_eval)
     }),
+    ("jaggedEvaluation", "JaggedEvaluationFailed()", jagged_evaluation_off),
     ("jaggedEvalSumcheck", "SumcheckRoundInconsistency()", |p| {
         bump_ext(
             &mut p.proof.evaluation_proof.jagged_eval_proof.partial_sumcheck_proof.univariate_polys[9].coefficients[2],
@@ -105,6 +148,25 @@ const MUTATIONS: &[Mutation] = &[
         bump(&mut p.proof.evaluation_proof.pcs_proof.basefold_proof.batch_grinding_witness)
     }),
     ("powWitness", "Pow()", |p| bump(&mut p.proof.evaluation_proof.pcs_proof.basefold_proof.pow_witness)),
+    ("componentTreeRoot", "InconsistentCommitmentShape()", |p| {
+        let o =
+            &mut p.proof.evaluation_proof.pcs_proof.basefold_proof.component_polynomials_query_openings_and_proofs[0];
+        bump(&mut o.proof.merkle_root[0]);
+    }),
+    ("friTreeRoot", "InconsistentCommitmentShape()", |p| {
+        bump(
+            &mut p.proof.evaluation_proof.pcs_proof.basefold_proof.query_phase_openings_and_proofs[4].proof.merkle_root
+                [0],
+        )
+    }),
+    // Both halves of one query's pair in a folding round: whichever is the query's own side no longer holds the value
+    // the round before folded to.
+    ("friOwnValue", "QueryValueMismatch()", |p| {
+        let row =
+            p.proof.evaluation_proof.pcs_proof.basefold_proof.query_phase_openings_and_proofs[3].values.as_mut_slice();
+        bump(&mut row[8 * 10]);
+        bump(&mut row[8 * 10 + 4]);
+    }),
     ("componentRow", "RootMismatch()", |p| {
         let o =
             &mut p.proof.evaluation_proof.pcs_proof.basefold_proof.component_polynomials_query_openings_and_proofs[1];
