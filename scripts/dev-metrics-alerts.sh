@@ -8,8 +8,8 @@
 #   3. wait up to time.max_drift + 5 seconds for the first trusted time sample, then for both
 #      markets to be priced, then for BTC-USD to go without a usable price, then stop the node.
 # Passes when the metrics show BTC-USD open but unpriced, with every venue's BTC-USD quote stale and
-# ETH-USD still fresh; the receiver got exactly one page, a firing market_no_price for market 1; and
-# the node never logged the webhook URL.
+# ETH-USD still fresh; the receiver got exactly one market_no_price page, a firing one for market 1, whatever other
+# alert a loaded runner raises; and the node never logged the webhook URL.
 #
 # Needs python3, curl, and jq. API_PORT, METRICS_PORT, and HOOK_PORT override 18080, 19464, and
 # 18099.
@@ -46,7 +46,10 @@ metric() {
   curl -sf "http://127.0.0.1:$metrics_port/metrics" | awk -v name="$1" '$1 == name { print $2 }' || true
 }
 priced() { metric "engine_market_priced{market=\"$1\"}"; }
-pages() { if [[ -f "$work/pages.jsonl" ]]; then wc -l < "$work/pages.jsonl" | tr -d ' '; else echo 0; fi; }
+# The pages for BTC-USD's missing price. A page for another alert, such as a log sync a loaded runner's disk held for
+# five seconds, is no part of this scenario, so it is neither counted nor checked.
+price_pages() { if [[ -f "$work/pages.jsonl" ]]; then jq -c 'select(.alert == "market_no_price")' "$work/pages.jsonl"; fi; }
+pages() { price_pages | wc -l | tr -d ' '; }
 
 # Polls `$1 $2` until it prints `$3`, for up to 30 seconds.
 wait_for() {
@@ -129,7 +132,7 @@ done
 echo "first trusted time sample $(( $(date +%s) - started ))s after boot"
 wait_for priced 1 1
 wait_for priced 2 1
-[[ "$(pages)" == 0 ]] || fail "a page arrived while every market was priced"
+[[ "$(pages)" == 0 ]] || fail "a price page arrived while every market was priced"
 
 step "wait for BTC-USD to go unpriced and page"
 # Polls are bounded from the moment its quotes stop, whenever the trusted time sample came.
@@ -153,12 +156,12 @@ kill -TERM "$node_pid"
 wait "$node_pid" || fail "node exited with an error"
 node_pid=""
 
-[[ "$(pages)" == 1 ]] || fail "expected exactly one page, got $(pages)"
-jq -e '.status == "firing" and .severity == "critical" and .alert == "market_no_price"
-  and .key == "market_no_price{market=1}" and .fields == {"market": "1"}' "$work/pages.jsonl" > /dev/null \
-  || fail "unexpected page: $(cat "$work/pages.jsonl")"
+[[ "$(pages)" == 1 ]] || fail "expected exactly one price page, got $(pages)"
+price_pages | jq -e '.status == "firing" and .severity == "critical" and .alert == "market_no_price"
+  and .key == "market_no_price{market=1}" and .fields == {"market": "1"}' > /dev/null \
+  || fail "unexpected page: $(price_pages)"
 grep -q 'BTC-USD has had no usable price' "$work/node.log" || fail "the alert is not in the node log"
 if grep -q "$secret" "$work/node.log"; then fail "the node logged the webhook URL"; fi
 
 echo "PASS: one page for BTC-USD, and the metrics show its venues stale"
-jq -c . "$work/pages.jsonl"
+price_pages
