@@ -86,7 +86,7 @@ pub(super) fn sparse_engine(
     // A CFD position and a bet share the position leaf, which the account leaf counts across both, so each must name
     // a market of its own kind; an account's levels and open times are leaves of its positions; and a levels leaf binds
     // every field only in the forms the engine keeps (`levels_bound`). The witness gives no other entries.
-    let binary = |market: &MarketId| (*engine.markets).get(market).is_some_and(|held| held.spec.binary.is_some());
+    let binary = |market: &MarketId| (*engine.markets).get(market).is_some_and(|held| held.spec.is_binary());
     for acct in (*engine.accounts).values() {
         let cfd = |market: &MarketId| *market != NOTES_MARKET && !binary(market);
         let misplaced = !acct.positions.keys().all(cfd) || !acct.binaries.keys().all(binary);

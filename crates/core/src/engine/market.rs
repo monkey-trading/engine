@@ -314,15 +314,17 @@ impl Engine {
         let ids: Vec<MarketId> = self
             .markets
             .iter()
+            // A market holding no quote that old reads nothing of its spec.
             .filter(|(_, market)| {
-                let schedule = &market.spec.schedule;
-                let window = market.spec.price_rules.max_age_ms;
-                market.holds_quotes_to(last_now)
-                    && if bounded && now - last_now > window {
+                market.holds_quotes_to(last_now) && {
+                    let schedule = &market.spec.schedule;
+                    let window = market.spec.price_rules.max_age_ms;
+                    if bounded && now - last_now > window {
                         !(schedule.open_throughout(last_now, last_now + window) && schedule.is_open(now))
                     } else {
                         !schedule.open_throughout(last_now, now)
                     }
+                }
             })
             .map(|(id, _)| *id)
             .collect();

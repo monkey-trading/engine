@@ -36,3 +36,32 @@ fn a_changed_spec_encodes_as_changed_and_not_as_given() {
 fn encoded(json: &str, quote_currency: QuoteCurrency) -> LazySpec {
     LazySpec::encoded(json.as_bytes().into(), quote_currency)
 }
+
+#[test]
+fn whether_a_spec_names_a_binary_reads_from_its_json_as_from_the_spec() {
+    let plain = (*Harness::new().engine.markets[&BTC].spec).clone();
+    let terms = crate::common::binaries::params().underlyings[0].expiries[0].clone();
+    let strike = BinarySpec {
+        underlying: BTC,
+        kind: terms.kind,
+        strike: crate::Fixed::from_int(100),
+        expiry_ms: 0,
+        terms: Box::new(terms),
+        model: 0,
+    };
+    let binary = MarketSpec { binary: Some(strike), ..plain.clone() };
+    for spec in [plain, binary] {
+        let json = serde_json::to_string(&spec).expect("a spec encodes");
+        let lazy = encoded(&json, spec.quote_currency);
+        assert_eq!(lazy.is_binary(), spec.binary.is_some(), "{}", spec.symbol);
+        assert_eq!(lazy.is_decoded(), false, "{}: whether it names a binary reads its JSON's end", spec.symbol);
+        assert_eq!(LazySpec::new(spec.clone()).is_binary(), spec.binary.is_some());
+    }
+}
+
+#[test]
+fn a_binary_member_of_something_the_spec_holds_is_not_the_specs_own() {
+    // A spec whose JSON ends with a member named `binary` one object down: its end closes two objects.
+    assert_eq!(ends_with_binary(br#"{"a":1,"option":{"b":2,"binary":{"x":1}}}"#), None);
+    assert_eq!(ends_with_binary(br#"{"a":1}"#), Some(false));
+}
