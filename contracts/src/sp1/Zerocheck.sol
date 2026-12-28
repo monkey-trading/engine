@@ -37,7 +37,9 @@ library Zerocheck {
 
     error InvalidShape();
     error InconsistencyWithEval();
-    error InconsistencyWithClaimedSum();
+    /// @notice `verify_zerocheck`'s check that the sumcheck's claimed sum is the GKR trace evaluations' sum, which SP1
+    ///         reports as the sumcheck's `InconsistencyWithClaimedSum`: named apart here from the sumcheck's own check.
+    error ZerocheckSumMismatch();
 
     /// @notice The zerocheck's challenges and what every chip's term shares.
     struct Challenges {
@@ -75,7 +77,7 @@ library Zerocheck {
                 .eMul(modification)
                 .eAdd(_powerSum(input.gkrOpenings.main[i], input.gkrOpenings.preprocessed[i], ch.batch));
         }
-        if (p.claimedSum != modification) revert InconsistencyWithClaimedSum();
+        if (p.claimedSum != modification) revert ZerocheckSumMismatch();
         Sumcheck.partiallyVerify(p, c, rows, 4);
         Openings.observe(c, opened);
         point = p.point;

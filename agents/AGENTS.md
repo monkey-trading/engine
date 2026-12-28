@@ -1667,7 +1667,8 @@ an index: load only the rule whose hint matches the current action.
   start, the GKR layers, the zerocheck, the jagged commitment, the dense commitment up to its queries), the run's
   state riding in calldata (`RunStates`) and the session keeping only the keccak-256 of each state it reached, so runs
   branch and a part a griefer submits never touches an honest run; and checks a complete transcript's 124 queries in
-  any order (`query`, `Sp1QueryStage`), the session verified once a run has checked them all. The libraries port
+  any order (`query`, `Sp1QueryStage`), the session verified once a run has checked them all, which `verified`
+  answers only its opener. The libraries port
   `SP1CompressedVerifier::verify_compressed_with_public_values` and the slop crates' verifiers (`Header`,
   `LogupGkr`, `GkrFinish`, `Zerocheck`, `Jagged`, `JaggedEval`, `Basefold`, `BasefoldQueries`, `MerkleTcs`,
   `Sumcheck`, `Multilinear`, `Challenger`, `KoalaBear`, `ProofReader`, `Openings`); `src/sp1/generated/` holds what
@@ -1676,12 +1677,14 @@ an index: load only the rule whose hint matches the current action.
   `contracts/sp1-vectors`, a Cargo workspace of its own over SP1's verifier crates pinned in its lockfile, also writes
   `test/fixtures/sp1/` (the primitives' vectors; in `proof/` a file for each of the fixture proof's parts, altered
   proofs SP1 refuses in `mutations/`, a griefer's header, and `meta.json` with each query transaction's positions,
-  SP1's challenger after each phase and, for each altered proof, the error that refuses it in the first part it
+  SP1's challenger after the GKR proof, the zerocheck and the commitments' check and, for each altered proof, the error that refuses it in the first part it
   changes) and checks all of it (`cargo run -- check ..`), with its own `deny.toml` for the cargo-deny job and its
   files under the line cap, its README the fixture proof's recipe on the SEV-SNP host, the transactions and gas and
   the departures from SP1's verifier; `test/sp1/Sp1VerifierChecks.t.sol` the checks that hold a run across its
   transactions (values read again held to their hashes, each query position counted once in any order) and the
-  verifier's own refusals; the fixture verifies in
+  verifier's own refusals; `test/sp1/Sp1VerifierWidest.t.sol` the widest shape's gas, 512 stacked columns under the
+  jagged reduction's area bound, the fixture's dense commitment and query transactions plus the extra columns' measured
+  cost (snapshotted, about 18M and 26M); the fixture verifies in
   69 transactions, seven of transcript (the GKR proof seven layers a part) and 62 of two queries each, the most 22.2M
   gas, each transcript transaction's gas and the most a query transaction takes held to `snapshots/Sp1StepVerifier.json`
   (`test/sp1/Sp1Verifier.t.sol`); `foundry.toml`'s `gas_limit = "max"` lets a test run a whole verification, and the

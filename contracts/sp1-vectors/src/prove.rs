@@ -8,6 +8,12 @@ use anyhow::{Context, Result, ensure};
 use sp1_sdk::blocking::{ProveRequest, Prover, ProverClient};
 use sp1_sdk::{Elf, HashableKey, ProvingKey, SP1Stdin};
 
+/// A fixture proof of `elf` on the statement in `statement`, with SP1's CPU prover, written to `out`.
+/// Error cases:
+/// - the ELF or the statement cannot be read
+/// - SP1 fails to prove, or refuses the proof it made
+/// - the proof commits another statement
+/// - the proof's files cannot be written
 pub fn run(elf: &Path, statement: &Path, out: &Path) -> Result<()> {
     let elf: Elf = std::fs::read(elf).with_context(|| format!("reading {}", elf.display()))?.into();
     let statement = std::fs::read(statement).with_context(|| format!("reading {}", statement.display()))?;

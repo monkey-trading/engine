@@ -30,6 +30,8 @@ fn basis(j: usize) -> [KoalaBear; WIDTH] {
 }
 
 /// The internal layer's matrix, read column by column from SP1's own layer, and held to `C * (J + D)`.
+/// Error cases:
+/// - SP1's internal layer is not `C * (J + D)`
 pub fn internal_layer() -> Result<InternalLayer> {
     let columns: Vec<[KoalaBear; WIDTH]> = (0..WIDTH)
         .map(|j| {
@@ -74,6 +76,8 @@ fn external_as_generated(state: [u64; WIDTH]) -> [u64; WIDTH] {
 }
 
 /// Holds the external layer the Yul computes to SP1's on every basis vector.
+/// Error cases:
+/// - the generated external layer differs from SP1's on a basis vector
 pub fn check_external_layer() -> Result<()> {
     for j in 0..WIDTH {
         let mut v = basis(j);
@@ -184,6 +188,8 @@ fn scale_powers(c: u32, k: usize) -> (u32, u32) {
 }
 
 /// One partial round, `round` of them before it: lane 0's S-box at its true value, then the scaled internal layer.
+/// Error cases:
+/// - an internal layer coefficient past lane 0 is not a power of two
 fn partial_round(out: &mut String, round: usize, constant: u32, layer: &InternalLayer) -> Result<()> {
     let (up, down) = scale_powers(layer.scale, round);
     out.push_str("            {\n");
@@ -214,6 +220,8 @@ fn reduce(out: &mut String) {
 
 /// The body of the Yul function `permute()`, which permutes the 16 words at memory `BASE` in place: canonical in,
 /// canonical out. `P` is the field's order.
+/// Error cases:
+/// - SP1's linear layers are not the structure the generated code computes
 pub fn permutation_body() -> Result<String> {
     check_external_layer()?;
     let layer = internal_layer()?;

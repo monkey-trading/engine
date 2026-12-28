@@ -39,6 +39,49 @@
       "sp1Accepts": false
     },
     {
+      "name": "exitCode",
+      "parts": [
+        "header",
+        "zerocheck"
+      ],
+      "refusedBy": "NonZeroExitCode()",
+      "sp1Accepts": false
+    },
+    {
+      "name": "vkRoot",
+      "parts": [
+        "header",
+        "zerocheck"
+      ],
+      "refusedBy": "VkRootMismatch()",
+      "sp1Accepts": false
+    },
+    {
+      "name": "notComplete",
+      "parts": [
+        "header",
+        "zerocheck"
+      ],
+      "refusedBy": "NotComplete()",
+      "sp1Accepts": false
+    },
+    {
+      "name": "heightBit",
+      "parts": [
+        "header"
+      ],
+      "refusedBy": "InvalidHeightBitDecomposition()",
+      "sp1Accepts": false
+    },
+    {
+      "name": "heightTooLarge",
+      "parts": [
+        "header"
+      ],
+      "refusedBy": "HeightTooLarge()",
+      "sp1Accepts": false
+    },
+    {
       "name": "mainCommitment",
       "parts": [
         "header"
@@ -72,6 +115,23 @@
       "sp1Accepts": false
     },
     {
+      "name": "gkrMultiplicity",
+      "parts": [
+        "gkr-2",
+        "zerocheck"
+      ],
+      "refusedBy": "NumeratorEvaluationMismatch()",
+      "sp1Accepts": false
+    },
+    {
+      "name": "zerocheckClaimedSum",
+      "parts": [
+        "zerocheck"
+      ],
+      "refusedBy": "ZerocheckSumMismatch()",
+      "sp1Accepts": false
+    },
+    {
       "name": "zerocheckLayer",
       "parts": [
         "zerocheck"
@@ -94,6 +154,14 @@
         "jagged"
       ],
       "refusedBy": "InvalidShape()",
+      "sp1Accepts": false
+    },
+    {
+      "name": "jaggedClaimedSum",
+      "parts": [
+        "jagged"
+      ],
+      "refusedBy": "SumcheckClaimMismatch()",
       "sp1Accepts": false
     },
     {
@@ -134,6 +202,14 @@
         "basefold"
       ],
       "refusedBy": "SumcheckFinalPolyMismatch()",
+      "sp1Accepts": false
+    },
+    {
+      "name": "batchWitness",
+      "parts": [
+        "basefold"
+      ],
+      "refusedBy": "BatchPow()",
       "sp1Accepts": false
     },
     {

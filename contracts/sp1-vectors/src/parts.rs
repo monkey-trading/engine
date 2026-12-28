@@ -26,6 +26,10 @@ pub struct Parts {
     pub queries: Vec<(Vec<usize>, Vec<u8>)>,
 }
 
+/// The header as `Header.check` reads it: the compress key, its tree path, the public values, the main commitment
+/// and each chip's name and height bits.
+/// Error cases:
+/// - a count does not fit its width
 fn header(w: &mut Writer, p: &Compressed) -> Result<()> {
     let vk = &p.vk;
     w.digest(vk.preprocessed_commit);
@@ -53,6 +57,9 @@ fn header(w: &mut Writer, p: &Compressed) -> Result<()> {
     w.u16(g.round_proofs.len())
 }
 
+/// A chip's name: its length in one byte, then its bytes.
+/// Error cases:
+/// - the name is 256 bytes or more
 fn name_bytes(w: &mut Writer, name: &str) -> Result<()> {
     w.u8(name.len())?;
     w.bytes.extend_from_slice(name.as_bytes());
@@ -60,6 +67,8 @@ fn name_bytes(w: &mut Writer, name: &str) -> Result<()> {
 }
 
 /// The GKR proof's trace evaluations, as `Openings.read` reads them in the GKR layout.
+/// Error cases:
+/// - a chip's name or a count does not fit its width
 fn gkr_openings(w: &mut Writer, e: &LogUpEvaluations<crate::vectors::EF>) -> Result<()> {
     for (name, chip) in &e.chip_openings {
         name_bytes(w, name)?;
@@ -76,6 +85,8 @@ fn gkr_openings(w: &mut Writer, e: &LogUpEvaluations<crate::vectors::EF>) -> Res
 }
 
 /// The zerocheck's opened values, as `Openings.read` reads them in the zerocheck layout.
+/// Error cases:
+/// - a count does not fit its width
 fn opened_values(w: &mut Writer, o: &ShardOpenedValues<F, crate::vectors::EF>) -> Result<()> {
     for chip in o.chips.values() {
         w.counted_exts(&chip.preprocessed.local, 4)?;
@@ -84,6 +95,9 @@ fn opened_values(w: &mut Writer, o: &ShardOpenedValues<F, crate::vectors::EF>) -
     Ok(())
 }
 
+/// A tree's root, log height, width, and counts of opened rows and of paths, as `Basefold` reads them.
+/// Error cases:
+/// - a count does not fit four bytes
 fn tree_header(w: &mut Writer, o: &MerkleTreeOpeningAndProof<SP1GlobalContext>) -> Result<()> {
     w.digest(o.proof.merkle_root);
     w.u32(o.proof.log_tensor_height)?;
@@ -92,6 +106,9 @@ fn tree_header(w: &mut Writer, o: &MerkleTreeOpeningAndProof<SP1GlobalContext>) 
     w.u32(o.proof.paths.sizes()[0])
 }
 
+/// Query `q`'s row of the tree `o` opens, its width in `counted` bytes, then its path.
+/// Error cases:
+/// - the row's width or the path's length does not fit its width
 fn query_row(w: &mut Writer, o: &MerkleTreeOpeningAndProof<SP1GlobalContext>, q: usize, counted: usize) -> Result<()> {
     let row = o.values.get(q).expect("a row per query").as_slice();
     w.count(row.len(), counted)?;
@@ -103,6 +120,8 @@ fn query_row(w: &mut Writer, o: &MerkleTreeOpeningAndProof<SP1GlobalContext>, q:
 }
 
 /// Cuts `p` into parts: `layers` GKR layers a part and `per_query` queries a part.
+/// Error cases:
+/// - a count does not fit its width
 pub fn cut(p: &Compressed, layers: usize, per_query: usize) -> Result<Parts> {
     let s = &p.proof;
     let mut w = Writer::default();

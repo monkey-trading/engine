@@ -3,10 +3,14 @@
 //! Also the griefer's header: an honest header with another main commitment and a proof of work ground again for
 //! it, which the header's phase accepts and no valid continuation follows.
 
+use std::borrow::BorrowMut;
+
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use slop_algebra::AbstractField;
 use slop_challenger::GrindingChallenger;
+use sp1_recursion_executor::{RECURSIVE_PROOF_NUM_PV_ELTS, RecursionPublicValues};
+use sp1_verifier::compressed::SP1CompressedVerifier;
 
 use crate::parts::{Files, Parts, cut};
 use crate::proof::{Compressed, Fixture};
@@ -22,11 +26,37 @@ fn bump_ext(x: &mut EF) {
     *x += EF::one();
 }
 
+/// `p`'s recursion public values changed by `change`, their digest computed again, so the change is the only one.
+fn with_public_values(p: &mut Compressed, change: fn(&mut RecursionPublicValues<F>)) {
+    let pv: &mut RecursionPublicValues<F> = p.proof.public_values[..RECURSIVE_PROOF_NUM_PV_ELTS].borrow_mut();
+    change(pv);
+    pv.digest = SP1CompressedVerifier::new().recursion_public_values_digest(pv);
+}
+
+/// The opened values of the first chip whose height has a bit set.
+fn chip_with_height(p: &mut Compressed) -> &mut sp1_hypercube::ChipOpenedValues<F, EF> {
+    p.proof
+        .opened_values
+        .chips
+        .values_mut()
+        .find(|c| (0..c.degree.dimension()).any(|i| *c.degree[i] == F::one()))
+        .expect("a chip has a height")
+}
+
 /// One value changed in each part of the proof, with the signature of the error the on-chain verifier refuses it with,
 /// in the first part it changes: the check that value first fails.
 const MUTATIONS: &[Mutation] = &[
     ("publicValue", "PublicValuesDigestMismatch()", |p| bump(&mut p.proof.public_values[3])),
     ("vkPath", "InvalidVkey()", |p| bump(&mut p.vk_merkle_proof.path[0][0])),
+    ("exitCode", "NonZeroExitCode()", |p| with_public_values(p, |pv| pv.exit_code = F::one())),
+    ("vkRoot", "VkRootMismatch()", |p| with_public_values(p, |pv| pv.vk_root[0] += F::one())),
+    ("notComplete", "NotComplete()", |p| with_public_values(p, |pv| pv.is_complete = F::zero())),
+    ("heightBit", "InvalidHeightBitDecomposition()", |p| {
+        let chip = chip_with_height(p);
+        let last = chip.degree.dimension() - 1;
+        *chip.degree[last] = F::two();
+    }),
+    ("heightTooLarge", "HeightTooLarge()", |p| *chip_with_height(p).degree[0] = F::one()),
     ("mainCommitment", "Pow()", |p| bump(&mut p.proof.main_commitment[0])),
     ("gkrOutput", "CumulativeSumMismatch()", |p| {
         bump_ext(&mut p.proof.logup_gkr_proof.circuit_output.numerator.guts_mut().as_mut_slice()[3])
@@ -38,6 +68,11 @@ const MUTATIONS: &[Mutation] = &[
         let chip = p.proof.logup_gkr_proof.logup_evaluations.chip_openings.values_mut().nth(1).expect("chips");
         bump_ext(&mut chip.main_trace_evaluations[0]);
     }),
+    ("gkrMultiplicity", "NumeratorEvaluationMismatch()", |p| {
+        let chip = p.proof.logup_gkr_proof.logup_evaluations.chip_openings.values_mut().next().expect("chips");
+        bump_ext(&mut chip.preprocessed_trace_evaluations.as_mut().expect("a preprocessed chip")[3]);
+    }),
+    ("zerocheckClaimedSum", "ZerocheckSumMismatch()", |p| bump_ext(&mut p.proof.zerocheck_proof.claimed_sum)),
     ("zerocheckLayer", "SumcheckRoundInconsistency()", |p| {
         bump_ext(&mut p.proof.zerocheck_proof.univariate_polys[4].coefficients[0])
     }),
@@ -46,6 +81,9 @@ const MUTATIONS: &[Mutation] = &[
         bump_ext(&mut chip.main.local[7]);
     }),
     ("jaggedRowCount", "InvalidShape()", |p| p.proof.evaluation_proof.row_counts_and_column_counts.rounds[1][0].0 += 1),
+    ("jaggedClaimedSum", "SumcheckClaimMismatch()", |p| {
+        bump_ext(&mut p.proof.evaluation_proof.sumcheck_proof.claimed_sum)
+    }),
     ("jaggedExpectedEval", "JaggedEvalProofVerificationFailed()", |p| {
         bump_ext(&mut p.proof.evaluation_proof.expected_eval)
     }),
@@ -62,6 +100,9 @@ const MUTATIONS: &[Mutation] = &[
     }),
     ("finalPoly", "SumcheckFinalPolyMismatch()", |p| {
         bump_ext(&mut p.proof.evaluation_proof.pcs_proof.basefold_proof.final_poly)
+    }),
+    ("batchWitness", "BatchPow()", |p| {
+        bump(&mut p.proof.evaluation_proof.pcs_proof.basefold_proof.batch_grinding_witness)
     }),
     ("powWitness", "Pow()", |p| bump(&mut p.proof.evaluation_proof.pcs_proof.basefold_proof.pow_witness)),
     ("componentRow", "RootMismatch()", |p| {
@@ -84,6 +125,9 @@ const MUTATIONS: &[Mutation] = &[
 
 /// Each mutation's name, SP1's verdict, the parts it changes, by name, and the error that refuses it, with the files of
 /// those parts: each changed part at `mutations/<mutation>-<part>.bin`.
+/// Error cases:
+/// - SP1 accepts a mutation, or a mutation changes no part
+/// - a mutated proof cannot be cut into parts
 pub fn files(f: &Fixture, honest: &Parts, layers: usize, per_query: usize) -> Result<(Value, Files)> {
     let honest = honest.named();
     let (mut list, mut files) = (Vec::new(), Vec::new());
@@ -107,6 +151,9 @@ pub fn files(f: &Fixture, honest: &Parts, layers: usize, per_query: usize) -> Re
 
 /// The griefer's header: the honest header with the main commitment changed and the GKR proof of work ground again
 /// for it, so the header's phase accepts it. SP1 refuses the proof it begins.
+/// Error cases:
+/// - SP1 accepts the griefer's proof
+/// - the proof cannot be cut into parts
 pub fn griefing_header(f: &Fixture, layers: usize, per_query: usize) -> Result<Vec<u8>> {
     let mut p = f.proof.clone();
     p.proof.main_commitment[0] += F::one();

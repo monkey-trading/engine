@@ -22,6 +22,8 @@ type Verifier = ShardVerifier<SP1GlobalContext, SP1SC<SP1GlobalContext, Compress
 pub type Challenger = <SP1GlobalContext as slop_challenger::IopCtx>::Challenger;
 
 /// The challenger packed as `Challenger.pack` packs it, each word as hex.
+/// Error cases:
+/// - the challenger buffers eight inputs or more, or more than eight outputs
 pub fn packed(c: &Challenger) -> Result<[String; 4]> {
     let lanes =
         |xs: &[SP1Field]| -> [SP1Field; 8] { std::array::from_fn(|i| xs.get(i).copied().unwrap_or(SP1Field::zero())) };
@@ -72,6 +74,8 @@ pub fn challenger_before_gkr(p: &Compressed) -> Challenger {
 }
 
 /// Runs the shard verification of `p` piece by piece, failing where SP1 fails.
+/// Error cases:
+/// - SP1's GKR, zerocheck or jagged verifier refuses the proof
 pub fn run(p: &Compressed) -> Result<Checkpoints> {
     let v = verifier();
     let vk: &MachineVerifyingKey<SP1GlobalContext> = &p.vk;

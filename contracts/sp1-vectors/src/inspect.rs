@@ -7,6 +7,9 @@ use anyhow::Result;
 
 use crate::proof::Fixture;
 
+/// SP1's verdict on the fixture proof in `dir`, and the size of each part the contracts read.
+/// Error cases:
+/// - the fixture cannot be read or cut into parts
 pub fn run(dir: &Path) -> Result<String> {
     let f = Fixture::read(dir)?;
     let mut out = String::new();

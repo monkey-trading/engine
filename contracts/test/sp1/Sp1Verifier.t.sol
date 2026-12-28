@@ -180,8 +180,9 @@ contract Sp1VerifierTest is Sp1VerifierHarness {
         }
     }
 
-    /// @notice Each phase leaves the challenger where SP1's own verifier, run piece by piece, leaves it.
-    function test_transcriptMatchesSp1AtEachPhase() public {
+    /// @notice The GKR proof, the zerocheck and the commitments' check up to the queries each leave the challenger where
+    ///         SP1's own verifier, run piece by piece, leaves it.
+    function test_transcriptMatchesSp1AfterGkrZerocheckAndCommitments() public {
         uint256 session = verifier.open(program, statement);
         bytes[] memory parts = _transcript();
         uint256 phase = Sp1Phases.HEADER;
@@ -336,10 +337,13 @@ contract Sp1VerifierConcurrencyTest is Sp1VerifierHarness {
         vm.expectRevert(abi.encodeWithSelector(FirstVerifiedDecides.NotVerified.selector, a));
         game.decide(a);
         verifier.query(b, stateB, lastPositions, lastOpenings);
+        vm.prank(address(game));
         assertTrue(verifier.verified(b));
+        vm.prank(address(game));
         assertFalse(verifier.verified(a));
         game.decide(b);
         verifier.query(a, stateA, lastPositions, lastOpenings);
+        vm.prank(address(game));
         assertTrue(verifier.verified(a), "the later session verifies too");
         vm.expectRevert(abi.encodeWithSelector(FirstVerifiedDecides.AlreadyDecided.selector, b));
         game.decide(a);

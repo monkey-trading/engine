@@ -29,6 +29,9 @@ pub struct Fixture {
 
 impl Fixture {
     /// Reads `proof.bin` and `vk.bin` from `dir`.
+    /// Error cases:
+    /// - `proof.bin` or `vk.bin` cannot be read or decoded
+    /// - the proof is not a compressed proof
     pub fn read(dir: &Path) -> Result<Self> {
         let saved: SavedProof =
             bincode::deserialize(&std::fs::read(dir.join("proof.bin")).context("reading proof.bin")?)?;

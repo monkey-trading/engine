@@ -2401,16 +2401,21 @@ The contract `Sp1StepVerifier` checks, on Arbitrum, the proof that decides a ste
 compressed proof of the SP1 6.10 zero-knowledge virtual machine. The verifier checks it directly,
 with no pairing-based wrapper, so the check needs no trusted setup.
 
-One check costs about 1.3 billion gas, and an Arbitrum transaction may use at most 32 million. The
-check therefore runs as a session of about 70 transactions, which anyone may send. A session opens
-only for a program that the release record names for the step's release. It verifies only a proof
-that commits the step's statement.
+The check of the proof that the verifier's tests use costs about 1.3 billion gas, and an Arbitrum
+transaction may use at most 32 million. The check therefore runs as a session of many transactions,
+which anyone may send. The tests' proof takes 69 of them, with two queries in each. A proof of a
+larger trace costs more, and the number of transactions depends on how its sender groups the
+proof's parts.
+
+A session opens only for a program that the release record names for the step's release. It
+verifies only a proof that commits the step's statement. Only the contract that opened a session
+reads whether it is verified.
 
 Each transaction continues the check from a state that the session has reached, and gives the next
-state. The session keeps a hash of each state that it has reached. Several sequences of states,
-called branches, can therefore grow from the session's start. A transaction that starts a false
-branch leaves the true branch able to go on. The session is verified once one branch passes every
-check.
+state. The session keeps a hash of each state that it has reached. A run is a sequence of
+transactions from the session's start, each continuing from the state that the one before it gave.
+A transaction that starts a false run leaves a true run able to go on. The session is verified once
+one run passes every check.
 
 The verifier has these limits:
 

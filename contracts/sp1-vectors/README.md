@@ -26,7 +26,7 @@ cargo run -- check ..
 | --- | --- |
 | `generate` | It writes the contracts in `src/sp1/generated/`. They are the Poseidon2 permutation with SP1's round constants, the compress machine's shape, its interactions, and its constraints as programs that the contracts interpret. |
 | `vectors` | It writes `test/fixtures/sp1/vectors.json`, random test vectors of the field, the hash, the challenger and the multilinear functions, each computed by SP1's code. |
-| `parts` | It cuts the fixture proof into the parts that the verifier's transactions carry, and writes each part to a file in `test/fixtures/sp1/proof/`. The directory also holds the altered proofs that SP1 refuses, in `mutations/`, and a griefer's header. Its `meta.json` holds the statement, the program hash, the queries that each transaction checks, and the challenger's state after each phase of SP1's own verifier. |
+| `parts` | It cuts the fixture proof into the parts that the verifier's transactions carry, and writes each part to a file in `test/fixtures/sp1/proof/`. The directory also holds the altered proofs that SP1 refuses, in `mutations/`, and a griefer's header. Its `meta.json` holds the statement, the program hash, the queries that each transaction checks, and the challenger's state after the GKR proof, the zerocheck and the commitments' check in SP1's own verifier. |
 | `check` | It exits with status 0 only when the generated contracts, the test vectors and the proof's files are what this build of SP1's code writes. CI runs it. |
 | `inspect fixtures/compressed` | It prints SP1's verdict on the fixture proof and the sizes of its parts. |
 | `stats` | It prints the compress machine's chips: their widths, constraints, interactions and programs. |
@@ -35,6 +35,7 @@ cargo run -- check ..
 
 | Module | Contents |
 | --- | --- |
+| `lib`, `main` | Each command, and the command line that runs it. |
 | `poseidon2`, `shape`, `air`, `generate` | The generated contracts. The permutation's linear layers are read from SP1's own layers and checked against the structure that the generated code computes. |
 | `vectors` | The primitives' test vectors. |
 | `proof`, `parts`, `writer`, `trace`, `mutate` | The fixture proof as SP1 saves it, its parts in the byte layout that `ProofReader.sol` reads, SP1's verifier run piece by piece, and the altered proofs. |
@@ -52,7 +53,8 @@ cargo deny check
 ```
 
 `cargo test` holds each chip's constraint program to SP1's own evaluation. `cargo deny check` applies
-[`deny.toml`](deny.toml), the repository's dependency policy with the exceptions that SP1's crates need.
+[`deny.toml`](deny.toml), the repository's dependency policy with the exceptions that SP1's crates need. CI runs these
+commands, but it does not build the `prove` feature, which compiles SP1's whole prover; the proving script builds it.
 
 The contracts' own tests replay the fixtures, from `contracts/`:
 
@@ -70,8 +72,8 @@ saves it (`proof.bin`), the program's verifying key (`vk.bin`), and its program 
 memory. It took 93 seconds and held a peak of 15 GB. The script builds the guest with SP1's toolchain, pinned by
 SHA-256, and builds this tool with the `prove` feature. It then proves the statement and verifies the proof.
 
-To make the proof again, you need a Linux x86_64 server with that much memory, rustup with Rust 1.99.1, curl, Python 3
-and GNU time. Copy this directory, the script and `statement.hex` into an empty directory on the server, and run the
+To make the proof again, you need a Linux x86_64 server with at least 32 GB of memory to spare, rustup with Rust 1.99.1,
+curl, Python 3 and GNU time. Copy this directory, the script and `statement.hex` into an empty directory on the server, and run the
 script there. The guest's ELF had the SHA-256
 `bb007e0e6f36d99c5596dda53a3514661113c59ae98a1fc9a8369be7634741fe`. A new proof differs from this one, because
 SP1's prover grinds its proofs of work, so the fixtures must then be written again.
@@ -87,15 +89,20 @@ and of the most expensive query transaction, and the contracts' tests fail when 
 more than 23 million gas, below the 32 million that an Arbitrum transaction may use.
 
 These figures are the fixture's. A proof of a larger trace has wider rows, so each of its queries and its dense
-commitment's part cost more. A submitter chooses how many GKR layers each part holds and how many queries each
-transaction checks, since the contract accepts any number of either.
+commitment's part cost more. The jagged reduction keeps a trace's padded area below 2^29, so the widest proof has 512
+stacked columns, against the fixture's 86. `test/sp1/Sp1VerifierWidest.t.sol` adds what the extra columns cost to the
+fixture's transactions, and the snapshot records the result. The dense commitment's part then takes about 18 million
+gas, and a transaction of two queries about 26 million.
+
+A submitter chooses how many GKR layers each part holds and how many queries each transaction checks, since the
+contract accepts any number of either.
 
 ## Where the verifier departs from SP1's code
 
 The verifier ports `SP1CompressedVerifier::verify_compressed_with_public_values` step by step. It observes and samples
-what SP1's verifier observes and samples, in the same order, and the tests compare the challenger's state with SP1's
-after each phase. It departs from SP1's code in the ways below. Each departure either refuses a proof that SP1 would
-accept, or reaches SP1's result by another route.
+what SP1's verifier observes and samples, in the same order. The tests compare the challenger's state with SP1's after
+the GKR proof, after the zerocheck and after the commitments' check. The verifier departs from SP1's code in the ways
+below. Each departure either refuses a proof that SP1 would accept, or reaches SP1's result by another route.
 
 These departures refuse more than SP1 does:
 
@@ -108,9 +115,14 @@ These departures refuse more than SP1 does:
 
 These departures reach SP1's result by another route:
 
-- **The chips' heights.** SP1 checks, in its zerocheck, that each bit of a chip's height is 0 or 1, and that a height
-  with its top bit set has no other bit set. The verifier makes both checks when it reads the header. A proof that
-  passes one passes the other, so only the point at which a proof is refused moves.
+- **Where some checks run.** A check that reads no challenge refuses the same proofs wherever it runs. The verifier
+  runs each such check in the transaction that reads its values, so only the point at which a proof is refused moves:
+  - The chips' heights: that each bit is 0 or 1, and that a height with its top bit set has no other bit set. SP1
+    checks them in its zerocheck, and the verifier in the header.
+  - The public values. SP1 checks them after the shard proof, and the verifier in the header.
+  - The jagged tables' round count and preprocessed widths. SP1 checks them before the GKR proof, and the verifier in
+    the jagged part.
+  - The final polynomial. SP1 checks it after the queries, and the verifier before the proof of work that samples them.
 - **The prefix sums' order.** SP1 requires `full_geq` of each pair of consecutive prefix sums, taken as bits, to be 1.
   On bits, `full_geq` is 1 exactly when the second number is at least the first, so the verifier compares the numbers.
 - **The jagged evaluation's equality polynomials.** SP1 multiplies one factor for each coordinate. The verifier builds

@@ -138,6 +138,9 @@ struct Builder {
 }
 
 impl Builder {
+    /// The operand of the column or public value `entry` names at `index`.
+    /// Error cases:
+    /// - the entry is not the local row's main or preprocessed columns or a public value
     fn input(&self, entry: Entry, index: usize) -> Result<Operand> {
         match entry {
             Entry::Main { offset: 0 } => Ok(Operand::Input(index)),
@@ -175,6 +178,9 @@ impl Builder {
         Operand::Temp(dst)
     }
 
+    /// `e`'s operand, emitted once for every expression the `Rc` shares.
+    /// Error cases:
+    /// - `e` reads an entry `input` refuses
     fn emit_rc(&mut self, e: &Rc<SymbolicExpression<F>>) -> Result<Operand> {
         let key = Rc::as_ptr(e);
         if let Some(&t) = self.memo.get(&key) {
@@ -187,6 +193,9 @@ impl Builder {
         Ok(out)
     }
 
+    /// `e`'s operand, emitting the operations that compute it.
+    /// Error cases:
+    /// - `e` reads an entry `input` refuses
     fn emit(&mut self, e: &SymbolicExpression<F>) -> Result<Operand> {
         Ok(match e {
             SymbolicExpression::Variable(v) => self.input(v.entry, v.index)?,
@@ -213,6 +222,9 @@ impl Builder {
 }
 
 /// `chip`'s constraint program.
+/// Error cases:
+/// - a constraint reads an entry `input` refuses
+/// - the program needs 2^16 registers or more
 pub fn constraint_program(chip: &CompressChip) -> Result<Program> {
     let constraints = ConstraintBuilder::constraints(chip);
     let mut b = Builder { main: chip.width(), preprocessed: chip.preprocessed_width(), ..Default::default() };
@@ -247,6 +259,9 @@ pub fn constraint_program(chip: &CompressChip) -> Result<Program> {
 
 /// One `VirtualPairCol` as `AirProgram.sol` reads it: the constant, a count of terms, and each term's column (main
 /// columns first, then preprocessed) and weight.
+/// Error cases:
+/// - the value has 256 terms or more
+/// - a column's index does not fit 16 bits
 fn virtual_column(out: &mut Vec<u8>, v: &VirtualPairCol<F>, main: usize) -> Result<()> {
     out.extend_from_slice(&v.constant.as_canonical_u32().to_be_bytes());
     ensure!(v.column_weights.len() < 256, "an interaction value has under 256 terms");
@@ -265,6 +280,9 @@ fn virtual_column(out: &mut Vec<u8>, v: &VirtualPairCol<F>, main: usize) -> Resu
 
 /// `chip`'s interactions, its sends then its receives: a count, then each one's direction (1 a send), its argument
 /// index, its multiplicity, and a count of values with each value.
+/// Error cases:
+/// - the chip has 256 interactions or more
+/// - an interaction's value is one `virtual_column` refuses
 pub fn interactions(chip: &CompressChip) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     let all: Vec<_> =

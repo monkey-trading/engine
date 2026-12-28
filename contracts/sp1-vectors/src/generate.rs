@@ -14,6 +14,8 @@ pragma solidity 0.8.36;
 
 /// The Poseidon2 contract: SP1's permutation, its sponge and its compression, and a Merkle path's walk, in assembly
 /// over a fixed memory region, dispatched by hand under the ABI `IPoseidon2` names.
+/// Error cases:
+/// - SP1's linear layers are not the structure the generated code computes
 fn poseidon2_contract() -> Result<String> {
     let body = poseidon2::permutation_body()?;
     let base = poseidon2::BASE;
@@ -166,6 +168,9 @@ type EvaluatorGroup = Vec<(usize, air::Program, Vec<u8>)>;
 
 /// Each chip's constraint program, grouped into evaluator contracts in order, each holding at most
 /// `EVALUATOR_PROGRAM_BYTES` of programs: the chip's index, its program and its constants, by contract.
+/// Error cases:
+/// - a chip's program is one `air::constraint_program` refuses
+/// - a chip's program alone is over `EVALUATOR_PROGRAM_BYTES`
 fn evaluator_groups() -> Result<Vec<EvaluatorGroup>> {
     let machine = shape::machine();
     let mut groups: Vec<EvaluatorGroup> = vec![Vec::new()];
@@ -186,6 +191,8 @@ fn evaluator_groups() -> Result<Vec<EvaluatorGroup>> {
 }
 
 /// The `CompressAir` library: each chip's interactions, and the evaluator contract that holds its constraints.
+/// Error cases:
+/// - a chip's interactions or program are ones `air` or `evaluator_groups` refuse
 fn air_contract() -> Result<String> {
     let machine = shape::machine();
     let (mut interactions, mut evaluators) = (String::new(), String::new());
@@ -226,6 +233,8 @@ library CompressAir {{
 
 /// The `CompressConstraints` evaluators: each holds its chips' constraint programs, generated from SP1 6.10's own
 /// symbolic constraints, and folds a chip's constraints at an opening (`AirProgram.fold`).
+/// Error cases:
+/// - a chip's program is one `evaluator_groups` refuses
 fn constraints_contract() -> Result<String> {
     let mut out = format!(
         r#"{HEADER}
@@ -274,6 +283,8 @@ contract CompressConstraints{g} is ICompressConstraints {{
 }
 
 /// Every generated contract, by its path under `contracts/src/sp1/generated/`.
+/// Error cases:
+/// - a contract cannot be generated
 fn generated() -> Result<Vec<(&'static str, String)>> {
     Ok(vec![
         ("Poseidon2KoalaBear.sol", poseidon2_contract()?),
@@ -294,6 +305,9 @@ pub fn write(contracts: &Path) -> Result<()> {
 }
 
 /// Fails unless every generated contract under `contracts` is the one `write` would write.
+/// Error cases:
+/// - a contract cannot be generated
+/// - a committed contract is missing or differs
 pub fn check(contracts: &Path) -> Result<()> {
     let dir = contracts.join("src/sp1/generated");
     let mut stale = Vec::new();

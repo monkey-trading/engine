@@ -75,7 +75,9 @@ contract Sp1VerifierScenario is Script {
         verifier.query(a, stateA, lastPositions, lastOpenings);
         vm.stopBroadcast();
 
-        require(verifier.verified(a) && verifier.verified(b), "both sessions verify");
+        (,,, bool verifiedA) = verifier.sessions(a);
+        (,,, bool verifiedB) = verifier.sessions(b);
+        require(verifiedA && verifiedB, "both sessions verify");
         require(game.decidedBy() == b, "the first session to verify decided");
         console.log("transcript parts", parts.length, "query groups", groups);
         console.log("verifier", address(verifier));

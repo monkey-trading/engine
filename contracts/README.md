@@ -65,7 +65,7 @@ deployed on a mainnet or holds real funds yet.
 | `MonkeyMinter` | `claimEmissions` | The minter mints the part of an account's proven MONKEY entitlement that it has not yet minted to that account. |
 | `Availability` | `challenge`, `publish`, `strike`, `close` | Anyone challenges a range of a checkpoint's instructions that it cannot get, which holds the checkpoint, and anyone answers by publishing the range. A challenge left unanswered at its deadline strikes the checkpoint's signer epoch. |
 | `Staking` | `stake`, `delegate`, `startUnstake`, `completeUnstake` | A staker stakes MONKEY, delegates the stake's votes to operator candidates, and unstakes it after the cooldown. |
-| `Sp1StepVerifier` | `open`, `advance`, `query`, `verified` | A replay dispute opens a session for a proof, made by the SP1 zero-knowledge virtual machine, of one step of the engine. Anyone submits the proof's parts and its queries, in about 70 transactions. A run is a sequence of those transactions from the session's start, each continuing from the one before it. The session is verified once one run passes every check. |
+| `Sp1StepVerifier` | `open`, `advance`, `query`, `verified` | A replay dispute opens a session to verify a proof of one step of the engine. The SP1 zero-knowledge virtual machine makes that proof. Anyone submits the proof's parts and its queries, in many transactions: the tests' proof takes 69. A run is a sequence of those transactions from the session's start, each continuing from the state that the one before it gave. The session is verified once one run passes every check, and only the session's opener reads that it is. |
 
 For example, a watcher reads the latest checkpoint that a vault holds with `cast`, which comes with
 Foundry:

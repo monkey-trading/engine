@@ -59,8 +59,9 @@ print(f"    verifier transactions {len(gas)}, most gas {max(gas)}, total gas {su
 print(len(gas))
 PY
 )"
-[[ "$(cast call "$verifier" 'verified(uint256)(bool)' "$first" --rpc-url "$rpc")" == true ]] || { echo "first session unverified" >&2; exit 1; }
-[[ "$(cast call "$verifier" 'verified(uint256)(bool)' "$second" --rpc-url "$rpc")" == true ]] || { echo "second session unverified" >&2; exit 1; }
+# The verifier answers each session's opener, here the game's stand-in.
+[[ "$(cast call "$verifier" 'verified(uint256)(bool)' "$first" --from "$game" --rpc-url "$rpc")" == true ]] || { echo "first session unverified" >&2; exit 1; }
+[[ "$(cast call "$verifier" 'verified(uint256)(bool)' "$second" --from "$game" --rpc-url "$rpc")" == true ]] || { echo "second session unverified" >&2; exit 1; }
 [[ "$(cast call "$game" 'decidedBy()(uint256)' --rpc-url "$rpc")" == "$second" ]] || { echo "the second session did not decide" >&2; exit 1; }
 if cast call "$game" 'decide(uint256)' "$first" --rpc-url "$rpc" > "$work/decide.log" 2>&1; then
   echo "the first session decided after the second" >&2; exit 1

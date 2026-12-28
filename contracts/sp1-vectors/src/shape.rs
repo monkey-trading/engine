@@ -51,6 +51,9 @@ pub fn beta_seed_dimension(chips: &[CompressChip]) -> u32 {
 }
 
 /// The `CompressShape` library.
+/// Error cases:
+/// - the compress machine's shape is not one the contracts read
+/// - the recursion public values' layout is not contiguous
 pub fn contract() -> Result<String> {
     let machine = machine();
     let chips = chips(&machine);
@@ -63,6 +66,7 @@ pub fn contract() -> Result<String> {
         "the recursion machine's public values send no interaction"
     );
     let fri = recursion_fri_config();
+    ensure!(fri.num_queries < 256, "a word's bits count the verifier's queries");
     let vks = VerifierRecursionVks::default();
     ensure!(RECURSIVE_PROOF_NUM_PV_ELTS <= PROOF_MAX_NUM_PVS, "the recursion public values fit a proof's");
     // Each value's offset, read through SP1's own layout: the public values 0, 1, 2, ... borrowed as the struct.

@@ -27,8 +27,7 @@ ignore = [
 ]
 
 [licenses]
-# SPDX expressions allowed workspace-wide. Add entries with a comment saying which crate needs it,
-# so reviewers don't have to re-derive why each was accepted.
+# SPDX expressions allowed for this tool. The last three come in only with the `prove` feature, through SP1's SDK.
 allow = [
     "0BSD",
     "Apache-2.0",
@@ -36,17 +35,16 @@ allow = [
     "BSD-2-Clause",
     "BSD-3-Clause",
     "CC0-1.0",
-    # webpki-roots: Mozilla's CA bundle, compiled in so venue feeds and alert webhooks never trust the
-    # host's roots.
-    # webpki-root-certs: the same bundle as certificates, compiled in as the only TLS roots for the
-    # custody RPC; reqwest's rustls-platform-verifier also pulls it.
-    "CDLA-Permissive-2.0",
-    "ISC",
     "MIT",
-    "MPL-2.0",
     "Unicode-3.0",
     "Unlicense",
     "Zlib",
+    # webpki-roots: Mozilla's CA bundle, which the SDK's HTTP client compiles in.
+    "CDLA-Permissive-2.0",
+    # ring, untrusted and rustls-webpki, under the SDK's TLS.
+    "ISC",
+    # dynasm and dynasmrt, under SP1's JIT executor, and option-ext.
+    "MPL-2.0",
 ]
 confidence-threshold = 0.93
 

@@ -3,6 +3,7 @@ pragma solidity 0.8.36;
 
 import {IReleasePrograms} from "../IReleasePrograms.sol";
 import {IStepVerifier} from "../IStepVerifier.sol";
+import {CompressShape} from "./generated/CompressShape.sol";
 
 /// @notice A run's phases, in the order its transcript passes them; `QUERIES` is the last.
 library Sp1Phases {
@@ -44,8 +45,8 @@ interface ISp1QueryStage {
 ///         starts a run of its own, which no valid proof completes, and an honest run goes on beside it.
 /// @dev No admin and no upgrade. A state is `abi.encode(phase, state)`; the phases are this contract's.
 contract Sp1StepVerifier is IStepVerifier {
-    /// @notice The queries a run checks: `recursion_fri_config`'s 124.
-    uint256 public constant NUM_QUERIES = 124;
+    /// @notice The queries a run checks: `recursion_fri_config`'s, fewer than 256, so a word's bits count them.
+    uint256 public constant NUM_QUERIES = CompressShape.NUM_QUERIES;
     /// @notice The bytes of a statement: `StepStatement`'s eighteen words.
     uint256 public constant STATEMENT_BYTES = 576;
 
@@ -120,8 +121,11 @@ contract Sp1StepVerifier is IStepVerifier {
     }
 
     /// @inheritdoc IStepVerifier
+    /// @dev Answers only the session's opener, as the interface keeps each caller to its own sessions: any other
+    ///      caller reads false.
     function verified(uint256 session) external view returns (bool) {
-        return sessions[session].verified;
+        Session storage s = sessions[session];
+        return s.verified && s.opener == msg.sender;
     }
 
     /// @notice The state every run starts from: the header phase, with nothing read.

@@ -52,7 +52,7 @@ abstract contract Sp1Stage {
 
 /// @title Sp1HeaderStage
 /// @notice From the genesis state: the header (`Header`), then the GKR proof's start (`LogupGkr.start`) and a
-///         16-bit count of its layers, which must be one fewer than the trace's height bits.
+///         16-bit count of its layers, which must be one fewer than `MAX_LOG_ROW_COUNT`, the trace point's dimension.
 contract Sp1HeaderStage is Sp1Stage, ISp1Stage {
     using ProofReader for ProofReader.Reader;
 
