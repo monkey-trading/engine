@@ -83,13 +83,14 @@ impl<C: WatchChain> Watcher<'_, C> {
 
     /// Reads what the checkpoint store keeps of each posting not yet matched or read, then again of each the judge
     /// asked to (`reread`), which keep up to half of the poll's reads: at most `chain::MAX_WINDOWS_PER_POLL` a poll, at
-    /// the agreed block of `observed`. A read that fails is tried at the next poll, its posting judged only then on what
-    /// it holds. What a posting no longer judged had is let go.
+    /// the agreed block of `observed`, noting that block's finalized one beside each record. A read that fails is tried
+    /// at the next poll, its posting judged only then on what it holds. What a posting no longer judged had is let go.
     pub(super) async fn read_stored(&mut self, observed: &Observed) {
         let mut postings: BTreeSet<(u64, B256)> =
             self.scan.events().iter().map(|event| (event.seq, event.root)).chain(observed.latest).collect();
         postings.extend(self.open_postings.keys().copied());
         self.stored.retain(|posting, _| postings.contains(posting));
+        self.stored_final.retain(|posting, _| postings.contains(posting));
         // The postings read again keep up to half the budget, so first reads that keep failing hold none of them back.
         let kept = self.reread.len().min(chain::MAX_WINDOWS_PER_POLL / 2);
         let unread: Vec<(u64, B256)> = postings
@@ -102,7 +103,13 @@ impl<C: WatchChain> Watcher<'_, C> {
         let again = rereads(&mut self.reread, &postings, chain::MAX_WINDOWS_PER_POLL - unread.len());
         for posting in unread.into_iter().chain(again) {
             match self.chain.stored(observed.at, posting.0).await {
-                Ok(stored) => _ = self.stored.insert(posting, stored),
+                Ok(stored) => {
+                    self.stored.insert(posting, stored);
+                    match observed.finalized {
+                        Some(finalized) => self.stored_final.insert(posting, finalized.number),
+                        None => self.stored_final.remove(&posting),
+                    };
+                }
                 Err(e) => warn!(seq = posting.0, "what the checkpoint store keeps could not be read: {e:#}"),
             }
         }

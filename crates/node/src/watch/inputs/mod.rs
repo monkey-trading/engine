@@ -5,7 +5,8 @@
 //! another is left to `watch_checkpoint_mismatch` and `watch_root_mismatch`, as no preimage of it is held. Each is
 //! judged when first held and again once its block is final, and its posting settles only after that. What the store
 //! keeps is captured again at every poll, so a replacement at the posting's seq and root with other fields is judged
-//! afresh, and the final judgment reads what the store kept at the poll that found the block final. A posting whose
+//! afresh. A held posting's record is read again at each poll until it was read where the posting's own block was
+//! already final, whatever its root's verdict, and the final judgment reads only such a record. A posting whose
 //! digest the copy holds without the counters behind it pages Warning `watch_inputs_unjudged` and does not settle.
 //! Critical `watch_inputs_false` names each provable fault by its seq, signer epoch, source and kind, at every poll
 //! until the finalized block shows nothing left to strike of the checkpoint (`settled`); the faults open are kept in
@@ -348,7 +349,7 @@ impl<C: WatchChain> Watcher<'_, C> {
     /// Error cases:
     /// - the faults open cannot be kept
     pub(super) async fn judge_inputs(&mut self, observed: &Observed) -> anyhow::Result<()> {
-        let Self { inputs, following, scan, stored, open_postings, chain, .. } = self;
+        let Self { inputs, following, scan, stored, stored_final, reread, open_postings, chain, .. } = self;
         let Some(inputs) = inputs.as_mut() else { return Ok(()) };
         let blocks: BTreeMap<(u64, B256), u64> =
             scan.events().iter().map(|event| ((event.seq, event.root), event.block)).collect();
@@ -362,7 +363,13 @@ impl<C: WatchChain> Watcher<'_, C> {
             Some(block) => finalized.is_some_and(|finalized| *block <= finalized),
             None => open_postings.get(posting) == Some(&Seen::Carried),
         };
-        // The postings held as what the store keeps reads this poll, which alone a final judgment reads.
+        // A record of the store counts for a final judgment only if it was read at a poll whose finalized block already
+        // held its posting's: one read earlier may be the record of a posting a reorganisation has since replaced at
+        // the same seq and root. A posting carried in the progress was final when it was kept, so its record stands.
+        let read_final = |posting: &(u64, B256)| match blocks.get(posting) {
+            Some(block) => stored_final.get(posting).is_some_and(|read_at| block <= read_at),
+            None => open_postings.get(posting) == Some(&Seen::Carried),
+        };
         let mut read = BTreeSet::new();
         if let Some(follower) = following.follower() {
             let replica = follower.replica();
@@ -373,7 +380,12 @@ impl<C: WatchChain> Watcher<'_, C> {
                 let at = (replica.inputs_at(posting.0), replica.counters_at(posting.0));
                 let captured = capture(*posting, stored.get(posting), at);
                 if matches!(captured, Capture::Held(_)) {
-                    read.insert(*posting);
+                    // Whatever its root's verdict, a posting held on a record not read final is read again.
+                    if read_final(posting) {
+                        read.insert(*posting);
+                    } else if !reread.contains(posting) {
+                        reread.push_back(*posting);
+                    }
                 }
                 inputs.take(*posting, captured, is_final(posting));
             }
