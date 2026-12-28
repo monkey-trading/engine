@@ -197,6 +197,7 @@ mod tests {
     #[test]
     fn a_group_read_needs_the_whole_group_while_a_walk_through_it_does_not() {
         let checked = Checked {
+            hashes: crate::witness::part::Part::Empty.hashes(),
             leaves: BTreeMap::new(),
             closure: BTreeSet::new(),
             weights: [0; 2],

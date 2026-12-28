@@ -26,6 +26,33 @@ fn writes_into_a_part_give_the_whole_trees_root() {
 }
 
 #[test]
+fn a_hash_after_writes_taken_from_the_hashes_before_them_is_the_whole_hash() {
+    let start = leaves(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    // Each case writes keys, a value or `None` for a removal: updates, removals that lift a sibling, inserts that
+    // split a leaf, and writes that change nothing.
+    let cases: [&[(u8, Option<u8>)]; 6] = [
+        &[(3, Some(7))],
+        &[(4, None)],
+        &[(13, Some(9)), (14, Some(9))],
+        &[(1, None), (2, None), (3, None)],
+        &[(5, Some(5)), (40, None)],
+        &[(6, Some(1)), (7, None), (41, Some(2)), (8, Some(3))],
+    ];
+    for writes in cases {
+        let keys: Vec<B256> = writes.iter().map(|(n, _)| key(*n)).collect();
+        let mut part = part_of(&whole(&start), &keys);
+        let before = part.hashes();
+        assert_eq!(before.hash(), part.hash());
+        for (n, value) in writes {
+            part.write(&key(*n), value.map(B256::repeat_byte)).unwrap();
+        }
+        let mut written = keys.clone();
+        written.sort_unstable();
+        assert_eq!(part.rehash(&before, &written), part.hash(), "{writes:?}");
+    }
+}
+
+#[test]
 fn a_part_decides_only_the_keys_on_its_paths() {
     let leaves = leaves(&[1, 2, 3, 4, 5, 6, 7, 8]);
     let part = part_of(&whole(&leaves), &[key(2), key(40)]);

@@ -2,7 +2,7 @@
 //! its benchmark.
 
 use crate::engine::Engine;
-use crate::market::MarketSpec;
+use crate::market::{LazySpec, MarketSpec};
 use crate::protocol::ProtocolVersion;
 use crate::types::MarketId;
 
@@ -26,7 +26,7 @@ impl Engine {
         // The market as the relisting leaves it: `UpsertMarket` drops the quotes stale under the old
         // limit when a relisting raises it.
         let mut relisted = market.clone();
-        relisted.spec = spec.clone();
+        relisted.spec = LazySpec::new(spec.clone());
         if self.protocol_version >= ProtocolVersion::V33 && new.max_age_ms > old.max_age_ms {
             relisted.drop_quotes_older_than(self.now, old.max_age_ms);
         }

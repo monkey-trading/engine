@@ -324,7 +324,7 @@ impl Engine {
                 futures.gap = None;
                 futures.front_unpriced_since = None;
                 futures.contract = contract.clone();
-                market.quotes = take(&mut futures.next_quotes);
+                market.quotes = take(&mut futures.next_quotes).into();
                 events.push(Event::MarketRolled { market: market_id, contract, adjustment: futures.adjustment });
             }
         }

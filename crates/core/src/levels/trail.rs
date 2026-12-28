@@ -231,7 +231,7 @@ impl Engine {
         let merged = self.markets.get_mut(&market).expect("a trail's market exists").trail_peaks.attach(long, mid);
         self.record_peaks(market);
         let ceiling = self.close_spread_ceiling(market);
-        if let Some(indexes) = self.hot_indexes.as_mut() {
+        if let Some(indexes) = self.hot_indexes.as_mut().filter(|indexes| indexes.levels.built) {
             let best = self.markets[&market].trail_peaks.best(long, merged.seq).expect("attached above");
             let trails = &mut indexes.levels.trails;
             trails.merge(market, long, ceiling, &merged, best);
@@ -249,7 +249,8 @@ impl Engine {
             .trail_peaks
             .release(trail.long, trail.since);
         self.record_peaks(market);
-        if let (Some(seq), Some(indexes)) = (released, self.hot_indexes.as_mut()) {
+        if let (Some(seq), Some(indexes)) = (released, self.hot_indexes.as_mut().filter(|indexes| indexes.levels.built))
+        {
             indexes.levels.trails.remove(market, trail.long, seq, (trail.bps, account));
         }
     }
@@ -278,7 +279,9 @@ impl Engine {
             if moved.is_some() {
                 self.record_peaks(market);
             }
-            if let (Some(merged), Some(indexes)) = (moved, self.hot_indexes.as_mut()) {
+            if let (Some(merged), Some(indexes)) =
+                (moved, self.hot_indexes.as_mut().filter(|indexes| indexes.levels.built))
+            {
                 indexes.levels.trails.merge(market, long, ceiling, &merged, mid);
             }
         }
@@ -292,7 +295,7 @@ impl Engine {
     /// `sync_market_trails`'s work, which runs untracked.
     fn sync_market_trails_upkeep(&mut self, market: MarketId) {
         let ceiling = self.close_spread_ceiling(market);
-        if let Some(indexes) = self.hot_indexes.as_mut() {
+        if let Some(indexes) = self.hot_indexes.as_mut().filter(|indexes| indexes.levels.built) {
             indexes.levels.trails.set_ceiling(market, ceiling);
         }
     }
@@ -307,7 +310,7 @@ impl Engine {
         if self.protocol_version < ProtocolVersion::V96 {
             return;
         }
-        if let Some(indexes) = self.hot_indexes.as_mut() {
+        if let Some(indexes) = self.hot_indexes.as_mut().filter(|indexes| indexes.levels.built) {
             indexes.levels.trails.clear_market(market);
             self.index_trails(Some(market));
         }
@@ -327,7 +330,7 @@ impl Engine {
 
     /// `unindex_account_trail`'s work, which runs untracked.
     fn unindex_account_trail_upkeep(&mut self, account: AccountId, market: MarketId) {
-        if self.protocol_version < ProtocolVersion::V96 || self.hot_indexes.is_none() {
+        if self.protocol_version < ProtocolVersion::V96 || !self.level_index_built() {
             return;
         }
         let held = self.accounts.get(&account).and_then(|acct| acct.levels.get(&market)).and_then(|l| l.trail);
@@ -339,7 +342,7 @@ impl Engine {
 
     /// `index_account_trail`'s work, which runs untracked.
     fn index_account_trail_upkeep(&mut self, account: AccountId, market: MarketId) {
-        if self.protocol_version < ProtocolVersion::V96 || self.hot_indexes.is_none() {
+        if self.protocol_version < ProtocolVersion::V96 || !self.level_index_built() {
             return;
         }
         let Some(trail) = self.accounts.get(&account).and_then(|acct| acct.levels.get(&market)).and_then(|l| l.trail)

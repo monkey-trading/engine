@@ -35,7 +35,7 @@ impl Engine {
     /// - an underlying whose terms would part from those of a knock-out market the batch leaves listed
     pub(crate) fn check_knock_out_listing(&self, spec: &MarketSpec, batch: &[MarketSpec]) -> Result<(), String> {
         let as_listed = |id: MarketId| {
-            batch.iter().find(|other| other.id == id).or_else(|| self.markets.get(&id).map(|market| &market.spec))
+            batch.iter().find(|other| other.id == id).or_else(|| self.markets.get(&id).map(|market| &*market.spec))
         };
         if let Some(listed) = self.markets.get(&spec.id)
             && listed.spec.knock_out != spec.knock_out
@@ -90,7 +90,7 @@ impl Engine {
         let market = self.markets.get_mut(&id).expect("the walk takes a listed market");
         // Its operator floor stays its own; the underlying's reaches it by `floor_held_for`.
         let own = (market.stress.floor, market.stress.floor_set_at);
-        (market.futures, market.quotes, market.mark, market.stress) = (futures, quotes, mark, stress);
+        (market.futures, market.quotes, market.mark, market.stress) = (futures, quotes.into(), mark, stress);
         (market.stress.floor, market.stress.floor_set_at) = own;
     }
 
@@ -139,10 +139,10 @@ impl Engine {
                     spread_tiers: spec.spread_tiers.clone(),
                     min_level_distance_bps: spec.min_level_distance_bps,
                     guaranteed_stop: spec.guaranteed_stop,
-                    ..listed.clone()
+                    ..(**listed).clone()
                 }
             })
-            .filter(|moved| *moved != self.markets[&moved.id].spec)
+            .filter(|moved| *moved != *self.markets[&moved.id].spec)
             .collect();
         (!moved.is_empty()).then(|| std::iter::once(spec.clone()).chain(moved).collect())
     }

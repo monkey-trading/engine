@@ -81,6 +81,7 @@ impl<'a> Builder<'a> {
             peaks: keep.peaks.clone(),
         };
         let encoding = engine.witness_encoding(&keep);
+        let markets: std::sync::Arc<[u8]> = crate::witness::markets::encode(engine, &keep.peaks).into();
         let mut wanted: BTreeSet<B256> = keys.clone();
         wanted.extend([globals_key(), exit_terms_key(), market_key(NOTES_MARKET)]);
         for id in (*engine.markets).keys() {
@@ -89,7 +90,7 @@ impl<'a> Builder<'a> {
         wanted.extend(keep.peaks.iter().map(|market| trail_peaks_key(*market)));
         wanted.extend(keep.holding_keys.iter().map(|(id, account)| corporate_holding_key(id, *account)));
         // The leaves the witness's engine encodes and those its addresses need, as the step derives them.
-        if let Ok(sparse) = crate::witness::state::sparse_engine(&encoding, &given) {
+        if let Ok((sparse, _)) = crate::witness::state::sparse_engine(&encoding, &markets, &given) {
             wanted.extend(sparse.witness_leaves().unwrap_or_default().into_keys());
             for account in &keep.accounts {
                 wanted.extend(crate::witness::state::account_keys(&sparse, *account));
@@ -106,7 +107,7 @@ impl<'a> Builder<'a> {
         let wanted: Vec<B256> = wanted.into_iter().collect();
         let part = tree.part(version, &wanted);
         let claim = Claim { root: self.claim_root.unwrap_or(version.root()), continuation: continuation.hash() };
-        Witness { claim, continuation: continuation.clone(), lists, engine: encoding, given, part }
+        Witness { claim, continuation: continuation.clone(), lists, engine: encoding, markets, given, part }
     }
 
     /// Proves the unit `continuation` runs next from the witness of `lists` and `keep`, widening the witness until the

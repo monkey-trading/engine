@@ -98,7 +98,7 @@ impl Engine {
     /// Error cases:
     /// - as `PortfolioGrid::check_listings`
     pub(crate) fn check_grid_listings(&self, grid: &PortfolioGrid) -> Result<(), String> {
-        grid.check_listings(|id| self.markets.get(&id).map(|market| &market.spec))
+        grid.check_listings(|id| self.markets.get(&id).map(|market| &*market.spec))
     }
 
     /// From `V81`, records the grid in force as the launch grid with the first parameters set under it;

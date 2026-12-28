@@ -20,9 +20,13 @@ fn a_forged_witness_is_refused_by_the_check_it_breaks() {
     assert!(h.engine.accounts()[&owner].levels[&BTC].trail.is_some(), "the owner trails BTC");
     let lists = [vec![Listed::Account(owner)], vec![Listed::Account(other)]];
     let (honest, outcome, input) = next_tick(&mut h, lists);
-    let (header, engine, part) = sections(&honest);
-    assert_eq!(joined(&header, &engine, &part).step(&input).unwrap().claim, outcome.claim, "an honest round trip");
-    let step = |header: &Value, engine: &Value, part: &[u8]| joined(header, engine, part).step(&input).err();
+    let (header, engine, markets, part) = sections(&honest);
+    assert_eq!(
+        joined(&header, &engine, &markets, &part).step(&input).unwrap().claim,
+        outcome.claim,
+        "an honest round trip"
+    );
+    let step = |header: &Value, engine: &Value, part: &[u8]| joined(header, engine, &markets, part).step(&input).err();
     let (owner_key, other_key) = (address(owner), address(other));
 
     let mut flipped = Vec::new();
@@ -38,10 +42,8 @@ fn a_forged_witness_is_refused_by_the_check_it_breaks() {
     let mut forged = engine.clone();
     forged["accounts"][&owner_key]["balance"] = json!("1");
     assert_eq!(step(&header, &forged, &part), Some(WitnessError::LeafMismatch(account_key(owner))), "a balance");
-    let mut forged = engine.clone();
-    let holders = forged["markets"]["1"]["holders"].as_u64().unwrap_or(0);
-    forged["markets"]["1"]["holders"] = json!(holders + 1);
-    assert_eq!(step(&header, &forged, &part), Some(WitnessError::LeafMismatch(market_key(BTC))), "a holder count");
+    let forged = honest.with_market(BTC, |market| market.holders += 1).expect("the witness gives BTC");
+    assert_eq!(forged.step(&input).err(), Some(WitnessError::LeafMismatch(market_key(BTC))), "a holder count");
     let mut forged = header.clone();
     let accounts = forged["given"]["sets"]["accounts"].as_u64().unwrap();
     forged["given"]["sets"]["accounts"] = json!(accounts + 1);
@@ -89,15 +91,19 @@ fn a_position_written_at_a_note_holdings_leaf_is_refused() {
     let lp = holder(&mut h, 0x80, "10");
     subscribe(&mut h, &lp, "10");
     let (honest, outcome, input) = next_tick(&mut h, [vec![Listed::Account(lp.account)], Vec::new()]);
-    let (header, engine, part) = sections(&honest);
-    assert_eq!(joined(&header, &engine, &part).step(&input).unwrap().claim, outcome.claim, "an honest round trip");
+    let (header, engine, markets, part) = sections(&honest);
+    assert_eq!(
+        joined(&header, &engine, &markets, &part).step(&input).unwrap().claim,
+        outcome.claim,
+        "an honest round trip"
+    );
     let mut forged = engine.clone();
     let positions = &mut forged["accounts"][&address(lp.account)]["positions"];
     if positions.is_null() {
         *positions = json!({});
     }
     positions[NOTES_MARKET.to_string()] = json!({ "entry": "1", "qty": "1" });
-    let refused = joined(&header, &forged, &part).step(&input).err();
+    let refused = joined(&header, &forged, &markets, &part).step(&input).err();
     assert!(
         matches!(refused, Some(WitnessError::Malformed(_))),
         "a position hidden behind a note holding: {refused:?}"
@@ -109,12 +115,16 @@ fn a_position_written_at_a_note_holdings_leaf_is_refused() {
 fn a_witness_of_a_state_before_v116_is_refused_by_its_version() {
     let (mut h, _) = family_session(ProtocolVersion::LATEST);
     let (honest, outcome, input) = next_tick(&mut h, [Vec::new(), Vec::new()]);
-    let (header, engine, part) = sections(&honest);
-    assert_eq!(joined(&header, &engine, &part).step(&input).unwrap().claim, outcome.claim, "an honest round trip");
+    let (header, engine, markets, part) = sections(&honest);
+    assert_eq!(
+        joined(&header, &engine, &markets, &part).step(&input).unwrap().claim,
+        outcome.claim,
+        "an honest round trip"
+    );
     let mut forged = engine.clone();
     forged["protocol_version"] = json!("v112");
     assert_eq!(
-        joined(&header, &forged, &part).step(&input).err(),
+        joined(&header, &forged, &markets, &part).step(&input).err(),
         Some(WitnessError::Version("V112".to_owned())),
         "a state under V112"
     );
@@ -127,24 +137,28 @@ fn a_witness_that_leaves_out_the_peaks_of_a_trailed_market_is_undecided() {
     open_with(&mut h, &Client::new(1), BTC, Side::Sell, "0.02", "99000", trailing(None, Some(100)));
     assert!(h.engine.accounts()[&owner].levels[&BTC].trail.is_some(), "the owner trails BTC");
     let (honest, outcome, input) = next_tick(&mut h, [vec![Listed::Account(owner)], Vec::new()]);
-    let (header, engine, part) = sections(&honest);
-    assert_eq!(joined(&header, &engine, &part).step(&input).unwrap().claim, outcome.claim, "an honest round trip");
+    let (header, engine, markets, part) = sections(&honest);
+    assert_eq!(
+        joined(&header, &engine, &markets, &part).step(&input).unwrap().claim,
+        outcome.claim,
+        "an honest round trip"
+    );
     let peaks = header["given"]["peaks"].as_array().expect("the witness lists peaks").clone();
     assert!(peaks.contains(&json!(BTC)), "the witness gives BTC's peaks: {peaks:?}");
-    // The market's peaks are emptied in the encoding too, so only the account's trail says they are needed.
-    let mut forged = engine.clone();
-    forged["markets"]["1"]["trail_peaks"] = json!({});
+    // The market's peaks are emptied in the markets given too, so only the account's trail says they are needed.
+    let emptied = honest.with_market(BTC, |market| market.trail_peaks = Default::default()).expect("BTC is given");
+    let (_, _, emptied, _) = sections(&emptied);
     let mut left_out = header.clone();
     left_out["given"]["peaks"] = json!(peaks.into_iter().filter(|id| *id != json!(BTC)).collect::<Vec<_>>());
     assert_eq!(
-        joined(&left_out, &forged, &part).step(&input).err(),
+        joined(&left_out, &engine, &emptied, &part).step(&input).err(),
         Some(WitnessError::Undecided(engine_core::merkle::trail_peaks_key(BTC))),
         "a trailed market with its peaks left out"
     );
-    // Left out of the witness but held in the encoding, the peaks are refused as both given and left out.
+    // Left out of the witness but held in the markets given, the peaks are refused as both given and left out.
     let mut held = header.clone();
     held["given"]["peaks"] = left_out["given"]["peaks"].clone();
-    assert!(matches!(joined(&held, &engine, &part).step(&input).err(), Some(WitnessError::Malformed(_))));
+    assert!(matches!(joined(&held, &engine, &markets, &part).step(&input).err(), Some(WitnessError::Malformed(_))));
 }
 
 /// A price unit that reads a market's trailing-stop peaks which the witness leaves out ends with the panic
@@ -157,14 +171,14 @@ fn a_price_unit_that_reads_peaks_its_witness_leaves_out_ends_the_step() {
     h.price(BTC, "100500");
     let (mut ended, mut units) = (0, 0);
     let proved = prove_log(&h.log, |unit| {
-        let (mut header, engine, part) = sections(unit.witness);
+        let (mut header, engine, markets, part) = sections(unit.witness);
         let Some(peaks) = header["given"]["peaks"].as_array().cloned() else { return };
         if !peaks.contains(&json!(BTC)) {
             return;
         }
         units += 1;
         header["given"]["peaks"] = json!(peaks.into_iter().filter(|id| *id != json!(BTC)).collect::<Vec<_>>());
-        let forged = joined(&header, &engine, &part);
+        let forged = joined(&header, &engine, &markets, &part);
         match catch_unwind(AssertUnwindSafe(|| forged.step(unit.input))) {
             Err(payload) => {
                 assert_eq!(payload.downcast_ref::<Missing>(), Some(&Missing::Peaks(BTC)), "the panic's payload");
@@ -249,9 +263,13 @@ fn a_witness_that_leaves_out_repeats_or_reorders_a_moved_record_is_refused() {
     assert!(matches!(events.last(), Some(Event::ProposalScheduled { .. })), "{events:?}");
     assert_eq!(h.engine.daily_turns().sets.len(), 1, "the adopted set is in a leaf of its own");
     let (honest, outcome, input) = next_tick(&mut h, [Vec::new(), Vec::new()]);
-    let (header, engine, part) = sections(&honest);
-    assert_eq!(joined(&header, &engine, &part).step(&input).unwrap().claim, outcome.claim, "an honest round trip");
-    let step = |engine: &Value| joined(&header, engine, &part).step(&input).err();
+    let (header, engine, markets, part) = sections(&honest);
+    assert_eq!(
+        joined(&header, &engine, &markets, &part).step(&input).unwrap().claim,
+        outcome.claim,
+        "an honest round trip"
+    );
+    let step = |engine: &Value| joined(&header, engine, &markets, &part).step(&input).err();
     let mut forged = engine.clone();
     forged["daily_turns"]["sets"] = json!({});
     assert!(matches!(step(&forged), Some(WitnessError::LeafMismatch(_))), "a rotation set left out");
@@ -286,35 +304,43 @@ fn a_witness_that_repeats_a_binary_underlyings_launch_terms_is_refused() {
     let params = ProtocolParams { binaries: Some(binaries), ..h.engine.params().unwrap().clone() };
     assert_eq!(h.operate(AdminCommand::SetParams(params)).last(), Some(&Event::AdminApplied));
     let (honest, outcome, input) = next_tick(&mut h, [Vec::new(), Vec::new()]);
-    let (header, engine, part) = sections(&honest);
-    assert_eq!(joined(&header, &engine, &part).step(&input).unwrap().claim, outcome.claim, "an honest round trip");
+    let (header, engine, markets, part) = sections(&honest);
+    assert_eq!(
+        joined(&header, &engine, &markets, &part).step(&input).unwrap().claim,
+        outcome.claim,
+        "an honest round trip"
+    );
     let underlyings = engine["binaries"]["launch"]["underlyings"].as_array().expect("launch terms").clone();
     assert!(underlyings.len() >= 2, "two underlyings launched: {underlyings:?}");
     let mut forged = engine.clone();
     forged["binaries"]["launch"]["underlyings"][1] = underlyings[0].clone();
-    let refused = joined(&header, &forged, &part).step(&input).err();
+    let refused = joined(&header, &forged, &markets, &part).step(&input).err();
     assert!(matches!(refused, Some(WitnessError::Malformed(_))), "launch terms repeated: {refused:?}");
 }
 
-/// A witness's sections as `Witness::encode` lays them out: its header's JSON, the engine's JSON and the part's bytes.
-fn sections(witness: &Witness) -> (Value, Value, Vec<u8>) {
+/// A witness's sections as `Witness::encode` lays them out: its header's JSON, the engine's JSON, its markets' bytes and
+/// the part's bytes.
+fn sections(witness: &Witness) -> (Value, Value, Vec<u8>, Vec<u8>) {
     let bytes = witness.encode();
     let len = |at: usize| usize::try_from(u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())).unwrap();
     let header_end = 8 + len(0);
     let engine_end = header_end + 8 + len(header_end);
+    let markets_end = engine_end + 8 + len(engine_end);
     let header = serde_json::from_slice(&bytes[8..header_end]).unwrap();
     let engine = serde_json::from_slice(&bytes[header_end + 8..engine_end]).unwrap();
-    (header, engine, bytes[engine_end..].to_vec())
+    (header, engine, bytes[engine_end + 8..markets_end].to_vec(), bytes[markets_end..].to_vec())
 }
 
-/// The witness whose sections are `header`, `engine` and `part`.
-fn joined(header: &Value, engine: &Value, part: &[u8]) -> Witness {
+/// The witness whose sections are `header`, `engine`, `markets` and `part`.
+fn joined(header: &Value, engine: &Value, markets: &[u8], part: &[u8]) -> Witness {
     let mut bytes = Vec::new();
     for json in [header, engine] {
         let text = serde_json::to_vec(json).unwrap();
         bytes.extend(u64::try_from(text.len()).unwrap().to_le_bytes());
         bytes.extend(text);
     }
+    bytes.extend(u64::try_from(markets.len()).unwrap().to_le_bytes());
+    bytes.extend(markets);
     bytes.extend(part);
     Witness::decode(&bytes).expect("a forged witness still decodes")
 }

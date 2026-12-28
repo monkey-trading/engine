@@ -26,6 +26,9 @@ pub(crate) struct LevelIndex {
     pub(crate) tables: Option<(Vec<ScoreTier>, Vec<VolumeTier>)>,
     /// From `V96`, the trailing stops by the record price covering them (`trails`).
     pub(crate) trails: TrailIndex,
+    /// Whether the index holds every level and trailing stop in state (`Engine::index_all_levels`). A micro-step's
+    /// engine builds it only once a unit reads it (`Engine::ensure_level_index`); until then nothing keeps it.
+    pub(crate) built: bool,
 }
 
 /// What a market's closing prices are computed from, apart from each account's own inputs and position.

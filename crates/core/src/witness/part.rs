@@ -30,6 +30,19 @@ pub enum Part {
     Branch(Box<Part>, Box<Part>),
 }
 
+/// The hash of each subtree of a part, shaped as the part was when they were taken (`Part::hashes`), so its hash after
+/// writes takes again only the subtrees on the written paths (`Part::rehash`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Hashes {
+    /// A subtree with no branch: empty, opaque or a leaf.
+    Whole(B256),
+    Branch {
+        hash: B256,
+        left: Box<Hashes>,
+        right: Box<Hashes>,
+    },
+}
+
 /// A key the part does not decide: its path reaches a subtree off the paths.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("the witness's part of the state tree does not reach key {0}")]
@@ -43,6 +56,48 @@ impl Part {
             Part::Opaque { left, right } => node_hash(*left, *right),
             Part::Leaf { key, value } => leaf_hash(*key, *value),
             Part::Branch(left, right) => node_hash(left.hash(), right.hash()),
+        }
+    }
+
+    /// The subtree's hash with the hash of each subtree below it.
+    pub(crate) fn hashes(&self) -> Hashes {
+        match self {
+            Part::Branch(left, right) => {
+                let (left, right) = (left.hashes(), right.hashes());
+                Hashes::Branch {
+                    hash: node_hash(left.hash(), right.hash()),
+                    left: Box::new(left),
+                    right: Box::new(right),
+                }
+            }
+            leafless => Hashes::Whole(leafless.hash()),
+        }
+    }
+
+    /// The subtree's hash after writes to `written`, in increasing order, all of them since `before` was taken: each
+    /// subtree no written key's path enters is as it was, so its hash is taken from `before`.
+    pub(crate) fn rehash(&self, before: &Hashes, written: &[B256]) -> B256 {
+        self.rehash_at(Some(before), written, 0)
+    }
+
+    /// `rehash` of a subtree `depth` bits down, with its hashes before the writes where it held a branch there.
+    fn rehash_at(&self, before: Option<&Hashes>, written: &[B256], depth: usize) -> B256 {
+        match (self, before) {
+            (_, Some(before)) if written.is_empty() => before.hash(),
+            (Part::Branch(left, right), before) => {
+                let (before_left, before_right) = match before {
+                    Some(Hashes::Branch { left, right, .. }) => (Some(&**left), Some(&**right)),
+                    _ => (None, None),
+                };
+                // Keys in increasing order part at a branch into those that turn left and those that turn right.
+                let turn = written.partition_point(|key| !bit(key, depth));
+                let (to_left, to_right) = written.split_at(turn);
+                node_hash(
+                    left.rehash_at(before_left, to_left, depth + 1),
+                    right.rehash_at(before_right, to_right, depth + 1),
+                )
+            }
+            (leafless, _) => leafless.hash(),
         }
     }
 
@@ -177,6 +232,15 @@ impl Part {
                 let (l, r) = (left.size(), right.size());
                 (l.0 + r.0, l.1 + r.1 + 1, l.2 + r.2)
             }
+        }
+    }
+}
+
+impl Hashes {
+    /// The subtree's hash.
+    pub(crate) fn hash(&self) -> B256 {
+        match self {
+            Hashes::Whole(hash) | Hashes::Branch { hash, .. } => *hash,
         }
     }
 }

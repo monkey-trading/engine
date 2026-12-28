@@ -47,7 +47,7 @@ impl Engine {
 
     /// `key_levels`'s work, which runs untracked.
     fn key_levels_upkeep(&mut self, account: AccountId, market: MarketId) {
-        if self.protocol_version < ProtocolVersion::V79 || self.hot_indexes.is_none() {
+        if self.protocol_version < ProtocolVersion::V79 || !self.level_index_built() {
             return;
         }
         self.sync_levels();
@@ -87,7 +87,7 @@ impl Engine {
 
     /// `refresh_level_inputs`'s work, which runs untracked.
     fn refresh_level_inputs_upkeep(&mut self, account: AccountId) {
-        if self.protocol_version < ProtocolVersion::V79 || self.hot_indexes.is_none() {
+        if self.protocol_version < ProtocolVersion::V79 || !self.level_index_built() {
             return;
         }
         self.sync_levels();
@@ -103,7 +103,7 @@ impl Engine {
 
     /// `sync_levels`'s work, which runs untracked.
     fn sync_levels_upkeep(&mut self) {
-        let Some(indexes) = self.hot_indexes.as_ref() else { return };
+        let Some(indexes) = self.hot_indexes.as_ref().filter(|indexes| indexes.levels.built) else { return };
         let held = indexes.levels.tables.as_ref().map(|(score, volume)| (score.as_slice(), volume.as_slice()));
         let live = self.params.as_ref().map(|_| (self.score_tiers(), self.volume_tiers_in_force().unwrap_or_default()));
         if held != live {
@@ -129,7 +129,7 @@ impl Engine {
 
     /// `sync_market_levels`'s work, which runs untracked.
     fn sync_market_levels_upkeep(&mut self, market: MarketId) {
-        let Some(indexes) = self.hot_indexes.as_ref() else { return };
+        let Some(indexes) = self.hot_indexes.as_ref().filter(|indexes| indexes.levels.built) else { return };
         let inputs = self.market_level_inputs(market);
         let Some(levels) = indexes.levels.markets.get(&market) else {
             let levels = MarketLevels::new(inputs);
@@ -153,6 +153,7 @@ impl Engine {
 
     /// Rebuilds the level index from state, as the other indexes are rebuilt.
     pub(crate) fn index_all_levels(&mut self) {
+        self.hot_indexes.as_mut().expect("built before the levels").levels.built = true;
         if self.protocol_version < ProtocolVersion::V79 {
             return;
         }
@@ -173,7 +174,7 @@ impl Engine {
     /// tests, which cannot reach the index. Holds right after a command that moved no time.
     #[doc(hidden)]
     pub fn level_schedules_are_current(&self) -> bool {
-        let Some(indexes) = self.hot_indexes.as_ref() else { return true };
+        let Some(indexes) = self.hot_indexes.as_ref().filter(|indexes| indexes.levels.built) else { return true };
         indexes
             .levels
             .accounts

@@ -12,7 +12,7 @@ use crate::engine::{Engine, MarketState};
 use crate::event::Events;
 use crate::futures::FuturesState;
 use crate::listing_bounds::ListingChange;
-use crate::market::{MAX_LISTED_MARKETS, MarketSpec};
+use crate::market::{LazySpec, MAX_LISTED_MARKETS, MarketSpec};
 use crate::notes::NOTES_MARKET;
 use crate::protocol::ProtocolVersion;
 use crate::types::MarketId;
@@ -191,7 +191,7 @@ impl Engine {
     fn check_grid_fit(&self, specs: &[MarketSpec]) -> Result<(), String> {
         let Some(params) = &self.params else { return Ok(()) };
         params.portfolio_grid.check_listings(|id| {
-            specs.iter().find(|spec| spec.id == id).or_else(|| self.markets.get(&id).map(|market| &market.spec))
+            specs.iter().find(|spec| spec.id == id).or_else(|| self.markets.get(&id).map(|market| &*market.spec))
         })
     }
 
@@ -208,7 +208,7 @@ impl Engine {
                     market.fx_mark = None;
                 }
                 let old_max_age_ms = market.spec.price_rules.max_age_ms;
-                market.spec = spec.clone();
+                market.spec = LazySpec::new(spec.clone());
                 market.futures = futures;
                 // From `V33`, a quote stale under the old limit stays stale: a raised limit
                 // must not bring it back to pricing.
@@ -225,7 +225,8 @@ impl Engine {
                 let stress = underlying.map(|underlying| underlying.stress.clone()).unwrap_or_default();
                 // Its own floor is none yet: a floor of its underlying's reaches it by `floor_held_for`.
                 let stress = crate::stress::StressState { floor: 0, floor_set_at: None, ..stress };
-                let new = MarketState { futures, quotes, mark, stress, ..MarketState::new(spec.clone()) };
+                let new =
+                    MarketState { futures, quotes: quotes.into(), mark, stress, ..MarketState::new(spec.clone()) };
                 self.markets.insert(spec.id, new);
             }
         }

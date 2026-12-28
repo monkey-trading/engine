@@ -132,6 +132,7 @@ pub mod house_loss;
 pub mod hybrid;
 pub mod inputs;
 pub mod knock_out;
+pub mod lazy;
 pub mod levels;
 pub mod listing_bounds;
 pub mod machine;

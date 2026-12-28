@@ -101,3 +101,29 @@ fn recorded(id: u64, block: u64, status: DepositStatus) -> RecordedDeposit {
         payer: None,
     }
 }
+
+#[test]
+fn a_level_index_built_once_read_holds_a_change_to_levels_made_while_unbuilt() {
+    use crate::common::BTC;
+    use crate::common::levels::{funded, levels, open_with};
+    use crate::types::Side;
+    let (mut h, client, _) = funded();
+    open_with(&mut h, &client, BTC, Side::Buy, "0.5", "100000", levels(Some("110000"), Some("90000")));
+    let decoded = || -> Engine { serde_json::from_slice(&serde_json::to_vec(&h.engine).unwrap()).unwrap() };
+    let (mut kept, mut lazy) = (decoded(), decoded());
+    kept.ensure_hot_indexes();
+    lazy.build_indexes_but_levels();
+    assert!(kept.level_index_built() && !lazy.level_index_built());
+    // A change to the account's levels while the index is unbuilt keys nothing, and a rebuild after it holds what the
+    // kept index's upkeep made of it.
+    for engine in [&mut kept, &mut lazy] {
+        let account = engine.accounts.get_mut(&client.account).expect("funded");
+        account.levels.get_mut(&BTC).expect("levels set").stop_loss = Some(Fixed::from_int(95_000));
+        engine.record_levels(client.account, BTC);
+    }
+    assert!(!lazy.level_index_built(), "upkeep of an unbuilt index builds nothing");
+    lazy.ensure_level_index();
+    let index = |engine: &Engine| format!("{:?}", engine.hot_indexes.as_ref().expect("built").levels);
+    assert_eq!(index(&lazy), index(&kept));
+    lazy.assert_level_keys_current();
+}
