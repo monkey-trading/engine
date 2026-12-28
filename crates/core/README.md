@@ -67,11 +67,10 @@ The rules are versioned. A log activates each protocol version at a recorded seq
 each command applies under the version then current. An old log therefore replays under the rules of
 its time. [`src/protocol/versions.rs`](src/protocol/versions.rs) summarises every version.
 
-An activation runs as a series of migration steps. A migration step that processes a whole
-collection, such as every account, takes one record per unit. Every other migration step, including
-the checks that read every listed market, finishes within one unit. A dispute over an activation
-therefore narrows to one unit. [`src/admin/activation/steps.rs`](src/admin/activation/steps.rs)
-lists every step. The last step applies the version and rebuilds the indexes derived from the state.
+An activation runs as migration steps. A step that processes a whole collection takes one record per unit.
+Every other step, including the checks that read every listed market, finishes within one unit, so a dispute
+over an activation narrows to one unit. [`src/admin/activation/steps.rs`](src/admin/activation/steps.rs) lists
+every step. The last step applies the version and rebuilds the indexes derived from the state.
 
 ## Layout
 
