@@ -58,12 +58,11 @@ impl Accumulator {
     /// The root over the entries, empty places hashing as empty subtrees.
     /// Panics on one that is not well formed (`well_formed`).
     pub(crate) fn root(&self) -> B256 {
-        let (mut node, mut size) = (EMPTY, self.count);
-        let mut empty = EMPTY;
+        let (mut node, mut empty) = (EMPTY, EMPTY);
         for level in 0..DEPTH {
-            node = if size & 1 == 1 { node_hash(self.frontier[level], node) } else { node_hash(node, empty) };
+            let full = (self.count >> level) & 1 == 1;
+            node = if full { node_hash(self.frontier[level], node) } else { node_hash(node, empty) };
             empty = node_hash(empty, empty);
-            size >>= 1;
         }
         node
     }
