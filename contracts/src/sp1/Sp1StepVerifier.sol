@@ -122,7 +122,7 @@ contract Sp1StepVerifier is IStepVerifier {
 
     /// @inheritdoc IStepVerifier
     /// @dev Answers only the session's opener, as the interface keeps each caller to its own sessions: any other
-    ///      caller reads false.
+    ///      caller reads false. The outcome itself is public, in `sessions` and the `Verified` event.
     function verified(uint256 session) external view returns (bool) {
         Session storage s = sessions[session];
         return s.verified && s.opener == msg.sender;
