@@ -215,3 +215,5 @@ async fn the_signer_of_each_epoch_is_read_at_the_agreed_block() {
     assert_eq!(signers.len(), 3);
     assert!(signers.contains(&AccountId(Address::repeat_byte(0x51).into())));
 }
+
+mod logs;

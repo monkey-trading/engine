@@ -385,6 +385,7 @@ impl NodeConfig {
         self.validate_liveness()?;
         self.validate_availability()?;
         self.validate_price_vote()?;
+        self.validate_replay_dispute()?;
         self.validate_seed_relay()?;
         // Without a Critical webhook, Critical alerts reach only the node's own log, so a node
         // beside a real enclave or real funds must have one.

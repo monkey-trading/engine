@@ -196,7 +196,7 @@ impl Fake {
             let recipient = state.reward.map_or(Address::ZERO, |reward| reward.0);
             logs.push(log(INPUT_PROOF, RewardPaid { epoch: 2, recipient, amount: bond() }.encode_log_data()));
         }
-        state.receipts.insert(tx.hash, Receipt { status: Some(U64::from(status)), logs });
+        state.receipts.insert(tx.hash, Receipt { status: Some(U64::from(status)), logs, block_number: None });
         state.landed.push((tx.hash, block));
     }
 

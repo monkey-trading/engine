@@ -12,7 +12,7 @@ use crate::availability::published::{Origin, Published, read_back};
 use crate::custody::BlockRef;
 use crate::watch::availability::chain::AvailabilityChain;
 
-/// The ranges `contract`'s challenges published whose postings the vault holds at the agreed block `at`, each read back
+/// The ranges `contract`'s range challenges published whose postings the vault holds at the agreed block `at`, each read back
 /// from its publish calls as the first provider's answer that rehashes to the checkpoint's commitment gives it. A range
 /// no provider gives, as one published through a wallet contract or past the read's bounds, is left out with a warning:
 /// a replay fails for want of it only where the log lacks its commands.
@@ -29,7 +29,10 @@ pub(crate) async fn standing_ranges(
     let mut ranges = Vec::new();
     for id in 1..=count {
         let challenge = view(chain, at, contract, challengeOfCall { id: U256::from(id) }).await?;
-        if challenge.status != PUBLISHED || !standing(chain, at, store, Origin::of(&challenge)).await? {
+        if challenge.command
+            || challenge.status != PUBLISHED
+            || !standing(chain, at, store, Origin::of(&challenge)).await?
+        {
             continue;
         }
         let opened = challenge.dueAt.saturating_sub(deadline);

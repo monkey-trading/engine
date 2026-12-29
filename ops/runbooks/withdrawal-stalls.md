@@ -438,15 +438,24 @@ retries it every `checkpoints.retry_interval`. The checkpoint stays queued, and 
    - **Pending work at the relayer that is not the trading server's, or a nonce that another
      transaction has used.** Posting pauses until you act. Follow step 4 of
      [`checkpoint_backlog`](#checkpoint_backlog).
+   - **A revert with `IntervalTooLong`.** The checkpoint covers more instructions than the store's
+     interval cap after its parent, so the checkpoint that closed an interval was never written or
+     never posted. The store refuses every later checkpoint over that parent, and no checkpoint
+     posts until the missing link is rebuilt. Withdrawals and claims wait meanwhile. Tell the owner
+     at once.
    - **A revert with `StampOutOfBounds`, `StampBeforeParent` or `EpochNotCurrent`.** The checkpoint
      store rejected the checkpoint's timestamp or epoch.
      - **`StampOutOfBounds`** names the checkpoint's timestamp, in milliseconds, and the block's
        time, in seconds. The timestamp lies more than `stampTolerance()` seconds from it.
        - **A timestamp behind block time** follows a post held back that long, as by an unfunded
-         relayer or a stalled endpoint. Once the finalized block is past the timestamp by more than
-         the tolerance, the trading server supersedes the checkpoint with Warning
-         `checkpoint_superseded`. It then signs the next checkpoint over its parent, so fix what
-         held the post, and wait for that.
+         relayer or a stalled endpoint. A checkpoint that covers exactly the interval cap is exempt.
+         Once the finalized block is past the timestamp by more than the tolerance, the trading
+         server supersedes any other checkpoint with Warning `checkpoint_superseded`.
+
+         The superseded checkpoint may follow the last final checkpoint directly, or through
+         checkpoints that each cover exactly the interval cap. The next checkpoint is then signed
+         over the newest link of the chain counted from its parent, if there is one. Otherwise it is
+         signed over the superseded checkpoint's parent. Fix what held the post, and wait for that.
 
          A handover's or a shutdown's final checkpoint is signed at once, and posted only once its
          parent is final. When finality is slower than the tolerance, it can therefore be

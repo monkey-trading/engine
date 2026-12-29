@@ -20,7 +20,7 @@ impl<C: WatchChain> Watcher<'_, C> {
             Ok(observed) => {
                 note_readable(&mut self.unreadable);
                 self.signer = observed.signer;
-                self.observed = Some((observed.at, observed.time));
+                self.observed = Some((observed.at, observed.time, observed.finalized));
                 // With no operator serving, a copy that trails what the vault accepted catches up from the bucket.
                 let posted: Vec<(u64, B256)> = self
                     .scan

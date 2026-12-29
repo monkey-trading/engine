@@ -165,6 +165,7 @@ impl OwnLog {
             position: 0,
             status: 1,
             bounded: false,
+            command: false,
             turn: 0,
             firstSeq: 0,
             endSeq: 0,

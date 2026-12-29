@@ -12,6 +12,7 @@ import {TreeBuilder} from "./helpers/TreeBuilder.sol";
 import {WithdrawalTest} from "./helpers/WithdrawalTest.sol";
 import {
     CHALLENGE_WINDOW,
+    MAX_INTERVAL,
     NO_HOLDS,
     STAMP_TOLERANCE,
     YOUNG_FOR,
@@ -35,7 +36,9 @@ contract ChallengeWindowTest is WithdrawalTest {
 
     function setUp() public override {
         super.setUp();
-        vault = _deploy(usdc, CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, CAP_BPS, YOUNG_FOR, NO_HOLDS));
+        vault = _deploy(
+            usdc, CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, CAP_BPS, YOUNG_FOR, NO_HOLDS, MAX_INTERVAL)
+        );
         store = vault.checkpointStore();
         usdc.mint(address(vault), HELD);
     }
@@ -294,8 +297,9 @@ contract ChallengeWindowTest is WithdrawalTest {
 
     function test_aPaymentTheVaultCannotCoverFailsAtItsTransferNotTheCap() public {
         MockUSDC token = new MockUSDC();
-        Vault small =
-            _deploy(token, CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, CAP_BPS, YOUNG_FOR, NO_HOLDS));
+        Vault small = _deploy(
+            token, CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, CAP_BPS, YOUNG_FOR, NO_HOLDS, MAX_INTERVAL)
+        );
         token.mint(address(small), 10e6);
         uint256 short = _approvalLeaf(0, 11e6);
         uint256 capped = _approvalLeaf(1, 2e6);
@@ -380,34 +384,42 @@ contract ChallengeWindowTest is WithdrawalTest {
     }
 
     function test_aChallengeWindowOfZeroIsRefused() public {
-        _refuseTerms(CheckpointStore.Terms(STAMP_TOLERANCE, 0, CAP_BPS, YOUNG_FOR, NO_HOLDS));
+        _refuseTerms(CheckpointStore.Terms(STAMP_TOLERANCE, 0, CAP_BPS, YOUNG_FOR, NO_HOLDS, MAX_INTERVAL));
     }
 
     function test_aChallengeWindowOverTwelveHoursIsRefused() public {
-        _refuseTerms(CheckpointStore.Terms(STAMP_TOLERANCE, 12 hours + 1, CAP_BPS, YOUNG_FOR, NO_HOLDS));
+        _refuseTerms(CheckpointStore.Terms(STAMP_TOLERANCE, 12 hours + 1, CAP_BPS, YOUNG_FOR, NO_HOLDS, MAX_INTERVAL));
     }
 
     function test_aYoungCapOfZeroIsRefused() public {
-        _refuseTerms(CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, 0, YOUNG_FOR, NO_HOLDS));
+        _refuseTerms(CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, 0, YOUNG_FOR, NO_HOLDS, MAX_INTERVAL));
     }
 
     function test_aYoungCapOverTenThousandBasisPointsIsRefused() public {
-        _refuseTerms(CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, 10_001, YOUNG_FOR, NO_HOLDS));
+        _refuseTerms(
+            CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, 10_001, YOUNG_FOR, NO_HOLDS, MAX_INTERVAL)
+        );
     }
 
     function test_aYoungAgeNotPastTheWindowIsRefused() public {
-        _refuseTerms(CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, CAP_BPS, CHALLENGE_WINDOW, NO_HOLDS));
+        _refuseTerms(
+            CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, CAP_BPS, CHALLENGE_WINDOW, NO_HOLDS, MAX_INTERVAL)
+        );
     }
 
     function test_aYoungAgeOverSevenDaysIsRefused() public {
-        _refuseTerms(CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, CAP_BPS, 7 days + 1, NO_HOLDS));
+        _refuseTerms(
+            CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, CAP_BPS, 7 days + 1, NO_HOLDS, MAX_INTERVAL)
+        );
     }
 
     function test_theTermsAtTheirBoundsAreTaken() public {
         CheckpointStore.Terms[3] memory taken = [
-            CheckpointStore.Terms(STAMP_TOLERANCE, 1, 1, 2, NO_HOLDS),
-            CheckpointStore.Terms(STAMP_TOLERANCE, 12 hours, 10_000, 7 days, NO_HOLDS),
-            CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, CAP_BPS, CHALLENGE_WINDOW + 1, NO_HOLDS)
+            CheckpointStore.Terms(STAMP_TOLERANCE, 1, 1, 2, NO_HOLDS, MAX_INTERVAL),
+            CheckpointStore.Terms(STAMP_TOLERANCE, 12 hours, 10_000, 7 days, NO_HOLDS, MAX_INTERVAL),
+            CheckpointStore.Terms(
+                STAMP_TOLERANCE, CHALLENGE_WINDOW, CAP_BPS, CHALLENGE_WINDOW + 1, NO_HOLDS, MAX_INTERVAL
+            )
         ];
         for (uint256 i; i < taken.length; ++i) {
             CheckpointStore built = _deploy(usdc, taken[i]).checkpointStore();
@@ -507,7 +519,7 @@ contract ChallengeWindowTest is WithdrawalTest {
     /// @dev A vault under `quick` with a two-hour challenge window and `exitPeriod`.
     function _quickVault(TimelockController quick, uint64 exitPeriod) internal returns (Vault) {
         CheckpointStore.Terms memory terms =
-            CheckpointStore.Terms(STAMP_TOLERANCE, 2 hours, CAP_BPS, YOUNG_FOR, NO_HOLDS);
+            CheckpointStore.Terms(STAMP_TOLERANCE, 2 hours, CAP_BPS, YOUNG_FOR, NO_HOLDS, MAX_INTERVAL);
         return Vaults.deploy(
             usdc,
             vm.addr(KEY),

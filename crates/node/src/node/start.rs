@@ -33,10 +33,10 @@ use crate::sequencer::{Request, Sequencer, SequencerConfig, genesis_commands, tu
 use crate::tls::acme::{CertificateTask, Sealed};
 use crate::{custody::Custody, monitor, tls::serve, trusted_time, verify::Relay};
 
-/// Runs every task but alert routing, which it supervises, from a member's `replica` when given, until
-/// a shutdown signal or a successor's confirmed handover ends it, which it reports with what the
-/// handover gave away. A member that `handed` keys over before opens none of them again. Its liveness rule keeps
-/// the standby keys it verifies in `kept`, the process's, across its turns.
+/// Runs every task but alert routing, which it supervises, from a member's `replica` when given, until a shutdown
+/// signal or a successor's confirmed handover ends it, which it reports with what the handover gave away. A member that
+/// `handed` keys over before opens none of them again. Its liveness rule keeps the standby keys it verifies in `kept`,
+/// the process's, across its turns, and its key is in `held` while it serves, for the replay dispute defender.
 /// Error cases:
 /// - `operator.rotation_enabled = true` while the vault's registry has rotation off, or without
 ///   `[checkpoints]` EVM custody to read it
@@ -62,7 +62,7 @@ pub(super) async fn serve_node(
     clock: Arc<dyn Clock>,
     routing: &mut Routing,
     cpu: Option<usize>,
-    (start, kept): (&KeyStart, &Arc<crate::liveness::operator::Kept>),
+    (start, kept, held): (&KeyStart, &Arc<crate::liveness::operator::Kept>, &crate::dispute::defend::KeyHeld),
     delivered: &secrets::Delivered,
     chain_read: &mut bool,
     member_start: Option<Box<Start>>,
@@ -205,6 +205,7 @@ pub(super) async fn serve_node(
             approval_registry: checkpoint_setup.as_ref().map(|setup| setup.approvals.clone()),
             times_registry: checkpoint_setup.as_ref().map(|setup| setup.times.clone()),
             checkpoint_parent: checkpoint_setup.as_ref().map(|setup| setup.parent).unwrap_or_default(),
+            checkpoint_max_interval: checkpoint_setup.as_ref().and_then(|setup| setup.max_interval),
             signer_epoch: checkpoint_setup.as_ref().map_or(0, crate::checkpoints::setup::Setup::signer_epoch),
             checkpoints: checkpoint_setup.as_ref().map(|setup| setup.tx.clone()),
             chain_id: cfg.custody.chain_id,
@@ -326,9 +327,9 @@ pub(super) async fn serve_node(
         let trusted = || trusted_time::TrustedClock::new(clock.clone(), samples_rx.clone(), cfg.time.max_drift);
         let final_signer = promoted.map(|_| AccountId(key.address()));
         let struck = liveness::spawn_checkpoints(&mut tasks, checkpoint_setup, &tx, recovery, final_signer);
-        crate::availability::spawn(cfg, manifest_rx.clone(), &mut tasks)?;
         super::release_program::spawn(cfg, store.as_deref(), &mut tasks)?;
         crate::price_challenges::spawn(cfg, &mut tasks)?;
+        crate::dispute::spawn_responders(cfg, (held, &key, manifest_rx.clone()), &mut tasks)?;
         let released = log_heads_setup.as_ref().map(|setup| setup.released.subscribe());
         if let Some(setup) = log_heads_setup {
             tasks.spawn(setup.spawn(tx.clone(), trusted()));

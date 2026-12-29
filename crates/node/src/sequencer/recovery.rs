@@ -5,6 +5,7 @@ use crate::log::ReplayWorkers;
 use crate::sequencer::alerts::{BinaryVolAlert, Levels};
 use crate::sequencer::replay::Replay;
 
+pub(super) mod chains;
 mod validation;
 
 impl Sequencer {
@@ -249,6 +250,7 @@ impl Sequencer {
             last_marks,
             derived,
             fold,
+            proved,
             ..
         } = replayed;
         let replayed_last_marks = last_marks;
@@ -295,6 +297,14 @@ impl Sequencer {
         };
         let journal =
             journal::Journal::recovered(&key, previous, cover.last_command(&own), (cover.head(), cover.after_head()))?;
+        let proved =
+            proved.iter().map(|at| crate::log::CheckpointParent { has_checkpoint: true, seq: at.seq, root: at.root });
+        let resumed = chains::resume(
+            cfg.checkpoint_parent,
+            &recovery_work,
+            &proved.collect::<Vec<_>>(),
+            cfg.checkpoint_max_interval,
+        )?;
         let mut sequencer = Self {
             #[cfg(test)]
             activates_up_to: crate::sequencer::withdrawal_scenario::held_version(),
@@ -345,6 +355,7 @@ impl Sequencer {
                 let mut gate = Gate::new(sink, cfg.checkpoint_parent);
                 gate.registry = cfg.checkpoint_registry;
                 gate.stalled_after = cfg.checkpoint_stalled_after;
+                gate.max_interval = cfg.checkpoint_max_interval;
                 gate.approvals = cfg.approval_registry;
                 gate.times.wanted = cfg.times_registry;
                 gate.signing = cfg.checkpoint_signing;
@@ -370,7 +381,7 @@ impl Sequencer {
             derived: watch::channel(derived).0,
             history: watch::channel(None).0,
             snapshot_base: recovery_base,
-            snapshot_work: recovery_work.clone(),
+            snapshot_work: resumed.work.clone(),
             snapshot_anchor_work: recovery_anchor_work.clone(),
             snapshot_signers: checkpoint_signers,
             captures: snapshots::Captures::publishing(cfg.daily_snapshots.as_deref(), dedup_checkpoint_seq, fold),
@@ -447,25 +458,7 @@ impl Sequencer {
             gate.backlog = payout_order.into_iter().map(|(key, index)| (key, index, authorized.remove(&key))).collect();
         }
         sequencer.recover_backlog()?;
-        if let Some(gate) = &mut sequencer.gate {
-            // Resume every durable signature before extending the chain. In particular an
-            // unmined child remains a live commitment even while latest equals finalized.
-            for work in &recovery_work {
-                gate.parent = crate::log::CheckpointParent {
-                    has_checkpoint: true,
-                    seq: work.checkpoint.seq,
-                    root: work.checkpoint.root.parse()?,
-                };
-            }
-            if let Some(registry) = &gate.registry {
-                let mut registry =
-                    registry.lock().map_err(|_| anyhow::anyhow!("checkpoint work registry is poisoned"))?;
-                registry.extend(
-                    recovery_anchor_work.iter().chain(&recovery_work).map(|work| (work.checkpoint.seq, work.clone())),
-                );
-            }
-            gate.recovery = recovery_anchor_work.into_iter().chain(recovery_work).collect();
-        }
+        sequencer.resume_checkpoints(recovery_anchor_work, resumed)?;
         if checkpoint_unsigned {
             if sequencer
                 .gate

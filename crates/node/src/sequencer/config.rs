@@ -39,6 +39,9 @@ pub struct SequencerConfig<'a> {
     /// The checkpoints whose times the sequencer asks the checkpoint worker to read.
     pub(crate) times_registry: Option<crate::checkpoints::TimesRegistry>,
     pub(crate) checkpoint_parent: crate::log::CheckpointParent,
+    /// The most commands a checkpoint covers after its parent's that the vault's checkpoint store takes; `None` with no
+    /// store, or one deployed before the cap.
+    pub(crate) checkpoint_max_interval: Option<u64>,
     /// The vault signer epoch this key holds, as the checkpoint setup read it; zero with no vault.
     pub(crate) signer_epoch: u64,
     pub(crate) checkpoints: Option<mpsc::Sender<crate::checkpoints::Work>>,

@@ -83,6 +83,7 @@ async fn a_promoted_member_keeps_its_copy_and_extends_the_vaults_latest_under_it
     };
     let keys = crate::node::KeyStart { mock_launch_digest: Some(DIGEST), ..Default::default() };
     let kept = Arc::default();
+    let held = crate::dispute::defend::KeyHeld::default();
     let mut chain_read = false;
     let running = crate::node::serve_node(
         &cfg,
@@ -90,7 +91,7 @@ async fn a_promoted_member_keeps_its_copy_and_extends_the_vaults_latest_under_it
         Arc::new(crate::clock::SystemClock),
         &mut routing,
         None,
-        (&keys, &kept),
+        (&keys, &kept, &held),
         &delivered,
         &mut chain_read,
         Some(Box::new(start)),

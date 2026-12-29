@@ -267,7 +267,8 @@ impl Sequencer {
     }
 
     /// Applies one command at `ts`, logs it with its events (`log_command`), signs any approved
-    /// withdrawal, and checkpoints on schedule. The command's span carries its seq as `id`.
+    /// withdrawal, and checkpoints on schedule and where an interval closes. The command's span carries
+    /// its seq as `id`.
     /// Error cases:
     /// - the log cannot be written
     /// - the engine refuses the sequence, which means this sequencer is broken
@@ -356,6 +357,8 @@ impl Sequencer {
         self.loss.note(self.engine.house_loss_level(), || self.engine.house_loss().map_or(Fixed::ZERO, |r| r.loss));
         if self.last_checkpoint != self.engine.last_seq()
             && (self.next_seq.is_multiple_of(self.checkpoint_every)
+                || self.tip_closes_interval()
+                || self.marker_due()
                 || (self.gate.is_some()
                     && events.iter().any(|event| matches!(event, Event::WithdrawalApproved { .. }))))
         {

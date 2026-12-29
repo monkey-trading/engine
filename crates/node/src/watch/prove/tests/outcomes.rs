@@ -12,7 +12,7 @@ use crate::test_support::capture_alerts_and_resolutions;
 
 /// A receipt as a lying provider shows it, with `status` and no events.
 fn forged(status: u64) -> Receipt {
-    Receipt { status: Some(U64::from(status)), logs: Vec::new() }
+    Receipt { status: Some(U64::from(status)), logs: Vec::new(), block_number: None }
 }
 
 #[tokio::test(start_paused = true)]

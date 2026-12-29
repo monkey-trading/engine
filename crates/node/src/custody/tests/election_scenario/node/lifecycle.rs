@@ -72,7 +72,8 @@ impl Node {
         let (posting, dir, clock) = (self.posting, self.dir.clone(), self.clock.clone());
         let access = self.stop().await;
         finalize_latest(chain).await;
-        let reader = super::setup::poster(chain, &super::host_dir(&dir, &key), &key, chain.accounts[9]);
+        let reader =
+            super::setup::poster(chain, &super::host_dir(&dir, &key), &key, (chain.accounts[9], chain.interval_cap));
         let ours = engine_core::types::AccountId(key.address());
         let kept = crate::node::cut_against(&dir, ours, &reader.chain).await.expect("the takeover's cut");
         (Self::launch(chain, key, posting, Some((dir, clock, access)), None).await, kept)

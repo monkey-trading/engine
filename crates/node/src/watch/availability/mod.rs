@@ -363,7 +363,7 @@ impl<C: crate::watch::chain::WatchChain + AvailabilityChain> crate::watch::Watch
             })
             .collect();
         let copy = self.following.follower().map(|follower| CopyView::of(follower));
-        watch.step(&self.chain, observed, &postings, copy.as_ref()).await;
+        watch.step(&self.chain, (observed.0, observed.1), &postings, copy.as_ref()).await;
         if let Some(missing) = fillable(watch, &postings) {
             self.following.fill(&watch.ranges, &missing);
         }

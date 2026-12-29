@@ -49,6 +49,7 @@ sol! {
         uint16 position;
         uint8 status;
         bool bounded;
+        bool command;
         uint64 turn;
         uint64 firstSeq;
         uint64 endSeq;
@@ -76,6 +77,7 @@ sol! {
     function challenge(uint64 seq, uint32 index) external returns (uint256 id);
     function bound(uint256 id, Bounds bounds) external;
     function publish(uint256 id, bytes pieces) external;
+    function publishCommand(uint256 id, bytes pieces, bytes previousTail) external;
 }
 
 /// A challenge that is open: `Availability.Status.Open`.

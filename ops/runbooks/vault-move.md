@@ -208,7 +208,9 @@ account, deploy these in this order:
 7. `InputProof` for the launch vault, with the allowed lag;
 8. `BondEscrow` for the launch vault on real USDC;
 9. `Availability` over the launch vault and the escrow;
-10. `PriceVote` over the launch vault and the escrow.
+10. `PriceVote` over the launch vault and the escrow;
+11. `ReplayDisputeExtension` over the launch vault, the escrow and `Availability`;
+12. `ReplayDispute` over the same contracts and the extension.
 
 Plan the addresses with `cast compute-address`. Use the constructor values that these sections give:
 
@@ -216,7 +218,17 @@ Plan the addresses with `cast compute-address`. Use the constructor values that 
 - [Deploy the rotation contracts](deploy-and-rollback.md#deploy-the-rotation-contracts);
 - [Deploy the bond escrow](deploy-and-rollback.md#deploy-the-bond-escrow);
 - [Deploy the holds and availability challenges](deploy-and-rollback.md#deploy-the-holds-and-availability-challenges);
-- [Deploy the price vote](deploy-and-rollback.md#deploy-the-price-vote).
+- [Deploy the price vote](deploy-and-rollback.md#deploy-the-price-vote);
+- [Deploy the replay dispute game](deploy-and-rollback.md#deploy-the-replay-dispute-game).
+
+The replay dispute game and its extension come last, so the addresses planned before them hold.
+Nothing names either contract when it deploys, so neither needs a planned address.
+
+The launch vault does not name the game among its dispute contracts. The game therefore takes no
+bond, holds no checkpoint and strikes nothing until the timelock names it. The same timelock batch
+names the step verifier and the record of each release's guest program, once both are deployed.
+That batch comes after the move, as
+[Name the replay dispute game](deploy-and-rollback.md#name-the-replay-dispute-game) describes.
 
 The launch vault's signer pair is a placeholder until step 11. It must be the keyless `$PLACEHOLDER`
 and `$PLACEHOLDER_PQ` that [Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts)
@@ -229,14 +241,15 @@ derives, for two reasons:
 Do not set the launch vault's registry here, because batch B sets it after the registry has moved.
 
 The launch vault takes the checkpoint store's terms as its second-to-last constructor argument.
-They are the tuple `(900,3600,1000,86400,$HOLDS)` from `[vault]` in
+They are the tuple `(900,3600,1000,86400,$HOLDS,1048576)` from `[vault]` in
 [production-deployment.toml](production-deployment.toml):
 
 - the timestamp tolerance of 900 seconds;
 - the challenge window of 3,600 seconds;
 - the cap of 1,000 basis points of the vault's USDC on payments against young checkpoints;
 - the 86,400 seconds that a checkpoint stays young;
-- the planned address of the vault's holds.
+- the planned address of the vault's holds;
+- the most instructions that a checkpoint may cover after its parent, 1,048,576.
 
 The last argument is the list of dispute contracts that the vault names. It holds the launch
 `FaultProof`, `InputProof`, `Availability` and `PriceVote`, written `"[$FAULT_PROOF,$INPUT_PROOF,$AVAILABILITY,$PRICE_VOTE]"`.
@@ -259,16 +272,17 @@ cast call $STORE 'challengeWindow()(uint64)' --rpc-url $RPC
 cast call $STORE 'youngCapBps()(uint16)' --rpc-url $RPC
 cast call $STORE 'youngFor()(uint64)' --rpc-url $RPC
 cast call $STORE 'holds()(address)' --rpc-url $RPC
+cast call $STORE 'maxInterval()(uint64)' --rpc-url $RPC
 cast compute-address $VAULT --nonce 1
 cast call $VAULT 'exitVerifier()(address)' --rpc-url $RPC
 cast compute-address $VAULT --nonce 3
 cast call $VAULT 'depositInputs()(address)' --rpc-url $RPC
 ```
 
-The first two commands print the same address. The next five print 900, 3600, 1000, 86400 and
-`$HOLDS`. Each of the last two pairs of commands prints one address twice. The launch log's first release writes
-checkpoints as `engine.checkpoint.v3` from its first one, so the launch vault posts only to the
-store.
+The first two commands print the same address. The next six print 900, 3600, 1000, 86400, `$HOLDS`
+and 1048576. Each of the last two pairs of commands prints one address twice. The launch log's first
+release writes checkpoints as `engine.checkpoint.v3` from its first one, so the launch vault posts
+only to the store.
 
 From the launch, a withdrawal or claim pays only against a settled checkpoint. A settled checkpoint
 is past its window, and no challenge holds it or an earlier checkpoint. Withdrawals and distribution
@@ -337,6 +351,10 @@ cast call $VAULT 'usdc()(address)' --rpc-url $RPC
 
 The first command prints `$VAULT`, and the other two print the same token. If either differs, deploy
 the escrow again.
+
+Check the replay dispute game with the checks that
+[Deploy the replay dispute game](deploy-and-rollback.md#deploy-the-replay-dispute-game) lists. The
+last of them prints `false`, because the launch vault does not name the game.
 
 **Changes the live system.** The owner approves each deployment.
 

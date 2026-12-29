@@ -77,6 +77,35 @@ impl WatchReader<VaultRpc> {
     }
 }
 
+impl WatchReader<VaultRpc> {
+    /// The vault the watcher reads.
+    pub(crate) fn vault(&self) -> Address {
+        self.vault
+    }
+
+    /// The custody chain's id.
+    pub(crate) fn chain_id(&self) -> u64 {
+        self.chain_id
+    }
+
+    /// The logs `filter` matches, as every provider that answers gives them, one after another: for logs whose bytes
+    /// the caller checks against a hash it read through the quorum, so one provider that leaves a log out cannot hide it
+    /// while another serves it.
+    /// Error cases:
+    /// - no provider answers
+    pub(crate) async fn logs(&self, filter: &alloy::rpc::types::Filter) -> anyhow::Result<Vec<alloy::rpc::types::Log>> {
+        let (mut logs, mut failures, mut answered) = (Vec::new(), Vec::new(), false);
+        for (name, provider) in &self.quorum.providers {
+            match provider.logs(filter).await {
+                Ok(read) => (logs, answered) = ([logs, read].concat(), true),
+                Err(e) => failures.push(format!("{name}: {e:#}")),
+            }
+        }
+        anyhow::ensure!(answered, "no provider read the logs: {}", failures.join("; "));
+        Ok(logs)
+    }
+}
+
 impl<R: VaultReader + Send + Sync> WatchReader<R> {
     /// The vault and log heads at the latest block a strict majority agrees on. The latest root is the store's record
     /// at the latest seq, which never changes once posted, so two reads that straddle a new block, as a node answering

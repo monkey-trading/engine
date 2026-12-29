@@ -18,7 +18,7 @@ fn at_2499(own: &OwnLog, index: u32) -> B256 {
 }
 
 /// The subject of range `index` of `own`'s checkpoint at 2499, as `postings` posts it, under epoch 1 at 1,000.
-fn posted_2499(own: &OwnLog, index: u32) -> B256 {
+pub(super) fn posted_2499(own: &OwnLog, index: u32) -> B256 {
     subject_of(2499, (1, 1_000), B256::from(own.challenge(0).points.0), index)
 }
 

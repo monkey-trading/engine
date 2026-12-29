@@ -1,6 +1,8 @@
 //! The checkpoint worker's side of a checkpoint the vault refuses for good: its reservation already marks it
-//! superseded (`rpc::submission::supersede`), so the worker drops it and every checkpoint signed past it, raises
-//! `checkpoint_superseded` and tells the sequencer, which signs the next over its parent.
+//! superseded (`rpc::submission::supersede`), so the worker drops it and every checkpoint signed over it, raises
+//! `checkpoint_superseded` and tells the sequencer, which signs the next over its parent or moves onto the fallback
+//! chain (`sequencer::checkpoints::chains`). Once a checkpoint is final, the checkpoints no chain from it reaches are
+//! dropped the same way: the vault can never take them.
 
 use std::collections::{BTreeSet, VecDeque};
 
@@ -8,32 +10,64 @@ use tokio::sync::mpsc;
 use tracing::warn;
 
 use crate::checkpoints::{CheckpointChain, Poster, View, Work};
-use crate::log::Checkpoint;
+use crate::log::{Checkpoint, CheckpointParent};
 use crate::sequencer::Request;
 
-/// The checkpoints superseded, or signed past one, by seq and root: work over one of them is dropped as it arrives,
-/// as the sequencer may sign over a superseded checkpoint before it hears of it.
+/// The checkpoints the vault can never take, by seq and root: superseded, signed over one, or off the chains from a
+/// final checkpoint. Work over one of them is dropped as it arrives, as the sequencer may sign over one before it
+/// hears of it.
 #[derive(Default)]
-pub(super) struct Dead(BTreeSet<(u64, String)>);
+pub(crate) struct Dead(BTreeSet<(u64, String)>);
 
 impl Dead {
-    /// Whether `work` is signed over a dead checkpoint, which makes it dead too.
-    pub(super) fn takes(&mut self, work: &Work) -> bool {
+    /// Marks `checkpoint` dead.
+    pub(crate) fn kill(&mut self, checkpoint: &Checkpoint) {
+        self.0.insert((checkpoint.seq, checkpoint.root.clone()));
+    }
+
+    /// Whether `work`'s checkpoint is dead.
+    pub(crate) fn holds(&self, work: &Work) -> bool {
+        self.0.contains(&(work.checkpoint.seq, work.checkpoint.root.clone()))
+    }
+
+    /// Whether `parent` names a dead checkpoint.
+    pub(crate) fn holds_parent(&self, parent: CheckpointParent) -> bool {
+        self.0.contains(&(parent.seq, parent.root.to_string()))
+    }
+
+    /// Whether `work` is dead or signed over a dead checkpoint, which makes it dead too.
+    pub(crate) fn takes(&mut self, work: &Work) -> bool {
         let cp = &work.checkpoint;
-        let over_dead = cp
-            .parent
-            .is_some_and(|parent| parent.has_checkpoint && self.0.contains(&(parent.seq, parent.root.to_string())));
+        let over_dead = cp.parent.is_some_and(|parent| parent.has_checkpoint && self.holds_parent(parent));
         if over_dead {
             self.0.insert((cp.seq, cp.root.clone()));
         }
-        over_dead
+        over_dead || self.holds(work)
+    }
+
+    /// Marks dead every checkpoint of `works` past `last` that no chain of them from `last` reaches: none the vault
+    /// can take once `last` is final. `works` are taken in seq order.
+    pub(crate) fn off_chain(&mut self, last: &Checkpoint, works: &[Work]) {
+        let mut sorted: Vec<&Work> = works.iter().filter(|work| work.checkpoint.seq > last.seq).collect();
+        sorted.sort_by_key(|work| work.checkpoint.seq);
+        let mut alive = BTreeSet::from([(last.seq, last.root.clone())]);
+        for work in sorted {
+            let key = (work.checkpoint.seq, work.checkpoint.root.clone());
+            let reached =
+                work.checkpoint.parent.is_some_and(|parent| alive.contains(&(parent.seq, parent.root.to_string())));
+            match reached && !self.0.contains(&key) {
+                true => _ = alive.insert(key),
+                false => _ = self.0.insert(key),
+            }
+        }
     }
 }
 
 impl<R: CheckpointChain> Poster<R> {
-    /// Drops `superseded` and every queued and registered checkpoint past it, as dead, raises `checkpoint_superseded`
-    /// and tells the sequencer, with the vault's signer and epoch: a checkpoint refused for a past epoch follows a new
-    /// one, which the next must be signed under, and with no work left to observe nothing else would carry it.
+    /// Drops `superseded` and every queued and registered checkpoint signed over it, as dead, raises
+    /// `checkpoint_superseded` and tells the sequencer, with the vault's signer and epoch: a checkpoint refused for a
+    /// past epoch follows a new one, which the next must be signed under, and with no work left to observe nothing else
+    /// would carry it. A fallback link, signed over an earlier checkpoint, stays.
     /// Error cases:
     /// - the registry is poisoned, or the sequencer has stopped
     pub(super) async fn supersede(
@@ -47,25 +81,74 @@ impl<R: CheckpointChain> Poster<R> {
             alert = "checkpoint_superseded",
             superseded_seq = superseded.seq,
             "checkpoint {} superseded, never to be posted: the vault refuses it for good, its stamp past the store's \
-             tolerance of block time or its signer epoch past; the next checkpoint is signed over its parent",
+             tolerance of block time or its signer epoch past; the next checkpoint is signed over its parent, or, when \
+             it follows the last final checkpoint directly or through full intervals, over the newest link of the chain \
+             from that parent when there is one",
             superseded.seq
         );
-        let past = |work: &Work| work.checkpoint.seq >= superseded.seq;
-        dead.0.extend(
-            queued.iter().filter(|work| past(work)).map(|work| (work.checkpoint.seq, work.checkpoint.root.clone())),
-        );
-        dead.0.insert((superseded.seq, superseded.root.clone()));
-        queued.retain(|work| !past(work));
-        if let Some(registry) = &self.registry {
-            registry
-                .lock()
-                .map_err(|_| anyhow::anyhow!("checkpoint work registry is poisoned"))?
-                .retain(|seq, _| *seq < superseded.seq);
-        }
+        dead.kill(superseded);
+        self.drop_dead(queued, dead)?;
         let signer = self.finalized_signer().await;
         tx.send(Request::CheckpointSuperseded { checkpoint: superseded.clone(), signer })
             .await
             .map_err(|_| anyhow::anyhow!("sequencer stopped"))
+    }
+
+    /// Drops from `queued` and the registry the checkpoints `dead` holds, and those signed over one, in seq order.
+    /// Error cases:
+    /// - the registry is poisoned
+    pub(super) fn drop_dead(&self, queued: &mut VecDeque<Work>, dead: &mut Dead) -> anyhow::Result<()> {
+        queued.retain(|work| !dead.takes(work));
+        if let Some(registry) = &self.registry {
+            // A map retains in key order, so a checkpoint's parent is decided before it.
+            let mut registry = registry.lock().map_err(|_| anyhow::anyhow!("checkpoint work registry is poisoned"))?;
+            registry.retain(|_, work| !dead.takes(work));
+        }
+        Ok(())
+    }
+
+    /// Queues `work` unless the vault can never take it: dead, signed over a dead checkpoint, or reached by no chain from
+    /// `settled`, the final checkpoint the worker last dropped the others by (`drop_off_chain`). The sequencer may sign
+    /// such a checkpoint before it hears that `settled` is final, as a fallback link beside it, which would otherwise
+    /// reach the front of the queue and read as a conflict with the vault's latest checkpoint. Work enters the queue
+    /// only here, and `settled` moves only where the queue is dropped by it, so from the first final checkpoint on the
+    /// front of the queue is always on a chain from it; before it, a recovery's queue starts at the anchor, then the
+    /// chains a recovery sorted from it (`recovery::chains`).
+    /// Error cases:
+    /// - the registry is poisoned
+    pub(super) fn admit(
+        &self,
+        work: Work,
+        settled: Option<&Checkpoint>,
+        queued: &mut VecDeque<Work>,
+        dead: &mut Dead,
+    ) -> anyhow::Result<()> {
+        if dead.takes(&work) {
+            return Ok(());
+        }
+        queued.push_back(work);
+        match settled {
+            Some(settled) => self.drop_off_chain(settled, queued, dead),
+            None => Ok(()),
+        }
+    }
+
+    /// Drops the checkpoints no chain from `last`, final now, reaches (`Dead::off_chain`).
+    /// Error cases:
+    /// - the registry is poisoned
+    pub(super) fn drop_off_chain(
+        &self,
+        last: &Checkpoint,
+        queued: &mut VecDeque<Work>,
+        dead: &mut Dead,
+    ) -> anyhow::Result<()> {
+        let mut works: Vec<Work> = queued.iter().cloned().collect();
+        if let Some(registry) = &self.registry {
+            let registry = registry.lock().map_err(|_| anyhow::anyhow!("checkpoint work registry is poisoned"))?;
+            works.extend(registry.values().cloned());
+        }
+        dead.off_chain(last, &works);
+        self.drop_dead(queued, dead)
     }
 
     /// The vault's signer and epoch as the latest and finalized blocks agree on them; none where they differ, the
@@ -117,5 +200,19 @@ mod tests {
         assert!(dead.takes(&work(6, 5)), "over the superseded checkpoint");
         assert!(dead.takes(&work(7, 6)), "over one signed past it");
         assert!(!dead.takes(&work(8, 4)), "over its parent");
+    }
+
+    /// Once a checkpoint is final, those no chain from it reaches are dead: the fallback chain once the main checkpoint
+    /// it stood beside is final, and the main chain past `secure` once a fallback link is.
+    #[test]
+    fn checkpoints_off_the_final_ones_chain_are_dead() {
+        let log = [work(11, 10), work(15, 10), work(16, 11), work(20, 15)];
+        let held = |dead: &Dead| log.iter().map(|work| dead.holds(work)).collect::<Vec<_>>();
+        let mut dead = Dead::default();
+        dead.off_chain(&log[0].checkpoint, &log);
+        assert_eq!(held(&dead), [false, true, false, true], "the fallback chain, once the main checkpoint is final");
+        let mut dead = Dead::default();
+        dead.off_chain(&log[1].checkpoint, &log);
+        assert_eq!(held(&dead), [false, false, true, false], "the main chain, once a fallback link is final");
     }
 }

@@ -126,7 +126,9 @@ fn a_superseded_checkpoint_is_followed_by_one_over_its_parent() {
 
     let key = EnclaveKey::test_key();
     let read = Sequencer::read_log_for_recovery(&dir, superseded.domain, Some(key_account(&key)), Some(anchor), |_| {});
-    let resumed: Vec<u64> = read.unwrap().replayed.recovery_work.iter().map(|work| work.checkpoint.seq).collect();
+    let outstanding = read.unwrap().replayed.recovery_work;
+    let resumed = crate::sequencer::recovery::chains::resume(anchor, &outstanding, &[], None).unwrap();
+    let resumed: Vec<u64> = resumed.work.iter().map(|work| work.checkpoint.seq).collect();
     assert_eq!(resumed, after.iter().map(|cp| cp.seq).collect::<Vec<_>>(), "the superseded checkpoint is not resumed");
 }
 

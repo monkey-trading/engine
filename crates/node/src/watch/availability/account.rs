@@ -9,6 +9,7 @@ use alloy::primitives::{Address, Bytes};
 use anyhow::{Context, anyhow, bail};
 
 use crate::custody::BlockRef;
+use crate::dispute::chain::Refusal;
 use crate::watch::WatchConfig;
 use crate::watch::availability::chain::AvailabilityChain;
 use crate::watch::prove::account::{Account, Gas};
@@ -38,7 +39,8 @@ impl Failed {
 /// Calls `to` with `input` from `account` and waits up to `wait` for it to land, at the nonce voted at the agreed block
 /// `at` and `earlier` more, for the calls it sent since that block that landed.
 /// Error cases:
-/// - the estimate shows the chain would refuse it, the nonce, fees or a send fail, it reverts, or it does not land
+/// - the estimate shows the chain would refuse it, or it reverts (`Refusal`), the nonce, fees or a send fail, or it does
+///   not land
 pub(crate) async fn call_from(
     account: &Account,
     chain: &impl AvailabilityChain,
@@ -47,12 +49,13 @@ pub(crate) async fn call_from(
     input: Bytes,
     wait: Duration,
 ) -> anyhow::Result<()> {
-    call_counted(account, chain, at, to, input, wait).await.map_err(Failed::into_error)
+    call_counted(account, chain, at, to, input, wait).await.map(|_| ()).map_err(Failed::into_error)
 }
 
-/// `call_from`, telling a failure after the transaction went out to the providers (`Failed::Sent`), which takes its
-/// nonce, from one before (`Failed::Unsent`), which does not: a caller sending more from the same block counts every
-/// call that went out in `earlier`.
+/// `call_from`, returning the block the transaction landed in and telling a failure after the transaction went out to
+/// the providers (`Failed::Sent`), which takes its nonce, from one before (`Failed::Unsent`), which does not: a caller
+/// sending more from the same block counts every call that went out in `earlier`. A call the chain refuses, at the
+/// estimate or by reverting, is a `Refusal`.
 /// Error cases:
 /// - as `call_from`'s; from the send on, `Failed::Sent`, but for a send every provider refuses
 pub(crate) async fn call_counted(
@@ -62,9 +65,9 @@ pub(crate) async fn call_counted(
     to: Address,
     input: Bytes,
     wait: Duration,
-) -> Result<(), Failed> {
+) -> Result<u64, Failed> {
     let Some(gas) = chain.estimate(account.address, to, input.clone()).await.map_err(Failed::Unsent)? else {
-        return Err(Failed::Unsent(anyhow!("the chain would refuse the call to {to}")));
+        return Err(Failed::Unsent(Refusal(format!("the chain would refuse the call to {to}")).into()));
     };
     let nonce = chain.nonce(at, account.address).await.map_err(Failed::Unsent)? + earlier;
     let (price, priority) = chain.fees().await.map_err(Failed::Unsent)?;
@@ -74,8 +77,10 @@ pub(crate) async fn call_counted(
     let until = tokio::time::Instant::now() + wait;
     loop {
         match chain.landed(sent.hash).await.map_err(Failed::Sent)? {
-            Some(true) => return Ok(()),
-            Some(false) => return Err(Failed::Sent(anyhow!("transaction {} reverted", sent.hash))),
+            Some((true, block)) => return Ok(block),
+            Some((false, _)) => {
+                return Err(Failed::Sent(Refusal(format!("transaction {} reverted", sent.hash)).into()));
+            }
             None if tokio::time::Instant::now() >= until => {
                 return Err(Failed::Sent(anyhow!("transaction {} has not landed", sent.hash)));
             }
@@ -84,20 +89,27 @@ pub(crate) async fn call_counted(
     }
 }
 
-/// Whether `cfg`'s challenger account is apart from the account its proofs submit from: two senders at one account
-/// would take each other's nonces. Read from the key files before anything else the start reads.
+/// Whether the accounts `cfg`'s senders send from, its proofs' (`[prove]`), its availability challenges'
+/// (`[availability.challenger]`) and its replay disputes' (`[dispute]`), are each apart from the others: two senders at
+/// one account would take each other's nonces. Read from the key files before anything else the start reads.
 /// Error cases:
-/// - a key file cannot be read or holds no key, or both hold one account's key
+/// - a key file cannot be read or holds no key, or two hold one account's key
 pub(crate) fn apart(cfg: &WatchConfig) -> anyhow::Result<()> {
     let challenger = cfg.availability.as_ref().and_then(|section| section.challenger.as_ref());
-    let (Some(prove), Some(challenger)) = (&cfg.prove, challenger) else {
-        return Ok(());
-    };
-    let chain_id = cfg.custody.chain_id;
-    let prover = Account::load(&prove.key_file, chain_id).context("prove.key_file")?.address;
-    let ours = Account::load(&challenger.key_file, chain_id).context("availability.challenger.key_file")?.address;
-    if prover == ours {
-        bail!("[availability.challenger] names the account [prove] submits from, {prover}: give it a key of its own");
+    let senders = [
+        ("[prove]", cfg.prove.as_ref().map(|prove| &prove.key_file)),
+        ("[availability.challenger]", challenger.map(|challenger| &challenger.key_file)),
+        ("[dispute]", cfg.dispute.as_ref().map(|dispute| &dispute.key_file)),
+    ];
+    let mut accounts: Vec<(&str, Address)> = Vec::new();
+    for (section, key_file) in senders {
+        let Some(key_file) = key_file else { continue };
+        let address =
+            Account::load(key_file, cfg.custody.chain_id).with_context(|| format!("{section} key_file"))?.address;
+        if let Some((other, _)) = accounts.iter().find(|(_, taken)| *taken == address) {
+            bail!("{section} names the account {other} sends from, {address}: give it a key of its own");
+        }
+        accounts.push((section, address));
     }
     Ok(())
 }

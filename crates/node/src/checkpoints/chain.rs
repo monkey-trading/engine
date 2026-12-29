@@ -116,6 +116,11 @@ pub(crate) trait CheckpointChain: Send + Sync {
         Ok(None)
     }
 
+    /// The checkpoint store's interval cap as this client was given it, `None` with none given.
+    fn max_interval(&self) -> Option<u64> {
+        None
+    }
+
     /// Reads the authorized signer, latest checkpoint, and collateral from one block.
     /// Error cases:
     /// - an RPC call fails, decodes incorrectly, or serves another chain

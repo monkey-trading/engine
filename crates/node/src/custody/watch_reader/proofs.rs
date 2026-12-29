@@ -177,8 +177,8 @@ impl WatchReader<VaultRpc> {
         bail!("every provider refused the transaction: {failures:?}")
     }
 
-    /// The receipt of transaction `hash` a strict majority of the providers show alike, by its status and its logs'
-    /// contents; none while no majority does.
+    /// The receipt of transaction `hash` a strict majority of the providers show alike, by its status, its block and
+    /// its logs' contents; none while no majority does.
     /// Error cases:
     /// - no provider answers
     pub(crate) async fn receipt(&self, hash: B256) -> anyhow::Result<Option<Receipt>> {
@@ -257,6 +257,7 @@ fn agreed_receipt(answers: Vec<Result<Option<Receipt>, String>>) -> Option<Recei
     let receipts: Vec<Receipt> = answers.into_iter().filter_map(|answer| answer.ok().flatten()).collect();
     let alike = |a: &Receipt, b: &Receipt| {
         a.status == b.status
+            && a.block_number == b.block_number
             && a.logs.len() == b.logs.len()
             && a.logs.iter().zip(&b.logs).all(|(x, y)| x.inner == y.inner)
     };
@@ -339,7 +340,11 @@ mod tests {
 
     #[test]
     fn a_receipt_counts_only_once_a_strict_majority_of_the_providers_show_it_alike() {
-        let status = |code: u64| Receipt { status: Some(alloy::primitives::U64::from(code)), logs: Vec::new() };
+        let status = |code: u64| Receipt {
+            status: Some(alloy::primitives::U64::from(code)),
+            logs: Vec::new(),
+            block_number: None,
+        };
         let agreed = |answers: Vec<Result<Option<Receipt>, String>>| agreed_receipt(answers).map(|r| r.succeeded());
         assert_eq!(agreed(vec![Ok(Some(status(1))), Ok(Some(status(1))), Ok(Some(status(0)))]), Some(true));
         assert_eq!(agreed(vec![Ok(Some(status(0))), Ok(None), Err("down".to_owned())]), None, "one provider's alone");

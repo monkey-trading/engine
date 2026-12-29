@@ -19,6 +19,7 @@ mod node;
 mod operator_share;
 mod parameter_votes;
 mod price_vote;
+mod replay_dispute;
 mod schedule;
 mod slashing;
 mod staking_reads;

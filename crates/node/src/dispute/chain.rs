@@ -1,0 +1,334 @@
+//! What a side of a replay dispute reads and sends: the game's state at a block the custody quorum agrees on, the
+//! moves it sends from its own account, and the logs that carry what the game keeps only by hash, the claims a
+//! defender posted and the lists each side posted, which are checked against those hashes before they are used.
+
+use std::future::IntoFuture;
+use std::time::Duration;
+
+use alloy::primitives::{Address, B256, Bytes, U64, U256};
+use alloy::rpc::client::RpcClient;
+use alloy::rpc::types::{Filter, Log, TransactionReceipt, TransactionRequest};
+use alloy::sol_types::{SolCall, SolEvent};
+use alloy::transports::http::reqwest::redirect::Policy;
+use alloy::transports::http::reqwest::{Certificate, Client};
+use anyhow::{Context, anyhow, bail};
+use tokio::time::{Instant, sleep, timeout};
+
+use crate::config::{CheckpointSection, redact};
+
+use crate::dispute::contract::{ClaimsPosted, GameClaim, Listed};
+use crate::standby_key::chain::AgreedBlock;
+
+/// How far back, in blocks, a side looks for a game's logs.
+const LOOKBACK: u64 = 500_000;
+/// The blocks one log read covers, within the ranges providers take for `eth_getLogs`: a side reads back from the pinned
+/// block one window at a time and stops at the first log that matches.
+const LOG_WINDOW: u64 = 10_000;
+/// What a call's gas limit adds to its estimate.
+const GAS_MARGIN_DIVISOR: u64 = 4;
+/// How long a sent transaction is waited for, and how often its receipt is asked for.
+const RECEIPT_WAIT: Duration = Duration::from_secs(120);
+const RECEIPT_POLL: Duration = Duration::from_millis(500);
+
+/// What a side reads of the chain at one agreed block.
+pub(crate) trait Reads: Send + Sync {
+    /// The block's time, in Unix seconds.
+    fn time(&self) -> u64;
+
+    /// The block's number.
+    fn number(&self) -> u64;
+
+    /// The decoded return of `call` to `to` at the block.
+    /// Error cases:
+    /// - no quorum, or the return does not decode
+    fn view<C: SolCall + Send>(&self, to: Address, call: C) -> impl Future<Output = anyhow::Result<C::Return>> + Send;
+}
+
+impl<B: AgreedBlock> Reads for B {
+    fn time(&self) -> u64 {
+        AgreedBlock::time(self)
+    }
+
+    fn number(&self) -> u64 {
+        AgreedBlock::number(self)
+    }
+
+    async fn view<C: SolCall + Send>(&self, to: Address, call: C) -> anyhow::Result<C::Return> {
+        crate::handover::assigned::call(self, "replay_dispute", to, call).await
+    }
+}
+
+/// How a side sends its moves and reads logs.
+pub(crate) trait Sends: Send + Sync {
+    /// The account the moves come from.
+    fn sender(&self) -> Address;
+
+    /// Sends `data` to `to` from the side's account and waits for it to land, returning the block it landed in: what it
+    /// did shows in a read at that block or later, so an earlier read says nothing of it.
+    /// Error cases:
+    /// - the estimate shows the chain would refuse it, the send fails, it reverts, or it does not land in time
+    fn send(&self, to: Address, data: Vec<u8>) -> impl Future<Output = anyhow::Result<u64>> + Send;
+
+    /// The logs `filter` selects.
+    /// Error cases:
+    /// - the read fails or times out
+    fn logs(&self, filter: Filter) -> impl Future<Output = anyhow::Result<Vec<Log>>> + Send;
+}
+
+/// A side's account at an endpoint that signs for it: the trading server's checkpoint endpoint, or a development
+/// chain's unlocked account.
+pub(crate) struct Endpoint {
+    client: RpcClient,
+    sender: Address,
+    chain_id: u64,
+    timeout: Duration,
+    /// The forms of the URL's delivered credentials, redacted from every error.
+    redactions: Vec<String>,
+}
+
+impl Endpoint {
+    /// The endpoint at `client`, sending from `sender` on chain `chain_id`, each request bounded by `timeout`, with no
+    /// credential to redact.
+    pub(crate) fn new(client: RpcClient, sender: Address, chain_id: u64, timeout: Duration) -> Self {
+        Self { client, sender, chain_id, timeout, redactions: Vec::new() }
+    }
+
+    /// The trading server's checkpoint endpoint, which signs for `relayer`, built without accessing the network and
+    /// trusting the binary's built-in TLS roots.
+    /// Error cases:
+    /// - the URL, the roots or the client cannot be built
+    pub(crate) fn checkpoint(checkpoints: &CheckpointSection, relayer: Address, chain_id: u64) -> anyhow::Result<Self> {
+        let url = checkpoints.rpc_url.expose()?;
+        let redactions = checkpoints.rpc_url.redactions()?;
+        // The enclave image holds no system certificate store: the roots are the binary's own.
+        let roots = webpki_root_certs::TLS_SERVER_ROOT_CERTS
+            .iter()
+            .map(|cert| Certificate::from_der(cert))
+            .collect::<Result<Vec<_>, _>>()
+            .context("loading the built-in TLS roots")?;
+        let http = Client::builder()
+            .user_agent(concat!("engine-replay-dispute/", env!("CARGO_PKG_VERSION")))
+            .tls_certs_only(roots)
+            // A redirect would leave the origin the attested config fixes, carrying the key with it.
+            .redirect(Policy::none())
+            .build()?;
+        // Every answer is read only up to its method's bound, as every node client of a chain provider's is.
+        let client = crate::rpc_transport::bounded_client(http, url);
+        Ok(Self { redactions, ..Self::new(client, relayer, chain_id, checkpoints.rpc_timeout) })
+    }
+
+    /// Bounds a request and redacts the endpoint's credentials from its error.
+    /// Error cases:
+    /// - transport failure or timeout
+    async fn bounded<T, E>(&self, what: &str, future: impl IntoFuture<Output = Result<T, E>>) -> anyhow::Result<T>
+    where
+        E: std::error::Error + Send + Sync + 'static,
+    {
+        match timeout(self.timeout, future.into_future()).await {
+            Ok(Ok(value)) => Ok(value),
+            Ok(Err(error)) => {
+                Err(anyhow!("replay dispute {what} failed: {}", redact(&error.to_string(), &self.redactions)))
+            }
+            Err(_) => Err(anyhow!("replay dispute {what} timed out")),
+        }
+    }
+}
+
+impl Sends for Endpoint {
+    fn sender(&self) -> Address {
+        self.sender
+    }
+
+    async fn send(&self, to: Address, data: Vec<u8>) -> anyhow::Result<u64> {
+        let tx = TransactionRequest::default().to(to).from(self.sender).input(data.into());
+        let tx = TransactionRequest { chain_id: Some(self.chain_id), ..tx };
+        let estimate: U64 = self.bounded("estimate", self.client.request("eth_estimateGas", (tx.clone(),))).await?;
+        let estimate: u64 = estimate.to();
+        let tx = TransactionRequest { gas: Some(estimate.saturating_add(estimate / GAS_MARGIN_DIVISOR)), ..tx };
+        let hash: B256 = self.bounded("send", self.client.request("eth_sendTransaction", (tx,))).await?;
+        let waited = Instant::now();
+        loop {
+            let receipt: Option<TransactionReceipt> =
+                self.bounded("receipt", self.client.request("eth_getTransactionReceipt", (hash,))).await?;
+            match receipt {
+                Some(receipt) if receipt.status() => return Ok(receipt.block_number.unwrap_or_default()),
+                Some(_) => return Err(Refusal(format!("the move's transaction {hash} reverted")).into()),
+                None if waited.elapsed() >= RECEIPT_WAIT => bail!("the move's transaction {hash} has not landed"),
+                None => sleep(RECEIPT_POLL).await,
+            }
+        }
+    }
+
+    async fn logs(&self, filter: Filter) -> anyhow::Result<Vec<Log>> {
+        self.bounded("log read", self.client.request("eth_getLogs", (filter,))).await
+    }
+}
+
+/// The claims the defender of `game` posted last, as the `ClaimsPosted` log at or before block `at` carries them,
+/// checked against `posted`, the hash the game keeps.
+/// Error cases:
+/// - no log in reach carries claims of that hash, or the read fails
+pub(crate) async fn posted_claims(
+    sends: &impl Sends,
+    contract: Address,
+    game: u64,
+    at: u64,
+    posted: B256,
+) -> anyhow::Result<Vec<GameClaim>> {
+    let filter = Filter::new()
+        .address(contract)
+        .event_signature(ClaimsPosted::SIGNATURE_HASH)
+        .topic1(B256::from(U256::from(game)));
+    let found = newest_matching(sends, filter, at, |log| {
+        let event = ClaimsPosted::decode_log_data(&log.inner.data).ok()?;
+        let hash = alloy::primitives::keccak256(alloy::sol_types::SolValue::abi_encode(&event.claims));
+        (hash == posted).then_some(event.claims)
+    })
+    .await?;
+    found.with_context(|| format!("no ClaimsPosted log of game {game} carries the claims it holds"))
+}
+
+/// The list `side` posted in `game`, as its `Listed` log at or before block `at` carries it, checked against `hash`.
+/// Error cases:
+/// - no log in reach carries a list of that hash, or the read fails
+pub(crate) async fn posted_list(
+    sends: &impl Sends,
+    contract: Address,
+    (game, side): (u64, Address),
+    at: u64,
+    hash: B256,
+) -> anyhow::Result<Bytes> {
+    let filter = Filter::new()
+        .address(contract)
+        .event_signature(Listed::SIGNATURE_HASH)
+        .topic1(B256::from(U256::from(game)))
+        .topic2(side.into_word());
+    let found = newest_matching(sends, filter, at, |log| {
+        let event = Listed::decode_log_data(&log.inner.data).ok()?;
+        (alloy::primitives::keccak256(&event.entries) == hash).then_some(event.entries)
+    })
+    .await?;
+    found.with_context(|| format!("no Listed log of game {game} carries the list it holds for {side}"))
+}
+
+/// The newest log `filter` selects at or before block `at`, within `LOOKBACK` blocks, that `matching` takes: read back
+/// from `at` in windows of `LOG_WINDOW` blocks, the newest first, stopping at the first window that holds one.
+/// Error cases:
+/// - a read fails
+async fn newest_matching<T>(
+    sends: &impl Sends,
+    filter: Filter,
+    at: u64,
+    matching: impl Fn(&Log) -> Option<T>,
+) -> anyhow::Result<Option<T>> {
+    let floor = at.saturating_sub(LOOKBACK);
+    let mut to = at;
+    loop {
+        let from = to.saturating_sub(LOG_WINDOW - 1).max(floor);
+        let window = filter.clone().from_block(from).to_block(to);
+        if let Some(found) = sends.logs(window).await?.iter().rev().find_map(&matching) {
+            return Ok(Some(found));
+        }
+        if from == floor {
+            return Ok(None);
+        }
+        to = from - 1;
+    }
+}
+
+/// The chain refused a transaction: its estimate showed it would revert, or it reverted.
+#[derive(Debug)]
+pub(crate) struct Refusal(pub String);
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Refusal {}
+
+/// Whether a failed send is the chain refusing it: a `Refusal` anywhere in its chain, as the watcher's sends give one,
+/// or an endpoint's error naming a revert.
+pub(crate) fn refused(error: &anyhow::Error) -> bool {
+    if error.chain().any(|cause| cause.is::<Refusal>()) {
+        return true;
+    }
+    let text = format!("{error:#}");
+    text.contains("revert") || text.contains("execution reverted")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use alloy::primitives::Address;
+    use alloy::rpc::types::{Filter, Log};
+
+    use super::{LOG_WINDOW, LOOKBACK, Refusal, Sends, newest_matching, refused};
+
+    /// Logs at block numbers, and the windows read.
+    struct Windows {
+        at: Vec<u64>,
+        read: Mutex<Vec<(u64, u64)>>,
+    }
+
+    impl Sends for Windows {
+        fn sender(&self) -> Address {
+            Address::ZERO
+        }
+
+        async fn send(&self, _: Address, _: Vec<u8>) -> anyhow::Result<u64> {
+            anyhow::bail!("sends nothing")
+        }
+
+        async fn logs(&self, filter: Filter) -> anyhow::Result<Vec<Log>> {
+            let (from, to) = (filter.get_from_block().unwrap(), filter.get_to_block().unwrap());
+            self.read.lock().unwrap().push((from, to));
+            let logs = self.at.iter().filter(|&&block| (from..=to).contains(&block));
+            Ok(logs.map(|&block| Log { block_number: Some(block), ..Default::default() }).collect())
+        }
+    }
+
+    #[tokio::test]
+    async fn logs_are_read_back_a_window_at_a_time_to_the_newest_that_matches() {
+        let windows = Windows { at: vec![100, 945_000, 960_500], read: Mutex::new(Vec::new()) };
+        let newest = newest_matching(&windows, Filter::new(), 1_000_000, |log| log.block_number).await.unwrap();
+        assert_eq!(newest, Some(960_500));
+        let read = windows.read.lock().unwrap().clone();
+        assert!(read.iter().all(|(from, to)| to - from < LOG_WINDOW), "{read:?}");
+        assert_eq!(read.first(), Some(&(1_000_000 - LOG_WINDOW + 1, 1_000_000)), "the newest window first");
+        assert_eq!(read.len(), 4, "and none past the window that holds it");
+        let none = Windows { at: vec![100], read: Mutex::new(Vec::new()) };
+        assert_eq!(newest_matching(&none, Filter::new(), 1_000_000, |log| log.block_number).await.unwrap(), None);
+        let read = none.read.lock().unwrap().clone();
+        assert_eq!(
+            read.last().map(|(from, _)| *from),
+            Some(1_000_000 - LOOKBACK),
+            "read back no further than the lookback"
+        );
+    }
+
+    #[test]
+    fn a_refusal_is_read_as_one_through_its_context_whatever_its_words() {
+        let error = anyhow::Error::from(Refusal("the chain would refuse the call to 0x01".to_owned()));
+        assert!(refused(&error.context("sending answer")));
+        assert!(refused(&anyhow::anyhow!("the move's transaction 0x02 reverted")));
+        assert!(!refused(&anyhow::anyhow!("replay dispute send timed out")));
+    }
+
+    /// A transport failure at the checkpoint endpoint names none of its URL's credential-bearing parts.
+    #[tokio::test]
+    async fn the_endpoints_credentials_are_redacted_from_its_errors() {
+        let section: crate::config::CheckpointSection = toml::from_str(
+            "rpc_url = 'http://127.0.0.1:1/FAKE-path?FAKE-query'\n\
+             relayer = '0x0000000000000000000000000000000000000001'\n\
+             retry_interval = '40ms'\n\
+             rpc_timeout = '5s'",
+        )
+        .unwrap();
+        let endpoint = super::Endpoint::checkpoint(&section, Address::repeat_byte(1), 1).unwrap();
+        let error = endpoint.logs(Filter::new()).await.unwrap_err().to_string();
+        assert!(error.contains("<redacted>") && !error.contains("FAKE"), "{error}");
+    }
+}

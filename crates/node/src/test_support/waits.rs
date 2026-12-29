@@ -51,15 +51,19 @@ pub const WARPED_STAMP_TOLERANCE: u64 = 30 * 86_400;
 
 /// The vault's second-to-last constructor argument, its checkpoint store's terms, in `CheckpointStore.Terms`'s order:
 /// the stamp tolerance and the challenge window in seconds, the cap's share of the vault's USDC in basis points, the
-/// age a checkpoint stops being young in seconds, and the vault's holds, zero for none.
-pub type CheckpointTerms = (u64, u64, u16, u64, Address);
+/// age a checkpoint stops being young in seconds, the vault's holds, zero for none, and the most commands a checkpoint
+/// covers.
+pub type CheckpointTerms = (u64, u64, u16, u64, Address, u64);
+
+/// The interval cap production's checkpoint store takes: 16^5 commands.
+pub const MAX_INTERVAL: u64 = 1 << 20;
 
 /// The checkpoint store's terms for local scenarios that do not exercise the window or the cap, with a stamp
 /// tolerance of `tolerance` seconds: a challenge window of a second, the least the store takes, so a payment pays
 /// from the next block, and a cap of the whole vault, which binds no payment it can cover, on payments against
-/// checkpoints younger than a day, and no holds.
+/// checkpoints younger than a day, no holds, and production's interval cap.
 pub const fn checkpoint_terms(tolerance: u64) -> CheckpointTerms {
-    (tolerance, 1, 10_000, 86_400, Address::ZERO)
+    (tolerance, 1, 10_000, 86_400, Address::ZERO, MAX_INTERVAL)
 }
 
 /// The challenge window of the claim scenarios' vaults, ten seconds: a claim checked as the trading server first

@@ -243,7 +243,7 @@ impl Fake {
         }
         let reverts = *self.strike_reverts.lock().unwrap() && strikeCall::abi_decode(&tx.input).is_ok();
         if reverts {
-            landed.receipts.insert(tx.hash, Receipt { status: Some(U64::ZERO), logs });
+            landed.receipts.insert(tx.hash, Receipt { status: Some(U64::ZERO), logs, block_number: None });
             landed.landed_in.insert(tx.hash, block);
             return;
         }
@@ -302,7 +302,7 @@ impl Fake {
             let recipient = landed.reward().map_or(Address::ZERO, |reward| reward.0);
             logs.push(log(FAULT_PROOF, RewardPaid { epoch: 2, recipient, amount: bond() }.encode_log_data()));
         }
-        landed.receipts.insert(tx.hash, Receipt { status: Some(U64::from(1)), logs });
+        landed.receipts.insert(tx.hash, Receipt { status: Some(U64::from(1)), logs, block_number: None });
         landed.landed_in.insert(tx.hash, block);
     }
 }

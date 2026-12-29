@@ -9,6 +9,7 @@ import {TEST_PQ_KEY, acceptingPqVerifier, encodingPqVerifier, pqSign} from "./mo
 import {Vaults} from "./helpers/Vaults.sol";
 import {
     CHALLENGE_WINDOW,
+    MAX_INTERVAL,
     NO_HOLDS,
     STAMP_TOLERANCE,
     YOUNG_CAP_BPS,
@@ -464,7 +465,7 @@ contract CheckpointStoreTest is WithdrawalTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            CheckpointStore.Terms(tolerance, CHALLENGE_WINDOW, YOUNG_CAP_BPS, YOUNG_FOR, NO_HOLDS),
+            CheckpointStore.Terms(tolerance, CHALLENGE_WINDOW, YOUNG_CAP_BPS, YOUNG_FOR, NO_HOLDS, MAX_INTERVAL),
             new address[](0)
         );
     }
@@ -479,7 +480,7 @@ contract CheckpointStoreTest is WithdrawalTest {
             governance,
             multisig,
             Vault.ExitTimes(EXIT_PERIOD, CLAIM_WINDOW, STALE_AFTER),
-            CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, YOUNG_CAP_BPS, YOUNG_FOR, NO_HOLDS),
+            CheckpointStore.Terms(STAMP_TOLERANCE, CHALLENGE_WINDOW, YOUNG_CAP_BPS, YOUNG_FOR, NO_HOLDS, MAX_INTERVAL),
             new address[](0)
         );
     }

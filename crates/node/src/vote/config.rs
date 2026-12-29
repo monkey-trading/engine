@@ -22,7 +22,7 @@ pub struct VoterSection {
     /// The deployment's `PriceVote` contract.
     pub contract: Address,
     /// The file holding the staker's own secp256k1 private key in hex: the account whose stake votes, funded with ether
-    /// for gas. It is apart from `[prove]`'s and `[availability.challenger]`'s accounts.
+    /// for gas. It is apart from `[prove]`'s, `[availability.challenger]`'s and `[dispute]`'s accounts.
     pub key_file: PathBuf,
     /// The release's node config, as a release writes it: its `[feeds.venues]` connections name each venue's product
     /// for each market and contract. Only its `[feeds]` section is read.
@@ -153,7 +153,8 @@ pub(crate) fn read_key(path: &Path) -> anyhow::Result<ApiKey> {
 /// The voter's account, which must be apart from the accounts the watcher sends from: two senders at one account
 /// would take each other's nonces.
 /// Error cases:
-/// - a key file cannot be read or holds no key, or the voter's account is `[prove]`'s or the challenger's
+/// - a key file cannot be read or holds no key, or the voter's account is `[prove]`'s, the challenger's or
+///   `[dispute]`'s
 pub(crate) fn account(cfg: &WatchConfig, section: &VoterSection) -> anyhow::Result<Account> {
     let chain_id = cfg.custody.chain_id;
     let ours = Account::load(&section.key_file, chain_id).context("vote.key_file")?;
@@ -163,7 +164,8 @@ pub(crate) fn account(cfg: &WatchConfig, section: &VoterSection) -> anyhow::Resu
         .as_ref()
         .and_then(|section| section.challenger.as_ref())
         .map(|challenger| ("[availability.challenger]", &challenger.key_file));
-    for (name, path) in [prover, challenger].into_iter().flatten() {
+    let disputes = cfg.dispute.as_ref().map(|dispute| ("[dispute]", &dispute.key_file));
+    for (name, path) in [prover, challenger, disputes].into_iter().flatten() {
         let theirs = Account::load(path, chain_id).with_context(|| format!("{name}'s key file"))?.address;
         if theirs == ours.address {
             bail!("[vote] names the account {name} sends from, {theirs}: give it a key of its own");

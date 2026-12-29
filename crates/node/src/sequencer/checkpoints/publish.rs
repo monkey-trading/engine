@@ -23,7 +23,7 @@ impl Sequencer {
     /// sequencer that syncs on its own thread, when the batch holding it is durable (`run_after`).
     /// Its work is registered either way, so the next attempt sees it on its way.
     /// Error cases:
-    /// - the log cannot be synced, the registries are poisoned, or the worker is unavailable
+    /// - the log cannot be synced, or the registries are poisoned
     pub(super) fn publish_checkpoint(&mut self, checkpoint: &Checkpoint) -> anyhow::Result<()> {
         if self.pipeline.is_none() {
             self.log.sync_unpublished()?;
@@ -48,9 +48,10 @@ impl Sequencer {
         Ok(())
     }
 
-    /// Does what checkpoints waited for until their batch was durable.
+    /// Does what checkpoints waited for until their batch was durable: each one's work goes to the worker in order,
+    /// behind what the gate keeps while its queue is full.
     /// Error cases:
-    /// - the approval registry is poisoned or conflicts, or the worker is unavailable or its queue full
+    /// - the approval registry is poisoned or conflicts
     pub(in crate::sequencer) fn run_after(&mut self, after: Vec<After>) -> anyhow::Result<()> {
         for step in after {
             let After { work, payouts } = step;
@@ -61,10 +62,7 @@ impl Sequencer {
                 warn!(alert = "checkpoint_post_failed", "checkpoint worker stopped; durable checkpoint awaits restart");
                 continue;
             }
-            let seq = work.checkpoint.seq;
-            gate.sink
-                .try_send(work)
-                .map_err(|_| anyhow::anyhow!("checkpoint {seq}: checkpoint worker unavailable or queue full"))?;
+            gate.send_in_order(work);
         }
         Ok(())
     }

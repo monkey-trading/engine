@@ -371,10 +371,25 @@ async fn a_start_refuses_a_challenger_that_shares_the_proofs_account() {
         Ok(_) => panic!("a start whose challenger shares the proofs' account"),
         Err(e) => format!("{e:#}"),
     };
-    assert!(refused.contains("[availability.challenger] names the account [prove] submits from"), "{refused}");
+    assert!(refused.contains("[availability.challenger] names the account [prove] sends from"), "{refused}");
     // A key of its own passes the rule.
     let other = dir.join("challenger.key");
     std::fs::write(&other, format!("0x{}", "66".repeat(32))).unwrap();
-    cfg.availability.as_mut().unwrap().challenger.as_mut().unwrap().key_file = other;
+    cfg.availability.as_mut().unwrap().challenger.as_mut().unwrap().key_file = other.clone();
+    crate::watch::availability::apart(&cfg).unwrap();
+    // The replay disputes' account is held apart from both.
+    for shared in [key_file, other] {
+        cfg.dispute = Some(crate::watch::dispute::DisputeWatch {
+            contract: Address::repeat_byte(0xd1),
+            key_file: shared,
+            defend: false,
+            stand_in_prover_key_file: None,
+        });
+        let refused = format!("{:#}", crate::watch::availability::apart(&cfg).unwrap_err());
+        assert!(refused.starts_with("[dispute] names the account"), "{refused}");
+    }
+    let own = dir.join("dispute.key");
+    std::fs::write(&own, format!("0x{}", "77".repeat(32))).unwrap();
+    cfg.dispute.as_mut().unwrap().key_file = own;
     crate::watch::availability::apart(&cfg).unwrap();
 }
