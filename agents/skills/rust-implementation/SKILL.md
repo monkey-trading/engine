@@ -50,9 +50,9 @@ failed check on such input:
   data just proven untrustworthy. A stale or divergent feed means no price, not the last price.
   In `engine-core`, which does not log, the rejection event is the record and the node alerts on
   it.
-- **Internal invariants — states our own code cannot produce without a bug → hard
-  `assert!` / `expect` and crash.** Add a comment, in one or two complete sentences, on why the
-  state is (almost) impossible. Never `debug_assert!`.
+- **Internal invariants — states our own code cannot produce without a bug → hard `assert!` / `expect` and
+  crash.** Add a comment that explains why the state is nearly impossible, with one sentence for each step of
+  the argument. Never `debug_assert!`.
 - Before softening any assert, trace the trigger: client, venue, and chain content, and
   delivery/replay effects, are real; content the sequencer cannot produce is not.
 - The same check applied to multiple inputs lives in one shared helper, not copies.
@@ -242,12 +242,15 @@ Import sections appear in this order, separated by a blank line. In `lib.rs` / `
 
 ## File line cap and module splits
 
-Rust source files are capped at 500 lines, enforced per package by
-`scripts/check-file-loc.sh` in CI. A package opts in with a
-`check_pkg crates/<pkg> 500` line; adding that line means every `.rs` file in
-the package, `tests/` included, must already be under the cap (the script takes
-optional exempt paths, but prefer splitting over exempting). New packages opt in
-from the start.
+Rust source files are capped at 500 code lines, enforced per package by
+`scripts/check-file-loc.sh` in CI. A line that starts with `//`, `///` or `//!` does not count. A block comment
+that opens at the start of a line does not count, including the blank lines inside it. Any line that holds code
+counts, and so does a blank line outside a comment. The script's header comment gives the full rule. A file's
+comments can therefore be as long as [plain-writing](../../rules/plain-writing.md) needs. A package opts in
+with a `check_pkg crates/<pkg> 500` line. Adding that line means every `.rs` file in the package, including
+those under `tests/`, must already be within the cap. The script accepts optional exempt paths. Prefer
+splitting a file over exempting it. New packages opt in from the start. `scripts/check-file-loc-test.sh` tests
+the script.
 
 ### How to split
 

@@ -176,7 +176,7 @@ case_ pull_request "$core_code scenario_tests recovery_scale image guest short_t
 case_ pull_request "$node_code image $node wasm_verifier cargo_deny ci_changes" crates/node/Cargo.toml
 # The workspace's manifest runs every lane, and `fmt`, which formats to its edition.
 case_ pull_request "$lanes rust_sources image $node wasm_verifier cargo_deny ci_changes" Cargo.toml
-each pull_request "rust_sources" rustfmt.toml scripts/check-file-loc.sh
+each pull_request "rust_sources" rustfmt.toml scripts/check-file-loc.sh scripts/check-file-loc-test.sh
 case_ pull_request "cargo_deny" deny.toml
 # The guest's workspaces, which the cargo-deny job checks beside the guest's builds.
 each pull_request "guest cargo_deny" guest/deny.toml guest/program/Cargo.lock guest/host/Cargo.toml
