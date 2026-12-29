@@ -2,27 +2,20 @@
 //!
 //! A witness gives an account whole or in part. For an account given in part, it gives positions, bets, open times and
 //! levels by market. At each market where it gives one of them, it gives or proves absent every entry of all four
-//! kinds. That market is then decided for the account. A market where the unit queries an index built from the
-//! accounts is decided for every account given in part. The market of a keyed read is decided only for the account
-//! whose entry the unit reads.
+//! kinds. That market is then decided for the account. The witness decides two kinds of market:
+//!
+//! - the market of each of the account's own positions, bets, open times and levels that the unit reads, for that
+//!   account alone;
+//! - each market where the unit queries an index built from the accounts, for every account given in part. A query
+//!   is a read whose result depends on which accounts the index holds at one market (`hot_indexes::decided`).
 //!
 //! The witness gives the orders that the unit looks up by id in the account's orders. It gives all of the account's
 //! orders when the unit reads a market's resting orders. It also gives all of them when the unit looks up, in the
-//! account's orders, an id that another account holds. For each kind, the witness also proves the keys at which the
-//! account holds no entry.
+//! account's orders, an id that this account does not hold and another account does. For each kind, the witness also
+//! proves the keys at which the account holds no entry.
 //!
 //! The witness states how many positions, bets, orders and pending markouts it left out. The account's leaf and count
 //! leaf commit those counts, so the check binds them to the root.
-//!
-//! Several indexes are built from the accounts given: a market's holders, a strike's holders, and the level and trail
-//! indexes. Each is complete for a market only when every account given in part has its entries there decided. A
-//! query of an index is a read that learns which accounts the index holds at a market. Each query first calls
-//! `Engine::require_decided`, which ends the step while an account given in part has an entry undecided there. A read
-//! of one account's own place in an index is no query. A witness builder's trial finds the markets where the unit
-//! queries an index, and the builder decides every account's entries there.
-//!
-//! A walk of every account that holds a position queries no one market, so it makes no such call. It also visits each
-//! account whose positions the witness left out (`HotIndexes::positions_left_out`).
 //!
 //! An account's orders are keyed by id, not by market. While the witness leaves out any account's orders, a read of a
 //! market's resting orders therefore ends the step (`hot_indexes::triggers`).
@@ -163,8 +156,9 @@ fn absent<K: Ord + Copy, V>(held: &Held<K, V>) -> impl Iterator<Item = K> + '_ {
 /// or in part as the module doc describes. In part, it has every position, bet, open time and levels at each market
 /// that `keep.decided` contains. It has the same at the market of each such entry of this account that `keep.entries`
 /// contains. It has the orders whose ids `keep.entries` lists for this account. It has all of its orders when
-/// `keep.orders_whole` is set. It also has all of them when another account holds an order id that `keep.entries`
-/// lists for this account. The keys among those at which the account holds no entry are proven absent.
+/// `keep.orders_whole` is set. It also has all of them when `keep.entries` lists for this account an order id that
+/// this account does not hold and another account does. The keys among those at which the account holds no entry are
+/// proven absent.
 pub(super) fn given(engine: &Engine, keep: &Keep, id: AccountId) -> Option<(Account, Option<LeftEntries>)> {
     let acct = (*engine.accounts).get(&id)?;
     if keep.whole_accounts.contains(&id) {

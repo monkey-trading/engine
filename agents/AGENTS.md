@@ -417,13 +417,11 @@ an index: load only the rule whose hint matches the current action.
   to the first one absent) with every address-keyed leaf given or proven absent, each account's resting orders, pending markouts and
   open bet holdings complete against its count leaf (kind 44, `merkle/counts.rs`, absent while all zero; the account
   leaf and `ExitVerifier` unchanged), an account given in part having its positions, bets, open times and levels only at the
-  markets `witness/entries.rs` describes (an index read that learns which accounts hold entries at a market first
-  calls `Engine::require_decided` in `hot_indexes/decided/`, which ends the step with `Missing::IndexUndecided` while
-  an entry there is undecided),
-  the rest counted by its account and count leaves or proven absent, its
+  markets `witness/entries.rs` describes, the rest counted by its account and count leaves or proven absent, its
   orders whole or only those read, and its pending markouts only those read by place, its count leaf counting the rest
   (`account/held.rs`, `witness/entries.rs`, `Engine::markouts_left`; a read of one left out, or a fill's match against
-  the account's markouts, ends the step, `Missing::AccountEntry` or `Missing::Orders`; the builder finds them by a
+  the account's markouts, ends the step, `Missing::AccountEntry` or `Missing::Orders`, as does a query of an index at a
+  market where an entry is undecided, `Missing::IndexUndecided`, `hot_indexes/decided/`; the builder finds them by a
   trial step on a witness giving every account whole, which records each such read in place of ending, and gives what
   it records, `account::Probe`, `Builder::prove`, `Keep::decided`; `Engine::holds_bets` tells whether a market's position leaf holds a bet or a position), the markets a unit reads with their markout-spread leaves, the remaining state naming the rest, a read of one left out ending the step
   (`TrackedMap::left_out`), the notes' market leaf marked at the witness's mark while a unit leaves what house NAV

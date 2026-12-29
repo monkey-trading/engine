@@ -2650,14 +2650,16 @@ Several of a step's indexes come from the accounts given: a market's holders, a 
 and the indexes of levels and trailing stops. Such an index is complete for a market only when every
 account given in part has its entries there given or proven absent.
 
-A step queries one of these indexes when it reads which accounts the index holds at a market. A read
-of one account's own place in an index is no query. Before each query, the step checks every account
-given in part. If any of them may hold an entry there that the witness left out, the step ends with
-no claim.
+A query of one of these indexes is a read whose result depends on which accounts the index holds at
+one market. Before each query, the step checks every account given in part. If any of them may hold
+an entry at that market that the witness left out, the step ends with no claim.
 
-A walk of every account that holds a position queries no one market, so it does not check the
-accounts given in part. It also visits each account whose positions the witness left out, which
-the account's leaf counts.
+Two kinds of read of these indexes make no such check. A walk of every account that holds a
+position reads every market's holders, but needs only their union. It also visits each account
+whose positions the witness left out, which the account's leaf counts.
+
+A read of one account's own place in an index follows a read of that account's entry at the
+market. That read ends the step if the witness left the entry out.
 
 At each market where a step queries one of these indexes, the honest witness gives every entry there
 of each account given in part, or proves it absent. Here an entry is a position, a bet, an opening
@@ -2873,7 +2875,7 @@ step reads that account's whole list of pending markouts, so the witness gives a
 | Class | What the step requires | Kinds of leaf |
 |---|---|---|
 | Given whole | the leaf, or every member of the set | the remaining state, the exit terms, the custody state, pending corporate actions, and the operator, vote and binary records in leaves of their own, except the bounds of markets that the step does not read; the witness proves that the root holds the bounds leaf of each market it leaves out |
-| Keyed by an address | every leaf keyed by each listed address and its family alone, given or proven absent. Of an account given in part, the witness gives the orders that the step reads, or all of them. At the market of each of the account's positions, bets, opening times and levels that the step reads, it gives all four kinds. It does the same for every account given in part at each market where the step queries an index built from the accounts given, reading which accounts the index holds there. The account's leaves count the positions, bets and orders left out | accounts and every entry keyed by an account |
+| Keyed by an address | every leaf keyed by each listed address and its family alone, given or proven absent. Of an account given in part, the witness gives the orders that the step reads, or all of them. At the market of each of the account's positions, bets, opening times and levels that the step reads, it gives all four kinds. It does the same for every account given in part at each market where the step queries an index built from the accounts given. The account's leaves count the positions, bets and orders left out | accounts and every entry keyed by an account |
 | Keyed by a market | each market the step reads, or every market for a step that reads them all; the remaining-state leaf names the rest | markets, markout spreads |
 | Looked up by key | each key the step reads, proven present or absent | credited and staking references, receipts and their transactions, legacy principal, approvals, corporate references, a market's trailing-stop peaks, a corporate action's captured holders as a capture writes them and a payment or removal takes them, the custody indexes' entries but the withdrawal tickets, the largest parts of the remaining state in `V123` and later |
 | Given whole by group | every member of each group the step reads, as many as the group's own leaf counts | a corporate action's captured holders, if a step reads them all at once |
