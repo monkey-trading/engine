@@ -3258,8 +3258,8 @@ The challenge holds the checkpoint and every later one, as
 challenge of a quote is open at a time. A quote decided once in a signing key's epoch is never
 challenged again in that epoch.
 
-A challenge that is not upheld costs its challenger at least the forfeit, whoever opens it. A
-rejected vote forfeits the whole bond. Any other vote that is not upheld forfeits 20% of it. Without
+A vote that ends without upholding the challenge costs its challenger at least the forfeit, whoever
+opened it. A rejected vote forfeits the whole bond. Any other such vote forfeits 20% of it. Without
 quorum, no one who could have opened or voted in the challenge is paid that 20%. The member that the
 checkpoint names is not paid it either. A challenge of a member's own checkpoint from another address
 therefore costs that member the forfeit too.
