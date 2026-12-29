@@ -35,7 +35,7 @@ fn reference(kind: Kind, lo: &str, hi: &str, points: usize) -> Option<Reference>
 }
 
 /// The `n`th of 1,500 Coinbase trades 40 ms apart across the window, its price 100 plus `n` thousandths.
-fn coinbase_trade(n: i64) -> (i64, Value) {
+pub(crate) fn coinbase_trade(n: i64) -> (i64, Value) {
     let ms = WINDOW.from + n * 40;
     let time = chrono::DateTime::from_timestamp_millis(ms).unwrap().to_rfc3339();
     (ms, json!({"trade_id": n.to_string(), "price": format!("{}", 100_000 + n), "size": "0.1", "time": time}))
@@ -43,7 +43,7 @@ fn coinbase_trade(n: i64) -> (i64, Value) {
 
 /// Coinbase's stand-in: `trades` by time, answering the newest `limit` of a span, as a page that may leave some out;
 /// and `candles`.
-async fn coinbase(trades: Vec<(i64, Value)>, candles: Value) -> (String, Arc<Mutex<u32>>) {
+pub(crate) async fn coinbase(trades: Vec<(i64, Value)>, candles: Value) -> (String, Arc<Mutex<u32>>) {
     let requests = Arc::new(Mutex::new(0));
     let counted = requests.clone();
     let app = axum::Router::new()
@@ -74,7 +74,7 @@ async fn coinbase(trades: Vec<(i64, Value)>, candles: Value) -> (String, Arc<Mut
     (serve(app).await, requests)
 }
 
-fn public(base_url: &str) -> Option<PublicSource> {
+pub(crate) fn public(base_url: &str) -> Option<PublicSource> {
     Some(PublicSource { base_url: base_url.to_owned() })
 }
 

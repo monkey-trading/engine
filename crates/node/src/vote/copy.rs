@@ -30,14 +30,14 @@ use crate::log::{CommandEntry, LogEntry, list_segments};
 use crate::standby::backfill::CHECKED;
 
 /// The admin actions that list a market, as a log line spells them: a line holding neither is not parsed whole.
-const LISTINGS: [&[u8]; 2] = [b"\"upsert_market\"", b"\"relist_markets\""];
+pub(crate) const LISTINGS: [&[u8]; 2] = [b"\"upsert_market\"", b"\"relist_markets\""];
 
 /// What the voter reads of a log line before it parses it whole: its kind and, for a command, its seq.
 #[derive(Deserialize)]
-struct LineHead {
-    entry: String,
+pub(crate) struct LineHead {
+    pub entry: String,
     #[serde(default)]
-    seq: Option<u64>,
+    pub seq: Option<u64>,
 }
 
 /// Which checked copy a read was of: the identity of the copy's checked mark, which each check writes afresh, so a
@@ -251,12 +251,12 @@ pub(super) fn command_at(dir: &Path, seq: u64) -> anyhow::Result<Option<Sequence
 
 /// Whether the log applied `entry`'s admin command: its events name it applied, as every entry's have since events
 /// were logged.
-fn applied(entry: &CommandEntry) -> bool {
+pub(crate) fn applied(entry: &CommandEntry) -> bool {
     entry.events.as_ref().is_none_or(|events| events.contains(&Event::AdminApplied))
 }
 
 /// The markets `cmd` lists: a listing or relisting by the operator, signed or not, or by a vote's applied change.
-fn listed(cmd: &Command) -> Vec<&MarketSpec> {
+pub(crate) fn listed(cmd: &Command) -> Vec<&MarketSpec> {
     let admin = match cmd {
         Command::Admin(admin) => admin,
         Command::SignedAdmin(request) => &request.command,
@@ -273,7 +273,7 @@ fn listed(cmd: &Command) -> Vec<&MarketSpec> {
 /// The length of the file at `path`.
 /// Error cases:
 /// - its metadata cannot be read
-fn length(path: &Path) -> anyhow::Result<u64> {
+pub(crate) fn length(path: &Path) -> anyhow::Result<u64> {
     Ok(std::fs::metadata(path).with_context(|| format!("reading {}", path.display()))?.len())
 }
 
@@ -281,7 +281,7 @@ fn length(path: &Path) -> anyhow::Result<u64> {
 /// the offset after the last line read.
 /// Error cases:
 /// - the file cannot be opened or read, or `visit` fails
-fn whole_lines(
+pub(crate) fn whole_lines(
     path: &Path,
     offset: u64,
     mut visit: impl FnMut(&[u8]) -> anyhow::Result<ControlFlow<()>>,

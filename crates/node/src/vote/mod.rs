@@ -34,7 +34,7 @@ pub(crate) mod decide;
 pub(crate) mod sources;
 mod store;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod voter;
 
 pub(crate) use self::voter::Voter;

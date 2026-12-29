@@ -112,7 +112,7 @@ pub async fn run(args: WatchArgs) -> anyhow::Result<()> {
     // Ends an episode a previous run's `watch_stopped` left open in the outbox.
     info!(alert_resolved = "watch_stopped", "the watcher started");
     let outcome = tokio::select! {
-        result = crate::metrics::alongside(listener, metrics, watch(&cfg)) => result,
+        result = crate::metrics::alongside(listener, metrics.clone(), watch(&cfg, metrics)) => result,
         stopped = routing.stopped() => Err(stopped),
         () = shutdown_signal() => Ok(()),
     };
@@ -136,12 +136,16 @@ pub(crate) async fn shutdown_signal() {
 /// Opens the copy and watches the vault forever.
 /// Error cases:
 /// - the custody section does not build a reader, the copy cannot be opened, or the progress cannot be written
-async fn watch(cfg: &WatchConfig) -> anyhow::Result<()> {
+async fn watch(cfg: &WatchConfig, metrics: std::sync::Arc<crate::metrics::Metrics>) -> anyhow::Result<()> {
     let chain = WatchReader::connect(&cfg.custody, cfg.log_heads).context("the custody quorum")?;
     let mut watcher = Watcher::open(cfg, chain).await?;
+    if let Some(quotes) = watcher.quotes.as_mut() {
+        quotes.count_in(metrics.watch_quotes.clone());
+    }
     loop {
         watcher.step().await?;
         watcher.availability().await;
+        watcher.quotes().await?;
     }
 }
 
@@ -200,6 +204,8 @@ pub(crate) struct Watcher<'a, C> {
     observed: Option<(BlockRef, u64)>,
     /// The judgment of the input counters, with `input_proof` (`inputs`).
     inputs: Option<inputs::Inputs>,
+    /// The check of each logged venue quote, with `[quotes]` (`quotes`).
+    quotes: Option<quotes::Watch>,
 }
 
 /// The gas the prover keeps beyond an estimate for a strike's promotion, which the proof scenario holds to the deployed
@@ -326,6 +332,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             Some(section) => Some(availability::Watch::open(section, dir, cfg.custody.chain_id, ranges.clone())?),
             None => None,
         };
+        let quotes = cfg.quotes.as_ref().map(|section| quotes::Watch::open(cfg, section)).transpose()?;
         let mut following = following;
         if availability.is_some()
             && let Some(follower) = following.follower()
@@ -365,6 +372,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             reread: VecDeque::new(),
             prover,
             inputs,
+            quotes,
         };
         // What the start read is judged at once, so a restart pages for a posting it finds already there and the
         // first poll does not walk the history again.

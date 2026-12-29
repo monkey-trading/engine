@@ -1,0 +1,78 @@
+//! The log watcher's metrics for its check of the trading server's venue quotes (`watch::quotes`), by market.
+
+use prometheus_client::encoding::EncodeLabelSet;
+use prometheus_client::metrics::counter::Counter;
+use prometheus_client::metrics::family::Family;
+use prometheus_client::metrics::gauge::Gauge;
+use prometheus_client::metrics::histogram::Histogram;
+use prometheus_client::registry::Registry;
+
+use crate::metrics::MarketLabel;
+use engine_core::types::MarketId;
+
+/// The basis points a checked quote's distance is counted in.
+const DIFFERENCE_BUCKETS: [f64; 10] = [1.0, 2.0, 5.0, 10.0, 15.0, 20.0, 50.0, 100.0, 200.0, 500.0];
+
+/// A market and the venue a quote of it named.
+#[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
+pub struct SourceLabel {
+    pub market: MarketId,
+    pub source: String,
+}
+
+/// What the watcher counts of the quotes it checks.
+#[derive(Clone)]
+pub struct WatchQuoteMetrics {
+    pub checked: Family<MarketLabel, Counter>,
+    pub unchecked: Family<SourceLabel, Counter>,
+    pub difference_bps: Family<MarketLabel, Histogram>,
+    pub largest_difference_bps: Family<MarketLabel, Gauge>,
+    pub challenges: Family<MarketLabel, Counter>,
+}
+
+impl Default for WatchQuoteMetrics {
+    fn default() -> Self {
+        Self {
+            checked: Family::default(),
+            unchecked: Family::default(),
+            difference_bps: Family::new_with_constructor(|| Histogram::new(DIFFERENCE_BUCKETS)),
+            largest_difference_bps: Family::default(),
+            challenges: Family::default(),
+        }
+    }
+}
+
+impl WatchQuoteMetrics {
+    /// Registers each metric.
+    pub(super) fn register(&self, r: &mut Registry) {
+        r.register(
+            "watch_quotes_checked",
+            "Venue quotes the log holds that the watcher compared with its own record of their source, by market",
+            self.checked.clone(),
+        );
+        r.register(
+            "watch_quotes_unchecked",
+            "Venue quotes the log holds that the watcher could not compare, by market and source: a source it does \
+             not record, or no book of it in the quote's window",
+            self.unchecked.clone(),
+        );
+        r.register(
+            "watch_quote_difference_bps",
+            "How far each checked quote's mid lay from the book the watcher's record holds at its time, in basis \
+             points, by market",
+            self.difference_bps.clone(),
+        );
+        r.register(
+            "watch_quote_largest_difference_bps",
+            "The largest distance, in basis points, of any quote the watcher has checked since it started from the \
+             book its record holds at that quote's time, by market",
+            self.largest_difference_bps.clone(),
+        );
+        r.register(
+            "watch_quote_challenges",
+            "Price challenges the watcher opened on quotes both its record and the venue's published history put \
+             outside their tolerance, by market",
+            self.challenges.clone(),
+        );
+    }
+}

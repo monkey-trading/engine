@@ -35,7 +35,7 @@ use crate::standby::Follower;
 use crate::watch::check::Judged;
 use crate::watch::judge::Open;
 
-mod account;
+pub(crate) mod account;
 pub(crate) mod chain;
 mod challenge;
 mod read;
