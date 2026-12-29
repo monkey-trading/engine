@@ -1441,7 +1441,9 @@ an index: load only the rule whose hint matches the current action.
   (`watch/availability/`); with `[quotes]` (#1697, `watch/quotes/`) it checks every venue quote the log holds: it opens
   the connections the release's node config (`quotes.node_config`) names with the node's own feed code, keyless for the
   crypto venues and with its own vendor keys (`[quotes.keys]`, by the node config's secret names) for the rest, each
-  feeding a private V23 engine listing the config's genesis markets and the copy's later listings, the feeds sending
+  feeding a private V23 engine listing the config's genesis markets and the copy's later listings, listed afresh from
+  each market's newest listing at the current time when it refuses a relisting or a futures market's front has rolled
+  off (`recorder/sequencer.rs`), the feeds sending
   every configured symbol's quotes whatever that engine's listing says of it, and expecting none it does not take to
   quote, with no listing alert for them (`Held::send_held`, `VenueFeed::sends`), whose quotes it records by venue time
   as each second's lowest and highest mid for `retention` and each book at its exact time for the last ten minutes,

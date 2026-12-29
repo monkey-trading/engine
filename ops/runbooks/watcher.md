@@ -868,7 +868,7 @@ A challenge holds the checkpoint and every later one until the vote ends. A fals
 therefore delays payments, and loses its bond.
 
 When a vote returns the bond, the bond escrow holds it as a credit for the challenger. The watcher
-does not pay that credit out. Pay it out as step 1 of
+does not pay that credit out. Pay it out as step 2 of
 [`watch_quote_challenge_refused`](#watch_quote_challenge_refused) describes.
 
 **The feed alerts are the watcher's own.** The watcher reads its connections with the trading
@@ -877,10 +877,18 @@ server's feed code, so those connections raise the trading server's feed alerts,
 watcher's own connections and keys, not the trading server's. Check the watcher's keys and its
 vendor plans first.
 
-The watcher records every symbol that its connections name, whether or not the watcher's own copy
-of the engine lists the symbol's market or contract. It raises no feed alert for a symbol that its
-copy of the engine does not list, such as a futures contract that is not yet the front. It does not
-expect such a symbol to quote, so a quiet one raises no `venue_symbol_silent`.
+The watcher records every symbol that its connections name. Its own copy of the engine lists each
+market from the newest listing in the log, on the contract that the listing makes the front at the
+current time. Its connections therefore treat those symbols as the trading server's feeds do:
+
+- A quiet symbol of the contract that the trading server prices from, or of the next contract,
+  raises `venue_symbol_silent`.
+- A symbol of a contract that the newest listing no longer names, such as one that has rolled off,
+  raises no feed alert and is not expected to quote. Nor does a symbol of a contract more than one
+  roll ahead. The watcher still records their books.
+- If the watcher's copy of the engine cannot list a market's newest listing at all, the watcher
+  logs a warning naming the market. It records the market's books, and expects none of its symbols
+  to quote.
 
 **Metrics.** These metrics are kept by market:
 
@@ -1432,6 +1440,8 @@ Warning. The watcher has not read the current rule set of the `PriceVote` contra
 `contract` field names for three polls in a row. Until it reads it, the watcher checks and challenges
 no quote. The quotes wait, and the watcher checks them once it reads the rule set. The message gives
 the read's error.
+
+Set `RPC` as [`watch_quote_false`](#watch_quote_false) describes.
 
 1. Check that `quotes.price_vote` names the deployment's `PriceVote`. This call prints the rule
    set's version, a number of 1 or more:
