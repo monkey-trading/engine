@@ -3159,7 +3159,8 @@ Run from the repo root:
   `rerun::inconclusive`), which a second run so short of windows does not fail either, though a median over its bar in
   a window left to judge breaks the bar in a run of any length, as does each 100k-account latency benchmark
   that `dev-scenario-tests` runs (`rerun_once` in `crates/core/tests/common/rerun.rs`), each run printing its figures; with
-  `ENGINE_BENCH_SCALE_TO_RUNNER=1`, which only CI's job sets, each of those bars is scaled by 1 to 2.5 times a fixed
+  `ENGINE_BENCH_SCALE_TO_RUNNER=1`, which only CI's jobs set, each of those bars, and the daily rotation scenario's 1 s switch
+  budget, is scaled by 1 to 2.5 times a fixed
   reference workload's time against a fast runner's, and each bar line prints the scale and the scaled bar, as do `dev-load`'s order-to-fill and stream-lag bars
 - Soak dev scenario: `./scripts/dev-soak.sh [hours]` (needs only Cargo; by hand before each release, with
   `SOAK_DIR` on a disk with room for the log, and `SOAK_LOG_DIR` for a log on another volume; `SOAK_HOURS` (8), `SOAK_REPORT_MINUTES` (60), `SOAK_FAULT_MINUTES` (20),

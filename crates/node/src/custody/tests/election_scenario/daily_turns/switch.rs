@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use engine_core::command::Command;
 use engine_core::types::AccountId;
@@ -133,10 +133,11 @@ pub(super) struct Switched {
     pub(super) scheduled: ScheduledTurn,
     /// The release and generation the member sealed the keys under.
     pub(super) sealed: (Release, u64),
-    /// From the incumbent's last published command to the member's `TurnTaken`, on the wall clock.
-    pub(super) window: Duration,
     /// When the member's node sequenced `TurnTaken`, on the wall clock.
-    pub(super) turn_taken: std::time::Instant,
+    pub(super) turn_taken: Instant,
+    /// The window, from the incumbent's last published command to the member's `TurnTaken` on the wall clock, and
+    /// where it went.
+    pub(super) parts: Parts,
     /// The bytes and entries the tail carried, and the bytes of the whole log.
     pub(super) moved: (u64, u64, u64),
 }
@@ -166,6 +167,7 @@ pub(super) async fn switch(
         members[incumbent].name, members[member].name
     );
     let (released, taken) = tokio::join!(holder.release(), shared.taken.recv());
+    let handed = Instant::now();
     let (index, start) = taken.expect("the member's wait hands over its start");
     assert_eq!(index, member, "another member took the turn");
     let sealed = (start.store.release(), start.store.generation());
@@ -176,6 +178,7 @@ pub(super) async fn switch(
     // The member's own metrics count a replay its node's start would run, inside the window.
     let measured = (member, shared.metrics[member].clone());
     let (holder, moved) = Holder::from_replica(chain, members, measured, (start, source), clock).await;
+    let started = Instant::now();
     holder.node.submit(Command::Tick).await;
     let stamps = holder.node.stamps.clone();
     let turn_taken = wait_for("the member's TurnTaken", async move {
@@ -188,6 +191,12 @@ pub(super) async fn switch(
     })
     .await;
     let window = turn_taken.saturating_duration_since(released.last_command);
+    let parts = Parts {
+        window,
+        handover: handed.saturating_duration_since(released.last_command),
+        replica: started.saturating_duration_since(handed),
+        first_command: turn_taken.saturating_duration_since(started),
+    };
     assert_eq!(shared.metrics[member].full_replays.get(), replays, "the member replayed a whole log in the window");
     let (bytes, entries, whole) = tail_of(&released.dir, moved.after);
     assert_eq!(moved.bytes, bytes, "the handover moved more than the tail");
@@ -198,7 +207,7 @@ pub(super) async fn switch(
     let opened = shared.metrics[incumbent].full_replays.get() + 1;
     shared.resume[incumbent].notify_one();
     shared.following(incumbent, opened).await;
-    Switched { holder, head: released.head, scheduled, sealed, window, turn_taken, moved: (bytes, entries, whole) }
+    Switched { holder, head: released.head, scheduled, sealed, turn_taken, parts, moved: (bytes, entries, whole) }
 }
 
 /// The bytes and the entries, as the log's own lines, that the log in `dir` holds after the command at
@@ -221,4 +230,65 @@ fn tail_of(dir: &Path, after: u64) -> (u64, u64, u64) {
         }
     }
     (bytes, entries, whole)
+}
+
+/// A switch's window and where it went, on the wall clock: from the incumbent's last command to the member's tail
+/// read and take, then the member's start from its replica, then its first command to `TurnTaken`.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Parts {
+    /// The whole window.
+    pub(super) window: Duration,
+    pub(super) handover: Duration,
+    pub(super) replica: Duration,
+    pub(super) first_command: Duration,
+}
+
+/// The bar a switch is held to: `budget` scaled to a runner at `permille` thousandths of the reference's time
+/// (`scale`, 1,000 unless CI sets `ENGINE_BENCH_SCALE_TO_RUNNER`).
+pub(super) fn bar_at(budget: Duration, permille: u128) -> Duration {
+    let micros = super::scale::scaled_with(budget.as_micros(), permille);
+    Duration::from_micros(u64::try_from(micros).expect("a bar of a few seconds"))
+}
+
+/// Holds a switch's window to the bar of `budget` at a runner's `permille`, returning the bar it passed.
+/// Error cases:
+/// - the window is over the bar: the error names the bar, the scale and each part of the window, with the slowest
+pub(super) fn held_to_bar(parts: Parts, budget: Duration, permille: u128) -> Result<Duration, String> {
+    let (bar, window) = (bar_at(budget, permille), parts.window);
+    if window <= bar {
+        return Ok(bar);
+    }
+    let Parts { handover, replica, first_command, .. } = parts;
+    let named =
+        [("the tail read and take", handover), ("the replica's start", replica), ("the first command", first_command)];
+    let (slowest, _) = named.iter().max_by_key(|(_, took)| *took).expect("three parts");
+    Err(format!(
+        "the switch took {window:?}, over {bar:?} ({budget:?} at runner scale {}.{:03}): the tail read and take {handover:?}, \
+         the replica's start {replica:?}, the first command to TurnTaken {first_command:?}; the slowest is {slowest}",
+        permille / 1_000,
+        permille % 1_000
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A switch of `window`, 1.5 s of which went to the replica's start.
+    fn parts(window: Duration) -> Parts {
+        let ms = Duration::from_millis;
+        Parts { window, handover: ms(200), replica: ms(1_500), first_command: ms(300) }
+    }
+
+    #[test]
+    fn a_switch_is_held_to_the_budget_scaled_to_the_runner() {
+        let (budget, slow) = (Duration::from_secs(1), Duration::from_millis(1_500));
+        // On a runner at 1.6 times the reference a switch of 1.5 s is within the bar, and on one at 1.0 it is not.
+        assert_eq!(held_to_bar(parts(slow), budget, 1_600), Ok(Duration::from_millis(1_600)));
+        let over = held_to_bar(parts(slow), budget, 1_000).unwrap_err();
+        assert!(over.contains("over 1s") && over.contains("scale 1.000"), "{over}");
+        // A switch of 2 s on an unscaled runner fails naming its slowest part.
+        let over = held_to_bar(parts(Duration::from_secs(2)), budget, 1_000).unwrap_err();
+        assert!(over.contains("the slowest is the replica's start"), "{over}");
+    }
 }

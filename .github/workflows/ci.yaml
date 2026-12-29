@@ -559,6 +559,8 @@ jobs:
         run: ./scripts/dev-daily-rotation.sh
         env:
           SCENARIO_LOG_DIR: ${{ github.workspace }}/scenario-logs
+          # The scenario holds each turn's switch to its 1 s budget scaled to this runner's speed.
+          ENGINE_BENCH_SCALE_TO_RUNNER: "1"
       - name: Run the parameter votes dev scenario
         run: ./scripts/dev-parameter-votes.sh
       - name: Run the bug bounty awards dev scenario
