@@ -81,6 +81,7 @@ pub(super) fn watch_config(
     text.push_str(&format!(
         "\n[quotes]\nprice_vote = \"{price_vote:#x}\"\nnode_config = \"{DEV_CONFIG}\"\nretention = \"15m\"\n\
          [quotes.sources.kraken]\nbase_url = \"{history}\"\n\
+         [quotes.sources.coinbase]\nbase_url = \"{history}\"\n\
          [quotes.challenger]\nkey_file = \"{}\"\n",
         key_file.display()
     ));
