@@ -52,14 +52,31 @@ pub(super) enum Read<T> {
     Unread,
 }
 
-/// Where the anchor stands in the spec JSON `json`, if `json` is the spec's alone: it holds the anchor and not the
-/// quotes' opening.
+/// Where the anchor last stands in the spec JSON `json`, if `json` is the spec's alone: it holds the anchor and not the
+/// quotes' opening. Both open with a comma, so one pass over the commas finds them.
 pub(super) fn alone(json: &[u8]) -> Option<usize> {
-    let runs_on = json.iter().enumerate().any(|(at, byte)| *byte == b',' && json[at..].starts_with(QUOTES));
-    if runs_on {
-        return None;
+    let mut anchor = None;
+    for at in commas(json) {
+        let rest = &json[at..];
+        if rest.starts_with(QUOTES) {
+            return None;
+        }
+        if rest.starts_with(ANCHOR) {
+            anchor = Some(at);
+        }
     }
-    json.windows(ANCHOR.len()).rposition(|window| window == ANCHOR)
+    anchor
+}
+
+/// Where `pattern`, which opens with a comma, last stands in `json`, read at its commas alone.
+pub(super) fn rfind(json: &[u8], pattern: &[u8]) -> Option<usize> {
+    debug_assert_eq!(pattern.first(), Some(&b','));
+    commas(json).rev().find(|at| json[*at..].starts_with(pattern))
+}
+
+/// Where `json` holds a comma.
+fn commas(json: &[u8]) -> impl DoubleEndedIterator<Item = usize> + '_ {
+    json.iter().enumerate().filter(|(_, byte)| **byte == b',').map(|(at, _)| at)
 }
 
 /// The spec's member `name`, decoded from the start of its JSON `json` and the members before it passed over: `None`
@@ -83,10 +100,10 @@ pub(super) fn last<T: DeserializeOwned>(json: &[u8], anchor: usize, name: &'stat
     read
 }
 
-/// The JSON of the binary the spec's JSON `json` names, which is the spec's alone: its last member's value, or `None`
-/// where it names none.
-pub(super) fn binary_member(json: &[u8]) -> Option<&[u8]> {
-    let at = json.windows(BINARY_MEMBER.len()).rposition(|window| window == BINARY_MEMBER)?;
+/// The JSON of the binary the spec's JSON `json` names, which is the spec's alone with its anchor at `anchor`: its last
+/// member's value, which follows the anchor, or `None` where it names none.
+pub(super) fn binary_member(json: &[u8], anchor: usize) -> Option<&[u8]> {
+    let at = anchor + rfind(&json[anchor..], BINARY_MEMBER)?;
     json.get(at + BINARY_MEMBER.len()..json.len().checked_sub(1)?)
 }
 

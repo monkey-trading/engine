@@ -16,7 +16,7 @@ use crate::binary::BinarySpec;
 use crate::futures::FuturesContract;
 use crate::knock_out::KnockOutSpec;
 use crate::lazy::Lazy;
-use crate::market::lazy::members::{BINARY_MEMBER, Read, alone, binary_member, first, last};
+use crate::market::lazy::members::{BINARY_MEMBER, Read, alone, binary_member, first, last, rfind};
 use crate::market::{FinancingSpec, MarketSpec, PriceRules, QuoteCurrency};
 use crate::session::Schedule;
 use crate::types::MarketId;
@@ -206,8 +206,9 @@ impl LazySpec {
     /// The underlying of the binary the spec names (`BinarySpec::underlying`), read from its JSON alone while it is
     /// encoded: its last member's first, which decodes nothing else of it.
     pub fn binary_underlying(&self) -> Option<MarketId> {
-        let read =
-            |json: &[u8], _| binary_member(json).map_or(Some(None), |binary| first(binary, "underlying").map(Some));
+        let read = |json: &[u8], anchor| {
+            binary_member(json, anchor).map_or(Some(None), |binary| first(binary, "underlying").map(Some))
+        };
         self.member(&self.members.binary_underlying, read)
             .map_or_else(|| self.whole().binary.as_ref().map(|binary| binary.underlying), |underlying| *underlying)
     }
@@ -216,7 +217,7 @@ impl LazySpec {
     /// decoded alone.
     pub fn binary(&self) -> Option<&BinarySpec> {
         let decode = |binary: &[u8]| serde_json::from_slice::<BinarySpec>(binary).ok().map(Some);
-        let read = |json: &[u8], _| binary_member(json).map_or(Some(None), decode);
+        let read = |json: &[u8], anchor| binary_member(json, anchor).map_or(Some(None), decode);
         self.member(&self.members.binary, read).map_or_else(|| self.whole().binary.as_ref(), Option::as_ref)
     }
 
@@ -263,7 +264,7 @@ impl LazySpec {
 /// `binary` is no member of it, and it does when its last member is `binary`, a binary's JSON followed by the closing
 /// brace, which a `"binary"` member of anything the spec holds is not, as that would close more than one object.
 fn ends_with_binary(json: &[u8]) -> Option<bool> {
-    let Some(at) = json.windows(BINARY_MEMBER.len()).rposition(|window| window == BINARY_MEMBER) else {
+    let Some(at) = rfind(json, BINARY_MEMBER) else {
         return Some(false);
     };
     let tail = &json[at + BINARY_MEMBER.len()..];

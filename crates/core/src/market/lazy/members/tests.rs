@@ -8,7 +8,9 @@ use crate::common::{BTC, Harness, guaranteed};
 use crate::futures::FuturesContract;
 use crate::knock_out::{KnockOutDirection, KnockOutSpec};
 use crate::market::MarketSpec;
-use crate::market::lazy::members::{LAST, Read, alone, binary_member, first, last};
+use crate::market::lazy::members::{
+    ANCHOR, BINARY_MEMBER, LAST, QUOTES, Read, alone, binary_member, first, last, rfind,
+};
 use crate::options::{OptionKind, OptionSpec};
 use crate::types::MarketId;
 
@@ -30,9 +32,9 @@ fn every_member_read_from_a_spec_s_json_is_the_spec_s() {
         assert_eq!(knock_out, spec.knock_out.map_or_else(|| no_knock_out(&spec), Read::Found), "{}", spec.symbol);
         let option = last::<IgnoredAny>(&json, anchor, "option");
         assert_eq!(matches!(option, Read::Found(_)), spec.option.is_some(), "{}", spec.symbol);
-        let binary = binary_member(&json).map(<[u8]>::to_vec);
+        let binary = binary_member(&json, anchor).map(<[u8]>::to_vec);
         assert_eq!(binary, spec.binary.as_ref().map(|binary| serde_json::to_vec(binary).unwrap()), "{}", spec.symbol);
-        let underlying: Option<MarketId> = binary_member(&json).and_then(|binary| first(binary, "underlying"));
+        let underlying: Option<MarketId> = binary_member(&json, anchor).and_then(|binary| first(binary, "underlying"));
         assert_eq!(underlying, spec.binary.as_ref().map(|binary| binary.underlying), "{}", spec.symbol);
     }
 }
@@ -65,6 +67,23 @@ fn a_read_from_the_anchor_stops_at_a_member_written_after_the_one_it_seeks() {
     assert_eq!(last::<KnockOutSpec>(not_one, alone(not_one).unwrap(), "knock_out"), Read::Unread);
     let unknown = br#"{"a":1,"min_order_notional":"1","b":2,"knock_out":{"direction":"bull","underlying":1}}"#;
     assert_eq!(last::<KnockOutSpec>(unknown, alone(unknown).unwrap(), "knock_out"), Read::Unread);
+}
+
+#[test]
+fn the_scans_of_a_spec_s_commas_find_what_a_scan_of_every_byte_finds() {
+    let every_byte = |json: &[u8], pattern: &[u8]| json.windows(pattern.len()).rposition(|window| window == pattern);
+    for spec in specs() {
+        let json = serde_json::to_string(&spec).expect("a spec encodes");
+        let run_on = format!(r#"{json},"quotes":{{"min_order_notional":{{"source":"v","mid":"1","ts":0}}"#);
+        for text in [json.as_str(), run_on.as_str(), "", ",", r#"{"a":",\"binary\":","b":1}"#] {
+            let bytes = text.as_bytes();
+            for pattern in [ANCHOR, QUOTES, BINARY_MEMBER] {
+                assert_eq!(rfind(bytes, pattern), every_byte(bytes, pattern), "{text}");
+            }
+            let anchor = every_byte(bytes, QUOTES).is_none().then(|| every_byte(bytes, ANCHOR)).flatten();
+            assert_eq!(alone(bytes), anchor, "{text}");
+        }
+    }
 }
 
 #[test]
