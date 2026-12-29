@@ -71,7 +71,7 @@ fn an_account_a_unit_reads_none_of_is_given_without_its_entries_and_forging_what
 }
 
 /// The first witness that the honest lists give, before the builder's trial, leaves out each account's entries that
-/// no record of reads names. A unit that reads such an entry, a market's resting orders, or an index built from the
+/// no record of reads contains. A unit that reads such an entry, a market's resting orders, or an index built from the
 /// accounts at a market ends the step naming what it read. The builder's trial finds each, and every unit then proves
 /// from the witness it builds.
 #[test]
@@ -114,9 +114,9 @@ fn a_witness_leaving_an_entry_undecided_where_a_unit_reads_an_index_ends_the_ste
     assert!(ended.contains(&BTC), "the markets whose index a unit read with an entry undecided: {ended:?}");
 }
 
-/// An order that names levels is checked against the account's levels in its market before the distance of its trail.
-/// A rejected order whose check reads the levels, and not the position they belong to, proves from a witness that
-/// gives the position beside them (`witness::entries`).
+/// An order that specifies levels is checked against the account's levels in its market before the distance of its
+/// trail. A rejected order whose check reads the levels, and not the position they belong to, proves from a witness
+/// that gives the position beside them (`witness::entries`).
 #[test]
 fn a_rejected_order_that_reads_an_accounts_levels_proves_to_the_whole_replays_claim() {
     let (mut h, owner) = family_session(ProtocolVersion::LATEST);

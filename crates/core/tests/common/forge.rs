@@ -1,4 +1,4 @@
-//! Forged witnesses for the tests of what a step rejects.
+//! This module builds forged witnesses for the tests of what a step rejects.
 //!
 //! This module splits a witness into its sections as `Witness::encode` lays them out, and joins them back. It also
 //! runs the forgeries that leave one entry of an account given in part undecided.

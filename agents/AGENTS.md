@@ -418,7 +418,8 @@ an index: load only the rule whose hint matches the current action.
   open bet holdings complete against its count leaf (kind 44, `merkle/counts.rs`, absent while all zero; the account
   leaf and `ExitVerifier` unchanged), an account given in part having its positions, bets, open times and levels only at the
   markets `witness/entries.rs` describes (an index read that learns which accounts hold entries at a market first
-  calls `Engine::require_decided` in `hot_indexes/decided/`, which ends the step while an entry there is undecided),
+  calls `Engine::require_decided` in `hot_indexes/decided/`, which ends the step with `Missing::IndexUndecided` while
+  an entry there is undecided),
   the rest counted by its account and count leaves or proven absent, its
   orders whole or only those read, and its pending markouts only those read by place, its count leaf counting the rest
   (`account/held.rs`, `witness/entries.rs`, `Engine::markouts_left`; a read of one left out, or a fill's match against

@@ -8,9 +8,9 @@
 //!   sub-accounts, derived from the factory. Each address has every leaf keyed by it given or proven absent.
 //! - each such account whole or in part (`entries`). An account given in part has the entries that the unit reads.
 //!   At the market of each of its own positions, bets, open times or levels that the unit reads, it has all four
-//!   kinds. Every account given in part also has all four at each market where the unit reads an index built from
-//!   the accounts. The witness states how many positions, bets, orders and pending markouts it leaves out, and the
-//!   account's leaves count them.
+//!   kinds. Every account given in part also has all four at each market where the unit queries an index built from
+//!   the accounts, a read that learns which accounts the index holds there. The witness states how many positions,
+//!   bets, orders and pending markouts it leaves out, and the account's leaves count them.
 //! - the leaves of the markets that the unit reads, and of the markets of the positions and bets given
 //!   (`markets`). The remaining state names every other market.
 //! - the remaining-state leaf, whose committed sizes stand for the members of each set that the witness leaves out
@@ -42,8 +42,9 @@
 //!
 //! - a market, or a market's bounds;
 //! - an account's entry, or a market's resting orders while any account's orders are left out;
-//! - an index built from the accounts, at a market where an account given in part may hold an entry that the witness
-//!   left out (`Engine::require_decided`);
+//! - a query of an index built from the accounts, at a market where an account given in part may hold an entry that
+//!   the witness left out (`Engine::require_decided`). A walk of every account that holds a position makes no such
+//!   query, and also visits each account whose positions the witness left out (`HotIndexes::positions_left_out`);
 //! - a trailing-stop peak;
 //! - a pending markout;
 //! - an account that a command's fills touched;

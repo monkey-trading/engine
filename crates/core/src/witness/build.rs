@@ -208,11 +208,13 @@ impl<'a> Builder<'a> {
     /// Adds to `keep` what a trial read that would end a step whose witness gave the account in part. The trial gave
     /// each account in `whole` whole, and records of any other account are ignored.
     ///
-    /// - A read of one entry gives that entry.
+    /// - A read of one entry gives that entry. For a position, bet, open time or levels, `witness::entries` then gives
+    ///   every kind of the account's entries at its market.
     /// - A read of every entry of a kind gives the whole account.
     /// - A read of an account's pending markouts gives all of them.
     /// - A read of a market's resting orders gives every account's orders.
-    /// - A read of an index built from the accounts at a market decides every account's entries there.
+    /// - A query of an index built from the accounts at a market decides every account's entries there. A query is a
+    ///   read that learns which accounts the index holds at the market.
     fn name_reads(&self, keep: &mut Keep, whole: &BTreeSet<AccountId>, reads: Vec<ProbedRead>) {
         for read in reads {
             match read {

@@ -48,13 +48,15 @@ pub struct Keep {
     pub markouts: BTreeSet<u64>,
     /// The markets given, each with its markout spread; every other market is left out, named by the remaining state.
     pub markets: BTreeSet<MarketId>,
-    /// The accounts given whole. The witness gives every other account in part, as `witness::entries` describes. Such
+    /// The accounts given whole. The witness gives every other account in `accounts` in part, as `witness::entries`
+    /// describes. Such
     /// an account has all four kinds of entry at each market that `decided` contains. It has them also at the market of
     /// each of its own positions, bets, open times and levels that `entries` contains. Its orders are those that
     /// `entries` contains, or all of them in the cases that `witness::entries` gives.
     pub whole_accounts: BTreeSet<AccountId>,
-    /// The markets at which every account given in part has its entries decided, given or proven absent, because the
-    /// unit reads an index built from the accounts there (`Engine::require_decided`).
+    /// The markets at which every account given in part has its entries decided, given or proven absent. The unit
+    /// queries an index built from the accounts at each of them, a read that learns which accounts the index holds
+    /// there (`Engine::require_decided`).
     pub decided: BTreeSet<MarketId>,
     /// The entries of accounts given in part a unit reads by key: the account, the kind and the key.
     pub entries: BTreeSet<(AccountId, crate::account::EntryKind, u64)>,

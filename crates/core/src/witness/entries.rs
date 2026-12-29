@@ -2,7 +2,7 @@
 //!
 //! A witness gives an account whole or in part. For an account given in part, it gives positions, bets, open times and
 //! levels by market. At each market where it gives one of them, it gives or proves absent every entry of all four
-//! kinds. That market is then decided for the account. A market where the unit reads an index built from the
+//! kinds. That market is then decided for the account. A market where the unit queries an index built from the
 //! accounts is decided for every account given in part. The market of a keyed read is decided only for the account
 //! whose entry the unit reads.
 //!
@@ -15,12 +15,14 @@
 //! leaf commit those counts, so the check binds them to the root.
 //!
 //! Several indexes are built from the accounts given: a market's holders, a strike's holders, and the level and trail
-//! indexes. Each is complete for a market only when every account given in part has its entries there decided. A read
-//! of one of these indexes that learns which accounts it holds at a market first calls `Engine::require_decided`.
-//! That call ends the step while an account given in part has an entry undecided there. A witness builder's trial
-//! finds the markets where the unit reads an index, and the builder decides every account's entries there. A walk of
-//! every account that holds a position reads no one market. It also visits each account whose positions the witness
-//! left out (`HotIndexes::positions_left_out`).
+//! indexes. Each is complete for a market only when every account given in part has its entries there decided. A
+//! query of an index is a read that learns which accounts the index holds at a market. Each query first calls
+//! `Engine::require_decided`, which ends the step while an account given in part has an entry undecided there. A read
+//! of one account's own place in an index is no query. A witness builder's trial finds the markets where the unit
+//! queries an index, and the builder decides every account's entries there.
+//!
+//! A walk of every account that holds a position queries no one market, so it makes no such call. It also visits each
+//! account whose positions the witness left out (`HotIndexes::positions_left_out`).
 //!
 //! An account's orders are keyed by id, not by market. While the witness leaves out any account's orders, a read of a
 //! market's resting orders therefore ends the step (`hot_indexes::triggers`).
@@ -160,9 +162,9 @@ fn absent<K: Ord + Copy, V>(held: &Held<K, V>) -> impl Iterator<Item = K> + '_ {
 /// Returns the account `id` as a witness gives it under `keep`, with what it leaves out. The account is given whole,
 /// or in part as the module doc describes. In part, it has every position, bet, open time and levels at each market
 /// that `keep.decided` contains. It has the same at the market of each such entry of this account that `keep.entries`
-/// contains. It has the orders of this account that `keep.entries` contains. It has all of its orders when
-/// `keep.orders_whole` is set, or when another account holds one of those order ids that this account does not. The
-/// keys among those at which the account holds no entry are proven absent.
+/// contains. It has the orders whose ids `keep.entries` lists for this account. It has all of its orders when
+/// `keep.orders_whole` is set. It also has all of them when another account holds an order id that `keep.entries`
+/// lists for this account. The keys among those at which the account holds no entry are proven absent.
 pub(super) fn given(engine: &Engine, keep: &Keep, id: AccountId) -> Option<(Account, Option<LeftEntries>)> {
     let acct = (*engine.accounts).get(&id)?;
     if keep.whole_accounts.contains(&id) {
@@ -171,9 +173,9 @@ pub(super) fn given(engine: &Engine, keep: &Keep, id: AccountId) -> Option<(Acco
     let named = |kind: EntryKind| keep.entries.iter().filter(move |(of, k, _)| *of == id && *k == kind).map(|e| e.2);
     // The witness decides every kind of entry together at each market where it decides any of them. A position and a
     // bet at one market would share the position's leaf. A position's open time and levels have leaves of their own,
-    // which a root writes beside the position's leaf. The markets are those where the unit reads an index built from
-    // the accounts (`Engine::require_decided`). They also include the markets of this account's positions, bets, open
-    // times and levels that the unit reads.
+    // which a root writes beside the position's leaf. The markets are those where the unit queries an index built
+    // from the accounts (`Engine::require_decided`). They also include the markets of this account's positions, bets,
+    // open times and levels that the unit reads.
     let kinds = [EntryKind::Position, EntryKind::Bet, EntryKind::OpenTime, EntryKind::Levels];
     let named_markets = kinds.into_iter().flat_map(named).filter_map(|key| MarketId::try_from(key).ok());
     let markets: BTreeSet<MarketId> = keep.decided.iter().copied().chain(named_markets).collect();

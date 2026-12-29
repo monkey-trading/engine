@@ -66,7 +66,7 @@ fn a_trial_records_each_market_whose_index_a_unit_reads() {
 const HELD: MarketId = 1;
 /// A market where the account is proven to hold no entry of any kind.
 const ABSENT: MarketId = 2;
-/// Markets where every kind of entry is decided but the one each names.
+/// Markets where every kind of entry is decided except the kind in the constant's name.
 const NO_POSITION: MarketId = 3;
 const NO_BET: MarketId = 4;
 const NO_OPEN_TIME: MarketId = 5;
