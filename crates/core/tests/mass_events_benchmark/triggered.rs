@@ -2,7 +2,8 @@
 //! dispute. Each account places as many resting buy orders as tier 0's limit allows, inside BTC-USD's first spread
 //! band. A fall of a tenth triggers them all.
 //!
-//! A micro-step takes the next of a price's triggered orders from the trigger index's copy of them
+//! A price visits its market's triggered orders in order id order. This pass over the orders is the price's walk. A
+//! micro-step takes the walk's next order from the trigger index's copy of the triggered orders
 //! (`HotIndexes::next_triggered`). The walk's first unit builds the copy, and each later unit searches it in time
 //! logarithmic in the number of triggered orders. The case runs the crash on four books, from an eighth of
 //! `MASS_ACCOUNTS` accounts to all of them, so the largest book triggers eight times the orders of the smallest. It
@@ -23,7 +24,7 @@ const NAMED: NamedCounts = NamedCounts { adders: 1, openers: 0, closeouts: 0 };
 /// The price BTC-USD falls to, a tenth below the book's mark.
 const CRASH_MID: &str = "90";
 /// The house capital credited to each book, in whole USD. It gives the house about $2 billion of NAV. BTC-USD's
-/// exposure cap is 30% of NAV, so the cap then takes every buy of the largest book. That book rests about 2.5 million
+/// exposure cap is 30% of NAV, so the cap then accepts every buy of the largest book. That book rests about 2.5 million
 /// buys of $100 each.
 const HOUSE_CAPITAL_USD: i64 = 2_000_000_000;
 /// The largest ratio allowed between the average unit times of any two books, which is two. A unit whose time grew

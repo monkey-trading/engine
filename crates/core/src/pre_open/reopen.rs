@@ -381,7 +381,9 @@ impl Engine {
         Some(self.reopening_order(order_id, account))
     }
 
-    /// Returns the order id `order_id` and the account `account`, with whether that order is reduce-only.
+    /// Returns the order id `order_id` and the account `account`, with whether that order is reduce-only. Panics when
+    /// `account` does not exist or has no order `order_id`. That cannot happen while every order in the trigger index
+    /// rests in its account.
     fn reopening_order(&self, order_id: OrderId, account: AccountId) -> (OrderId, AccountId, bool) {
         (order_id, account, self.accounts[&account].orders[&order_id].reduce_only)
     }

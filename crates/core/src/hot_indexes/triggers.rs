@@ -385,9 +385,12 @@ mod tests {
     }
 
     /// A walk that takes the triggered orders one a unit through `next_triggered` takes, at every unit, the first order
-    /// that `triggered` gives past the last one it took. That holds while orders enter and leave either book, while
-    /// the books are re-keyed, and across walks of either market at other mids. A re-keying sometimes follows the
-    /// direct cancellation of every order of its market, in the same way as a split that rounds every order to nothing.
+    /// that `triggered` gives past the last one it took. Between searches, the test makes these changes:
+    ///
+    /// - orders enter and leave either of two books;
+    /// - a book is re-keyed, sometimes after every order of its market is cancelled directly, in the same way as a
+    ///   split that rounds every order to nothing;
+    /// - a walk ends, and the test starts the next walk on a randomly chosen market at a newly drawn mid.
     #[test]
     fn a_walk_takes_the_first_triggered_order_past_the_last_while_the_books_change() {
         let mut state = 0x2327_u64;
