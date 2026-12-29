@@ -266,27 +266,28 @@ finding is fixed by class before the next round.
   feature's own logic, or a rebase whose `main` changes alter what the PR does, the round reviews
   the PR's full diff instead.
 - **Critical and High have no round cap.** Keep fixing and re-reviewing until a round accepts none.
-- **From round 3, Mediums other than writing Mediums go to bug issues.** A round numbered 3 or later — including one in a
-  reopened loop — that accepts Mediums but no Critical or High ends the loop as a clean round
-  does. Its writing Mediums are fixed and re-checked as the next bullet says, and its other Mediums
-  are not fixed in the PR. The agent that owns the PR files each of those other Mediums as its own
-  GitHub issue labelled `bug`, to be fixed soon after in a small PR of its own. This rule approves
-  filing them, so they need no per-issue yes from the user, as an exception to the issue-write
-  rules of agent-create-pr, agent-build-feature, and agent-address-pr-comments. Each issue body is
-  a one-line summary, then `**Where:**` with the `file:line` and
-  `Found by review round <N> of #<PR>.`, then `**Scenario:**` and `**Expected:**`. Record each in
-  the fix notes, after the round log, with its title, `file:line`, scenario, and issue number. When
-  the round accepted no writing Medium, mark the PR ready on exactly the commit that round reviewed.
-  A later commit that needs no round under the re-check above may stand in for that commit. Either
-  commit needs a green `ci-passed`. When the round accepted a writing Medium, the next bullet says on
-  which commit the PR is marked ready. In either case, list the issues in the report to the owner.
+- **From round 3, Mediums other than writing Mediums go to bug issues.** A round numbered 3 or later
+  ends the loop even when it accepts Mediums. It must accept no Critical or High. The rule also
+  applies to a round in a reopened loop. Its writing Mediums are fixed and re-checked as the next
+  bullet says, and its other Mediums are not fixed in the PR. The agent that owns the PR files each of
+  those other Mediums as its own GitHub issue labelled `bug`, to be fixed soon after in a small PR of
+  its own. This rule approves filing them, so they need no per-issue yes from the user, as an
+  exception to the issue-write rules of agent-create-pr, agent-build-feature, and
+  agent-address-pr-comments. Each issue body is a one-line summary, then `**Where:**` with the
+  `file:line` and `Found by review round <N> of #<PR>.`, then `**Scenario:**` and `**Expected:**`.
+  Record each in the fix notes, after the round log, with its title, `file:line`, scenario, and issue
+  number. When the round accepted no writing Medium, mark the PR ready on exactly the commit that
+  round reviewed. A later commit that needs no round under the re-check above may stand in for that
+  commit. Either commit needs a green `ci-passed`. When the round accepted a writing Medium, the next
+  bullet says on which commit the PR is marked ready. In either case, list the issues in the report to
+  the owner.
 - **A writing Medium is fixed in the PR at any round.** A writing Medium is a Medium that breaks
   plain-writing or readme-writing. It is fixed in the PR in every round, including round 3 and every later
   round, and it is never filed as an issue.
   - A comment edit in `SubAccount.sol`, `SubAccountFactory.sol`, `ExitVerifier.sol` or `StateTree.sol`
     changes a pinned code hash, so the fix moves that pin too.
-  - A round whose only Mediums are writing Mediums can still end the loop. It must accept no Critical or
-    High. The loop then ends once those Mediums are fixed and re-checked.
+  - A round can end the loop when every Medium it accepts is a writing Medium. It must accept no
+    Critical or High. The loop then ends once those Mediums are fixed and re-checked.
   - The re-check is one delta round over the changed passages and any pin the fix moved. Its reviewers
     check that each passage keeps every fact and meets the standard.
   - A writing Medium that the delta round accepts is fixed in turn. The owning agent then checks that last
