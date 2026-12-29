@@ -31,8 +31,6 @@ mod config;
 pub use crate::watch::quotes::config::QuotesSection;
 mod record;
 pub(crate) use crate::watch::quotes::record::{Record, SeriesKey};
-#[expect(unused_imports, reason = "the recorder imports `anyhow::Context`, which it does not use")]
-#[cfg_attr(not(test), expect(dead_code, reason = "`Recorder::unopened` is read by the recorder's tests alone"))]
 mod recorder;
 pub(crate) use crate::watch::quotes::recorder::Recorder;
 mod state;

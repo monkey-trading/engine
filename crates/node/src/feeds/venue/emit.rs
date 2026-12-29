@@ -159,12 +159,18 @@ impl VenueFeed {
 impl VenueFeed {
     /// Every symbol held back from the engine: unlisted, unnamed, or idle.
     pub(super) fn held(&self) -> BTreeSet<String> {
-        self.held_back.values().flatten().chain(&self.idle).cloned().collect()
+        let idle = self.idle.iter().filter(|symbol| self.is_idle(symbol));
+        self.held_back.values().flatten().chain(idle).cloned().collect()
+    }
+
+    /// Whether `symbol`'s contract is one the engine does not take now and its quotes are held back for it.
+    pub(super) fn is_idle(&self, symbol: &str) -> bool {
+        !self.send_idle && self.idle.contains(symbol)
     }
 
     /// Whether `symbol` is held back from the engine (see `held`).
     pub(super) fn is_held(&self, symbol: &str) -> bool {
-        self.idle.contains(symbol) || self.held_back.values().any(|held| held.contains(symbol))
+        self.is_idle(symbol) || self.held_back.values().any(|held| held.contains(symbol))
     }
 
     /// When the bound on the age of `symbol`'s quote stamped `ts` runs out, read without consuming

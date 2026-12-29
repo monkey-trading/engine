@@ -33,6 +33,6 @@ impl VenueFeed {
     pub(super) fn expects_quotes(&self, now: Millis) -> bool {
         self.instruments
             .iter()
-            .any(|(symbol, instrument)| !self.idle.contains(symbol) && !self.closed(instrument.market, now))
+            .any(|(symbol, instrument)| !self.is_idle(symbol) && !self.closed(instrument.market, now))
     }
 }
