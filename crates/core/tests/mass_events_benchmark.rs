@@ -11,7 +11,9 @@
 //! cases run the staking epoch close, the notes' accrual, a `SetParams`' toxicity history clamp, the first binary
 //! settlement `Tick`, and over 100,000 receipts a finalised frontier's advance and a credit past a gap
 //! (`mass_frontier_advance_units` and `mass_credit_units`) unit by unit, as a replay dispute dissects them, holding each
-//! unit of their walks to every listed market and `UNIT_READS` entries of reads. Run in a quiet CPU window:
+//! unit of their walks to every listed market and `UNIT_READS` entries of reads. `mass_crash_triggered_units` runs a
+//! crash that fills every account's resting orders unit by unit on four books, the largest of `MASS_ACCOUNTS`
+//! accounts, and holds the time of each unit of its prices phase flat across them. Run in a quiet CPU window:
 //! `cargo test -p engine-core --test mass_events_benchmark --locked -- --ignored --nocapture --test-threads=1 mass_`
 //! (`MASS_ACCOUNTS` runs a smaller book, `MASS_ORDERS` fewer resting orders in the tier-limit re-key books,
 //! `MASS_BINARY_HOLDINGS` other holdings in the binary settlement, `MASS_RECEIPTS` other receipts above the frontier).
@@ -42,6 +44,8 @@ mod fills;
 mod migrations;
 #[path = "mass_events_benchmark/protocol.rs"]
 mod protocol;
+#[path = "mass_events_benchmark/triggered.rs"]
+mod triggered;
 
 /// Every mass event, on a small book, reads the state only in the ways the classes of the kinds of leaf it reads
 /// allow (`engine_core::witness::classes`), as the reference logs' commands do (`read_classes`).

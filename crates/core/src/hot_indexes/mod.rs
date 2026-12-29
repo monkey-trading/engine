@@ -21,8 +21,8 @@ mod markouts;
 pub(crate) use levels::{AccountInputs, AccountLevels, LevelIndex, MarketInputs, MarketLevels};
 mod trails;
 mod triggers;
-use triggers::Triggers;
 pub(crate) use triggers::reach;
+use triggers::{Triggers, Walked};
 
 #[derive(Debug, Default)]
 pub(crate) struct HotIndexes {
@@ -31,6 +31,9 @@ pub(crate) struct HotIndexes {
     /// (`custody_indexes`) and this stays empty. Boxed, as the engine is held on small stacks.
     pub(crate) coverage: Box<ReceiptCoverage>,
     triggers: BTreeMap<MarketId, Triggers>,
+    /// A copy of the orders that a price triggers in one market, for a micro-step that takes them one a unit
+    /// (`HotIndexes::next_triggered`). `None` when no such walk has copied them.
+    walked: Option<Walked>,
     /// Pending deposit references by beneficiary; the house's are under `None`.
     pub(crate) pending: BTreeMap<Option<AccountId>, BTreeSet<String>>,
     /// Pending references a retry could settle: the house's and declared accounts'.

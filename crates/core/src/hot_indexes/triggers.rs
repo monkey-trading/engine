@@ -3,6 +3,16 @@
 //! least fill rate (`Engine::least_fill_rate`) first reaches it, so no price it could fill at leaves it
 //! out, and each market's limits are re-keyed when that rate moves. From `V112` each book also holds the market
 //! orders waiting for the market's reopening, which no price triggers.
+//!
+//! A micro-step takes a price's triggered orders one a unit. To find each next order, the index keeps a copy of the
+//! triggered orders by order id (`Walked`), which it builds once for the market and mid. Each unit then finds the next
+//! order in time logarithmic in the number of triggered orders. Collecting and sorting the triggered orders at every
+//! unit would make the walk quadratic. The copy always equals what `HotIndexes::triggered` gives at its mid, because
+//! every change to the market's book updates it:
+//!
+//! - an order that leaves the book leaves the copy;
+//! - an order that enters the book, or a re-keying of the book, drops the copy, and the next search copies the book
+//!   again.
 
 use std::collections::BTreeMap;
 use std::ops::Bound;
@@ -36,6 +46,15 @@ pub(super) struct Triggers {
     owners: BTreeMap<AccountId, u32>,
 }
 
+/// The orders a price at `mid` triggers in `market`, by order id, for a walk that takes them one a unit
+/// (`HotIndexes::next_triggered`).
+#[derive(Debug)]
+pub(super) struct Walked {
+    market: MarketId,
+    mid: Fixed,
+    orders: BTreeMap<OrderId, AccountId>,
+}
+
 impl Triggers {
     /// Counts an order `account` rests in the book in, or one it no longer rests out.
     fn own(&mut self, account: AccountId, rests: bool) {
@@ -63,6 +82,46 @@ impl HotIndexes {
             .collect();
         orders.sort_unstable_by_key(|(id, _)| *id);
         orders
+    }
+
+    /// Returns the first order with an id after `after` that a mid of `mid` triggers in `market`. When `after` is
+    /// `None`, returns the first triggered order. The result is the first order that `triggered` gives past `after`.
+    /// The first call for a market and mid copies the triggered orders into `Walked`. Each later call searches that
+    /// copy, in time logarithmic in the number of triggered orders.
+    pub(crate) fn next_triggered(
+        &mut self,
+        market: MarketId,
+        mid: Fixed,
+        after: Option<OrderId>,
+    ) -> Option<(OrderId, AccountId)> {
+        if !self.walked.as_ref().is_some_and(|walked| walked.market == market && walked.mid == mid) {
+            let orders = self.triggered(market, mid).into_iter().collect();
+            self.walked = Some(Walked { market, mid, orders });
+        }
+        let orders = &self.walked.as_ref().expect("copied above").orders;
+        let from = after.map_or(Bound::Unbounded, Bound::Excluded);
+        orders.range((from, Bound::Unbounded)).next().map(|(order_id, account)| (*order_id, *account))
+    }
+
+    /// Drops the copy of the triggered orders that `next_triggered` keeps, once the walk that took them has ended.
+    pub(crate) fn end_walk(&mut self) {
+        self.walked = None;
+    }
+
+    /// Returns the orders in the copy that `next_triggered` keeps, in order id order, so that the close-out oracle can
+    /// check them against a full scan. Returns an empty list when there is no copy.
+    #[cfg(feature = "closeout-oracle")]
+    pub(crate) fn walked_orders(&self) -> Vec<(OrderId, AccountId)> {
+        let walked = self.walked.iter().flat_map(|walked| walked.orders.iter());
+        walked.map(|(order_id, account)| (*order_id, *account)).collect()
+    }
+
+    /// Returns the first market order waiting in `market` for its reopening whose id is after `after`, or the first
+    /// one when `after` is `None`.
+    pub(crate) fn next_waiting(&self, market: MarketId, after: Option<OrderId>) -> Option<(OrderId, AccountId)> {
+        let from = after.map_or(Bound::Unbounded, Bound::Excluded);
+        let waiting = &self.triggers.get(&market)?.waiting;
+        waiting.range((from, Bound::Unbounded)).next().map(|(order_id, account)| (*order_id, *account))
     }
 
     /// The first account after `after`, or the first, that rests an order in `market`.
@@ -106,6 +165,7 @@ impl HotIndexes {
         rate: i64,
         orders: impl Iterator<Item = (AccountId, &'a RestingOrder)>,
     ) {
+        self.drop_walked(market);
         self.triggers.insert(market, Triggers { rate, ..Triggers::default() });
         orders.for_each(|(account, order)| self.order(account, order, true));
     }
@@ -131,9 +191,15 @@ impl HotIndexes {
                 let index = if below { &mut book.below } else { &mut book.above };
                 index.remove(&(key, order.order_id));
                 book.own(account, false);
+                if let Some(walked) = self.walked.as_mut().filter(|walked| walked.market == order.market) {
+                    walked.orders.remove(&order.order_id);
+                }
             }
             return;
         }
+        // An order entering the book may be one that the copy's mid triggers. Dropping the copy makes the next search
+        // copy the book again.
+        self.drop_walked(order.market);
         let book = self.triggers.entry(order.market).or_default();
         let (key, below) = match (order.kind, order.side) {
             (OrderKind::Limit { price }, side) => (reach(price, side, book.rate), side == Side::Sell),
@@ -144,6 +210,13 @@ impl HotIndexes {
         index.insert((key, order.order_id), account);
         if book.keys.insert(order.order_id, (key, below)).is_none() {
             book.own(account, true);
+        }
+    }
+
+    /// Drops the copy of the triggered orders that `next_triggered` keeps, if the copy is of `market`.
+    fn drop_walked(&mut self, market: MarketId) {
+        if self.walked.as_ref().is_some_and(|walked| walked.market == market) {
+            self.walked = None;
         }
     }
 }
@@ -296,5 +369,73 @@ mod tests {
         indexes.order(AccountId([1; 20]), &sell, false);
         let book = &indexes.triggers[&1];
         assert!(book.below.is_empty() && book.above.is_empty() && book.keys.is_empty());
+    }
+
+    /// A walk that takes the triggered orders one a unit through `next_triggered` takes, at every unit, the first order
+    /// that `triggered` gives past the last one it took. That holds while orders enter and leave either book, while
+    /// the books are re-keyed, and across walks of either market at other mids.
+    #[test]
+    fn a_walk_takes_the_first_triggered_order_past_the_last_while_the_books_change() {
+        let mut state = 0x2327_u64;
+        let mut draw = move |n: u64| {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) % n
+        };
+        let mut indexes = HotIndexes::default();
+        let mut resting: BTreeMap<OrderId, (AccountId, RestingOrder)> = BTreeMap::new();
+        for market in [1, 2] {
+            indexes.key_triggers(market, 1_000, std::iter::empty());
+        }
+        let (mut walk, mut mid, mut after) = (1, Fixed::from_int(100), None);
+        let (mut taken, mut left_mid_walk) = (0, 0);
+        for order_id in 1..4_000 {
+            match draw(10) {
+                0..=3 => {
+                    let price = Fixed::from_int(95 + draw(11) as i64);
+                    let kind = if draw(2) == 0 { OrderKind::Limit { price } } else { OrderKind::Stop { price } };
+                    let side = if draw(2) == 0 { Side::Buy } else { Side::Sell };
+                    let order = RestingOrder {
+                        order_id,
+                        client_id: 0,
+                        market: 1 + draw(2) as MarketId,
+                        side,
+                        qty: Fixed::from_int(1),
+                        kind,
+                        reduce_only: false,
+                        take_profit: None,
+                        stop_loss: None,
+                        trail_bps: None,
+                        link: None,
+                    };
+                    let account = AccountId([draw(5) as u8; 20]);
+                    indexes.order(account, &order, true);
+                    resting.insert(order_id, (account, order));
+                }
+                4 | 5 if !resting.is_empty() => {
+                    let leaving = *resting.keys().nth(draw(resting.len() as u64) as usize).expect("drawn below");
+                    let (account, order) = resting.remove(&leaving).expect("resting");
+                    indexes.order(account, &order, false);
+                    left_mid_walk += usize::from(after.is_some() && order.market == walk);
+                }
+                6 => {
+                    let market = 1 + draw(2) as MarketId;
+                    let orders = resting.values().filter(|(_, order)| order.market == market);
+                    indexes.rekey(market, [0, 500, 1_000][draw(3) as usize], orders.map(|(a, o)| (*a, o)));
+                }
+                _ => {
+                    let first_past =
+                        indexes.triggered(walk, mid).into_iter().find(|(id, _)| after.is_none_or(|a| *id > a));
+                    let next = indexes.next_triggered(walk, mid, after);
+                    assert_eq!(next, first_past, "market {walk} at {mid:?} after {after:?}");
+                    after = next.map(|(id, _)| id);
+                    taken += usize::from(next.is_some());
+                    if next.is_none() {
+                        indexes.end_walk();
+                        (walk, mid) = (1 + draw(2) as MarketId, Fixed::from_int(97 + draw(7) as i64));
+                    }
+                }
+            }
+        }
+        assert!(taken > 500 && left_mid_walk > 50, "the walks took {taken} orders, {left_mid_walk} left mid-walk");
     }
 }
