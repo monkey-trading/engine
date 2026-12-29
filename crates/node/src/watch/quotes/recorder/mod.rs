@@ -32,12 +32,14 @@ const CHANNEL_CAPACITY: usize = 65_536;
 /// How often a connection may send a symbol's quote: nearly every book update, so the record sees each book.
 const SPACING: Duration = Duration::from_millis(10);
 
-/// The switch each connection's feed holds: live from the outset, and sending the quotes of a contract the private
-/// engine does not take now, which the trading server's feeds hold back. The private engine rolls a futures market on
-/// its own clock and may take another front than the trading server does, and the record must hold every contract
-/// the trading server prices from; the engine refuses such a quote, but the record has taken it by then.
+/// The switch each connection's feed holds: live from the outset, and sending the quotes of every configured symbol,
+/// whatever the private engine's listing says of it, which the trading server's feeds hold back when their engine does
+/// not take it. The private engine lists a market when the watcher starts, so it may take another front contract than
+/// the trading server does, refuse a relisting that drops that front, or not list a market at all, and the record must
+/// hold every contract the trading server prices from; the engine refuses such a quote, but the record has taken it by
+/// then. Such a symbol is not expected to quote, so it is never silent or resubscribed, and no alert names it.
 fn held() -> Held {
-    Held { send_idle: true, ..Held::never() }
+    Held { send_held: true, ..Held::never() }
 }
 
 /// The running connections and the engine that answers their questions.

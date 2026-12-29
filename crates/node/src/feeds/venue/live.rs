@@ -30,9 +30,12 @@ pub struct Held {
     /// Each market's sources, as the engine last held them, which the feed holds its symbols to before the engine
     /// first answers and again as it goes live (`sources`); empty for none known.
     pub listings: watch::Receiver<Arc<Listings>>,
-    /// Whether the feed sends the quotes of a symbol whose contract the engine does not take now, which the node's feeds
-    /// hold back. A watcher that records every configured contract sets it; its engine refuses such a quote.
-    pub send_idle: bool,
+    /// Whether the feed sends the quotes of every symbol, those the engine does not take included, which the node's feeds
+    /// hold back: its market unlisted, its source or contract not named, or its contract not taken now. Such a symbol is
+    /// still not expected to quote, so it is never silent, stale or resubscribed, and what holds it back is logged at
+    /// debug, not alerted. The watcher's recorder sets it, whose engine's listing says nothing of what the trading server
+    /// prices from.
+    pub send_held: bool,
 }
 
 impl Held {
@@ -42,7 +45,7 @@ impl Held {
             live: watch::channel(true).1,
             hours: Arc::default(),
             listings: watch::channel(Arc::default()).1,
-            send_idle: false,
+            send_held: false,
         }
     }
 }
@@ -57,7 +60,7 @@ impl VenueFeed {
             live: held.live,
             schedules: held.hours,
             listings: held.listings,
-            send_idle: held.send_idle,
+            send_held: held.send_held,
             holding,
             ..self
         };

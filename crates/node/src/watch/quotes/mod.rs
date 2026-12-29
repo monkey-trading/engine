@@ -168,11 +168,7 @@ impl Watch {
         for spec in read.listings {
             self.recorder.listed(spec);
         }
-        let tail = &self.tail;
-        self.checker.queue(read.quotes.into_iter().map(|logged| {
-            let class = tail.class_at(logged.market, logged.seq);
-            (logged, class)
-        }));
+        self.checker.queue(read.quotes);
         self.checker.poll(chain, observed, judged).await
     }
 }

@@ -1,15 +1,17 @@
-//! One venue's live feed. A task connects, subscribes, and sequences the venue's top-of-book mids as `Command::Prices`,
-//! one per book update that moves a symbol's mid or falls due to refresh the quote the engine holds (see
-//! `quotes::refresh_after`) — the newest quote read, as soon as it is read, whatever its stamp. It returns only when
-//! the sequencer has gone away: a failed connection is retried inside the task with backoff, and while it is down the
-//! venue's last quotes age out in the engine, which prices from the other venues. A connection that stays quiet for the
-//! read deadline — a stalled login, a dead connection — is failed and retried the same way, even while every market is
-//! closed. A quote stamped while its market's schedule is closed is held back, since the engine refuses it, and a
-//! symbol whose market is closed is not counted as silent. A frame read while the stream may be further behind than
-//! `timing.max_delay` counts as no quote (see `delay`), and a book its pings show the venue still showed is sequenced
-//! again, so a quiet venue does not age out (see `standing`). A venue whose handshake carries an OAuth bearer token has
-//! each connection replaced on a fresh one before its own expires, the replacement opening beside it (see `auth`,
-//! `replace`).
+//! One venue's live feed. A task connects, subscribes, and sequences the venue's top-of-book mids
+//! as `Command::Prices`, one per book update that moves a symbol's mid or falls due to refresh the
+//! quote the engine holds (see `quotes::refresh_after`) — the newest quote read, as soon as it is
+//! read, whatever its stamp. It returns only when the sequencer has gone away: a
+//! failed connection is retried inside the task with backoff, and while it is down the venue's
+//! last quotes age out in the engine, which prices from the other venues. A connection that stays
+//! quiet for the read deadline — a stalled login, a dead connection — is failed and retried the
+//! same way, even while every market is closed.
+//! A quote stamped while its market's schedule is closed is held back, since the engine refuses it,
+//! and a symbol whose market is closed is not counted as silent. A frame read while the stream may
+//! be further behind than `timing.max_delay` counts as no quote (see `delay`), and a book its
+//! pings show the venue still showed is sequenced again, so a quiet venue does not age out (see
+//! `standing`). A venue whose handshake carries an OAuth bearer token has each connection replaced
+//! on a fresh one before its own expires, the replacement opening beside it (see `auth`, `replace`).
 
 mod adapter;
 use adapter::Adapter;
@@ -41,7 +43,7 @@ mod sources;
 pub use sources::{Listings, listings};
 pub(crate) use sources::{MISMATCH, contradicts, pending_sources};
 mod setup;
-pub use setup::tls_config;
+pub use setup::{Timing, tls_config};
 mod status;
 use setup::next_backoff;
 pub use status::run_reporting;
@@ -112,29 +114,6 @@ pub(super) struct Book {
     pub ts: Millis,
 }
 
-/// How often a venue task sequences a symbol's latest quote, how it times out and reconnects, and
-/// how old a quote may be and still count as the venue quoting.
-#[derive(Debug, Clone, Copy)]
-pub struct Timing {
-    /// The rate a symbol's quotes may be sequenced at: one per interval, with a burst of a few first. A book update
-    /// that moves the mid sequences its symbol's quote at once while the budget lasts; past it, updates coalesce to the
-    /// newest and wait for the budget to refill, so venue messages a hostile host floods in cannot amplify sequencer
-    /// load past this rate. One that repeats the mid waits until the engine's quote is half of `stale_after` or the
-    /// market's `max_age_ms` old, whichever is shorter.
-    pub interval: Duration,
-    /// The deadline for a read: the login, the subscription, and each message after, whatever its
-    /// market's hours (but for a venue that may go quiet, once subscribed and while no market it
-    /// quotes is open, see `Adapter::may_go_quiet`), or longer for a venue with a slower heartbeat (see `Adapter::read_timeout`).
-    pub timeout: Duration,
-    pub reconnect_min: Duration,
-    pub reconnect_max: Duration,
-    pub stale_after: Duration,
-    /// How often a connection pings its venue (see `delay`).
-    pub ping_interval: Duration,
-    /// How far behind a connection's stream may be, by its pings, before what it reads counts as no quote.
-    pub max_delay: Duration,
-}
-
 /// What a venue symbol quotes: a market, and for a market priced from futures, one contract.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Instrument {
@@ -191,9 +170,11 @@ struct VenueFeed {
     /// silent.
     held_back: BTreeMap<&'static str, BTreeSet<String>>,
     /// Symbols for a contract the market does not take now, one it has rolled off or one beyond the
-    /// next: held back like `held_back`, without an alert, unless `send_idle` (`Held::send_idle`).
+    /// next: held back like `held_back`, without an alert.
     idle: BTreeSet<String>,
-    send_idle: bool,
+    /// Whether the feed sends the quotes of every symbol, those `held_back` and `idle` name included, which are still
+    /// not expected to quote (`Held::send_held`).
+    send_held: bool,
     /// Each market's trading hours, as the engine last confirmed them.
     schedules: Arc<BTreeMap<MarketId, Schedule>>,
     /// Each market's `max_age_ms`, as the engine last confirmed it. Until a market has one, none of
@@ -264,7 +245,7 @@ impl VenueFeed {
             confirming: None,
             held_back: BTreeMap::new(),
             idle: BTreeSet::new(),
-            send_idle: Held::never().send_idle,
+            send_held: Held::never().send_held,
             schedules: Arc::default(),
             max_age: BTreeMap::new(),
             sent: BTreeMap::new(),

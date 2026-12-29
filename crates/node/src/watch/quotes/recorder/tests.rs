@@ -16,8 +16,9 @@ use crate::clock::now_ms;
 use crate::clock::test_clock::TestClock;
 use crate::config::VenuesSection;
 use crate::feeds::tests::fake::{WAIT, accept, kraken_book, listen, stream};
+use crate::feeds::tests::rwa_support::contract;
 use crate::sequencer::{QuoteOrigin, Request};
-use crate::test_support::{dev_config, scratch_dir};
+use crate::test_support::{Alert, capture_field, dev_config, scratch_dir};
 use crate::vote::sources::Window;
 
 fn series(source: &str) -> SeriesKey {
@@ -42,6 +43,19 @@ fn venues(url: &str) -> VenuesSection {
 
 fn record() -> Arc<Mutex<Record>> {
     Arc::new(Mutex::new(Record::new(3_600_000)))
+}
+
+/// The next logged line `wanted` accepts, failing the test after `WAIT`.
+async fn next_line(logged: &mut mpsc::UnboundedReceiver<Alert>, wanted: impl Fn(&Alert) -> bool) -> Alert {
+    let found = async {
+        loop {
+            let line = logged.recv().await.expect("the log capture ended");
+            if wanted(&line) {
+                return line;
+            }
+        }
+    };
+    tokio::time::timeout(WAIT, found).await.expect("no such line in time")
 }
 
 /// A venue's book at the clock's time is recorded at that time, the series is declared, and a connection that needs a
@@ -79,13 +93,46 @@ async fn a_connection_records_each_book_by_its_venue_time_and_one_without_a_key_
     assert!(recorder.running());
 }
 
-/// The node holds an idle contract's quotes back, and the recorder's feeds send them: the record must hold every
-/// contract the trading server prices from, whichever one the private engine takes.
-#[test]
-fn the_recorders_feeds_send_the_quotes_of_a_contract_the_private_engine_does_not_take() {
-    assert!(held().send_idle);
-    assert!(!Held::never().send_idle, "the node's feeds hold an idle symbol back");
-    assert!(*held().live.borrow(), "and are live from the outset");
+/// The private engine lists a futures market at the watcher's start on the last contract that has rolled, and refuses
+/// a later relisting from the copy that drops that contract, so its listing never names the contract the trading
+/// server went on to price from. The recorder's feeds send that contract's books all the same, and the record holds
+/// them after the feed has found the contract unnamed.
+#[tokio::test]
+async fn a_contract_only_a_refused_relisting_names_is_still_recorded() {
+    let (_guard, mut logged) = capture_field("market");
+    let (listener, url) = listen().await;
+    let (now, day) = (now_ms(), 86_400_000);
+    let btc = dev_config().genesis.markets.into_iter().find(|market| market.id == 1).unwrap();
+    let listing = |contracts| MarketSpec { contracts, ..btc.clone() };
+    let genesis = listing(vec![contract("F1", now - 2 * day), contract("F2", now - day)]);
+    let section: VenuesSection = toml::from_str(&format!(
+        "timeout = '5s'\nreconnect_min = '40ms'\nreconnect_max = '200ms'\nstale_after = '3s'\n\
+         min_quote_spacing = '1s'\nping_interval = '1s'\nmax_delay = '3s'\n\
+         [[connections]]\nvenue = 'kraken'\nurl = {url:?}\n\
+         symbols = [{{ market = 1, symbol = 'BTC/USD', contract = 'F4' }}]"
+    ))
+    .unwrap();
+    let (record, clock) = (record(), Arc::new(crate::clock::SystemClock) as Arc<dyn Clock>);
+    let recorder = Recorder::open(section, vec![genesis], &Delivered::default(), record.clone(), clock).unwrap();
+    recorder.listed(listing(vec![contract("F3", now - day / 2), contract("F4", now + day)]));
+    let refused = next_line(&mut logged, |line| line.get("reason").is_some_and(|reason| reason.contains("F2"))).await;
+    assert!(refused["reason"].contains("is not listed") && refused["market"] == "1", "{refused:?}");
+
+    let (ws, _) = accept(&listener).await;
+    let _venue = stream(ws, || vec![kraken_book("BTC/USD", "200", "201", now_ms())]);
+    // The feed holds the contract unnamed, as the node's would, whether it logs that at debug or alerts it.
+    let held_back =
+        |line: &Alert| line.get("reason").or(line.get("alert")).is_some_and(|it| it == "venue_contract_unlisted");
+    next_line(&mut logged, held_back).await;
+    let after = now_ms() + 100;
+    let unnamed = SeriesKey { contract: Some("F4".into()), ..series("kraken") };
+    let recorded = async {
+        while record.lock().unwrap().seen(&unnamed, Window { from: after, to: after + 60_000 }, after).is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(WAIT, recorded).await.expect("the unnamed contract's books were recorded");
+    assert!(recorder.running());
 }
 
 /// The connections that open are those whose keys the section gives, and a start where none can is refused with the

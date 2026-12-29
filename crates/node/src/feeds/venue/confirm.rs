@@ -12,7 +12,7 @@ use engine_core::session::Schedule;
 use engine_core::types::{MarketId, Millis};
 use tokio::sync::oneshot;
 use tokio::time::{Instant, timeout};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::feeds::venue::VenueFeed;
 use crate::feeds::venue::quotes::counts;
@@ -180,7 +180,8 @@ impl VenueFeed {
     }
 
     /// Sets the symbols `alert` holds back to `now_held`: alerts once for each symbol it newly holds
-    /// back, and resolves each it releases, which is taken again.
+    /// back, and resolves each it releases, which is taken again. A feed that sends every symbol
+    /// (`Held::send_held`) logs both at debug instead, as its engine's listing is not the node's.
     pub(super) fn hold_back(&mut self, alert: &'static str, message: &str, now_held: BTreeSet<String>) {
         let (venue, feed) = (self.conn.venue.name(), self.conn.url.as_str());
         let held = self.held_back.entry(alert).or_default();
@@ -189,11 +190,19 @@ impl VenueFeed {
         *held = now_held;
         for symbol in added {
             let market = self.instruments[&symbol].market;
-            warn!(alert, venue, feed, symbol, market, "{message}");
+            if self.send_held {
+                debug!(reason = alert, venue, feed, symbol, market, "{message}; sent all the same");
+            } else {
+                warn!(alert, venue, feed, symbol, market, "{message}");
+            }
         }
         for symbol in released {
             let market = self.instruments[&symbol].market;
-            info!(alert_resolved = alert, venue, feed, symbol, market, "venue symbol taken again");
+            if self.send_held {
+                debug!(reason = alert, venue, feed, symbol, market, "venue symbol taken again");
+            } else {
+                info!(alert_resolved = alert, venue, feed, symbol, market, "venue symbol taken again");
+            }
             self.last_quote.insert(symbol, Instant::now());
         }
     }

@@ -1,14 +1,19 @@
 //! The venue task's silent and stale symbols on paused time: when a stale run alerts and resolves,
-//! when a resubscription is due, and how a failed reconnect of an outage is logged.
+//! when a resubscription is due, how a failed reconnect of an outage is logged, and what a feed that
+//! sends every symbol expects to quote.
 
+use engine_core::command::Command;
+use engine_core::price::SourceQuote;
 use engine_core::types::Millis;
 
 use super::*;
 use crate::clock::now_ms;
-use crate::feeds::tests::fake::WAIT;
+use crate::config::{Venue, VenueSymbol};
+use crate::feeds::status::SymbolState;
+use crate::feeds::tests::fake::{WAIT, fast};
 use crate::feeds::venue::confirm::Confirmation;
 use crate::feeds::venue::tests::kraken_feed;
-use crate::test_support::{capture_alerts, capture_alerts_and_resolutions, capture_field};
+use crate::test_support::{Alert, capture_alerts, capture_alerts_and_resolutions, capture_field};
 use crate::throttle::REALERT_AFTER;
 
 /// Each failed attempt of an outage after its alert says why at info, once a window with a count.
@@ -135,4 +140,74 @@ async fn a_stale_symbol_held_back_resolves_its_alert() {
         assert_eq!(resolution[field], alert[field], "{field}");
     }
     assert!(resolved.try_recv().is_err(), "resolved twice");
+}
+
+/// A feed that sends every symbol (`Held::send_held`, the watcher's recorder's) sends the quotes of a symbol its engine
+/// does not list and of one whose contract it does not take now, across several silence windows, and expects neither
+/// to quote: no alert for either, no silence, no resubscription, and none counted towards the connection's quoting. The
+/// node's feed holds both back on the same answer, and counts the unlisted one towards the connection.
+#[tokio::test(start_paused = true)]
+async fn a_feed_that_sends_every_symbol_expects_none_its_engine_does_not_take() {
+    let (_guard, mut alerts) = capture_alerts();
+    let window = Duration::from_millis(300);
+    let (mut feed, mut rx) = sequencing_feed(&[(1, "BTC/USD"), (2, "ETH/USD")], window);
+    feed.send_held = true;
+    feed.report.up = true;
+    let answer =
+        || Confirmation { unlisted: vec!["BTC/USD".into()], idle: vec!["ETH/USD".into()], ..Default::default() };
+    feed.confirmed(answer());
+    for round in 0..4 {
+        tokio::time::advance(window).await;
+        assert_eq!(emit_both(&mut feed, &mut rx).await, [1, 2], "round {round}: a symbol's quote was held back");
+        assert!(feed.check_quoting().is_empty(), "round {round}: a symbol was resubscribed");
+        assert!(!feed.expects_quotes(now_ms()), "round {round}: a symbol its engine does not take counts");
+        feed.confirmed(answer());
+    }
+    let states: Vec<SymbolState> = feed.symbol_states().into_iter().map(|status| status.state).collect();
+    assert_eq!(states, [SymbolState::NotExpected, SymbolState::NotExpected]);
+    let raised: Vec<Alert> = std::iter::from_fn(|| alerts.try_recv().ok()).collect();
+    assert!(raised.is_empty(), "{raised:?}");
+
+    feed.send_held = false;
+    assert!(emit_both(&mut feed, &mut rx).await.is_empty(), "the node's feed sent a symbol its engine does not take");
+    assert!(feed.expects_quotes(now_ms()), "the node's feed does not count a symbol its engine does not list");
+}
+
+// ── Helpers ──
+
+/// A Kraken feed for `symbols` that is never run, sequencing into the returned channel.
+fn sequencing_feed(symbols: &[(MarketId, &str)], timeout: Duration) -> (VenueFeed, mpsc::Receiver<Request>) {
+    let symbols = symbols.iter().map(|(market, symbol)| VenueSymbol {
+        market: *market,
+        symbol: (*symbol).into(),
+        contract: None,
+    });
+    let conn = VenueConnection {
+        venue: Venue::Kraken,
+        url: "wss://ws.kraken.com/v2".into(),
+        api_key_env: None,
+        api_key_secret: None,
+        oauth: None,
+        key_pair: None,
+        warm: None,
+        stamp_margin: None,
+        symbols: symbols.collect(),
+    };
+    let (tx, rx) = mpsc::channel(16);
+    (VenueFeed::new(conn, Credentials::Public, fast(timeout), tls_config().unwrap(), tx), rx)
+}
+
+/// Emits a fresh quote of each of `feed`'s symbols, returning the markets of those it sequenced.
+async fn emit_both(feed: &mut VenueFeed, rx: &mut mpsc::Receiver<Request>) -> Vec<MarketId> {
+    let quote = SourceQuote { source: "kraken".into(), mid: Fixed::from_int(100), ts: now_ms(), contract: None };
+    let mut buffered: BTreeMap<String, Pending> = BTreeMap::new();
+    for symbol in feed.instruments.keys() {
+        buffered.entry(symbol.clone()).or_default().add(quote.clone(), now_ms()).unwrap();
+    }
+    feed.emit(&mut buffered, &mut BTreeMap::new()).await.unwrap();
+    std::iter::from_fn(|| match rx.try_recv() {
+        Ok(Request::Quote { cmd: Command::Prices { market, .. }, .. }) => Some(market),
+        _ => None,
+    })
+    .collect()
 }
