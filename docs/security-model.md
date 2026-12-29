@@ -2972,8 +2972,8 @@ one run passes every check.
 
 The verifier has these limits:
 
-- It is as sound as SP1's proof system at the parameters that SP1 sets for compressed proofs:
-  124 queries, with proofs of work.
+- It is as sound as SP1's proof system at the parameters that SP1 sets for compressed proofs.
+  It uses 124 queries, with proofs of work.
 - It is a port of SP1's own verifier. Its tests hold it to SP1's code, and the README of
   [`contracts/sp1-vectors`](../contracts/sp1-vectors/README.md) lists each place where it departs
   from that code. No third party has audited it.
