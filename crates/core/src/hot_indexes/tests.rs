@@ -114,6 +114,8 @@ fn a_level_index_built_once_read_holds_a_change_to_levels_made_while_unbuilt() {
     kept.ensure_hot_indexes();
     lazy.build_indexes_but_levels();
     assert!(kept.level_index_built() && !lazy.level_index_built());
+    let index = |engine: &Engine| format!("{:?}", engine.hot_indexes.as_ref().expect("built").levels);
+    let unbuilt = index(&lazy);
     // A change to the account's levels while the index is unbuilt keys nothing, and a rebuild after it holds what the
     // kept index's upkeep made of it.
     for engine in [&mut kept, &mut lazy] {
@@ -122,8 +124,8 @@ fn a_level_index_built_once_read_holds_a_change_to_levels_made_while_unbuilt() {
         engine.record_levels(client.account, BTC);
     }
     assert!(!lazy.level_index_built(), "upkeep of an unbuilt index builds nothing");
+    assert_eq!(index(&lazy), unbuilt, "upkeep of an unbuilt index writes no entry into it");
     lazy.ensure_level_index();
-    let index = |engine: &Engine| format!("{:?}", engine.hot_indexes.as_ref().expect("built").levels);
     assert_eq!(index(&lazy), index(&kept));
     lazy.assert_level_keys_current();
 }
