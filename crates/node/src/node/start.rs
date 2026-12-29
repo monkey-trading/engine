@@ -69,7 +69,8 @@ pub(super) async fn serve_node(
     handed: Option<Handed>,
 ) -> anyhow::Result<Ended> {
     let (metrics, clock) = (&metrics, &clock);
-    // Boxed parts, none holding the whole start (`staged`): opening and recovering, then sequencing and serving.
+    // So that no frame holds every part of the start, `staged` builds and boxes each part in a frame of its own. The parts
+    // are the opening, sequencing, serving and winding down, and the opening's registration and recovery.
     let opened = staged(move || async move {
         // A member's start read the chain and sampled trusted time before it connected for the tail:
         // from the confirmation to its first command it reads neither (`ready`).
@@ -119,10 +120,9 @@ pub(super) async fn serve_node(
         if relay.is_none() {
             info!(provider = %attestation.provider, "no attestation collateral to relay for this provider");
         }
-
         let checkpoint_setup = match ready.as_mut() {
             Some(ready) => ready.setup.take(),
-            None => match registration::registered(cfg, &key, &tls.acceptors, &attestation, metrics)
+            None => match staged(|| registration::registered(cfg, &key, &tls.acceptors, &attestation, metrics))
                 .await
                 .inspect_err(|e| error!(alert = "checkpoint_startup_failed", "refusing to serve: {e:#}"))?
             {
@@ -143,10 +143,10 @@ pub(super) async fn serve_node(
         let marks = marks::startup(cfg, key.marks_key(), replica.is_some(), delivered).inspect_err(marks_failed)?;
         // The marks a member's replica folded while it followed, which the marks task merges first.
         let folded = replica.as_ref().map(|replica| replica.marks.take());
-        let replica = replica.zip(ready.as_ref());
+        let (setup, replica) = (checkpoint_setup.as_ref(), replica.zip(ready.as_ref()));
+        let recover = || recovery::recover(cfg, (&key, store.as_deref()), setup, &marks, replica, metrics);
         let Recovered { mut log, history: history_plan, pending: log_heads_pending, anchor, stats } =
-            recovery::recover(cfg, (&key, store.as_deref()), checkpoint_setup.as_ref(), &marks, replica, metrics)
-                .await?;
+            staged(recover).await?;
         let (promoted, started) =
             (ready.as_ref().and_then(|r| r.promoted), ready.as_ref().and_then(|r| r.reassigned.as_ref()));
         log_check::start(cfg, store.as_deref(), &log, (promoted.map(|p| p.checkpoint_seq), started))
