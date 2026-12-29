@@ -9,7 +9,7 @@ use std::time::Duration;
 use alloy::primitives::{Address, U256};
 
 use crate::test_support::capture_alerts_and_resolutions;
-use crate::vote::tests::fake::{CONTRACT, Fake, OPENED, PERIOD, challenge};
+use crate::vote::tests::fake::{CONTRACT, Fake, OPENED, PERIOD, challenge, ours};
 use crate::vote::tests::voter::{coinbase, drained, open};
 use crate::vote::tests::{BTC, TS, data_dir, prices, section};
 use crate::vote::voter::Voter;
@@ -116,6 +116,23 @@ async fn a_store_kept_for_another_vote_contract_is_refused() {
     let Err(e) = Voter::open(&repointed, &dir, account, fake) else { panic!("a store kept for another contract") };
     let message = format!("{e:#}");
     assert!(message.contains(&CONTRACT.to_string()) && message.contains(&other.to_string()), "{message}");
+}
+
+#[tokio::test]
+async fn a_store_kept_for_another_staking_account_is_refused() {
+    let dir = data_dir("vote-restart-account", vec![prices(3, BTC, &[("coinbase", "100", TS, None)])]);
+    let url = coinbase(Arc::new(Mutex::new(false))).await;
+    let mut voter = open(&dir, &url, Fake::holding(vec![challenge(3, BTC, "coinbase", "100", TS)]));
+    voter.step().await;
+    assert_eq!(voter.chain().calls(), [("commit", 1)]);
+    let fake = voter.into_chain();
+    // The same data directory under another key: its commitments are the first account's to reveal.
+    let other = Account::from_key(k256::ecdsa::SigningKey::from_slice(&[0x43; 32]).unwrap(), 31_337);
+    let Err(e) = Voter::open(&section(&dir, CONTRACT, &url), &dir, other, fake) else {
+        panic!("a store kept for another account")
+    };
+    let message = format!("{e:#}");
+    assert!(message.contains(&ours().to_string()) && message.contains("staking account"), "{message}");
 }
 
 #[tokio::test]

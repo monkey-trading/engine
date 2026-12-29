@@ -48,12 +48,15 @@ pub(crate) struct Record {
     pub copy: Option<Generation>,
 }
 
-/// The vote contract the voter follows and the chain it is on.
+/// The vote contract the voter follows, the chain it is on, and the staking account it votes for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Deployment {
     pub chain_id: u64,
     pub contract: Address,
+    /// None in a store kept before it named its account, which the first open under an account then names.
+    #[serde(default)]
+    pub account: Option<Address>,
 }
 
 /// What, beside the quote it names, identifies a challenge: who opened it, the checkpoint it holds, its subject and when
@@ -188,7 +191,21 @@ impl Store {
     pub(crate) fn state(&self, deployment: Deployment) -> anyhow::Result<State> {
         let mut state: State = read_json(&self.dir.join(STATE))?.unwrap_or_default();
         let mut kept = state.deployment.into_iter().chain(self.records.values().filter_map(|record| record.deployment));
-        if let Some(other) = kept.find(|kept| *kept != deployment) {
+        let account = kept.find(|kept| kept.account.is_some_and(|account| Some(account) != deployment.account));
+        if let (Some(other), Some(account)) = (account, deployment.account) {
+            bail!(
+                "the voter's store {} is of staking account {}, not {account}: its records hold commitments only \
+                 that account reveals, and a restart under another key would drop the deadlines of the ones it has \
+                 not revealed; run the voter for that account until its commitments are revealed, then move the \
+                 store aside",
+                self.dir.display(),
+                other.account.unwrap_or_default()
+            );
+        }
+        let mut kept = state.deployment.into_iter().chain(self.records.values().filter_map(|record| record.deployment));
+        if let Some(other) =
+            kept.find(|kept| (kept.chain_id, kept.contract) != (deployment.chain_id, deployment.contract))
+        {
             bail!(
                 "the voter's store {} is of vote contract {} on chain {}, not {} on chain {}: its ids name that \
                  contract's challenges and its records hold commitments only that contract reveals; run the voter \
