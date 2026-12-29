@@ -41,9 +41,10 @@ Load on request before creating a branch, committing, pushing, or opening or upd
   - Scopes are the areas touched, comma-separated: `[core]` (`crates/core`), `[node]`
     (`crates/node`), `[config]`, `[contracts]`, `[agents]`, `[workspace]` (root manifests and
     tooling) — e.g. `[core,node]`.
-  - Subject: imperative, specific, ≤ 72 chars including the tag, no trailing period.
-  - Bullets use `-`, never `*`, and start with a verb such as `Add`, `Update`, `Fix`, `Remove`, or
-    `Refactor`; logical changes, not file-by-file detail.
+  - Subject: imperative, specific, in plain words, ≤ 72 chars including the tag, no trailing period.
+  - Bullets use `-`, never `*`. Each is a complete sentence that starts with a verb such as `Add`,
+    `Update`, `Fix`, `Remove`, or `Refactor`, and describes a logical change, not file-by-file detail.
+  - The subject and bullets follow [plain-writing](plain-writing.md).
   - State what the commit does; no narration of discussion, design history, or review.
 - No AI signatures anywhere — commits, PR titles and bodies, or GitHub comments: no
   `Co-Authored-By`, `Generated with`, or tool badges.

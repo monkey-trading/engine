@@ -97,8 +97,8 @@ still shown.
   `jq --rawfile` and validated first; never hand-write the JSON or post a dropped finding.
 - Resolve or reopen only threads the active identity started. Reply to any thread only when the
   reply adds information it lacks; never repeat a point already made.
-- Replies follow [writing-style](../../rules/writing-style.md). No AI signature in any comment,
-  reply, or review body.
+- Replies and review bodies follow [writing-style](../../rules/writing-style.md) and
+  [plain-writing](../../rules/plain-writing.md). No AI signature in any comment, reply, or review body.
 - Never print or persist a secret value.
 - Review in a clean worktree at the recorded head. Never edit, stage, or commit there; remove only
   a worktree this run created.

@@ -51,8 +51,8 @@ failed check on such input:
   In `engine-core`, which does not log, the rejection event is the record and the node alerts on
   it.
 - **Internal invariants — states our own code cannot produce without a bug → hard
-  `assert!` / `expect` and crash.** Add a terse comment on why the state is
-  (almost) impossible. Never `debug_assert!`.
+  `assert!` / `expect` and crash.** Add a comment, in one or two complete sentences, on why the
+  state is (almost) impossible. Never `debug_assert!`.
 - Before softening any assert, trace the trigger: client, venue, and chain content, and
   delivery/replay effects, are real; content the sequencer cannot produce is not.
 - The same check applied to multiple inputs lives in one shared helper, not copies.
@@ -309,8 +309,14 @@ how to test it, and its licence. A module's internals go in its own `//!` docs.
 
 ## Comments and rustdoc
 
-- Use rustdoc on all functions and modules; tests need less function-level doc but more line-by-line commentary.
-- Document every public and private function at the function level. For fallible functions, describe error cases in this exact form:
+- Use rustdoc on every module and every function, public or private. Tests need less function-level
+  documentation and more commentary on each stage.
+- Write every comment by [code-comments](../../rules/code-comments.md) and
+  [plain-writing](../../rules/plain-writing.md).
+- A module's `//!` documentation opens with one sentence on what the module is responsible for. Rustdoc
+  shows that sentence as the module's summary.
+- A function's documentation opens with a sentence that starts with a verb, such as "Returns" or
+  "Records". For fallible functions, describe error cases in this exact form:
 
   ```text
   /// {brief description of function}
@@ -319,4 +325,10 @@ how to test it, and its licence. A module's internals go in its own `//!` docs.
   /// - bar
   ```
 
-General comment terseness applies too — see [../../rules/code-comments.md](../../rules/code-comments.md).
+- Name code items in backticks. CI does not run `cargo doc`, so an intra-doc link that breaks would go
+  unnoticed.
+- Doc comments on a `clap` type are the command's `--help` text. Doc comments on a `#[wasm_bindgen]`
+  item are copied into the browser verifier's JavaScript. Both are read by users, so write them to
+  [readme-writing](../readme-writing/SKILL.md), and keep `docs/command-line.md` in step with the help text.
+- Never write a double-quoted path in a comment. `scripts/ci-areas-test.py` reads it as a file the crate
+  reads. Use backticks.

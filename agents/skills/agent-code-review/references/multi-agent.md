@@ -23,9 +23,9 @@ Each initial report groups findings under `## Critical`, `## High`, `## Medium`,
 - **Complexity:** Trivial | Small | Medium | Large
 - **Confidence:** High | Medium | Low
 - **File(s):** `<path>:<line>` (or `<path>:<start>-<end>`)
-- **Issue:** 1-3 sentences.
+- **Issue:** 1-3 complete sentences, by plain-writing.
 - **Scenario:** the sequence of events that triggers it, or `n/a` for a style finding.
-- **Suggested fix:** 1-3 sentences.
+- **Suggested fix:** 1-3 complete sentences, by plain-writing.
 ```
 
 Each validation uses:
@@ -49,7 +49,8 @@ finding format. It must require the reviewer to read all three files, load every
 selected rule and implementation skill, walk every applicable checklist section,
 grade each finding with the severity guide, return only complete findings, and
 avoid all other review reports. Tell it to read `.branch.diff` and `.branch.stat` (or
-`.pr.diff`) for what changed. Permit only the named instruction files, captured diff, and necessary surrounding source at the recorded head SHA; prohibit edits,
+`.pr.diff`) for what changed, and `.pr.body` and `.commits`, where they exist, for the text it grades by
+plain-writing. Permit only the named instruction files, captured diff, and necessary surrounding source at the recorded head SHA; prohibit edits,
 Git mutations, tests, fixes, delegation, and output other than the requested
 report.
 
