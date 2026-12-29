@@ -2955,9 +2955,9 @@ pairing-based wrapper, so the check needs no trusted setup.
 
 The check of the proof that the verifier's tests use costs about 1.3 billion gas, and an Arbitrum
 transaction may use at most 32 million. The check therefore runs as a session of many transactions,
-which anyone may send. The tests' proof takes 69 of them, with two queries in each. A proof of a
-larger trace costs more, and the number of transactions depends on how its sender groups the
-proof's parts.
+which anyone may send. The tests' proof takes 69 of them. Seven carry the transcript, and 62 check
+two queries each, which makes 124 queries. A larger trace's proof costs more, and the number of
+transactions depends on how its sender groups the proof's parts.
 
 A session opens only for a program that the `ReleasePrograms` contract records for the step's
 release. It verifies only a proof that commits the step's statement, which the guest commits. The
