@@ -74,6 +74,7 @@ impl Engine {
         let mut strikes: Vec<(Fixed, StrikeBook)> = self
             .markets
             .iter()
+            .filter(|(_, m)| m.spec.binary_underlying() == Some(series.underlying))
             .filter_map(|(id, m)| {
                 let binary = m.spec.binary()?;
                 (binary.underlying == series.underlying

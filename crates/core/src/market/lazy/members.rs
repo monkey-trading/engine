@@ -1,31 +1,31 @@
 //! Reads the members of a spec that the units reading every market need, from the spec's canonical JSON, without
-//! decoding the rest. The schedule, price rules and financing terms are read forward from the JSON's start. The futures
-//! contracts, knock-out link and option series, and whether the spec names an option series or a binary, are read
-//! forward from the spec's own `min_order_notional`. The binary's underlying is read from the binary, which is the last
-//! member of a binary's spec.
+//! decoding the rest. The schedule, price rules and financing terms are read forward from the JSON's start. The other
+//! members are read forward from the spec's own `min_order_notional`. The binary's underlying is read from the binary,
+//! which is the last member of a binary's spec.
 //!
-//! A witness gives a spec's JSON as a prefix of the market's JSON, and the prefix ends at a `,"quotes":` that the
-//! market's checks cannot tell from the one that opens the quotes (`witness::markets`). That `,"quotes":` may be the one
-//! after the spec, so the JSON is the spec's own. It may be one inside the quotes, so the JSON runs on into them. In
-//! protocol version `V122` and later, it may also be one inside the spec, where a source maps a contract named
-//! `quotes`, so the JSON is cut short just after the previous contract's symbol.
+//! A witness gives a spec's JSON as the bytes after the market JSON's `{"spec":`, up to a `,"quotes":`. The market's
+//! checks cannot tell that `,"quotes":` from the one that opens the quotes (`witness::markets`). That `,"quotes":` may be the one after
+//! the spec, so the JSON is the spec's own. It may be one inside the quotes, so the JSON runs on into them. In protocol
+//! version `V122` and later, it may also be one inside the spec, where a source maps a contract named `quotes`. The
+//! JSON is then cut short just after the previous contract's symbol.
 //!
 //! Only the spec's own JSON both ends with a closing brace and holds no `,"quotes":`. Its first
-//! `,"min_order_notional":` is its own member, the anchor, because no member before it holds a key that is not a field's
-//! name, and a string escapes every quotation mark it holds. So a member is read only from JSON that ends with a closing
-//! brace and holds the anchor and no `,"quotes":` (`alone`). Each read walks the members of the spec's own object. It
-//! gives the member that the whole decode gives, or nothing. Where it gives nothing, or the JSON is not the spec's
-//! alone, the reader decodes the whole spec, which rejects JSON that is not a spec. So a member read accepts and rejects
-//! each witness as the whole decode does.
+//! `,"min_order_notional":` is its own member, the anchor. No member before it holds a key that is not a field's name.
+//! A string escapes every quotation mark it holds. So a member is read only from JSON that ends with a closing brace and
+//! holds the anchor and no `,"quotes":` (`alone`). Each read walks the members of the spec's own object. It gives
+//! the member that the whole decode gives, or nothing. Where it gives nothing, or the JSON is not the spec's alone, the
+//! reader decodes the whole spec, which rejects JSON that is not a spec. So a member read accepts and rejects each
+//! witness as the whole decode does.
 //!
 //! The spec's JSON is its canonical encoding, whose members follow `MarketSpec`'s order. So a read from the anchor stops
 //! at the first member written after the one it seeks (`LAST`), and passes over nothing that follows.
+
 use std::fmt;
 use std::marker::PhantomData;
 
 use serde::de::{DeserializeOwned, DeserializeSeed, Deserializer, Error, IgnoredAny, MapAccess, Visitor};
 
-/// Opens the member that every spec's JSON writes before its last members. No member before it holds this text.
+/// Opens the first of a spec's last members, which every spec's JSON writes. No member before it holds this text.
 const ANCHOR: &[u8] = b",\"min_order_notional\":";
 /// Opens the quotes that the market's JSON writes after the spec. A spec's JSON holds this text only where a source maps
 /// a contract named `quotes`.

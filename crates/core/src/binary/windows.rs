@@ -110,6 +110,7 @@ impl Engine {
         let strikes: Vec<(MarketId, Fixed)> = self
             .markets
             .range((Bound::Included(BINARY_ID_BASE), Bound::Unbounded))
+            .filter(|(_, market)| market.spec.binary_underlying() == Some(underlying))
             .filter_map(|(id, market)| market.spec.binary().map(|binary| (*id, binary)))
             .filter(|(_, binary)| (binary.underlying, binary.expiry_ms, binary.kind) == (underlying, expiry, kind))
             .filter(|(_, binary)| binary.expiry_ms <= self.now)

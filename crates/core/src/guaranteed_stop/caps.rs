@@ -10,7 +10,7 @@ impl Engine {
     /// The worst-case shortfall in USD, rounded up, of `market`'s guaranteed stops holding `notional` units of
     /// its quote currency at their levels: that notional times the market's gap budget.
     fn guaranteed_worst_case(market: &MarketState, notional: Fixed) -> Fixed {
-        let Some(spec) = market.spec.guaranteed_stop else { return Fixed::ZERO };
+        let Some(spec) = market.spec.guaranteed_stop() else { return Fixed::ZERO };
         market.usd_at_mark(notional, Rounding::Up).mul_bps_rounded(spec.gap_budget_bps, Rounding::Up)
     }
 
@@ -23,7 +23,7 @@ impl Engine {
     pub(crate) fn check_guaranteed_caps(&self, market: MarketId, delta: Fixed) -> Result<(), Reject> {
         let params = self.params.as_ref().expect("callers check params are set");
         let state = &self.markets[&market];
-        let spec = state.spec.guaranteed_stop.ok_or_else(|| Reject::GuaranteedStopUnavailable {
+        let spec = state.spec.guaranteed_stop().ok_or_else(|| Reject::GuaranteedStopUnavailable {
             reason: "the market offers no guaranteed stops".into(),
         })?;
         let nav = self.house_nav();

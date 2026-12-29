@@ -104,13 +104,13 @@ impl Engine {
             return Err("an option expires in the future, within two years".into());
         }
         let mut series = 0u32;
-        for market in self.markets.values() {
-            let Some(other) = &market.spec.option else { continue };
+        for (id, market) in self.markets.iter() {
+            let Some(other) = market.spec.option() else { continue };
             series += 1;
             let same = (other.underlying, other.kind, other.strike, other.expiry_ms())
                 == (option.underlying, option.kind, option.strike, expiry);
             if same {
-                return Err(format!("market {} already lists this option", market.spec.id));
+                return Err(format!("market {id} already lists this option"));
             }
         }
         if series >= config.max_series {

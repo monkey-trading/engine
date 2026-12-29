@@ -112,7 +112,10 @@ impl Engine {
     /// - a market whose cap is above it
     pub(crate) fn check_guaranteed_caps_fit(&self, params: &ProtocolParams) -> Result<(), String> {
         let headroom = params.guaranteed_stop_headroom_bps();
-        match self.markets.iter().find(|(_, market)| market.spec.guaranteed_stop.is_some_and(|g| g.cap_bps > headroom))
+        match self
+            .markets
+            .iter()
+            .find(|(_, market)| market.spec.guaranteed_stop().is_some_and(|g| g.cap_bps > headroom))
         {
             Some((id, _)) => Err(format!("market {id}'s guaranteed-stop cap is above the headroom {headroom}")),
             None => Ok(()),

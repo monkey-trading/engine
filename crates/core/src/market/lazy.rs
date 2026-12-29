@@ -10,16 +10,19 @@ use std::fmt;
 use std::ops::{Deref, DerefMut, Range};
 use std::sync::{Arc, OnceLock};
 
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::binary::BinarySpec;
 use crate::futures::FuturesContract;
+use crate::guaranteed_stop::GuaranteedStopSpec;
 use crate::knock_out::KnockOutSpec;
 use crate::lazy::Lazy;
 use crate::market::lazy::members::{BINARY_MEMBER, Read, alone, binary_member, first, last, rfind};
 use crate::market::{FinancingSpec, MarketSpec, PriceRules, QuoteCurrency};
 use crate::options::OptionSpec;
 use crate::session::Schedule;
+use crate::spread_tier::SpreadTier;
 use crate::types::MarketId;
 
 #[cfg(test)]
@@ -36,22 +39,24 @@ pub struct LazySpec {
     quote_currency: QuoteCurrency,
     /// Whether the spec, while encoded, names a binary, once read, or `None` for JSON that is no spec's.
     binary: OnceLock<Option<bool>>,
-    /// The members read from the spec's JSON while it is encoded, each once read.
+    /// The members read from the spec's JSON while it is encoded. Each is read at most once and then stored.
     members: Members,
 }
 
-/// The members of an encoded spec read from its JSON (`members`), each once read, and where its JSON's anchor stands,
-/// or `None` for JSON that is not the spec's alone.
+/// Stores the members of an encoded spec read from its JSON (`members`), and where its JSON's anchor stands. The anchor
+/// is `None` for JSON that is not the spec's alone. Each member is read at most once and then stored.
 #[derive(Clone, Default)]
 struct Members {
     alone: OnceLock<Option<usize>>,
     schedule: OnceLock<Schedule>,
     price_rules: OnceLock<PriceRules>,
+    spread_tiers: OnceLock<Vec<SpreadTier>>,
     financing: OnceLock<FinancingSpec>,
     contracts: OnceLock<Vec<FuturesContract>>,
     knock_out: OnceLock<Option<KnockOutSpec>>,
     derived_mark: OnceLock<bool>,
     option: OnceLock<Option<OptionSpec>>,
+    guaranteed_stop: OnceLock<Option<GuaranteedStopSpec>>,
     binary_underlying: OnceLock<Option<MarketId>>,
     binary: OnceLock<Option<BinarySpec>>,
 }
@@ -61,8 +66,10 @@ impl Deref for LazySpec {
 
     /// The spec, decoded the first time it is read.
     fn deref(&self) -> &MarketSpec {
+        #[cfg(test)]
         let fresh = self.spec.get().is_none();
         let spec = &*self.spec;
+        #[cfg(test)]
         if fresh {
             decoded_whole(spec.id);
         }
@@ -73,8 +80,10 @@ impl Deref for LazySpec {
 impl DerefMut for LazySpec {
     /// The spec for change, which drops its JSON.
     fn deref_mut(&mut self) -> &mut MarketSpec {
+        #[cfg(test)]
         let fresh = self.spec.get().is_none();
         let spec = &mut *self.spec;
+        #[cfg(test)]
         if fresh {
             decoded_whole(spec.id);
         }
@@ -155,6 +164,7 @@ impl LazySpec {
             (None, Some(json)) => *self.binary.get_or_init(|| {
                 ends_with_binary(json).or_else(|| {
                     let spec = serde_json::from_slice::<MarketSpec>(json).ok()?;
+                    #[cfg(test)]
                     decoded_whole(spec.id);
                     Some(spec.binary.is_some())
                 })
@@ -172,6 +182,13 @@ impl LazySpec {
     pub fn price_rules(&self) -> &PriceRules {
         let read = |json: &[u8], _| first(json, "price_rules");
         self.member(&self.members.price_rules, read).unwrap_or_else(|| &self.whole().price_rules)
+    }
+
+    /// Returns the spec's spread bands (`MarketSpec::spread_tiers`). While the spec is encoded, it reads that member
+    /// alone.
+    pub fn spread_tiers(&self) -> &[SpreadTier] {
+        let read = |json: &[u8], _| first(json, "spread_tiers");
+        self.member(&self.members.spread_tiers, read).unwrap_or_else(|| &self.whole().spread_tiers)
     }
 
     /// Returns the spec's financing terms (`MarketSpec::financing`). While the spec is encoded, it reads that member
@@ -203,6 +220,17 @@ impl LazySpec {
         self.member(&self.members.knock_out, read).map_or_else(|| self.whole().knock_out, |knock_out| *knock_out)
     }
 
+    /// Returns the guaranteed stops the spec offers (`MarketSpec::guaranteed_stop`). While the spec is encoded, it reads
+    /// that member alone.
+    pub fn guaranteed_stop(&self) -> Option<GuaranteedStopSpec> {
+        let read = |json: &[u8], anchor| match last(json, anchor, "guaranteed_stop") {
+            Read::Found(stop) => Some(Some(stop)),
+            Read::Absent(_) => Some(None),
+            Read::Unread => None,
+        };
+        self.member(&self.members.guaranteed_stop, read).map_or_else(|| self.whole().guaranteed_stop, |stop| *stop)
+    }
+
     /// Returns the option series the spec names (`MarketSpec::option`). While the spec is encoded, it reads that
     /// member alone.
     pub fn option(&self) -> Option<&OptionSpec> {
@@ -217,7 +245,7 @@ impl LazySpec {
     /// Returns whether the market's mark is derived (`MarketSpec::derived_mark`), which holds when the spec names an
     /// option series or a binary. While the spec is encoded, it reads up to the binary's name and not the binary.
     pub fn derived_mark(&self) -> bool {
-        let read = |json: &[u8], anchor| match last::<serde::de::IgnoredAny>(json, anchor, "option") {
+        let read = |json: &[u8], anchor| match last::<IgnoredAny>(json, anchor, "option") {
             Read::Found(_) | Read::Absent(Some("binary")) => Some(true),
             Read::Absent(_) => Some(false),
             Read::Unread => None,
@@ -283,9 +311,9 @@ impl LazySpec {
 }
 
 /// Notes that `id`'s spec was decoded whole, for the tests of what a step decodes.
-fn decoded_whole(_id: MarketId) {
-    #[cfg(test)]
-    DECODED.with(|decoded| decoded.borrow_mut().push(_id));
+#[cfg(test)]
+fn decoded_whole(id: MarketId) {
+    DECODED.with(|decoded| decoded.borrow_mut().push(id));
 }
 
 /// Whether the canonical JSON of a spec, `json`, names a binary, or `None` where its end does not say: it does not when

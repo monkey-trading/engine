@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use chrono::DateTime;
 
@@ -7,8 +8,9 @@ use crate::binary::BinarySpec;
 use crate::common::{BTC, Harness, guaranteed};
 use crate::futures::FuturesContract;
 use crate::knock_out::{KnockOutDirection, KnockOutSpec};
-use crate::market::{ListedSource, MarketSpec};
+use crate::market::{LazySpec, ListedSource, MarketSpec};
 use crate::options::{OptionKind, OptionSpec};
+use crate::tracked::Missing;
 use crate::types::MarketId;
 
 #[test]
@@ -88,12 +90,14 @@ fn the_scans_of_a_spec_s_commas_find_what_a_scan_of_every_byte_finds() {
 fn contracts_a_source_maps_by_a_member_s_name_stand_in_for_no_member() {
     // A source's map of contract codes is the one place a spec's JSON holds keys that are no field's names, and from
     // `V122` a listing names any contract code.
-    let named = ["binary", "knock_out", "min_order_notional", "option", "quotes"];
-    for codes in [&named[..4], &named[..]] {
+    let named =
+        ["binary", "financing", "knock_out", "min_order_notional", "option", "price_rules", "schedule", "sources"];
+    let with_quotes: Vec<&str> = named.iter().copied().chain(["quotes"]).collect();
+    for codes in [&named[..], &with_quotes[..]] {
         let spec = mapping(codes);
         let json = serde_json::to_vec(&spec).expect("a spec encodes");
         // Read through the spec, each member is the spec's, taken from the whole spec where its JSON does not say.
-        let lazy = crate::market::LazySpec::encoded(json.clone().into(), 0..json.len(), spec.quote_currency);
+        let lazy = LazySpec::encoded(json.clone().into(), 0..json.len(), spec.quote_currency);
         assert_eq!((lazy.schedule(), lazy.price_rules()), (&spec.schedule, &spec.price_rules));
         assert_eq!((lazy.contracts(), lazy.knock_out()), (spec.contracts.as_slice(), None));
         assert_eq!((lazy.derived_mark(), lazy.binary_underlying(), lazy.binary()), (false, None, None));
@@ -103,11 +107,11 @@ fn contracts_a_source_maps_by_a_member_s_name_stand_in_for_no_member() {
             // every member read ends the step, as the whole decode does.
             let at = json.windows(QUOTES.len()).position(|window| window == QUOTES).expect("the source's quotes");
             assert_eq!(alone(&json[..at]), None);
-            let cut = || crate::market::LazySpec::encoded(json[..at].to_vec().into(), 0..at, spec.quote_currency);
-            let ends = |read: &dyn Fn(&crate::market::LazySpec)| {
+            let cut = || LazySpec::encoded(json[..at].to_vec().into(), 0..at, spec.quote_currency);
+            let ends = |read: &dyn Fn(&LazySpec)| {
                 let lazy = cut();
-                let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(&lazy))).expect_err("ends");
-                assert_eq!(ended.downcast_ref::<crate::tracked::Missing>(), Some(&crate::tracked::Missing::Value));
+                let ended = catch_unwind(AssertUnwindSafe(|| read(&lazy))).expect_err("ends");
+                assert_eq!(ended.downcast_ref::<Missing>(), Some(&Missing::Value));
             };
             ends(&|lazy| _ = lazy.schedule());
             ends(&|lazy| _ = lazy.contracts());
@@ -131,8 +135,8 @@ fn contracts_a_source_maps_by_a_member_s_name_stand_in_for_no_member() {
 
 #[test]
 fn json_running_on_into_the_quotes_is_not_the_spec_s_alone() {
-    // A split past the spec's end at a quotes source named `quotes`, which the market's checks cannot exclude: the
-    // spec's JSON runs on into its quotes, up to that source. Sources named as members do not stand in for them.
+    // A split past the spec's end, at a quotes source named `quotes`, runs the spec's JSON on into its quotes up to that
+    // source. The market's checks cannot exclude it. Sources named after members do not stand in for them.
     for spec in specs() {
         let json = serde_json::to_string(&spec).expect("a spec encodes");
         let quote = r#"{"source":"v","mid":"1","ts":0}"#;
