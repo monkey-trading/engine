@@ -33,12 +33,15 @@ fn the_runbooks_deploy_and_check_the_input_proof_with_the_allowed_lag() {
         .expect("the runbook deploys the input proof");
     let args = format!("--constructor-args $VAULT {lag}");
     assert!(line.trim().ends_with(&args), "the runbook's input proof deployment lacks `{args}`");
-    // Each vault names it among its dispute contracts between the fault proof and the availability contract, and each
-    // check reads the lag back.
+    // Each vault names it among its dispute contracts between the fault proof and the availability contract, the
+    // launch vault's with the price vote after them, and each check reads the lag back.
     let moving = fs::read_to_string(MOVE).unwrap();
-    for (page, text) in [("deploy-and-rollback.md", &runbook), ("vault-move.md", &moving)] {
-        let disputes = "`\"[$FAULT_PROOF,$INPUT_PROOF,$AVAILABILITY";
-        assert!(text.contains(disputes), "{page}'s vault does not name the input proof");
+    let pages = [
+        ("deploy-and-rollback.md", &runbook, "\"[$FAULT_PROOF,$INPUT_PROOF,$AVAILABILITY]\""),
+        ("vault-move.md", &moving, "\"[$FAULT_PROOF,$INPUT_PROOF,$AVAILABILITY,$PRICE_VOTE]\""),
+    ];
+    for (page, text, disputes) in pages {
+        assert!(text.contains(disputes), "{page}'s vault does not name exactly {disputes}");
         assert!(text.contains("'allowedLag()(uint64)'"), "{page} does not read the allowed lag back");
         assert!(text.contains(&format!("`{lag}`")), "{page} does not say what the lag check prints");
     }

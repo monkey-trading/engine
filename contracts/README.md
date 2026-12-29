@@ -126,7 +126,7 @@ the last instruction that the checkpoint covers, and the second prints its 32-by
 | `test/fixtures/` | It holds withdrawal and hybrid signature vectors shared with the engine, ML-DSA-65 vectors, recorded mainnet and Sepolia data for the seed relay, and the SP1 verifier's test vectors and fixture proof in `sp1/`. The tests may read only this directory, `src/pq/f1600/` and the engine's `crates/core/tests/fixtures/`. The engine's fixtures hold the values on which the engine and the contracts must agree, such as the total MONKEY that the emission schedule has released by each time. |
 | `test/pq/` | It holds the vendored verifier's gas probe, and the scripts that measured it on Anvil and Arbitrum. |
 | [`foundry.toml`](foundry.toml) | It holds the compiler and build settings, and its comments give the reason for each. Foundry compiles the vendored verifier through the intermediate representation (IR) pipeline at 1,000,000 optimiser runs, under which the verifier fits the contract size limit of 24,576 bytes. |
-| `snapshots/` | It holds the gas of the hybrid-signature paths, each measured from a cold start, of the SP1 verifier's transactions and of each step of a price vote. CI compares the tests' gas with these figures. |
+| `snapshots/` | It holds the gas of the hybrid-signature paths, each measured from a cold start. It also holds the gas of the SP1 verifier's transactions and of each step of a price vote. CI compares the tests' gas with these figures. |
 
 ## Testing
 
