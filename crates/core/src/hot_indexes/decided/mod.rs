@@ -39,7 +39,7 @@ impl Engine {
                 && acct.opened_at.decided(&market)
                 && acct.levels.decided(&market);
             if !decided {
-                missing(Missing::Undecided(market));
+                missing(Missing::IndexUndecided(market));
             }
         }
     }

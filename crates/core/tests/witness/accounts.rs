@@ -90,7 +90,7 @@ fn a_unit_that_reads_an_entry_a_book_or_an_index_left_out_ends_naming_it() {
             Err(payload) => match payload.downcast_ref::<Missing>() {
                 Some(Missing::AccountEntry { .. }) => entries += 1,
                 Some(Missing::Orders) => books += 1,
-                Some(Missing::Undecided(_)) => indexes += 1,
+                Some(Missing::IndexUndecided(_)) => indexes += 1,
                 other => panic!("a step ended on another kind: {other:?}"),
             },
             Ok(Ok(outcome)) => assert_eq!(outcome.claim, unit.outcome.claim, "the first witness sufficed"),

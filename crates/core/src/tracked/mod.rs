@@ -50,7 +50,7 @@ pub enum Missing {
     Orders,
     /// A step read a market's index built from the accounts given, while an account given in part may hold an entry
     /// there that the witness left out (`Engine::require_decided`).
-    Undecided(crate::types::MarketId),
+    IndexUndecided(crate::types::MarketId),
 }
 
 /// Ends a step whose witness left out what a unit read.

@@ -17,8 +17,11 @@ fn a_level_rounds_reads_of_the_level_and_trail_indexes_need_the_market_decided()
     acct.positions.set_left(left(EntryKind::Position, Some(1), None));
     engine.ensure_level_index();
     let ends = |read: &dyn Fn()| catch_unwind(AssertUnwindSafe(read)).err().map(|p| *p.downcast().expect("a payload"));
-    assert_eq!(ends(&|| _ = engine.holds_levels(MARKET)), Some(Missing::Undecided(MARKET)));
-    assert_eq!(ends(&|| _ = engine.level_candidates(MARKET, Fixed::from_int(100))), Some(Missing::Undecided(MARKET)));
+    assert_eq!(ends(&|| _ = engine.holds_levels(MARKET)), Some(Missing::IndexUndecided(MARKET)));
+    assert_eq!(
+        ends(&|| _ = engine.level_candidates(MARKET, Fixed::from_int(100))),
+        Some(Missing::IndexUndecided(MARKET))
+    );
 }
 
 #[test]

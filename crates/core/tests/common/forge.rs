@@ -40,7 +40,7 @@ pub fn joined(header: &Value, engine: &Value, markets: &[u8], part: &[u8]) -> Wi
 }
 
 /// Runs every forgery of `unit`'s witness that leaves one entry of an account given in part undecided at a market,
-/// and returns each market where such a forgery ended the step with `Missing::Undecided`.
+/// and returns each market where such a forgery ended the step with `Missing::IndexUndecided`.
 ///
 /// Each forgery takes one position, with its open time and levels, or one bet, out of the engine's encoding, and
 /// raises the count of entries the witness says it left out. A forged witness must end the step, be rejected, or
@@ -68,7 +68,7 @@ pub fn undecided_forgeries(unit: &Unit<'_>) -> Vec<MarketId> {
                 let step = catch_unwind(AssertUnwindSafe(|| forged.step(unit.input)));
                 match step {
                     Err(payload) => {
-                        if let Some(Missing::Undecided(at)) = payload.downcast_ref::<Missing>() {
+                        if let Some(Missing::IndexUndecided(at)) = payload.downcast_ref::<Missing>() {
                             assert_eq!(at.to_string(), market, "the step ends at the market whose entry is undecided");
                             ended.push(*at);
                         }

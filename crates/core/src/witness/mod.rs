@@ -7,8 +7,8 @@
 //! - each listed address closed over its family, which is the owner, from its sub-account leaf, and the owner's
 //!   sub-accounts, derived from the factory. Each address has every leaf keyed by it given or proven absent.
 //! - each such account whole or in part (`entries`). An account given in part has the entries that the unit reads.
-//!   It also has its positions, bets, open times and levels at each market where the unit reads an index built from
-//!   the accounts. The witness states how many entries it leaves out, and the account's leaves count them.
+//!   It has all its positions, bets, open times and levels at the market of each such entry, and at each market where
+//!   the unit reads an index built from the accounts. The witness states how many entries it leaves out, and the account's leaves count them.
 //! - the leaves of the markets that the unit reads, and of the markets of the positions and bets given
 //!   (`markets`). The remaining state names every other market.
 //! - the remaining-state leaf, whose committed sizes stand for the members of each set that the witness leaves out

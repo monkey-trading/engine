@@ -417,15 +417,13 @@ an index: load only the rule whose hint matches the current action.
   to the first one absent) with every address-keyed leaf given or proven absent, each account's resting orders, pending markouts and
   open bet holdings complete against its count leaf (kind 44, `merkle/counts.rs`, absent while all zero; the account
   leaf and `ExitVerifier` unchanged), an account given in part having its positions, bets, open times and levels only at the
-  keys a unit reads and the markets at which it reads an index built from the accounts (a market's or a strike's
-  holders, the level and trail indexes; each such read first calls `Engine::require_decided`, `hot_indexes/decided/`, ending
-  the step with `Missing::Undecided` while an account given in part may hold an entry there left out), the rest counted by its account and count leaves or proven absent, its
+  markets of the keys a unit reads and those where it reads an index built from the accounts (`hot_indexes/decided/`:
+  each such read first calls `Engine::require_decided`, which ends the step with `Missing::IndexUndecided`), the rest counted by its account and count leaves or proven absent, its
   orders whole or only those read, and its pending markouts only those read by place, its count leaf counting the rest
   (`account/held.rs`, `witness/entries.rs`, `Engine::markouts_left`; a read of one left out, or a fill's match against
   the account's markouts, ends the step, `Missing::AccountEntry` or `Missing::Orders`; the builder finds them by a
   trial step on a witness giving every account whole, which records each such read in place of ending, and gives what
-  it records, `account::Probe`, `Builder::prove`, the markets of index reads as `Keep::decided`; each leaf of an account
-  at a market reads the map of the market's kind, `Engine::holds_bets`), the markets a unit reads with their markout-spread leaves, the remaining state naming the rest, a read of one left out ending the step
+  it records, `account::Probe`, `Builder::prove`, `Keep::decided`; `Engine::holds_bets` names the map each leaf reads), the markets a unit reads with their markout-spread leaves, the remaining state naming the rest, a read of one left out ending the step
   (`TrackedMap::left_out`), the notes' market leaf marked at the witness's mark while a unit leaves what house NAV
   reads as it was (`Given::notes_mark`), and no restore state kept, a unit that returns to a restore point standing on
   its own witness of the point (`machine/horizon/mod.rs`) (each market apart

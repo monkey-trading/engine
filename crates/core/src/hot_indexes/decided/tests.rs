@@ -17,7 +17,7 @@ fn a_market_is_decided_only_where_every_account_given_in_part_has_every_entry_gi
     assert_eq!(ends(|| engine.require_decided(ABSENT)), None, "every entry proven absent");
     // Each kind of entry left undecided on its own ends the check.
     for market in [NO_POSITION, NO_BET, NO_OPEN_TIME, NO_LEVELS] {
-        assert_eq!(ends(|| engine.require_decided(market)), Some(Missing::Undecided(market)), "market {market}");
+        assert_eq!(ends(|| engine.require_decided(market)), Some(Missing::IndexUndecided(market)), "market {market}");
     }
     // An engine that gives every account whole decides every market.
     let mut whole = Engine::new();
@@ -31,7 +31,7 @@ fn a_walk_of_a_markets_holders_or_a_weekend_gaps_needs_the_market_decided_and_a_
     let (mut engine, account) = partial();
     assert_eq!(ends(|| _ = engine.next_holder(&Site::Market(HELD), None)), None);
     assert_eq!(engine.next_holder(&Site::Market(HELD), None), Some(account));
-    let undecided = Some(Missing::Undecided(NO_POSITION));
+    let undecided = Some(Missing::IndexUndecided(NO_POSITION));
     assert_eq!(ends(|| _ = engine.next_holder(&Site::Market(NO_POSITION), None)), undecided);
     let closing = BTreeSet::from([HELD, NO_POSITION]);
     let weekend = Site::Weekend { at: 0, closing: closing.clone() };

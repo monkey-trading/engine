@@ -1,14 +1,15 @@
 //! This module sets which of an account's entries a witness leaves out (`account::Held`).
 //!
-//! A witness gives an account whole or in part. An account given in part has its positions, bets, orders, open times
-//! and levels given only where the unit reads them. For each kind, the witness also proves the keys at which the
-//! account holds no entry. It states how many positions, bets and orders it left out. The account's leaf and count
+//! A witness gives an account whole or in part. An account given in part has its orders given only where the unit
+//! reads them. Its positions, bets, open times and levels are given together at the market of each one the unit
+//! reads. For each kind, the witness also proves the keys at which the account holds no entry. It states how many positions, bets and orders it left out. The account's leaf and count
 //! leaf commit those counts, so the check binds them to the root.
 //!
 //! Several indexes are built from the accounts given: a market's holders, a strike's holders, and the level and trail
 //! indexes. Each is complete for a market only when every account given in part has its entries there decided, given
-//! or proven absent. The witness decides them only at the markets where the unit reads such an index. A read of one
-//! of these indexes for any other market ends the step (`Engine::require_decided`). A witness builder's trial finds the
+//! or proven absent. The witness decides them at the markets where the unit reads such an index, and at the market of
+//! each entry the unit reads. A read of one of these indexes for any other market ends the step
+//! (`Engine::require_decided`). A witness builder's trial finds the
 //! markets where the unit reads an index, and the builder decides every account's entries there.
 //!
 //! An account's orders are keyed by id, not by market. While the witness leaves out any account's orders, a read of a
@@ -147,7 +148,8 @@ fn absent<K: Ord + Copy, V>(held: &Held<K, V>) -> impl Iterator<Item = K> + '_ {
 }
 
 /// Returns the account `id` as a witness gives it under `keep`, with what it leaves out. The account is given whole,
-/// or with its entries at each market that `keep.decided` names and those that `keep` names by key. The keys among
+/// or with the orders that `keep` names and every position, bet, open time and levels at two kinds of market. These
+/// are each market that `keep.decided` names and the market of each such entry that `keep` names. The keys among
 /// those at which the account holds no entry are proven absent.
 pub(super) fn given(engine: &Engine, keep: &Keep, id: AccountId) -> Option<(Account, Option<LeftEntries>)> {
     let acct = (*engine.accounts).get(&id)?;
@@ -155,7 +157,7 @@ pub(super) fn given(engine: &Engine, keep: &Keep, id: AccountId) -> Option<(Acco
         return Some((acct.clone(), None));
     }
     let named = |kind: EntryKind| keep.entries.iter().filter(move |(of, k, _)| *of == id && *k == kind).map(|e| e.2);
-    // The witness decides every kind of entry together at each market it decides any of them. A position and a bet at
+    // The witness decides every kind of entry together at each market where it decides any of them. A position and a bet at
     // one market share the position's leaf. A position's open time and levels have leaves of their own, which a root
     // writes beside the position's leaf. The markets are those where the unit reads an index built from the accounts
     // (`Engine::require_decided`), and those of the keys the unit reads.
