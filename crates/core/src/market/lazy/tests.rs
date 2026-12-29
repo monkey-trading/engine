@@ -129,12 +129,13 @@ fn an_encoded_spec_reads_the_members_units_take_of_every_market_without_decoding
         assert_eq!(lazy.contracts(), spec.contracts.as_slice(), "{}", spec.symbol);
         assert_eq!(lazy.knock_out(), spec.knock_out, "{}", spec.symbol);
         assert_eq!(lazy.derived_mark(), spec.derived_mark(), "{}", spec.symbol);
+        assert_eq!(lazy.option(), spec.option.as_ref(), "{}", spec.symbol);
         assert_eq!(lazy.binary_underlying(), spec.binary.as_ref().map(|binary| binary.underlying), "{}", spec.symbol);
         assert_eq!(lazy.binary(), spec.binary.as_ref(), "{}", spec.symbol);
         assert!(!lazy.is_decoded(), "{}: each member reads from its JSON alone", spec.symbol);
         // Changed, the spec's own members are read.
         let mut changed = encoded(&json, spec.quote_currency);
-        let _ = changed.schedule();
+        assert_eq!(*changed.price_rules(), spec.price_rules, "{}", spec.symbol);
         changed.price_rules.max_age_ms += 1;
         assert_eq!(changed.price_rules().max_age_ms, spec.price_rules.max_age_ms + 1, "{}", spec.symbol);
         assert_eq!(*changed.schedule(), spec.schedule, "{}", spec.symbol);
@@ -162,6 +163,7 @@ fn json_that_is_not_a_spec_s_alone_ends_the_step_where_a_member_is_read_as_the_w
         assert_eq!(caught(&|lazy| _ = lazy.contracts()), Some(Missing::Value), "{json}");
         assert_eq!(caught(&|lazy| _ = lazy.knock_out()), Some(Missing::Value), "{json}");
         assert_eq!(caught(&|lazy| _ = lazy.derived_mark()), Some(Missing::Value), "{json}");
+        assert_eq!(caught(&|lazy| _ = lazy.option()), Some(Missing::Value), "{json}");
         assert_eq!(caught(&|lazy| _ = lazy.binary_underlying()), Some(Missing::Value), "{json}");
         assert_eq!(caught(&|lazy| _ = lazy.binary()), Some(Missing::Value), "{json}");
     }

@@ -19,9 +19,9 @@ impl Engine {
         let now = self.now;
         let marks: Vec<(MarketId, Fixed)> = self
             .markets
-            .values()
-            .filter_map(|market| {
-                let option = market.spec.option.as_ref().filter(|o| o.underlying == underlying)?;
+            .iter()
+            .filter_map(|(id, market)| {
+                let option = market.spec.option().filter(|o| o.underlying == underlying)?;
                 let expiry = option.expiry_ms();
                 if only.is_some_and(|only| only != expiry) {
                     return None;
@@ -34,7 +34,7 @@ impl Engine {
                     let vol = vol_at(&config, surface, spot, option.strike)?;
                     price(option.kind, spot, option.strike, vol, expiry - now)?
                 };
-                (market.mark != Some(mark)).then_some((market.spec.id, mark))
+                (market.mark != Some(mark)).then_some((*id, mark))
             })
             .collect();
         for (id, mark) in marks {
@@ -122,7 +122,7 @@ impl Engine {
     /// Whether `spec`, a listing of a market that may underlie series, leaves it a USD market that takes no
     /// dividend or split when any series is on it.
     fn underlies_ok(&self, spec: &MarketSpec) -> bool {
-        let has_series = self.markets.values().any(|m| m.spec.option.as_ref().is_some_and(|o| o.underlying == spec.id));
+        let has_series = self.markets.values().any(|m| m.spec.option().is_some_and(|o| o.underlying == spec.id));
         !has_series
             || (spec.quote_currency.is_usd() && !matches!(spec.asset_class, AssetClass::Equity | AssetClass::Index))
     }

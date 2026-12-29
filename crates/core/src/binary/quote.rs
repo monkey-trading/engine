@@ -122,7 +122,7 @@ impl Engine {
         let mut pricings: BTreeMap<(u32, Millis, Millis), Option<ExpiryPricing<'_>>> = BTreeMap::new();
         let mut marks: Vec<(MarketId, Fixed)> = Vec::new();
         for (id, market) in self.markets.iter() {
-            // Each market's binary underlying alone, and the binary of those on `underlying`.
+            // Read each market's binary underlying alone, and decode only the binaries on `underlying`.
             if market.spec.binary_underlying() != Some(underlying) {
                 continue;
             }

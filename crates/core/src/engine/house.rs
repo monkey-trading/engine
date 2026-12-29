@@ -1,5 +1,7 @@
 //! House NAV, exposure, and the caps set from them.
 
+use std::collections::BTreeMap;
+
 use crate::Fixed;
 use crate::engine::Engine;
 use crate::fixed::Rounding;
@@ -29,13 +31,21 @@ impl Engine {
     /// its knock-out markets count as one, their clients' positions netted in the underlying's direction
     /// (`Engine::exposure_group_qty`).
     pub fn house_gross_exposure(&self) -> Fixed {
+        // One pass sums each underlying's knock-out markets' clients' quantity, as `exposure_group_qty` counts it, so
+        // the exposure reads each market's knock-out link once.
+        let mut knocked: BTreeMap<MarketId, Fixed> = BTreeMap::new();
+        for (id, market) in self.markets.iter() {
+            if let Some(knock_out) = self.knock_out_spec(*id).filter(|knock_out| knock_out.underlying != *id) {
+                *knocked.entry(knock_out.underlying).or_default() += market.client_qty;
+            }
+        }
         self.markets
             .iter()
             .filter(|(id, _)| self.knock_out_spec(**id).is_none())
             // A binary's contracts are a premium the house holds against a payout, which its own caps bound.
             .filter(|(_, market)| market.spec.binary_underlying().is_none())
             .filter_map(|(id, market)| {
-                let qty = self.exposure_group_qty(*id);
+                let qty = market.client_qty + knocked.get(id).copied().unwrap_or(Fixed::ZERO);
                 market.mark.map(|mark| market.usd_at_mark(qty.abs().mul(mark), Rounding::Up))
             })
             .sum()

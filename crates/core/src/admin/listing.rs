@@ -260,11 +260,12 @@ impl Engine {
         // A new listing for a market others convert at can change what its index converts at, so it is
         // their price update too, before any close-out runs.
         let reprices = |engine: &Self, id: MarketId| {
-            let converts_here =
-                |market: &MarketState| market.spec.id != id && market.spec.quote_currency().fx_market() == Some(id);
+            let converts_here = |(other, market): (&MarketId, &MarketState)| {
+                *other != id && market.spec.quote_currency().fx_market() == Some(id)
+            };
             engine.protocol_version >= ProtocolVersion::V7
                 && engine.params.is_some()
-                && engine.markets.values().any(converts_here)
+                && engine.markets.iter().any(converts_here)
         };
         if self.protocol_version >= ProtocolVersion::V12 {
             // A new quote currency drops the FX mark, which a market that converts at its own index takes

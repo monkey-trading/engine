@@ -1,15 +1,12 @@
 use std::collections::BTreeMap;
 
 use chrono::DateTime;
-use serde::de::IgnoredAny;
 
+use super::*;
 use crate::binary::BinarySpec;
 use crate::common::{BTC, Harness, guaranteed};
 use crate::futures::FuturesContract;
 use crate::knock_out::{KnockOutDirection, KnockOutSpec};
-use crate::market::lazy::members::{
-    ANCHOR, BINARY_MEMBER, LAST, QUOTES, Read, alone, binary_member, first, last, rfind,
-};
 use crate::market::{ListedSource, MarketSpec};
 use crate::options::{OptionKind, OptionSpec};
 use crate::types::MarketId;
@@ -102,9 +99,22 @@ fn contracts_a_source_maps_by_a_member_s_name_stand_in_for_no_member() {
         assert_eq!((lazy.derived_mark(), lazy.binary_underlying(), lazy.binary()), (false, None, None));
         let Some(anchor) = alone(&json) else {
             assert!(codes.contains(&"quotes"), "a spec mapping no contract named quotes is its alone");
-            // Cut short at the source's `,"quotes":`, as a split there leaves it, it is not the spec's alone either.
+            // Cut short at the source's `,"quotes":`, as a split there leaves it, it is not the spec's alone either, and
+            // every member read ends the step, as the whole decode does.
             let at = json.windows(QUOTES.len()).position(|window| window == QUOTES).expect("the source's quotes");
             assert_eq!(alone(&json[..at]), None);
+            let cut = || crate::market::LazySpec::encoded(json[..at].to_vec().into(), 0..at, spec.quote_currency);
+            let ends = |read: &dyn Fn(&crate::market::LazySpec)| {
+                let lazy = cut();
+                let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(&lazy))).expect_err("ends");
+                assert_eq!(ended.downcast_ref::<crate::tracked::Missing>(), Some(&crate::tracked::Missing::Value));
+            };
+            ends(&|lazy| _ = lazy.schedule());
+            ends(&|lazy| _ = lazy.contracts());
+            ends(&|lazy| _ = lazy.knock_out());
+            ends(&|lazy| _ = lazy.option());
+            ends(&|lazy| _ = lazy.derived_mark());
+            ends(&|lazy| _ = lazy.binary_underlying());
             continue;
         };
         assert_eq!(&json[anchor..anchor + ANCHOR.len()], ANCHOR);

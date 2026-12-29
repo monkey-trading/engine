@@ -1,6 +1,6 @@
 //! A listing's quote currency, checked against the protocol version and the markets already listed.
 
-use crate::engine::Engine;
+use crate::engine::{Engine, MarketState};
 use crate::market::MarketSpec;
 use crate::protocol::ProtocolVersion;
 use crate::types::MarketId;
@@ -29,9 +29,12 @@ impl Engine {
         };
         spec.check_fx_market(symbol)?;
         // A market others convert at must stay their pair.
-        let dependents = self.markets.values().map(|market| &market.spec);
-        for dependent in dependents.filter(|d| d.id != spec.id && d.quote_currency.fx_market() == Some(spec.id)) {
-            dependent.check_fx_market(symbol).map_err(|e| format!("market {} converts here: {e}", dependent.id))?;
+        // Read each market's quote currency alone, and decode only the specs of those that convert here.
+        let converts = |(id, market): &(&MarketId, &MarketState)| {
+            **id != spec.id && market.spec.quote_currency().fx_market() == Some(spec.id)
+        };
+        for (id, dependent) in self.markets.iter().filter(converts) {
+            dependent.spec.check_fx_market(symbol).map_err(|e| format!("market {id} converts here: {e}"))?;
         }
         let changed =
             self.markets.get(&spec.id).is_some_and(|market| market.spec.quote_currency() != spec.quote_currency);

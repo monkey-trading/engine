@@ -180,7 +180,7 @@ impl Engine {
     fn next_due_strike(&self, (underlying, expiry, kind): Due, after: Option<MarketId>) -> Option<MarketId> {
         let from = after.map_or(Bound::Included(BINARY_ID_BASE), Bound::Excluded);
         self.markets.range((from, Bound::Unbounded)).find_map(|(id, market)| {
-            let binary = market.spec.binary.as_ref()?;
+            let binary = market.spec.binary()?;
             let of_due = (binary.underlying, binary.expiry_ms, binary.kind) == (underlying, expiry, kind);
             (of_due && binary.expiry_ms <= self.now).then_some(*id)
         })
