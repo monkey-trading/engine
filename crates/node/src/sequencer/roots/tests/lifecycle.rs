@@ -8,6 +8,7 @@ use engine_core::protocol::ProtocolVersion;
 
 use super::*;
 use crate::sequencer::fixture_tests::replay_trusted;
+use crate::test_support::sources_of;
 
 const HANDED_OVER: &str = "state tree handed to the root worker";
 const COMMITTED: &str = "state root committed";
@@ -71,7 +72,7 @@ async fn markets_alone_in_the_record_leave_the_sequencer_idle() {
     let markets: Vec<engine_core::types::MarketId> = node.seq.engine.markets().keys().copied().collect();
     let ts = node.seq.engine.now();
     for market in &markets {
-        let quotes = ["venue-a", "venue-b"].map(|source| SourceQuote {
+        let quotes = sources_of(*market).map(|source| SourceQuote {
             source: source.into(),
             mid: Fixed::from_int(100),
             ts,

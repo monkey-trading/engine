@@ -31,6 +31,7 @@ margin_tiers = [{ up_to = "1000000", bps = 1000 }, { bps = 2000 }]
 spread_tiers = [{ up_to = "1000000", tenth_bps = 20 }, { up_to = "5000000", tenth_bps = 40 }, { tenth_bps = 80 }]
 schedule = { kind = "always_open" }
 price_rules = { max_age_ms = 1000, max_divergence_bps = 25, min_sources = 2 }
+sources = [{ name = "coinbase", product = "SOL-USD" }, { name = "kraken", product = "SOL/USD" }]
 financing = { benchmark = "SOFR", markup_bps = 500, day_basis = 365 }
 "#;
 

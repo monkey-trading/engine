@@ -35,7 +35,7 @@ use crate::sequencer::fixture_tests::replay_trusted as replay;
 use crate::sequencer::{Sequencer, SequencerConfig};
 use crate::tee::EnclaveKey;
 use crate::test_support::{
-    dev_config, keep_callsites_interested, log_entries, sample_around, scratch_dir, sequencer_config,
+    dev_config, keep_callsites_interested, listed_at, log_entries, sample_around, scratch_dir, sequencer_config,
 };
 
 const START: i64 = 1_792_504_800_000;
@@ -123,7 +123,7 @@ fn retire_with_rollover(log_dir: &Path, condition: &str, fired_earlier: bool) ->
     let mut seq =
         Sequencer::recover(sequencer_config(log_dir, manifest), Arc::new(EnclaveKey::test_key()), stream, withdrawals)?;
     let genesis = dev_config().genesis;
-    let mut market = genesis.markets[0].clone();
+    let mut market = listed_at(genesis.markets[0].clone(), ProtocolVersion::V17);
     ensure!(market.financing.benchmark == "SOFR", "fixture's sole benchmark");
     for command in [
         AdminCommand::SetClientAuth(ClientAuth::Unsigned),

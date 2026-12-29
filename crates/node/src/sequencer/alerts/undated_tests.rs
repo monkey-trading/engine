@@ -36,6 +36,7 @@ use crate::sequencer::{Sequencer, SequencerConfig};
 use crate::tee::EnclaveKey;
 use crate::test_support::{
     TRADER, deposit, dev_config, keep_callsites_interested, log_entries, sample_around, scratch_dir, sequencer_config,
+    sources_of,
 };
 use crate::trusted_time::tests::logs::Logs;
 
@@ -181,7 +182,7 @@ fn signed_calendar_fallback(log_dir: &Path, restart: bool) -> anyhow::Result<(u6
         start,
         Command::Prices {
             market: 1,
-            quotes: ["venue-a", "venue-b"]
+            quotes: sources_of(1)
                 .into_iter()
                 .map(|source| SourceQuote {
                     source: source.into(),

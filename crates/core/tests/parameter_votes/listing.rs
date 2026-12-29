@@ -68,6 +68,7 @@ fn the_operators_listing_notice_waits_for_rotation_to_end() {
         min_level_distance_bps: None,
         contracts: None,
         guaranteed_stop: None,
+        sources: None,
     };
     let announce = AdminCommand::AnnounceListing { market: BTC, notice };
     rejected(&h.operate(announce.clone()), "only a passed vote changes this");
@@ -137,4 +138,22 @@ fn closure(h: &Harness, from: &str, to: &str) -> AdminCommand {
     let Schedule::Weekly { closures, .. } = &mut spec.schedule else { unreachable!("a weekly calendar") };
     closures.push(Period { from: at(from), to: at(to) });
     AdminCommand::UpsertMarket(spec)
+}
+
+#[test]
+fn a_voted_relisting_names_a_markets_sources_without_a_notice() {
+    let mut h = governed_under(ProtocolVersion::V122, TTL);
+    let source = |name: &str| engine_core::market::ListedSource {
+        name: name.into(),
+        product: "BTC-USD".into(),
+        contracts: Default::default(),
+    };
+    let sources = vec![source("venue0"), source("venue1")];
+    let named = MarketSpec { sources: sources.clone(), ..h.engine.baseline_spec(BTC).expect("listed") };
+    let command = AdminCommand::UpsertMarket(named);
+    assert!(matches!(pass(&mut h, 1, false, command.clone()).last(), Some(Event::ProposalScheduled { .. })));
+    h.advance(NOTICE_MS);
+    assert_eq!(apply(&mut h, 1, command).last(), Some(&Event::AdminApplied));
+    assert_eq!(h.engine.markets()[&BTC].spec.sources, sources);
+    assert!(h.engine.operator_bounds().markups.is_empty(), "no listing notice was named or spent");
 }

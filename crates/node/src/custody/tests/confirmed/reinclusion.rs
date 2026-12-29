@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::custody::stall::Polled;
+use crate::test_support::sources_of;
 
 #[tokio::test]
 async fn a_reincluded_deposit_moves_in_one_step_and_keeps_a_solvent_position_open() {
@@ -163,7 +164,9 @@ async fn price(node: &Node, mid: &str) {
     let mid = usdc(mid);
     node.submit(Command::Prices {
         market: 1,
-        quotes: ["a", "b"].map(|source| SourceQuote { source: source.into(), mid, ts: now, contract: None }).to_vec(),
+        quotes: sources_of(1)
+            .map(|source| SourceQuote { source: source.into(), mid, ts: now, contract: None })
+            .to_vec(),
     })
     .await;
 }

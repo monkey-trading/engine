@@ -1,5 +1,5 @@
-//! The harness itself: the time refresher's one sample a second and its end with the queue, and
-//! when a scratch directory is removed or kept.
+//! The harness itself: the time refresher's one sample a second and its end with the queue, when a scratch
+//! directory is removed or kept, and the sources its tests quote from.
 
 use super::*;
 use tokio::time::timeout;
@@ -101,4 +101,13 @@ async fn a_directory_asked_for_in_a_multi_thread_test_body_outlives_its_workers(
     let worker = tokio::spawn(async { tokio::task::yield_now().await });
     worker.await.unwrap();
     assert!(dir.exists());
+}
+
+#[test]
+fn the_sources_tests_quote_from_are_the_first_two_the_dev_genesis_names() {
+    let cfg = dev_config_with_fixtures();
+    for market in cfg.genesis.markets.iter().filter(|market| market.knock_out.is_none()) {
+        let named: Vec<&str> = market.sources.iter().take(2).map(|source| source.name.as_str()).collect();
+        assert_eq!(named, sources_of(market.id), "market {}", market.id);
+    }
 }

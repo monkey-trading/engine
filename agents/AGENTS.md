@@ -263,6 +263,14 @@ an index: load only the rule whose hint matches the current action.
   would take the listed markets that are not binary strikes past it is refused, through `UpsertMarket` as through a
   knock-out's or an option series' listing, and a relisting adds none; the engine's binary ladders keep `binary::MAX_LISTED`
   and are not counted; markets listed before it stay, `tests/market_cap.rs`),
+  from `V122` listed sources (`market/sources.rs`: a listing's `sources` names each source its quotes come from by the
+  name they carry, with the source's `product` and, for a futures market, its symbol for each contract; a market naming
+  them refuses, as `PricesRejected` naming the source, a quote from any other or for a contract its source does not
+  map, keeping the price's other quotes; every first listing names them but a knock-out's, which are its underlying's
+  and move with them, and an option series' or a binary's, which name none; a market listed before `V122` takes any
+  source until a relisting names them; a change only by a listing notice (`ListingNotice::sources`, checked with the
+  contracts and price rules it names, `listing_bounds/sources.rs`) or a vote, never back to none; a relisting drops the
+  quotes held from a source it leaves out; `tests/listed_sources.rs` and `tests/listed_sources/`),
   from `V112` the pre-open window (`pre_open/`: a market reopens through it for the parameters' `pre_open.rollback_ms`
   after the node's `ResumeAfterRollback`, which names the checkpoint its log was cut back to and the span dropped, is
   recorded for clients (`Engine::rollback`, `pre_open/rollback.rs`) and applies alone (`engine/alone.rs`), and for
@@ -1904,8 +1912,22 @@ an index: load only the rule whose hint matches the current action.
   raise a benefit above launch's), from `V106` their margin discounts of 5%, 10% and 15% at tiers 1 to 3 (#1589, the
   owner's decision of 2026-12-16; `dev.toml`'s are labelled fixtures), and from `V79` each market's minimum level distance at its close-spread ceiling
   (#633, D6, confirmed by the owner on 2026-11-18; `dev.toml` and `anvil.toml` the same), and from `V81` #914's offset
-  grid with its bounds (the values confirmed on #913; `anvil.toml` names none), and from `V103` knock-out markets listed from their underlyings by `[genesis] knock_outs` (`config/knock_outs.rs`: a bull and a bear on the next free ids, one 1 bp margin band, the underlying's terms and ceiling, refused at load when a written one differs or a feed names one, since the engine prices them from the underlying's quotes), and from `V97` each market's guaranteed-stop spec and the total cap (`dev.toml` and `anvil.toml` labelled fixtures, so a dev log started before them needs a fresh start, and here #1442's proposal as the owner decided it on #1508, with from `V102` each market's maximum distance and its asset class's stress multiples); a deployment's node sections complete it
-  into a config. `release/production.toml` (Arbitrum One, the alpha's mock-USDC vault) and
+  grid with its bounds (the values confirmed on #913; `anvil.toml` names none), and from `V103` knock-out markets listed from their underlyings by `[genesis] knock_outs` (`config/knock_outs.rs`: a bull and a bear on the next free ids, one 1 bp margin band, the underlying's terms and ceiling, refused at load when a written one differs or a feed names one, since the engine prices them from the underlying's quotes), and from `V97` each market's guaranteed-stop spec and the total cap (`dev.toml` and `anvil.toml` labelled fixtures, so a dev log started before them needs a fresh start, and here #1442's proposal as the owner decided it on #1508, with from `V102` each market's maximum distance and its asset class's stress multiples), and from `V122` each market's
+  sources, the venues the production node template's connections quote it from with their symbols, a futures market's
+  each contract under its own code (`dev.toml` and `anvil.toml` name the venues their feeds and tests quote from, and the
+  mock feed quotes each market under its listing's sources; a log whose genesis predates them matches the config as
+  its listings take the config's sources, `sequencer/genesis.rs`; a start on an empty log refuses, under Critical
+  `feed_source_mismatch`, a connection quoting a genesis market as a source, or under a symbol, its listing does not
+  name, and in a production build a listed source no connection quotes, `config/validation/sources.rs`; once the log
+  holds commands the venue feeds hold each connection to the listings in force, a change waiting for the market (a
+  passed vote's listing, or a listing notice that has not lapsed) counting as naming what it names,
+  `feeds/venue/sources.rs`: a connection naming a listed source under another symbol has its quotes withheld under
+  Critical `feed_source_mismatch` from before the engine first answers, from the listings the start or a member's
+  replica holds and, for a member's warm feeds, the start's as they go live, one whose source is unnamed is held back
+  under Warning `feed_source_unnamed`, the sequencer drops a quote whose connection's symbol (`QuoteOrigin`) the
+  listing contradicts at its stamp, after any due change applies, paging the same Critical once an episode
+  (`sequencer/alerts/sources.rs`), and in a production build the monitor raises Warning `feed_source_unconnected` for
+  a listed source no connection quotes, `monitor/sources.rs`); a deployment's node sections complete it into a config. `release/production.toml` (Arbitrum One, the alpha's mock-USDC vault) and
   `release/staging.toml`, `staging-b.toml` and `staging-c.toml` (staging's three rotation-set members on Arbitrum
   Sepolia, contracts of their own, rotation on, the SEV-SNP host's TCB[SNP] 0x1C floor and the stand-ins
   `ops/runbooks/deploy-and-rollback.md`'s "Staging" lists) are those node sections for the configurations a

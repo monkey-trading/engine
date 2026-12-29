@@ -288,6 +288,9 @@ for literal, replacement in {
     'use_published_mock_key = true # Public development identity; forbidden with real attestation.':
         'use_published_mock_key = false\n[tee.sealing]\ndir = "%s/keys"\n[tee.sealing.secrets]\nlisten = "127.0.0.1:%s"' % (work, listen),
     'provider = "mock"\ninterval': 'provider = "venues"\ninterval',
+    # BTC-USD's listing names the vendor connection below as a source, under the symbol it quotes.
+    'sources = [{ name = "coinbase", product = "BTC-USD" }':
+        'sources = [{ name = "massive", product = "C.EURUSD" }, { name = "coinbase", product = "BTC-USD" }',
 }.items():
     assert literal in text, literal
     text = text.replace(literal, replacement)

@@ -32,8 +32,8 @@ const ORDERS: usize = 2_500_000;
 #[ignore = "100k-account benchmark: run in an isolated CPU window"]
 pub(crate) fn mass_activation() {
     // The version before the latest: move this with `LATEST`, so the case stays one activation.
-    let before = ProtocolVersion::V120;
-    assert_eq!(ProtocolVersion::LATEST, ProtocolVersion::V121, "move `before` to the version one back");
+    let before = ProtocolVersion::V121;
+    assert_eq!(ProtocolVersion::LATEST, ProtocolVersion::V122, "move `before` to the version one back");
     let mix = Mix { version: before, ..Mix::proposal(accounts()) };
     let mut book = build(&mix, NAMED);
     assert_eq!(book.h.engine.protocol_version(), before);
@@ -140,6 +140,7 @@ fn rekey(book: &mut Book, market: MarketId, case: &str) {
         contracts: None,
         effective_at,
         guaranteed_stop: None,
+        sources: None,
     };
     let events = book.operate(AdminCommand::AnnounceListing { market, notice: notice.clone() });
     assert!(events.contains(&Event::AdminApplied), "{events:?}");

@@ -36,6 +36,7 @@ fn notice(spread: Option<Vec<SpreadTier>>, margin: Option<Vec<Tier>>, markup: Op
         min_level_distance_bps: None,
         contracts: None,
         guaranteed_stop: None,
+        sources: None,
     }
 }
 

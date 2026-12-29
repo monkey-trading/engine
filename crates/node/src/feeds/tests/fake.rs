@@ -8,6 +8,7 @@ use engine_core::Engine;
 use engine_core::auth::ClientAuth;
 use engine_core::command::{AdminCommand, Command, Sequenced};
 use engine_core::event::Event;
+use engine_core::market::ListedSource;
 use engine_core::price::SourceQuote;
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::{MarketId, Millis};
@@ -24,7 +25,7 @@ use crate::config::{Venue, VenueConnection, VenueSymbol};
 use crate::feeds::kraken;
 use crate::feeds::venue::{self, Credentials, Timing};
 use crate::sequencer::{Query, Request};
-use crate::test_support::{Alert, dev_config};
+use crate::test_support::{Alert, dev_config, listed_at};
 
 /// How long a test waits for anything before failing, so a broken feed never hangs the suite.
 pub const WAIT: Duration = Duration::from_secs(5);
@@ -55,7 +56,7 @@ impl FakeEngine {
             assert!(!events.iter().any(|e| matches!(e, Event::AdminRejected { .. })), "{events:?}");
         }
         for market in dev_config().genesis.markets {
-            fake.apply(Command::Admin(AdminCommand::UpsertMarket(market)));
+            fake.apply(Command::Admin(AdminCommand::UpsertMarket(listed_at(market, ProtocolVersion::V23))));
         }
         fake
     }
@@ -76,6 +77,33 @@ impl FakeEngine {
     /// Runs a query against the engine as it stands.
     pub fn answer(&self, query: Query) {
         query(&self.engine);
+    }
+
+    /// This engine with `market`'s listing naming `sources`, as a listing from `V122` names them, written into its
+    /// state, since the version it runs under takes no listing that names any.
+    pub fn naming(self, market: MarketId, sources: &[ListedSource]) -> Self {
+        let sources = serde_json::to_value(sources).expect("sources encode");
+        self.patched(|state| state["markets"][market.to_string()]["spec"]["sources"] = sources)
+    }
+
+    /// This engine with its state as `patch` writes it, for what the version it runs under cannot reach: a notice or
+    /// a passed vote's change naming sources, or a later version and time.
+    pub fn patched(self, patch: impl FnOnce(&mut serde_json::Value)) -> Self {
+        let mut state = serde_json::to_value(&self.engine).expect("the engine encodes");
+        patch(&mut state);
+        let mut engine: Engine = serde_json::from_value(state).expect("the engine decodes");
+        engine.restore_indexes();
+        FakeEngine { engine, ..self }
+    }
+
+    /// The engine's sequenced time.
+    pub fn now(&self) -> Millis {
+        self.engine.now()
+    }
+
+    /// `market`'s current listing.
+    pub fn market(&self, market: MarketId) -> engine_core::market::MarketSpec {
+        self.engine.markets()[&market].spec.clone()
     }
 }
 

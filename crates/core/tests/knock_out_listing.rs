@@ -1,15 +1,17 @@
-//! Knock-out listings after `V103`: a new knock-out market takes its underlying's futures state, and the account
-//! read states the leverage a knock-out reaches at the account's tier.
+//! Knock-out listings after `V103`: a new knock-out market takes its underlying's futures state, one off its
+//! underlying's terms is refused naming them as its version does, and the account read states the leverage a
+//! knock-out reaches at the account's tier.
 
 mod common;
 
 use common::f;
-use common::knock_out::{BULL, FUT, ROLL_AFTER_MS, funded, knock_out_of};
+use common::knock_out::{BULL, FUT, ROLL_AFTER_MS, funded, funded_at, knock_out_of};
 use engine_core::command::{AdminCommand, Command};
 use engine_core::event::Event;
 use engine_core::knock_out::KnockOutDirection;
 use engine_core::operator_bounds::NOTICE_MS;
 use engine_core::price::SourceQuote;
+use engine_core::protocol::ProtocolVersion;
 
 #[test]
 fn a_knock_out_listed_after_a_roll_starts_from_its_underlyings_futures_state() {
@@ -106,4 +108,33 @@ fn a_knock_out_listed_before_its_version_keeps_its_own_operator_floor_when_the_v
     let kept = &h.engine.markets()[&BULL].stress;
     assert_eq!((kept.floor, kept.floor_set_at), (own.floor, own.floor_set_at));
     assert_eq!(h.engine.markets()[&common::BTC].stress.floor, 0, "the underlying's floor is not the knock-out's");
+}
+
+/// A knock-out listing off its underlying's terms is refused naming them: from `V122` its sources among them, and
+/// before it in the words the logs of those versions carry, which a replay of them must give again.
+#[test]
+fn a_knock_out_listing_off_its_underlyings_terms_is_refused_in_its_versions_words() {
+    for (version, terms) in [
+        (ProtocolVersion::V121, "minimum level distance and guaranteed-stop terms"),
+        (ProtocolVersion::LATEST, "minimum level distance, guaranteed-stop terms and sources"),
+    ] {
+        let (mut h, _) = funded_at(version);
+        let fut = h.engine.markets()[&FUT].spec.clone();
+        let mut bear = knock_out_of(&fut, 23, "US500-BEAR", KnockOutDirection::Bear);
+        bear.price_rules.max_age_ms += 1;
+        let ceiling = h.engine.close_spread_ceilings().expect("adopted")[&FUT];
+        h.operator_admin(AdminCommand::AdoptCloseSpreadCeiling {
+            market: 23,
+            max_close_spread_bps: ceiling,
+            effective_at: h.ts + NOTICE_MS,
+            listing: Some(bear.clone()),
+        });
+        h.advance(NOTICE_MS + 1);
+        let reason = format!(
+            "a knock-out market takes its underlying's schedule, price rules, quote currency, financing, contracts, \
+             spread bands, {terms}"
+        );
+        let events = h.operate(AdminCommand::UpsertMarket(bear));
+        assert!(events.contains(&Event::AdminRejected { reason }), "{version:?}: {events:?}");
+    }
 }

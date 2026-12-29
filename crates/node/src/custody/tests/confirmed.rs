@@ -16,7 +16,7 @@ use crate::custody::quorum::Quorum;
 use crate::custody::stall::PollError;
 use crate::custody::tests::fakes::*;
 use crate::sequencer::Request;
-use crate::test_support::dev_config;
+use crate::test_support::{dev_config, listed_at};
 
 mod episodes;
 mod frozen;
@@ -484,7 +484,8 @@ fn withdraw(amount: &str) -> Command {
 async fn configure_trading(node: &Node) {
     let cfg = dev_config();
     node.submit(Command::Admin(AdminCommand::SetParams(cfg.genesis.params))).await;
-    node.submit(Command::Admin(AdminCommand::UpsertMarket(cfg.genesis.markets[0].clone()))).await;
+    let btc = listed_at(cfg.genesis.markets[0].clone(), node.read(|engine| engine.protocol_version()).await);
+    node.submit(Command::Admin(AdminCommand::UpsertMarket(btc))).await;
     node.submit(Command::HouseCapital { amount: usdc("1000000"), chain_ref: "scenario-house".into() }).await;
 }
 

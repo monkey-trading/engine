@@ -8,8 +8,7 @@ use engine_core::{Engine, Fixed};
 use super::ladder::largest;
 use super::ladder_tests::{BTC, ETH, apply, deposit, fills, order, price, read};
 use super::tests::{T0, prices};
-use crate::sequencer::genesis_commands;
-use crate::test_support::dev_config;
+use crate::test_support::{dev_config, genesis_commands_at};
 
 const HEDGED: AccountId = AccountId([13; 20]);
 
@@ -25,7 +24,8 @@ fn engine() -> Engine {
         AdminCommand::ActivateProtocol { version: ProtocolVersion::V23 },
     ];
     let commands =
-        activation.into_iter().map(Command::Admin).chain(genesis_commands(&cfg.genesis)).chain([prices(100_000)]);
+        activation.into_iter().map(Command::Admin).chain(genesis_commands_at(&cfg.genesis, ProtocolVersion::V23));
+    let commands = commands.chain([prices(100_000)]);
     let mut engine = Engine::new();
     for (seq, cmd) in commands.enumerate() {
         engine.apply(&Sequenced { seq: seq as u64, ts: T0, cmd }).unwrap();

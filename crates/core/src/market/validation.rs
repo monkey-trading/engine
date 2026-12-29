@@ -26,6 +26,7 @@ impl MarketSpec {
     /// - an option part `OptionSpec::validate` refuses, or a binary part `BinarySpec::validate` refuses
     /// - an option series or binary that is also a knock-out market, or names a guaranteed-stop spec, or a market
     ///   that is both an option series and a binary
+    /// - sources `MarketSpec::validate_sources` refuses
     pub fn validate(&self) -> Result<(), String> {
         if self.symbol.is_empty() {
             return Err("symbol is empty".into());
@@ -87,6 +88,7 @@ impl MarketSpec {
         if let Some(spec) = &self.guaranteed_stop {
             spec.validate()?;
         }
-        validate_contracts(&self.contracts)
+        validate_contracts(&self.contracts)?;
+        self.validate_sources()
     }
 }

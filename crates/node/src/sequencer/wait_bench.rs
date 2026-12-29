@@ -23,7 +23,9 @@ use crate::sequencer::pipeline::Batch;
 use crate::sequencer::resting_bench;
 use crate::sequencer::{Sequencer, SequencerConfig};
 use crate::tee::EnclaveKey;
-use crate::test_support::{dev_config, empty_custody_frontier, sample_around, scratch_dir, sequencer_config};
+use crate::test_support::{
+    dev_config, empty_custody_frontier, sample_around, scratch_dir, sequencer_config, sources_of,
+};
 
 mod clean;
 mod mass;
@@ -128,8 +130,7 @@ impl Rig {
     pub(super) fn price(&self, step: u32) -> Command {
         let mid = Fixed::from_int(100_000 + i64::from(step % 2));
         let ts = self.clock.as_ref().now_ms();
-        let quotes =
-            ["venue-a", "venue-b"].map(|source| SourceQuote { source: source.into(), mid, ts, contract: None });
+        let quotes = sources_of(1).map(|source| SourceQuote { source: source.into(), mid, ts, contract: None });
         Command::Prices { market: 1, quotes: quotes.to_vec() }
     }
 }
@@ -373,7 +374,7 @@ pub(super) fn hold_price_wait(mut rig: Rig) {
     let prices: Vec<Command> = (0..PRICES as u32)
         .map(|step| {
             let mid = Fixed::from_int(100_000 + i64::from(step % 2));
-            let quotes = ["venue-a", "venue-b"].map(|source| SourceQuote {
+            let quotes = sources_of(1).map(|source| SourceQuote {
                 source: source.into(),
                 mid,
                 ts: clock.inner.now_ms(),

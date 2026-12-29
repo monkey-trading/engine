@@ -144,6 +144,7 @@ fn doubled_bands_and_a_lowered_ceiling_each_re_key_the_levels_they_bring_into_re
         contracts: None,
         effective_at: doubled_at,
         guaranteed_stop: None,
+        sources: None,
     };
     assert!(h.operate(AdminCommand::AnnounceListing { market: BTC, notice }).contains(&Event::AdminApplied));
     let lowered_at = doubled_at + DAY_MS;

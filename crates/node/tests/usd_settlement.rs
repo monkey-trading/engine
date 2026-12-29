@@ -98,11 +98,10 @@ impl DevNode {
         self.engine.apply(&Sequenced { seq, ts: self.ts, cmd }).expect("in sequence")
     }
 
-    /// Three mock venues quoting `mid` now.
+    /// Each source the market's listing names quoting `mid` now.
     fn price(&mut self, market: MarketId, mid: &str) {
-        let quotes = ["mock-a", "mock-b", "mock-c"]
-            .into_iter()
-            .map(|source| SourceQuote { source: source.into(), mid: f(mid), ts: self.ts, contract: None })
+        let quotes = (self.engine.markets()[&market].spec.sources.iter())
+            .map(|source| SourceQuote { source: source.name.clone(), mid: f(mid), ts: self.ts, contract: None })
             .collect();
         self.apply(Command::Prices { market, quotes });
     }

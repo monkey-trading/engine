@@ -12,12 +12,10 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use chrono::DateTime;
 use engine_core::Fixed;
 use engine_core::close_spread::CloseSpreadCeiling;
 use engine_core::command::Command;
 use engine_core::event::{Event, Reject};
-use engine_core::futures::FuturesContract;
 use engine_core::market::MarketSpec;
 use engine_core::price::PriceError;
 use engine_core::types::{MarketId, Millis};
@@ -26,9 +24,9 @@ use tokio::time::{Instant, sleep, timeout};
 
 use crate::clock::now_ms;
 use crate::config::{Genesis, Venue, VenueConnection, VenueSymbol};
-use crate::feeds::tests::cme_support::{Answer, CLIENT_ID, CLIENT_SECRET, CmeStandIn, key};
+use crate::feeds::tests::cme_support::{Answer, CLIENT_ID, CLIENT_SECRET, CmeStandIn, from_cme_and_massive, key};
 use crate::feeds::tests::fake::{WAIT, fake_sequencer, fast, listen, next_alert};
-use crate::feeds::tests::rwa_support::{Applied, TlsFront, around_the_clock, listing, wait_for};
+use crate::feeds::tests::rwa_support::{Applied, TlsFront, around_the_clock, contract, listing, wait_for};
 use crate::feeds::tests::scenario::Node;
 use crate::feeds::tests::vendors::{KEY, Prices, serve_massive};
 use crate::feeds::venue::{self, Credentials, Timing};
@@ -259,6 +257,7 @@ async fn dev_scenario_cme_feeds() {
     let start = now_ms();
     let contracts = vec![contract("ESZ6", start - 86_400_000), contract("ESH7", start + 86_400_000)];
     let us500 = MarketSpec { schedule: around_the_clock(None), contracts, ..listing(US500) };
+    let us500 = from_cme_and_massive(us500);
     assert_eq!(us500.price_rules.min_sources, 2, "priced from two sources");
     let mut node = Node::boot("cme", &genesis(us500)).await;
     let applied = node.record();
@@ -443,7 +442,8 @@ async fn start_massive(node: &Node, tls: &TlsFront) -> Vec<AbortHandle> {
 fn closed_us500() -> MarketSpec {
     let now = now_ms();
     let schedule = around_the_clock(Some((now - 60_000, now + 3_600_000)));
-    MarketSpec { schedule, contracts: vec![contract("ESZ6", now - 86_400_000)], ..listing(US500) }
+    let us500 = MarketSpec { schedule, contracts: vec![contract("ESZ6", now - 86_400_000)], ..listing(US500) };
+    from_cme_and_massive(us500)
 }
 
 /// The dev genesis's crypto markets and `us500`.
@@ -454,11 +454,6 @@ fn genesis(us500: MarketSpec) -> Genesis {
     genesis.close_spread_ceilings.push(CloseSpreadCeiling { market: US500, max_close_spread_bps: 30 });
     genesis.markets.push(us500);
     genesis
-}
-
-/// A contract rolling in at `from`.
-fn contract(name: &str, from: Millis) -> FuturesContract {
-    FuturesContract { contract: name.into(), from: DateTime::from_timestamp_millis(from).expect("in range") }
 }
 
 /// Buys US 500 and checks it fills at the index of both sources' mids.

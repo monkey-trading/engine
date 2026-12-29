@@ -14,7 +14,9 @@ use tracing::{error, info, warn};
 
 use crate::config::Genesis;
 use crate::sequencer::Sequencer;
-use crate::sequencer::genesis::{GENESIS_REF, carried_genesis_commands, check_carried_genesis_at, is_carry_part};
+use crate::sequencer::genesis::{
+    GENESIS_REF, carried_genesis_commands, check_carried_genesis_at, is_carry_part, listed_under,
+};
 use crate::trusted_time::Sample;
 
 /// The version the node records the config's sub-account factory under: from it a sub-account's volume tier,
@@ -307,7 +309,7 @@ impl Sequencer {
             cmds.retain(|cmd| !matches!(cmd, Command::Admin(AdminCommand::InitNotes(_))));
         }
         check_carried_genesis_at(&self.client_auth, self.operator, cmds.clone(), 0)?;
-        self.sequence_required("genesis", cmds)
+        self.sequence_required("genesis", listed_under(self.queued_version(), cmds))
     }
 
     /// The protocol version in force once the required commands queued so far have applied.

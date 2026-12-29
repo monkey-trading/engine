@@ -7,7 +7,6 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use engine_core::close_spread::CloseSpreadCeiling;
 use engine_core::command::Command;
 use engine_core::event::Event;
 use engine_core::futures::FuturesContract;
@@ -19,14 +18,15 @@ use tokio::sync::mpsc;
 use tokio::time::timeout;
 
 use crate::clock::now_ms;
-use crate::config::{Genesis, Venue, VenueConnection, VenueSymbol};
+use crate::config::{Venue, VenueConnection, VenueSymbol};
 use crate::feeds::tests::fake::{
     accept, bitstamp_book, fast, kraken_book, listen, next_alert, next_text, rfc3339, send, stream,
 };
-use crate::feeds::tests::rwa_support::{around_the_clock, commands, events_of, listing, priced, wait_for};
+use crate::feeds::tests::hours_support::{genesis, listing, venues};
+use crate::feeds::tests::rwa_support::{around_the_clock, commands, events_of, priced, wait_for};
 use crate::feeds::tests::scenario::Node;
 use crate::feeds::venue::{self, Credentials, Timing, tls_config};
-use crate::test_support::{Alert, LOADED_WAIT, capture_alerts, dev_config};
+use crate::test_support::{Alert, LOADED_WAIT, capture_alerts, listed_at};
 
 const US500: MarketId = 20;
 const AAPL: MarketId = 40;
@@ -177,10 +177,11 @@ async fn contracts_the_market_does_not_take_are_held_back_without_an_alert() {
             FuturesContract { contract: "ESH7".into(), from: utc(roll_at) },
             FuturesContract { contract: "ESM7".into(), from: utc(start + 2 * LATER_MS) },
         ];
-        MarketSpec { schedule: around_the_clock(None), contracts, ..listing(US500) }
+        venues(MarketSpec { schedule: around_the_clock(None), contracts, ..listing(US500) })
     };
-    let node =
-        Node::boot_at("roll", &genesis(vec![listing(AAPL), futures(start + LATER_MS)]), BEFORE_CONTRACT_NOTICE).await;
+    // The node sequences the genesis as its version takes it; a relisting under that version names no sources.
+    let genesis = genesis(vec![listing(AAPL), futures(start + LATER_MS)]);
+    let node = Node::boot_at("roll", &genesis, BEFORE_CONTRACT_NOTICE).await;
     let applied = node.record();
     let symbols = [(US500, "ESZ6", Some("ESZ6")), (US500, "ESH7", Some("ESH7")), (US500, "ESM7", Some("ESM7"))];
     start_venue(&node, Venue::Kraken, &symbols).await;
@@ -198,7 +199,7 @@ async fn contracts_the_market_does_not_take_are_held_back_without_an_alert() {
     // quoted June, which nothing sequenced before the roll, no later command quotes December. The
     // waits are for those events, not for a time: they end when they happen, and the ceiling only
     // bounds a hang.
-    node.relist(futures(now_ms() + 500)).await;
+    node.relist(listed_at(futures(now_ms() + 500), BEFORE_CONTRACT_NOTICE)).await;
     let rolled = || {
         commands(&applied)
             .iter()
@@ -240,7 +241,7 @@ async fn a_contract_the_listing_does_not_name_is_alerted_once_and_held_back() {
     let start = now_ms();
     let utc = |ts: Millis| DateTime::<Utc>::from_timestamp_millis(ts).expect("in range");
     let contracts = vec![FuturesContract { contract: "ESZ6".into(), from: utc(start - 86_400_000) }];
-    let us500 = MarketSpec { schedule: around_the_clock(None), contracts, ..listing(US500) };
+    let us500 = venues(MarketSpec { schedule: around_the_clock(None), contracts, ..listing(US500) });
     let node = Node::boot("unnamed", &genesis(vec![listing(AAPL), us500])).await;
     let applied = node.record();
     // The venue quotes December only; the config also names a contract the listing does not.
@@ -373,9 +374,13 @@ async fn deadline_runs_from_the_open(venue: Venue) {
 #[tokio::test]
 async fn a_connection_that_quoted_and_then_goes_silent_after_the_open_is_replaced_within_a_deadline() {
     let (_guard, mut alerts) = capture_alerts();
-    let open_all = || MarketSpec { schedule: around_the_clock(None), ..listing(AAPL) };
-    let closed = |until| MarketSpec { schedule: around_the_clock(Some((now_ms() - 60_000, until))), ..listing(AAPL) };
-    let node = Node::boot_at("quoted-then-silent", &genesis(vec![open_all()]), BEFORE_CALENDAR_NOTICE).await;
+    // The node sequences the genesis as its version takes it; a relisting under that version names no sources.
+    let open_all = MarketSpec { schedule: around_the_clock(None), ..listing(AAPL) };
+    let closed = |until| {
+        let closed = MarketSpec { schedule: around_the_clock(Some((now_ms() - 60_000, until))), ..listing(AAPL) };
+        listed_at(closed, BEFORE_CALENDAR_NOTICE)
+    };
+    let node = Node::boot_at("quoted-then-silent", &genesis(vec![open_all]), BEFORE_CALENDAR_NOTICE).await;
     let applied = node.record();
     let (listener, url) = listen().await;
     start_feed_timed(&node, Venue::Alpaca, &[(AAPL, "AAPL", None)], &url, PINGING);
@@ -413,19 +418,6 @@ async fn a_connection_that_quoted_and_then_goes_silent_after_the_open_is_replace
 }
 
 // ── Helpers ──
-
-/// The dev genesis's crypto markets and `markets`.
-pub(super) fn genesis(markets: Vec<MarketSpec>) -> Genesis {
-    let mut genesis = dev_config().genesis;
-    genesis.markets.retain(|market| [1, 2].contains(&market.id));
-    genesis.close_spread_ceilings.retain(|ceiling| [1, 2].contains(&ceiling.market));
-    // Every listed market takes a ceiling, or the genesis registry refuses to install.
-    genesis
-        .close_spread_ceilings
-        .extend(markets.iter().map(|market| CloseSpreadCeiling { market: market.id, max_close_spread_bps: 30 }));
-    genesis.markets.extend(markets);
-    genesis
-}
 
 /// Starts a loopback `venue` quoting each symbol every 20ms, stamped now, and its feed into `node`.
 async fn start_venue(node: &Node, venue: Venue, symbols: &[(MarketId, &str, Option<&str>)]) {

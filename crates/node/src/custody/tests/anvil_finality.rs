@@ -21,6 +21,7 @@ use crate::custody::evm::{DepositWatcher, VaultReader};
 use crate::custody::quorum::Quorum;
 use crate::custody::tests::fakes::{Logs, Node, usdc};
 use crate::sequencer::Request;
+use crate::test_support::sources_of;
 
 #[tokio::test]
 #[ignore = "run by scripts/dev-deposit-finality.sh with its private Anvil fixture"]
@@ -56,7 +57,9 @@ async fn anvil_confirmation_finality_scenario() {
     let mut watcher = DepositWatcher::start_unscreened(quorum, &evm, cfg.custody.chain_id, vault, None).unwrap();
     let dev = crate::test_support::dev_config();
     node.submit(Command::Admin(AdminCommand::SetParams(dev.genesis.params))).await;
-    node.submit(Command::Admin(AdminCommand::UpsertMarket(dev.genesis.markets[0].clone()))).await;
+    let version = node.read(|engine| engine.protocol_version()).await;
+    let btc = crate::test_support::listed_at(dev.genesis.markets[0].clone(), version);
+    node.submit(Command::Admin(AdminCommand::UpsertMarket(btc))).await;
     cast(&rpc, &["send", &cfg.custody.vault, "depositToHouse(uint256)", "1000000000", "--private-key", &key, "--json"])
         .await;
     deposit(&rpc, &cfg.custody.vault, &key, trader, "50000000").await;
@@ -71,7 +74,7 @@ async fn anvil_confirmation_finality_scenario() {
     let now = node.read(|e| e.now()).await;
     node.submit(Command::Prices {
         market: 1,
-        quotes: ["a", "b"]
+        quotes: sources_of(1)
             .map(|source| SourceQuote { source: source.into(), mid: usdc("100"), ts: now, contract: None })
             .to_vec(),
     })

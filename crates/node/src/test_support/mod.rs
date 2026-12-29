@@ -15,6 +15,7 @@ mod promoted;
 mod readers;
 mod rewrite;
 mod scratch;
+mod sources;
 mod staking_rpc;
 mod waits;
 pub use alerts::{
@@ -43,6 +44,7 @@ pub use rewrite::{
     swap_seals_for_signer_entries, unprefixed, upper_case, upper_case_seal,
 };
 pub use scratch::{keep_scratch, scratch_dir, scratch_path};
+pub use sources::{genesis_commands_at, listed_at, sources_of};
 pub use staking_rpc::staking_rpc;
 pub use waits::*;
 

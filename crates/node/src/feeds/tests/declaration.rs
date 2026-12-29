@@ -9,7 +9,7 @@ use engine_core::market::MarketSpec;
 
 use crate::clock::now_ms;
 use crate::clock::test_clock::TestClock;
-use crate::feeds::tests::hours::genesis;
+use crate::feeds::tests::hours_support::genesis;
 use crate::feeds::tests::rwa_support::{around_the_clock, events_of, listing};
 use crate::feeds::tests::scenario::Node;
 

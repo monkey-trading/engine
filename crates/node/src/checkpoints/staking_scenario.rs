@@ -33,7 +33,7 @@ use tower::ServiceExt;
 
 use crate::clock::Clock;
 use crate::sequencer::{Request, replay_path};
-use crate::test_support::sample_around;
+use crate::test_support::{sample_around, sources_of};
 
 use scenario::Scenario;
 
@@ -260,7 +260,7 @@ impl Scenario {
     async fn round_trips(&self, trades: &[(AccountId, &str)], from: &str, to: &str, open: Side, close: Side) {
         for (mid, side) in [(from, open), (to, close)] {
             let ts = self.clock.now_ms();
-            let quotes = ["a", "b"].map(|source| SourceQuote {
+            let quotes = sources_of(1).map(|source| SourceQuote {
                 source: source.into(),
                 mid: mid.parse().unwrap(),
                 ts,

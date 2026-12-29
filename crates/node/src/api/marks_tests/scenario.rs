@@ -22,7 +22,7 @@ use crate::config::{
 };
 use crate::history::marks::store::Store;
 use crate::history::marks::{Keys, Retentions, run, sources};
-use crate::test_support::{TestSequencer, dev_config, scratch_dir, wait_for};
+use crate::test_support::{TestSequencer, dev_config, scratch_dir, sources_of, wait_for};
 
 /// Tuesday 2026-10-20 19:50 UTC, ten minutes before the US share session's close, when every market is open.
 const NOW: i64 = 1_792_525_800_000;
@@ -36,7 +36,7 @@ const BASIS: i64 = 7;
 
 /// Three fresh venue quotes for `market` at `ts`, which the engine's median takes.
 fn prices(market: u32, ts: i64, mid: &str) -> engine_core::command::Command {
-    let quotes = ["mock-a", "mock-b", "mock-c"]
+    let quotes = sources_of(market)
         .iter()
         .map(|source| engine_core::price::SourceQuote {
             source: (*source).to_owned(),
@@ -268,6 +268,10 @@ async fn dev_scenario_every_market_class_backfills_from_its_provider_and_states_
         engine_core::futures::FuturesContract { contract: "ESU6".into(), from: from(NOW - 90 * DAY) },
         engine_core::futures::FuturesContract { contract: "ESZ6".into(), from: from(ROLL_AT) },
     ];
+    // Each of its sources quotes both under their codes.
+    for source in &mut us500.sources {
+        source.contracts = ["ESU6", "ESZ6"].map(|code| (code.to_owned(), code.to_owned())).into();
+    }
     let clock = Arc::new(TestClock::at(NOW));
     let mut node = TestSequencer::start_listing(&scratch_dir("marks-scenario-log"), 1024, clock.clone(), genesis);
     let store = Store::open_in(&scratch_dir("marks-scenario-cache"), Retentions::defaults(), [0x42; 32]).unwrap();

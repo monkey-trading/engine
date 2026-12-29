@@ -18,6 +18,15 @@ sol! {
 /// the log consumed it to: the vault's deposit counter at the finalised custody frontier's block, every other source at
 /// the completed staking scan frontier's. Returns each source's count, in the digest's order.
 pub(super) async fn assert_counted(chain: &Chain, node: &Node, sources: &[InputSource]) -> Vec<(InputSource, u64)> {
+    // A scan completes past an event only after the command that mirrors it, and only once the node's clock reaches
+    // its block's time: wait for the frontier the counts are read at to reach every event the log has consumed.
+    node.wait("the staking scan to complete past every mirrored event", |engine| {
+        engine.staking().is_some_and(|staking| {
+            let completed = staking.completed_through.map(|checkpoint| checkpoint.block);
+            staking.mirrored_through.is_none_or(|mirrored| completed.is_some_and(|block| block >= mirrored))
+        })
+    })
+    .await;
     let (counters, custody, scanned) = node
         .query(|engine| {
             let scanned = engine.staking().and_then(|staking| staking.completed_through);

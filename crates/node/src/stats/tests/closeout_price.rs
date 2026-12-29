@@ -147,7 +147,9 @@ fn usd_jpy(side: Side) -> Rig {
     let production = include_str!("../../../../../config/production-genesis.toml");
     let genesis: toml::Table = toml::from_str(production).unwrap();
     let listing = genesis["genesis"]["markets"].as_array().unwrap().iter().find(|m| m["id"].as_integer() == Some(12));
-    let spec: engine_core::market::MarketSpec = listing.unwrap().clone().try_into().unwrap();
+    let mut spec: engine_core::market::MarketSpec = listing.unwrap().clone().try_into().unwrap();
+    // The rig runs the legacy rules, under which a listing names no sources.
+    spec.sources.clear();
     let mut rig = Rig::new();
     let operator = dev_config().operator().unwrap();
     let key = k256::ecdsa::SigningKey::from_slice(&[0x42; 32]).unwrap();

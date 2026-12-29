@@ -33,7 +33,7 @@ use crate::log::LogEntry;
 use crate::sequencer::fixture_tests::replay_trusted as replay;
 use crate::sequencer::{Sequencer, SequencerConfig};
 use crate::tee::{AttestationBundle, EnclaveKey, MockAttestor, attest_bundle};
-use crate::test_support::{dev_config, log_entries, sample_around, scratch_dir, sequencer_config};
+use crate::test_support::{dev_config, log_entries, sample_around, scratch_dir, sequencer_config, sources_of};
 
 /// Commands between checkpoints.
 const CHECKPOINT_EVERY: u64 = 100;
@@ -367,7 +367,7 @@ impl Node {
     /// Prices BTC at `mid` from two venues, stamped now.
     pub(super) async fn price_btc(&self, mid: &str) {
         let ts = self.stamps.now_ms();
-        let quotes = ["a", "b"]
+        let quotes = sources_of(1)
             .map(|venue| SourceQuote { source: venue.into(), mid: mid.parse().unwrap(), ts, contract: None })
             .to_vec();
         self.state.submit(Command::Prices { market: 1, quotes }).await.expect("the sequencer is running");

@@ -16,7 +16,7 @@ use engine_core::types::MarketId;
 
 use crate::clock::test_clock::TestClock;
 use crate::sequencer::genesis_commands;
-use crate::test_support::{TestSequencer, dev_config};
+use crate::test_support::{TestSequencer, dev_config, sources_of};
 
 /// A dev-genesis sequencer on a clock the test moves, so mark samples land in distinct buckets.
 /// The clock starts on a minute boundary: which minute a sample lands in never depends on when
@@ -29,7 +29,7 @@ fn priced_node(dir: &std::path::Path) -> (TestSequencer, Arc<TestClock>) {
 
 /// Three fresh venue quotes for `market` at the clock's time, which the engine's median takes.
 fn prices(market: MarketId, ts: i64, mid: &str) -> Command {
-    let quotes = ["mock-a", "mock-b", "mock-c"]
+    let quotes = sources_of(market)
         .iter()
         .map(|source| SourceQuote { source: source.to_string(), mid: mid.parse().unwrap(), ts, contract: None })
         .collect();

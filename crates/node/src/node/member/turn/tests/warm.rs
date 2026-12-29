@@ -93,8 +93,8 @@ async fn a_keyed_feed_opens_at_the_turn_and_a_keyless_one_in_the_warm_window() {
     let mut tasks = tokio::task::JoinSet::new();
     let clock: Arc<dyn crate::clock::Clock> = Arc::new(crate::clock::SystemClock);
     let sampled = tokio::sync::watch::channel(Some(crate::test_support::sample_around(clock.as_ref()))).1;
-    price_feeds::start(&mut tasks, live, (fixture.cfg.feeds.clone(), &delivered), &tx, &status, (&clock, &sampled))
-        .unwrap();
+    let feeds = (fixture.cfg.feeds.clone(), &delivered, Default::default());
+    price_feeds::start(&mut tasks, live, feeds, &tx, &status, (&clock, &sampled)).unwrap();
     let _keyed_connection = accept(&keyed).await;
     assert!(
         timeout(Duration::from_millis(500), keyless.accept()).await.is_err(),

@@ -18,7 +18,7 @@ use engine_core::types::MarketId;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-use crate::feeds::venue::{Pending, VenueFeed};
+use crate::feeds::venue::{Listings, Pending, VenueFeed};
 
 /// When a feed's quotes go to the sequencer, and the markets' hours it starts from.
 #[derive(Clone, Debug)]
@@ -27,22 +27,28 @@ pub struct Held {
     pub live: watch::Receiver<bool>,
     /// Each market's trading hours, as the engine last held them; empty for none known.
     pub hours: Arc<BTreeMap<MarketId, Schedule>>,
+    /// Each market's sources, as the engine last held them, which the feed holds its symbols to before the engine
+    /// first answers and again as it goes live (`sources`); empty for none known.
+    pub listings: watch::Receiver<Arc<Listings>>,
 }
 
 impl Held {
     /// A feed its node starts: live from the outset, with no hours known until the engine answers.
     pub fn never() -> Self {
-        Self { live: watch::channel(true).1, hours: Arc::default() }
+        Self { live: watch::channel(true).1, hours: Arc::default(), listings: watch::channel(Arc::default()).1 }
     }
 }
 
 impl VenueFeed {
-    /// This feed, holding its quotes back as `held` says, with its markets' hours. One held back from the
-    /// outset is holding before any connection opens, so its going live restarts its counts however its
-    /// attempts went meanwhile.
+    /// This feed, holding its quotes back as `held` says, with its markets' hours, and each symbol held to the sources
+    /// its market's listing names (`judge_sources`). One held back from the outset is holding before any connection
+    /// opens, so its going live restarts its counts however its attempts went meanwhile.
     pub(super) fn held_back_by(self, held: Held) -> Self {
         let holding = !*held.live.borrow();
-        Self { live: held.live, schedules: held.hours, holding, ..self }
+        let mut feed = Self { live: held.live, schedules: held.hours, listings: held.listings, holding, ..self };
+        let listings = feed.listings.borrow().clone();
+        feed.judge_sources(&listings);
+        feed
     }
 
     /// Whether the switch lets the feed's quotes through.
@@ -62,6 +68,9 @@ impl VenueFeed {
             return Ok(true);
         }
         if std::mem::take(&mut self.holding) {
+            // The node it goes live for gives the sources its engine names, which its first quotes are held to.
+            let listings = self.listings.borrow().clone();
+            self.judge_sources(&listings);
             let now = Instant::now();
             self.last_quote.values_mut().for_each(|at| *at = now);
             self.connected_afresh();

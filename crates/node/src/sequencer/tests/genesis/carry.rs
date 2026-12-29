@@ -106,8 +106,7 @@ fn a_log_that_carried_stakes_before_v93_still_matches_its_genesis_under_the_late
     let replayed = replay_trusted(&entries).unwrap();
     let (cfg, operator) = (dev_config(), dev_config().operator().unwrap());
     let ceilings = cfg.genesis.close_spread_ceilings;
-    let notional = cfg.genesis.params.toxicity.notional;
-    let genesis: Vec<_> =
-        replayed.genesis.as_config(notional, &ceilings).into_iter().filter(|cmd| !is_carry_part(cmd)).collect();
+    let restated = crate::sequencer::fixture_tests::finished_genesis_under(&entries, &ceilings);
+    let genesis: Vec<_> = restated.into_iter().filter(|cmd| !is_carry_part(cmd)).collect();
     replayed.genesis.ensure_matches(&genesis, &ceilings, &signed(31_337), operator).unwrap();
 }

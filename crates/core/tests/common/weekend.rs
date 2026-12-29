@@ -17,6 +17,7 @@ use engine_core::types::{AssetClass, MarketId, Millis};
 use engine_core::volume_tier::{VolumeTier, launch_volume_tiers};
 
 use crate::common::close_spread::{attest, ceilings, evidence, fund, source_key};
+use crate::common::genesis::sourced;
 use crate::common::spreads::tenths;
 use crate::common::toxicity::v54_params;
 use crate::common::{
@@ -141,9 +142,9 @@ pub fn genesis_listing(
     // From `V79` every listing names a minimum level distance: each market's close-spread ceiling.
     let ceiling =
         |id: MarketId| CLOSE_SPREAD_CEILINGS.iter().find(|(market, _)| *market == id).map_or(25, |(_, bps)| *bps);
-    let listed = |spec: MarketSpec| MarketSpec {
-        min_level_distance_bps: (version >= ProtocolVersion::V79).then(|| ceiling(spec.id)),
-        ..spec
+    let listed = |spec: MarketSpec| {
+        let min_level_distance_bps = (version >= ProtocolVersion::V79).then(|| ceiling(spec.id));
+        sourced(MarketSpec { min_level_distance_bps, ..spec }, version)
     };
     for (id, symbol, class, schedule, margin) in [
         (BTC, "BTC-USD", AssetClass::Crypto, Schedule::AlwaysOpen, 1_000),

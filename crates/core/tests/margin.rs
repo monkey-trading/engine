@@ -271,7 +271,7 @@ fn a_listing_before_any_parameters_is_applied_without_a_close_out_check() {
             ..operator()
         }),
         AdminCommand::ActivateProtocol { version: ProtocolVersion::LATEST },
-        AdminCommand::UpsertMarket(btc),
+        AdminCommand::UpsertMarket(common::genesis::sourced(btc, ProtocolVersion::LATEST)),
     ];
     for (seq, cmd) in (0..).zip(cmds) {
         let ev = engine.apply(&Sequenced { seq, ts: 0, cmd: Command::Admin(cmd) }).unwrap();

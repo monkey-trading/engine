@@ -17,7 +17,7 @@ use engine_core::close_spread::CloseSpreadCeiling;
 use engine_core::command::{AdminCommand, Command};
 use engine_core::event::Event;
 use engine_core::listing_bounds::ListingNotice;
-use engine_core::market::{MAX_LISTED_MARKETS, MarketSpec};
+use engine_core::market::{ListedSource, MAX_LISTED_MARKETS, MarketSpec};
 use engine_core::operator_bounds::{NOTICE_MS, ParamsNotice};
 use engine_core::params::ProtocolParams;
 use engine_core::portfolio::{GroupMember, OffsetGroup, PortfolioGrid};
@@ -25,7 +25,7 @@ use engine_core::price::SourceQuote;
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::{MarketId, Millis};
 
-use crate::common::at_caps::{calendar_at_caps, contracts, margin_bands, spread_bands};
+use crate::common::at_caps::{calendar_at_caps, contracts, margin_bands, source_name, sources, spread_bands};
 use crate::common::close_spread::{ceilings, source_key};
 use crate::common::session_keys::HOUR_MS;
 use crate::common::{AAPL, BTC, CHAIN_ID, ETH, Harness, VAULT, f};
@@ -93,6 +93,8 @@ pub fn build() -> State {
             spec.schedule = calendar_at_caps();
             spec.contracts = contracts(MAX_FUTURES_CONTRACTS);
         }
+        // The sources `quote_all` quotes from, each mapping every contract.
+        spec.sources = sources(&spec.contracts);
         h.operator_admin(AdminCommand::UpsertMarket(spec));
     }
     let markets: Vec<MarketId> = h.engine.markets().keys().copied().collect();
@@ -101,6 +103,12 @@ pub fn build() -> State {
     // The binary underlyings take their terms from BTC's, named after a notice of seven days and a vote's wait.
     let named: Vec<MarketId> = [BTC, ETH].into_iter().chain(ids.iter().copied().take(underlyings - 2)).collect();
     let at = h.ts + NOTICE_MS;
+    // BTC, ETH and AAPL, listed before the version, name their sources at their caps after a notice effective at `at`,
+    // with the binary terms' notice.
+    for id in [BTC, ETH, AAPL] {
+        let notice = ListingNotice { markup_bps: None, sources: Some(noticed(&h, id)), ..ListingNotice::markup(0, at) };
+        h.operator_admin(AdminCommand::AnnounceListing { market: id, notice });
+    }
     let binaries =
         BinaryParams { underlyings: named.iter().map(|id| terms(*id)).collect(), ..crate::common::binaries::params() };
     h.operator_admin(AdminCommand::AnnounceParams(ParamsNotice {
@@ -109,6 +117,10 @@ pub fn build() -> State {
         ..ParamsNotice::default()
     }));
     h.advance_to(open_after(at));
+    for id in [BTC, ETH, AAPL] {
+        let spec = MarketSpec { sources: noticed(&h, id), ..h.engine.markets()[&id].spec.clone() };
+        h.operator_admin(AdminCommand::UpsertMarket(spec));
+    }
     let current = h.engine.params().expect("parameters").clone();
     h.operator_admin(AdminCommand::SetParams(ProtocolParams { binaries: Some(binaries), ..current }));
 
@@ -132,7 +144,8 @@ pub fn build() -> State {
     );
     quote_all(&mut h, &markets);
 
-    // A notice on every market raising each margin band and each spread rate by one step, from seven days on.
+    // A notice on every market raising each margin band by one step and naming its sources at their caps, from seven
+    // days on.
     let due = h.ts + NOTICE_MS;
     for id in &markets {
         let spec = &h.engine.markets()[id].spec;
@@ -148,6 +161,7 @@ pub fn build() -> State {
             min_level_distance_bps: None,
             contracts: None,
             guaranteed_stop: None,
+            sources: Some(noticed(&h, *id)),
         };
         let events = h.operate(AdminCommand::AnnounceListing { market: *id, notice });
         assert_eq!(events.last(), Some(&Event::AdminApplied), "market {id}: {events:?}");
@@ -177,8 +191,8 @@ fn grid(equities: &[MarketId]) -> PortfolioGrid {
     PortfolioGrid { groups: groups.map(group).collect() }
 }
 
-/// `template` listed as `id` with every collection at its cap but its calendar and contracts, quoted in sources named
-/// at their cap, financed on the benchmark `benchmark` at its.
+/// `template` listed as `id` with every collection at its cap but its calendar, contracts and sources, financed on the
+/// benchmark `benchmark` at its.
 fn at_caps(template: &MarketSpec, id: MarketId, benchmark: &str, ceiling: i64) -> MarketSpec {
     let mut financing = template.financing.clone();
     financing.benchmark = benchmark.to_owned();
@@ -193,6 +207,11 @@ fn at_caps(template: &MarketSpec, id: MarketId, benchmark: &str, ceiling: i64) -
         max_slippage_bps: 10_000,
         ..template.clone()
     }
+}
+
+/// The sources `quote_all` quotes `market` from, each at its caps and mapping every contract of the market.
+fn noticed(h: &Harness, market: MarketId) -> Vec<ListedSource> {
+    sources(&h.engine.markets()[&market].spec.contracts)
 }
 
 /// BTC's binary terms for `market`.
@@ -225,12 +244,7 @@ fn open_after(ts: Millis) -> Millis {
 /// priced from futures.
 pub fn quote_command(market: MarketId, mid: &str, ts: Millis, contract: Option<String>) -> Command {
     let quotes = (0..MAX_QUOTE_SOURCES)
-        .map(|n| SourceQuote {
-            source: format!("{:V<width$}{n:03}", "SRC", width = engine_core::bounds::MAX_SOURCE_NAME_BYTES - 3),
-            mid: f(mid),
-            ts,
-            contract: contract.clone(),
-        })
+        .map(|n| SourceQuote { source: source_name(n), mid: f(mid), ts, contract: contract.clone() })
         .collect();
     Command::Prices { market, quotes }
 }

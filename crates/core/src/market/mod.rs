@@ -101,6 +101,11 @@ pub struct MarketSpec {
     /// is never open to CFD trading. Left out of the encoding for any other market.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub binary: Option<crate::binary::BinarySpec>,
+    /// From protocol `V122`, the sources the market takes venue quotes from (`sources`). None for a market listed
+    /// before `V122` that no relisting has named them for, which takes a quote from any source, and for an option
+    /// series or a binary; left out of the encoding while none are named, as it is before `V122`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<ListedSource>,
 }
 
 /// The currency a market's prices are quoted in. Any other than USD names the FX market whose index
@@ -419,6 +424,8 @@ pub(crate) fn banded(
 
 mod lazy;
 pub use lazy::LazySpec;
+mod sources;
+pub use crate::market::sources::ListedSource;
 mod validation;
 
 #[cfg(test)]

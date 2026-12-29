@@ -170,6 +170,8 @@ impl Engine {
                 knock_out: None,
                 option: None,
                 guaranteed_stop: None,
+                // A binary takes no venue quote, so names none of its underlying's sources.
+                sources: Vec::new(),
                 binary: Some(BinarySpec {
                     underlying,
                     kind,

@@ -5,12 +5,13 @@ use super::*;
 
 use chrono::DateTime;
 use engine_core::futures::FuturesContract;
+use engine_core::market::ListedSource;
 
 use super::key_pair_tests::{ENV_PAIR, with_alpaca_pair};
 use crate::test_support::DEV_CONFIG as DEV;
 
-/// The vendor connections that quote the dev genesis' FX, index, commodity, and share markets, as a
-/// production `[feeds.venues]` lists them: EUR-USD from two vendors, the rest from Massive alone.
+/// The vendor connections that quote the dev genesis' FX, index, commodity and share markets, as a production
+/// `[feeds.venues]` lists them: EUR-USD from two vendors, the rest from Massive alone, US 500 on two contracts.
 const VENDORS: &str = r#"
 [[feeds.venues.connections]]
 venue = "massive"
@@ -420,7 +421,7 @@ symbols = [{ market = 40, symbol = "AAPL" }, { market = 41, symbol = "MSFT" }]
 /// The committed dev config taking delivered secrets, with a CME connection after its crypto venues
 /// that quotes two of US 500's contracts.
 fn with_cme() -> NodeConfig {
-    with_connection(
+    let mut cfg = with_connection(
         r#"
 [[feeds.venues.connections]]
 venue = "cme"
@@ -428,7 +429,9 @@ url = "wss://markets.api.cmegroup.com/marketdatastream/v1"
 oauth = { token_url = "https://auth.cmegroup.com/as/token.oauth2", client_id_secret = "cme_api_id", client_secret_secret = "cme_api_secret" }
 symbols = [{ market = 20, symbol = "ES:202612", contract = "ESZ6" }, { market = 20, symbol = "ES:202703", contract = "ESH7" }]
 "#,
-    )
+    );
+    us500_futures(&mut cfg, &[("cme", ["ES:202612", "ES:202703"]), ("massive", ["ESZ6", "ESH7"])]);
+    cfg
 }
 
 /// The committed dev config taking delivered secrets, with `connection` after its crypto venues.
@@ -442,11 +445,28 @@ fn with_connection(connection: &str) -> NodeConfig {
 }
 
 /// The committed dev config with `VENDORS` after its crypto venues: Coinbase and Kraken
-/// at indices 0 and 1, then Massive's three feeds and TraderMade.
+/// at indices 0 and 1, then Massive's three feeds and TraderMade; US 500 priced from December and March E-minis,
+/// which its sources quote under their codes.
 pub(super) fn with_vendors() -> NodeConfig {
     let dev = std::fs::read_to_string(DEV).unwrap();
     let (head, tail) = dev.split_once("\n[time]\n").expect("dev.toml has a [time] section");
-    toml::from_str(&format!("{head}\n{VENDORS}\n[time]\n{tail}")).unwrap()
+    let mut cfg: NodeConfig = toml::from_str(&format!("{head}\n{VENDORS}\n[time]\n{tail}")).unwrap();
+    us500_futures(&mut cfg, &[("massive", ["ESZ6", "ESH7"]), ("tradermade", ["ESZ6", "ESH7"])]);
+    cfg
+}
+
+/// Lists US 500 on December and March E-minis, from `sources`, each with its symbols for the two.
+fn us500_futures(cfg: &mut NodeConfig, sources: &[(&str, [&str; 2])]) {
+    let at = |day: i64| DateTime::from_timestamp_millis(day * 86_400_000).expect("in range");
+    let us500 = cfg.genesis.markets.iter_mut().find(|market| market.id == 20).expect("US 500");
+    let codes = [("ESZ6", 0), ("ESH7", 90)];
+    us500.contracts = codes.map(|(code, day)| FuturesContract { contract: code.into(), from: at(day) }).to_vec();
+    let source = |(name, symbols): &(&str, [&str; 2])| ListedSource {
+        name: (*name).into(),
+        product: "ES".into(),
+        contracts: codes.iter().zip(symbols).map(|((code, _), symbol)| ((*code).into(), (*symbol).into())).collect(),
+    };
+    us500.sources = sources.iter().map(source).collect();
 }
 
 #[test]

@@ -21,7 +21,7 @@ use crate::sequencer::required::refusal;
 use crate::sequencer::{Sequencer, SequencerConfig};
 use crate::tee::EnclaveKey;
 use crate::test_support::{
-    Alert, capture_alerts, dev_config, log_entries, sample_around, scratch_dir, sequencer_config,
+    Alert, capture_alerts, dev_config, log_entries, sample_around, scratch_dir, sequencer_config, sources_of,
 };
 
 const START: i64 = 1_792_530_000_000;
@@ -45,7 +45,7 @@ fn a_refused_price_pages_and_sequencing_goes_on_while_a_refused_tick_halts_it() 
     // A horizon whose sixteenth every command's bound reaches, so each is counted.
     seq.engine.set_horizon(Horizon { units: 1 << 24, reserve: 1 << 12 });
     let price = |seq: &mut Sequencer, mid: &str| {
-        let quotes = ["venue-a", "venue-b"]
+        let quotes = sources_of(1)
             .map(|source| SourceQuote {
                 source: source.into(),
                 mid: mid.parse().unwrap(),
@@ -116,7 +116,7 @@ fn two_commands_refused_at_the_horizon_page_apart() {
     seq.genesis(&dev_config().genesis).unwrap();
     seq.trust(sample_around(clock.as_ref())).unwrap();
     let quotes = |mid: &str| {
-        ["venue-a", "venue-b"]
+        sources_of(1)
             .map(|source| SourceQuote {
                 source: source.into(),
                 mid: mid.parse().unwrap(),

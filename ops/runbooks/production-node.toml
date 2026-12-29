@@ -292,6 +292,11 @@ min_quote_spacing = "10ms"
 ping_interval = "500ms"
 max_delay = "2s"
 
+# Each connection quotes a market only as a source its listing names (`sources`, protocol V122), under the symbol
+# the listing names for that source and contract. A start on a new log refuses any other, and a production build a
+# listed source no connection quotes; on a log with commands the node withholds a connection that contradicts the
+# current listing (feed-and-custody-failures.md, "Listed sources").
+
 # A keyed vendor allows one live connection per account, and the three launch operators share one
 # account per vendor (Massive, Alpaca). A member therefore opens a keyed connection when its
 # turn starts, not ahead of it (`warm = false`, the default for a connection that carries a key), and

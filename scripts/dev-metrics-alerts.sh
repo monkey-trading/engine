@@ -144,7 +144,8 @@ wait_for pages "" 1
 sleep 3
 [[ "$(metric 'engine_market_open{market="1"}')" == 1 ]] || fail "BTC-USD is not open"
 [[ "$(priced 2)" == 1 ]] || fail "ETH-USD lost its price"
-for venue in mock-a mock-b mock-c; do
+# The mock quotes each market from the sources its listing names: dev.toml's BTC-USD and ETH-USD name these three.
+for venue in coinbase kraken bitstamp; do
   age="$(quote_age 1 "$venue")"
   (( age >= 5 )) || fail "market 1 quote from $venue is only ${age}s old"
   age="$(quote_age 2 "$venue")"

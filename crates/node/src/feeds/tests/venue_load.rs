@@ -161,7 +161,7 @@ async fn dev_scenario_venue_load() {
         tx.clone(),
         Arc::new(Metrics::new()),
         NO_PRICE_AFTER,
-        sources,
+        monitor::Fed::venues(sources),
         watch::channel(Some(trusted_now())).1,
         Arc::new(crate::clock::SystemClock),
     ));

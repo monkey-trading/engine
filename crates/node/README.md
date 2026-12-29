@@ -102,7 +102,7 @@ The crate has four features:
 
 | Feature | Effect |
 | --- | --- |
-| `production` | Rejects a simulated enclave, custody or price feed, and an API without an ACME certificate. It also rejects a genesis market that fewer venues quote than the market requires, and a secret read from the environment. The release image is built with it. |
+| `production` | Rejects a simulated enclave, custody or price feed, and an API without an ACME certificate. It also rejects a genesis market that fewer venues quote than the market requires, and a secret read from the environment. When it starts a new log, it also rejects a configuration in which no connection quotes a source that a market's listing names. The release image is built with it. |
 | `short-turns` | Makes an operator's daily turn five minutes long, for development stacks. A `production` build does not compile with it. |
 | `short-horizon` | Sets the dispute's horizon at 2^8 units instead of 2^32, for development stacks. A `production` build does not compile with it. |
 | `ledger` | Lets `engine admin` sign on a Ledger over USB, which on Linux needs libudev. The release image is built without it. |

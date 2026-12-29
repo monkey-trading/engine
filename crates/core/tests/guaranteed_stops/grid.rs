@@ -44,6 +44,7 @@ fn hedged() -> (Harness, crate::common::Client) {
         contracts: None,
         guaranteed_stop: Some(SPEC),
         effective_at: at,
+        sources: None,
     };
     assert!(h.operate(AdminCommand::AnnounceListing { market: BTC, notice }).contains(&Event::AdminApplied));
     h.advance_to(at);

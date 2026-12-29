@@ -194,8 +194,8 @@ impl Engine {
     /// - an effective time past the latest stamp
     /// - a listing before `V52`, or from `V52` one for a listed market, none for a market not yet
     ///   listed, or one that is for another market, fails `MarketSpec::validate` or
-    ///   `check_spread_tiers`, from `V58` names no markout floor, or from `V61` has bands
-    ///   `Engine::check_tiered_first_listing` refuses
+    ///   `check_spread_tiers`, from `V58` names no markout floor, from `V61` has bands
+    ///   `Engine::check_tiered_first_listing` refuses, or has sources `Engine::check_listing_sources` refuses
     /// - from `V52`, a value below the launch close charge of the listed market under the parameters
     ///   in force or those it launched under, or of the listing
     pub(crate) fn adopt_close_spread_ceiling(
@@ -270,6 +270,7 @@ impl Engine {
                     return Err(format!("an adoption for market {market} names a listing of market {}", spec.id));
                 }
                 spec.validate()?;
+                self.check_listing_sources(spec)?;
                 check_spread_tiers(&spec.spread_tiers, spec.asset_class, self.protocol_version)?;
                 // From `V58` the listing names a markout floor, as a first listing from `V54` does.
                 if self.protocol_version >= ProtocolVersion::V58 {
@@ -291,9 +292,9 @@ impl Engine {
     /// Error cases:
     /// - a listing of a market the registry has no entry for
     /// - a change of `asset_class` or `quote_currency` on a market with an entry
-    /// - from `V52`, a first listing other than the one an applied or pending adoption bound, or
-    ///   whose launch close charge under the parameters in force exceeds its ceiling or a pending
-    ///   adoption's lower value
+    /// - from `V52`, a first listing other than the one an applied or pending adoption bound (from `V122` but for the
+    ///   sources it names, where the bound listing names none), or whose launch close charge under the parameters in
+    ///   force exceeds its ceiling or a pending adoption's lower value
     pub(crate) fn check_listing_ceilings(&self, spec: &MarketSpec) -> Result<(), String> {
         if self.protocol_version < ProtocolVersion::V40 {
             return Ok(());
@@ -319,7 +320,15 @@ impl Engine {
             let pending = self.pending_ceiling.as_ref().filter(|pending| pending.market == spec.id);
             let proposals =
                 [self.operator_bounds.proposed_listings.get(&spec.id), pending.and_then(|p| p.listing.as_ref())];
-            if proposals.into_iter().flatten().any(|proposal| proposal != spec) {
+            // From `V122` a first listing names its sources, so one bound before it, naming none, binds the rest.
+            let v122 = self.protocol_version >= ProtocolVersion::V122;
+            let binds = |proposal: &MarketSpec| {
+                proposal == spec
+                    || (v122
+                        && proposal.sources.is_empty()
+                        && *proposal == MarketSpec { sources: Vec::new(), ..spec.clone() })
+            };
+            if proposals.into_iter().flatten().any(|proposal| !binds(proposal)) {
                 return Err(format!(
                     "market {}'s first listing must be the listing its ceiling adoption bound",
                     spec.id

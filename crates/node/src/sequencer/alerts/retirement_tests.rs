@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use engine_core::command::{AdminCommand, Command, Sequenced};
+use engine_core::market::MarketSpec;
 use k256::ecdsa::SigningKey;
 use tokio::sync::{broadcast, mpsc, watch};
 
@@ -183,7 +184,8 @@ fn clears(logs: &Logs) -> [usize; 3] {
 
 fn catalogue(benchmarks: &[&str]) -> Engine {
     let mut engine = Engine::new();
-    let template = dev_config().genesis.markets[0].clone();
+    // The engine runs the first rules, under which a listing names no sources.
+    let template = MarketSpec { sources: Vec::new(), ..dev_config().genesis.markets[0].clone() };
     for (index, benchmark) in benchmarks.iter().enumerate() {
         let mut market = template.clone();
         market.id = u32::try_from(index).unwrap() + 1;

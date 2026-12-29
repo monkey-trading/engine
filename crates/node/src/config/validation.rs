@@ -20,6 +20,8 @@ use crate::config::{
 use crate::sequencer::genesis::check_genesis;
 use crate::trusted_time::{MIN_MAX_DRIFT, NO_SAMPLE_GRACE};
 
+mod sources;
+
 /// The least `feeds.venues.min_quote_spacing`: how often a symbol's quote budget refills after its
 /// short burst. Venue message rates stay well under it, while an injected host flooding the
 /// socket cannot make a feed sequence a symbol's quotes faster than 100 a second after that

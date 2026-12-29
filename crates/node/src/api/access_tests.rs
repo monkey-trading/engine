@@ -70,7 +70,7 @@ use crate::limits::ApiLimits;
 use crate::log::{LogEntry, Manifest};
 use crate::sequencer::{self, Sequencer, SignedWithdrawal, replay, replay_with_signer};
 use crate::tee::{EnclaveKey, MockAttestor, attest_bundle};
-use crate::test_support::{dev_config, log_entries, sample_around, scratch_dir, sequencer_config};
+use crate::test_support::{dev_config, log_entries, sample_around, scratch_dir, sequencer_config, sources_of};
 
 use bodies::{declaration, key, order, withdrawal};
 const NOW: i64 = 1_792_504_800_000;
@@ -366,7 +366,7 @@ impl Node {
             state.query(Engine::protocol_version).await.unwrap(),
             if trusted { version } else { ProtocolVersion::V2 }
         );
-        let quotes = ["a", "b"]
+        let quotes = sources_of(1)
             .map(|source| SourceQuote { source: source.into(), mid: Fixed::from_int(100000), ts: NOW, contract: None })
             .to_vec();
         if trusted {

@@ -25,7 +25,8 @@ use crate::standby::tests::{DOMAIN, copy_log, ticks};
 use crate::tee::EnclaveKey;
 use crate::test_support::{
     SEGMENT_COMMANDS, TestSequencer, dev_config, drop_last_checkpoint, log_entries, rewrite_command,
-    rewrite_last_checkpoint_signer, sample_around, scratch_dir, strip_journal, unprefixed, upper_case, upper_case_seal,
+    rewrite_last_checkpoint_signer, sample_around, scratch_dir, sources_of, strip_journal, unprefixed, upper_case,
+    upper_case_seal,
 };
 
 /// A copy that spells a command's seal in upper case, or without its `0x`, at the log's first command
@@ -441,7 +442,7 @@ fn folded(dir: &std::path::Path) -> (Option<u64>, Option<(Vec<crate::history::ma
 
 /// Three fresh venue quotes for market 1 at `ts` around `mid`, which the engine's median takes.
 fn prices(ts: i64, mid: i64) -> Command {
-    let quotes = ["mock-a", "mock-b", "mock-c"].map(|source| SourceQuote {
+    let quotes = sources_of(1).map(|source| SourceQuote {
         source: source.into(),
         mid: Fixed::from_int(mid),
         ts,

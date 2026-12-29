@@ -79,6 +79,7 @@ pub(super) fn differing_terms(knock_out: &MarketSpec, underlying: &MarketSpec) -
         ("spread bands", knock_out.spread_tiers != underlying.spread_tiers),
         ("minimum level distance", knock_out.min_level_distance_bps != underlying.min_level_distance_bps),
         ("guaranteed stop", knock_out.guaranteed_stop != underlying.guaranteed_stop),
+        ("sources", knock_out.sources != underlying.sources),
     ]
     .into_iter()
     .filter_map(|(term, differs)| differs.then_some(term))

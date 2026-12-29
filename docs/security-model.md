@@ -458,9 +458,9 @@ A classical release, below, is a release that does not support the operator's ML
   market is reduce-only or not, and whether the change is noticed or voted. A change outside a vote
   with no notice is in scope, and so are price rules loosened beyond these limits.
 - A futures market's contracts, from the one it prices from onwards, change only after seven days'
-  notice. A contract can be added after the last at once, to a market that holds no positions. A
-  contract renamed, dropped or moved outside a vote with no notice is in scope. So is a contract
-  added that way to a market that holds positions.
+  notice. A contract can be added after the last at once to a market that holds no positions and
+  whose listing names no sources. A contract renamed, dropped or moved outside a vote with no notice
+  is in scope. So is a contract added that way to a market that holds positions or names sources.
 - A market with no gap recorded to its next contract rolls onto that contract once its front
   contract has had no price for seven days. It rolls at the first command past the next contract's
   roll time at which the next contract has a price. It rolls from the market's last mark, so the
@@ -694,6 +694,33 @@ Exchange feeds, and Kraken's two connections. The engine holds one quote per sou
 timestamped later, so a venue read twice still counts once. Either connection keeps the venue's part
 of the price while the other fails.
 
+Each market's listing names the sources it takes quotes from. The listing names each source by the
+name that the source's quotes carry, with the source's own symbol for the market. For a futures
+market, the listing also gives the source's symbol for each contract. A knock-out market takes its
+underlying's sources. An option series and a binary take no quotes, so their listings name none.
+
+The engine rejects a quote from any source that the listing does not name. It also rejects a quote
+for a contract that the listing does not map to the quote's source. Each quote that the engine
+accepts comes from a source that the listing names. The listing gives that source's symbol, so the
+log maps the quote to the published history that it can be checked against.
+
+A relisting drops the quotes that the engine holds from any source that the new listing leaves out.
+Only a seven-day listing notice or a vote changes a market's sources. No relisting leaves a market
+naming no sources once its listing names them.
+
+A connection may quote a market under another symbol than the current listing names for the
+connection's source. The trading server then withholds the quotes that the connection sends under
+that symbol. The trading server also checks each quote again as it records the quote. That check
+reads the listing after any relisting that is due by then.
+
+The trading server holds back the quotes of a connection whose source the listing does not name. A
+listing notice or a passed vote that names the connection's source and symbol lets the connection
+wait for the relisting without an alert.
+
+A trading server that starts a new log refuses a configuration whose connections contradict its
+genesis listings. A production build also refuses a configuration in which no connection quotes a
+source that a market's listing names.
+
 The host carries every byte to and from the enclave, including the Roughtime replies that set the
 trading server's clock. A host could hold back a venue's stream and delay those replies to move the
 clock back to match. The venue's timestamps would then still look fresh. The drift limit on the
@@ -764,6 +791,10 @@ Known limits:
   endpoint that the attested config names.
 - A market listed after launch is not held to its `min_sources` by the build. Only the
   `market_unfed`, `market_no_price` and `futures_roll_overdue` alerts watch it.
+- A market that takes venue quotes, but whose listing names no sources, takes a quote from any
+  source. Only a market listed under an earlier protocol version has such a listing, as the
+  [version list](../crates/core/src/protocol/versions.rs) describes, and every launch market names
+  its sources.
 - A venue sends a book, or a vendor a quote, only when it changes. On a connection to Coinbase,
   Kraken, Bitstamp, Massive or Alpaca, a ping reply may come with no change to a symbol's quote
   since a read before the ping went out. The reply then processes that quote's mid price again,

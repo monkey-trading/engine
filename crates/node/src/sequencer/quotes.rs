@@ -9,7 +9,7 @@ use engine_core::command::Command;
 use engine_core::types::Millis;
 use tracing::debug;
 
-use crate::sequencer::{Sequencer, Stamped};
+use crate::sequencer::{QuoteOrigin, Sequencer, Stamped};
 
 impl Sequencer {
     /// Stamps and sequences one command, after any queued required commands. Returns `None`, with
@@ -20,9 +20,10 @@ impl Sequencer {
         self.sequence_stamped(cmd, None)
     }
 
-    /// Sequences `cmd`, a venue's quote, unless the monotonic clock has passed `not_after`, or the
+    /// Sequences `cmd`, a venue's quote from `origin`, unless the monotonic clock has passed `not_after`, or the
     /// run's stamps hold at its start, when a quote stored at that stamp would count for that much
-    /// longer: dropped as no quote, it returns `None`, as for a stamp trusted time refuses. A quote it
+    /// longer, or the market's listing names its source under another symbol (`Sequencer::withholds`): dropped as no
+    /// quote, it returns `None`, as for a stamp trusted time refuses. A quote it
     /// stamps adds the time since `received`, its receipt at its venue task, to the price-to-stamp
     /// histogram.
     /// Error cases:
@@ -30,10 +31,10 @@ impl Sequencer {
     pub(super) fn sequence_quote(
         &mut self,
         cmd: Command,
-        not_after: Instant,
-        received: Instant,
+        (not_after, received): (Instant, Instant),
+        origin: &QuoteOrigin,
     ) -> anyhow::Result<Option<Stamped>> {
-        let stamped = self.sequence_stamped(cmd, Some(not_after))?;
+        let stamped = self.sequence_stamped(cmd, Some((not_after, origin)))?;
         if stamped.is_some() {
             let waited = self.time.stamped_at().saturating_duration_since(received);
             self.metrics.latency.price_to_stamp.observe(waited.as_secs_f64());

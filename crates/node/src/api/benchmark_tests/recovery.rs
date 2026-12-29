@@ -1,6 +1,7 @@
 //! A live worker retries refused synchronization before trusted-time recovery can charge financing.
 
 use super::*;
+use crate::test_support::sources_of;
 
 use anyhow::{Context, ensure};
 use engine_core::benchmark::BenchmarkHistory;
@@ -69,7 +70,7 @@ endpoint = "{publisher}/estr"
         .await;
         node.submit(Command::Prices {
             market: 1,
-            quotes: ["venue-a", "venue-b"]
+            quotes: sources_of(1)
                 .into_iter()
                 .map(|s| SourceQuote { source: s.into(), mid: fixed("100000"), ts: START, contract: None })
                 .collect(),

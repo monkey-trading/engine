@@ -145,19 +145,19 @@ fn gap(h: &mut Harness, depositor: &Client, moved: &DepositReceipt) {
 }
 
 /// The watcher's screened credit of `receipt`, funded by the client.
-fn credit(h: &Harness, receipt: &DepositReceipt, depositor: &Client) -> Command {
+pub(crate) fn credit(h: &Harness, receipt: &DepositReceipt, depositor: &Client) -> Command {
     let deposit = receipt_access_deposit(receipt, Some(depositor.account));
     let evidence = evidence(h, eip712::deposit_screening_hash(&deposit), deposit.account, deposit.payer);
     Command::AccessCustodyDeposit { receipt: receipt.clone(), payer: Some(depositor.account), evidence }
 }
 
 /// The revision `receipt` was last changed at.
-fn revision(h: &Harness, receipt: &DepositReceipt) -> u64 {
+pub(crate) fn revision(h: &Harness, receipt: &DepositReceipt) -> u64 {
     h.engine.recorded_deposit(&receipt.reference()).expect("recorded").updated_at_seq
 }
 
 /// Asserts `events` change a receipt to `status`.
-fn changed(events: &[Event], status: DepositStatus) {
+pub(crate) fn changed(events: &[Event], status: DepositStatus) {
     let to =
         |event: &Event| matches!(event, Event::CustodyDepositChanged { status: changed, .. } if *changed == status);
     assert!(events.iter().any(to), "{events:?}");

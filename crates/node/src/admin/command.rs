@@ -116,6 +116,7 @@ impl AdminAction {
                 min_level_distance_bps,
                 contracts_from,
                 guaranteed_stop_from,
+                sources_from,
                 effective_at,
             } => {
                 let notice = ListingNotice {
@@ -140,6 +141,7 @@ impl AdminAction {
                                 .ok_or_else(|| anyhow!("{} names no guaranteed_stop", file.display()))
                         })
                         .transpose()?,
+                    sources: sources_from.map(|file| read_spec(&file).map(|spec| spec.sources)).transpose()?,
                 };
                 AdminCommand::AnnounceListing { market, notice }
             }

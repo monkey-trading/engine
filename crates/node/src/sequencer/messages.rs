@@ -1,6 +1,6 @@
 //! Sequencer requests and public log stream messages.
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use engine_core::access::{AccessEvidence, AccessReject};
@@ -43,6 +43,15 @@ impl HandoverRefused {
     }
 }
 
+/// Where a venue's quote came from: its connection's feed and venue, and the symbol the connection quotes it under,
+/// which the market's current listing must name the venue under at the quote's stamp (`alerts::sources`).
+#[derive(Clone, Debug)]
+pub struct QuoteOrigin {
+    pub feed: Arc<str>,
+    pub venue: &'static str,
+    pub symbol: String,
+}
+
 // Unboxed on purpose: boxing every command would add an allocation to the hot path.
 #[allow(clippy::large_enum_variant)]
 pub enum Request {
@@ -57,6 +66,7 @@ pub enum Request {
         cmd: Command,
         not_after: Instant,
         received: Instant,
+        origin: QuoteOrigin,
     },
     Query(Query),
     /// The cumulative command prefix after the command at `seq`, while the sequencer retains it.

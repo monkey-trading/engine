@@ -1,12 +1,15 @@
 //! A listing's collections at their size caps (`engine_core::bounds`), which the size-cap tests and the guest's budget
 //! measurement list markets at.
 
+use std::collections::BTreeMap;
+
 use chrono::{Duration, NaiveDate, TimeZone, Utc};
 use engine_core::bounds::{
-    MAX_CLOSED_DATES, MAX_CONTRACT_CODE_BYTES, MAX_DATED_CLOSURES, MAX_SPECIAL_SESSIONS, MAX_WEEKLY_WINDOWS,
+    MAX_CLOSED_DATES, MAX_CONTRACT_CODE_BYTES, MAX_DATED_CLOSURES, MAX_QUOTE_SOURCES, MAX_SOURCE_NAME_BYTES,
+    MAX_SPECIAL_SESSIONS, MAX_SYMBOL_BYTES, MAX_WEEKLY_WINDOWS,
 };
 use engine_core::futures::FuturesContract;
-use engine_core::market::Tier;
+use engine_core::market::{ListedSource, Tier};
 use engine_core::session::{Period, Schedule, Window};
 use engine_core::spread_tier::SpreadTier;
 
@@ -63,6 +66,26 @@ pub fn contracts(count: usize) -> Vec<FuturesContract> {
         .map(|n| FuturesContract {
             contract: format!("{:C<width$}{n:03}", "CAP", width = MAX_CONTRACT_CODE_BYTES - 3),
             from: Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap() + Duration::days(30 * n as i64),
+        })
+        .collect()
+}
+
+/// The name of the `n`th source, at its cap.
+pub fn source_name(n: usize) -> String {
+    format!("{:V<width$}{n:03}", "SRC", width = MAX_SOURCE_NAME_BYTES - 3)
+}
+
+/// `MAX_QUOTE_SOURCES` sources named by `source_name`, each product at its cap, each mapping every one of `contracts`
+/// to a symbol at its cap.
+pub fn sources(contracts: &[FuturesContract]) -> Vec<ListedSource> {
+    let symbol = |code: &str| format!("{code:Y<width$}", width = MAX_SYMBOL_BYTES);
+    let map: BTreeMap<String, String> =
+        contracts.iter().map(|listed| (listed.contract.clone(), symbol(&listed.contract))).collect();
+    (0..MAX_QUOTE_SOURCES)
+        .map(|n| ListedSource {
+            name: source_name(n),
+            product: format!("{n:P<width$}", width = MAX_SYMBOL_BYTES),
+            contracts: map.clone(),
         })
         .collect()
 }

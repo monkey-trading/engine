@@ -723,4 +723,12 @@ pub enum ProtocolVersion {
     /// event each receipt carries. The root commits the counters, and the inputs digest a checkpoint signs. A scan
     /// frontier whose block time is after its command's stamp is refused.
     V121,
+    /// Listed sources (`market::sources`): a listing names the sources it takes venue quotes from, each by the name its
+    /// quotes carry, with the source's own product for the market and, for a futures market, its symbol for each
+    /// contract it quotes, and a market whose listing names them refuses a quote from any other source, or for a
+    /// contract the listing does not map to its source, as `PricesRejected`. Every first listing names them, but a
+    /// knock-out market's, which are its underlying's, and an option series' or a binary's, which name none. A market
+    /// listed before it takes a quote from any source until a relisting names them; only a listing notice or a vote
+    /// changes them, never back to none, and a relisting drops the quotes held from a source it leaves out.
+    V122,
 }

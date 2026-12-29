@@ -74,7 +74,10 @@ Use this procedure when a feed alert fires, or when a market that should be open
    | `venue_message_refused` | Warning | The trading server rejected a vendor's message because it was malformed or unknown, or CME Group or Alpaca rejected a login or a subscription. The alert fires at most once a minute, with a count. For a venue that holds no credential, the message is quoted in part. A venue may hold one, such as Alpaca, CME Group or Massive. Its message could then echo the credential, so the message is identified by its length and a prefix of its SHA-256. | Read the reason and the excerpt, or tell messages apart by their hashes. A change in a vendor's format needs a new release of the trading server. For rejections by CME Group, see [CME Group's feed](#cme-groups-feed). For rejections by Alpaca, see [Alpaca's feed](#alpacas-feed). |
    | `venue_clock_ahead` | Warning | A venue's timestamps are well ahead of the server's clock. | Check `clock_drift` and the [trusted time](#trusted-time) alerts. Quotes ahead of sequenced time are rejected, and `prices_rejected` fires with the reason `quote_ahead`. |
    | `venue_delayed` | Warning | A connection's pings show that its stream may be further behind than `feeds.venues.max_delay`. What it reads then counts as no quote, and a market that needs that venue has no price. The alert resolves when a frame next counts. Its fields are `venue` and `feed`. | Check the network path to the venue, and the host's load. If the path is healthy, the host may be holding the stream back, as [Incident response](incident-response.md) describes. |
-   | `prices_rejected` | Warning | The engine rejected a price update. The `reason` is one of `unknown_market`, `malformed_quote`, `quote_ahead`, `market_closed`, `contract_not_taken` or `other`. | For `contract_not_taken` on a futures market, see [Futures markets](#futures-markets). |
+   | `prices_rejected` | Warning | The engine rejected a price update. The `reason` is one of `unknown_market`, `malformed_quote`, `quote_ahead`, `market_closed`, `contract_not_taken`, `source_not_listed` or `other`. | For `contract_not_taken` on a futures market, see [Futures markets](#futures-markets). For `source_not_listed`, the quote came from a source that the market's listing does not name for it. See [Listed sources](#listed-sources). |
+   | `feed_source_mismatch` | Critical | A connection quotes a market under a source that the market's listing names, but under another product or contract symbol. Its quotes would be another instrument's prices under a name the engine accepts, so the trading server withholds them. The market may have no price meanwhile. The alert names the market, the source, the listed symbol and the connection's symbol. It resolves when they agree. On a new log, the same alert stops the start before anything is sequenced. | Follow [Listed sources](#listed-sources). |
+   | `feed_source_unnamed` | Warning | A connection quotes a market under a source that the market's listing does not name, so its quotes are held back. | Follow [Listed sources](#listed-sources). |
+   | `feed_source_unconnected` | Warning | A production build has no connection quoting a source that a market's listing names. The alert's fields are `market` and `venue`. | Follow [Listed sources](#listed-sources). |
    | `market_no_price` | Critical | An open market that a feed prices has had no usable price for `alerts.no_price_after`, which is 5 seconds in the template. The time counts from trusted time's first sample of the run. | Follow [A market has no price](#a-market-has-no-price-market_no_price). |
    | `market_unfed` | Warning | No configured feed prices the market, so it cannot be traded. It never raises `market_no_price`. | This is expected only for a market that has not been given a feed. Otherwise it is a gap in the configuration. |
    | `sequencer_stalled` | Critical | The sequencer answered no monitor sample for `alerts.no_price_after`. | Follow [Restart and recovery](restart-and-recovery.md). |
@@ -233,7 +236,8 @@ time its listing names.
      adding them is a new release.
 
   2. Write a file holding the keys of a `[[genesis.markets]]` entry, without the table header, with
-     the market's whole specification and the new `contracts`.
+     the market's whole specification and the new `contracts`. Its `sources` map the new contract
+     to the symbol each source quotes it under, as the configuration's symbols do.
 
   3. Send the listing:
 
@@ -250,17 +254,23 @@ time its listing names.
      - the market has no open positions;
      - the listing keeps every contract from the one that the market prices from on, each under its
        name and at its roll time;
-     - the listing adds contracts only after the last.
+     - the listing adds contracts only after the last;
+     - the listing keeps the market's sources as they are.
 
      Any other change of contracts, including adding one to a market that has open positions,
      applies only from seven days after a listing notice naming the new contracts. Give the notice
      with `announce-listing <market> --contracts-from <market.toml> --effective-at <time>`.
 
+     A market whose listing names its sources maps each contract to them. A listing that adds a
+     contract therefore changes the sources too, which applies only from seven days after a notice
+     naming them. Add `--sources-from <market.toml>` to the same notice.
+
      Send the listing within seven days of `<time>`. After that the notice lapses, and the change
      needs a new notice.
 
-  **For a market that has open positions, give the notice at least seven days before the current
-  contract's roll time. Otherwise the market has no price once the current contract expires.**
+  **For a market that has open positions, or whose listing names its sources, give the notice at
+  least seven days before the current contract's roll time. Otherwise the market has no price once the
+  current contract expires.**
 
   While parameter votes govern, as [Parameter votes](operator-candidate.md#parameter-votes)
   describes, the engine rejects this instruction from the operator. The members of the rotation set
@@ -274,6 +284,80 @@ time its listing names.
 - **`prices_rejected` with `contract_not_taken`.** A quote arrived for a contract that the market is
   not taking. This is expected around a roll. If it persists, the feed's symbols and the listing's
   contracts disagree.
+
+### Listed sources
+
+Use this procedure when `feed_source_mismatch`, `feed_source_unnamed` or `feed_source_unconnected`
+fires, or when `prices_rejected` fires with the reason `source_not_listed`.
+
+Each market's listing names the sources that it takes quotes from. For each source, the listing gives
+the source's symbol for the market, or for each futures contract. The trading server holds each
+connection to the current listing. It also checks each quote again as it records it.
+
+A listing notice, or a passed vote that waits to apply, counts as naming the sources that it names.
+A connection added to match one waits without an alert until the relisting. A relisting applies only
+seven days after its notice, or seven days after the engine logs the vote that passed it. Change the
+connections within that time, in a release that the owner approves.
+
+1. Read the market's current listing:
+
+   ```shell
+   curl -sf $API/v1/markets | jq '.[] | select(.id == <market>) | .sources'
+   ```
+
+   The output lists each source's `name` and `product`, and for a futures market its `contracts`.
+
+2. Read any change that waits for the market:
+
+   ```shell
+   curl -sf $API/v1/house/state | jq '.listing_notices["<market>"], .governance'
+   ```
+
+   A notice is `null` when there is none. The `governance` field is absent while no vote governs.
+
+3. Find the alert's case, and take its action:
+
+   | Alert | Cause | Action |
+   | --- | --- | --- |
+   | `feed_source_mismatch` | A connection quotes a source that the listing names, but under another symbol. The connection's quotes for the market are withheld, and the market may have no price. | When the listing is right, correct the connection's symbol in a release. When the vendor has renamed the instrument, follow [Rename a source's symbol](#rename-a-sources-symbol). |
+   | `feed_source_unnamed` | A connection quotes a source that the listing does not name, and no waiting change names it. Its quotes are held back. | When a relisting dropped the source on purpose, remove the connection in a release. Otherwise give a listing notice that names the source. |
+   | `feed_source_unconnected` | No connection quotes a source that the listing names. | Add a connection for the source in a release, or give a listing notice that drops the source. |
+   | `prices_rejected` with `source_not_listed` | A quote came from a source that the listing does not name for its instrument. | Find the connection of that venue, and check it as for `feed_source_unnamed`. |
+
+On a new log, a configuration whose connections contradict its own genesis listings stops the start
+with `feed_source_mismatch` before anything is sequenced. A production build also stops the start
+when a listed source has no connection.
+
+**How to tell it is resolved.** The alert resolves, and `engine_market_priced` reads `1` for the
+market.
+
+**When to escalate.** Tell the owner when a correction needs a listing notice or a vote, or when the
+market has no price until a release.
+
+#### Rename a source's symbol
+
+1. Give a listing notice that names the source's new symbol, with `--sources-from`:
+
+   ```shell
+   $ENGINE admin --config $CONFIG --node $API --pin $PIN announce-listing <market> \
+     --sources-from <market.toml> --effective-at <time>
+   ```
+
+   While votes govern, the members of the rotation set propose the relisting as a normal vote
+   instead.
+
+2. Within the seven days, add a second connection to the venue that quotes the new symbol, beside
+   the old one. The second connection needs a URL of its own, as Kraken's second connection's
+   `?connection=2` gives it. The old connection keeps the market priced, and the new one waits
+   without an alert.
+
+   A vendor whose plan allows no second connection is changed in a release that starts just after
+   the relisting applies. The source's quotes are withheld between the two.
+
+3. Send the relisting once the notice's time has come, or let the vote apply. The old connection is
+   then withheld under `feed_source_mismatch`, and the new one prices the market.
+
+4. Remove the old connection in a release.
 
 ### CME Group's feed
 

@@ -13,9 +13,9 @@ fn a_binary_option_is_fed_through_its_underlying_and_leaves_no_metrics_once_it_s
     let lines =
         capture(|| NoPrice::new(BTreeSet::from([BTC])).check(&both, Instant::now(), Duration::from_secs(5), true));
     assert!(lines.iter().all(|line| !line.key().contains(&format!("market={BINARY}"))), "{lines:?}");
-    let sources = BTreeMap::from([(BTC, BTreeSet::from(["venue-a".to_owned()]))]);
+    let sources = BTreeMap::from([(BTC, BTreeSet::from(["coinbase".to_owned()]))]);
     let metrics = Metrics::new();
-    let mut recorded = BTreeSet::new();
+    let mut recorded = Recorded::default();
     both.record(&metrics, &sources, T0, &mut recorded);
     let text = metrics.encode();
     assert!(text.contains(&format!("engine_market_open{{market=\"{BINARY}\"}}")), "{text}");
@@ -26,7 +26,7 @@ fn a_binary_option_is_fed_through_its_underlying_and_leaves_no_metrics_once_it_s
     let text = metrics.encode();
     assert!(!text.contains(&format!("{{market=\"{BINARY}\"}}")), "{text}");
     assert!(text.contains(&format!("{{market=\"{BTC}\"}}")), "{text}");
-    assert_eq!(recorded, BTreeSet::from([BTC]));
+    assert_eq!(recorded.markets, BTreeSet::from([BTC]));
 }
 
 /// A market that vanishes from the sample resolves its open `market_no_price` episode and forgets its `market_unfed`

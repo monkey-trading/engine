@@ -14,8 +14,10 @@ async fn dev_scenario_list_a_market_once_then_every_market_reduce_only_refuses_o
     let dir = scratch_dir("dev-scenario-files");
     fs::create_dir_all(&dir).unwrap();
     let sol = dir.join("sol.toml");
-    let spec =
-        toml::to_string(&MarketSpec { id: 3, symbol: "SOL-USD".into(), ..dev_config().genesis.markets[0].clone() });
+    // The node runs the legacy rules, under which a listing names no sources.
+    let listed =
+        MarketSpec { id: 3, symbol: "SOL-USD".into(), sources: Vec::new(), ..dev_config().genesis.markets[0].clone() };
+    let spec = toml::to_string(&listed);
     fs::write(&sol, spec.unwrap()).unwrap();
     let key = || crate::test_support::dev_operator_env();
 

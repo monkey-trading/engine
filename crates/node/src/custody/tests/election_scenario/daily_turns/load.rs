@@ -36,6 +36,7 @@ use crate::config::NodeConfig;
 use crate::log::CheckpointDomain;
 use crate::sequencer::Request;
 use crate::standby::Follower;
+use crate::test_support::sources_of;
 
 /// What the load got done: the orders the holding node accepted and the ones it then cancelled.
 #[derive(Default)]
@@ -96,7 +97,8 @@ pub(super) fn generate(
                 ts: now,
                 contract: None,
             };
-            submit(&tx, Command::Prices { market: 1, quotes: vec![quote("a"), quote("b")] }).await;
+            // From `V122` BTC takes quotes only from the sources its listing names.
+            submit(&tx, Command::Prices { market: 1, quotes: sources_of(1).map(quote).to_vec() }).await;
             let expires_at = now + 60_000;
             let Some(nonce) = next_nonce(&tx, account).await else { continue };
             let (side, price) = if client_id % 2 == 0 { (Side::Buy, "99000") } else { (Side::Sell, "101000") };

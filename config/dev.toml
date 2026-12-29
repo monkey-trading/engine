@@ -553,6 +553,11 @@ trigger = { divergence_share_bps = 8000, move_bps = 300, utilisation_bps = 9500,
 # it opens or closes. FX and index first bands are the tenths #614's D6 derives,
 # pending the owner's confirmation before production promotion.
 
+# Each listing's sources (protocol V122) name the venues the engine takes its
+# quotes from, each with its own symbol for the market: those [feeds.venues]
+# connects and the others the node's feed adapters reach in tests. The mock feed
+# quotes each market under its listing's sources.
+
 # --- Crypto: 24/7 ---------------------------------------------------------
 
 # Each listing's markout_floor_bps (protocol V54) is the least its markout
@@ -572,6 +577,7 @@ margin_tiers = [{ up_to = "2000000", bps = 100 }, { up_to = "10000000", bps = 20
 spread_tiers = [{ up_to = "2000000", tenth_bps = 20 }, { up_to = "10000000", tenth_bps = 40 }, { tenth_bps = 80 }]
 schedule = { kind = "always_open" }
 price_rules = { max_age_ms = 1000, max_divergence_bps = 25, min_sources = 2 }
+sources = [{ name = "coinbase", product = "BTC-USD" }, { name = "kraken", product = "BTC/USD" }, { name = "bitstamp", product = "btcusd" }]
 markout_floor_bps = "1"
 min_level_distance_bps = 30 # its close-spread ceiling, as production proposes
 guaranteed_stop = { premium_tenth_bps = 50, min_distance_bps = 100, gap_budget_bps = 1000, cap_bps = 2000, max_distance_bps = 3000, stress_multiples = { level_1_bps = 70000, level_2_bps = 150000 } } # labelled dev fixture, not a launch value
@@ -588,6 +594,7 @@ margin_tiers = [{ up_to = "2000000", bps = 100 }, { up_to = "10000000", bps = 20
 spread_tiers = [{ up_to = "1000000", tenth_bps = 30 }, { up_to = "5000000", tenth_bps = 60 }, { tenth_bps = 120 }]
 schedule = { kind = "always_open" }
 price_rules = { max_age_ms = 1000, max_divergence_bps = 25, min_sources = 2 }
+sources = [{ name = "coinbase", product = "ETH-USD" }, { name = "kraken", product = "ETH/USD" }, { name = "bitstamp", product = "ethusd" }]
 markout_floor_bps = "1"
 min_level_distance_bps = 30 # its close-spread ceiling, as production proposes
 guaranteed_stop = { premium_tenth_bps = 50, min_distance_bps = 100, gap_budget_bps = 1000, cap_bps = 2000, max_distance_bps = 3000, premium_slope_milli = 1000, stress_multiples = { level_1_bps = 70000, level_2_bps = 150000 } } # labelled dev fixture, not a launch value
@@ -605,6 +612,7 @@ house_cap_floor = "500000"
 margin_tiers = [{ up_to = "5000000", bps = 50 }, { up_to = "25000000", bps = 100 }, { bps = 300 }]
 spread_tiers = [{ up_to = "10000000", tenth_bps = 4 }, { up_to = "50000000", tenth_bps = 8 }, { tenth_bps = 16 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 5, min_sources = 2 }
+sources = [{ name = "massive", product = "EUR-USD" }, { name = "tradermade", product = "EURUSD" }]
 markout_floor_bps = "0.1"
 min_level_distance_bps = 17 # its close-spread ceiling, as production proposes
 guaranteed_stop = { premium_tenth_bps = 20, min_distance_bps = 30, gap_budget_bps = 300, cap_bps = 2000, max_distance_bps = 900, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } } # labelled dev fixture, not a launch value
@@ -628,6 +636,7 @@ house_cap_floor = "500000"
 margin_tiers = [{ up_to = "5000000", bps = 50 }, { up_to = "25000000", bps = 100 }, { bps = 500 }]
 spread_tiers = [{ up_to = "5000000", tenth_bps = 7 }, { up_to = "25000000", tenth_bps = 14 }, { tenth_bps = 28 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
+sources = [{ name = "massive", product = "US500" }, { name = "tradermade", product = "SPX500" }]
 markout_floor_bps = "0.5"
 min_level_distance_bps = 18 # its close-spread ceiling, as production proposes
 guaranteed_stop = { premium_tenth_bps = 40, min_distance_bps = 50, gap_budget_bps = 500, cap_bps = 2000, max_distance_bps = 1500, stress_multiples = { level_1_bps = 150000, level_2_bps = 150000 } } # labelled dev fixture, not a launch value
@@ -657,6 +666,7 @@ house_cap_bps = 5000
 margin_tiers = [{ up_to = "5000000", bps = 50 }, { up_to = "25000000", bps = 100 }, { bps = 500 }]
 spread_tiers = [{ up_to = "5000000", tenth_bps = 9 }, { up_to = "25000000", tenth_bps = 18 }, { tenth_bps = 36 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
+sources = [{ name = "massive", product = "DE40" }, { name = "tradermade", product = "GER40" }]
 markout_floor_bps = "0.5"
 min_level_distance_bps = 19 # its close-spread ceiling, as production proposes
 guaranteed_stop = { premium_tenth_bps = 40, min_distance_bps = 50, gap_budget_bps = 500, cap_bps = 2000, max_distance_bps = 1500, stress_multiples = { level_1_bps = 150000, level_2_bps = 150000 } } # labelled dev fixture, not a launch value
@@ -686,6 +696,7 @@ house_cap_floor = "300000"
 margin_tiers = [{ up_to = "2000000", bps = 100 }, { bps = 500 }]
 spread_tiers = [{ up_to = "2000000", tenth_bps = 20 }, { up_to = "10000000", tenth_bps = 40 }, { tenth_bps = 80 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
+sources = [{ name = "massive", product = "XAU-USD" }, { name = "tradermade", product = "XAUUSD" }]
 markout_floor_bps = "1"
 min_level_distance_bps = 25 # its close-spread ceiling, as production proposes
 guaranteed_stop = { premium_tenth_bps = 60, min_distance_bps = 100, gap_budget_bps = 1000, cap_bps = 2000, max_distance_bps = 3000, stress_multiples = { level_1_bps = 100000, level_2_bps = 100000 } } # labelled dev fixture, not a launch value
@@ -720,6 +731,7 @@ house_cap_floor = "300000"
 margin_tiers = [{ up_to = "2000000", bps = 100 }, { bps = 500 }]
 spread_tiers = [{ up_to = "2000000", tenth_bps = 20 }, { up_to = "10000000", tenth_bps = 40 }, { tenth_bps = 80 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
+sources = [{ name = "massive", product = "WTI" }, { name = "tradermade", product = "USOIL" }]
 markout_floor_bps = "1"
 min_level_distance_bps = 25 # its close-spread ceiling, as production proposes
 weekend_margin_bps = 750
@@ -750,6 +762,7 @@ min_order_notional = "10"
 margin_tiers = [{ up_to = "500000", bps = 1000 }, { up_to = "2000000", bps = 2000 }, { bps = 5000 }]
 spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth_bps = 40 }, { tenth_bps = 80 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 2 }
+sources = [{ name = "massive", product = "AAPL" }, { name = "alpaca", product = "AAPL" }]
 markout_floor_bps = "1"
 min_level_distance_bps = 25 # its close-spread ceiling, as production proposes
 guaranteed_stop = { premium_tenth_bps = 100, min_distance_bps = 150, gap_budget_bps = 2000, cap_bps = 2000, max_distance_bps = 4500, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } } # labelled dev fixture, not a launch value

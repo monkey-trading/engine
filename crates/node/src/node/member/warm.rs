@@ -12,7 +12,7 @@ use tracing::{info, warn};
 use crate::checkpoints::CheckpointChain;
 use crate::node::member::turn::Opened;
 use crate::node::member::{Member, PostedHead, Sampling, Turn};
-use crate::node::price_feeds::{Warm, market_hours, warm_due};
+use crate::node::price_feeds::{Warm, engine_view, warm_due};
 
 impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
     /// Opens the venue feeds while this member is `taking` its turn, or once trusted time is within
@@ -32,8 +32,8 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
             return;
         }
         let Some(delivered) = self.delivered.filter(|_| self.warm.is_none()) else { return };
-        let hours = copy.map(|(follower, ..)| market_hours(follower.replica().engine())).unwrap_or_default();
-        match Warm::open(&self.cfg.feeds, delivered, hours, &self.clock) {
+        let view = copy.map(|(follower, ..)| engine_view(follower.replica().engine())).unwrap_or_default();
+        match Warm::open(&self.cfg.feeds, delivered, view, &self.clock) {
             Ok(warm) => {
                 match (&warm, taking) {
                     (Some(_), false) => {

@@ -819,6 +819,7 @@ specification and its state.
 | `house_cap_bps`, `house_cap_floor` | The cap on the house's net exposure in the market, as a share of its net asset value with a floor in US dollars. |
 | `min_order_notional` | The smallest value, in US dollars, of an order that opens or increases a position. |
 | `contracts` | For a market priced from futures, the contracts it rolls through. |
+| `sources` | The sources the market takes quotes from. Each has the `name` its quotes carry and its own symbol for the market, `product`. For a market priced from futures, `contracts` gives that source's symbol for each contract it quotes. The engine rejects a quote from any other source. The field is absent when the listing names no sources. Such a market takes a quote from any source, except an option series, which takes no quotes. |
 | `markout_floor_bps` | The least value, in basis points as a decimal string, of the market's markout spread. The markout spread is the typical short-term price move. The toxicity score measures each trade's markout in units of it. |
 | `weekend_margin_bps`, `weekend_margin` | The margin rate over the market's weekend gap, and when it next applies, as described below. Both are absent for a market without a weekend margin. The production trading settings give no market a weekend margin. |
 | `min_level_distance_bps` | How far beyond the closing price a take profit or stop loss must lie. |
@@ -2603,7 +2604,7 @@ answers 503 with `Retry-After` until the first full scan.
 | `seq` | The last command the answer reflects, or `null` on an empty log. |
 | `params` | The current trading settings, with `seq`, the command that set them, or `null` before the first. They include `portfolio_grid`, the offset groups that close-outs read, while they name any. |
 | `params_notice` | A pending change to the trading settings, with the time it takes effect, `effective_at`, or `null`. A change to the offset groups' shocks or floor shares appears as its `portfolio_grid`. |
-| `listing_notices` | By market, a pending change to the market's `spread_tiers`, `margin_tiers`, `markup_bps`, `weekend_margin_bps`, `price_rules`, `min_level_distance_bps`, `guaranteed_stop` or futures `contracts`, with `effective_at`. |
+| `listing_notices` | By market, a pending change to the market's `spread_tiers`, `margin_tiers`, `markup_bps`, `weekend_margin_bps`, `price_rules`, `min_level_distance_bps`, `guaranteed_stop`, futures `contracts` or `sources`, with `effective_at`. |
 | `score_rules` | The toxicity score's fixed constants. |
 | `house_loss` | The house's loss to its clients over the trailing day, `loss`, from the start of its window, `since`, and the stress `level` that the loss sets in every market. |
 | `governance` | Present while votes of the operator rotation govern the settings. It names the vote contract, each passed change waiting with its `applies_at`, and each current restriction with its `expires_at`. |

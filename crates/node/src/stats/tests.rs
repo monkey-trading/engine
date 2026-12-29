@@ -11,9 +11,8 @@ use engine_core::staking::StakingConfig;
 use engine_core::types::{AccountId, MarketId, Millis, Side};
 use engine_core::{Engine, Fixed};
 
-use crate::sequencer::genesis_commands;
 use crate::stats::{SeriesQuery, Stats};
-use crate::test_support::{dev_config, stats};
+use crate::test_support::{dev_config, genesis_commands_at, stats};
 
 pub(crate) const T0: Millis = 1_792_504_800_000;
 pub(crate) const BTC: MarketId = 1;
@@ -77,7 +76,7 @@ impl Rig {
         let init = crate::admin::sign(&key, &operator, AdminCommand::InitEmissions(schedule), nonce, T0 + 60_000);
         let events = rig.apply(T0, Command::SignedAdmin(Box::new(init)));
         assert!(events.contains(&Event::AdminApplied), "{events:?}");
-        let mut genesis = genesis_commands(&cfg.genesis);
+        let mut genesis = genesis_commands_at(&cfg.genesis, rig.engine.protocol_version());
         let capital = genesis.pop().expect("genesis credits house capital");
         for cmd in genesis.into_iter().chain([capital]) {
             rig.apply(T0, cmd);

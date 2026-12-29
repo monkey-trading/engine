@@ -139,6 +139,7 @@ fn a_close_out_takes_open_quantity_but_matches_none() {
         min_level_distance_bps: None,
         contracts: None,
         guaranteed_stop: None,
+        sources: None,
     };
     h.operator_admin(AdminCommand::AnnounceListing { market: BTC, notice });
     h.advance_to(effective_at - 1_000);

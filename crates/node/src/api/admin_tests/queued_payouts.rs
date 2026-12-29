@@ -2,6 +2,7 @@
 //! pays after its outcome.
 
 use super::*;
+use crate::test_support::sources_of;
 
 use engine_core::Fixed;
 
@@ -15,7 +16,7 @@ async fn engine_admin_fails_on_a_rejection_followed_by_the_withdrawals_it_pays()
     let trader: engine_core::types::AccountId = TRADER.parse().unwrap();
     let node = Node::start_with("cli-queued-payouts", false, &genesis).await;
     node.fund_and_buy_btc().await;
-    let quotes = ["a", "b"]
+    let quotes = sources_of(1)
         .map(|venue| SourceQuote { source: venue.into(), mid: "110000".parse().unwrap(), ts: NOW, contract: None })
         .to_vec();
     node.state.submit(Command::Prices { market: 1, quotes }).await.expect("the sequencer is running");

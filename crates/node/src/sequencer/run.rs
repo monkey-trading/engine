@@ -42,8 +42,8 @@ impl Sequencer {
                             batch.replies.push((reply, events.to_vec()));
                         }
                     }
-                    Request::Quote { cmd, not_after, received } => {
-                        sequenced |= self.sequence_quote(cmd, not_after, received)?.is_some()
+                    Request::Quote { cmd, not_after, received, origin } => {
+                        sequenced |= self.sequence_quote(cmd, (not_after, received), &origin)?.is_some()
                     }
                     Request::Query(q) => queries.push(q),
                     Request::PrefixAt { seq, reply } => _ = reply.send(self.prefixes.prefix_at(seq)),

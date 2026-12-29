@@ -71,6 +71,7 @@ fn rules_notice(market: MarketId, price_rules: PriceRules, effective_at: Millis)
         contracts: None,
         effective_at,
         guaranteed_stop: None,
+        sources: None,
     };
     AdminCommand::AnnounceListing { market, notice }
 }

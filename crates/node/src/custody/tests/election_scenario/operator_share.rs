@@ -32,7 +32,7 @@ use crate::clock::Clock;
 use crate::exit::{ExitSubject, exit_bundle};
 use crate::sequencer::replay_path;
 use crate::tee::EnclaveKey;
-use crate::test_support::DEV_EXIT_SCHEDULE;
+use crate::test_support::{DEV_EXIT_SCHEDULE, sources_of};
 
 /// The liquidity floor the scenario's genesis records, in USDC base units.
 pub(super) const FLOOR_UNITS: u64 = 1_000_000_000_000;
@@ -219,7 +219,7 @@ pub(super) async fn round_trip(node: &Node, key: &SigningKey, open: Side, qty: &
     let close = if open == Side::Buy { Side::Sell } else { Side::Buy };
     for (mid, side) in [(from, open), (to, close)] {
         let ts = node.clock.now_ms();
-        let quotes = ["a", "b"].map(|source| SourceQuote {
+        let quotes = sources_of(BTC).map(|source| SourceQuote {
             source: source.into(),
             mid: mid.parse().unwrap(),
             ts,

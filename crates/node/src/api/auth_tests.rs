@@ -23,7 +23,7 @@ use crate::history::INDEX_FILE;
 use crate::log::LogEntry;
 use crate::sequencer::{Sequencer, SequencerConfig, SignedWithdrawal, replay};
 use crate::tee::{AttestationBundle, EnclaveKey, MockAttestor, attest_bundle};
-use crate::test_support::{dev_config, log_entries, sample_around, scratch_dir, sequencer_config};
+use crate::test_support::{dev_config, log_entries, sample_around, scratch_dir, sequencer_config, sources_of};
 
 /// The time the test sequencer stamps every command with, and the API checks expiries against
 /// unless a test gives it another clock: Tue 20 Oct 2026 14:00 UTC.
@@ -432,7 +432,7 @@ impl Node {
     async fn fund(&self, client: &SigningKey) {
         let deposit = serde_json::json!({ "account": account_of(client), "amount": "100000" });
         assert_eq!(self.post("/v1/dev/deposit", deposit).await.0, StatusCode::OK);
-        let quotes = ["a", "b"]
+        let quotes = sources_of(1)
             .map(|venue| SourceQuote { source: venue.into(), mid: "100000".parse().unwrap(), ts: NOW, contract: None })
             .to_vec();
         self.state.submit(Command::Prices { market: 1, quotes }).await.expect("the sequencer is running");

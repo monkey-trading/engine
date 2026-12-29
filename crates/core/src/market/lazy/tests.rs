@@ -53,6 +53,28 @@ fn whether_a_spec_names_a_binary_reads_from_its_json_as_from_the_spec() {
 }
 
 #[test]
+fn a_listings_sources_leave_whether_it_names_a_binary_read_as_from_the_spec() {
+    // From `V122` a listing names its sources, after its binary, which names none, so a binary's JSON still ends with
+    // its binary. A spec with sources and no binary has no binary member, unless a source maps a contract named
+    // `binary`, whose end then says nothing, so the spec decodes.
+    let plain = (*Harness::new().engine.markets[&BTC].spec).clone();
+    let source = |contracts: &[(&str, &str)]| crate::market::ListedSource {
+        name: "venue0".into(),
+        product: "BTC-USD".into(),
+        contracts: contracts.iter().map(|(code, symbol)| (code.to_string(), symbol.to_string())).collect(),
+    };
+    let sourced = MarketSpec { sources: vec![source(&[])], ..plain.clone() };
+    let json = serde_json::to_string(&sourced).expect("a spec encodes");
+    let lazy = encoded(&json, sourced.quote_currency);
+    assert_eq!(lazy.is_binary(), Some(false));
+    assert!(!lazy.is_decoded(), "a spec with sources and no binary has no binary member");
+    let keyed = MarketSpec { sources: vec![source(&[("A", "a"), ("binary", "b")])], ..plain };
+    let json = serde_json::to_string(&keyed).expect("a spec encodes");
+    assert_eq!(ends_with_binary(json.as_bytes()), None, "a contract named `binary` leaves the end saying nothing");
+    assert_eq!(encoded(&json, keyed.quote_currency).is_binary(), Some(false));
+}
+
+#[test]
 fn a_binary_member_of_something_the_spec_holds_is_not_the_specs_own() {
     // A spec whose JSON ends with a binary's JSON one object down: only its end, closing two objects, refuses it.
     let terms = crate::common::binaries::params().underlyings[0].expiries[0].clone();

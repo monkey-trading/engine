@@ -18,6 +18,7 @@ use crate::metrics::Metrics;
 use crate::sequencer::alerts::{BinaryVolAlert, Levels};
 use crate::test_support::{
     SEGMENT_COMMANDS, TRADER, TestSequencer, deposit, dev_config, sample_around, scratch_dir, sequencer_config,
+    sources_of,
 };
 use crate::throttle::REALERT_AFTER;
 
@@ -50,7 +51,7 @@ async fn sequencing_counts_commands_fills_and_rejections_by_reason_and_times_che
     let genesis_commands = node.metrics.commands.get();
     let ts = clock.now_ms();
     let quotes =
-        ["a", "b", "c"].map(|v| SourceQuote { source: v.into(), mid: Fixed::from_int(100_000), ts, contract: None });
+        sources_of(1).map(|v| SourceQuote { source: v.into(), mid: Fixed::from_int(100_000), ts, contract: None });
     node.submit(Command::Prices { market: 1, quotes: quotes.to_vec() }).await;
     node.submit(deposit(1_000, "dep-1")).await;
     let filled = node.submit(buy("0.01")).await;

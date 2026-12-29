@@ -9,6 +9,7 @@ use std::time::Duration;
 use chrono::{DateTime, SecondsFormat};
 use engine_core::Fixed;
 use engine_core::command::Command;
+use engine_core::market::MarketSpec;
 use engine_core::price::{PriceError, SourceQuote};
 use engine_core::types::{MarketId, Millis};
 use futures_util::SinkExt;
@@ -26,7 +27,7 @@ use crate::feeds::tests::fake::{
     Conn, FakeEngine, WAIT, accept, bitstamp_book, coinbase_levels, kraken_book, listen, next_prices, quote, send,
     spawn_feed, spawn_feed_into, stream,
 };
-use crate::feeds::tests::rwa_support::around_the_clock;
+use crate::feeds::tests::rwa_support::{around_the_clock, from_sources};
 use crate::feeds::tests::scenario::Node;
 use crate::feeds::venue::Timing;
 use crate::sequencer::Request;
@@ -345,9 +346,11 @@ async fn a_book_read_before_its_market_closes_is_not_redated_past_the_closure() 
     let start = now_ms();
     let closure = (start + 2_500, start + 3_500);
     let mut genesis = dev_config().genesis;
-    genesis.markets.iter_mut().filter(|market| market.id == AAPL).for_each(|market| {
-        market.schedule = around_the_clock(Some(closure));
-    });
+    // Quoted here from Kraken, which its listing names beside Massive.
+    for market in genesis.markets.iter_mut().filter(|market| market.id == AAPL) {
+        let schedule = around_the_clock(Some(closure));
+        *market = from_sources(MarketSpec { schedule, ..market.clone() }, &["kraken", "massive"]);
+    }
     let node = Node::boot("closing-quiet", &genesis).await;
     let applied = node.record();
     let (listener, url) = listen().await;

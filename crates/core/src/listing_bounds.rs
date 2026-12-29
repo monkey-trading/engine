@@ -27,6 +27,9 @@
 //! for contracts added after the last. Either holds whether or not the market is reduce-only or holds
 //! positions, so no relisting leaves a market's quotes unable to price it, or its roll without a next
 //! contract the venues quote, at once.
+//!
+//! From `V122` so do a market's sources (`market::sources`), which a notice names with any contracts and price rules
+//! they must map and meet.
 
 use serde::{Deserialize, Serialize};
 
@@ -34,7 +37,7 @@ use crate::engine::Engine;
 use crate::futures::FuturesContract;
 use crate::guaranteed_stop::GuaranteedStopSpec;
 use crate::levels::check_level_distance_range;
-use crate::market::{MarketSpec, PriceRules, Tier, validate_tiers};
+use crate::market::{ListedSource, MarketSpec, PriceRules, Tier, validate_tiers};
 use crate::merkle::Relaid;
 use crate::operator_bounds::NOTICE_MS;
 use crate::params::MAX_RATE_BPS;
@@ -46,13 +49,16 @@ use crate::types::{MarketId, Millis};
 mod bands;
 mod guaranteed;
 mod launch;
+mod sources;
 use crate::listing_bounds::bands::check_margin_at_or_above_launch;
 pub(crate) use crate::listing_bounds::bands::check_spread_within_launch;
+use crate::listing_bounds::sources::noticed_listing;
 
 /// The operator's notice of one listed market's new listing values: from `V49` its financing markup,
 /// from `V52` its spread and margin bands, from `V60` its weekend margin, from `V76` its price rules,
-/// from `V79` its minimum level distance, and from `V87` its futures contracts. A relisting may apply
-/// each named value from `effective_at` on, once. A notice naming only a markup encodes as `V49`'s did.
+/// from `V79` its minimum level distance, from `V87` its futures contracts, from `V97` its guaranteed-stop spec, and
+/// from `V122` its sources. A relisting may apply each named value from `effective_at` on, once. A notice naming only
+/// a markup encodes as `V49`'s did.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -78,6 +84,9 @@ pub struct ListingNotice {
     /// From `V97`, what the market offers guaranteed stops at.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guaranteed_stop: Option<GuaranteedStopSpec>,
+    /// From `V122`, the sources the market takes venue quotes from, left out of the encoding when none are named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sources: Option<Vec<ListedSource>>,
     /// The sequenced time the named values may apply from.
     pub effective_at: Millis,
 }
@@ -119,6 +128,7 @@ pub(crate) struct ListingChange {
     distance: bool,
     contracts: bool,
     guaranteed: bool,
+    sources: bool,
 }
 
 impl ListingNotice {
@@ -133,6 +143,7 @@ impl ListingNotice {
             min_level_distance_bps: None,
             contracts: None,
             guaranteed_stop: None,
+            sources: None,
             effective_at,
         }
     }
@@ -147,6 +158,7 @@ impl ListingNotice {
             && self.min_level_distance_bps.is_none()
             && self.contracts.is_none()
             && self.guaranteed_stop.is_none()
+            && self.sources.is_none()
     }
 }
 
@@ -200,6 +212,8 @@ impl Engine {
     /// - a guaranteed-stop spec before `V97` or outside its bounds
     /// - futures contracts before `V87`, none, ones the listing would fail `MarketSpec::validate` with, or any
     ///   for a market not priced from futures
+    /// - sources `Engine::check_sources_notice` refuses; from `V122` the price rules and contracts above are checked
+    ///   with any sources the notice names, and those with them
     /// - an effective time less than seven days after the sequenced time, or past the latest stamp
     pub(crate) fn announce_listing(&mut self, market: MarketId, notice: &ListingNotice) -> Result<(), String> {
         if self.protocol_version < ProtocolVersion::V52 {
@@ -235,11 +249,12 @@ impl Engine {
             let margin_tiers = notice.margin_tiers.clone().unwrap_or_else(|| listed.spec.margin_tiers.clone());
             MarketSpec { weekend_margin_bps, margin_tiers, ..listed.spec.clone() }.validate()?;
         }
+        let noticed = noticed_listing(&listed.spec, notice);
         if let Some(price_rules) = notice.price_rules {
             if self.protocol_version < ProtocolVersion::V76 {
                 return Err(format!("a price rule notice needs protocol {:?}", ProtocolVersion::V76));
             }
-            MarketSpec { price_rules, ..listed.spec.clone() }.validate()?;
+            MarketSpec { price_rules, ..noticed.clone() }.validate()?;
             check_price_rules_within_launch(market, &price_rules, launch)?;
         }
         if let Some(bps) = notice.min_level_distance_bps {
@@ -259,8 +274,9 @@ impl Engine {
             if contracts.is_empty() {
                 return Err("a futures contract notice names at least one contract".into());
             }
-            MarketSpec { contracts: contracts.clone(), ..listed.spec.clone() }.validate()?;
+            MarketSpec { contracts: contracts.clone(), ..noticed.clone() }.validate()?;
         }
+        self.check_sources_notice(notice, &noticed)?;
         self.check_notice_time("a listing notice", notice.effective_at)?;
         self.operator_bounds.markups.insert(market, notice.clone());
         self.record_relaid(Relaid::MarketBounds(market));
@@ -288,8 +304,8 @@ impl Engine {
     /// - unless `voted`, a changed markup, spread band table, margin band table or weekend margin, from
     ///   `V76` price rules looser in any rule, from `V79` a changed distance, or from `V87` tighter price
     ///   rules or changed futures contracts, from `V88` an added contract after the last to a market that
-    ///   holds positions, no notice names, or whose notice takes effect later than the sequenced time or from
-    ///   `V88` has lapsed
+    ///   holds positions, from `V122` changed sources, no notice names, or whose notice takes effect later than the
+    ///   sequenced time or from `V88` has lapsed
     /// - if `voted`, a changed spread band table whose rate at some notional is below the launch rate
     ///   there or above twice it, a changed margin band table whose requirement at some notional is
     ///   below launch's, from `V76` loosened price rules looser in any rule than the launch rules, or
@@ -362,6 +378,7 @@ impl Engine {
             }
         }
         change.guaranteed = self.check_guaranteed_change(spec, &listed, launch, notice, voted)?;
+        change.sources = self.check_sources_change(spec, &listed, notice, voted)?;
         // From `V88` so does adding a contract after the last to a market that holds positions: one no venue
         // quotes would be the contract it must roll onto.
         let market = &self.markets[&spec.id];
@@ -414,6 +431,9 @@ impl Engine {
         }
         if change.guaranteed {
             notice.guaranteed_stop = None;
+        }
+        if change.sources {
+            notice.sources = None;
         }
         if notice.names_nothing() {
             self.operator_bounds.markups.remove(&spec.id);

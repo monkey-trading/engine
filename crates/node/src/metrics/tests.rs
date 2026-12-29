@@ -209,15 +209,20 @@ fn to_f64_keeps_the_decimal_value() {
 #[test]
 fn price_rejections_count_by_the_reason_the_engine_gives() {
     let mut engine = dev_engine();
-    let quote = |mid: &str, ts| SourceQuote { source: "venue-a".into(), mid: mid.parse().unwrap(), ts, contract: None };
+    let quote =
+        |mid: &str, ts| SourceQuote { source: "coinbase".into(), mid: mid.parse().unwrap(), ts, contract: None };
     let for_contract = SourceQuote { contract: Some("BTCZ6".into()), ..quote("100", T0) };
     let commands = [
         Command::Prices { market: 99, quotes: vec![quote("100", T0)] },
         Command::Prices { market: 1, quotes: vec![quote("0", T0)] },
         Command::Prices { market: 1, quotes: vec![quote("100", T0 + 5_000)] },
-        // Stamped at 05:00 in New York, before Apple's open.
-        Command::Prices { market: 40, quotes: vec![quote("230", T0 - 5 * 3_600_000)] },
+        // Stamped at 05:00 in New York, before Apple's open, by one of its sources.
+        Command::Prices {
+            market: 40,
+            quotes: vec![SourceQuote { source: "massive".into(), ..quote("230", T0 - 5 * 3_600_000) }],
+        },
         Command::Prices { market: 1, quotes: vec![for_contract] },
+        Command::Prices { market: 1, quotes: vec![SourceQuote { source: "unlisted".into(), ..quote("100", T0) }] },
     ];
     let metrics = Metrics::new();
     for cmd in commands {
@@ -225,7 +230,15 @@ fn price_rejections_count_by_the_reason_the_engine_gives() {
         engine.apply(&Sequenced { seq, ts: T0, cmd }).unwrap().iter().for_each(|event| metrics.record(event));
     }
     let text = metrics.encode();
-    for reason in ["unknown_market", "malformed_quote", "quote_ahead", "market_closed", "contract_not_taken"] {
+    let reasons = [
+        "unknown_market",
+        "malformed_quote",
+        "quote_ahead",
+        "market_closed",
+        "contract_not_taken",
+        "source_not_listed",
+    ];
+    for reason in reasons {
         let line = format!("engine_rejections_total{{event=\"prices_rejected\",reason=\"{reason}\"}} 1\n");
         assert!(text.contains(&line), "{text}");
     }
@@ -280,7 +293,7 @@ fn ops_queries_read_only_this_nodes_metrics_and_the_engine_jobs_up() {
     let _ = metrics.house_net_exposure.get_or_create(&market);
     let _ = metrics.market_open.get_or_create(&market);
     let _ = metrics.market_priced.get_or_create(&market);
-    let _ = metrics.quote_timestamp_seconds.get_or_create(&QuoteLabels { market: 1, venue: "venue-a".into() });
+    let _ = metrics.quote_timestamp_seconds.get_or_create(&QuoteLabels { market: 1, venue: "coinbase".into() });
     // And this one when alert routing starts.
     let _ = metrics.alert_route_off.get_or_create(&SeverityLabel { severity: "critical" });
     // These when the storage watcher reads its first volume.

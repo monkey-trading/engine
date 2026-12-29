@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64};
 use engine_core::protocol::ProtocolVersion;
 
 use crate::alerts::{AlertLine, capture_until_dropped};
+use crate::test_support::sources_of;
 
 /// What the stand-in source serves: the index in hundredths of a volatility point, and whether it fails.
 struct Source {
@@ -117,7 +118,7 @@ async fn dev_scenario_binary_vol_worker_keeps_the_level_inside_what_a_set_may_ta
     let node = Node::launch(&dir, START, clock, std::convert::identity, ProtocolVersion::LATEST, &genesis).await;
     node.submit(Command::Prices {
         market: 1,
-        quotes: ["venue-a", "venue-b"]
+        quotes: sources_of(1)
             .into_iter()
             .map(|s| SourceQuote { source: s.into(), mid: fixed("100000"), ts: START, contract: None })
             .collect(),

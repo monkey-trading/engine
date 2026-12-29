@@ -10,7 +10,7 @@ use crate::standby_key::{StandbyKeys, StandbyStart};
 use crate::tee::EnclaveKey;
 use crate::tee::sealing::{KeyStore, MockSealer};
 use crate::test_support::log_entries;
-use crate::test_support::{CHECKPOINT_EVERY, SEGMENT_COMMANDS, TestSequencer, scratch_dir};
+use crate::test_support::{CHECKPOINT_EVERY, SEGMENT_COMMANDS, TestSequencer, scratch_dir, sources_of};
 
 /// The deployment the test sequencer seals and signs for.
 const DOMAIN: CheckpointDomain = CheckpointDomain { chain_id: 31_337, vault: AccountId([0; 20]) };
@@ -222,7 +222,7 @@ async fn sequence_a_trade(dir: &std::path::Path) -> u64 {
     let genesis = crate::sequencer::genesis_commands(&crate::test_support::dev_config().genesis);
     let node = TestSequencer::start_legacy_at(dir, 64, clock.clone(), genesis);
     let ts = crate::clock::Clock::now_ms(clock.as_ref());
-    let quotes = ["a", "b", "c"].map(|source| engine_core::price::SourceQuote {
+    let quotes = sources_of(1).map(|source| engine_core::price::SourceQuote {
         source: source.into(),
         mid: engine_core::Fixed::from_int(100_000),
         ts,

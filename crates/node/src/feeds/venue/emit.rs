@@ -15,7 +15,7 @@ use engine_core::types::Millis;
 
 use crate::feeds::venue::quotes::{Verdict, record, refresh_after, verdict};
 use crate::feeds::venue::{Pending, VenueFeed};
-use crate::sequencer::Request;
+use crate::sequencer::{QuoteOrigin, Request};
 
 /// How far ahead the emit timer idles when nothing waits to be sequenced.
 const IDLE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -129,7 +129,9 @@ impl VenueFeed {
                         let not_after = self.take_not_after(symbol, quote.ts);
                         let cmd = Command::Prices { market, quotes: vec![quote] };
                         let received = received.unwrap_or_else(std::time::Instant::now);
-                        let request = Request::Quote { cmd, not_after, received };
+                        let (feed, venue) = (self.conn.url.as_str().into(), self.conn.venue.name());
+                        let origin = QuoteOrigin { feed, venue, symbol: symbol.clone() };
+                        let request = Request::Quote { cmd, not_after, received, origin };
                         self.tx.send(request).await.map_err(|_| anyhow!("sequencer gone"))?;
                         self.sent_own = true;
                         let spent_to = spent.get(symbol).copied().unwrap_or_else(Instant::now).max(Instant::now());

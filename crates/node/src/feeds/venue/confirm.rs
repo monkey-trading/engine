@@ -1,6 +1,6 @@
 //! Confirming with the engine, once the sequencer has applied a venue's quotes, which symbols the
-//! venue counts as quoting, which the engine does not list or take quotes for, and each market's
-//! trading hours.
+//! venue counts as quoting, which the engine does not list or take quotes for, which the market's listing names under
+//! another source or symbol (`sources`), and each market's trading hours.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem::take;
@@ -16,6 +16,7 @@ use tracing::{info, warn};
 
 use crate::feeds::venue::VenueFeed;
 use crate::feeds::venue::quotes::counts;
+use crate::feeds::venue::sources::{Verdict, judge, pending_sources};
 use crate::sequencer::{Query, Request};
 
 /// What the engine says of the symbols a confirmation asks about.
@@ -25,12 +26,16 @@ pub(super) struct Confirmation {
     pub(super) fresh: Vec<String>,
     /// Symbols whose market the engine does not list.
     pub(super) unlisted: Vec<String>,
-    /// Symbols whose contract the market's listing does not name: a contract on a market not priced
-    /// from futures, none on one that is, or one its listing never names.
+    /// Symbols whose contract the market's listing does not name, and no waiting change maps to the source: a
+    /// contract on a market not priced from futures, none on one that is, or one its listing never names.
     pub(super) unnamed: Vec<String>,
-    /// Symbols for a contract the listing names but the market does not take now: one it has rolled
-    /// off, or one beyond the next.
+    /// Symbols for a contract the listing names but the market does not take now, one it has rolled
+    /// off or one beyond the next, and those a waiting change names that the listing does not yet (`sources`).
     pub(super) idle: Vec<String>,
+    /// Symbols the market's listing names the connection's source under another symbol, by that symbol.
+    pub(super) mismatched: BTreeMap<String, String>,
+    /// Symbols whose source the market's listing does not name.
+    pub(super) unnamed_sources: Vec<String>,
     /// The trading hours of each market asked about whose hours differ from those the task holds.
     pub(super) schedules: BTreeMap<MarketId, Schedule>,
     /// The `max_age_ms` of each market asked about that the engine lists, which sets how long a
@@ -74,9 +79,25 @@ impl VenueFeed {
                 if known.get(&market) != Some(&state.spec.schedule) {
                     confirmation.schedules.entry(market).or_insert_with(|| state.spec.schedule.clone());
                 }
-                if !state.names_contract(contract.as_deref()) {
-                    confirmation.unnamed.push(symbol);
-                    continue;
+                let listed = (state.spec.sources.as_slice(), state.names_contract(contract.as_deref()));
+                match judge(listed, &pending_sources(engine, market), source, contract.as_deref(), &symbol) {
+                    Verdict::Agrees => {}
+                    Verdict::ContractUnnamed => {
+                        confirmation.unnamed.push(symbol);
+                        continue;
+                    }
+                    Verdict::Pending => {
+                        confirmation.idle.push(symbol);
+                        continue;
+                    }
+                    Verdict::Unnamed => {
+                        confirmation.unnamed_sources.push(symbol);
+                        continue;
+                    }
+                    Verdict::Mismatch(listed) => {
+                        confirmation.mismatched.insert(symbol, listed);
+                        continue;
+                    }
                 }
                 let Some(held) = state.quotes_for(contract.as_deref()) else {
                     confirmation.idle.push(symbol);
@@ -97,10 +118,10 @@ impl VenueFeed {
     }
 
     /// Records an answer: the hours that changed, each market's `max_age_ms`, the symbols quoted,
-    /// the ones whose market the engine does not list or whose contract its listing does not name,
-    /// alerted once each and held back from then on, and the idle ones, held back without an
-    /// alert. A symbol held back that the answer leaves out is taken again with a full silence
-    /// window, and a silent symbol that is held back is no longer silent. A quote the feed
+    /// the ones whose market the engine does not list, whose contract its listing does not name, or whose source it
+    /// names under another symbol or not at all (`hold_sources`), alerted once each and held back from then on, and
+    /// the idle ones, held back without an alert. A symbol held back that the answer leaves out is taken again with a
+    /// full silence window, and a silent symbol that is held back is no longer silent. A quote the feed
     /// sequenced ahead of the question that the engine does not hold (the sequencer dropped it, or
     /// the engine refused it) is forgotten, so the next quote for its symbol goes at once.
     pub(super) fn confirmed(&mut self, confirmation: Confirmation) {
@@ -127,6 +148,7 @@ impl VenueFeed {
         for ((alert, message), now_held) in alerts.into_iter().zip([unlisted, unnamed]) {
             self.hold_back(alert, message, now_held);
         }
+        self.hold_sources(confirmation.mismatched, confirmation.unnamed_sources.into_iter().collect());
         let taken: Vec<String> = self.idle.difference(&idle).cloned().collect();
         taken.into_iter().for_each(|symbol| self.take_again(symbol));
         self.idle = idle;
@@ -159,7 +181,7 @@ impl VenueFeed {
 
     /// Sets the symbols `alert` holds back to `now_held`: alerts once for each symbol it newly holds
     /// back, and resolves each it releases, which is taken again.
-    fn hold_back(&mut self, alert: &'static str, message: &str, now_held: BTreeSet<String>) {
+    pub(super) fn hold_back(&mut self, alert: &'static str, message: &str, now_held: BTreeSet<String>) {
         let (venue, feed) = (self.conn.venue.name(), self.conn.url.as_str());
         let held = self.held_back.entry(alert).or_default();
         let released: Vec<String> = held.difference(&now_held).cloned().collect();

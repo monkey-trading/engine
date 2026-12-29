@@ -101,6 +101,7 @@ impl Engine {
     /// - from `V107`, a spec that names a binary, an id that holds a binary the engine listed, or a new market in the
     ///   range the engine lists binaries at
     /// - from `V113`, a new market when `MAX_LISTED_MARKETS` markets that are not binary strikes are listed
+    /// - sources `Engine::check_listing_sources` refuses
     pub(super) fn check_listing(&self, spec: &MarketSpec, voted: bool) -> Result<CheckedListing, String> {
         spec.validate()?;
         if spec.id == NOTES_MARKET && self.protocol_version >= ProtocolVersion::V95 {
@@ -126,6 +127,7 @@ impl Engine {
         {
             return Err(format!("at most {MAX_LISTED_MARKETS} markets other than binary strikes may be listed"));
         }
+        self.check_listing_sources(spec)?;
         self.check_corporate_listing(spec)?;
         self.check_option_listing(spec)?;
         // An option series or binary prices no CFD fill and closes nothing, so the ceiling, markout floor and
@@ -196,7 +198,8 @@ impl Engine {
     }
 
     /// Applies a checked listing of `spec`: the market's spec, its futures, and from `V33` the quotes a
-    /// raised freshness limit would bring back, then the baseline and the notices the listing spends.
+    /// raised freshness limit would bring back, and from `V122` those from a source the listing does not name, then
+    /// the baseline and the notices the listing spends.
     /// Returns whether it changed the market's quote currency.
     fn apply_listing(&mut self, spec: &MarketSpec, checked: CheckedListing) -> bool {
         let CheckedListing { change, futures, currency_changed } = checked;
@@ -214,6 +217,10 @@ impl Engine {
                 // must not bring it back to pricing.
                 if self.protocol_version >= ProtocolVersion::V33 && spec.price_rules.max_age_ms > old_max_age_ms {
                     market.drop_quotes_older_than(self.now, old_max_age_ms);
+                }
+                // From `V122`, a quote from a source the listing no longer names never counts again.
+                if self.protocol_version >= ProtocolVersion::V122 {
+                    market.drop_unlisted_quotes();
                 }
             }
             None => {
