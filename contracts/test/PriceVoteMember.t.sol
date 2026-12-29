@@ -5,6 +5,7 @@ import {BondEscrow} from "../src/BondEscrow.sol";
 import {CheckpointHolds} from "../src/CheckpointHolds.sol";
 import {CheckpointStore} from "../src/CheckpointStore.sol";
 import {LogHeads} from "../src/LogHeads.sol";
+import {ExitVerifier} from "../src/ExitVerifier.sol";
 import {PriceVote} from "../src/PriceVote.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {LivenessTest} from "./helpers/LivenessTest.sol";
@@ -179,6 +180,29 @@ contract PriceVoteMemberTest is LivenessTest {
         assertEq(priceVote.challengeOf(id).member, address(0), "no member is named");
         assertEq(staking.lockedBond(alice), MIN_BOND, "her self-bond is unchanged");
         assertFalse(store.hasCheckpointAt(20), "and the strike landed");
+    }
+
+    /// @notice A forfeit resolved after the vault's exit started is paid to its governance, the timelock that releases
+    /// the house remainder, whether or not the exit has settled, and nothing is left in the vault or the escrow.
+    function test_aForfeitResolvedAfterTheExitStartedReachesGovernance() public {
+        for (uint256 settle; settle < 2; ++settle) {
+            setUp();
+            _postCurrent(20);
+            uint256 id = _challenge();
+            _commit(id, silent, PriceVote.Answer.Inside);
+            vm.warp(block.timestamp + EXIT_PERIOD);
+            vault.startExit(ExitVerifier.ExitTerms(0, 0, 0, 0, 0, 0, new uint64[](0)), new bytes32[](0));
+            // The second pass resolves past the claim window, when any claim would settle the exit.
+            if (settle == 1) vm.warp(block.timestamp + CLAIM_WINDOW + 1);
+            MockUSDC usdc = MockUSDC(address(vault.usdc()));
+            (uint256 held, uint256 timelock) = (usdc.balanceOf(address(vault)), usdc.balanceOf(address(governance)));
+            priceVote.resolve(id);
+            uint256 forfeited = PRICE_BOND * 2_000 / 10_000;
+            assertEq(usdc.balanceOf(address(governance)) - timelock, forfeited, "the timelock takes the forfeit");
+            assertEq(usdc.balanceOf(address(vault)), held, "the vault takes nothing");
+            assertEq(escrow.claimable(address(vault)), 0);
+            assertEq(escrow.claimable(address(governance)), 0, "nothing waits in the escrow");
+        }
     }
 
     // ── Helpers ──

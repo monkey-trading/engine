@@ -39,8 +39,9 @@ import {Vault} from "./Vault.sol";
 /// ends and the bond is forfeited to the inside voters. Anything else is inconclusive: the hold ends and the escrow
 /// forfeits its inconclusive share of the bond. With quorum, the forfeit goes to every voter that revealed. Without
 /// quorum it pays no one who could have opened or voted in the challenge: it goes to the vault as house capital
-/// (`Vault.bookSurplus`), so a challenge costs at least the forfeit whoever opens it, the member the checkpoint names
-/// included.
+/// (`Vault.bookSurplus`), or, once the vault's exit has started and it takes no deposits, to the vault's governance,
+/// where `Vault.releaseHouseRemainder` sends the house remainder. A challenge therefore costs at least the forfeit
+/// whoever opens it, the member the checkpoint names included.
 /// @notice The losing side's voters each lose `slashBps` of their counted weight and every commitment left unrevealed
 /// loses `UNREVEALED_SLASH_BPS`, from its reservation; the slashed MONKEY is shared by the voters paid, pro rata to
 /// their counted weight. A vote without quorum pays no voter, and its slashes stay here: a member challenging its own
@@ -133,8 +134,8 @@ contract PriceVote {
     /// `snapshotBlock` by `staking`, against `totalWeight`, under rule set `rulesVersion`; the bond is escrow bond
     /// `bondId`, holding `bond`. Once resolved: the counted weight revealed for each answer and in all, the weight the
     /// paid voters share by (`payoutWeight`), the USDC the bond forfeited, the MONKEY slashed so far (`pool`), and the
-    /// member the checkpoint names where an upheld outcome slashes it. Without quorum the forfeit goes to the vault and
-    /// the pool pays no one.
+    /// member the checkpoint names where an upheld outcome slashes it. Without quorum the forfeit goes to the vault, or
+    /// its governance once its exit has started, and the pool pays no one.
     struct Challenge {
         address challenger;
         uint64 checkpointSeq;
@@ -684,11 +685,20 @@ contract PriceVote {
         emit ChallengeClosed(id);
     }
 
-    /// @dev Pays `amount`, the forfeit of bond `bondId` in a vote without quorum, to the vault as house capital:
-    /// credited to the vault in the escrow, then paid to it and booked as surplus. Either of the last two that fails, as
-    /// while the vault takes no deposits, is left to anyone's later `BondEscrow.claim(vault)` and `Vault.bookSurplus`.
+    /// @dev Pays `amount`, the forfeit of bond `bondId` in a vote without quorum, as house capital. Before the vault's
+    /// exit starts it is credited to the vault in the escrow, then paid to it and booked as surplus; either of the last
+    /// two that fails is left to anyone's later `BondEscrow.claim(vault)` and `Vault.bookSurplus`. From the exit's
+    /// start the vault takes no deposits, so a surplus booked or sent to it could never leave once it settles; the
+    /// forfeit is credited to the vault's governance, the timelock, where `Vault.releaseHouseRemainder` sends the house
+    /// remainder, and paid to it.
     function _payForfeit(uint256 bondId, uint256 amount) private {
         if (amount == 0) return;
+        if (vault.exitStartedAt() != 0) {
+            address governance = address(vault.governance());
+            escrow.pay(bondId, governance, amount);
+            try escrow.claim(governance) {} catch {}
+            return;
+        }
         escrow.pay(bondId, address(vault), amount);
         try escrow.claim(address(vault)) {
             try vault.bookSurplus() {} catch {}

@@ -3264,6 +3264,11 @@ quorum, no one who could have opened or voted in the challenge is paid that 20%.
 checkpoint names is not paid it either. A challenge of a member's own checkpoint from another address
 therefore costs that member the forfeit too.
 
+A forfeit without quorum is house capital. Before the vault's exit starts, the vault books it as
+surplus. From the exit's start the vault takes no deposits, so the forfeit goes to the vault's
+governance, the timelock, which receives the house remainder too. A vote resolved after the exit
+settled therefore strands nothing in the vault.
+
 A quote is every field the challenge names. A challenge that names another mid or time for the same
 instruction, market and source is a challenge of another quote. It therefore cannot block a
 challenge of the quote that the log holds.
