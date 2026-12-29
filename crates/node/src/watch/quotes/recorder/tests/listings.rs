@@ -1,0 +1,198 @@
+//! The private engine's listings follow the trading server's: a relisting it refuses, one that leaves a futures market on
+//! a contract that has rolled off, and a roll time that passes with no gap measured each have every market listed afresh
+//! from its newest spec, so the contract the trading server prices from is expected to quote, the one that rolled off is
+//! not, and the books of the hours a relisting adds are recorded.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use engine_core::futures::FuturesContract;
+use engine_core::session::Schedule;
+use engine_core::types::Millis;
+
+use super::*;
+use crate::feeds::tests::rwa_support::{around_the_clock, contract};
+use crate::test_support::capture_field;
+use crate::watch::quotes::recorder::sequencer::FRONT_CHECK;
+
+const HOUR: Millis = 3_600_000;
+const DAY: Millis = 24 * HOUR;
+/// How long the test connections wait for a fresh quote before a symbol is silent.
+const TIMEOUT: Duration = Duration::from_millis(500);
+/// A Kraken message that keeps a connection's read deadline and carries no book.
+const HEARTBEAT: &str = r#"{"channel":"heartbeat"}"#;
+
+/// A refused relisting has the market listed afresh from it: the contract it names that the trading server prices from
+/// is expected to quote, so it goes silent once its books stop, while the contract the engine started on, which the node
+/// config still names, is not expected, so across several silence windows it raises nothing and the connection stays.
+#[tokio::test]
+async fn a_refused_relisting_lists_its_market_afresh_so_the_live_contract_is_expected_and_the_old_front_is_not() {
+    let (_guard, mut logged) = capture_field("market");
+    let (listener, url) = listen().await;
+    let now = now_ms();
+    let genesis = futures(vec![contract("F1", now - 4 * DAY), contract("F2", now - 3 * DAY)], Schedule::AlwaysOpen);
+    let relisting = futures(vec![contract("F3", now - 2 * DAY), contract("F4", now - DAY)], Schedule::AlwaysOpen);
+    let symbols = [("BTC/USD", "F4"), ("ETH/USD", "F2")];
+    let (recorder, record) = relisted(&url, &symbols, (genesis, relisting), &mut logged).await;
+
+    let (ws, _) = accept(&listener).await;
+    let quoting = Arc::new(AtomicBool::new(true));
+    let books = quoting.clone();
+    let _venue = stream(ws, move || {
+        let quoting = books.load(Ordering::SeqCst);
+        vec![if quoting { kraken_book("BTC/USD", "200", "201", now_ms()) } else { HEARTBEAT.to_owned() }]
+    });
+    let since = now_ms();
+    tokio::time::sleep(TIMEOUT * 4).await;
+    let window = Millis::try_from(TIMEOUT.as_millis()).unwrap();
+    assert!(recorded_from(&record, "F4", since + 3 * window), "the live contract's books were not recorded throughout");
+    let alerts: Vec<Alert> =
+        std::iter::from_fn(|| logged.try_recv().ok()).filter(|l| l.contains_key("alert")).collect();
+    assert!(alerts.is_empty(), "{alerts:?}");
+    let reconnected = tokio::time::timeout(Duration::from_millis(50), listener.accept()).await;
+    assert!(reconnected.is_err(), "the connection was replaced");
+
+    // The venue goes quiet. Its last book is sent again on each answered ping for five seconds (`feeds::venue::standing`),
+    // so the symbol goes silent a silence window after that.
+    quoting.store(false, Ordering::SeqCst);
+    let silent = async {
+        loop {
+            let line = logged.recv().await.expect("the log capture ended");
+            if line.get("alert").is_some_and(|alert| alert == "venue_symbol_silent") {
+                return line;
+            }
+        }
+    };
+    let silent = tokio::time::timeout(Duration::from_secs(15), silent).await.expect("the live contract went silent");
+    assert_eq!(silent["symbol"], "BTC/USD");
+    assert!(recorder.running());
+}
+
+/// A refused relisting that opens hours its market was closed in has the market listed afresh with them, so the books
+/// the connection reads in those hours go to the record.
+#[tokio::test]
+async fn a_refused_relisting_that_opens_its_market_has_the_books_of_the_hours_it_adds_recorded() {
+    let (_guard, mut logged) = capture_field("market");
+    let (listener, url) = listen().await;
+    let now = now_ms();
+    let closed = around_the_clock(Some((now - HOUR, now + HOUR)));
+    let genesis = futures(vec![contract("F1", now - 4 * DAY), contract("F2", now - 3 * DAY)], closed);
+    let open = around_the_clock(None);
+    let relisting = futures(vec![contract("F3", now - 2 * DAY), contract("F4", now - DAY)], open);
+    let (recorder, record) = relisted(&url, &[("BTC/USD", "F4")], (genesis, relisting), &mut logged).await;
+
+    let (ws, _) = accept(&listener).await;
+    let _venue = stream(ws, || vec![kraken_book("BTC/USD", "200", "201", now_ms())]);
+    // A second on, the connection has had the engine's hours many times over.
+    let after = now_ms() + 1_000;
+    let recorded = async {
+        while !recorded_from(&record, "F4", after) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(WAIT, recorded).await.expect("the books of the added hours were recorded");
+    assert!(recorder.running());
+}
+
+/// A relisting the engine takes, but that keeps the contract the market prices from while its next has rolled in, has
+/// the market listed afresh on that next contract, as the engine with no gap measured between the two would never roll.
+#[tokio::test]
+async fn an_accepted_relisting_that_leaves_a_rolled_off_front_lists_its_market_afresh() {
+    let now = now_ms();
+    let genesis = futures(vec![contract("F1", now - 3 * DAY), contract("F2", now - 2 * DAY)], Schedule::AlwaysOpen);
+    let (tx, listings) = sequencer(genesis, Arc::new(TestClock::at(now)));
+    assert_eq!(front(&tx).await.as_deref(), Some("F2"));
+    let contracts = vec![contract("F2", now - 2 * DAY), contract("F3", now - DAY), contract("F4", now + DAY)];
+    listings.send(futures(contracts, Schedule::AlwaysOpen)).unwrap();
+    assert_eq!(front_becomes(&tx, "F3").await, "F3");
+}
+
+/// A roll time that passes while the engine has measured no gap to roll on has the market listed afresh on the contract
+/// that rolled in, at the next check.
+#[tokio::test(start_paused = true)]
+async fn a_roll_time_passing_with_no_gap_measured_lists_its_market_afresh_at_the_next_check() {
+    let now = now_ms();
+    let clock = Arc::new(TestClock::at(now));
+    let genesis = futures(vec![contract("F1", now - DAY), contract("F2", now + 30_000)], Schedule::AlwaysOpen);
+    let (tx, _listings) = sequencer(genesis, clock.clone());
+    assert_eq!(front(&tx).await.as_deref(), Some("F1"));
+    clock.advance(Duration::from_secs(60));
+    tokio::time::advance(FRONT_CHECK).await;
+    assert_eq!(front_becomes(&tx, "F2").await, "F2");
+}
+
+// ── Helpers ──
+
+/// BTC-USD as the dev genesis lists it, priced from `contracts` under `schedule`.
+fn futures(contracts: Vec<FuturesContract>, schedule: Schedule) -> MarketSpec {
+    let btc = dev_config().genesis.markets.into_iter().find(|market| market.id == 1).unwrap();
+    MarketSpec { contracts, schedule, ..btc }
+}
+
+/// A recorder with one Kraken connection to `url` whose `symbols`, each a symbol and its contract, quote BTC-USD, its
+/// engine listing the genesis spec of `listings` and then their relisting, which it refuses: once the engine has listed
+/// every market afresh, as `logged` shows.
+async fn relisted(
+    url: &str,
+    symbols: &[(&str, &str)],
+    (genesis, relisting): (MarketSpec, MarketSpec),
+    logged: &mut mpsc::UnboundedReceiver<Alert>,
+) -> (Recorder, Arc<Mutex<Record>>) {
+    let symbols: Vec<String> = symbols
+        .iter()
+        .map(|(symbol, contract)| format!("{{ market = 1, symbol = '{symbol}', contract = '{contract}' }}"))
+        .collect();
+    let section: VenuesSection = toml::from_str(&format!(
+        "timeout = '{}ms'\nreconnect_min = '40ms'\nreconnect_max = '200ms'\nstale_after = '3s'\n\
+         min_quote_spacing = '1s'\nping_interval = '1s'\nmax_delay = '3s'\n\
+         [[connections]]\nvenue = 'kraken'\nurl = {url:?}\nsymbols = [{}]",
+        TIMEOUT.as_millis(),
+        symbols.join(", ")
+    ))
+    .unwrap();
+    let (record, clock) = (record(), Arc::new(crate::clock::SystemClock) as Arc<dyn Clock>);
+    let recorder = Recorder::open(section, vec![genesis], &Delivered::default(), record.clone(), clock).unwrap();
+    recorder.listed(relisting);
+    let afresh =
+        |line: &Alert| line.get("message").is_some_and(|message| message.contains("lists every market afresh"));
+    let line = next_line(logged, afresh).await;
+    assert!(line["reason"].contains("F2") && line["reason"].contains("is not listed"), "{line:?}");
+    (recorder, record)
+}
+
+/// Whether `record` holds a book of Kraken's `contract` of BTC-USD from `from` on.
+fn recorded_from(record: &Mutex<Record>, contract: &str, from: Millis) -> bool {
+    let key = SeriesKey { contract: Some(contract.into()), ..series("kraken") };
+    record.lock().unwrap().seen(&key, Window { from, to: from + 60_000 }, from).is_some()
+}
+
+/// A recording sequencer listing `genesis` on `clock`, running: where to send it requests, and listings.
+fn sequencer(genesis: MarketSpec, clock: Arc<dyn Clock>) -> (mpsc::Sender<Request>, mpsc::UnboundedSender<MarketSpec>) {
+    let (tx, requests) = mpsc::channel(8);
+    let (listings_tx, listings) = mpsc::unbounded_channel();
+    tokio::spawn(Sequencer::new(vec![genesis], record(), clock).run(requests, listings));
+    (tx, listings_tx)
+}
+
+/// The contract the engine prices BTC-USD from.
+async fn front(tx: &mpsc::Sender<Request>) -> Option<String> {
+    let (answer, answered) = oneshot::channel();
+    let query = Box::new(move |engine: &engine_core::Engine| {
+        let futures = engine.markets().get(&1).and_then(|market| market.futures.as_ref());
+        let _ = answer.send(futures.map(|futures| futures.contract.clone()));
+    });
+    tx.send(Request::Query(query)).await.unwrap();
+    answered.await.unwrap()
+}
+
+/// The contract the engine prices BTC-USD from once it is `wanted`, or the last it answered within a hundred asks.
+async fn front_becomes(tx: &mpsc::Sender<Request>, wanted: &str) -> String {
+    let mut last = None;
+    for _ in 0..100 {
+        last = front(tx).await;
+        if last.as_deref() == Some(wanted) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    last.unwrap_or_default()
+}
