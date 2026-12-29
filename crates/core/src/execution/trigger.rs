@@ -5,6 +5,9 @@
 //! An order's trigger reads only the order and the mid, and a fill takes orders off the book but never puts one on
 //! it or moves another's key, so the walk that runs to its end at once takes the triggered orders once, as the price
 //! always has, and a micro-step takes the first after the last it visited from the trigger index: the same orders.
+//! A micro-step finds that order in the index's copy of the walk's triggered orders (`HotIndexes::next_triggered`).
+//! The walk's first unit builds the copy. While the engine stores its derived indexes between units, each later unit's
+//! search takes time logarithmic in the number of triggered orders.
 
 use std::ops::Not;
 
@@ -131,21 +134,35 @@ impl Engine {
             (stepping, named) => {
                 self.ensure_hot_indexes();
                 self.key_triggers(market);
-                let orders = self.hot_indexes.as_ref().expect("built above").triggered(market, mid);
-                #[cfg(feature = "closeout-oracle")]
-                if walk.after.is_none() {
-                    self.oracle_triggers(market, mid, &orders);
-                }
+                let indexes = self.hot_indexes.as_mut().expect("built above");
                 if stepping {
-                    orders.into_iter().find(|(order_id, _)| walk.after.is_none_or(|after| *order_id > after))
+                    // Each unit takes the next order from the copy of the triggered orders that the index stores
+                    // for the walk.
+                    let next = indexes.next_triggered(market, mid, walk.after);
+                    #[cfg(feature = "closeout-oracle")]
+                    if walk.after.is_none() {
+                        let orders = indexes.walked_orders();
+                        self.oracle_triggers(market, mid, &orders);
+                    }
+                    next
                 } else {
+                    let orders = indexes.triggered(market, mid);
+                    #[cfg(feature = "closeout-oracle")]
+                    if walk.after.is_none() {
+                        self.oracle_triggers(market, mid, &orders);
+                    }
                     let first = orders.first().copied();
                     *named = Some((orders, 1));
                     first
                 }
             }
         };
-        let Some((order_id, account)) = next else { return Step::Return(Outcome::Done) };
+        let Some((order_id, account)) = next else {
+            if stepping && let Some(indexes) = self.hot_indexes.as_mut() {
+                indexes.end_walk();
+            }
+            return Step::Return(Outcome::Done);
+        };
         walk.after = Some(order_id);
         Step::Call(OrderTrigger::task(order_id, account, mid))
     }
