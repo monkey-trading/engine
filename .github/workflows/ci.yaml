@@ -111,6 +111,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
       - name: Test the classifier
         run: python3 -I scripts/ci-areas-test.py
+      - name: Test the comment-only checker
+        run: python3 -I scripts/check-comment-only-test.py
       # `bash` runs with `pipefail`, so a classifier that fails fails the job and every job after it skips.
       - name: Classify changed files
         id: classify
@@ -130,6 +132,11 @@ jobs:
           # --no-renames lists both sides of a move.
           if [[ -n "$base" ]] && git diff --name-only --no-renames "$base...$head" > "$files"; then
             cat "$files"
+            # The changed paths that change only comments, which run a short set of jobs. A checker that fails
+            # proves none, so every path runs its usual jobs.
+            proven="$RUNNER_TEMP/comment-only"
+            python3 -I scripts/check-comment-only.py --base "$(git merge-base "$base" "$head")" --head "$head" \
+              --list "$files" --prove "$proven" || : > "$proven"
             locks=()
             if grep -qx Cargo.lock "$files"; then
               # The lockfile where the diff starts, or none, which counts every package as changed.
@@ -138,7 +145,8 @@ jobs:
               git show "$head:Cargo.lock" > "$RUNNER_TEMP/head.lock"
               locks=("$RUNNER_TEMP/base.lock" "$RUNNER_TEMP/head.lock")
             fi
-            python3 -I scripts/ci-areas.py classify "$files" "${locks[@]}" | tee -a "$GITHUB_OUTPUT"
+            python3 -I scripts/ci-areas.py classify "$files" "${locks[@]}" --comment-only "$proven" \
+              | tee -a "$GITHUB_OUTPUT"
           else
             python3 -I scripts/ci-areas.py all | tee -a "$GITHUB_OUTPUT"
           fi
@@ -229,22 +237,31 @@ jobs:
       # A build of engine-core's tests turns its test-only `closeout-oracle` feature on across the
       # workspace, so the library is linted again as the node's release build compiles it, without.
       - name: Clippy engine-core without its test-only feature
-        if: needs.changes.outputs.engine_core == 'true'
+        if: contains(format(' {0} ', needs.changes.outputs.clippy_packages), ' engine-core ')
         run: cargo clippy -p engine-core --lib --locked -- -D warnings
       # `engine admin --ledger` builds hidapi, which links libudev on Linux; the enclave's image never builds it.
       - name: Install libudev for the Ledger transport
-        if: needs.changes.outputs.engine_node == 'true'
+        if: contains(format(' {0} ', needs.changes.outputs.clippy_packages), ' engine-node ')
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends libudev-dev
       - name: Clippy engine-node with its Ledger feature
-        if: needs.changes.outputs.engine_node == 'true'
+        if: contains(format(' {0} ', needs.changes.outputs.clippy_packages), ' engine-node ')
         run: cargo clippy -p engine-node --features ledger --locked -- -D warnings
       # Code under the development-only `short-turns` feature, engine-core's and engine-node's, compiles nowhere else
       # but `dev-short-turns`, which runs for the parts of the crates that drive turns.
       - name: Clippy the short-turns build
-        if: needs.changes.outputs.engine_core == 'true' || needs.changes.outputs.engine_node == 'true'
+        if: >-
+          contains(format(' {0} ', needs.changes.outputs.clippy_packages), ' engine-core ')
+          || contains(format(' {0} ', needs.changes.outputs.clippy_packages), ' engine-node ')
         run: cargo clippy -p engine-core -p engine-node --features engine-node/short-turns --all-targets --locked -- -D warnings
+      # Code under the development-only `short-horizon` feature compiles nowhere else but `dev-trace-horizon`, so a
+      # change that lints engine-core or engine-node lints that build too.
+      - name: Clippy the short-horizon build
+        if: >-
+          contains(format(' {0} ', needs.changes.outputs.clippy_packages), ' engine-core ')
+          || contains(format(' {0} ', needs.changes.outputs.clippy_packages), ' engine-node ')
+        run: cargo clippy -p engine-core -p engine-node --features engine-node/short-horizon --all-targets --locked -- -D warnings
 
   # The workspace's tests run side by side, so none nears its timeout: `engine-core`'s in the groups
   # `scripts/test-core.sh` sorts its test binaries into by area, one job each, and every other crate's whose lane runs,

@@ -505,10 +505,11 @@ def table(text=TABLE):
     return ci_areas.Table.load(text, workspace())
 
 
-def run(*paths, base_lock=None, head_lock=None, text=TABLE):
-    """The outputs the `changes` job would print for a change to `paths`."""
+def run(*paths, base_lock=None, head_lock=None, text=TABLE, comment_only=frozenset()):
+    """Returns the outputs that the `changes` job would print for a change to `paths`. The paths in `comment_only`
+    count as proven to change only comments."""
     loaded = table(text)
-    selection = ci_areas.select(list(paths), loaded, workspace(), base_lock, head_lock)
+    selection = ci_areas.select(list(paths), loaded, workspace(), base_lock, head_lock, frozenset(comment_only))
     return ci_areas.outputs(selection, loaded, workspace())
 
 
@@ -668,6 +669,71 @@ class LockfileTest(unittest.TestCase):
                          {("serde", "2.0.0", "registry+https://github.com/rust-lang/crates.io-index")})
         with self.assertRaises(ci_areas.Unusable):
             ci_areas.lock_packages(lock.replace('"serde 2.0.0"', '"serde"'))
+
+
+COMMENT_ONLY = TABLE + textwrap.dedent("""
+    [comment-only]
+    ".rs" = ["prose"]
+    ".sol" = ["chain"]
+    ".sh" = []
+    """)
+
+
+class CommentOnlyTest(unittest.TestCase):
+    """A path that `scripts/check-comment-only.py` proves changes only comments runs its kind's short areas."""
+
+    def short(self, *paths, proven=None, text=COMMENT_ONLY):
+        return run(*paths, text=text, comment_only=set(paths) if proven is None else proven)
+
+    def test_a_proven_rust_file_lints_its_member_and_runs_no_lane_or_scenario(self):
+        result = self.short("crates/app/src/sequencer.rs")
+        self.assertEqual(true(result), {"sources", "prose", "clippy"})
+        self.assertEqual((result["clippy_packages"], result["test_rest_packages"]), ("app", ""))
+
+    def test_a_proven_rust_file_in_a_member_others_depend_on_lints_that_member_alone(self):
+        result = self.short("crates/wire/src/lib.rs")
+        self.assertEqual((result["clippy_packages"], result["test_rest_packages"]), ("wire", ""))
+        self.assertFalse(result["base_lane"] or result["app_lane"])
+
+    def test_an_unproven_path_beside_a_proven_one_keeps_its_usual_areas(self):
+        both = self.short("crates/app/src/feeds/venue.rs", "crates/base/src/chain.rs",
+                          proven={"crates/base/src/chain.rs"})
+        alone = run("crates/app/src/feeds/venue.rs")
+        self.assertEqual(true(both), true(alone) | {"prose"})
+        self.assertEqual(both["clippy_packages"], "app base")
+
+    def test_a_proven_solidity_or_shell_file_runs_its_kinds_areas(self):
+        self.assertEqual(true(self.short("contracts/src/Vault.sol", text=COMMENT_ONLY.replace(
+            '[[rules]]\npaths = ["Cargo.lock"]', '[[rules]]\npaths = ["contracts/*"]\nareas = ["image"]\n\n'
+            '[[rules]]\npaths = ["Cargo.lock"]'))), {"chain"})
+        self.assertEqual(true(self.short("docs/build.sh")), set())
+
+    def test_a_proven_input_keeps_the_lane_of_each_member_that_reads_it(self):
+        for path, lanes in [("config/dev.toml", {"app_lane"}), ("config/keys.toml", {"app_lane"}),
+                            ("research/vectors/run.sh", {"base_lane"})]:
+            with self.subTest(path=path):
+                result = self.short(path)
+                self.assertEqual({name for name in ("base_lane", "app_lane") if result[name]}, lanes)
+                self.assertNotIn("replay", true(result))
+
+    def test_a_path_whose_rule_runs_every_job_keeps_every_job(self):
+        text = COMMENT_ONLY.replace("[[rules]]", '[[rules]]\npaths = ["crates/app/src/special.rs"]\nareas = ["@all"]\n'
+                                    '\n[[rules]]', 1)
+        self.assertEqual(true(self.short("crates/app/src/special.rs", text=text)),
+                         true(run(".github/workflows/ci.yaml")))
+
+    def test_a_rust_file_outside_every_member_or_an_unlisted_kind_keeps_its_usual_areas(self):
+        for path in ["research/vectors/gen.rs", "research/vectors/run.py"]:
+            with self.subTest(path=path):
+                self.assertEqual(self.short(path), run(path))
+
+    def test_no_proven_path_changes_nothing(self):
+        self.assertEqual(self.short("crates/app/src/sequencer.rs", proven=set()), run("crates/app/src/sequencer.rs"))
+
+    def test_the_table_refuses_a_kind_that_is_no_suffix_or_names_a_member_or_every_job(self):
+        for section in ['"rs" = []', '".rs" = ["@member"]', '".rs" = ["@all"]', '".rs" = ["unknown"]']:
+            with self.subTest(section=section), self.assertRaises(ci_areas.Unusable):
+                table(TABLE + f"\n[comment-only]\n{section}\n")
 
 
 class TableTest(unittest.TestCase):
