@@ -10,13 +10,12 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use engine_core::Fixed;
 use engine_core::close_spread::CloseSpreadCeiling;
 use engine_core::command::{Command, OrderKind};
 use engine_core::event::Event;
-use engine_core::futures::FuturesContract;
 use engine_core::market::{MarketSpec, PriceRules};
 use engine_core::types::{MarketId, Millis};
 use tokio::task::{AbortHandle, JoinHandle};
@@ -24,7 +23,9 @@ use tokio::task::{AbortHandle, JoinHandle};
 use crate::clock::now_ms;
 use crate::config::{ApiKey, Genesis, Venue, VenueConnection, VenueSymbol};
 use crate::feeds::tests::fake::{WAIT, fast, listen};
-use crate::feeds::tests::rwa_support::{Applied, TlsFront, around_the_clock, events_of, listing, priced, wait_for};
+use crate::feeds::tests::rwa_support::{
+    Applied, TlsFront, around_the_clock, contract, events_of, from_sources, listing, priced, wait_for,
+};
 use crate::feeds::tests::scenario::Node;
 use crate::feeds::tests::vendors::{KEY, Prices, serve_massive, serve_tradermade};
 use crate::feeds::venue::{self, Credentials};
@@ -38,8 +39,8 @@ const GOLD: MarketId = 30;
 const AAPL: MarketId = 40;
 /// Far enough ahead that setup ends well before it, however long setup takes.
 const LATER_MS: Millis = 600_000;
-/// How long after its relisting US 500 rolls onto its next contract: past the first fills in it.
-const ROLL_AFTER_MS: Millis = 4_000;
+/// How long after genesis US 500 rolls onto its next contract: past the first fills in it.
+const ROLL_AFTER_MS: Millis = 30_000;
 
 #[tokio::test]
 #[ignore = "dev scenario, run by scripts/dev-rwa-feeds.sh"]
@@ -48,18 +49,20 @@ async fn dev_scenario_rwa_price_feeds() {
     let open_at = Arc::new(AtomicI64::new(start + LATER_MS));
     let apple =
         |open: Millis| MarketSpec { schedule: around_the_clock(Some((start - 60_000, open))), ..one_vendor(AAPL) };
-    let us500 = |roll_at: Option<Millis>| {
-        let next = roll_at.map(|roll_at| contract("ESH7", roll_at));
-        let contracts = [Some(contract("ESZ6", start - 86_400_000)), next].into_iter().flatten().collect();
-        MarketSpec { schedule: around_the_clock(None), contracts, ..one_vendor(US500) }
-    };
+    // US 500 lists March from genesis, so no relisting that maps it to its source waits for a notice, and rolls onto
+    // it once the positions below are open.
+    let roll_at = start + ROLL_AFTER_MS;
+    let contracts = vec![contract("ESZ6", start - 86_400_000), contract("ESH7", roll_at)];
+    let us500 =
+        from_sources(MarketSpec { schedule: around_the_clock(None), contracts, ..one_vendor(US500) }, &["massive"]);
     let gold = MarketSpec {
         schedule: around_the_clock(None),
         contracts: vec![contract("GCZ6", start - 86_400_000)],
         ..one_vendor(GOLD)
     };
+    let gold = from_sources(gold, &["massive"]);
     let eurusd = MarketSpec { schedule: around_the_clock(None), ..listing(EURUSD) };
-    let genesis = genesis(vec![eurusd, us500(None), gold, apple(start + LATER_MS)]);
+    let genesis = genesis(vec![eurusd, us500, gold, apple(start + LATER_MS)]);
     let mut node = Node::boot("rwa", &genesis).await;
     let applied = node.record();
     let vendors = start_vendors(&node, &open_at).await;
@@ -67,10 +70,6 @@ async fn dev_scenario_rwa_price_feeds() {
     // EUR-USD prices from both vendors, at the median of their mids; the others from Massive's.
     node.wait_for_quotes(&[(EURUSD, "massive"), (EURUSD, "tradermade"), (US500, "massive"), (GOLD, "massive")]).await;
     node.deposit().await;
-    // US 500 takes March, its next contract, while no account holds it, so the relisting needs no
-    // notice; it rolls once the positions below are open.
-    let roll_at = now_ms() + ROLL_AFTER_MS;
-    node.relist(us500(Some(roll_at))).await;
     for (market, mid) in [(EURUSD, "1.08002"), (US500, "6000.5"), (GOLD, "2650.2")] {
         assert_eq!(fill_index(&node.buy(market, mid).await), Some(mid.parse().unwrap()), "market {market}");
     }
@@ -91,7 +90,8 @@ async fn dev_scenario_rwa_price_feeds() {
     // US 500 rolls onto March at its roll time, 40 above December, across the position opened before
     // it, without its index moving.
     let rolled = Event::MarketRolled { market: US500, contract: "ESH7".into(), adjustment: "-40".parse().unwrap() };
-    wait_for(WAIT * 2, || events_of(&applied).contains(&rolled).then_some(())).await;
+    let until_roll = Duration::from_millis(u64::try_from(roll_at - now_ms()).unwrap_or(0));
+    wait_for(until_roll + WAIT * 2, || events_of(&applied).contains(&rolled).then_some(())).await;
     let opened = filled(&applied, US500);
     assert!(opened.first().is_some_and(|(ts, _)| *ts < roll_at), "US 500 opened at {opened:?}, not before {roll_at}");
     assert_eq!(fill_index(&node.buy(US500, "6000.5").await), Some("6000.5".parse().unwrap()));
@@ -129,11 +129,6 @@ fn genesis(markets: Vec<MarketSpec>) -> Genesis {
 fn one_vendor(id: MarketId) -> MarketSpec {
     let spec = listing(id);
     MarketSpec { price_rules: PriceRules { min_sources: 1, ..spec.price_rules }, ..spec }
-}
-
-/// A contract rolling in at `from`.
-fn contract(name: &str, from: Millis) -> FuturesContract {
-    FuturesContract { contract: name.into(), from: DateTime::<Utc>::from_timestamp_millis(from).expect("in range") }
 }
 
 /// Each vendor's books: TraderMade's 0.00002 above Massive's, Apple 30 higher from `open_at`. Two

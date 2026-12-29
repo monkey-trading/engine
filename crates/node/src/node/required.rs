@@ -16,7 +16,10 @@ use crate::sequencer::Sequencer;
 /// (`Sequencer::resume_kept_rollback`): first, on a log that already records rollbacks, so no command the start
 /// queues processes a market before its window, and otherwise once the activation has applied. Each waits, like any
 /// command, for a stamp trusted time admits.
+/// On an empty log, whose listings in force will be the genesis's, it first holds the feeds' connections to the genesis
+/// listings under Critical `feed_source_mismatch` (`NodeConfig::refuse_genesis_source_mismatch`).
 /// Error cases:
+/// - on an empty log, a connection contradicts a genesis listing, or a production build's leaves a source unconnected
 /// - the config names no toxicity notional weighting
 /// - the engine refuses the weighting, an activation, a genesis command or the rollback's record, the log cannot
 ///   be written, or the rollback kept beside it cannot be read or removed
@@ -27,6 +30,10 @@ pub(crate) async fn queue(
     clock: &dyn Clock,
     mut rollback: Option<Rollback>,
 ) -> anyhow::Result<()> {
+    if seq.last_seq().is_none() {
+        cfg.refuse_genesis_source_mismatch(cfg!(feature = "production"))
+            .inspect_err(|e| error!(alert = "feed_source_mismatch", "refusing to start: {e:#}"))?;
+    }
     if seq.records_rollbacks() {
         resume(cfg, seq, rollback.take())?;
     }

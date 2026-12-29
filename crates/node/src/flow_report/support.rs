@@ -13,8 +13,7 @@ use serde_json::Value;
 
 use super::*;
 use crate::log::CommandEntry;
-use crate::sequencer::genesis_commands;
-use crate::test_support::{dev_config, scratch_dir};
+use crate::test_support::{dev_config, genesis_commands_at, scratch_dir};
 
 pub(super) const T0: Millis = 1_792_504_800_000;
 pub(super) const BTC: MarketId = 1;
@@ -45,7 +44,7 @@ impl Session {
         for admin in setup {
             session.apply(T0, Command::Admin(admin));
         }
-        let mut genesis = genesis_commands(&cfg.genesis);
+        let mut genesis = genesis_commands_at(&cfg.genesis, ProtocolVersion::V23);
         let capital = genesis.pop().expect("genesis credits house capital");
         for cmd in genesis.into_iter().chain([capital]) {
             session.apply(T0, cmd);

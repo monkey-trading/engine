@@ -8,7 +8,7 @@ use crate::protocol::ProtocolVersion;
 use crate::types::MarketId;
 
 /// Whether `knock_out` takes `underlying`'s terms: its schedule, price rules, quote currency, financing, futures
-/// contracts, spread bands, minimum level distance and guaranteed-stop spec, which must be set.
+/// contracts, spread bands, minimum level distance, guaranteed-stop spec, which must be set, and sources.
 fn takes_terms_of(knock_out: &MarketSpec, underlying: &MarketSpec) -> bool {
     knock_out.guaranteed_stop.is_some()
         && knock_out.schedule == underlying.schedule
@@ -19,15 +19,16 @@ fn takes_terms_of(knock_out: &MarketSpec, underlying: &MarketSpec) -> bool {
         && knock_out.spread_tiers == underlying.spread_tiers
         && knock_out.min_level_distance_bps == underlying.min_level_distance_bps
         && knock_out.guaranteed_stop == underlying.guaranteed_stop
+        && knock_out.sources == underlying.sources
 }
 
 impl Engine {
     /// Checks a listing, among the `batch` of listings applied together with it (itself alone for one market), that
     /// names a market a knock-out, or changes the underlying of one. A listing before `V103` may name the terms for
     /// the activation to take up. A knock-out market takes its underlying's schedule, price rules, quote currency,
-    /// financing, futures contracts, spread bands, minimum level distance and guaranteed-stop spec, a single margin
-    /// band of one basis point and no weekend margin, and stays what it was listed as; an underlying's terms move
-    /// only together with those of every knock-out market of it, in one relisting of them all.
+    /// financing, futures contracts, spread bands, minimum level distance, guaranteed-stop spec and sources, a single
+    /// margin band of one basis point and no weekend margin, and stays what it was listed as; an underlying's terms
+    /// move only together with those of every knock-out market of it, in one relisting of them all.
     /// Error cases:
     /// - a listed market's knock-out terms changed
     /// - an underlying that is not listed, is itself a knock-out market or an option series, or is the market
@@ -66,9 +67,16 @@ impl Engine {
             return Err("a knock-out market's underlying is not a binary".into());
         }
         if !takes_terms_of(spec, underlying) {
-            return Err("a knock-out market takes its underlying's schedule, price rules, quote currency, financing, \
-                        contracts, spread bands, minimum level distance and guaranteed-stop terms"
-                .into());
+            // From `V122` its terms name its sources too; the reason before it stays as the logs then carry it.
+            let terms = if self.protocol_version >= ProtocolVersion::V122 {
+                "minimum level distance, guaranteed-stop terms and sources"
+            } else {
+                "minimum level distance and guaranteed-stop terms"
+            };
+            return Err(format!(
+                "a knock-out market takes its underlying's schedule, price rules, quote currency, financing, \
+                 contracts, spread bands, {terms}"
+            ));
         }
         if spec.margin_tiers != [Tier { up_to: None, bps: 1 }] || spec.weekend_margin_bps != 0 {
             return Err("a knock-out market has one margin band of 1 bp and no weekend margin".into());
@@ -139,6 +147,7 @@ impl Engine {
                     spread_tiers: spec.spread_tiers.clone(),
                     min_level_distance_bps: spec.min_level_distance_bps,
                     guaranteed_stop: spec.guaranteed_stop,
+                    sources: spec.sources.clone(),
                     ..(**listed).clone()
                 }
             })

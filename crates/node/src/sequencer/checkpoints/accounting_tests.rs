@@ -21,7 +21,9 @@ use crate::log::{CheckpointParent, Manifest};
 use crate::sequencer::replay::accounting_tests::{assert_replay, recovery_capture_p50};
 use crate::sequencer::{Sequencer, SequencerConfig};
 use crate::tee::EnclaveKey;
-use crate::test_support::{TRADER, deposit, dev_config, log_entries, sample_around, scratch_dir, sequencer_config};
+use crate::test_support::{
+    TRADER, deposit, dev_config, log_entries, sample_around, scratch_dir, sequencer_config, sources_of,
+};
 
 /// Tuesday 20 October 2026, during the launch markets' trading hours.
 const START: Millis = 1_792_504_800_000;
@@ -368,7 +370,7 @@ fn move_to(seq: &mut Sequencer, clock: &TestClock, ts: Millis) {
 fn prices(market: u32, mid: &str, ts: Millis) -> Command {
     Command::Prices {
         market,
-        quotes: ["venue-a", "venue-b"]
+        quotes: sources_of(market)
             .map(|source| SourceQuote { source: source.into(), mid: mid.parse().unwrap(), ts, contract: None })
             .to_vec(),
     }

@@ -12,6 +12,7 @@ use engine_core::carry::CarryPart;
 use engine_core::close_spread::CloseSpreadCeiling;
 use engine_core::command::{AdminCommand, Command, Sequenced};
 use engine_core::event::Event;
+use engine_core::market::MarketSpec;
 use engine_core::params::NotionalWeighting;
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::Millis;
@@ -123,8 +124,9 @@ impl GenesisProgress {
     /// compared in the form a config gives it under the latest protocol (see `restated`): parameters
     /// set before `V11` take the config's toxicity notional weighting, or, once the node has carried
     /// one into the log, that one, and a log from before `V40` takes `ceilings`, the config's
-    /// close-spread ceilings, a carried genesis leaves out its parts, and a genesis that started no senior notes, as
-    /// one before `V95` did not, matches a config that names their terms, which a vote then sets on the log. A
+    /// close-spread ceilings, a listing made before `V122` takes the sources `genesis` names for its market, a carried
+    /// genesis leaves out its parts, and a genesis that started no senior notes, as one before `V95` did not, matches
+    /// a config that names their terms, which a vote then sets on the log. A
     /// genesis that form leaves one config load refuses, under rules newer than the log, is refused first: no config
     /// can name it, so the log needs replacing.
     /// Error cases:
@@ -148,7 +150,7 @@ impl GenesisProgress {
         // A carried genesis's parts come from the carry file, not the config, under the rules the log ran them under,
         // which a later version may refuse (`V93` refuses stakes): the in-log checks prove them, and the node compares
         // their source with the config's (`carry::check_recovered`).
-        let restated = self.restated(self.carried.or(config_weighting), ceilings);
+        let restated = self.restated(self.carried.or(config_weighting), ceilings, genesis);
         let ran: Vec<Command> = restated.into_iter().filter(|cmd| !is_carry_part(cmd)).collect();
         if let Err(refused) = check_genesis_commands(client_auth, operator, ran.clone()) {
             let replace = if self.followed { MOVE_LOG } else { FRESH_LOG };
@@ -189,14 +191,14 @@ impl GenesisProgress {
 
     /// The genesis the log ran, as the config of a node that resumes the log gives it (see
     /// `restated`), with `weighting` the one the node carries into the log and `ceilings` its
-    /// close-spread ceilings.
+    /// close-spread ceilings; a listing made before `V122` names no sources.
     #[cfg(test)]
     pub(crate) fn as_config(
         &self,
         weighting: Option<NotionalWeighting>,
         ceilings: &[CloseSpreadCeiling],
     ) -> Vec<Command> {
-        self.restated(weighting, ceilings)
+        self.restated(weighting, ceilings, &[])
     }
 
     /// Whether the genesis window sequenced the ceiling install, or a log that predates ceilings
@@ -215,8 +217,14 @@ impl GenesisProgress {
     /// before `V59` the launch volume tier table (`ProtocolParams::convert_to_tiered`), and listings
     /// made before `V79` the minimum level distance its activation gives them, their close-spread
     /// ceiling: the genesis's own, or for a log from before `V40`, which installs none, the one in
-    /// `ceilings` that the `V40` upgrade carries.
-    fn restated(&self, weighting: Option<NotionalWeighting>, ceilings: &[CloseSpreadCeiling]) -> Vec<Command> {
+    /// `ceilings` that the `V40` upgrade carries, and listings made before `V122`, which name no sources, those
+    /// `config`, the config's genesis, names for their markets.
+    fn restated(
+        &self,
+        weighting: Option<NotionalWeighting>,
+        ceilings: &[CloseSpreadCeiling],
+        config: &[Command],
+    ) -> Vec<Command> {
         let mut genesis = self.commands.clone();
         let installed = genesis.iter().find_map(|cmd| match cmd {
             Command::Admin(AdminCommand::SetCloseSpreadCeilings { ceilings }) => Some(ceilings.clone()),
@@ -224,6 +232,12 @@ impl GenesisProgress {
         });
         let ceilings = installed.unwrap_or_else(|| ceilings.to_vec());
         let ceiling_of = |market| ceilings.iter().find(|c| c.market == market).map(|c| c.max_close_spread_bps);
+        let sources_of = |market| {
+            config.iter().find_map(|cmd| match cmd {
+                Command::Admin(AdminCommand::UpsertMarket(spec)) if spec.id == market => Some(spec.sources.clone()),
+                _ => None,
+            })
+        };
         let mut widest = None;
         for cmd in &mut genesis {
             match cmd {
@@ -232,6 +246,9 @@ impl GenesisProgress {
                     spec.convert_spread_tiers();
                     spec.convert_to_floored();
                     spec.min_level_distance_bps = spec.min_level_distance_bps.or_else(|| ceiling_of(spec.id));
+                    if spec.sources.is_empty() {
+                        spec.sources = sources_of(spec.id).unwrap_or_default();
+                    }
                 }
                 Command::Admin(AdminCommand::SetParams(params)) => params.raise_size_multipliers(),
                 _ => {}
@@ -349,7 +366,9 @@ pub(crate) fn check_genesis_commands_at(
     ts: Millis,
 ) -> anyhow::Result<Engine> {
     let mut engine = Engine::new();
-    let cmds = activation_commands(&engine, client_auth, operator, Vec::new()).into_iter().chain(genesis);
+    let activation = activation_commands(&engine, client_auth, operator, Vec::new());
+    let version = activated_version(&activation);
+    let cmds = activation.into_iter().chain(listed_under(version, genesis));
     for (seq, cmd) in (0..).zip(cmds) {
         let sequenced = Sequenced { seq, ts, cmd };
         let events = engine.apply(&sequenced).context("checking genesis")?;
@@ -370,6 +389,32 @@ pub(crate) fn sequenced_genesis(
 ) -> Vec<Sequenced> {
     let cmds = activation_commands(&Engine::new(), client_auth, operator, Vec::new()).into_iter().chain(genesis);
     (0..).zip(cmds).map(|(seq, cmd)| Sequenced { seq, ts, cmd }).collect()
+}
+
+/// `genesis`, a genesis's commands, as a log at `version` takes them: before `V122`, which a node whose operator names
+/// no ML-DSA-65 key stays below, a listing names no sources, so its market takes a quote from any source.
+pub(crate) fn listed_under(version: ProtocolVersion, genesis: Vec<Command>) -> Vec<Command> {
+    if version >= ProtocolVersion::V122 {
+        return genesis;
+    }
+    let unsourced = |cmd| match cmd {
+        Command::Admin(AdminCommand::UpsertMarket(spec)) => {
+            Command::Admin(AdminCommand::UpsertMarket(MarketSpec { sources: Vec::new(), ..spec }))
+        }
+        cmd => cmd,
+    };
+    genesis.into_iter().map(unsourced).collect()
+}
+
+/// The version `activation` takes a new log to.
+fn activated_version(activation: &[Command]) -> ProtocolVersion {
+    let activates = |cmd: &Command| match cmd {
+        Command::Admin(
+            AdminCommand::ActivateProtocol { version } | AdminCommand::ActivateCustodyFinality { version, .. },
+        ) => Some(*version),
+        _ => None,
+    };
+    activation.iter().filter_map(activates).max().unwrap_or_default()
 }
 
 /// The reason the engine gave for rejecting an admin or house capital command, if it did, a refusal at the dispute's

@@ -2,13 +2,15 @@
 //! move an open or a roll after setup, a record of every command the sequencer applies, and TLS in
 //! front of the plaintext vendor stand-ins.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::DateTime;
 use engine_core::command::{AdminCommand, Command};
 use engine_core::event::Event;
-use engine_core::market::MarketSpec;
+use engine_core::futures::FuturesContract;
+use engine_core::market::{ListedSource, MarketSpec};
 use engine_core::session::{Period, Schedule};
 use engine_core::types::{MarketId, Millis};
 use k256::ecdsa::SigningKey;
@@ -129,6 +131,21 @@ impl Node {
 /// The listing of dev genesis market `id`.
 pub fn listing(id: MarketId) -> MarketSpec {
     dev_config().genesis.markets.into_iter().find(|market| market.id == id).expect("a dev genesis market")
+}
+
+/// A futures contract rolling in at `from`.
+pub fn contract(name: &str, from: Millis) -> FuturesContract {
+    FuturesContract { contract: name.into(), from: DateTime::from_timestamp_millis(from).expect("in range") }
+}
+
+/// `spec` taking quotes from the sources `names` alone, each quoting the market under its symbol and each of its
+/// futures contracts under the contract's code.
+pub fn from_sources(spec: MarketSpec, names: &[&str]) -> MarketSpec {
+    let contracts: BTreeMap<String, String> =
+        spec.contracts.iter().map(|listed| (listed.contract.clone(), listed.contract.clone())).collect();
+    let source =
+        |name: &&str| ListedSource { name: (*name).into(), product: spec.symbol.clone(), contracts: contracts.clone() };
+    MarketSpec { sources: names.iter().map(source).collect(), ..spec }
 }
 
 /// Every hour of the week in UTC, less a closure over `[from, to)`, if any.

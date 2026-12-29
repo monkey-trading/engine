@@ -36,7 +36,7 @@ use crate::config::CheckpointSection;
 use crate::log::CheckpointDomain;
 use crate::sequencer::{Request, replay_path};
 use crate::tee::EnclaveKey;
-use crate::test_support::{dev_config, sample_around, scratch_dir};
+use crate::test_support::{dev_config, sample_around, scratch_dir, sources_of};
 
 /// Tue 20 Oct 2026 14:00 UTC: where the scenario's clock starts, and period 0 with it.
 const NOW: Millis = 1_792_504_800_000;
@@ -309,7 +309,7 @@ impl Scenario {
     async fn losses(&self, trades: &[(AccountId, &str)], from: &str, to: &str) {
         for (mid, side) in [(from, Side::Buy), (to, Side::Sell)] {
             let ts = self.clock.now_ms();
-            let quotes = ["a", "b"].map(|source| SourceQuote {
+            let quotes = sources_of(1).map(|source| SourceQuote {
                 source: source.into(),
                 mid: mid.parse().unwrap(),
                 ts,

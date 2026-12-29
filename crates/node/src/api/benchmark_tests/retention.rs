@@ -1,6 +1,7 @@
 //! Publisher failures must preserve dates made selectable by a legal calendar change.
 
 use super::*;
+use crate::test_support::sources_of;
 
 use std::sync::atomic::AtomicBool;
 
@@ -99,7 +100,7 @@ endpoint = "{publisher}/estr"
         first
             .submit(Command::Prices {
                 market: 1,
-                quotes: ["venue-a", "venue-b"]
+                quotes: sources_of(1)
                     .into_iter()
                     .map(|source| SourceQuote { source: source.into(), mid: fixed("100000"), ts: COLD, contract: None })
                     .collect(),

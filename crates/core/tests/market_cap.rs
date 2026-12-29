@@ -45,15 +45,16 @@ fn bounds() -> OptionConfig {
     }
 }
 
-/// A BTC-USD copy under `id` with the launch markets' fields.
+/// A BTC-USD copy under `id` with the launch markets' fields, naming its sources where a first listing does.
 fn filler(h: &Harness, id: MarketId) -> MarketSpec {
     let ceiling = h.engine.close_spread_ceilings().expect("adopted")[&BTC];
-    MarketSpec {
+    let spec = MarketSpec {
         spread_tiers: tenths(&[(Some(1_000_000), 10), (Some(5_000_000), 20), (None, 50)]),
         markout_floor_bps: Some(f("1")),
         min_level_distance_bps: Some(ceiling),
         ..market(id, &format!("FILL-{id}"), AssetClass::Crypto, Schedule::AlwaysOpen, 1_000)
-    }
+    };
+    common::genesis::sourced(spec, h.engine.protocol_version())
 }
 
 /// A harness at `LATEST` with `listed` markets that are not binary strikes, BTC-USD offering guaranteed stops as a
@@ -118,7 +119,8 @@ fn refused_at_the_cap(events: &[Event]) {
 
 fn series(h: &Harness, id: MarketId, kind: OptionKind) -> MarketSpec {
     let expiry = chrono::DateTime::from_timestamp_millis(h.ts + 30 * 86_400_000).unwrap();
-    MarketSpec { option: Some(OptionSpec { underlying: BTC, kind, strike: f("100000"), expiry }), ..filler(h, id) }
+    let option = Some(OptionSpec { underlying: BTC, kind, strike: f("100000"), expiry });
+    MarketSpec { option, sources: Vec::new(), ..filler(h, id) }
 }
 
 #[test]

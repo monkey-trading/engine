@@ -21,10 +21,10 @@ patterns() {
     # Orders, pricing, spreads, margin and close-outs, positions and their levels, and the markets they trade in.
     trading)
       echo "batch_orders binaries binary_maths close_spread_* earned_leverage fill_* financing_aggregate futures*
-        guaranteed_stops holding_fee* hot_indexes knock_out* levels margin margin_discount market_cap multi_orders
-        oco_orders option_knock_outs options portfolio_closeouts portfolio_grid portfolio_margin portfolio_new_risk
-        pre_open pricing quote* resting* risk rounding sessions settlement* split_markout_legs tier_* toxicity*
-        trailing_stops volume_tier* weekend_margin*" ;;
+        guaranteed_stops holding_fee* hot_indexes knock_out* levels listed_sources margin margin_discount market_cap
+        multi_orders oco_orders option_knock_outs options portfolio_closeouts portfolio_grid portfolio_margin
+        portfolio_new_risk pre_open pricing quote* resting* risk rounding sessions settlement* split_markout_legs
+        tier_* toxicity* trailing_stops volume_tier* weekend_margin*" ;;
     # Accounts and their access, custody, staking and emissions, the operator and governance, benchmark rates and
     # corporate actions, and the house's loss, stress and solvency.
     custody)

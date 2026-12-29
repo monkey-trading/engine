@@ -10,7 +10,7 @@
 //! consolidated US stock quotes (`alpaca`). Every
 //! venue is reached over TLS that ends in the enclave, the only sources that may set or move a
 //! price. A new source is an adapter plus a `Venue` variant.
-//! The mock feed serves local development.
+//! The mock feed serves local development, quoting each market under the sources its listing names.
 
 mod alpaca;
 mod bitstamp;
@@ -30,6 +30,7 @@ use std::time::Duration;
 use engine_core::command::Command;
 use engine_core::corporate::Adjustment;
 use engine_core::fixed::Rounding;
+use engine_core::market::MarketSpec;
 use engine_core::price::SourceQuote;
 use engine_core::types::{MarketId, Millis};
 use engine_core::{Engine, Fixed};
@@ -42,14 +43,21 @@ use crate::clock::Clock;
 use crate::config::{FeedProvider, FeedsSection};
 use crate::sequencer::{Query, Request};
 
+/// The sources the mock quotes a market whose listing names none from.
 const MOCK_VENUES: [&str; 3] = ["mock-a", "mock-b", "mock-c"];
 
-/// The sources `cfg` feeds each market from: the quote sources the engine is still sent.
-pub fn configured_sources(cfg: &FeedsSection) -> BTreeMap<MarketId, BTreeSet<String>> {
+/// The sources `cfg` feeds each market from: the quote sources the engine is still sent. The mock's are those each of
+/// `markets`, the genesis listings, names (`mock_sources`).
+pub fn configured_sources(cfg: &FeedsSection, markets: &[MarketSpec]) -> BTreeMap<MarketId, BTreeSet<String>> {
     let pairs: Vec<(MarketId, String)> = match cfg.provider {
-        FeedProvider::Mock => {
-            cfg.mock_mids.iter().flat_map(|m| MOCK_VENUES.map(|venue| (m.market, venue.to_owned()))).collect()
-        }
+        FeedProvider::Mock => cfg
+            .mock_mids
+            .iter()
+            .flat_map(|m| {
+                let listing = markets.iter().find(|market| market.id == m.market);
+                mock_sources(listing).into_iter().map(|source| (m.market, source))
+            })
+            .collect(),
         FeedProvider::Venues => cfg
             .venues
             .iter()
@@ -63,12 +71,10 @@ pub fn configured_sources(cfg: &FeedsSection) -> BTreeMap<MarketId, BTreeSet<Str
     })
 }
 
-/// `sources`, with each knock-out market of `markets` fed by the sources of its underlying: no feed names one, since
-/// the engine stores its underlying's quotes for it, so the monitor counts it fed where its underlying is.
-pub fn with_knock_outs(
-    mut sources: BTreeMap<MarketId, BTreeSet<String>>,
-    markets: &[engine_core::market::MarketSpec],
-) -> BTreeMap<MarketId, BTreeSet<String>> {
+/// `configured_sources`, with each knock-out market of `markets` fed by the sources of its underlying: no feed names
+/// one, since the engine stores its underlying's quotes for it, so the monitor counts it fed where its underlying is.
+pub fn with_knock_outs(cfg: &FeedsSection, markets: &[MarketSpec]) -> BTreeMap<MarketId, BTreeSet<String>> {
+    let mut sources = configured_sources(cfg, markets);
     for market in markets {
         if let Some(fed) = market.knock_out.and_then(|knock_out| sources.get(&knock_out.underlying).cloned()) {
             sources.insert(market.id, fed);
@@ -76,6 +82,20 @@ pub fn with_knock_outs(
     }
     sources
 }
+
+/// The sources the mock quotes a market from: those `listing` names, or `MOCK_VENUES` for one that names none, as a
+/// market listed before sources were named does.
+fn mock_sources(listing: Option<&MarketSpec>) -> Vec<String> {
+    mock_venues(listing.map_or_else(Vec::new, |listing| listing.sources.iter().map(|s| s.name.clone()).collect()))
+}
+
+/// The sources the mock quotes a market from whose listing names `named`: those, or `MOCK_VENUES` for none.
+pub(crate) fn mock_venues(named: Vec<String>) -> Vec<String> {
+    if named.is_empty() { MOCK_VENUES.map(str::to_owned).to_vec() } else { named }
+}
+
+/// The sources the mock quotes each market from.
+type MockSources = BTreeMap<MarketId, Vec<String>>;
 
 /// A scheduled split: its market, its opening, and its `new_units` and `old_units`.
 pub(super) type Split = (MarketId, Millis, u32, u32);
@@ -155,20 +175,20 @@ impl Walks {
     }
 }
 
-/// A random walk per market, quoted by three venues that differ by about a bp, until the market's
-/// `stop_after`, and only while the engine's hours have it open, since the engine refuses a quote
-/// from outside them. A walk stays in its market's current share units across splits. Returns only
-/// when the sequencer has gone away. Quotes are stamped by `clock`.
+/// A random walk per market, quoted by the sources its listing names, or three mock venues, that differ by about a
+/// bp, until the market's `stop_after`, and only while the engine's hours have it open, since the engine refuses a
+/// quote from outside them. A walk stays in its market's current share units across splits. Returns only when the
+/// sequencer has gone away. Quotes are stamped by `clock`.
 pub async fn run_mock(cfg: &FeedsSection, tx: mpsc::Sender<Request>, clock: &dyn Clock) {
     let mut rng = StdRng::from_entropy();
-    let Some((_, view)) = market_view(&tx, clock.now_ms()).await else { return };
+    let Some((_, view, _)) = market_view(&tx, clock.now_ms()).await else { return };
     let mut walks = Walks::start(cfg, &view);
     let started = Instant::now();
     let mut every = interval(cfg.interval);
     loop {
         every.tick().await;
         let ts = clock.now_ms();
-        let Some((closed, view)) = market_view(&tx, ts).await else { return };
+        let Some((closed, view, sources)) = market_view(&tx, ts).await else { return };
         walks.follow(view, ts);
         let updates: Vec<Command> = walks
             .mids
@@ -177,10 +197,10 @@ pub async fn run_mock(cfg: &FeedsSection, tx: mpsc::Sender<Request>, clock: &dyn
             .filter(|(market, _, _)| !closed.contains(market))
             .map(|(market, mid, _)| {
                 *mid += mid.mul_bps(rng.gen_range(-2..=2));
-                let quotes = MOCK_VENUES
-                    .iter()
-                    .map(|venue| SourceQuote {
-                        source: (*venue).to_owned(),
+                let quotes = (sources.get(market).cloned().unwrap_or_else(|| mock_sources(None)))
+                    .into_iter()
+                    .map(|source| SourceQuote {
+                        source,
                         mid: *mid + mid.mul_bps(rng.gen_range(-1..=1)),
                         ts,
                         contract: None,
@@ -197,9 +217,9 @@ pub async fn run_mock(cfg: &FeedsSection, tx: mpsc::Sender<Request>, clock: &dyn
     }
 }
 
-/// The markets closed at `ts` and the splits the mock follows, as the engine holds them, or `None`
-/// once the sequencer has gone away.
-async fn market_view(tx: &mpsc::Sender<Request>, ts: Millis) -> Option<(BTreeSet<MarketId>, SplitView)> {
+/// The markets closed at `ts`, the splits the mock follows and the sources it quotes each market from, as the engine
+/// holds them, or `None` once the sequencer has gone away.
+async fn market_view(tx: &mpsc::Sender<Request>, ts: Millis) -> Option<(BTreeSet<MarketId>, SplitView, MockSources)> {
     let (reply, rx) = oneshot::channel();
     let query: Query = Box::new(move |engine: &Engine| {
         let closed = engine
@@ -208,7 +228,8 @@ async fn market_view(tx: &mpsc::Sender<Request>, ts: Millis) -> Option<(BTreeSet
             .filter(|(_, market)| !market.spec.schedule.is_open(ts))
             .map(|(id, _)| *id)
             .collect();
-        let _ = reply.send((closed, split_view(engine)));
+        let sources = engine.markets().iter().map(|(id, market)| (*id, mock_sources(Some(&market.spec)))).collect();
+        let _ = reply.send((closed, split_view(engine), sources));
     });
     tx.send(Request::Query(query)).await.ok()?;
     rx.await.ok()

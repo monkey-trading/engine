@@ -13,6 +13,7 @@ use k256::ecdsa::SigningKey;
 
 use crate::admin::sign;
 use crate::clock::Clock;
+use crate::test_support::sources_of;
 use crate::trusted_time::Sample;
 
 pub(super) const FIRST: Millis = 1_792_530_000_000;
@@ -359,7 +360,7 @@ impl Fixture {
         f.submit(deposit(100_000, "benchmark-recovery-deposit"));
         f.submit(Command::Prices {
             market: 1,
-            quotes: ["venue-a", "venue-b"]
+            quotes: sources_of(1)
                 .into_iter()
                 .map(|source| SourceQuote { source: source.into(), mid: fixed("100000"), ts: at, contract: None })
                 .collect(),

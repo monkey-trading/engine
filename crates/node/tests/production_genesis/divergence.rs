@@ -8,7 +8,7 @@ use engine_core::Fixed;
 use engine_core::auth::ClientAuth;
 use engine_core::command::{AdminCommand, Command, Sequenced};
 use engine_core::event::Event;
-use engine_core::market::MarketSpec;
+use engine_core::market::{ListedSource, MarketSpec};
 use engine_core::params::ProtocolParams;
 use engine_core::price::SourceQuote;
 use engine_core::protocol::ProtocolVersion;
@@ -39,8 +39,9 @@ fn every_launch_market_can_reach_each_divergence_level() {
 // ── Helpers ──
 
 /// The stress levels each of `markets` reaches under the latest protocol version and `params`, all
-/// listed 24/7, so with no weekend margin, which needs a weekly calendar, with house capital and no
-/// positions, as two venues diverge around a flat index of 1 from zero up to the market's bound, in
+/// listed 24/7, so with no weekend margin, which needs a weekly calendar, and from two sources, `a` and `b`, so a
+/// market its launch prices from one source alone still has two to diverge, with house capital and no
+/// positions, as the two diverge around a flat index of 1 from zero up to the market's bound, in
 /// listing order, so each FX market is priced before the markets that convert at it.
 fn divergence_levels(params: &ProtocolParams, markets: &[MarketSpec]) -> Vec<(String, BTreeSet<usize>)> {
     let mut engine = Engine::new();
@@ -53,7 +54,17 @@ fn divergence_levels(params: &ProtocolParams, markets: &[MarketSpec]) -> Vec<(St
         Command::Admin(AdminCommand::SetParams(params.clone())),
     ];
     let listings = markets.iter().map(|market| {
-        let always = MarketSpec { schedule: Schedule::AlwaysOpen, weekend_margin_bps: 0, ..market.clone() };
+        let sources = ["a", "b"].map(|name| ListedSource {
+            name: name.into(),
+            contracts: market.contracts.iter().map(|c| (c.contract.clone(), c.contract.clone())).collect(),
+            ..market.sources[0].clone()
+        });
+        let always = MarketSpec {
+            schedule: Schedule::AlwaysOpen,
+            weekend_margin_bps: 0,
+            sources: sources.to_vec(),
+            ..market.clone()
+        };
         Command::Admin(AdminCommand::UpsertMarket(always))
     });
     activation.into_iter().chain(listings).for_each(|cmd| apply_at_zero(&mut engine, cmd));

@@ -73,13 +73,15 @@ impl Engine {
     /// (`MarketState::in_session`), so no quote from outside the session it prices ever counts.
     /// From `V114` a price with more quotes, or a source's name or contract's code longer, than its cap stores
     /// none, and a quote from a new source the market has no room for, once the quotes past its freshness window have
-    /// given theirs up, is refused (`bounds`).
+    /// given theirs up, is refused (`bounds`). From `V122` a quote from a source the market's listing does not name,
+    /// or for a contract the market takes that its listing does not map to the source, is refused (`market::sources`).
     /// Returns whether the market is listed.
     pub(crate) fn store_quotes(&mut self, market_id: MarketId, quotes: &[SourceQuote], events: &mut Events) -> bool {
         let now = self.now;
         let v12 = self.protocol_version >= ProtocolVersion::V12;
         let v21 = self.protocol_version >= ProtocolVersion::V21;
         let v114 = self.protocol_version >= ProtocolVersion::V114;
+        let v122 = self.protocol_version >= ProtocolVersion::V122;
         let pending_split = self
             .pending_corporate()
             .map(|(_, p)| p)
@@ -130,6 +132,10 @@ impl Engine {
                 events.push(Event::PricesRejected { market: market_id, reason });
                 continue;
             }
+            if v122 && let Some(reason) = market.spec.unlisted_source(quote) {
+                events.push(Event::PricesRejected { market: market_id, reason });
+                continue;
+            }
             let lead_ms = quote.ts.saturating_sub(now);
             if lead_ms > MAX_QUOTE_LEAD_MS {
                 let reason = format!("quote from {} stamped {lead_ms}ms ahead of the sequenced time", quote.source);
@@ -145,6 +151,15 @@ impl Engine {
             // venue whose clock leads still counts.
             let quote = SourceQuote { ts: if v12 { quote.ts.min(now) } else { quote.ts }, ..quote.clone() };
             if market.rolled_off(quote.contract.as_deref()) {
+                continue;
+            }
+            // From `V122` a contract the market takes is taken only from a source its listing maps it to.
+            let taken = market.quotes_for(quote.contract.as_deref()).is_some();
+            if v122
+                && taken
+                && let Some(reason) = market.spec.unmapped_contract(&quote)
+            {
+                events.push(Event::PricesRejected { market: market_id, reason });
                 continue;
             }
             let max_age_ms = market.spec.price_rules.max_age_ms;

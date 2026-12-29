@@ -1,5 +1,6 @@
 //! A node's start: the history index it resumes, discards, or stops on before writing, a genesis
-//! cut short or one the engine rejects, and the secrets configs a start refuses.
+//! cut short or one the engine rejects, connections that contradict the genesis listings on an empty log, and the
+//! secrets configs a start refuses.
 
 use super::*;
 use crate::history::HistoryPlan;
@@ -153,6 +154,58 @@ async fn a_genesis_the_engine_would_reject_stops_the_node_with_an_alert_and_writ
         .collect();
     assert_eq!(raised, [("genesis_refused".to_owned(), "ERROR".to_owned())]);
     assert!(log_entries(&dir).is_empty(), "nothing reached the log");
+}
+
+/// A config about to sequence its genesis on an empty log whose connection quotes a genesis market under another
+/// product than its listing names for the source stops the node with Critical `feed_source_mismatch` before anything
+/// reaches the log, since its listings would then be the current listings.
+#[tokio::test]
+async fn a_connection_contradicting_its_genesis_listing_stops_a_start_on_an_empty_log() {
+    let (dir, index) = (scratch_dir("node-genesis-sources"), scratch_dir("node-genesis-sources-index"));
+    let mut cfg = contradicting(dir.clone(), index);
+    cfg.node.listen = "127.0.0.1:0".parse().unwrap();
+    let (_guard, mut alerts) = capture_alerts();
+    let (telemetry, _layer) = telemetry();
+    let refused = timeout(Duration::from_secs(10), run(cfg, telemetry)).await.expect("the node stops in time");
+    let err = refused.expect_err("the connection contradicts the genesis listing");
+    assert!(format!("{err:#}").contains("kraken quotes market 1 (BTC-USD) under XBT/USD"), "{err:#}");
+    let raised: Vec<_> = iter::from_fn(|| alerts.try_recv().ok())
+        .map(|alert| (alert["alert"].clone(), alert["level"].clone()))
+        .collect();
+    assert_eq!(raised, [("feed_source_mismatch".to_owned(), "ERROR".to_owned())]);
+    assert!(log_entries(&dir).is_empty(), "nothing reached the log");
+}
+
+/// On a log that holds commands, the same config stops nothing: a relisting may have changed the market's sources
+/// since genesis, so the feeds hold the connection to the current listing, and the start goes on, here as far as
+/// binding the API, whose port the test holds.
+#[tokio::test]
+async fn a_connection_contradicting_its_genesis_listing_stops_no_start_on_a_log_with_commands() {
+    let (dir, index) = (scratch_dir("node-genesis-sources-kept"), scratch_dir("node-genesis-sources-kept-index"));
+    TestSequencer::start_legacy(&dir, 1024).stop().await;
+    let held = net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut cfg = contradicting(dir, index);
+    cfg.node.listen = held.local_addr().unwrap();
+    let (_guard, mut alerts) = capture_alerts();
+    let (telemetry, _layer) = telemetry();
+    let stopped = timeout(Duration::from_secs(10), run(cfg, telemetry)).await.expect("the node stops in time");
+    let err = stopped.expect_err("the API port is held");
+    assert!(format!("{err:#}").contains("binding"), "{err:#}");
+    let raised: Vec<_> = iter::from_fn(|| alerts.try_recv().ok()).map(|alert| alert["alert"].clone()).collect();
+    assert!(!raised.iter().any(|alert| alert == "feed_source_mismatch"), "{raised:?}");
+}
+
+/// The dev config on `dir` and `index`, its Kraken connection quoting BTC-USD as XBT/USD where the genesis listing
+/// names Kraken's product BTC/USD.
+fn contradicting(dir: PathBuf, index: PathBuf) -> crate::config::NodeConfig {
+    let mut cfg = dev_config();
+    cfg.alerts.outbox.dir = scratch_dir(&format!("node-outbox-{}", rand::random::<u64>()));
+    (cfg.node.log_dir, cfg.history.dir) = (dir, index);
+    cfg.metrics.listen = "127.0.0.1:0".parse().unwrap();
+    let venues = cfg.feeds.venues.as_mut().expect("the dev config's venues");
+    let kraken = venues.connections.iter_mut().find(|conn| conn.venue.name() == "kraken").expect("a Kraken connection");
+    kraken.symbols.iter_mut().find(|symbol| symbol.market == 1).expect("BTC-USD on Kraken").symbol = "XBT/USD".into();
+    cfg
 }
 
 // A production build reads secrets only from a delivered bundle: the refusal runs inside `run`, so

@@ -54,11 +54,12 @@ const VOL_HISTORY: usize = (3_600_000 / MIN_SET_INTERVAL_MS) as usize + 2;
 const CORPORATE_FAILURE_BYTES: usize = 64;
 /// A command's fields of the types it carries whole: an admin command's of its listing, parameters, notices and
 /// carry parts, and a command's of the admin command and the registry's events it carries.
-const LISTING_AND_PARAMS: [(&str, &[Bound]); 20] = [
+const LISTING_AND_PARAMS: [(&str, &[Bound]); 21] = [
     ("symbol", &[Bound::Bytes(MAX_SYMBOL_BYTES)]),
     ("margin_tiers", &[Items(MAX_MARGIN_BANDS)]),
     ("spread_tiers", &[Items(MAX_SPREAD_BANDS)]),
     ("contracts", &[Items(MAX_FUTURES_CONTRACTS)]),
+    ("sources", &[Items(MAX_QUOTE_SOURCES)]),
     ("stress_levels", &[Items(MAX_STRESS_LEVELS)]),
     ("profit_fee_curve", &[Items(MAX_CURVE_POINTS)]),
     ("volume_tiers", &[Items(MAX_VOLUME_TIERS)]),
@@ -215,6 +216,13 @@ const TABLE: &[((&str, &str), &[Bound])] = &[
     (("MarketSpec", "margin_tiers"), &[Items(MAX_MARGIN_BANDS)]),
     (("MarketSpec", "spread_tiers"), &[Items(MAX_SPREAD_BANDS)]),
     (("MarketSpec", "contracts"), &[Items(MAX_FUTURES_CONTRACTS)]),
+    (("MarketSpec", "sources"), &[Items(MAX_QUOTE_SOURCES)]),
+    (("ListedSource", "name"), &[Bound::Bytes(MAX_SOURCE_NAME_BYTES)]),
+    (("ListedSource", "product"), &[Bound::Bytes(MAX_SYMBOL_BYTES)]),
+    (
+        ("ListedSource", "contracts"),
+        &[Entries { most: MAX_FUTURES_CONTRACTS, key: key(MAX_CONTRACT_CODE_BYTES) }, Bound::Bytes(MAX_SYMBOL_BYTES)],
+    ),
     (("Schedule", "windows"), &[Items(MAX_WEEKLY_WINDOWS)]),
     (("Schedule", "closed_dates"), &[Items(MAX_CLOSED_DATES)]),
     (("Schedule", "closures"), &[Items(MAX_DATED_CLOSURES)]),
@@ -224,6 +232,7 @@ const TABLE: &[((&str, &str), &[Bound])] = &[
     (("ListingNotice", "spread_tiers"), &[Items(MAX_SPREAD_BANDS)]),
     (("ListingNotice", "margin_tiers"), &[Items(MAX_MARGIN_BANDS)]),
     (("ListingNotice", "contracts"), &[Items(MAX_FUTURES_CONTRACTS)]),
+    (("ListingNotice", "sources"), &[Items(MAX_QUOTE_SOURCES)]),
     (("LaunchBands", "spread_tiers"), &[Items(MAX_SPREAD_BANDS)]),
     (("LaunchBands", "margin_tiers"), &[Items(MAX_MARGIN_BANDS)]),
     // A market's state.

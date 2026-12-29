@@ -17,9 +17,11 @@ pub(crate) mod binary_vol;
 mod horizon;
 mod loss;
 mod notes;
+mod sources;
 pub(super) use binary_vol::{BinaryVolAlert, Levels};
 pub(super) use loss::LossAlert;
 pub(super) use notes::NotesAlert;
+pub(super) use sources::SourcesAlert;
 
 /// Whether house NAV was below zero after the last command, the throttle on the alert for it, and
 /// the alerted deficit not yet resolved, with since when NAV has been back at or above zero.

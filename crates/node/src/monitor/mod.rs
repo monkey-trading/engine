@@ -11,7 +11,8 @@
 //! market can be priced meanwhile. A market priced from futures that prices from the last contract
 //! its listing names raises `futures_last_contract`, and one whose next contract's roll time has
 //! passed with no gap recorded raises `futures_roll_overdue`. It reads the engine's state, not the
-//! feeds, so any feed that sequences `Command::Prices` is covered.
+//! feeds, so any feed that sequences `Command::Prices` is covered. Under a production build it raises
+//! `feed_source_unconnected` for a source a listing names that no connection quotes (`sources`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -32,6 +33,9 @@ use crate::clock::Clock;
 use crate::metrics::{MarketLabel, Metrics, QuoteLabels, to_f64};
 use crate::sequencer::Request;
 use crate::trusted_time;
+
+mod sources;
+pub use sources::{Fed, NamedSource, Unconnected};
 
 const SAMPLE_EVERY: Duration = Duration::from_secs(1);
 
@@ -68,6 +72,8 @@ pub struct MarketSample {
     /// For a market priced from futures whose next contract's roll time has passed with no gap
     /// recorded, that next contract: the market cannot roll until both contracts have an index.
     pub roll_overdue: Option<String>,
+    /// The sources the market's listing names, with what each quotes now.
+    pub named: Vec<NamedSource>,
 }
 
 /// Why the engine could not price a trade in a market: its own index, or, for a market quoted in
@@ -98,6 +104,13 @@ pub struct LastContract {
 #[derive(Default)]
 pub struct RollOverdue {
     alerted: BTreeSet<MarketId>,
+}
+
+/// What earlier samples set metrics for: the markets, and each source's quote time by market.
+#[derive(Debug, Default)]
+pub struct Recorded {
+    markets: BTreeSet<MarketId>,
+    quotes: BTreeSet<(MarketId, String)>,
 }
 
 /// Since when the sequencer has answered no sample, and whether the alert has fired.
@@ -164,6 +177,7 @@ impl Sample {
                     .and(market.next_contract())
                     .filter(|next| next.from.timestamp_millis() <= now)
                     .map(|next| next.contract.clone()),
+                named: sources::named_now(engine, *id, market),
             })
             .collect();
         Sample { house_nav: engine.house_nav(), house_gross_exposure: engine.house_gross_exposure(), markets }
@@ -175,29 +189,27 @@ impl Sample {
     /// the config would otherwise age on every aggregate and hide a live one going stale, and a venue
     /// that never quoted would be missing rather than stale.
     ///
-    /// `recorded` holds the markets an earlier sample set metrics for: the label sets of those this sample no longer
-    /// lists, as a binary options series is once it settles, are removed.
+    /// `recorded` holds the markets and quote sources an earlier sample set metrics for: the label sets of those this
+    /// sample no longer lists, as a binary options series is once it settles or a source the mock stops quoting when a
+    /// relisting drops it, are removed.
     pub fn record(
         &self,
         metrics: &Metrics,
         sources: &BTreeMap<MarketId, BTreeSet<String>>,
         started_ms: Millis,
-        recorded: &mut BTreeSet<MarketId>,
+        recorded: &mut Recorded,
     ) {
         metrics.house_nav.set(to_f64(self.house_nav));
         metrics.house_gross_exposure.set(to_f64(self.house_gross_exposure));
         let listed: BTreeSet<MarketId> = self.markets.iter().map(|market| market.id).collect();
-        for gone in recorded.difference(&listed) {
+        for gone in recorded.markets.difference(&listed) {
             let label = MarketLabel { market: *gone };
             metrics.fills.remove(&label);
             metrics.house_net_exposure.remove(&label);
             metrics.market_open.remove(&label);
             metrics.market_priced.remove(&label);
-            for venue in sources.get(gone).into_iter().flatten() {
-                metrics.quote_timestamp_seconds.remove(&QuoteLabels { market: *gone, venue: venue.clone() });
-            }
         }
-        *recorded = listed;
+        recorded.markets = listed;
         for market in &self.markets {
             let label = MarketLabel { market: market.id };
             // Created at zero before the market's first fill, so a rate counts that fill.
@@ -211,14 +223,20 @@ impl Sample {
             self.markets.iter().filter(|m| !m.binary && !sources.contains_key(&m.id)).filter_map(|m| {
                 m.underlying.and_then(|underlying| sources.get(&underlying)).map(|venues| (&m.id, venues))
             });
+        let mut quoted = BTreeSet::new();
         for (market, venues) in sources.iter().chain(inherited) {
             let held = self.markets.iter().find(|m| m.id == *market).map_or(&[][..], |m| &m.quotes);
             for venue in venues {
                 let ts = held.iter().find(|(source, _)| source == venue).map_or(started_ms, |(_, ts)| *ts);
                 let labels = QuoteLabels { market: *market, venue: venue.clone() };
                 metrics.quote_timestamp_seconds.get_or_create(&labels).set(ts as f64 / 1000.0);
+                quoted.insert((*market, venue.clone()));
             }
         }
+        for (market, venue) in recorded.quotes.difference(&quoted) {
+            metrics.quote_timestamp_seconds.remove(&QuoteLabels { market: *market, venue: venue.clone() });
+        }
+        recorded.quotes = quoted;
     }
 }
 
@@ -391,23 +409,25 @@ impl Stall {
 
 /// Samples every second until the sequencer goes away. A sample the sequencer has not answered
 /// within a second is skipped; the queue depth is still recorded, so a stalled sequencer shows.
-/// `samples` holds trusted time's latest sample, none before the run's first, and `clock` the node's time.
+/// `samples` holds trusted time's latest sample, none before the run's first, `clock` the node's time, and `fed` what
+/// the config feeds.
 /// Error cases:
 /// - the sequencer has gone away
 pub async fn run(
     tx: mpsc::Sender<Request>,
     metrics: Arc<Metrics>,
     no_price_after: Duration,
-    sources: BTreeMap<MarketId, BTreeSet<String>>,
+    fed: Fed,
     samples: watch::Receiver<Option<trusted_time::Sample>>,
     clock: Arc<dyn Clock>,
 ) -> anyhow::Result<()> {
     let started_ms = clock.now_ms();
     let mut every = interval(SAMPLE_EVERY);
     every.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let (mut no_price, mut stall) = (NoPrice::new(sources.keys().copied().collect()), Stall::default());
+    let (mut no_price, mut stall) = (NoPrice::new(fed.markets()), Stall::default());
     let (mut last_contract, mut roll_overdue) = (LastContract::default(), RollOverdue::default());
-    let mut recorded = BTreeSet::new();
+    let mut unconnected = Unconnected::default();
+    let mut recorded = Recorded::default();
     loop {
         every.tick().await;
         metrics.queue_depth.set(queue_depth(&tx));
@@ -427,10 +447,11 @@ pub async fn run(
         };
         let sample = sample?;
         stall.check(true, Instant::now(), no_price_after);
-        sample.record(&metrics, &sources, started_ms, &mut recorded);
+        sample.record(&metrics, &fed.sources(&sample), started_ms, &mut recorded);
         no_price.check(&sample, Instant::now(), no_price_after, samples.borrow().is_some());
         last_contract.check(&sample);
         roll_overdue.check(&sample);
+        unconnected.check(&sample, &fed);
     }
 }
 

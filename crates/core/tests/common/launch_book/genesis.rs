@@ -8,7 +8,7 @@ use engine_core::close_spread::CloseSpreadCeiling;
 use engine_core::command::{AdminCommand, Command};
 use engine_core::emissions::{EmissionSchedule, TokenUnits};
 use engine_core::event::Event;
-use engine_core::market::MarketSpec;
+use engine_core::market::{ListedSource, MarketSpec};
 use engine_core::notes::NoteTerms;
 use engine_core::params::ProtocolParams;
 use engine_core::price::SourceQuote;
@@ -106,7 +106,20 @@ pub fn production_harness_at(
     always_open: bool,
     weekend_margins: &[(MarketId, i64)],
 ) -> Harness {
-    production_harness_with(version, origin, at, always_open, weekend_margins, |params| params.binaries = None)
+    production_harness_naming(version, origin, at, always_open, weekend_margins, &[])
+}
+
+/// `production_harness_at` with each of `extra`'s markets naming one more source, of the name `extra` gives with its
+/// first source's product, for a run that ages one of three sources out.
+pub fn production_harness_naming(
+    version: ProtocolVersion,
+    origin: Option<Origin>,
+    at: Millis,
+    always_open: bool,
+    weekend_margins: &[(MarketId, i64)],
+    extra: &[(MarketId, &str)],
+) -> Harness {
+    production_harness_with(version, origin, at, always_open, weekend_margins, extra, |params| params.binaries = None)
 }
 
 /// The harness `mix` names: the genesis's binary options parameters kept when `binaries` is set, and left out
@@ -115,7 +128,7 @@ pub fn production_harness_at(
 pub fn production_harness_for(mix: &Mix) -> Harness {
     let Mix { version, origin, at, always_open, binaries, pre_open, .. } = *mix;
     let rollover = mix.rollover.clone();
-    production_harness_with(version, origin, at, always_open, &mix.weekend_margins, |params| {
+    production_harness_with(version, origin, at, always_open, &mix.weekend_margins, &[], |params| {
         if !binaries {
             params.binaries = None;
         }
@@ -128,13 +141,15 @@ pub fn production_harness_for(mix: &Mix) -> Harness {
     })
 }
 
-/// `production_harness_at` with the genesis's parameters as `adjust` leaves them.
+/// `production_harness_naming` with the genesis's parameters as `adjust` leaves them. Before `V122` the listings name
+/// no sources.
 fn production_harness_with(
     version: ProtocolVersion,
     origin: Option<Origin>,
     at: Millis,
     always_open: bool,
     weekend_margins: &[(MarketId, i64)],
+    extra: &[(MarketId, &str)],
     adjust: impl FnOnce(&mut ProtocolParams),
 ) -> Harness {
     let mut genesis = load().genesis;
@@ -158,6 +173,13 @@ fn production_harness_with(
         }
         if let Some((_, bps)) = weekend_margins.iter().find(|(id, _)| *id == market.id) {
             market.weekend_margin_bps = *bps;
+        }
+        if version < ProtocolVersion::V122 {
+            market.sources.clear();
+        }
+        for (_, name) in extra.iter().filter(|(id, _)| *id == market.id) {
+            let source = ListedSource { name: (*name).into(), ..market.sources[0].clone() };
+            market.sources.push(source);
         }
         // A market open around the clock has no weekend gap to hold a margin over.
         let market = match always_open {
@@ -218,8 +240,8 @@ pub fn publish_benchmarks(h: &mut Harness) {
     assert!(events.contains(&Event::AdminApplied), "benchmark publication: {events:?}");
 }
 
-/// The command quoting `market` from two venues at `mid`, stamped `ts` and naming the front contract
-/// of a market priced from futures.
+/// The command quoting `market` from each source its listing names at `mid`, stamped `ts` and naming the front
+/// contract of a market priced from futures.
 pub fn price_command(h: &Harness, market: MarketId, mid: &str, ts: Millis) -> Command {
     price_command_on(&h.engine, market, mid, ts)
 }
@@ -228,15 +250,20 @@ pub fn price_command(h: &Harness, market: MarketId, mid: &str, ts: Millis) -> Co
 pub fn price_command_on(engine: &engine_core::Engine, market: MarketId, mid: &str, ts: Millis) -> Command {
     let contract = engine.markets()[&market].spec.contracts.iter().rfind(|c| c.from.timestamp_millis() <= ts);
     let contract = contract.map(|c| c.contract.clone());
-    let quotes = (0..2)
-        .map(|venue| SourceQuote {
-            source: format!("venue{venue}"),
-            mid: mid.parse().unwrap(),
-            ts,
-            contract: contract.clone(),
-        })
+    let quotes = sources_of(engine, market)
+        .into_iter()
+        .map(|source| SourceQuote { source, mid: mid.parse().unwrap(), ts, contract: contract.clone() })
         .collect();
     Command::Prices { market, quotes }
+}
+
+/// The sources `market`'s listing in `engine` names, or two venues for a listing that names none.
+fn sources_of(engine: &engine_core::Engine, market: MarketId) -> Vec<String> {
+    let listed = &engine.markets()[&market].spec.sources;
+    match listed.as_slice() {
+        [] => (0..2).map(|venue| format!("venue{venue}")).collect(),
+        listed => listed.iter().map(|source| source.name.clone()).collect(),
+    }
 }
 
 /// Quotes `market` at `mid` now, and the next contract of a market priced from futures at the same mid,
@@ -246,13 +273,9 @@ pub fn price_market(h: &mut Harness, market: MarketId, mid: &str) -> Vec<Event> 
     let events = h.cmd(cmd);
     let next = h.engine.markets()[&market].next_contract().map(|next| next.contract.clone());
     if let Some(next) = next {
-        let quotes = (0..2)
-            .map(|venue| SourceQuote {
-                source: format!("venue{venue}"),
-                mid: mid.parse().unwrap(),
-                ts: h.ts,
-                contract: Some(next.clone()),
-            })
+        let quotes = sources_of(&h.engine, market)
+            .into_iter()
+            .map(|source| SourceQuote { source, mid: mid.parse().unwrap(), ts: h.ts, contract: Some(next.clone()) })
             .collect();
         h.cmd(Command::Prices { market, quotes });
     }

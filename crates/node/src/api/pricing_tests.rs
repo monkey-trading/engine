@@ -12,7 +12,7 @@ use serde_json::json;
 use super::pricing::{Pricing, Unpriced, pricing};
 use crate::feeds::status::{Connection, FeedStatus, SymbolState, SymbolStatus};
 use crate::status::{Cause, Status};
-use crate::test_support::dev_config;
+use crate::test_support::{dev_config, listed_at};
 use crate::trusted_time::{HeldCause, TimeState};
 
 const T0: Millis = 1_792_504_800_000;
@@ -32,7 +32,7 @@ fn engine() -> Engine {
     apply(&mut engine, T0, Command::Admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V22 }));
     apply(&mut engine, T0, Command::Admin(AdminCommand::SetParams(config.genesis.params)));
     let market = config.genesis.markets.into_iter().find(|market| market.id == 1).unwrap();
-    apply(&mut engine, T0, Command::Admin(AdminCommand::UpsertMarket(market)));
+    apply(&mut engine, T0, Command::Admin(AdminCommand::UpsertMarket(listed_at(market, ProtocolVersion::V22))));
     engine
 }
 

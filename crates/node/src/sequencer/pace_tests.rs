@@ -18,7 +18,7 @@ use crate::clock::Clock;
 use crate::clock::test_clock::TestClock;
 use crate::log::Manifest;
 use crate::sequencer::fixture_tests::finished_genesis;
-use crate::test_support::{dev_config, log_entries, sample_around, scratch_dir, sequencer_config};
+use crate::test_support::{dev_config, log_entries, sample_around, scratch_dir, sequencer_config, sources_of};
 
 const AT: Millis = 1_792_530_000_000;
 const STEP: Duration = Duration::from_millis(100);
@@ -72,15 +72,17 @@ fn the_first_stamp_of_a_run_is_past_every_quote_carried_across_its_restart() {
     assert_eq!(seq.engine.markets()[&1].index(seq.engine.now()), Err(PriceError::Stale { fresh: 0, needed: 2 }));
     // While stamps hold there, a quote stored at that stamp would count for longer: none is taken.
     let fresh_quote = clock.instant() + MAX_DELAY;
-    assert!(seq.sequence_quote(prices(seq.engine.now()), fresh_quote, clock.instant()).unwrap().is_none());
-    assert_eq!(seq.engine.markets()[&1].quotes["venue-a"].ts, AT, "only the carried quote is held");
+    assert!(
+        seq.sequence_quote(prices(seq.engine.now()), (fresh_quote, clock.instant()), &unchecked()).unwrap().is_none()
+    );
+    assert_eq!(seq.engine.markets()[&1].quotes["coinbase"].ts, AT, "only the carried quote is held");
 
     // Once the pace from the last stamp passes the hold, stamps follow it, not the hold.
     clock.advance(Duration::from_millis(max_age as u64 + 100));
     seq.sequence(Command::Tick).unwrap().expect("within the drift bound");
     assert_eq!(seq.engine.now(), AT + max_age + 100);
     let quote = clock.instant() + MAX_DELAY;
-    assert!(seq.sequence_quote(prices(seq.engine.now()), quote, clock.instant()).unwrap().is_some());
+    assert!(seq.sequence_quote(prices(seq.engine.now()), (quote, clock.instant()), &unchecked()).unwrap().is_some());
 }
 
 #[test]
@@ -93,6 +95,9 @@ fn the_restart_hold_covers_a_futures_next_contracts_quotes() {
     };
     let mut seq = fresh_listing(&dir, &clock, |market| {
         market.contracts = vec![contract("ESZ6", AT - 86_400_000), contract("ESH7", AT + 86_400_000)];
+        for source in &mut market.sources {
+            source.contracts = ["ESZ6", "ESH7"].map(|code| (code.to_owned(), code.to_owned())).into();
+        }
     });
     let max_age = seq.engine.markets()[&1].spec.price_rules.max_age_ms;
     // The front contract's quotes are stamped AT, the next contract's two seconds later.
@@ -128,11 +133,15 @@ fn a_quote_held_back_past_its_deadline_is_dropped_however_fresh_its_stamp_looks(
     // The feed has read and queued a quote, and the host stalls the sequencer's log for as long as
     // its clock is behind, so sequenced time reaches the quote's stamp just as it is sequenced.
     clock.advance(HELD);
-    assert!(seq.sequence_quote(prices(stamp), not_after, clock.instant()).unwrap().is_none());
+    assert!(seq.sequence_quote(prices(stamp), (not_after, clock.instant()), &unchecked()).unwrap().is_none());
     assert_eq!(seq.engine.markets()[&1].quotes.len(), 0);
 
     // Within its deadline the same quote prices the market: only the deadline kept it out.
-    assert!(seq.sequence_quote(prices(stamp), clock.instant() + MAX_DELAY, clock.instant()).unwrap().is_some());
+    assert!(
+        seq.sequence_quote(prices(stamp), (clock.instant() + MAX_DELAY, clock.instant()), &unchecked())
+            .unwrap()
+            .is_some()
+    );
     assert!(seq.engine.markets()[&1].index(seq.engine.now()).is_ok());
 }
 
@@ -145,14 +154,18 @@ fn a_stamped_quote_times_its_wait_from_its_receipt_and_a_dropped_one_times_nothi
     // Its venue task read it 3 ms before the sequencer stamps it.
     let received = clock.instant();
     clock.advance(Duration::from_millis(3));
-    assert!(seq.sequence_quote(prices(clock.now_ms()), clock.instant() + MAX_DELAY, received).unwrap().is_some());
+    assert!(
+        seq.sequence_quote(prices(clock.now_ms()), (clock.instant() + MAX_DELAY, received), &unchecked())
+            .unwrap()
+            .is_some()
+    );
     let (count, sum) = crate::metrics::latency::observed(&waited);
     assert_eq!(count, 1);
     assert!((sum - 0.003).abs() < 1e-9, "{sum}");
     // Past its delay bound it is dropped: nothing is stamped, so nothing is timed.
     let past = clock.instant();
     clock.advance(STEP);
-    assert!(seq.sequence_quote(prices(clock.now_ms()), past, clock.instant()).unwrap().is_none());
+    assert!(seq.sequence_quote(prices(clock.now_ms()), (past, clock.instant()), &unchecked()).unwrap().is_none());
     assert_eq!(crate::metrics::latency::observed(&waited).0, 1);
 }
 
@@ -173,7 +186,7 @@ fn a_quote_is_judged_on_the_clock_readings_its_stamp_is_made_from() {
     seq.trust(sample_around(&TrueTime(clock.clone()))).unwrap();
     stalling.armed.store(true, Ordering::SeqCst);
     let not_after = clock.instant() + MAX_DELAY;
-    assert!(seq.sequence_quote(prices(clock.now_ms()), not_after, clock.instant()).unwrap().is_some());
+    assert!(seq.sequence_quote(prices(clock.now_ms()), (not_after, clock.instant()), &unchecked()).unwrap().is_some());
     // Judged and stamped on one reading: the stamp is the host clock's, not the stall's pace.
     assert_eq!(seq.engine.now(), clock.now_ms());
 }
@@ -333,6 +346,77 @@ fn a_checkpoint_waits_for_the_segment_a_crash_in_rotation_left_empty() {
     );
 }
 
+/// A quote whose connection quotes BTC-USD under another symbol than the listing names its venue under is dropped at
+/// its stamp, paging Critical `feed_source_mismatch` once for the episode, while one that agrees is stamped.
+#[test]
+fn a_quote_its_listing_names_the_venue_of_under_another_symbol_is_dropped_at_its_stamp() {
+    let dir = scratch_dir("pace-contradicted");
+    let clock = Arc::new(TestClock::at(AT));
+    let mut seq = fresh(&dir, &clock);
+    // The dev genesis lists BTC-USD from Kraken as BTC/USD.
+    let kraken =
+        |symbol: &str| QuoteOrigin { feed: "wss://ws.kraken.com/v2".into(), venue: "kraken", symbol: symbol.into() };
+    let quote = |ts| Command::Prices {
+        market: 1,
+        quotes: vec![SourceQuote { source: "kraken".into(), mid: "100000".parse().unwrap(), ts, contract: None }],
+    };
+    let sequence = |seq: &mut Sequencer, symbol| {
+        let bounds = (clock.instant() + MAX_DELAY, clock.instant());
+        seq.sequence_quote(quote(clock.now_ms()), bounds, &kraken(symbol)).unwrap().is_some()
+    };
+    let lines = crate::alerts::capture(|| {
+        assert!(!sequence(&mut seq, "XBT/USD") && !sequence(&mut seq, "XBT/USD"), "a contradicted quote was stamped");
+        assert!(sequence(&mut seq, "BTC/USD"), "an agreeing quote was dropped");
+        assert!(!sequence(&mut seq, "XBT/USD"));
+    });
+    let paged: Vec<_> = lines.iter().filter(|line| line.key().starts_with("feed_source_mismatch")).collect();
+    assert_eq!(paged.len(), 1, "once an episode: {paged:?}");
+    assert!(paged.iter().all(|line| line.severity == Some(crate::alerts::Severity::Critical)));
+}
+
+/// A futures connection quotes a market under one symbol for each contract, so the sequencer pages each contradicted
+/// symbol once whatever order the quotes come in, and an agreeing quote ends no other symbol's episode.
+#[test]
+fn a_futures_connections_contradicted_symbols_page_once_each() {
+    let dir = scratch_dir("pace-contradicted-futures");
+    let clock = Arc::new(TestClock::at(AT));
+    let contract = |name: &str, from: Millis| FuturesContract {
+        contract: name.into(),
+        from: DateTime::<Utc>::from_timestamp_millis(from).expect("in range"),
+    };
+    let mut seq = fresh_listing(&dir, &clock, |market| {
+        market.contracts = vec![contract("ESZ6", AT - 86_400_000), contract("ESH7", AT + 86_400_000)];
+        for source in &mut market.sources {
+            source.contracts = ["ESZ6", "ESH7"].map(|code| (code.to_owned(), code.to_owned())).into();
+        }
+    });
+    let sequence = |seq: &mut Sequencer, contract: &str, symbol: &str| {
+        let quotes = vec![SourceQuote {
+            source: "kraken".into(),
+            mid: "100000".parse().unwrap(),
+            ts: clock.now_ms(),
+            contract: Some(contract.into()),
+        }];
+        let origin = QuoteOrigin { feed: "wss://ws.kraken.com/v2".into(), venue: "kraken", symbol: symbol.into() };
+        let bounds = (clock.instant() + MAX_DELAY, clock.instant());
+        seq.sequence_quote(Command::Prices { market: 1, quotes }, bounds, &origin).unwrap().is_some()
+    };
+    let lines = crate::alerts::capture(|| {
+        for (contract, symbol) in [("ESZ6", "XZ6"), ("ESH7", "XH7"), ("ESZ6", "XZ6"), ("ESH7", "XH7")] {
+            assert!(!sequence(&mut seq, contract, symbol), "{symbol} was stamped");
+        }
+        assert!(sequence(&mut seq, "ESZ6", "ESZ6"), "an agreeing quote was dropped");
+        assert!(!sequence(&mut seq, "ESH7", "XH7"));
+    });
+    let paged: Vec<_> = lines.iter().filter(|line| line.key().starts_with("feed_source_mismatch")).collect();
+    assert_eq!(paged.len(), 2, "once each symbol: {paged:?}");
+}
+
+/// What a test's quote carries when no venue it quotes from is held to a symbol.
+fn unchecked() -> QuoteOrigin {
+    QuoteOrigin { feed: "wss://venue.test".into(), venue: "test", symbol: String::new() }
+}
+
 /// A sequencer over the log in `dir`, with `clock`.
 fn recovered(dir: &Path, clock: &Arc<TestClock>) -> Sequencer {
     sequencer_on(dir, clock.clone())
@@ -379,7 +463,7 @@ fn prices(ts: Millis) -> Command {
 
 /// Two venues' quotes for BTC-USD, stamped `ts`, naming `contract`.
 fn prices_for(ts: Millis, contract: Option<&str>) -> Command {
-    let quotes = ["venue-a", "venue-b"]
+    let quotes = sources_of(1)
         .into_iter()
         .map(|source| SourceQuote {
             source: source.into(),

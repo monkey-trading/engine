@@ -220,7 +220,7 @@ impl Node {
             tx.clone(),
             metrics.clone(),
             no_price_after,
-            sources,
+            crate::monitor::Fed::venues(sources),
             samples.clone(),
             Arc::new(SystemClock),
         );

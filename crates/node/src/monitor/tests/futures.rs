@@ -61,7 +61,7 @@ fn a_futures_market_past_a_roll_time_with_no_gap_warns_once_until_it_rolls() {
             ts,
             contract: Some(contract.into()),
         };
-        Command::Prices { market: 70, quotes: vec![quote("venue-a"), quote("venue-b")] }
+        Command::Prices { market: 70, quotes: vec![quote("coinbase"), quote("kraken")] }
     };
     let mut overdue = RollOverdue::default();
     let mut check = |engine: &Engine| capture(|| overdue.check(&Sample::of(engine)));

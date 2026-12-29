@@ -17,6 +17,7 @@ use k256::ecdsa::SigningKey;
 
 use crate::admin::sign;
 use crate::clock::Clock;
+use crate::test_support::sources_of;
 
 const START: Millis = 1_792_530_000_000;
 const DAY: Duration = Duration::from_secs(86_400);
@@ -56,7 +57,7 @@ fn operate(seq: &mut Sequencer, clock: &TestClock, command: AdminCommand) -> Vec
 
 /// Two venues quote BTC-USD at `mid` at the clock's time.
 fn price_btc(seq: &mut Sequencer, clock: &TestClock, mid: &str) {
-    let quotes = ["venue-a", "venue-b"]
+    let quotes = sources_of(BTC)
         .map(|source| SourceQuote {
             source: source.into(),
             mid: mid.parse().unwrap(),
@@ -88,6 +89,8 @@ fn dev_scenario_an_option_series_is_marked_from_the_index_the_surface_and_time_a
         symbol: "BTC-USD-30D-100000-C".into(),
         option: Some(OptionSpec { underlying: BTC, kind: OptionKind::Call, strike, expiry }),
         guaranteed_stop: None,
+        // A series takes no venue quote, so names none of BTC-USD's sources.
+        sources: Vec::new(),
         ..btc
     };
     assert_eq!(operate(&mut seq, &clock, AdminCommand::UpsertMarket(spec)), [Event::AdminApplied]);

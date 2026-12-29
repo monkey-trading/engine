@@ -12,6 +12,7 @@ use engine_core::types::{MarketId, Side};
 use super::{ACCOUNTS, Rig, account, hold_price_wait};
 use crate::clock::Clock;
 use crate::common::rerun::rerun_once;
+use crate::test_support::sources_of;
 
 const BTC: MarketId = 1;
 const ETH: MarketId = 2;
@@ -69,7 +70,7 @@ fn hedge(rig: &mut Rig) {
 fn reprice(rig: &mut Rig) {
     for (market, mid) in [(BTC, 100_000), (ETH, 4_000)] {
         let ts = rig.clock.as_ref().now_ms();
-        let quotes = ["venue-a", "venue-b"].map(|source| SourceQuote {
+        let quotes = sources_of(market).map(|source| SourceQuote {
             source: source.into(),
             mid: Fixed::from_int(mid),
             ts,

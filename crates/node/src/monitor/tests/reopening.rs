@@ -17,10 +17,12 @@ fn a_market_waiting_for_its_reopening_price_is_due_one() {
         AdminCommand::SetOperator(cfg.operator().unwrap()),
         AdminCommand::ActivateProtocol { version: ProtocolVersion::LATEST },
     ];
-    for cmd in activation.into_iter().map(Command::Admin).chain(genesis_commands(&cfg.genesis)) {
+    for cmd in
+        activation.into_iter().map(Command::Admin).chain(genesis_commands_at(&cfg.genesis, ProtocolVersion::LATEST))
+    {
         sequence(&mut engine, T0, cmd);
     }
-    sequence(&mut engine, T0, prices(BTC, &[("venue-a", T0), ("venue-b", T0)]));
+    sequence(&mut engine, T0, prices(BTC, &[("coinbase", T0), ("kraken", T0)]));
     let checkpoint_seq = engine.last_seq().unwrap();
     let rollback = Rollback { checkpoint_seq, checkpoint_root: B256::ZERO, from_ms: T0, to_ms: T0 };
     sequence(&mut engine, T0 + 1_000, Command::ResumeAfterRollback(rollback));

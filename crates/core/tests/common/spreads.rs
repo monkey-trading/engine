@@ -13,6 +13,7 @@ use engine_core::spread_tier::SpreadTier;
 use engine_core::types::{AssetClass, MarketId, Millis};
 
 use crate::common::close_spread::{NOTICE_MS, fund, share_params};
+use crate::common::genesis::sourced;
 use crate::common::session_keys::funded_at;
 use crate::common::{AAPL, BTC, CHAIN_ID, Client, ETH, Harness, VAULT, market, operator, us_equities};
 
@@ -48,6 +49,7 @@ pub fn spread_notice(h: &Harness, market: MarketId, spread_tiers: Vec<SpreadTier
         min_level_distance_bps: None,
         contracts: None,
         guaranteed_stop: None,
+        sources: None,
     };
     (AdminCommand::AnnounceListing { market, notice }, effective_at)
 }
@@ -99,7 +101,7 @@ pub fn genesis_at(version: ProtocolVersion) -> Harness {
         if version >= ProtocolVersion::V54 {
             spec.convert_to_floored();
         }
-        h.admin(AdminCommand::UpsertMarket(spec));
+        h.admin(AdminCommand::UpsertMarket(sourced(spec, version)));
     }
     h
 }

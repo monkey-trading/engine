@@ -474,6 +474,7 @@ fn price_rules_that_would_leave_a_market_with_listed_binaries_unpriced_are_refus
         contracts: None,
         guaranteed_stop: None,
         effective_at: at,
+        sources: None,
     };
     assert!(h.operate(AdminCommand::AnnounceListing { market: BTC, notice }).contains(&Event::AdminApplied));
     // The weekly listed after Friday's cut-off outlives the notice's time.

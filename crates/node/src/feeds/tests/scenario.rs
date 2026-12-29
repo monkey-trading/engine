@@ -115,7 +115,8 @@ async fn a_market_the_engine_does_not_list_is_alerted_once_and_held_back_until_i
 
     // Once the operator lists the market, its quotes go again.
     let mut spec = dev_config().genesis.markets.into_iter().find(|market| market.id == 2).expect("ETH-USD");
-    (spec.id, spec.symbol) = (99, "ETH-USD-B".into());
+    // A listing under `V38` names no sources.
+    (spec.id, spec.symbol, spec.sources) = (99, "ETH-USD-B".into(), Vec::new());
     let operator = dev_config().operator().expect("the dev operator");
     let key = SigningKey::from_slice(&[0x42; 32]).expect("the dev operator key");
     let listing = sign(&key, &operator, AdminCommand::UpsertMarket(spec), 0, now_ms() + 60_000);

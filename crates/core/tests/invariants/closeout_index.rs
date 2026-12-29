@@ -33,7 +33,9 @@ use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed, TestRunner};
 
 use crate::common::close_spread::{attest, evidence, fund, source_key};
-use crate::common::launch_book::{BOOK_TIME, WEEKEND_MARGINS, benchmark_batch, price_command, production_harness_at};
+use crate::common::launch_book::{
+    BOOK_TIME, WEEKEND_MARGINS, benchmark_batch, price_command, production_harness_naming,
+};
 use crate::common::session_keys::{HOUR_MS, trade_cmd};
 use crate::common::{BTC, Client, Harness, OPERATOR_SEED};
 
@@ -205,7 +207,9 @@ impl Run {
     /// The production genesis with `WEEKEND_MARGINS` and every market priced, `openings`' accounts
     /// declared, funded and trading, and the engine copied into the full-check and restored engines.
     fn open(openings: &[Opening]) -> Self {
-        let mut h = production_harness_at(ProtocolVersion::LATEST, None, BOOK_TIME, false, &WEEKEND_MARGINS);
+        // BTC-USD names a third source, which `cross_weekend` ages out.
+        let (third, at) = (&[(BTC, "venue2")], BOOK_TIME);
+        let mut h = production_harness_naming(ProtocolVersion::LATEST, None, at, false, &WEEKEND_MARGINS, third);
         h.admin(AdminCommand::SetAccessPolicy(AccessPolicy { source: source_key(), max_age_ms: 400 * HOUR_MS }));
         let mids: BTreeMap<MarketId, Fixed> = MARKETS.iter().map(|(id, mid, _)| (*id, mid.parse().unwrap())).collect();
         let others: Vec<MarketId> = h.engine.markets().keys().copied().filter(|id| !mids.contains_key(id)).collect();
@@ -343,8 +347,8 @@ impl Run {
             contract: None,
         };
         let quotes = vec![
-            quote("venue0", 9_995, self.h.ts),
-            quote("venue1", 10_015, self.h.ts),
+            quote("coinbase", 9_995, self.h.ts),
+            quote("kraken", 10_015, self.h.ts),
             quote("venue2", 10_000, self.h.ts - 700),
         ];
         self.apply(Command::Prices { market: BTC, quotes });

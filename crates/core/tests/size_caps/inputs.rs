@@ -41,7 +41,10 @@ fn a_price_past_a_cap_stores_none_of_its_quotes() {
 
 #[test]
 fn a_market_holds_quotes_from_at_most_its_cap_of_sources() {
-    let mut h = harness(ProtocolVersion::LATEST);
+    // From `V122` a market whose listing names its sources holds quotes from them alone, at most the cap; one listed
+    // before takes any source until a relisting names them.
+    let mut h = harness(ProtocolVersion::V121);
+    h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::LATEST });
     let held = h.engine.markets()[&BTC].quotes.len();
     let fill: Vec<_> = (held..MAX_QUOTE_SOURCES).map(|n| quote(&format!("venue-{n}"), "50000", h.ts)).collect();
     h.cmd(Command::Prices { market: BTC, quotes: fill });

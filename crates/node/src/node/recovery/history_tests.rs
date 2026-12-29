@@ -18,7 +18,7 @@ use crate::history::marks::store::{MARKS_FILE, Store};
 use crate::history::marks::{MarksPage, Reader, Resolution, Retentions, run};
 use crate::log::Manifest;
 use crate::sequencer::{Request, SequencerConfig, genesis_commands};
-use crate::test_support::{dev_config, sample_around, scratch_dir, sequencer_config, wait_for};
+use crate::test_support::{dev_config, sample_around, scratch_dir, sequencer_config, sources_of, wait_for};
 
 /// Ten minutes before a UTC midnight, on a minute boundary.
 const START: Millis = 1_792_540_800_000 - 600_000;
@@ -417,7 +417,7 @@ async fn submit(tx: &mpsc::Sender<Request>, cmd: Command) {
 
 /// Three fresh venue quotes for `market` at `ts`, which the engine's median takes.
 fn prices(market: MarketId, ts: Millis, mid: i64) -> Command {
-    let quotes = ["mock-a", "mock-b", "mock-c"]
+    let quotes = sources_of(market)
         .iter()
         .map(|source| SourceQuote {
             source: source.to_string(),

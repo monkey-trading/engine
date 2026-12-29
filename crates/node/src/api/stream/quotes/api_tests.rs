@@ -24,7 +24,7 @@ use crate::clock::Clock;
 use crate::clock::test_clock::TestClock;
 use crate::sequencer::genesis_commands;
 use crate::tee::EnclaveKey;
-use crate::test_support::{TestSequencer, deposit, dev_config, scratch_dir, trusted};
+use crate::test_support::{TestSequencer, deposit, dev_config, scratch_dir, sources_of, trusted};
 
 const BTC: MarketId = 1;
 
@@ -140,7 +140,7 @@ async fn next_quote(ws: &mut Ws, verifier: &mut FrameVerifier) -> serde_json::Va
 /// Two venues at `mid`, stamped at `clock`'s time, the sequencer's.
 fn live_prices(clock: &dyn Clock, mid: i64) -> Command {
     let now = clock.now_ms();
-    let quotes = ["a", "b"]
+    let quotes = sources_of(BTC)
         .map(|source| SourceQuote { source: source.into(), mid: Fixed::from_int(mid), ts: now, contract: None })
         .to_vec();
     Command::Prices { market: BTC, quotes }

@@ -19,7 +19,7 @@ use k256::ecdsa::SigningKey;
 use crate::admin::sign;
 use crate::clock::Clock;
 use crate::config::Genesis;
-use crate::test_support::{dev_config_with_binaries, sequencer_config_on};
+use crate::test_support::{dev_config_with_binaries, sequencer_config_on, sources_of};
 
 const START: Millis = 1_792_530_000_000;
 const BTC: u32 = 1;
@@ -80,7 +80,7 @@ fn operate(seq: &mut Sequencer, clock: &TestClock, command: AdminCommand) -> Vec
 }
 
 fn price(seq: &mut Sequencer, clock: &TestClock, market: u32, mid: &str) {
-    let quotes = ["venue-a", "venue-b"]
+    let quotes = sources_of(market)
         .map(|source| SourceQuote {
             source: source.into(),
             mid: mid.parse().unwrap(),
@@ -147,6 +147,7 @@ fn dev_scenario_listings_stop_at_256_markets_that_are_not_binary_strikes_and_rec
             expiry,
         }),
         guaranteed_stop: None,
+        sources: Vec::new(),
         ..btc.clone()
     };
     for n in 0..ROOM {

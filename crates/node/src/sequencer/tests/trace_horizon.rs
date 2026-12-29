@@ -22,7 +22,7 @@ use engine_core::price::SourceQuote;
 use engine_core::types::Side;
 
 use crate::clock::Clock;
-use crate::test_support::{Alert, access, capture_alerts};
+use crate::test_support::{Alert, access, capture_alerts, sources_of};
 
 const START: Millis = 1_792_530_000_000;
 const DAY: Duration = Duration::from_secs(86_400);
@@ -66,7 +66,7 @@ fn sequence(seq: &mut Sequencer, cmd: Command) -> Vec<Event> {
 
 /// Two venues quote BTC-USD at `mid` at the clock's time.
 fn price_btc(seq: &mut Sequencer, clock: &TestClock, mid: &str) -> Vec<Event> {
-    let quotes = ["venue-a", "venue-b"]
+    let quotes = sources_of(BTC)
         .map(|source| SourceQuote {
             source: source.into(),
             mid: mid.parse().unwrap(),
@@ -244,7 +244,7 @@ fn dev_scenario_a_rollover_that_alone_passes_the_horizon_halts_sequencing() {
     assert!(rollover < clock.now_ms());
     seq.flush().unwrap();
     let before = log_entries(&dir).len();
-    let quotes = ["venue-a", "venue-b"]
+    let quotes = sources_of(BTC)
         .map(|source| SourceQuote {
             source: source.into(),
             mid: "100010".parse().unwrap(),

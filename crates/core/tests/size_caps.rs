@@ -1,22 +1,24 @@
-//! The size caps from `V114`: a listing at every cap applies through `Engine::apply` and parameters at every cap pass
-//! the caps, and a listing, the parameters, a notice or a vote past any cap is refused with a reason naming the cap
-//! and echoing none of it; a price, a benchmark, a reference and a corporate action's id past theirs are refused the
-//! same way; before `V114` the same listing applies.
+//! The size caps from `V114`: a listing at every cap, from `V122` its sources' too, applies through `Engine::apply`
+//! and parameters at every cap pass the caps, and a listing, the parameters, a notice or a vote past any cap is refused
+//! with a reason naming the cap and echoing none of it; a price, a benchmark, a reference and a corporate action's id
+//! past theirs are refused the same way; before `V114` the same listing applies.
 
 mod common;
 
 use chrono::NaiveDate;
-use common::at_caps::{calendar_at_caps, contracts, margin_bands, spread_bands};
+use common::at_caps::{calendar_at_caps, contracts, margin_bands, sources, spread_bands};
 use common::toxicity::v54_params;
 use common::weekend::globex;
 use common::{AAPL, BTC, Harness};
 use engine_core::bounds::{
     MAX_BENCHMARK_NAME_BYTES, MAX_CLOSED_DATES, MAX_CONTRACT_CODE_BYTES, MAX_DATED_CLOSURES, MAX_FUTURES_CONTRACTS,
-    MAX_MARGIN_BANDS, MAX_SPECIAL_SESSIONS, MAX_SPREAD_BANDS, MAX_SYMBOL_BYTES, MAX_WEEKLY_WINDOWS,
+    MAX_MARGIN_BANDS, MAX_QUOTE_SOURCES, MAX_SOURCE_NAME_BYTES, MAX_SPECIAL_SESSIONS, MAX_SPREAD_BANDS,
+    MAX_SYMBOL_BYTES, MAX_WEEKLY_WINDOWS,
 };
 use engine_core::command::{AdminCommand, Command};
 use engine_core::event::Event;
-use engine_core::market::MarketSpec;
+use engine_core::listing_bounds::ListingNotice;
+use engine_core::market::{ListedSource, MarketSpec};
 use engine_core::operator_bounds::NOTICE_MS;
 use engine_core::protocol::ProtocolVersion;
 use engine_core::session::{Period, Schedule, Window};
@@ -53,6 +55,24 @@ fn a_listing_past_any_cap_is_refused_naming_it() {
         assert_eq!(events, [Event::AdminRejected { reason: reason.clone() }]);
         assert!(!h.engine.markets().contains_key(&LISTED), "{reason}");
     }
+}
+
+#[test]
+fn a_sources_notice_past_any_cap_is_refused_naming_it() {
+    let mut h = harness(ProtocolVersion::LATEST);
+    let spec = at_caps(&h);
+    ready(&mut h, &spec);
+    assert_eq!(h.operate(AdminCommand::UpsertMarket(spec.clone())), [Event::AdminApplied]);
+    for (past, reason) in past_sources(&spec) {
+        let notice = ListingNotice {
+            markup_bps: None,
+            sources: Some(past.sources),
+            ..ListingNotice::markup(0, h.ts + NOTICE_MS)
+        };
+        let events = h.operate(AdminCommand::AnnounceListing { market: LISTED, notice });
+        assert_eq!(events, [Event::AdminRejected { reason: reason.clone() }]);
+    }
+    assert!(h.engine.operator_bounds().markups.is_empty(), "no notice is pending");
 }
 
 #[test]
@@ -107,19 +127,23 @@ fn at_caps(h: &Harness) -> MarketSpec {
     let aapl = h.engine.markets()[&AAPL].spec.clone();
     let mut financing = h.engine.markets()[&BTC].spec.financing.clone();
     financing.benchmark = format!("{:B<width$}", "SOFR", width = MAX_BENCHMARK_NAME_BYTES);
+    let contracts = contracts(MAX_FUTURES_CONTRACTS);
+    // From `V122`, where a listing names its sources.
+    let sources = if h.engine.protocol_version() >= ProtocolVersion::V122 { sources(&contracts) } else { Vec::new() };
     MarketSpec {
         id: LISTED,
         symbol: format!("{:Z<width$}", "CAP", width = MAX_SYMBOL_BYTES),
         schedule: calendar_at_caps(),
         margin_tiers: margin_bands(MAX_MARGIN_BANDS),
         spread_tiers: spread_bands(MAX_SPREAD_BANDS),
-        contracts: contracts(MAX_FUTURES_CONTRACTS),
+        contracts,
         financing,
+        sources,
         ..aapl
     }
 }
 
-/// Each listing past one cap, with the reason it is refused for.
+/// Each listing past one cap, with the reason it is refused for, of a listing at `V122` or later, which names sources.
 fn past_caps(spec: &MarketSpec) -> Vec<(MarketSpec, String)> {
     let weekly = |change: fn(&mut Schedule)| {
         let mut schedule = spec.schedule.clone();
@@ -130,7 +154,7 @@ fn past_caps(spec: &MarketSpec) -> Vec<(MarketSpec, String)> {
     financing.benchmark.push('B');
     let mut code = spec.contracts.clone();
     code[0].contract.push('Z');
-    vec![
+    let pasts = vec![
         (
             MarketSpec { symbol: format!("{}Z", spec.symbol), ..spec.clone() },
             format!("the symbol is over {MAX_SYMBOL_BYTES} bytes"),
@@ -182,6 +206,39 @@ fn past_caps(spec: &MarketSpec) -> Vec<(MarketSpec, String)> {
         (
             MarketSpec { financing, ..spec.clone() },
             format!("the financing benchmark's name is over {MAX_BENCHMARK_NAME_BYTES} bytes"),
+        ),
+    ];
+    pasts.into_iter().chain(past_sources(spec)).collect()
+}
+
+/// Each listing whose sources pass one cap, with the reason it is refused for.
+fn past_sources(spec: &MarketSpec) -> Vec<(MarketSpec, String)> {
+    let source = |change: fn(&mut Vec<ListedSource>)| {
+        let mut sources = spec.sources.clone();
+        change(&mut sources);
+        MarketSpec { sources, ..spec.clone() }
+    };
+    vec![
+        (
+            source(|s| s.push(ListedSource { name: "more".into(), ..s[0].clone() })),
+            format!("more than {MAX_QUOTE_SOURCES} sources"),
+        ),
+        (source(|s| s[0].name.push('S')), format!("a source's name is over {MAX_SOURCE_NAME_BYTES} bytes")),
+        (source(|s| s[0].product.push('P')), format!("a source's product is over {MAX_SYMBOL_BYTES} bytes")),
+        (
+            source(|s| drop(s[0].contracts.insert("MORE".into(), "MORE".into()))),
+            format!("more than {MAX_FUTURES_CONTRACTS} contracts a source maps"),
+        ),
+        (
+            source(|s| {
+                let (code, symbol) = s[0].contracts.pop_first().expect("a mapped contract");
+                s[0].contracts.insert(format!("{code}C"), symbol);
+            }),
+            format!("a futures contract's code is over {MAX_CONTRACT_CODE_BYTES} bytes"),
+        ),
+        (
+            source(|s| s[0].contracts.values_mut().for_each(|symbol| symbol.push('Y'))),
+            format!("a source's symbol for a contract is over {MAX_SYMBOL_BYTES} bytes"),
         ),
     ]
 }

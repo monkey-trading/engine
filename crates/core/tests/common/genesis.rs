@@ -1,8 +1,10 @@
 //! A log's genesis as a fresh node sequences it under the latest rules.
 
+use std::collections::BTreeMap;
+
 use engine_core::auth::ClientAuth;
 use engine_core::command::AdminCommand;
-use engine_core::market::MarketSpec;
+use engine_core::market::{ListedSource, MarketSpec};
 use engine_core::params::ProtocolParams;
 use engine_core::protocol::ProtocolVersion;
 use engine_core::session::Schedule;
@@ -17,7 +19,7 @@ use crate::common::{
 
 /// A log's genesis under `version` at `at`, as a fresh node sequences it before staking: client auth on `CHAIN_ID`
 /// and `VAULT`, the operator, `version`, the parameters with the launch volume tiers, SOFR, and BTC, ETH and AAPL,
-/// each with its close-spread ceiling as its minimum level distance.
+/// each with its close-spread ceiling as its minimum level distance and, from `V122`, the harness's sources (`sourced`).
 pub fn node_genesis(version: ProtocolVersion, at: Millis) -> Harness {
     let mut h = Harness::empty();
     h.advance_to(at);
@@ -38,7 +40,20 @@ pub fn node_genesis(version: ProtocolVersion, at: Millis) -> Harness {
             min_level_distance_bps: ceiling,
             ..market(id, symbol, class, schedule, margin)
         };
-        h.admin(AdminCommand::UpsertMarket(spec));
+        h.admin(AdminCommand::UpsertMarket(sourced(spec, version)));
     }
     h
+}
+
+/// `spec` naming, from `V122`, where a first listing names its sources, those `Harness::quotes` quotes from, `venue0` to
+/// `venue3`, each under the market's symbol and, for a futures market, each contract under its own code.
+pub fn sourced(spec: MarketSpec, version: ProtocolVersion) -> MarketSpec {
+    if version < ProtocolVersion::V122 {
+        return spec;
+    }
+    let contracts: BTreeMap<String, String> =
+        spec.contracts.iter().map(|listed| (listed.contract.clone(), listed.contract.clone())).collect();
+    let source =
+        |i| ListedSource { name: format!("venue{i}"), product: spec.symbol.clone(), contracts: contracts.clone() };
+    MarketSpec { sources: (0..4).map(source).collect(), ..spec }
 }

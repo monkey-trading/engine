@@ -81,6 +81,7 @@ fn the_combined_margin_holds_back_the_premium_of_a_guaranteed_stop() {
         contracts: None,
         guaranteed_stop: Some(PREMIUM),
         effective_at: at,
+        sources: None,
     };
     assert!(h.operate(AdminCommand::AnnounceListing { market: BTC, notice }).contains(&Event::AdminApplied));
     h.advance_to(at);

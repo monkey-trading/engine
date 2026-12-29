@@ -44,7 +44,7 @@ async fn a_held_back_feed_sends_nothing_until_live_and_then_its_newest_kept_book
         Credentials::Public,
         fast(TIMEOUT),
         venue::tls_config().expect("tls config"),
-        (tx, Held { live: held, hours: Default::default() }, Arc::new(SystemClock)),
+        (tx, Held { live: held, ..Held::never() }, Arc::new(SystemClock)),
         (FeedStatus::default(), 0),
         None,
     ));
@@ -138,7 +138,7 @@ async fn a_held_back_connection_that_drops_raises_nothing_and_starts_afresh_once
         Credentials::Public,
         timing,
         venue::tls_config().expect("tls config"),
-        (tx, Held { live: held, hours: Default::default() }, Arc::new(SystemClock)),
+        (tx, Held { live: held, ..Held::never() }, Arc::new(SystemClock)),
         (FeedStatus::default(), 0),
         None,
     ));

@@ -76,6 +76,13 @@
 #   Alpaca's consolidated (SIP) feed alone at min_sources = 1 (the owner's
 #   decision of 2026-12-28), since Massive's stocks feed refuses the launch key.
 #   Crypto keeps Coinbase and Kraken at min_sources = 2.
+#
+#   From protocol V122 each listing's `sources` names the market's sources, each
+#   by the name its quotes carry with its product, its own symbol for the market
+#   as the feeds subscribe to it, and a futures market's each contract under its
+#   symbol at that source; the engine refuses a quote from any other source, and a
+#   node holds each feeds connection to the current listing. Knock-out markets
+#   take their underlying's.
 # - Benchmark rates are supplied by the separate signed publisher worker (#33).
 #   Complete the node config with config/benchmark-publishers.toml and run the worker
 #   before serving. With no rate, a market accrues no financing and raises a Critical alert.
@@ -555,6 +562,7 @@ margin_tiers = [{ up_to = "2000000", bps = 100 }, { up_to = "10000000", bps = 20
 spread_tiers = [{ up_to = "2000000", tenth_bps = 20 }, { up_to = "10000000", tenth_bps = 40 }, { tenth_bps = 80 }]
 schedule = { kind = "always_open" }
 price_rules = { max_age_ms = 1000, max_divergence_bps = 25, min_sources = 2 }
+sources = [{ name = "coinbase", product = "BTC-USD" }, { name = "kraken", product = "BTC/USD" }]
 markout_floor_bps = "1.68" # the year's markout spread (#699)
 min_level_distance_bps = 30 # its close-spread ceiling (#633, D6)
 guaranteed_stop = { premium_tenth_bps = 81, min_distance_bps = 30, gap_budget_bps = 1592, cap_bps = 324, max_distance_bps = 1000, premium_slope_milli = 2127, stress_multiples = { level_1_bps = 70000, level_2_bps = 150000 } }
@@ -571,6 +579,7 @@ margin_tiers = [{ up_to = "2000000", bps = 100 }, { up_to = "10000000", bps = 20
 spread_tiers = [{ up_to = "1000000", tenth_bps = 30 }, { up_to = "5000000", tenth_bps = 60 }, { tenth_bps = 120 }]
 schedule = { kind = "always_open" }
 price_rules = { max_age_ms = 1000, max_divergence_bps = 25, min_sources = 2 }
+sources = [{ name = "coinbase", product = "ETH-USD" }, { name = "kraken", product = "ETH/USD" }]
 markout_floor_bps = "2.53" # the year's markout spread (#699)
 min_level_distance_bps = 35 # its close-spread ceiling (#633, D6)
 guaranteed_stop = { premium_tenth_bps = 115, min_distance_bps = 50, gap_budget_bps = 1815, cap_bps = 373, max_distance_bps = 1000, premium_slope_milli = 938, stress_multiples = { level_1_bps = 70000, level_2_bps = 150000 } }
@@ -587,6 +596,7 @@ margin_tiers = [{ up_to = "1000000", bps = 1000 }, { bps = 2000 }]
 spread_tiers = [{ up_to = "1000000", tenth_bps = 26 }, { up_to = "5000000", tenth_bps = 40 }, { tenth_bps = 80 }]
 schedule = { kind = "always_open" }
 price_rules = { max_age_ms = 1000, max_divergence_bps = 25, min_sources = 2 }
+sources = [{ name = "coinbase", product = "SOL-USD" }, { name = "kraken", product = "SOL/USD" }]
 markout_floor_bps = "2.53" # the year's markout spread (#699)
 min_level_distance_bps = 35 # its close-spread ceiling (#633, D6)
 guaranteed_stop = { premium_tenth_bps = 118, min_distance_bps = 50, gap_budget_bps = 2818, cap_bps = 573, max_distance_bps = 1000, premium_slope_milli = 735, stress_multiples = { level_1_bps = 70000, level_2_bps = 150000 } }
@@ -604,6 +614,7 @@ house_cap_floor = "10000000"
 margin_tiers = [{ up_to = "5000000", bps = 50 }, { up_to = "25000000", bps = 100 }, { bps = 300 }]
 spread_tiers = [{ up_to = "10000000", tenth_bps = 4 }, { up_to = "50000000", tenth_bps = 8 }, { tenth_bps = 16 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 5, min_sources = 1 }
+sources = [{ name = "massive", product = "EUR-USD" }]
 markout_floor_bps = "0.28" # the year's markout spread (#699)
 min_level_distance_bps = 17 # its close-spread ceiling (#633, D6)
 guaranteed_stop = { premium_tenth_bps = 45, min_distance_bps = 20, gap_budget_bps = 113, cap_bps = 26, max_distance_bps = 400, premium_slope_milli = 1555, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
@@ -632,6 +643,7 @@ house_cap_floor = "10000000"
 margin_tiers = [{ up_to = "5000000", bps = 50 }, { up_to = "25000000", bps = 100 }, { bps = 300 }]
 spread_tiers = [{ up_to = "10000000", tenth_bps = 4 }, { up_to = "50000000", tenth_bps = 8 }, { tenth_bps = 16 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 5, min_sources = 1 }
+sources = [{ name = "massive", product = "GBP-USD" }]
 markout_floor_bps = "0.27" # the year's markout spread (#699)
 min_level_distance_bps = 17 # its close-spread ceiling (#633, D6)
 guaranteed_stop = { premium_tenth_bps = 49, min_distance_bps = 20, gap_budget_bps = 94, cap_bps = 22, max_distance_bps = 250, premium_slope_milli = 791, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
@@ -661,6 +673,7 @@ house_cap_floor = "10000000"
 margin_tiers = [{ up_to = "5000000", bps = 50 }, { up_to = "25000000", bps = 100 }, { bps = 300 }]
 spread_tiers = [{ up_to = "10000000", tenth_bps = 5 }, { up_to = "50000000", tenth_bps = 10 }, { tenth_bps = 20 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 5, min_sources = 1 }
+sources = [{ name = "massive", product = "USD-JPY" }]
 markout_floor_bps = "0.38" # the year's markout spread (#699)
 min_level_distance_bps = 17 # its close-spread ceiling (#633, D6)
 guaranteed_stop = { premium_tenth_bps = 66, min_distance_bps = 20, gap_budget_bps = 111, cap_bps = 26, max_distance_bps = 400, premium_slope_milli = 1006, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
@@ -689,6 +702,7 @@ house_cap_floor = "10000000"
 margin_tiers = [{ up_to = "5000000", bps = 50 }, { up_to = "25000000", bps = 100 }, { bps = 300 }]
 spread_tiers = [{ up_to = "10000000", tenth_bps = 5 }, { up_to = "50000000", tenth_bps = 10 }, { tenth_bps = 20 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 5, min_sources = 1 }
+sources = [{ name = "massive", product = "AUD-USD" }]
 markout_floor_bps = "0.36" # the year's markout spread (#699)
 min_level_distance_bps = 17 # its close-spread ceiling (#633, D6)
 guaranteed_stop = { premium_tenth_bps = 59, min_distance_bps = 20, gap_budget_bps = 146, cap_bps = 33, max_distance_bps = 300, premium_slope_milli = 1998, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
@@ -768,6 +782,25 @@ closures = [
   { from = "2027-12-23T17:00:00", to = "2027-12-24T16:00:00" },
 ]
 
+[[genesis.markets.sources]]
+name = "massive"
+product = "ES"
+[genesis.markets.sources.contracts]
+ESZ4 = "ESZ4"
+ESH5 = "ESH5"
+ESM5 = "ESM5"
+ESU5 = "ESU5"
+ESZ5 = "ESZ5"
+ESH6 = "ESH6"
+ESM6 = "ESM6"
+ESU6 = "ESU6"
+ESZ6 = "ESZ6"
+ESH7 = "ESH7"
+ESM7 = "ESM7"
+ESU7 = "ESU7"
+ESZ7 = "ESZ7"
+ESH8 = "ESH8"
+
 [[genesis.markets]]
 id = 21
 symbol = "US100"
@@ -826,6 +859,25 @@ closures = [
   { from = "2027-11-26T12:00:00", to = "2027-11-26T16:00:00" },
   { from = "2027-12-23T17:00:00", to = "2027-12-24T16:00:00" },
 ]
+
+[[genesis.markets.sources]]
+name = "massive"
+product = "NQ"
+[genesis.markets.sources.contracts]
+NQZ4 = "NQZ4"
+NQH5 = "NQH5"
+NQM5 = "NQM5"
+NQU5 = "NQU5"
+NQZ5 = "NQZ5"
+NQH6 = "NQH6"
+NQM6 = "NQM6"
+NQU6 = "NQU6"
+NQZ6 = "NQZ6"
+NQH7 = "NQH7"
+NQM7 = "NQM7"
+NQU7 = "NQU7"
+NQZ7 = "NQZ7"
+NQH8 = "NQH8"
 
 [[genesis.markets]]
 id = 22
@@ -886,6 +938,25 @@ closures = [
   { from = "2027-12-23T17:00:00", to = "2027-12-24T16:00:00" },
 ]
 
+[[genesis.markets.sources]]
+name = "massive"
+product = "YM"
+[genesis.markets.sources.contracts]
+YMZ4 = "YMZ4"
+YMH5 = "YMH5"
+YMM5 = "YMM5"
+YMU5 = "YMU5"
+YMZ5 = "YMZ5"
+YMH6 = "YMH6"
+YMM6 = "YMM6"
+YMU6 = "YMU6"
+YMZ6 = "YMZ6"
+YMH7 = "YMH7"
+YMM7 = "YMM7"
+YMU7 = "YMU7"
+YMZ7 = "YMZ7"
+YMH8 = "YMH8"
+
 [[genesis.markets]]
 id = 25
 symbol = "JP225"
@@ -940,6 +1011,25 @@ closures = [
   { from = "2027-09-20T08:45:00", to = "2027-09-21T06:00:00" },
   { from = "2027-12-31T08:45:00", to = "2028-01-01T06:00:00" },
 ]
+
+[[genesis.markets.sources]]
+name = "massive"
+product = "NIY"
+[genesis.markets.sources.contracts]
+NIYZ4 = "NIYZ4"
+NIYH5 = "NIYH5"
+NIYM5 = "NIYM5"
+NIYU5 = "NIYU5"
+NIYZ5 = "NIYZ5"
+NIYH6 = "NIYH6"
+NIYM6 = "NIYM6"
+NIYU6 = "NIYU6"
+NIYZ6 = "NIYZ6"
+NIYH7 = "NIYH7"
+NIYM7 = "NIYM7"
+NIYU7 = "NIYU7"
+NIYZ7 = "NIYZ7"
+NIYH8 = "NIYH8"
 
 # --- Commodities: front futures on their venue ----------------------------
 
@@ -1009,6 +1099,32 @@ closures = [
   { from = "2027-12-23T17:00:00", to = "2027-12-24T16:00:00" },
 ]
 
+[[genesis.markets.sources]]
+name = "massive"
+product = "GC"
+[genesis.markets.sources.contracts]
+GCZ4 = "GCZ4"
+GCG5 = "GCG5"
+GCJ5 = "GCJ5"
+GCM5 = "GCM5"
+GCQ5 = "GCQ5"
+GCV5 = "GCV5"
+GCZ5 = "GCZ5"
+GCG6 = "GCG6"
+GCJ6 = "GCJ6"
+GCM6 = "GCM6"
+GCQ6 = "GCQ6"
+GCV6 = "GCV6"
+GCZ6 = "GCZ6"
+GCG7 = "GCG7"
+GCJ7 = "GCJ7"
+GCM7 = "GCM7"
+GCQ7 = "GCQ7"
+GCV7 = "GCV7"
+GCZ7 = "GCZ7"
+GCG8 = "GCG8"
+GCJ8 = "GCJ8"
+
 [[genesis.markets]]
 id = 31
 symbol = "XAG-USD"
@@ -1070,6 +1186,28 @@ closures = [
   { from = "2027-11-26T12:00:00", to = "2027-11-26T16:00:00" },
   { from = "2027-12-23T17:00:00", to = "2027-12-24T16:00:00" },
 ]
+
+[[genesis.markets.sources]]
+name = "massive"
+product = "SI"
+[genesis.markets.sources.contracts]
+SIH5 = "SIH5"
+SIK5 = "SIK5"
+SIN5 = "SIN5"
+SIU5 = "SIU5"
+SIZ5 = "SIZ5"
+SIH6 = "SIH6"
+SIK6 = "SIK6"
+SIN6 = "SIN6"
+SIU6 = "SIU6"
+SIZ6 = "SIZ6"
+SIH7 = "SIH7"
+SIK7 = "SIK7"
+SIN7 = "SIN7"
+SIU7 = "SIU7"
+SIZ7 = "SIZ7"
+SIH8 = "SIH8"
+SIK8 = "SIK8"
 
 [[genesis.markets]]
 id = 32
@@ -1157,6 +1295,52 @@ closures = [
   { from = "2027-12-23T17:00:00", to = "2027-12-24T16:00:00" },
 ]
 
+[[genesis.markets.sources]]
+name = "massive"
+product = "CL"
+[genesis.markets.sources.contracts]
+CLX4 = "CLX4"
+CLZ4 = "CLZ4"
+CLF5 = "CLF5"
+CLG5 = "CLG5"
+CLH5 = "CLH5"
+CLJ5 = "CLJ5"
+CLK5 = "CLK5"
+CLM5 = "CLM5"
+CLN5 = "CLN5"
+CLQ5 = "CLQ5"
+CLU5 = "CLU5"
+CLV5 = "CLV5"
+CLX5 = "CLX5"
+CLZ5 = "CLZ5"
+CLF6 = "CLF6"
+CLG6 = "CLG6"
+CLH6 = "CLH6"
+CLJ6 = "CLJ6"
+CLK6 = "CLK6"
+CLM6 = "CLM6"
+CLN6 = "CLN6"
+CLQ6 = "CLQ6"
+CLU6 = "CLU6"
+CLV6 = "CLV6"
+CLX6 = "CLX6"
+CLZ6 = "CLZ6"
+CLF7 = "CLF7"
+CLG7 = "CLG7"
+CLH7 = "CLH7"
+CLJ7 = "CLJ7"
+CLK7 = "CLK7"
+CLM7 = "CLM7"
+CLN7 = "CLN7"
+CLQ7 = "CLQ7"
+CLU7 = "CLU7"
+CLV7 = "CLV7"
+CLX7 = "CLX7"
+CLZ7 = "CLZ7"
+CLF8 = "CLF8"
+CLG8 = "CLG8"
+CLH8 = "CLH8"
+
 # --- US shares: core session of the listing exchange ----------------------
 
 [[genesis.markets]]
@@ -1170,6 +1354,7 @@ min_order_notional = "10"
 margin_tiers = [{ up_to = "500000", bps = 1000 }, { up_to = "2000000", bps = 2000 }, { bps = 5000 }]
 spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth_bps = 40 }, { tenth_bps = 80 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 1 }
+sources = [{ name = "alpaca", product = "AAPL" }]
 markout_floor_bps = "1.83" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
 guaranteed_stop = { premium_tenth_bps = 475, min_distance_bps = 150, gap_budget_bps = 1146, cap_bps = 259, max_distance_bps = 1000, premium_slope_milli = 2141, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
@@ -1217,6 +1402,7 @@ min_order_notional = "10"
 margin_tiers = [{ up_to = "500000", bps = 1000 }, { up_to = "2000000", bps = 2000 }, { bps = 5000 }]
 spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth_bps = 40 }, { tenth_bps = 80 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 1 }
+sources = [{ name = "alpaca", product = "MSFT" }]
 markout_floor_bps = "1.65" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
 guaranteed_stop = { premium_tenth_bps = 1790, min_distance_bps = 750, gap_budget_bps = 463, cap_bps = 242, max_distance_bps = 1000, premium_slope_milli = 1, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
@@ -1264,6 +1450,7 @@ min_order_notional = "10"
 margin_tiers = [{ up_to = "500000", bps = 1000 }, { up_to = "2000000", bps = 2000 }, { bps = 5000 }]
 spread_tiers = [{ up_to = "500000", tenth_bps = 30 }, { up_to = "2000000", tenth_bps = 60 }, { tenth_bps = 120 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 1 }
+sources = [{ name = "alpaca", product = "NVDA" }]
 markout_floor_bps = "2.71" # the year's markout spread (#699)
 min_level_distance_bps = 27 # its close-spread ceiling (#633, D6)
 guaranteed_stop = { premium_tenth_bps = 538, min_distance_bps = 175, gap_budget_bps = 2440, cap_bps = 523, max_distance_bps = 1000, premium_slope_milli = 1323, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
@@ -1311,6 +1498,7 @@ min_order_notional = "10"
 margin_tiers = [{ up_to = "500000", bps = 1000 }, { up_to = "2000000", bps = 2000 }, { bps = 5000 }]
 spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth_bps = 40 }, { tenth_bps = 80 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 1 }
+sources = [{ name = "alpaca", product = "AMZN" }]
 markout_floor_bps = "2.03" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
 guaranteed_stop = { premium_tenth_bps = 620, min_distance_bps = 200, gap_budget_bps = 1053, cap_bps = 250, max_distance_bps = 1000, premium_slope_milli = 3077, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
@@ -1358,6 +1546,7 @@ min_order_notional = "10"
 margin_tiers = [{ up_to = "500000", bps = 1000 }, { up_to = "2000000", bps = 2000 }, { bps = 5000 }]
 spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth_bps = 40 }, { tenth_bps = 80 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 1 }
+sources = [{ name = "alpaca", product = "GOOGL" }]
 markout_floor_bps = "2.03" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
 guaranteed_stop = { premium_tenth_bps = 454, min_distance_bps = 150, gap_budget_bps = 1028, cap_bps = 235, max_distance_bps = 1000, premium_slope_milli = 802, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
@@ -1405,6 +1594,7 @@ min_order_notional = "10"
 margin_tiers = [{ up_to = "500000", bps = 1000 }, { up_to = "2000000", bps = 2000 }, { bps = 5000 }]
 spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth_bps = 40 }, { tenth_bps = 80 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 1 }
+sources = [{ name = "alpaca", product = "META" }]
 markout_floor_bps = "2.28" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
 guaranteed_stop = { premium_tenth_bps = 1333, min_distance_bps = 400, gap_budget_bps = 2053, cap_bps = 490, max_distance_bps = 1000, premium_slope_milli = 1, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
@@ -1452,6 +1642,7 @@ min_order_notional = "10"
 margin_tiers = [{ up_to = "500000", bps = 1000 }, { up_to = "2000000", bps = 2000 }, { bps = 5000 }]
 spread_tiers = [{ up_to = "500000", tenth_bps = 30 }, { up_to = "2000000", tenth_bps = 60 }, { tenth_bps = 120 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 1 }
+sources = [{ name = "alpaca", product = "TSLA" }]
 markout_floor_bps = "3.47" # the year's markout spread (#699)
 min_level_distance_bps = 27 # its close-spread ceiling (#633, D6)
 guaranteed_stop = { premium_tenth_bps = 771, min_distance_bps = 250, gap_budget_bps = 1466, cap_bps = 343, max_distance_bps = 1000, premium_slope_milli = 500, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
@@ -1499,6 +1690,7 @@ min_order_notional = "10"
 margin_tiers = [{ up_to = "500000", bps = 1000 }, { up_to = "2000000", bps = 2000 }, { bps = 5000 }]
 spread_tiers = [{ up_to = "500000", tenth_bps = 30 }, { up_to = "2000000", tenth_bps = 60 }, { tenth_bps = 120 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 1 }
+sources = [{ name = "alpaca", product = "AVGO" }]
 markout_floor_bps = "3.03" # the year's markout spread (#699)
 min_level_distance_bps = 27 # its close-spread ceiling (#633, D6)
 guaranteed_stop = { premium_tenth_bps = 979, min_distance_bps = 300, gap_budget_bps = 1540, cap_bps = 368, max_distance_bps = 1000, premium_slope_milli = 3276, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
@@ -1546,6 +1738,7 @@ min_order_notional = "10"
 margin_tiers = [{ up_to = "500000", bps = 1000 }, { up_to = "2000000", bps = 2000 }, { bps = 5000 }]
 spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth_bps = 40 }, { tenth_bps = 80 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 1 }
+sources = [{ name = "alpaca", product = "BRK.B" }]
 markout_floor_bps = "1.24" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
 guaranteed_stop = { premium_tenth_bps = 231, min_distance_bps = 75, gap_budget_bps = 1066, cap_bps = 228, max_distance_bps = 500, premium_slope_milli = 2896, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
@@ -1593,6 +1786,7 @@ min_order_notional = "10"
 margin_tiers = [{ up_to = "500000", bps = 1000 }, { up_to = "2000000", bps = 2000 }, { bps = 5000 }]
 spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth_bps = 40 }, { tenth_bps = 80 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 1 }
+sources = [{ name = "alpaca", product = "JPM" }]
 markout_floor_bps = "1.69" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
 guaranteed_stop = { premium_tenth_bps = 463, min_distance_bps = 150, gap_budget_bps = 1651, cap_bps = 360, max_distance_bps = 1000, premium_slope_milli = 1794, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
@@ -1640,6 +1834,7 @@ min_order_notional = "10"
 margin_tiers = [{ up_to = "500000", bps = 1000 }, { up_to = "2000000", bps = 2000 }, { bps = 5000 }]
 spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth_bps = 40 }, { tenth_bps = 80 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 1 }
+sources = [{ name = "alpaca", product = "V" }]
 markout_floor_bps = "1.51" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
 guaranteed_stop = { premium_tenth_bps = 299, min_distance_bps = 100, gap_budget_bps = 1305, cap_bps = 281, max_distance_bps = 1000, premium_slope_milli = 2066, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
@@ -1687,6 +1882,7 @@ min_order_notional = "10"
 margin_tiers = [{ up_to = "500000", bps = 1000 }, { up_to = "2000000", bps = 2000 }, { bps = 5000 }]
 spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth_bps = 40 }, { tenth_bps = 80 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 1 }
+sources = [{ name = "alpaca", product = "MA" }]
 markout_floor_bps = "1.55" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
 guaranteed_stop = { premium_tenth_bps = 409, min_distance_bps = 125, gap_budget_bps = 1191, cap_bps = 263, max_distance_bps = 750, premium_slope_milli = 1569, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
@@ -1734,6 +1930,7 @@ min_order_notional = "10"
 margin_tiers = [{ up_to = "500000", bps = 1000 }, { up_to = "2000000", bps = 2000 }, { bps = 5000 }]
 spread_tiers = [{ up_to = "500000", tenth_bps = 30 }, { up_to = "2000000", tenth_bps = 60 }, { tenth_bps = 120 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 1 }
+sources = [{ name = "alpaca", product = "LLY" }]
 markout_floor_bps = "2.33" # the year's markout spread (#699)
 min_level_distance_bps = 27 # its close-spread ceiling (#633, D6)
 guaranteed_stop = { premium_tenth_bps = 549, min_distance_bps = 175, gap_budget_bps = 1359, cap_bps = 306, max_distance_bps = 1000, premium_slope_milli = 1173, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
@@ -1781,6 +1978,7 @@ min_order_notional = "10"
 margin_tiers = [{ up_to = "500000", bps = 1000 }, { up_to = "2000000", bps = 2000 }, { bps = 5000 }]
 spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth_bps = 40 }, { tenth_bps = 80 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 1 }
+sources = [{ name = "alpaca", product = "JNJ" }]
 markout_floor_bps = "1.38" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
 guaranteed_stop = { premium_tenth_bps = 188, min_distance_bps = 75, gap_budget_bps = 724, cap_bps = 159, max_distance_bps = 500, premium_slope_milli = 561, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
@@ -1828,6 +2026,7 @@ min_order_notional = "10"
 margin_tiers = [{ up_to = "500000", bps = 1000 }, { up_to = "2000000", bps = 2000 }, { bps = 5000 }]
 spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth_bps = 40 }, { tenth_bps = 80 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 1 }
+sources = [{ name = "alpaca", product = "XOM" }]
 markout_floor_bps = "1.65" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
 guaranteed_stop = { premium_tenth_bps = 324, min_distance_bps = 100, gap_budget_bps = 1154, cap_bps = 250, max_distance_bps = 750, premium_slope_milli = 474, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
@@ -1875,6 +2074,7 @@ min_order_notional = "10"
 margin_tiers = [{ up_to = "500000", bps = 1000 }, { up_to = "2000000", bps = 2000 }, { bps = 5000 }]
 spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth_bps = 40 }, { tenth_bps = 80 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 1 }
+sources = [{ name = "alpaca", product = "WMT" }]
 markout_floor_bps = "1.59" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
 guaranteed_stop = { premium_tenth_bps = 271, min_distance_bps = 100, gap_budget_bps = 997, cap_bps = 219, max_distance_bps = 1000, premium_slope_milli = 1250, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
@@ -1922,6 +2122,7 @@ min_order_notional = "10"
 margin_tiers = [{ up_to = "500000", bps = 1000 }, { up_to = "2000000", bps = 2000 }, { bps = 5000 }]
 spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth_bps = 40 }, { tenth_bps = 80 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 1 }
+sources = [{ name = "alpaca", product = "COST" }]
 markout_floor_bps = "1.48" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
 guaranteed_stop = { premium_tenth_bps = 212, min_distance_bps = 75, gap_budget_bps = 602, cap_bps = 135, max_distance_bps = 750, premium_slope_milli = 1402, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
@@ -1969,6 +2170,7 @@ min_order_notional = "10"
 margin_tiers = [{ up_to = "500000", bps = 1000 }, { up_to = "2000000", bps = 2000 }, { bps = 5000 }]
 spread_tiers = [{ up_to = "500000", tenth_bps = 20 }, { up_to = "2000000", tenth_bps = 40 }, { tenth_bps = 80 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 1 }
+sources = [{ name = "alpaca", product = "NFLX" }]
 markout_floor_bps = "2.14" # the year's markout spread (#699)
 min_level_distance_bps = 23 # its close-spread ceiling (#633, D6)
 guaranteed_stop = { premium_tenth_bps = 1661, min_distance_bps = 500, gap_budget_bps = 2467, cap_bps = 593, max_distance_bps = 750, premium_slope_milli = 2326, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
@@ -2016,6 +2218,7 @@ min_order_notional = "10"
 margin_tiers = [{ up_to = "500000", bps = 1000 }, { up_to = "2000000", bps = 2000 }, { bps = 5000 }]
 spread_tiers = [{ up_to = "500000", tenth_bps = 30 }, { up_to = "2000000", tenth_bps = 60 }, { tenth_bps = 120 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 1 }
+sources = [{ name = "alpaca", product = "AMD" }]
 markout_floor_bps = "3.44" # the year's markout spread (#699)
 min_level_distance_bps = 27 # its close-spread ceiling (#633, D6)
 guaranteed_stop = { premium_tenth_bps = 1333, min_distance_bps = 400, gap_budget_bps = 3352, cap_bps = 750, max_distance_bps = 1000, premium_slope_milli = 2439, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }
@@ -2063,6 +2266,7 @@ min_order_notional = "10"
 margin_tiers = [{ up_to = "500000", bps = 1000 }, { up_to = "2000000", bps = 2000 }, { bps = 5000 }]
 spread_tiers = [{ up_to = "500000", tenth_bps = 30 }, { up_to = "2000000", tenth_bps = 60 }, { tenth_bps = 120 }]
 price_rules = { max_age_ms = 1000, max_divergence_bps = 10, min_sources = 1 }
+sources = [{ name = "alpaca", product = "ORCL" }]
 markout_floor_bps = "3.10" # the year's markout spread (#699)
 min_level_distance_bps = 27 # its close-spread ceiling (#633, D6)
 guaranteed_stop = { premium_tenth_bps = 1266, min_distance_bps = 400, gap_budget_bps = 2817, cap_bps = 643, max_distance_bps = 750, premium_slope_milli = 2705, stress_multiples = { level_1_bps = 20000, level_2_bps = 25000 } }

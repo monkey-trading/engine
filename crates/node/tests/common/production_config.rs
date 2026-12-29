@@ -104,4 +104,6 @@ pub fn assert_holds_what_a_production_build_requires(cfg: &NodeConfig, text: &st
     // 2026-12-17) meet their min_sources 1 from Massive alone, and the US shares (owner's decision of
     // 2026-12-28) theirs from Alpaca alone.
     cfg.refuse_unmet_min_sources(true).expect("every launch market has its min_sources over TLS");
+    // A start on an empty log holds the connections to the sources each genesis listing names, every one connected.
+    cfg.refuse_genesis_source_mismatch(true).expect("the connections quote the launch markets as their listings name");
 }

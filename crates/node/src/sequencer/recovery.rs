@@ -10,7 +10,6 @@ mod validation;
 impl Sequencer {
     /// Rebuilds state by replaying the existing log, if there is one, and opens it for appending.
     /// Signs, logs, and hands to custody any withdrawal the log ends before signing.
-    ///
     /// The node checks the posted chain anchor before invoking recovery.
     /// Error cases:
     /// - the log cannot be read or replayed (see `read_log`)
@@ -325,6 +324,7 @@ impl Sequencer {
             deficit: DeficitAlert::default(),
             loss: LossAlert::default(),
             notes_alert: NotesAlert::after_start(queued_redemptions),
+            sources_alert: Default::default(),
             binary_vol_alert: BinaryVolAlert::default(),
             benchmark_alerts: BenchmarkAlerts::default(),
             access_alerts,

@@ -28,6 +28,9 @@ Each market has a reference price, which the engine calculates from the quotes o
 venues. The reference price is the median of the mid prices that the market's venues have quoted
 within the last second. The engine and its API also call the reference price the index.
 
+Each market's listing names the venues it takes quotes from, and the engine rejects a quote from
+any other.
+
 A market can be traded only while at least its minimum number of venues have quoted within that
 second. Their quotes must also agree to within the market's divergence limit. The crypto markets
 require two venues. The foreign exchange and futures markets below are priced from Massive alone, and
@@ -1116,10 +1119,10 @@ The following settings can change only after seven days' public notice:
 - the profit fee, spreads, margins, financing markups, stress settings, volume tiers and weekend
   margins;
 - each market's minimum venues, quote age and divergence limit;
+- the venues that each market takes quotes from;
 - the futures contracts that a market rolls through.
 
-A later futures contract can, however, be added at once to a market where no one holds a position. A
-notice can be used only in the seven days after the time at which it takes effect. After that, the
+A notice can be used only in the seven days after the time at which it takes effect. After that, the
 change needs a new notice. A market where positions are open always keeps the rules under which its
 venues can price it.
 

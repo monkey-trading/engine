@@ -9,16 +9,17 @@ use crate::binary::{BinaryExpiry, BinaryParams, MAX_UNDERLYINGS};
 use crate::bounds::{
     MAX_BENCHMARK_NAME_BYTES, MAX_BENCHMARK_NAMES, MAX_BINARY_EXPIRIES, MAX_CLOSED_DATES, MAX_CONTRACT_CODE_BYTES,
     MAX_CORPORATE_ID_BYTES, MAX_DATED_CLOSURES, MAX_FUTURES_CONTRACTS, MAX_GRID_GROUPS, MAX_GROUP_MEMBERS,
-    MAX_GROUP_NAME_BYTES, MAX_HOUR_FACTORS, MAX_MARGIN_BANDS, MAX_REFERENCE_BYTES, MAX_SPECIAL_SESSIONS,
-    MAX_SPREAD_BANDS, MAX_STRESS_LEVELS, MAX_STRIKE_STEPS, MAX_SYMBOL_BYTES, MAX_TAIL_BANDS, MAX_TAIL_FLOORS,
-    MAX_TOXICITY_TIERS, MAX_VOL_RATIOS, MAX_WEEKLY_WINDOWS, check_bytes, check_count,
+    MAX_GROUP_NAME_BYTES, MAX_HOUR_FACTORS, MAX_MARGIN_BANDS, MAX_QUOTE_SOURCES, MAX_REFERENCE_BYTES,
+    MAX_SOURCE_NAME_BYTES, MAX_SPECIAL_SESSIONS, MAX_SPREAD_BANDS, MAX_STRESS_LEVELS, MAX_STRIKE_STEPS,
+    MAX_SYMBOL_BYTES, MAX_TAIL_BANDS, MAX_TAIL_FLOORS, MAX_TOXICITY_TIERS, MAX_VOL_RATIOS, MAX_WEEKLY_WINDOWS,
+    check_bytes, check_count,
 };
 use crate::command::AdminCommand;
 use crate::engine::Engine;
 use crate::futures::FuturesContract;
 use crate::holding_fee::MAX_CURVE_POINTS;
 use crate::listing_bounds::ListingNotice;
-use crate::market::{MAX_LISTED_MARKETS, MarketSpec};
+use crate::market::{ListedSource, MAX_LISTED_MARKETS, MarketSpec};
 use crate::notes::MAX_BOOSTS;
 use crate::notice::MAX_NOTICE_CHARS;
 use crate::operator_bounds::ParamsNotice;
@@ -106,6 +107,7 @@ impl MarketSpec {
     /// - more weekly windows, closed dates, dated closures or special sessions in the calendar than their caps
     /// - more margin or spread bands, or futures contracts, than their caps
     /// - a binary whose expiry names more strike steps than `MAX_STRIKE_STEPS`
+    /// - sources `check_sources` refuses
     pub fn check_bounds(&self) -> Result<(), String> {
         check_bytes("the symbol", &self.symbol, MAX_SYMBOL_BYTES)?;
         if let Schedule::Weekly { windows, closed_dates, closures, special_sessions, .. } = &self.schedule {
@@ -118,6 +120,7 @@ impl MarketSpec {
         check_count("spread bands", self.spread_tiers.len(), MAX_SPREAD_BANDS)?;
         check_contracts(&self.contracts)?;
         check_bytes("the financing benchmark's name", &self.financing.benchmark, MAX_BENCHMARK_NAME_BYTES)?;
+        check_sources(&self.sources)?;
         self.binary.as_ref().map_or(Ok(()), |binary| check_expiry(&binary.terms))
     }
 }
@@ -126,10 +129,12 @@ impl ListingNotice {
     /// Checks every collection the notice carries is within its cap.
     /// Error cases:
     /// - more margin or spread bands, or futures contracts, than their caps, or a contract's code over its cap
+    /// - sources `check_sources` refuses
     pub fn check_bounds(&self) -> Result<(), String> {
         check_count("margin bands", self.margin_tiers.as_ref().map_or(0, Vec::len), MAX_MARGIN_BANDS)?;
         check_count("spread bands", self.spread_tiers.as_ref().map_or(0, Vec::len), MAX_SPREAD_BANDS)?;
-        self.contracts.as_deref().map_or(Ok(()), check_contracts)
+        self.contracts.as_deref().map_or(Ok(()), check_contracts)?;
+        self.sources.as_deref().map_or(Ok(()), check_sources)
     }
 }
 
@@ -176,6 +181,25 @@ fn check_contracts(contracts: &[FuturesContract]) -> Result<(), String> {
         check_bytes("a futures contract's code", &contract.contract, MAX_CONTRACT_CODE_BYTES)
     };
     contracts.iter().try_for_each(code)
+}
+
+/// Checks a listing's sources against their caps.
+/// Error cases:
+/// - more sources than `MAX_QUOTE_SOURCES`, or a source's name over `MAX_SOURCE_NAME_BYTES` or product over
+///   `MAX_SYMBOL_BYTES`
+/// - a source mapping more contracts than `MAX_FUTURES_CONTRACTS`, a contract's code over `MAX_CONTRACT_CODE_BYTES` or
+///   its symbol over `MAX_SYMBOL_BYTES`
+fn check_sources(sources: &[ListedSource]) -> Result<(), String> {
+    check_count("sources", sources.len(), MAX_QUOTE_SOURCES)?;
+    sources.iter().try_for_each(|source| {
+        check_bytes("a source's name", &source.name, MAX_SOURCE_NAME_BYTES)?;
+        check_bytes("a source's product", &source.product, MAX_SYMBOL_BYTES)?;
+        check_count("contracts a source maps", source.contracts.len(), MAX_FUTURES_CONTRACTS)?;
+        source.contracts.iter().try_for_each(|(contract, symbol)| {
+            check_bytes("a futures contract's code", contract, MAX_CONTRACT_CODE_BYTES)?;
+            check_bytes("a source's symbol for a contract", symbol, MAX_SYMBOL_BYTES)
+        })
+    })
 }
 
 /// Checks the portfolio grid against its caps.

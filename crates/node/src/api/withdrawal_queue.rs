@@ -93,7 +93,7 @@ mod tests {
 
     use super::*;
     use crate::sequencer::Request as SequencerRequest;
-    use crate::test_support::dev_config;
+    use crate::test_support::{dev_config, listed_at};
 
     const A: AccountId = AccountId([1; 20]);
     const B: AccountId = AccountId([2; 20]);
@@ -155,7 +155,8 @@ mod tests {
         params.stress_levels.truncate(1);
         params.house_total_cap_floor = Fixed::from_int(1_000_000);
         apply(&mut engine, Command::Admin(AdminCommand::SetParams(params)));
-        let mut market = config.genesis.markets.into_iter().find(|market| market.id == 1).unwrap();
+        let market = config.genesis.markets.into_iter().find(|market| market.id == 1).unwrap();
+        let mut market = listed_at(market, ProtocolVersion::V22);
         market.house_cap_floor = Fixed::from_int(1_000_000);
         market.spread_tiers = vec![engine_core::spread_tier::SpreadTier::bps(None, 0)];
         apply(&mut engine, Command::Admin(AdminCommand::UpsertMarket(market)));

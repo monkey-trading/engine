@@ -39,6 +39,9 @@ mod quiet;
 mod resubscribe;
 use resubscribe::Resubscription;
 mod session;
+mod sources;
+pub use sources::{Listings, listings};
+pub(crate) use sources::{MISMATCH, contradicts, pending_sources};
 mod setup;
 pub use setup::tls_config;
 mod status;
@@ -96,8 +99,7 @@ pub(super) enum Frame {
     /// The venue's acceptance of the subscription: nothing to price either, but a replacement
     /// connection is ready once it has it (see `replace`).
     Subscribed,
-    /// Messages the venue's protocol needs sent back, such as the subscription once a login is
-    /// accepted.
+    /// Messages the venue's protocol needs sent back, such as the subscription once a login is accepted.
     Reply(Vec<String>),
     /// The venue asked for a reconnect, so this connection ends.
     Reconnect,
@@ -116,11 +118,10 @@ pub(super) struct Book {
 /// how old a quote may be and still count as the venue quoting.
 #[derive(Debug, Clone, Copy)]
 pub struct Timing {
-    /// The rate a symbol's quotes may be sequenced at: one per interval, with a burst of a few
-    /// first. A book update that moves the mid sequences its symbol's quote at once while the
-    /// budget lasts; past it, updates coalesce to the newest and wait for the budget to refill, so
-    /// venue messages a hostile host floods in cannot amplify sequencer load past this rate. One
-    /// that repeats the mid waits until the engine's quote is half of `stale_after` or the
+    /// The rate a symbol's quotes may be sequenced at: one per interval, with a burst of a few first. A book update
+    /// that moves the mid sequences its symbol's quote at once while the budget lasts; past it, updates coalesce to the
+    /// newest and wait for the budget to refill, so venue messages a hostile host floods in cannot amplify sequencer
+    /// load past this rate. One that repeats the mid waits until the engine's quote is half of `stale_after` or the
     /// market's `max_age_ms` old, whichever is shorter.
     pub interval: Duration,
     /// The deadline for a read: the login, the subscription, and each message after, whatever its
@@ -132,8 +133,7 @@ pub struct Timing {
     pub stale_after: Duration,
     /// How often a connection pings its venue (see `delay`).
     pub ping_interval: Duration,
-    /// How far behind a connection's stream may be, by its pings, before what it reads counts as no
-    /// quote.
+    /// How far behind a connection's stream may be, by its pings, before what it reads counts as no quote.
     pub max_delay: Duration,
 }
 
@@ -159,8 +159,9 @@ struct VenueFeed {
     timing: Timing,
     tls: Arc<ClientConfig>,
     tx: mpsc::Sender<Request>,
-    /// Whether its quotes go to the sequencer yet (see `live`).
+    /// Whether its quotes go to the sequencer yet (see `live`), and the sources it holds its symbols to as it does.
     live: watch::Receiver<bool>,
+    listings: watch::Receiver<Arc<Listings>>,
     /// Whether it held them back when it last looked.
     holding: bool,
     /// Whether the venue is in an alerted outage that no fresh quote has ended yet.
@@ -173,9 +174,8 @@ struct VenueFeed {
     subscribed: bool,
     /// Whether the current connection has sent a quote of its own to the sequencer.
     sent_own: bool,
-    /// When each symbol last had a fresh quote sequenced, counted from the task's start, the
-    /// venue's last recovery, or the last time the engine took no quote for it, and kept across
-    /// routine reconnects.
+    /// When each symbol last had a fresh quote sequenced, counted from the task's start, the venue's last recovery, or
+    /// the last time the engine took no quote for it, and kept across routine reconnects.
     last_quote: BTreeMap<String, Instant>,
     /// Symbols alerted as silent that have not quoted since.
     silent: BTreeSet<String>,
@@ -187,9 +187,9 @@ struct VenueFeed {
     unconfirmed: BTreeSet<String>,
     /// The one confirmation awaited (see `confirm`).
     confirming: Option<oneshot::Receiver<Confirmation>>,
-    /// Symbols the last confirmation found the engine could never take quotes for, by the alert
-    /// raised for them: their market unlisted, or their contract not named by its listing. Their
-    /// quotes are held back, not sequenced for the engine to refuse, and they are not counted as
+    /// Symbols the last confirmation found the engine could never take quotes for, by the alert raised for them: their
+    /// market unlisted, their contract not named by its listing, or their source named under another symbol or not at
+    /// all (`sources`). Their quotes are held back, not sequenced for the engine to refuse, and they are not counted as
     /// silent.
     held_back: BTreeMap<&'static str, BTreeSet<String>>,
     /// Symbols for a contract the market does not take now, one it has rolled off or one beyond the
@@ -214,13 +214,11 @@ struct VenueFeed {
     delayed: bool,
     /// The books a ping's answer may re-date (see `standing`).
     standing: StandingBooks,
-    /// The connection's stamp margin, and whether a quote that ended a connection by it is alerted (see
-    /// `overtaken`).
+    /// The connection's stamp margin, and whether a quote that ended a connection by it is alerted (see `overtaken`).
     stamp_margin: Option<Duration>,
     overtake_alerted: bool,
     report: status::Report,
-    /// The wall clock the feed reads, in milliseconds: the node's (`run_reporting`), or else the host's
-    /// or a test's.
+    /// The wall clock the feed reads, in milliseconds: the node's (`run_reporting`), or else the host's or a test's.
     wall: Arc<dyn Fn() -> Millis + Send + Sync>,
 }
 
@@ -253,6 +251,7 @@ impl VenueFeed {
             tls,
             tx,
             live: Held::never().live,
+            listings: Held::never().listings,
             holding: false,
             down: false,
             quoted: false,

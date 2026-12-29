@@ -28,7 +28,7 @@ use crate::log::{LogEntry, Manifest};
 use crate::sequencer::fixture_tests::replay_trusted as replay;
 use crate::sequencer::{Request as SeqRequest, Sequencer, SequencerConfig};
 use crate::tee::{AttestationBundle, EnclaveKey, MockAttestor, attest_bundle};
-use crate::test_support::{dev_config, log_entries, sample_around, scratch_dir, sequencer_config_on};
+use crate::test_support::{dev_config, log_entries, sample_around, scratch_dir, sequencer_config_on, sources_of};
 use crate::tls::{TlsIdentity, serve};
 
 const START: Millis = 1_792_504_800_000;
@@ -90,7 +90,7 @@ endpoint = "{publisher}/estr"
     first
         .submit(Command::Prices {
             market: 1,
-            quotes: ["venue-a", "venue-b"]
+            quotes: sources_of(1)
                 .into_iter()
                 .map(|s| SourceQuote { source: s.into(), mid: fixed("100000"), ts: START, contract: None })
                 .collect(),

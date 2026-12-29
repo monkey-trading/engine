@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use chrono::DateTime;
 use engine_core::command::{AdminCommand, Command};
+use engine_core::event::Event;
 use engine_core::market::MarketSpec;
+use engine_core::protocol::ProtocolVersion;
 use engine_core::{Engine, Fixed};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
@@ -19,6 +21,7 @@ use crate::feeds::tests::rwa_support::listing;
 use crate::feeds::{SplitView, Walks, run_mock, split_view};
 use crate::log::{LogEntry, read_file};
 use crate::sequencer::Request;
+use crate::test_support::listed_at;
 
 #[tokio::test(start_paused = true)]
 async fn a_mock_market_stops_quoting_at_its_stop_after_and_the_others_carry_on() {
@@ -60,8 +63,11 @@ async fn a_mock_market_the_engine_has_closed_is_not_quoted() {
     let windows = serde_json::json!([{ "open": "Mon 00:00", "close": "Thu 00:00" }, { "open": "Thu 00:00", "close": "Mon 00:00" }]);
     let schedule =
         serde_json::json!({ "kind": "weekly", "tz": "UTC", "windows": windows, "closed_dates": closed_dates });
-    let closed = MarketSpec { schedule: serde_json::from_value(schedule).expect("a schedule"), ..listing(40) };
-    engine.apply(Command::Admin(AdminCommand::UpsertMarket(closed)));
+    // The fake engine runs `V23`, under which a listing names no sources.
+    let apple = listed_at(listing(40), ProtocolVersion::V23);
+    let closed = MarketSpec { schedule: serde_json::from_value(schedule).expect("a schedule"), ..apple };
+    let events = engine.apply(Command::Admin(AdminCommand::UpsertMarket(closed)));
+    assert_eq!(events.last(), Some(&Event::AdminApplied), "{events:?}");
     let (tx, mut rx) = mpsc::channel(64);
     tokio::spawn(async move { run_mock(&cfg, tx, &crate::clock::SystemClock).await });
     let mut quoted = 0;

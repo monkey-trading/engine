@@ -19,7 +19,7 @@ pub fn lapse_of(effective_at: Millis) -> Millis {
 
 impl Engine {
     /// From `V88`, whether a notice taking effect at `effective_at` has lapsed by the sequenced time.
-    pub(crate) fn notice_lapsed(&self, effective_at: Millis) -> bool {
+    pub fn notice_lapsed(&self, effective_at: Millis) -> bool {
         self.protocol_version >= ProtocolVersion::V88 && self.now > lapse_of(effective_at)
     }
 

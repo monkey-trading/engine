@@ -153,7 +153,7 @@ impl LaunchNode {
         self.engine.apply(&Sequenced { seq, ts: self.ts, cmd }).expect("in sequence")
     }
 
-    /// Prices every market at `MID` from two mock venues, in listing order so USD-JPY precedes the
+    /// Prices every market at `MID` from each source its listing names, in listing order so USD-JPY precedes the
     /// yen-quoted market, a futures-priced market on the contract in front now.
     fn price_all(&mut self) {
         for market in self.genesis.markets.clone() {
@@ -163,10 +163,9 @@ impl LaunchNode {
                 .rev()
                 .find(|c| c.from.timestamp_millis() <= self.ts)
                 .map(|c| c.contract.clone());
-            let quotes = ["mock-a", "mock-b"]
-                .into_iter()
+            let quotes = (market.sources.iter())
                 .map(|source| SourceQuote {
-                    source: source.into(),
+                    source: source.name.clone(),
                     mid: Fixed::from_int(MID),
                     ts: self.ts,
                     contract: contract.clone(),

@@ -23,6 +23,7 @@ fn notice(spec: GuaranteedStopSpec, effective_at: i64) -> ListingNotice {
         contracts: None,
         guaranteed_stop: Some(spec),
         effective_at,
+        sources: None,
     }
 }
 

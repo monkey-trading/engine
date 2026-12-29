@@ -29,7 +29,7 @@ use checkpoints::{Gate, HandoverGate};
 pub(crate) mod journal;
 mod messages;
 pub use messages::{
-    AccountPayouts, CheckWait, HandoverRefused, PayoutView, Query, Reissue, ReissueScreening, Request,
+    AccountPayouts, CheckWait, HandoverRefused, PayoutView, Query, QuoteOrigin, Reissue, ReissueScreening, Request,
     SignedWithdrawal, StreamBody, StreamMsg,
 };
 mod access;
@@ -70,11 +70,13 @@ use tracing::{info, info_span, warn};
 use crate::benchmarks::BenchmarkSchedule;
 use crate::checkpoints::accounting::Accounting;
 use crate::clock::Clock;
+use crate::feeds;
+use crate::feeds::venue::Listings;
 use crate::history::derived::Derived;
 use crate::log::{LogEntry, LogWriter, SegmentedLog};
 use crate::metrics::Metrics;
 use crate::sequencer::alerts::{
-    BenchmarkAlerts, DeficitAlert, LossAlert, NotesAlert, alert_on, reinstated_receipts, resolve_reversal,
+    BenchmarkAlerts, DeficitAlert, LossAlert, NotesAlert, SourcesAlert, alert_on, reinstated_receipts, resolve_reversal,
 };
 use crate::snapshot::{Progress, RecoveryBase};
 use crate::tee::EnclaveKey;
@@ -126,6 +128,7 @@ pub struct Sequencer {
     /// From `V62`, the alert for a house that has lost money to its clients over the trailing day.
     loss: LossAlert,
     notes_alert: NotesAlert,
+    sources_alert: SourcesAlert,
     binary_vol_alert: alerts::BinaryVolAlert,
     /// Benchmark clears already emitted during this process, limited to listed names.
     benchmark_alerts: BenchmarkAlerts,
@@ -210,14 +213,25 @@ pub struct Sequencer {
 }
 
 impl Sequencer {
+    /// The sources each market's listing names, and a listing notice pending for it, which the venue feeds hold their
+    /// symbols to until the engine first answers them (`feeds::venue::listings`).
+    pub(crate) fn listings(&self) -> Listings {
+        feeds::venue::listings(&self.engine)
+    }
+
     /// `sequence`, with the stamp also refused for a venue's quote that `quote` names (see
-    /// `admitted_ts`).
+    /// `admitted_ts`), and the quote dropped where the market's listing names its source under another symbol once
+    /// the changes due apply (`Sequencer::withholds`).
     /// Error cases:
     /// - the log cannot be written
     /// - the engine rejects a queued required command
     /// - the engine refuses the sequence, which means this sequencer is broken
-    fn sequence_stamped(&mut self, mut cmd: Command, quote: Option<Instant>) -> anyhow::Result<Option<Stamped>> {
-        let Some(ts) = self.admitted_ts(quote) else {
+    fn sequence_stamped(
+        &mut self,
+        mut cmd: Command,
+        quote: Option<(Instant, &QuoteOrigin)>,
+    ) -> anyhow::Result<Option<Stamped>> {
+        let Some(ts) = self.admitted_ts(quote.map(|(not_after, _)| not_after)) else {
             return Ok(None);
         };
         self.sequence_queued(ts)?;
@@ -230,6 +244,9 @@ impl Sequencer {
             return Ok(None);
         }
         self.apply_due_changes(ts, &cmd)?;
+        if quote.is_some_and(|(_, origin)| self.withholds(&cmd, origin)) {
+            return Ok(None);
+        }
         let snapshot = matches!(&cmd, Command::SignedAdmin(req) if req.command.is_benchmark_snapshot());
         let Some(events) = self.stamp(ts, cmd)? else {
             // Frozen mid-request: refuse like an unadmitted stamp, dropping the reply.

@@ -95,6 +95,8 @@ fn an_old_log_with_a_post_genesis_listing_takes_its_ceiling_from_the_config() {
     let mut spec77 = genesis.markets[0].clone();
     spec77.id = 77;
     spec77.symbol = "TEST77".into();
+    // A listing under `V23` names no sources.
+    spec77.sources.clear();
     let operator = dev_config().operator().unwrap();
     let key = k256::ecdsa::SigningKey::from_slice(&[0x42; 32]).unwrap();
     let listing = Command::SignedAdmin(Box::new(crate::admin::sign(

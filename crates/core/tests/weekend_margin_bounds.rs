@@ -279,6 +279,7 @@ fn notice(market: MarketId, weekend_margin_bps: i64, effective_at: Millis) -> Ad
         min_level_distance_bps: None,
         contracts: None,
         guaranteed_stop: None,
+        sources: None,
     };
     AdminCommand::AnnounceListing { market, notice }
 }

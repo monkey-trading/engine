@@ -156,11 +156,12 @@ fn a_genesis_an_earlier_build_ran_again_is_refused_and_a_fresh_log_advised_only_
     // Earlier builds ran genesis again in full on the next boot, after a first run the engine
     // rejected part of or a crash cut short, and then served whatever came next.
     let genesis = dev_config().genesis;
-    // As a node before `V95` ran it, with no senior notes.
+    // As a node before `V95` ran it, with no senior notes, and before `V122`, with no sources.
     let all: Vec<Command> = genesis_commands(&genesis)
         .into_iter()
         .filter(|cmd| !matches!(cmd, Command::Admin(AdminCommand::InitNotes(_))))
         .collect();
+    let all = crate::sequencer::genesis::listed_under(ProtocolVersion::V23, all);
     let mut rejected = all[..2].to_vec();
     rejected[1] = Command::Admin(AdminCommand::SetBenchmarkRate { benchmark: "SOFR".into(), annual_bps: 40_000 });
     // Each first run, how the sequencer ended it, and the flaw recovery then finds.

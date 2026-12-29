@@ -7,12 +7,13 @@ use engine_core::Engine;
 use engine_core::auth::ClientAuth;
 use engine_core::close_spread::CloseSpreadCeiling;
 use engine_core::command::{AdminCommand, Command};
+use engine_core::market::MarketSpec;
 use engine_core::params::ToxicityTier;
 use engine_core::protocol::ProtocolVersion;
 use tokio::sync::{broadcast, mpsc, watch};
 
 use crate::log::{CheckpointDomain, LogEntry, Manifest, read_file};
-use crate::sequencer::genesis::{GENESIS_REF, rejection};
+use crate::sequencer::genesis::{GENESIS_REF, listed_under, rejection};
 use crate::sequencer::{Sequencer, SequencerConfig};
 use crate::tee::EnclaveKey;
 use crate::test_support::{dev_config, sequencer_config, trusted_now};
@@ -96,7 +97,23 @@ pub(crate) fn finished_genesis(entries: &[LogEntry]) -> Vec<engine_core::command
 /// takes its listings' minimum level distances from.
 pub(crate) fn finished_genesis_under(entries: &[LogEntry], ceilings: &[CloseSpreadCeiling]) -> Vec<Command> {
     let notional = dev_config().genesis.params.toxicity.notional;
-    replay_trusted(entries).expect("the log replays").genesis.as_config(notional, ceilings)
+    let genesis = replay_trusted(entries).expect("the log replays").genesis;
+    with_dev_sources(&genesis.as_config(notional, ceilings))
+}
+
+/// `genesis`'s listings, each that names no sources naming those the dev config's listing of its symbol names, as a dev
+/// node's config names them for a log whose genesis predates `V122`, under whichever ids the log lists its markets.
+fn with_dev_sources(genesis: &[Command]) -> Vec<Command> {
+    let dev = dev_config().genesis.markets;
+    let named = |cmd: &Command| match cmd {
+        Command::Admin(AdminCommand::UpsertMarket(spec)) if spec.sources.is_empty() => {
+            let listed = dev.iter().find(|market| market.symbol == spec.symbol);
+            let sources = listed.map(|market| market.sources.clone()).unwrap_or_default();
+            Command::Admin(AdminCommand::UpsertMarket(MarketSpec { sources, ..spec.clone() }))
+        }
+        cmd => cmd.clone(),
+    };
+    genesis.iter().map(named).collect()
 }
 
 /// The dev config's close-spread ceilings, with 30 bps for each market `entries` list that it never
@@ -137,7 +154,9 @@ pub(crate) fn geneses_no_config_can_name() -> Vec<(&'static str, ProtocolVersion
     params.stress_levels.iter_mut().filter_map(|level| level.trigger.as_mut()).for_each(|trigger| {
         trigger.divergence_share_bps = None;
     });
-    let (btc, eth) = (dev.markets[0].clone(), dev.markets[1].clone());
+    // Each applied before `V122`, so with no sources.
+    let unsourced = |spec: &MarketSpec| MarketSpec { sources: Vec::new(), ..spec.clone() };
+    let (btc, eth) = (unsourced(&dev.markets[0]), unsourced(&dev.markets[1]));
     let genesis = |params, second| {
         vec![
             Command::Admin(AdminCommand::SetParams(params)),
@@ -214,7 +233,9 @@ pub(crate) fn old_genesis_log(
             }
             other => other,
         });
-    let opening = setup.map(Command::Admin).into_iter().chain(genesis).collect();
+    // A node before `V122` listed no sources.
+    let opening = setup.map(Command::Admin).into_iter().chain(listed_under(version, genesis.collect())).collect();
+    let after = listed_under(version, after);
     for commands in [opening, after].into_iter().filter(|commands: &Vec<Command>| !commands.is_empty()) {
         for cmd in commands {
             let events = seq.stamp(ts, cmd).unwrap().expect("trusted time admits the stamp");

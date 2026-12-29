@@ -18,6 +18,7 @@ use tokio_tungstenite::tungstenite::Message as WsMessage;
 use super::*;
 use crate::admin::{NodeApi, sign, submit};
 use crate::clock::Clock;
+use crate::test_support::sources_of;
 use crate::tls::{TlsIdentity, serve};
 
 const BTC: MarketId = 1;
@@ -153,8 +154,12 @@ async fn balance(node: &Node, client: &SigningKey) -> Fixed {
 /// Prices `market` at `mid` from both venues, stamped now; the events the prices give.
 pub(super) async fn price(node: &Node, market: MarketId, mid: &str) -> Vec<Event> {
     let ts = node.clock.now_ms();
-    let quotes =
-        ["a", "b"].map(|source| SourceQuote { source: source.into(), mid: mid.parse().unwrap(), ts, contract: None });
+    let quotes = sources_of(market).map(|source| SourceQuote {
+        source: source.into(),
+        mid: mid.parse().unwrap(),
+        ts,
+        contract: None,
+    });
     node.state.submit(Command::Prices { market, quotes: quotes.to_vec() }).await.unwrap()
 }
 
@@ -330,6 +335,7 @@ async fn dev_scenario_every_fill_pays_its_spread_and_curves_move_only_after_noti
         min_level_distance_bps: None,
         contracts: None,
         guaranteed_stop: None,
+        sources: None,
     };
     operator.applies(&node, AdminCommand::AnnounceListing { market: BTC, notice }).await;
     node.move_time((NOTICE_MS - 1) as u64).await;

@@ -14,8 +14,7 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 use tokio::time::{advance, timeout};
 
-use crate::sequencer::genesis_commands;
-use crate::test_support::dev_config;
+use crate::test_support::{dev_config, genesis_commands_at, listed_at};
 
 pub(super) const T0: Millis = 1_792_504_800_000;
 const BTC: MarketId = 1;
@@ -124,7 +123,7 @@ pub(super) fn engine_with(extra: u32) -> Engine {
         AdminCommand::ActivateProtocol { version: ProtocolVersion::V23 },
     ];
     let copies = (1000..).take(extra as usize).map(|id| {
-        let template = cfg.genesis.markets[0].clone();
+        let template = listed_at(cfg.genesis.markets[0].clone(), ProtocolVersion::V23);
         Command::Admin(AdminCommand::UpsertMarket(engine_core::market::MarketSpec {
             id,
             symbol: format!("COPY-{id}"),
@@ -133,7 +132,7 @@ pub(super) fn engine_with(extra: u32) -> Engine {
     });
     // The operator signs admin commands once funds are credited, so the copies come before genesis's
     // house capital, its last command.
-    let mut genesis = genesis_commands(&cfg.genesis);
+    let mut genesis = genesis_commands_at(&cfg.genesis, ProtocolVersion::V23);
     let capital = genesis.pop().expect("genesis credits house capital");
     let commands = activation.into_iter().map(Command::Admin).chain(genesis).chain(copies).chain([capital]);
     let commands = commands

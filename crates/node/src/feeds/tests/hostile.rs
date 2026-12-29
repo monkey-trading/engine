@@ -25,7 +25,7 @@ use crate::feeds::tests::fake::{
 };
 use crate::feeds::tests::scenario::Node;
 use crate::feeds::venue::Timing;
-use crate::sequencer::Request;
+use crate::sequencer::{QuoteOrigin, Request};
 use crate::test_support::{LOADED_WAIT, capture_alerts, dev_config};
 use crate::trusted_time::Sample;
 
@@ -112,8 +112,11 @@ async fn a_running_sequencer_drops_a_quote_past_its_deadline() {
     };
     let (past, ahead) = (std::time::Instant::now() - Duration::from_secs(1), std::time::Instant::now() + WAIT);
     let received = std::time::Instant::now();
-    node.tx.send(Request::Quote { cmd: quote("late"), not_after: past, received }).await.expect("sequencer up");
-    node.tx.send(Request::Quote { cmd: quote("in-time"), not_after: ahead, received }).await.expect("sequencer up");
+    let origin = QuoteOrigin { feed: "wss://venue.test".into(), venue: "in-time", symbol: "BTC-USD".into() };
+    let late = Request::Quote { cmd: quote("late"), not_after: past, received, origin: origin.clone() };
+    node.tx.send(late).await.expect("sequencer up");
+    let in_time = Request::Quote { cmd: quote("in-time"), not_after: ahead, received, origin };
+    node.tx.send(in_time).await.expect("sequencer up");
 
     // In order, so the second having been sequenced means the first has been judged.
     node.wait_for_quotes(&[(1, "in-time")]).await;

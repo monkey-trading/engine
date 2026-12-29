@@ -9,6 +9,7 @@ use engine_core::corporate::{Adjustment, CorporateAction};
 use engine_core::types::AssetClass;
 
 use crate::sequencer::Request;
+use crate::test_support::sources_of;
 
 const STOCK: u32 = 40;
 const SHORT: &str = "0x00000000000000000000000000000000000000bb";
@@ -68,6 +69,8 @@ async fn corporate_actions_dev_scenario_signed_dividend_split_restart_and_replay
     assert_eq!(spec.asset_class, AssetClass::Equity);
     spec.price_rules.max_age_ms = 600_000;
     spec.financing.markup_bps = 0;
+    // The node runs the legacy rules, under which a listing names no sources.
+    spec.sources.clear();
     spec.schedule = serde_json::from_value(serde_json::json!({
         "kind": "weekly", "tz": "UTC",
         "windows": [{"open": "Tue 14:00", "close": "Tue 14:01"}],
@@ -85,7 +88,7 @@ async fn corporate_actions_dev_scenario_signed_dividend_split_restart_and_replay
             node.post("/v1/dev/deposit", serde_json::json!({ "account": account, "amount": "10000" })).await;
         assert_eq!(status, StatusCode::OK);
     }
-    let quotes = ["a", "b"]
+    let quotes = sources_of(STOCK)
         .map(|source| SourceQuote { source: source.into(), mid: Fixed::from_int(80), ts: NOW, contract: None })
         .to_vec();
     node.state.submit(Command::Prices { market: STOCK, quotes }).await.unwrap();
@@ -155,7 +158,7 @@ async fn corporate_actions_dev_scenario_signed_dividend_split_restart_and_replay
     assert_eq!(cash(&initial), cash(&after));
     // The split's closure dropped the pre-split quotes, so the post-split order prices from a fresh
     // opening quote rather than a stale one.
-    let quotes = ["a", "b"]
+    let quotes = sources_of(STOCK)
         .map(|source| SourceQuote {
             source: source.into(),
             mid: Fixed::from_int(20),

@@ -14,31 +14,32 @@ use tracing_subscriber::registry;
 use crate::NodeConfig;
 use crate::alerts::{Routes, Severity, capture, channel, is_alert_callsite};
 use crate::feeds::configured_sources;
-use crate::sequencer::genesis_commands;
+use crate::test_support::genesis_commands_at;
 
 mod binary;
 mod futures;
 mod reopening;
+mod sources;
 mod trusted_time;
 
 #[test]
 fn a_sample_reads_house_markets_and_each_venues_newest_quote() {
     let mut engine = dev_engine();
-    sequence(&mut engine, T0, prices(BTC, &[("venue-a", T0 - 100), ("venue-b", T0 - 50)]));
-    // An older quote from venue-a does not replace its newer one.
-    sequence(&mut engine, T0 + 10, prices(BTC, &[("venue-a", T0 - 500)]));
+    sequence(&mut engine, T0, prices(BTC, &[("coinbase", T0 - 100), ("kraken", T0 - 50)]));
+    // An older quote from Coinbase does not replace its newer one.
+    sequence(&mut engine, T0 + 10, prices(BTC, &[("coinbase", T0 - 500)]));
     let sample = Sample::of(&engine);
     assert_eq!(sample.house_nav, Fixed::from_int(10_000_000));
     let btc = &sample.markets.iter().find(|m| m.id == BTC).unwrap();
     assert!(btc.open);
     assert_eq!(btc.price, Ok(()));
-    assert_eq!(btc.quotes, [("venue-a".to_owned(), T0 - 100), ("venue-b".to_owned(), T0 - 50)]);
+    assert_eq!(btc.quotes, [("coinbase".to_owned(), T0 - 100), ("kraken".to_owned(), T0 - 50)]);
     let eth = &sample.markets.iter().find(|m| m.id == ETH).unwrap();
     assert_eq!(eth.price, Err(Unpriced::Index(PriceError::Stale { fresh: 0, needed: 2 })));
 
     let metrics = Metrics::new();
-    let fed = BTreeMap::from([(BTC, BTreeSet::from(["venue-a".to_owned(), "venue-b".to_owned()]))]);
-    sample.record(&metrics, &fed, T0, &mut BTreeSet::new());
+    let fed = BTreeMap::from([(BTC, BTreeSet::from(["coinbase".to_owned(), "kraken".to_owned()]))]);
+    sample.record(&metrics, &fed, T0, &mut Recorded::default());
     let text = metrics.encode();
     assert!(text.contains("engine_house_nav 10000000.0\n"), "{text}");
     assert!(text.contains("engine_market_priced{market=\"1\"} 1\n"), "{text}");
@@ -47,19 +48,19 @@ fn a_sample_reads_house_markets_and_each_venues_newest_quote() {
     // Every market's fill counter exists before its first fill.
     assert!(text.contains("engine_fills_total{market=\"2\"} 0\n"), "{text}");
     let quote_ts = (T0 - 50) as f64 / 1000.0;
-    let quote = format!("engine_quote_timestamp_seconds{{market=\"1\",venue=\"venue-b\"}} {quote_ts:?}\n");
+    let quote = format!("engine_quote_timestamp_seconds{{market=\"1\",venue=\"kraken\"}} {quote_ts:?}\n");
     assert!(text.contains(&quote), "{text}");
 }
 
 #[test]
 fn a_client_long_shows_as_house_short_net_and_positive_gross_exposure() {
     let mut engine = dev_engine();
-    sequence(&mut engine, T0, prices(BTC, &[("venue-a", T0), ("venue-b", T0)]));
+    sequence(&mut engine, T0, prices(BTC, &[("coinbase", T0), ("kraken", T0)]));
     let deposit = Command::Deposit { account: ACCOUNT, amount: Fixed::from_int(100_000), chain_ref: "dev:1".into() };
     sequence(&mut engine, T0, deposit);
     sequence(&mut engine, T0, buy_btc("0.5"));
     let metrics = Metrics::new();
-    Sample::of(&engine).record(&metrics, &BTreeMap::new(), T0, &mut BTreeSet::new());
+    Sample::of(&engine).record(&metrics, &BTreeMap::new(), T0, &mut Recorded::default());
     let text = metrics.encode();
     assert!(text.contains("engine_house_net_exposure{market=\"1\"} -50000.0\n"), "{text}");
     assert!(text.contains("engine_house_net_exposure{market=\"2\"} 0.0\n"), "{text}");
@@ -78,7 +79,7 @@ fn net_exposure_in_a_market_quoted_in_another_currency_is_in_usd() {
     let filled = sequence(&mut engine, T0, buy(DE40, "1", Fixed::from_int(23_500)));
     assert!(filled.iter().any(|e| matches!(e, Event::Fill(_))), "{filled:?}");
     let metrics = Metrics::new();
-    Sample::of(&engine).record(&metrics, &BTreeMap::new(), T0, &mut BTreeSet::new());
+    Sample::of(&engine).record(&metrics, &BTreeMap::new(), T0, &mut Recorded::default());
     let text = metrics.encode();
     assert!(text.contains("engine_house_net_exposure{market=\"23\"} -25380.0\n"), "{text}");
     assert!(text.contains("engine_house_gross_exposure 25380.0\n"), "{text}");
@@ -160,18 +161,18 @@ fn every_fed_venue_has_a_quote_time_from_the_start_and_no_retired_one_has_any() 
     let row = |market: MarketId, venue: &str, ts: Millis| {
         format!("engine_quote_timestamp_seconds{{market=\"{market}\",venue=\"{venue}\"}} {:?}\n", ts as f64 / 1000.0)
     };
-    // (config, the sources it feeds BTC from, a source the engine still holds but the config dropped)
+    // (config, the sources it feeds BTC from, a source it does not feed, which quoted a day ago)
     for (text, fed, retired) in
-        [(&dev, &["mock-a", "mock-b", "mock-c"][..], "kraken"), (&venues, &["coinbase", "kraken"][..], "mock-a")]
+        [(&dev, &["bitstamp", "coinbase", "kraken"][..], "mock-a"), (&venues, &["coinbase", "kraken"][..], "bitstamp")]
     {
         let cfg: NodeConfig = toml::from_str(text).unwrap();
-        let sources = configured_sources(&cfg.feeds);
+        let sources = configured_sources(&cfg.feeds, &cfg.genesis.markets);
         let fed_set: BTreeSet<String> = fed.iter().map(|source| (*source).to_owned()).collect();
         assert_eq!(sources[&BTC], fed_set, "{sources:?}");
 
         // Before genesis lists a market, every pair the config feeds reads as stale from the start.
         let metrics = Metrics::new();
-        Sample::of(&Engine::new()).record(&metrics, &sources, started, &mut BTreeSet::new());
+        Sample::of(&Engine::new()).record(&metrics, &sources, started, &mut Recorded::default());
         let text = metrics.encode();
         for (market, venue) in sources.iter().flat_map(|(market, venues)| venues.iter().map(|venue| (*market, venue))) {
             assert!(text.contains(&row(market, venue, started)), "{text}");
@@ -183,7 +184,7 @@ fn every_fed_venue_has_a_quote_time_from_the_start_and_no_retired_one_has_any() 
         let quotes: Vec<_> = quoting.iter().map(|venue| (*venue, T0)).chain([(retired, T0 - 86_400_000)]).collect();
         sequence(&mut engine, T0, prices(BTC, &quotes));
         let metrics = Metrics::new();
-        Sample::of(&engine).record(&metrics, &sources, started, &mut BTreeSet::new());
+        Sample::of(&engine).record(&metrics, &sources, started, &mut Recorded::default());
         let text = metrics.encode();
         for venue in quoting {
             assert!(text.contains(&row(BTC, venue, T0)), "{text}");
@@ -196,7 +197,7 @@ fn every_fed_venue_has_a_quote_time_from_the_start_and_no_retired_one_has_any() 
 #[test]
 fn a_market_goes_unpriced_once_its_quotes_age_past_the_rules() {
     let mut engine = dev_engine();
-    sequence(&mut engine, T0, prices(BTC, &[("venue-a", T0), ("venue-b", T0)]));
+    sequence(&mut engine, T0, prices(BTC, &[("coinbase", T0), ("kraken", T0)]));
     // BTC's quotes count for 1s.
     sequence(&mut engine, T0 + 1_000, Command::Tick);
     assert_eq!(market(&engine, BTC).price, Ok(()));
@@ -209,7 +210,7 @@ fn a_market_goes_unpriced_once_its_quotes_age_past_the_rules() {
 #[test]
 fn a_market_is_unpriced_at_the_host_clock_while_nothing_is_sequenced() {
     let mut engine = dev_engine();
-    sequence(&mut engine, T0, prices(BTC, &[("venue-a", T0), ("venue-b", T0)]));
+    sequence(&mut engine, T0, prices(BTC, &[("coinbase", T0), ("kraken", T0)]));
     let at = |host_ms| Sample::at(&engine, host_ms).markets.into_iter().find(|market| market.id == BTC).unwrap().price;
     assert_eq!(at(T0 + 1_000), Ok(()));
     assert_eq!(at(T0 + 1_001), Err(Unpriced::Index(PriceError::Stale { fresh: 0, needed: 2 })));
@@ -348,7 +349,7 @@ async fn the_monitor_pages_a_stalled_sequencer_resolves_it_and_stops_when_the_se
         tx,
         metrics,
         Duration::from_secs(3),
-        BTreeMap::new(),
+        Fed::venues(BTreeMap::new()),
         watch::channel(None).1,
         Arc::new(crate::clock::SystemClock),
     ));
@@ -400,7 +401,8 @@ fn engine_of(cfg: &NodeConfig) -> Engine {
         AdminCommand::ActivateProtocol { version: ProtocolVersion::V23 },
     ];
     let mut engine = Engine::new();
-    for cmd in activation.into_iter().map(Command::Admin).chain(genesis_commands(&cfg.genesis)) {
+    let genesis = genesis_commands_at(&cfg.genesis, ProtocolVersion::V23);
+    for cmd in activation.into_iter().map(Command::Admin).chain(genesis) {
         sequence(&mut engine, T0, cmd);
     }
     engine
@@ -427,7 +429,7 @@ fn prices(market: MarketId, quotes: &[(&str, Millis)]) -> Command {
 /// Quotes at `mid` from two sources, stamped `ts`.
 fn prices_at(market: MarketId, mid: &str, ts: Millis) -> Command {
     let quote = |source: &str| SourceQuote { source: source.to_owned(), mid: mid.parse().unwrap(), ts, contract: None };
-    Command::Prices { market, quotes: vec![quote("venue-a"), quote("venue-b")] }
+    Command::Prices { market, quotes: vec![quote("coinbase"), quote("kraken")] }
 }
 
 /// `prices_at` stamped `T0`.
@@ -476,6 +478,7 @@ fn market_sample(id: MarketId, open: bool, price: Result<(), PriceError>) -> Mar
         quotes: Vec::new(),
         last_contract: None,
         roll_overdue: None,
+        named: Vec::new(),
     }
 }
 

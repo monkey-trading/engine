@@ -12,6 +12,7 @@ mod emission;
 pub(crate) mod fake;
 mod hostile;
 mod hours;
+mod hours_support;
 mod kraken_support;
 mod late;
 pub(crate) mod link;

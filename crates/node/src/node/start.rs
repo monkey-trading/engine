@@ -31,7 +31,7 @@ use crate::log::Manifest;
 use crate::metrics::Metrics;
 use crate::sequencer::{Request, Sequencer, SequencerConfig, genesis_commands, turns::TurnSealing};
 use crate::tls::acme::{CertificateTask, Sealed};
-use crate::{custody::Custody, feeds, monitor, tls::serve, trusted_time, verify::Relay};
+use crate::{custody::Custody, monitor, tls::serve, trusted_time, verify::Relay};
 
 /// Runs every task but alert routing, which it supervises, from a member's `replica` when given, until
 /// a shutdown signal or a successor's confirmed handover ends it, which it reports with what the
@@ -317,7 +317,7 @@ pub(super) async fn serve_node(
         let marks_live = marks::live(marks_rx);
         let catch_up = crate::history::marks::run::CatchUp { prior, folded };
         let marks_task = marks::task(marks_store, tx.downgrade(), marks_backfill, marks_sources, marks_live, catch_up);
-        let (recovery, history_rx) = (seq.take_recovery_checkpoints(), seq.history());
+        let (recovery, history_rx, listings) = (seq.take_recovery_checkpoints(), seq.history(), seq.listings());
         let from_seq = seq.last_seq().map_or(1, |seq| seq.saturating_add(1));
         let sequencer = crate::sequencer_thread::Worker::start(seq.run(rx), cpu)?;
         let mut tasks: JoinSet<TaskResult> = JoinSet::new();
@@ -399,12 +399,12 @@ pub(super) async fn serve_node(
         }
 
         let operator_hostname = ticker::start_operator_hostname(cfg, &mut tasks, trusted())?;
-        // The monitor exports quote times only for the sources this config still feeds.
-        let sources = feeds::with_knock_outs(feeds::configured_sources(&cfg.feeds), &cfg.genesis.markets);
+        // The monitor exports quote times only for the sources this config still feeds, and holds them to the listings.
+        let fed = monitor::Fed::of(cfg, cfg!(feature = "production"));
         let (time_cfg, time_tx, time_clock) = (cfg.time.clone(), tx.clone(), clock.clone());
         tasks.spawn(async move { ("trusted_time", trusted_time::run(time_cfg, time_clock, time_tx, samples).await) });
         let reading = (clock, &samples_rx);
-        price_feeds::start(&mut tasks, warm, (cfg.feeds.clone(), delivered), &tx, &status.feeds, reading)?;
+        price_feeds::start(&mut tasks, warm, (cfg.feeds.clone(), delivered, listings), &tx, &status.feeds, reading)?;
 
         let sealed = certificates.map(|certificates| Sealed { store: store.clone(), certificates, trusted: trusted() });
         let trusted_clock = trusted();
@@ -423,7 +423,7 @@ pub(super) async fn serve_node(
         let (history_finished, handing_over) = (false, None);
 
         let (no_price_after, latest) = (cfg.alerts.no_price_after, samples_rx.clone());
-        let monitoring = monitor::run(tx.clone(), metrics.clone(), no_price_after, sources, latest, clock.clone());
+        let monitoring = monitor::run(tx.clone(), metrics.clone(), no_price_after, fed, latest, clock.clone());
         tasks.spawn(async move { ("monitor", monitoring.await) });
 
         let certificates = CertificateTask::configured(&cfg.api, tls.key, metrics, sealed)?;

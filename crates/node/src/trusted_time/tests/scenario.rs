@@ -22,7 +22,7 @@ use crate::config::NodeConfig;
 use crate::log::{LogEntry, Manifest};
 use crate::sequencer::{Sequencer, SequencerConfig};
 use crate::tee::EnclaveKey;
-use crate::test_support::{dev_config, log_entries, sequencer_config};
+use crate::test_support::{dev_config, log_entries, sequencer_config, sources_of};
 
 /// Long enough for a silent round and a loopback round trip on a busy runner.
 const WAIT: Duration = Duration::from_secs(10);
@@ -232,7 +232,7 @@ async fn a_guest_started_slow_and_running_fast_stamps_near_true_time_and_takes_v
     assert!(host.true_ms() - host.now_ms() > MAX_QUOTE_LEAD_MS, "{}", host.true_ms() - host.now_ms());
     // Quotes the venues stamp at true time, read 50ms later, are taken.
     let venue_ts = host.true_ms() - 50;
-    let quotes = ["venue-a", "venue-b"].map(|source| SourceQuote {
+    let quotes = sources_of(1).map(|source| SourceQuote {
         source: source.into(),
         mid: "100000".parse().unwrap(),
         ts: venue_ts,

@@ -56,6 +56,7 @@ fn a_stop_whose_premium_fits_only_beside_the_discounted_bands_is_taken() {
         contracts: None,
         guaranteed_stop: Some(SPEC),
         effective_at: at,
+        sources: None,
     };
     assert!(h.operate(AdminCommand::AnnounceListing { market: BTC, notice }).contains(&Event::AdminApplied));
     h.advance_to(at);

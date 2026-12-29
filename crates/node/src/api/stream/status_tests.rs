@@ -21,7 +21,7 @@ use crate::api::{Signing, router};
 use crate::clock::test_clock::TestClock;
 use crate::status::Status;
 use crate::tee::EnclaveKey;
-use crate::test_support::{TestSequencer, dev_config, scratch_dir, trusted};
+use crate::test_support::{TestSequencer, dev_config, scratch_dir, sources_of, trusted};
 
 const CHALLENGE: &str = "8f0e5c2a9b7d41e6a3c0f19d2e84b7c65a1d0e3f9b2c7a48e6d1f05b3a9c2e71";
 const QUERY: &str = "signed=1&status=1&challenge=8f0e5c2a9b7d41e6a3c0f19d2e84b7c65a1d0e3f9b2c7a48e6d1f05b3a9c2e71";
@@ -63,7 +63,7 @@ async fn the_status_is_served_and_streamed_in_signed_frames_that_follow_what_hol
     let dir = scratch_dir("status-api");
     let node = TestSequencer::start_legacy(&dir, 1024);
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64;
-    let quotes = ["a", "b"]
+    let quotes = sources_of(1)
         .map(|source| SourceQuote { source: source.into(), mid: Fixed::from_int(100_000), ts: now, contract: None })
         .to_vec();
     node.submit(Command::Prices { market: 1, quotes }).await;

@@ -159,7 +159,7 @@ fn the_derived_knock_out_markets_are_listed_and_no_feed_names_them() {
     cfg.validate().unwrap();
     let ids: Vec<_> = cfg.genesis.markets.iter().filter(|m| m.knock_out.is_some()).map(|m| m.id).collect();
     assert_eq!(ids.len(), 2);
-    let sources = configured_sources(&cfg.feeds);
+    let sources = configured_sources(&cfg.feeds, &cfg.genesis.markets);
     assert!(!sources[&1].is_empty());
     assert!(ids.iter().all(|id| !sources.contains_key(id)), "the engine prices them from BTC-USD's quotes");
 }

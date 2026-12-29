@@ -76,6 +76,10 @@ pub(super) fn prices_reject_reason(reason: &str) -> &'static str {
         "market_closed"
     } else if reason.ends_with("which the market does not take") {
         "contract_not_taken"
+    } else if reason.ends_with("a source the market's listing does not name")
+        || reason.ends_with("which the market's listing does not map to it")
+    {
+        "source_not_listed"
     } else {
         "other"
     }

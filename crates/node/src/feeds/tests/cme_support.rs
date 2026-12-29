@@ -21,6 +21,7 @@ use axum::routing::post;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use chrono::{DateTime, SecondsFormat};
+use engine_core::market::MarketSpec;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
@@ -34,7 +35,7 @@ use crate::clock::now_ms;
 use crate::config::ApiKey;
 use crate::feeds::cme::globex;
 use crate::feeds::tests::fake::{Conn, WAIT, listen};
-use crate::feeds::tests::rwa_support::TlsFront;
+use crate::feeds::tests::rwa_support::{TlsFront, from_sources};
 use crate::feeds::tests::vendors::Prices;
 use crate::feeds::venue::OAuthClient;
 
@@ -153,6 +154,18 @@ impl CmeStandIn {
     pub fn stop(&self) {
         self.tasks.iter().for_each(AbortHandle::abort);
     }
+}
+
+/// `us500` from CME, under each contract's `<product>:<YYYYMM>` symbol, and Massive, under each contract's code, as
+/// the tests' connections quote them.
+pub fn from_cme_and_massive(us500: MarketSpec) -> MarketSpec {
+    let mut us500 = from_sources(us500, &["cme", "massive"]);
+    for (contract, symbol) in &mut us500.sources[0].contracts {
+        let (root, code) = contract.split_at(contract.len() - 2);
+        let month = "FGHJKMNQUVXZ".find(&code[..1]).expect("a month code") + 1;
+        *symbol = format!("{root}:202{}{month:02}", &code[1..]);
+    }
+    us500
 }
 
 /// `value` as a credential.

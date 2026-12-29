@@ -3,13 +3,13 @@ use engine_core::price::SourceQuote;
 use engine_core::types::Side;
 
 use super::*;
-use crate::test_support::dev_config;
+use crate::test_support::{dev_config, sources_of};
 
 const EUR_USD: MarketId = 10;
 const DE40: MarketId = 23;
 
 fn quote(market: MarketId, mid: &str, ts: Millis) -> Command {
-    let quotes = ["a", "b"]
+    let quotes = sources_of(market)
         .map(|source| SourceQuote { source: source.into(), mid: mid.parse().unwrap(), ts, contract: None })
         .to_vec();
     Command::Prices { market, quotes }
@@ -48,7 +48,9 @@ fn usd_jpy_agrees_with_the_engine(side: Side) {
     let production = include_str!("../../../../../config/production-genesis.toml");
     let genesis: toml::Table = toml::from_str(production).unwrap();
     let listing = genesis["genesis"]["markets"].as_array().unwrap().iter().find(|m| m["id"].as_integer() == Some(12));
-    let spec: engine_core::market::MarketSpec = listing.unwrap().clone().try_into().unwrap();
+    let mut spec: engine_core::market::MarketSpec = listing.unwrap().clone().try_into().unwrap();
+    // The rig runs the legacy rules, under which a listing names no sources.
+    spec.sources.clear();
     let layout = Layout { closeout: Grid::new(200, 10), profit: Grid::new(5_000, 500) };
     let long = side == Side::Buy;
     let build = || {

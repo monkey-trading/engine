@@ -9,6 +9,7 @@ use engine_core::params::ProtocolParams;
 use k256::ecdsa::SigningKey;
 
 use crate::admin::NodeApi;
+use crate::test_support::sources_of;
 
 const EARLY: Millis = START - 3 * 3_600_000; // 20 October 2026 11:00 UTC.
 const MOVED: Millis = EARLY + 2 * 3_600_000; // London 14:00 / Tokyo 22:00.
@@ -274,7 +275,7 @@ endpoint = "{endpoint}/estr"
         .await;
         node.submit(Command::Prices {
             market: 1,
-            quotes: ["venue-a", "venue-b"]
+            quotes: sources_of(1)
                 .into_iter()
                 .map(|source| SourceQuote { source: source.into(), mid: fixed("100000"), ts: at, contract: None })
                 .collect(),

@@ -270,13 +270,9 @@ fn sequence(engine: &mut Engine, ts: Millis, cmd: Command) -> Vec<Event> {
     events
 }
 
-/// Two sources' quotes for `market`'s `contract` at `mid`, stamped at `ts`.
+/// Massive's quote, every launch futures market's one source, for `market`'s `contract` at `mid`, stamped at `ts`.
 fn prices(market: MarketId, contract: &str, mid: i64, ts: Millis) -> Command {
-    let quote = |source: &str| SourceQuote {
-        source: source.into(),
-        mid: Fixed::from_int(mid),
-        ts,
-        contract: Some(contract.into()),
-    };
-    Command::Prices { market, quotes: vec![quote("a"), quote("b")] }
+    let quote =
+        SourceQuote { source: "massive".into(), mid: Fixed::from_int(mid), ts, contract: Some(contract.into()) };
+    Command::Prices { market, quotes: vec![quote] }
 }

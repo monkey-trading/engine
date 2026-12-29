@@ -5,6 +5,7 @@ use engine_core::types::Side;
 
 use super::*;
 use crate::stats::background::{Background, Job, Point, ReadJob, Reader};
+use crate::test_support::sources_of;
 
 fn json(value: impl serde::Serialize) -> serde_json::Value {
     serde_json::to_value(value).unwrap()
@@ -90,7 +91,7 @@ fn the_workers_copy_does_not_accumulate_changed_keys() {
         let ts = T0 + step * 1_000;
         let seq = rig.engine.last_seq().unwrap() + 1;
         let cmd = if step % 2 == 0 {
-            let quotes = ["a", "b"]
+            let quotes = sources_of(BTC)
                 .map(|source| engine_core::price::SourceQuote {
                     source: source.into(),
                     mid: Fixed::from_int(100_000 + step),

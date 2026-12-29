@@ -20,7 +20,7 @@ use crate::clock::Clock;
 use crate::config::{FeedProvider, FeedsSection, VenueConnection};
 use crate::feeds;
 use crate::feeds::status::{Connection, FeedStatus, SymbolState, SymbolStatus};
-use crate::feeds::venue::{self, Held, Timing};
+use crate::feeds::venue::{self, Held, Listings, Timing};
 use crate::node::CHANNEL_CAPACITY;
 use crate::node::secrets::Delivered;
 use crate::node::shutdown::TaskResult;
@@ -44,23 +44,25 @@ pub(crate) struct Warm {
     feeds: Live,
 }
 
-/// Warm feeds' tasks, the switch that lets their quotes through, and what they report to the API.
+/// Warm feeds' tasks, the switch that lets their quotes through, the sources they hold their symbols to as it does,
+/// and what they report to the API.
 pub(crate) struct Live {
     tasks: JoinSet<TaskResult>,
     live: watch::Sender<bool>,
+    listings: watch::Sender<Arc<Listings>>,
     status: FeedStatus,
 }
 
 impl Warm {
     /// Opens `feeds`' warm venue connections with their quotes held back, on a channel of their own, judging
-    /// their markets' hours by `hours` until the engine answers and their quotes' times by `clock`; `None`
+    /// their markets' hours and sources by `view` until the engine answers and their quotes' times by `clock`; `None`
     /// for the mock feed, which opens nothing.
     /// Error cases:
     /// - as `spawn`
     pub(crate) fn open(
         feeds: &FeedsSection,
         delivered: &Delivered,
-        hours: BTreeMap<MarketId, Schedule>,
+        (hours, listings): View,
         clock: &Arc<dyn Clock>,
     ) -> anyhow::Result<Option<Self>> {
         if feeds.provider != FeedProvider::Venues {
@@ -68,20 +70,23 @@ impl Warm {
         }
         let (channel, (live, switch)) = (mpsc::channel(CHANNEL_CAPACITY), watch::channel(false));
         let (mut tasks, status) = (JoinSet::new(), FeedStatus::default());
-        let held = Held { live: switch, hours: Arc::new(hours) };
+        let (listings, held_listings) = watch::channel(Arc::new(listings));
+        let held = Held { live: switch, hours: Arc::new(hours), listings: held_listings };
         // The member's own samples set the clock before it opens them (`member::warm`).
         let reading = (&status, clock, None);
         spawn(&mut tasks, feeds.clone(), delivered, (&channel.0, &held), reading, Opens::Warm)?;
-        Ok(Some(Self { channel, feeds: Live { tasks, live, status } }))
+        Ok(Some(Self { channel, feeds: Live { tasks, live, listings, status } }))
     }
 }
 
 impl Live {
-    /// Lets the feeds' quotes through to the sequencer now reading their channel, and supervises their
-    /// tasks among `tasks`, as the node's own feeds are: one stopping stops the node. With every
-    /// connection off for want of its delivered secret, there is no task to supervise.
-    fn start(self, tasks: &mut JoinSet<TaskResult>) {
-        let Live { tasks: mut feeds, live, .. } = self;
+    /// Lets the feeds' quotes through to the sequencer now reading their channel, holding their symbols to
+    /// `listings`, the sources its engine names, and supervises their tasks among `tasks`, as the node's own feeds
+    /// are: one stopping stops the node. With every connection off for want of its delivered secret, there is no
+    /// task to supervise.
+    fn start(self, tasks: &mut JoinSet<TaskResult>, listings: Listings) {
+        let Live { tasks: mut feeds, live, listings: held, .. } = self;
+        held.send_replace(Arc::new(listings));
         live.send_replace(true);
         info!(connections = feeds.len(), "the venue feeds opened before the turn send their quotes");
         if feeds.is_empty() {
@@ -112,30 +117,37 @@ pub(super) fn channel(warm: Option<Warm>, status: &mut FeedStatus) -> (Channel, 
 /// Starts the node's price feeds: lets through the quotes of those a member opened before its turn and
 /// spawns the rest, the connections that open only at the turn (`VenueConnection::warms`), or spawns
 /// all of `feeds`', sending to `tx`, reporting to `status` and reading their quotes' times by `clock`,
-/// which the venue connections it opens wait for `sampled`'s first trusted time sample to set.
+/// which the venue connections it opens wait for `sampled`'s first trusted time sample to set, each holding its
+/// symbols to `listings`, the sources the engine names at the start, until the engine first answers it.
 /// Error cases:
 /// - as `spawn`
 pub(super) fn start(
     tasks: &mut JoinSet<TaskResult>,
     warm: Option<Live>,
-    (feeds, delivered): (FeedsSection, &Delivered),
+    (feeds, delivered, listings): (FeedsSection, &Delivered, Listings),
     tx: &mpsc::Sender<Request>,
     status: &FeedStatus,
     (clock, sampled): (&Arc<dyn Clock>, &Samples),
 ) -> anyhow::Result<()> {
+    let held = Held { listings: watch::channel(Arc::new(listings.clone())).1, ..Held::never() };
     let reading = (status, clock, Some(sampled));
     match warm {
         Some(warm) => {
-            warm.start(tasks);
-            spawn(tasks, feeds, delivered, (tx, &Held::never()), reading, Opens::Rest)
+            warm.start(tasks, listings);
+            spawn(tasks, feeds, delivered, (tx, &held), reading, Opens::Rest)
         }
-        None => spawn(tasks, feeds, delivered, (tx, &Held::never()), reading, Opens::All),
+        None => spawn(tasks, feeds, delivered, (tx, &held), reading, Opens::All),
     }
 }
 
-/// Each market's trading hours in `engine`, which a member's warm feeds judge closures by.
-pub(crate) fn market_hours(engine: &Engine) -> BTreeMap<MarketId, Schedule> {
-    engine.markets().iter().map(|(id, market)| (*id, market.spec.schedule.clone())).collect()
+/// What a member's warm feeds start from: each market's trading hours, which they judge closures by, and the sources
+/// each market's listing names, which they hold their symbols to (`venue::listings`), until the engine answers them.
+pub(crate) type View = (BTreeMap<MarketId, Schedule>, Listings);
+
+/// The `View` of `engine`.
+pub(crate) fn engine_view(engine: &Engine) -> View {
+    let hours = engine.markets().iter().map(|(id, market)| (*id, market.spec.schedule.clone())).collect();
+    (hours, venue::listings(engine))
 }
 
 /// Whether a member whose trusted time has reached `reached` opens its venue connections for its own
@@ -245,7 +257,8 @@ mod tests {
         let sampled = watch::channel(Some(crate::test_support::sample_around(clock.as_ref()))).1;
         let ((tx, mut rx), mut tasks) = (mpsc::channel(64), JoinSet::new());
         let status = FeedStatus::default();
-        start(&mut tasks, None, (feeds, &Delivered::default()), &tx, &status, (&clock, &sampled)).unwrap();
+        let feeds = (feeds, &Delivered::default(), Listings::default());
+        start(&mut tasks, None, feeds, &tx, &status, (&clock, &sampled)).unwrap();
         let (mut ws, _) = accept(&listener).await;
         let venue_ts = clock.now_ms();
         send(&mut ws, &[kraken_book("BTC/USD", "200", "201", venue_ts)]).await;
@@ -286,8 +299,11 @@ mod tests {
                 });
             }
             let mut node = JoinSet::new();
-            Live { tasks: feeds, live, status: FeedStatus::default() }.start(&mut node);
+            let (listings, held) = watch::channel(Arc::new(Listings::default()));
+            let started = Listings::from([(1, Default::default())]);
+            Live { tasks: feeds, live, listings, status: FeedStatus::default() }.start(&mut node, started.clone());
             assert!(*switch.borrow(), "the switch was not set");
+            assert_eq!(**held.borrow(), started, "the feeds were not given the start's listings");
             assert_eq!(node.len(), usize::from(running), "running {running}: the node supervises {} tasks", node.len());
             if running {
                 let _ = stop.0.send(());
@@ -320,7 +336,8 @@ mod tests {
         let (samples, sampled) = watch::channel(None);
         let ((tx, _rx), mut tasks) = (mpsc::channel(64), JoinSet::new());
         let status = FeedStatus::default();
-        start(&mut tasks, None, (kraken_feeds(&url), &Delivered::default()), &tx, &status, (&clock, &sampled)).unwrap();
+        let feeds = (kraken_feeds(&url), &Delivered::default(), Listings::default());
+        start(&mut tasks, None, feeds, &tx, &status, (&clock, &sampled)).unwrap();
         assert!(timeout(Duration::from_millis(500), listener.accept()).await.is_err(), "connected before a sample");
         samples.send_replace(Some(crate::test_support::sample_around(clock.as_ref())));
         accept(&listener).await;

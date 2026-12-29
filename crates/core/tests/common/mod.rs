@@ -466,6 +466,7 @@ pub fn market(id: MarketId, symbol: &str, class: AssetClass, schedule: Schedule,
         knock_out: None,
         option: None,
         binary: None,
+        sources: Vec::new(),
     }
 }
 

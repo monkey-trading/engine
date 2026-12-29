@@ -46,8 +46,9 @@ async fn the_monitor_pages_no_price_only_from_trusted_times_first_sample() {
     let _logging = set_default(registry().with(layer.with_filter(filter_fn(is_alert_callsite))));
     let (tx, mut rx) = mpsc::channel(8);
     let (samples, samples_rx) = watch::channel(None);
-    let sources = BTreeMap::from([(BTC, BTreeSet::from(["venue-a".to_owned(), "venue-b".to_owned()]))]);
-    tokio::spawn(run(tx, metrics, Duration::from_secs(3), sources, samples_rx, Arc::new(crate::clock::SystemClock)));
+    let sources = BTreeMap::from([(BTC, BTreeSet::from(["coinbase".to_owned(), "kraken".to_owned()]))]);
+    let (fed, clock) = (Fed::venues(sources), Arc::new(crate::clock::SystemClock));
+    tokio::spawn(run(tx, metrics, Duration::from_secs(3), fed, samples_rx, clock));
     // BTC has no quote, so every sample holds it unpriced.
     let engine = dev_engine();
     let mut asked = rx.recv().await;

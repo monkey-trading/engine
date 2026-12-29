@@ -17,7 +17,7 @@ use tracing_subscriber::fmt::MakeWriter;
 
 use crate::clock::test_clock::TestClock;
 use crate::config::Genesis;
-use crate::test_support::{access, dev_config, log_entries, sample_around, scratch_dir, sequencer_config};
+use crate::test_support::{access, dev_config, log_entries, sample_around, scratch_dir, sequencer_config, sources_of};
 
 pub(super) const BTC: MarketId = 1;
 const ETH: MarketId = 2;
@@ -212,7 +212,7 @@ fn fixed(s: &str) -> Fixed {
 /// Two venues quoting `mid` for `market`, stamped `ts`.
 pub(super) fn prices(market: MarketId, mid: &str, ts: Millis) -> Command {
     let quotes =
-        ["venue-a", "venue-b"].map(|source| SourceQuote { source: source.into(), mid: fixed(mid), ts, contract: None });
+        sources_of(market).map(|source| SourceQuote { source: source.into(), mid: fixed(mid), ts, contract: None });
     Command::Prices { market, quotes: quotes.to_vec() }
 }
 

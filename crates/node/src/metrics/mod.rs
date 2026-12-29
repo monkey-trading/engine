@@ -34,8 +34,15 @@ use prometheus_client::metrics::gauge::Gauge;
 use prometheus_client::metrics::histogram::{Histogram, exponential_buckets};
 use prometheus_client::registry::Registry;
 /// Every reason a price rejection can have; see `prices_reject_reason`.
-const PRICES_REJECT_REASONS: [&str; 6] =
-    ["unknown_market", "malformed_quote", "quote_ahead", "market_closed", "contract_not_taken", "other"];
+const PRICES_REJECT_REASONS: [&str; 7] = [
+    "unknown_market",
+    "malformed_quote",
+    "quote_ahead",
+    "market_closed",
+    "contract_not_taken",
+    "source_not_listed",
+    "other",
+];
 /// Every custody receipt rejection reason; see `deposit_reject_kind`.
 const DEPOSIT_REJECT_KINDS: [&str; 8] = [
     "protocol_not_active",
