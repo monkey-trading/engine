@@ -279,6 +279,7 @@ pub(super) async fn serve_node(
     })
     .await?;
 
+    let restored = routing.restored().to_vec();
     let running = staged(move || async move {
         let (
             (key, tls, store, attestor, attestation),
@@ -400,7 +401,7 @@ pub(super) async fn serve_node(
 
         let operator_hostname = ticker::start_operator_hostname(cfg, &mut tasks, trusted())?;
         // The monitor exports quote times only for the sources this config still feeds, and holds them to the listings.
-        let fed = monitor::Fed::of(cfg, cfg!(feature = "production"));
+        let fed = monitor::Fed::of(cfg, cfg!(feature = "production")).restoring(&restored);
         let (time_cfg, time_tx, time_clock) = (cfg.time.clone(), tx.clone(), clock.clone());
         tasks.spawn(async move { ("trusted_time", trusted_time::run(time_cfg, time_clock, time_tx, samples).await) });
         let reading = (clock, &samples_rx);

@@ -15,7 +15,9 @@
 mod alpaca;
 mod bitstamp;
 mod cme;
+mod dropped;
 pub(crate) use cme::check_symbol as check_cme_symbol;
+pub use dropped::resolve_dropped;
 mod coinbase;
 mod coinbase_exchange;
 mod kraken;

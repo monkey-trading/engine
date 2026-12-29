@@ -113,3 +113,24 @@ fn a_source_no_longer_fed_leaves_the_quote_metrics() {
     let text = metrics.encode();
     assert!(text.contains("venue=\"coinbase\"") && !text.contains("venue=\"bitstamp\""), "{text}");
 }
+
+/// An episode an earlier run left open for a source a relisting dropped while the node was down is resolved by the
+/// run's first check, which does not raise it; one it raises again stays open, and a later check resolves nothing more.
+#[test]
+fn a_runs_first_check_resolves_a_restored_episode_for_a_source_no_listing_names() {
+    let mut cfg = dev_config();
+    cfg.feeds.provider = FeedProvider::Venues;
+    let key = |venue: &str| format!("feed_source_unconnected{{market=1,venue={venue}}}");
+    let restored = [key("bitstamp"), key("alpaca"), "market_no_price{market=1}".to_owned()];
+    let fed = Fed::of(&cfg, true).restoring(&restored);
+    let named = |name: &str| NamedSource { name: name.into(), instruments: vec![None], leaving: false };
+    let btc = MarketSample { named: vec![named("coinbase"), named("alpaca")], ..market_sample(1, true, Ok(())) };
+    let sample = sample(vec![btc]);
+    let mut unconnected = Unconnected::default();
+    let lines = capture(|| unconnected.check(&sample, &fed));
+    let keyed: Vec<_> = lines.iter().map(|line| (line.key(), line.severity)).collect();
+    // Alpaca is named with no connection, so it is raised again; Bitstamp is named by no listing, so it is resolved.
+    let expected = [(key("alpaca"), Some(Severity::Warning)), (key("bitstamp"), None), (key("coinbase"), None)];
+    assert_eq!(keyed, expected);
+    assert!(capture(|| unconnected.check(&sample, &fed)).is_empty());
+}

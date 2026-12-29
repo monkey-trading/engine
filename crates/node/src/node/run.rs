@@ -53,6 +53,7 @@ pub(crate) async fn run_with_cpu(
     }
     cfg.alerts.outbox.check_disk_location(&cfg.node.log_dir)?;
     let mut routing = alerts.spawn(cfg.alerts.episode_quiet, &cfg.alerts.outbox).await?;
+    crate::feeds::resolve_dropped(&cfg.feeds, routing.restored());
     // Bound once, it answers while a member follows as well as across each of its runs.
     let metrics_listener = crate::metrics::bind(cfg.metrics.listen).await?;
     // The process's own tasks, one each for its life, while it follows as well as while it holds a
