@@ -39,13 +39,13 @@ impl Engine {
             batch.iter().find(|other| other.id == id).or_else(|| self.markets.get(&id).map(|market| &*market.spec))
         };
         if let Some(listed) = self.markets.get(&spec.id)
-            && listed.spec.knock_out != spec.knock_out
+            && listed.spec.knock_out() != spec.knock_out
         {
             return Err("a listed market keeps its knock-out terms".into());
         }
         let Some(knock_out) = spec.knock_out else {
             let dependents =
-                self.markets.iter().filter(|(_, m)| m.spec.knock_out.is_some_and(|k| k.underlying == spec.id));
+                self.markets.iter().filter(|(_, m)| m.spec.knock_out().is_some_and(|k| k.underlying == spec.id));
             for (id, _) in dependents {
                 if !as_listed(*id).is_some_and(|dependent| takes_terms_of(dependent, spec)) {
                     return Err(format!(
@@ -89,7 +89,7 @@ impl Engine {
     /// after it starts with, since before it no quote reached the knock-out market and its underlying may have rolled
     /// since it was listed.
     pub(crate) fn start_knock_out(&mut self, id: MarketId) {
-        let Some(underlying) = self.markets[&id].spec.knock_out.map(|knock_out| knock_out.underlying) else { return };
+        let Some(underlying) = self.markets[&id].spec.knock_out().map(|knock_out| knock_out.underlying) else { return };
         let Some((futures, quotes, mark, stress)) = (self.markets.get(&underlying))
             .map(|market| (market.futures.clone(), market.quotes.clone(), market.mark, market.stress.clone()))
         else {
@@ -108,8 +108,8 @@ impl Engine {
             return Vec::new();
         }
         let of =
-            |market: &&crate::engine::MarketState| market.spec.knock_out.is_some_and(|k| k.underlying == underlying);
-        self.markets.values().filter(of).map(|market| market.spec.id).collect()
+            |market: &crate::engine::MarketState| market.spec.knock_out().is_some_and(|k| k.underlying == underlying);
+        self.markets.iter().filter(|(_, market)| of(market)).map(|(id, _)| *id).collect()
     }
 
     /// Records the notice pending for `market` for each knock-out market of it too, without the margin bands and

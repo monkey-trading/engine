@@ -181,9 +181,9 @@ impl Engine {
             let unrated = self
                 .markets
                 .iter()
-                .filter(|(_, market)| !self.benchmarks.contains_key(&market.spec.financing.benchmark))
+                .filter(|(_, market)| !self.benchmarks.contains_key(&market.spec.financing().benchmark))
                 .fold(BTreeMap::<&str, Vec<MarketId>>::new(), |mut unrated, (id, market)| {
-                    unrated.entry(&market.spec.financing.benchmark).or_default().push(*id);
+                    unrated.entry(&market.spec.financing().benchmark).or_default().push(*id);
                     unrated
                 });
             events.extend(
@@ -224,7 +224,7 @@ impl Engine {
             return None;
         }
         let mark = market.mark?;
-        let financing = &market.spec.financing;
+        let financing = market.spec.financing();
         let benchmark = match self.benchmarks.get(&financing.benchmark) {
             Some(rate) => *rate,
             None if self.protocol_version >= ProtocolVersion::V14 => return None,

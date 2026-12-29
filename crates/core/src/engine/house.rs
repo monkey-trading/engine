@@ -33,7 +33,7 @@ impl Engine {
             .iter()
             .filter(|(id, _)| self.knock_out_spec(**id).is_none())
             // A binary's contracts are a premium the house holds against a payout, which its own caps bound.
-            .filter(|(_, market)| market.spec.binary.is_none())
+            .filter(|(_, market)| market.spec.binary_underlying().is_none())
             .filter_map(|(id, market)| {
                 let qty = self.exposure_group_qty(*id);
                 market.mark.map(|mark| market.usd_at_mark(qty.abs().mul(mark), Rounding::Up))
@@ -56,7 +56,7 @@ impl Engine {
         }
         self.markets
             .iter()
-            .filter(|(id, market)| **id != root && market.spec.knock_out.is_some_and(|k| k.underlying == root))
+            .filter(|(id, market)| **id != root && market.spec.knock_out().is_some_and(|k| k.underlying == root))
             .fold(own.client_qty, |qty, (_, market)| qty + market.client_qty)
     }
 

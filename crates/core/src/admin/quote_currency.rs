@@ -34,7 +34,7 @@ impl Engine {
             dependent.check_fx_market(symbol).map_err(|e| format!("market {} converts here: {e}", dependent.id))?;
         }
         let changed =
-            self.markets.get(&spec.id).is_some_and(|market| market.spec.quote_currency != spec.quote_currency);
+            self.markets.get(&spec.id).is_some_and(|market| market.spec.quote_currency() != spec.quote_currency);
         // From `V116` the market's leaf counts its holders, so the test reads no account.
         let held = if self.protocol_version >= ProtocolVersion::V116 {
             self.holds_positions(spec.id)

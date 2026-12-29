@@ -143,10 +143,12 @@ impl Engine {
         let listed = held.keys().all(|id| self.markets.get(id).is_some_and(|market| market.spec.binary.is_some()));
         let counted = self.protocol_version >= ProtocolVersion::V116;
         listed
-            && self.markets.iter().filter(|(_, market)| market.spec.binary.is_some()).all(|(id, market)| {
-                let accounts = held.get(id).cloned().unwrap_or_default();
-                accounts == market.binary_holders && (!counted || market.holders as usize == accounts.len())
-            })
+            && self.markets.iter().filter(|(_, market)| market.spec.binary_underlying().is_some()).all(
+                |(id, market)| {
+                    let accounts = held.get(id).cloned().unwrap_or_default();
+                    accounts == market.binary_holders && (!counted || market.holders as usize == accounts.len())
+                },
+            )
     }
 
     /// Whether each binary market's book is the sum of its holdings: its yes and no contracts and the premiums behind
@@ -164,7 +166,7 @@ impl Engine {
         }
         self.markets
             .iter()
-            .filter(|(_, market)| market.spec.binary.is_some())
+            .filter(|(_, market)| market.spec.binary_underlying().is_some())
             .all(|(id, market)| market.strike_book() == books.get(id).copied().unwrap_or_default())
     }
 }

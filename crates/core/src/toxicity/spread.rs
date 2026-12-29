@@ -74,7 +74,7 @@ fn grid_at_or_after(ts: Millis) -> i64 {
 /// and leaves it with no index. Every stored quote is stamped no later than the command that stored
 /// it, so between commands only these moments change what the quotes give.
 fn lapses(market: &MarketState, from: Millis, to: Millis) -> Vec<Millis> {
-    let max_age_ms = market.spec.price_rules.max_age_ms;
+    let max_age_ms = market.spec.price_rules().max_age_ms;
     market
         .quotes
         .values()
@@ -124,7 +124,7 @@ impl Engine {
     /// when the sampling changes it.
     fn sample_market(&mut self, id: MarketId, last_now: Millis, first: i64, end: i64) {
         let market = &self.markets[&id];
-        let schedule = &market.spec.schedule;
+        let schedule = market.spec.schedule();
         let kept = self.markout_spreads.get(&id);
         let mut last = kept.and_then(|spread| spread.last);
         let lapsed_at =
@@ -201,7 +201,7 @@ impl Engine {
         else {
             return;
         };
-        let priced = market.spec.schedule.is_open(self.now)
+        let priced = market.spec.schedule().is_open(self.now)
             && !market.corporate_action_blocked
             && market.index(self.now).is_ok();
         if !priced {

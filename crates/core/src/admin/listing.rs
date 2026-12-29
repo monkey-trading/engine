@@ -123,7 +123,8 @@ impl Engine {
         }
         if self.protocol_version >= ProtocolVersion::V113
             && !self.markets.contains_key(&spec.id)
-            && self.markets.values().filter(|market| market.spec.binary.is_none()).count() >= MAX_LISTED_MARKETS
+            && self.markets.values().filter(|market| market.spec.binary_underlying().is_none()).count()
+                >= MAX_LISTED_MARKETS
         {
             return Err(format!("at most {MAX_LISTED_MARKETS} markets other than binary strikes may be listed"));
         }
@@ -161,7 +162,7 @@ impl Engine {
         // Before any benchmark has a rate, as in a genesis that leaves every rate to the feed,
         // a listing may name any; after, a new name must be one with a rate.
         let benchmark = &spec.financing.benchmark;
-        let named = self.markets.get(&spec.id).is_none_or(|market| market.spec.financing.benchmark != *benchmark);
+        let named = self.markets.get(&spec.id).is_none_or(|market| market.spec.financing().benchmark != *benchmark);
         if self.protocol_version >= ProtocolVersion::V14
             && named
             && (!self.benchmarks.is_empty()
@@ -172,7 +173,7 @@ impl Engine {
             return Err(format!("benchmark {benchmark} has no rate"));
         }
         let currency_changed =
-            self.markets.get(&spec.id).is_some_and(|market| market.spec.quote_currency != spec.quote_currency);
+            self.markets.get(&spec.id).is_some_and(|market| market.spec.quote_currency() != spec.quote_currency);
         let futures = match self.markets.get(&spec.id) {
             Some(market) => market.relisted(spec)?,
             // A new knock-out market starts where its underlying stands in its roll order, adjustment included
@@ -207,10 +208,10 @@ impl Engine {
         match self.markets.get_mut(&spec.id) {
             Some(market) => {
                 // An FX mark belongs to the currency it was taken for.
-                if market.spec.quote_currency != spec.quote_currency {
+                if market.spec.quote_currency() != spec.quote_currency {
                     market.fx_mark = None;
                 }
-                let old_max_age_ms = market.spec.price_rules.max_age_ms;
+                let old_max_age_ms = market.spec.price_rules().max_age_ms;
                 market.spec = LazySpec::new(spec.clone());
                 market.futures = futures;
                 // From `V33`, a quote stale under the old limit stays stale: a raised limit
@@ -260,7 +261,7 @@ impl Engine {
         // their price update too, before any close-out runs.
         let reprices = |engine: &Self, id: MarketId| {
             let converts_here =
-                |market: &MarketState| market.spec.id != id && market.spec.quote_currency.fx_market() == Some(id);
+                |market: &MarketState| market.spec.id != id && market.spec.quote_currency().fx_market() == Some(id);
             engine.protocol_version >= ProtocolVersion::V7
                 && engine.params.is_some()
                 && engine.markets.values().any(converts_here)

@@ -382,8 +382,7 @@ impl Engine {
 
     /// Drops the frozen models no listed series names and the parameters do not hold.
     fn prune_binary_models(&mut self) {
-        let named: BTreeSet<u32> =
-            self.markets.values().filter_map(|m| m.spec.binary.as_ref().map(|b| b.model)).collect();
+        let named: BTreeSet<u32> = self.markets.values().filter_map(|m| m.spec.binary().map(|b| b.model)).collect();
         let held: Vec<u32> = self
             .binaries
             .models

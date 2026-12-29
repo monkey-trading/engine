@@ -88,8 +88,8 @@ impl Engine {
         let underlying = underlying
             .ok_or_else(|| format!("option underlying {} is not another listed market", option.underlying))?;
         if underlying.spec.option.is_some()
-            || underlying.spec.knock_out.is_some()
-            || !underlying.spec.quote_currency.is_usd()
+            || underlying.spec.knock_out().is_some()
+            || !underlying.spec.quote_currency().is_usd()
         {
             return Err("an option is on a USD market that is neither an option series nor a knock-out market".into());
         }

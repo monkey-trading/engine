@@ -1,0 +1,174 @@
+use std::collections::BTreeMap;
+
+use chrono::DateTime;
+use serde::de::IgnoredAny;
+
+use crate::binary::BinarySpec;
+use crate::common::{BTC, Harness, guaranteed};
+use crate::futures::FuturesContract;
+use crate::knock_out::{KnockOutDirection, KnockOutSpec};
+use crate::market::MarketSpec;
+use crate::market::lazy::members::{LAST, Read, alone, binary_member, first, last};
+use crate::options::{OptionKind, OptionSpec};
+use crate::types::MarketId;
+
+#[test]
+fn every_member_read_from_a_spec_s_json_is_the_spec_s() {
+    for spec in specs() {
+        let json = serde_json::to_vec(&spec).expect("a spec encodes");
+        let anchor = alone(&json).unwrap_or_else(|| panic!("{}: its JSON is its alone", spec.symbol));
+        assert_eq!(first(&json, "schedule").as_ref(), Some(&spec.schedule), "{}", spec.symbol);
+        assert_eq!(first(&json, "price_rules").as_ref(), Some(&spec.price_rules), "{}", spec.symbol);
+        assert_eq!(first(&json, "financing").as_ref(), Some(&spec.financing), "{}", spec.symbol);
+        let contracts = match last::<Vec<FuturesContract>>(&json, anchor, "contracts") {
+            Read::Found(contracts) => contracts,
+            Read::Absent(_) => Vec::new(),
+            Read::Unread => panic!("{}: its contracts read", spec.symbol),
+        };
+        assert_eq!(contracts, spec.contracts, "{}", spec.symbol);
+        let knock_out = last::<KnockOutSpec>(&json, anchor, "knock_out");
+        assert_eq!(knock_out, spec.knock_out.map_or_else(|| no_knock_out(&spec), Read::Found), "{}", spec.symbol);
+        let option = last::<IgnoredAny>(&json, anchor, "option");
+        assert_eq!(matches!(option, Read::Found(_)), spec.option.is_some(), "{}", spec.symbol);
+        let binary = binary_member(&json).map(<[u8]>::to_vec);
+        assert_eq!(binary, spec.binary.as_ref().map(|binary| serde_json::to_vec(binary).unwrap()), "{}", spec.symbol);
+        let underlying: Option<MarketId> = binary_member(&json).and_then(|binary| first(binary, "underlying"));
+        assert_eq!(underlying, spec.binary.as_ref().map(|binary| binary.underlying), "{}", spec.symbol);
+    }
+}
+
+#[test]
+fn the_last_members_are_market_spec_s_in_the_order_it_writes_them() {
+    let spec = every_member();
+    let json = serde_json::to_string(&spec).expect("a spec encodes");
+    let anchor = alone(json.as_bytes()).expect("its JSON is its alone");
+    let tail = format!("{{{}", &json[anchor + 1..]);
+    let named: BTreeMap<String, IgnoredAny> = serde_json::from_str(&tail).expect("the last members are an object");
+    assert_eq!(named.len(), LAST.len(), "{tail}");
+    let at = |name: &str| tail.find(&format!("\"{name}\":")).unwrap_or_else(|| panic!("{name} is written"));
+    assert!(LAST.windows(2).all(|pair| at(pair[0]) < at(pair[1])), "{tail}");
+}
+
+#[test]
+fn a_read_from_the_anchor_stops_at_a_member_written_after_the_one_it_seeks() {
+    let specs = specs();
+    let binary = specs.iter().find(|spec| spec.binary.is_some()).expect("a binary");
+    let json = serde_json::to_vec(binary).expect("a spec encodes");
+    let anchor = alone(&json).expect("its JSON is its alone");
+    assert_eq!(last::<KnockOutSpec>(&json, anchor, "knock_out"), Read::Absent(Some("binary")));
+    assert_eq!(last::<IgnoredAny>(&json, anchor, "option"), Read::Absent(Some("binary")));
+    let minimal = br#"{"a":1,"min_order_notional":"1"}"#;
+    let anchor = alone(minimal).expect("it holds the anchor");
+    assert_eq!(last::<KnockOutSpec>(minimal, anchor, "knock_out"), Read::Absent(None));
+    // A member's value that is not one, and a member no spec writes, read as nothing.
+    let not_one = br#"{"a":1,"min_order_notional":"1","knock_out":{"x":1}}"#;
+    assert_eq!(last::<KnockOutSpec>(not_one, alone(not_one).unwrap(), "knock_out"), Read::Unread);
+    let unknown = br#"{"a":1,"min_order_notional":"1","b":2,"knock_out":{"direction":"bull","underlying":1}}"#;
+    assert_eq!(last::<KnockOutSpec>(unknown, alone(unknown).unwrap(), "knock_out"), Read::Unread);
+}
+
+#[test]
+fn json_running_on_into_the_quotes_is_not_the_spec_s_alone() {
+    // A split past the spec's end at a quotes source named `quotes`, which the market's checks cannot exclude: the
+    // spec's JSON runs on into its quotes, up to that source. Sources named as members do not stand in for them.
+    for spec in specs() {
+        let json = serde_json::to_string(&spec).expect("a spec encodes");
+        let quote = r#"{"source":"v","mid":"1","ts":0}"#;
+        for source in ["venue", "financing", "knock_out", "option", "binary", "min_order_notional"] {
+            let run_on = format!(r#"{json},"quotes":{{"{source}":{quote}"#);
+            assert_eq!(alone(run_on.as_bytes()), None, "{} past a source named {source}", spec.symbol);
+        }
+    }
+}
+
+#[test]
+fn json_short_of_the_spec_s_end_gives_the_members_it_holds_whole_or_none() {
+    for spec in specs() {
+        let json = serde_json::to_vec(&spec).expect("a spec encodes");
+        let key = br#""schedule":"#;
+        let at = json.windows(key.len()).position(|window| window == key).expect("a schedule") + key.len();
+        let schedule_ends = at + serde_json::to_vec(&spec.schedule).expect("encodes").len();
+        for cut in (1..json.len()).step_by(7).chain([schedule_ends - 1, schedule_ends]) {
+            let schedule: Option<crate::session::Schedule> = first(&json[..cut], "schedule");
+            assert_eq!(schedule.is_some(), cut >= schedule_ends, "{} cut at {cut}", spec.symbol);
+            assert!(schedule.is_none_or(|read| read == spec.schedule), "{} cut at {cut}", spec.symbol);
+        }
+    }
+}
+
+#[test]
+fn json_that_is_no_spec_s_reads_no_member() {
+    for json in [&b""[..], b"[]", b"{}", br#"{"schedule":1}"#] {
+        let text = String::from_utf8_lossy(json);
+        assert_eq!(first::<crate::session::Schedule>(json, "schedule"), None, "{text}");
+        assert_eq!(alone(json), None, "{text}: it holds no anchor");
+    }
+}
+
+// ── Helpers ──
+
+/// The harness's specs, and BTC as a futures market, a knock-out market, an option series, a binary and with every
+/// member written.
+fn specs() -> Vec<MarketSpec> {
+    let h = Harness::new();
+    let mut specs: Vec<MarketSpec> = h.engine.markets.values().map(|market| (*market.spec).clone()).collect();
+    let btc = specs.iter().find(|spec| spec.id == BTC).expect("BTC is listed").clone();
+    let contracts = vec![contract("BTCZ6", 1_700_000_000), contract("BTCH7", 1_708_000_000)];
+    specs.push(MarketSpec { id: 899, symbol: "BTC-F".into(), contracts, ..btc.clone() });
+    let knock_out = KnockOutSpec { direction: KnockOutDirection::Bear, underlying: BTC };
+    specs.push(MarketSpec { id: 900, symbol: "BTC-BEAR".into(), knock_out: Some(knock_out), ..btc.clone() });
+    specs.push(MarketSpec { id: 901, symbol: "BTC-C".into(), option: Some(option()), ..btc.clone() });
+    specs.push(MarketSpec { id: 902, symbol: "BTC-B".into(), binary: Some(binary()), ..btc });
+    specs.push(every_member());
+    specs
+}
+
+/// BTC with every member of its spec written.
+fn every_member() -> MarketSpec {
+    let h = Harness::new();
+    let btc = (*h.engine.markets[&BTC].spec).clone();
+    MarketSpec {
+        id: 903,
+        house_cap_floor: crate::Fixed::from_int(1),
+        contracts: vec![contract("BTCZ6", 1_700_000_000)],
+        markout_floor_bps: Some(crate::Fixed::from_int(1)),
+        weekend_margin_bps: 100,
+        min_level_distance_bps: Some(30),
+        guaranteed_stop: Some(guaranteed::SPEC),
+        knock_out: Some(KnockOutSpec { direction: KnockOutDirection::Bull, underlying: BTC }),
+        option: Some(option()),
+        binary: Some(binary()),
+        ..btc
+    }
+}
+
+/// A futures contract `name` rolled onto at `at` seconds.
+fn contract(name: &str, at: i64) -> FuturesContract {
+    FuturesContract { contract: name.into(), from: DateTime::from_timestamp(at, 0).expect("a time") }
+}
+
+/// A call on BTC.
+fn option() -> OptionSpec {
+    let expiry = DateTime::from_timestamp(1_900_000_000, 0).expect("a time");
+    OptionSpec { underlying: BTC, kind: OptionKind::Call, strike: crate::Fixed::from_int(90), expiry }
+}
+
+/// A binary on BTC.
+fn binary() -> BinarySpec {
+    let terms = crate::common::binaries::params().underlyings[0].expiries[0].clone();
+    BinarySpec {
+        underlying: BTC,
+        kind: terms.kind,
+        strike: crate::Fixed::from_int(100),
+        expiry_ms: 0,
+        terms: Box::new(terms),
+        model: 0,
+    }
+}
+
+/// How a read of the knock-out link finds `spec` naming none: at the next member it writes, or at its end.
+fn no_knock_out(spec: &MarketSpec) -> Read<KnockOutSpec> {
+    let next =
+        [("option", spec.option.is_some()), ("binary", spec.binary.is_some())].into_iter().find(|(_, named)| *named);
+    Read::Absent(next.map(|(name, _)| name))
+}

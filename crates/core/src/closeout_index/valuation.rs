@@ -54,7 +54,7 @@ impl Valuation {
             Some((mid, fx)) => (Some(mid), fx),
             None => (market.mark, market.fx_mark),
         };
-        Valuation::of(market.spec.quote_currency, price, fx)
+        Valuation::of(market.spec.quote_currency(), price, fx)
     }
 
     /// The price and FX index `pos` is valued at: its entry while the market has no price.
@@ -80,7 +80,7 @@ impl Engine {
     /// position's entry before it has one) and FX mark. The market is listed.
     pub(super) fn weekend_valuation(&self, market_id: MarketId) -> Valuation {
         let market = &self.markets[&market_id];
-        Valuation::of(market.spec.quote_currency, market.mark, market.fx_mark)
+        Valuation::of(market.spec.quote_currency(), market.mark, market.fx_mark)
     }
 
     /// Whether `acct` is below `level_bps` of its margin requirement at `valuations`, as
@@ -100,7 +100,7 @@ impl Engine {
             let (Some(market), Some(valuation)) = (self.markets.get(id), valuations.get(id)) else {
                 return Assessment::Below;
             };
-            let currency = market.spec.quote_currency;
+            let currency = market.spec.quote_currency();
             keyable &= valuation.is_point(currency);
             let (price, fx) = valuation.price_for(pos);
             let valued = position_value(self.protocol_version, charge, currency, pos, price, fx)

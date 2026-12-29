@@ -225,7 +225,7 @@ impl Engine {
                 None
             }
         };
-        if !trading_days_at_least(&market.spec.schedule, self.now, action.previous_close, bounds.min_trading_days) {
+        if !trading_days_at_least(market.spec.schedule(), self.now, action.previous_close, bounds.min_trading_days) {
             return Err(format!(
                 "a corporate action needs at least {} of its market's trading days after it is scheduled, its previous close the last",
                 bounds.min_trading_days

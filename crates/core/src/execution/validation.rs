@@ -100,7 +100,7 @@ impl Engine {
                     to <= from
                 });
             if !reduces_only {
-                let currency = market.spec.quote_currency;
+                let currency = market.spec.quote_currency();
                 // Listing checks the FX market is listed, and no market is ever removed.
                 let fx_at = |fx_market| {
                     if fx_market == req.market {
@@ -139,7 +139,7 @@ impl Engine {
         let Some(market) = self.markets.get(&market) else {
             return Err(Reject::UnknownMarket);
         };
-        if market.spec.knock_out.is_some() && self.protocol_version < ProtocolVersion::V103 {
+        if market.spec.knock_out().is_some() && self.protocol_version < ProtocolVersion::V103 {
             return invalid("a knock-out market trades from V103");
         }
         // An option series takes no order of any kind yet, a resting one included, and a binary none but its own.

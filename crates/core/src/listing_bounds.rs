@@ -184,7 +184,7 @@ impl Engine {
     /// On an activation carrying the log to `V76` or later from before it, which walks every listed market: takes
     /// market `id`'s price rules as its launch rules.
     pub(crate) fn start_price_rule_bound(&mut self, id: MarketId) {
-        let rules = self.markets[&id].spec.price_rules;
+        let rules = *self.markets[&id].spec.price_rules();
         let launch = self
             .operator_bounds
             .launch_bands

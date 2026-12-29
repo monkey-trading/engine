@@ -32,12 +32,12 @@ impl Engine {
         let kept = state.weekend;
         let (gap, close_out) = if self.protocol_version < ProtocolVersion::V60 || state.spec.weekend_margin_bps == 0 {
             (None, false)
-        } else if let Some(reopen) = state.spec.schedule.weekend_gap_at(now) {
+        } else if let Some(reopen) = state.spec.schedule().weekend_gap_at(now) {
             let ran = kept.filter(|gap| gap.closed_out && !gap.is_frontier() && now < gap.reopen);
             let close = ran.map_or(now, |gap| gap.close.min(now));
             (Some(WeekendGap { close, reopen, closed_out: true }), ran.is_none())
         } else {
-            let next = next_gap(&state.spec.schedule, now);
+            let next = next_gap(state.spec.schedule(), now);
             let waived = kept
                 .is_some_and(|gap| gap.closed_out && !gap.is_frontier() && now < gap.close && next.close < gap.reopen);
             (Some(WeekendGap { closed_out: next.closed_out || waived, ..next }), false)
@@ -57,7 +57,7 @@ impl Engine {
     /// recorded from then, has one so close, whose holders would otherwise have less than the lead.
     pub(crate) fn move_weekend_gap_on(&mut self, market: MarketId, at: Millis) {
         let state = self.markets.get_mut(&market).expect("listed");
-        let schedule = &state.spec.schedule;
+        let schedule = state.spec.schedule();
         state.weekend = Some(match (schedule.weekend_gap_at(at), state.weekend) {
             (Some(reopen), Some(gap)) if !gap.is_frontier() => WeekendGap { reopen, ..gap },
             (_, kept) => {
@@ -79,7 +79,7 @@ impl Engine {
         }
         let now = self.now;
         let market = self.markets.get_mut(&id).expect("the walk takes a listed market");
-        let schedule = &market.spec.schedule;
+        let schedule = market.spec.schedule();
         market.weekend = Some(match schedule.weekend_gap_at(now) {
             Some(reopen) => WeekendGap { close: now, reopen, closed_out: true },
             None => match next_gap(schedule, now) {
@@ -126,7 +126,7 @@ impl Engine {
         let Some(market) = self.markets.get(&spec.id).filter(|_| !voted) else {
             return Ok(());
         };
-        let in_force = &market.spec.schedule;
+        let in_force = market.spec.schedule();
         for (start, reopen) in gaps_within(in_force, now, now + NOTICE_MS) {
             if schedule.weekend_gap_at(start).is_none_or(|until| until < reopen) {
                 return Err(format!(

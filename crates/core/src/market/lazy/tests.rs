@@ -104,6 +104,69 @@ fn json_whose_end_says_nothing_and_that_is_no_specs_is_neither_binary_nor_not() 
     }
 }
 
+#[test]
+fn an_encoded_spec_reads_the_members_units_take_of_every_market_without_decoding() {
+    let h = Harness::new();
+    let btc = (*h.engine.markets[&BTC].spec).clone();
+    let knock_out =
+        crate::knock_out::KnockOutSpec { direction: crate::knock_out::KnockOutDirection::Bull, underlying: BTC };
+    let mut specs: Vec<MarketSpec> = h.engine.markets.values().map(|market| (*market.spec).clone()).collect();
+    let from = chrono::DateTime::from_timestamp(1_700_000_000, 0).expect("a time");
+    let contracts = vec![crate::futures::FuturesContract { contract: "BTCZ6".into(), from }];
+    specs.push(MarketSpec { id: 899, contracts, ..btc.clone() });
+    specs.push(MarketSpec { id: 900, knock_out: Some(knock_out), ..btc.clone() });
+    let terms = crate::common::binaries::params().underlyings[0].expiries[0].clone();
+    let strike = crate::Fixed::from_int(100);
+    let binary =
+        BinarySpec { underlying: BTC, kind: terms.kind, strike, expiry_ms: 0, terms: Box::new(terms), model: 0 };
+    specs.push(MarketSpec { id: 901, binary: Some(binary), ..btc });
+    for spec in specs {
+        let json = serde_json::to_string(&spec).expect("a spec encodes");
+        let lazy = encoded(&json, spec.quote_currency);
+        assert_eq!(*lazy.schedule(), spec.schedule, "{}", spec.symbol);
+        assert_eq!(*lazy.price_rules(), spec.price_rules, "{}", spec.symbol);
+        assert_eq!(*lazy.financing(), spec.financing, "{}", spec.symbol);
+        assert_eq!(lazy.contracts(), spec.contracts.as_slice(), "{}", spec.symbol);
+        assert_eq!(lazy.knock_out(), spec.knock_out, "{}", spec.symbol);
+        assert_eq!(lazy.derived_mark(), spec.derived_mark(), "{}", spec.symbol);
+        assert_eq!(lazy.binary_underlying(), spec.binary.as_ref().map(|binary| binary.underlying), "{}", spec.symbol);
+        assert_eq!(lazy.binary(), spec.binary.as_ref(), "{}", spec.symbol);
+        assert!(!lazy.is_decoded(), "{}: each member reads from its JSON alone", spec.symbol);
+        // Changed, the spec's own members are read.
+        let mut changed = encoded(&json, spec.quote_currency);
+        let _ = changed.schedule();
+        changed.price_rules.max_age_ms += 1;
+        assert_eq!(changed.price_rules().max_age_ms, spec.price_rules.max_age_ms + 1, "{}", spec.symbol);
+        assert_eq!(*changed.schedule(), spec.schedule, "{}", spec.symbol);
+        let decoded = LazySpec::new(spec.clone());
+        assert_eq!((decoded.knock_out(), decoded.derived_mark()), (spec.knock_out, spec.derived_mark()));
+    }
+}
+
+#[test]
+fn json_that_is_not_a_spec_s_alone_ends_the_step_where_a_member_is_read_as_the_whole_spec_does() {
+    use crate::tracked::Missing;
+    let h = Harness::new();
+    let btc = serde_json::to_string(&*h.engine.markets[&BTC].spec).expect("a spec encodes");
+    // A split past the spec's end at a quotes source named `quotes` runs the spec's JSON on into its quotes.
+    let run_on = format!(r#"{btc},"quotes":{{"v":{{"source":"v","mid":"1","ts":0}}"#);
+    for json in [r#"{"id":1}"#, &run_on] {
+        let caught = |read: &dyn Fn(&LazySpec)| {
+            let lazy = encoded(json, QuoteCurrency::Usd);
+            let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(&lazy))).expect_err("it ends");
+            payload.downcast_ref::<Missing>().copied()
+        };
+        assert_eq!(caught(&|lazy| _ = lazy.schedule()), Some(Missing::Value), "{json}");
+        assert_eq!(caught(&|lazy| _ = lazy.price_rules()), Some(Missing::Value), "{json}");
+        assert_eq!(caught(&|lazy| _ = lazy.financing()), Some(Missing::Value), "{json}");
+        assert_eq!(caught(&|lazy| _ = lazy.contracts()), Some(Missing::Value), "{json}");
+        assert_eq!(caught(&|lazy| _ = lazy.knock_out()), Some(Missing::Value), "{json}");
+        assert_eq!(caught(&|lazy| _ = lazy.derived_mark()), Some(Missing::Value), "{json}");
+        assert_eq!(caught(&|lazy| _ = lazy.binary_underlying()), Some(Missing::Value), "{json}");
+        assert_eq!(caught(&|lazy| _ = lazy.binary()), Some(Missing::Value), "{json}");
+    }
+}
+
 // ── Helpers ──
 
 /// `json`, a spec's encoding, as a witness gives it.

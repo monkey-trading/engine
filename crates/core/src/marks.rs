@@ -162,7 +162,7 @@ impl Engine {
                 events.push(Event::PricesRejected { market: market_id, reason });
                 continue;
             }
-            let max_age_ms = market.spec.price_rules.max_age_ms;
+            let max_age_ms = market.spec.price_rules().max_age_ms;
             let Some(held) = market.quotes_for_mut(quote.contract.as_deref()) else {
                 let contract = quote.contract.as_deref().unwrap_or("none");
                 let reason =
@@ -248,7 +248,7 @@ impl Engine {
         self.params.as_ref()?;
         let market = &self.markets[&market_id];
         let index = market.index(self.now).ok()?;
-        let currency = market.spec.quote_currency;
+        let currency = market.spec.quote_currency();
         let fx_priced = if currency.fx_market() == Some(market_id) {
             currency.converts_at(index.mid)
         } else {
@@ -397,7 +397,7 @@ impl Engine {
     fn mark_fx(&mut self, fx_market: MarketId, mid: Fixed) -> Vec<MarketId> {
         let converts = |currency: QuoteCurrency| currency.fx_market() == Some(fx_market) && currency.converts_at(mid);
         let marked: Vec<MarketId> =
-            self.markets.iter().filter(|(_, m)| converts(m.spec.quote_currency)).map(|(id, _)| *id).collect();
+            self.markets.iter().filter(|(_, m)| converts(m.spec.quote_currency())).map(|(id, _)| *id).collect();
         // Only the markets it marks are taken for change, so the state root rehashes those alone.
         marked.iter().for_each(|id| self.markets.get_mut(id).expect("found above").fx_mark = Some(mid));
         marked
