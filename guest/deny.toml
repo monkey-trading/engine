@@ -32,6 +32,13 @@ ignore = [
     # alone, whose ed25519 precompile the guest never calls. Remove when SP1 moves to curve25519-dalek 5.1 or later.
     # expires 2027-06-30
     { id = "RUSTSEC-2026-0620", reason = "the guest never calls the ed25519 precompile" },
+    # The guest only. eventsource-stream 0.2.3 has a parser that panics on a stream that starts with a UTF-8 byte
+    # order mark. sp1-sdk calls the parser only from its prover network's TEE client, which it builds only under its
+    # `network` feature. The guest host turns on only sp1-sdk's `blocking` feature, so no host code reaches the parser.
+    # Remove this entry when sp1-sdk moves to a fixed eventsource-stream. Also remove it if the host turns on the
+    # `network` feature. Check this reason again whenever the host's pin on sp1-sdk moves.
+    # expires 2027-06-30
+    { id = "RUSTSEC-2026-0733", reason = "no guest host code reaches eventsource-stream's parser" },
 ]
 
 [licenses]

@@ -528,8 +528,8 @@ an index: load only the rule whose hint matches the current action.
   are no statement, `prove` makes a
   compressed proof on the CPU (about 28 GiB at one worker of each kind) and `verify` checks one under the program hash a
   release records, `--release` and `--statement` checking its statement. `deny.toml` is the workspace's cargo-deny
-  policy for both, with SP1's `sha3` patches' repository allowed and two advisories in SP1's host tree ignored, each
-  with its reason. `README.md` covers building and running it.
+  policy for both. It allows the repository of SP1's `sha3` patches. It also ignores some advisories in SP1's host
+  tree, each with its reason. `README.md` covers building and running it.
 - **crates/wire/** — `engine-wire`: the signed answers the node and its clients share. The
   digests the enclave key signs over each API response (`engine.response.v1`) and stream frame
   (`engine.frame.v1`), `verify_response`, `verify_received` (a response from its header values as
