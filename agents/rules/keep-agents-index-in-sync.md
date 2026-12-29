@@ -7,6 +7,12 @@ Load on request before changing anything in a directory that carries an `AGENTS.
 - Update the **nearest enclosing index**: the `AGENTS.md` / `CLAUDE.md` in the changed directory, or — if it has none — the closest ancestor directory that does. For a Rust change, that is the crate's own `AGENTS.md` under `crates/<crate>/` when it has one, otherwise [agents/AGENTS.md](../AGENTS.md); also update the repo-root index for any top-level path change.
 - The index is `AGENTS.md` and/or `CLAUDE.md`. When `CLAUDE.md` is a symlink to `AGENTS.md` (the common setup here), edit that one file — both names resolve to it. Don't duplicate content across them.
 - Before finishing a change, re-read the enclosing index and fix whatever no longer matches.
+- Write the index by [plain-writing](plain-writing.md)'s agent-index section. An entry says what a directory
+  is for, the conventions that span it, and where its detail is. A rule, a limit or a protocol version goes in
+  the module documentation of the code that implements it, never in the index. A new module changes the index
+  only when the entry's list of areas changes. When a change alters a rule or a limit that an entry still
+  states, the change moves it into the documentation of the module that implements it. The entry then names
+  that module.
 
 Triggers:
 

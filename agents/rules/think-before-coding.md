@@ -16,9 +16,9 @@ the first edit.
   [agent-build-feature](../skills/agent-build-feature/SKILL.md), which checks the feature is ready
   before the first edit.
 - Existing-file narrow fix → load [minimal-change.md](minimal-change.md).
-- Any code change → load [development-checklist.md](development-checklist.md) before the first
-  edit and keep applying it: design against it, write code and tests to it, and self-review
-  against it before calling the work done.
+- Any code change → load [development-checklist.md](development-checklist.md) and
+  [code-comments.md](code-comments.md) before the first edit. Design against the checklist, write code and
+  tests to it, and self-review against it before calling the work done.
 - Branch / commit / amend / PR / push → load [git-workflow.md](git-workflow.md) before acting.
 - Live external state / CI / deploy / chain / package state → load
   [no-guessing-current-state.md](no-guessing-current-state.md).
