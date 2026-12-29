@@ -2832,7 +2832,8 @@ an index: load only the rule whose hint matches the current action.
   v1.8.3's release archive, pinned by SHA-256 and downloaded under `image/retry`. `cargo-deny` runs from its 0.19.8 release binary, pinned by SHA-256 and downloaded under `image/retry` the same way, with no container. The jobs that build or run images (`image`, the release's builds) call `.github/actions/docker-mirror`, which logs the runner out of the Docker Hub credentials its image carries, which Docker Hub refuses, and sets the daemon's `registry-mirrors` to `mirror.gcr.io`: a base is pulled from the mirror first, and anonymously from Docker Hub when the mirror lacks it, and the bases, pinned by digest, are the same bytes from either. `ci-passed` is the one CI check branch rules require: it passes
   only when every other job succeeded or was skipped because its area did not change. On a draft PR, it also
   accepts a skipped long job, and the list `$long` in its step holds the long jobs. Each new job must be added to
-  `ci-passed`'s `needs` and to its area map. Every path that a new job reads must be added to `changes`. A new long
+  `ci-passed`'s `needs` and to the map `$area` in `ci-passed`'s step. Every path that a new job reads must be added
+  to `changes`. A new long
   job also goes in `$long`, with the draft condition in its `if`. A new fast job goes in the `fast` list of
   `scripts/ci-changes-test.sh`. Each
   job but `changes`, `ci-passed` and `main-failure-issue` has a `cancel-<job>` companion that runs only on a pull
@@ -3649,7 +3650,7 @@ designing, writing code and tests, self-review, opening the PR, and reviewing �
 - [rules/plain-writing.md](rules/plain-writing.md) — the standard for every text an engineer reads. That covers comments, issues, pull requests, commits, review comments, this index, and the agent rules and skills. Load `plain-writing` before writing or reviewing any of them.
 - [rules/keep-agents-index-in-sync.md](rules/keep-agents-index-in-sync.md) — keep the nearest `AGENTS.md` in sync (structure, commands, conventions) with any change in a dir it documents; load before changing such a dir.
 - [rules/no-deploy.md](rules/no-deploy.md) — never deploy, sequence admin commands into a live engine, or mutate any environment, contract, or key without explicit per-action approval; load before any deploy / admin command / contract call / secret write.
-- [rules/git-workflow.md](rules/git-workflow.md) — branch naming (`{gh user}/<slug>[-gh<issue>]`), a new branch starting with no fix notes, commit approval and `[scopes] Subject` format, no AI signatures, local checks scoped to the affected crates, which never run a publishing step (a ready PR's CI runs every job its paths affect, and a draft's CI runs only the fast jobs), force-push with lease; load before creating a branch, committing, pushing, or opening a PR.
+- [rules/git-workflow.md](rules/git-workflow.md) — branch naming (`{gh user}/<slug>[-gh<issue>]`), a new branch starting with no fix notes, commit approval and `[scopes] Subject` format, no AI signatures, local checks scoped to the affected crates, force-push with lease. Local checks never run a publishing step. A ready PR's CI runs every job that its paths affect, and a draft's CI runs only the fast jobs. Load `git-workflow` before creating a branch, committing, pushing, or opening a PR.
 
 ### Skills
 
