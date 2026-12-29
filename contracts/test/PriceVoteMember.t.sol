@@ -150,7 +150,47 @@ contract PriceVoteMemberTest is LivenessTest {
         assertEq(escrow.claimable(challenger), PRICE_BOND);
     }
 
+    /// @notice A checkpoint that names an assignment which never held office under the checkpoint's epoch names no one:
+    /// the store does not check a checkpoint's turn and position against the schedule, so a key holder can sign one that
+    /// names another member's assignment, and an upheld vote strikes it with that member's self-bond spared.
+    function test_anUpheldVoteOnAnAssignmentThatNeverHeldOfficeUnderItsEpochNamesNoOne() public {
+        LogHeads.HeadV2 memory aliceHead = _nextHead();
+        // A liveness promotion starts epoch 2, under which alice's assignment binds nothing.
+        _lapse();
+        schedule.promote();
+        assertEq(vault.signerEpoch(), 2);
+        assertFalse(logHeads.boundUnder(aliceHead.turn, aliceHead.position, 2));
+        _postNaming(20, aliceHead);
+        uint256 id = _upheldVoteOnPosted();
+        priceVote.resolve(id);
+        assertEq(priceVote.challengeOf(id).member, address(0), "no member is named");
+        assertEq(staking.lockedBond(alice), MIN_BOND, "her self-bond is unchanged");
+        assertFalse(store.hasCheckpointAt(20), "and the strike landed");
+        assertEq(vault.signerEpoch(), 3, "promoting past the struck epoch");
+    }
+
+    /// @notice Under log heads that follow another vault, no assignment is named, whatever the heads bound.
+    function test_anUpheldVoteUnderLogHeadsOfAnotherVaultNamesNoOne() public {
+        _postCurrent(20);
+        uint256 id = _upheldVoteOnPosted();
+        vm.mockCall(address(logHeads), abi.encodeWithSelector(logHeads.vault.selector), abi.encode(address(0xdead)));
+        priceVote.resolve(id);
+        vm.clearMockedCalls();
+        assertEq(priceVote.challengeOf(id).member, address(0), "no member is named");
+        assertEq(staking.lockedBond(alice), MIN_BOND, "her self-bond is unchanged");
+        assertFalse(store.hasCheckpointAt(20), "and the strike landed");
+    }
+
     // ── Helpers ──
+
+    /// @dev Challenges checkpoint 20, with the voter answering outside, warped to the reveal's end.
+    function _upheldVoteOnPosted() internal returns (uint256 id) {
+        id = _challenge();
+        _commit(id, voter, PriceVote.Answer.Outside);
+        vm.warp(block.timestamp + PERIOD);
+        _reveal(id, voter, PriceVote.Answer.Outside);
+        vm.warp(block.timestamp + PERIOD);
+    }
 
     /// @dev Posts checkpoint 20 under the turn's member and challenges it, with the voter answering outside, warped to
     /// the reveal's end.
@@ -193,8 +233,12 @@ contract PriceVoteMemberTest is LivenessTest {
 
     /// @dev Posts the first checkpoint, at `seq`, signed by the vault's signer under the turn's current assignment.
     function _postCurrent(uint64 seq) internal {
+        _postNaming(seq, _nextHead());
+    }
+
+    /// @dev Posts the first checkpoint, at `seq`, signed by the vault's signer, naming `head`'s assignment.
+    function _postNaming(uint64 seq, LogHeads.HeadV2 memory head) internal {
         CheckpointStore.Checkpoint memory c = nextCheckpoint(vault, seq, keccak256("root"));
-        LogHeads.HeadV2 memory head = _nextHead();
         (c.turn, c.position, c.release, c.generation) = (head.turn, head.position, head.release, head.generation);
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(_signerKey(), checkpointDigestOf(address(vault), c));
         store.postCheckpoint(c, abi.encodePacked(r, s, v), UNCHECKED_PQ);
