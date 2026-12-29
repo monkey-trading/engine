@@ -39,8 +39,9 @@ the checkpoint while MONKEY stakers vote on the price. At launch, the vote takes
 nothing, and neither does any later checkpoint.
 
 A challenge that succeeds strikes the checkpoint's signing key. The store then refuses that key's
-checkpoints whose window has not passed, and every later checkpoint. The vault retires the key and
-pauses payments until the next key's checkpoints pass their window.
+checkpoints that are not yet settled, whether still inside their window or held, and every later
+checkpoint. The vault retires the key and pauses payments until a checkpoint of the next key is
+settled.
 
 To limit what a false checkpoint can pay out in its first day, withdrawals and distribution claims
 against checkpoints younger than a day share a cap. At launch, the cap is a tenth of the vault's
