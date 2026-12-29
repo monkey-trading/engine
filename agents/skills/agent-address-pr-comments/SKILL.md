@@ -130,7 +130,7 @@ change:
 in two sentences.
 
 ```
-The chain reads are bounded, so a hung endpoint returns an error instead of stalling.
+The hang is fixed. Every chain read has a timeout, so a hung endpoint returns an error instead of stalling.
 ```
 
 ```
@@ -179,7 +179,7 @@ Number every item and keep the numbers in later discussion:
    Comment: A chain read can hang indefinitely.
    Severity: High — it blocks the update loop.
    Changes: Every chain read is bounded — added a timeout to the block, log, and receipt reads.
-   Reply: The chain reads are bounded, so a hung endpoint returns an error instead of stalling.
+   Reply: The hang is fixed. Every chain read has a timeout, so a hung endpoint returns an error instead of stalling.
 ```
 
 After the items, show every proposed commit message, then the exact updated PR description or

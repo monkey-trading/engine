@@ -50,9 +50,9 @@ selected rule and implementation skill, walk every applicable checklist section,
 grade each finding with the severity guide, return only complete findings, and
 avoid all other review reports. Tell it to read `.branch.diff` and `.branch.stat` (or
 `.pr.diff`) for what changed, and `.pr.body` and `.commits`, where they exist, for the text it grades by
-plain-writing. Permit only the named instruction files, captured diff, and necessary surrounding source at the recorded head SHA; prohibit edits,
-Git mutations, tests, fixes, delegation, and output other than the requested
-report.
+plain-writing. Permit only the named instruction files, the captured diff, `.pr.body` and `.commits`, and the
+surrounding source needed at the recorded head SHA. Prohibit edits, Git mutations, tests, fixes, delegation,
+and output other than the requested report.
 
 Launch every reviewer in a **fresh** [ask-agent](../../ask-agent/SKILL.md)
 session concurrently after saving `.branch.diff` or `.pr.diff`, the Claude one run from the worktree
@@ -68,8 +68,8 @@ response as `initial-<reviewer>.md`. Name each `<reviewer>`
 `<provider>-<level>`, for example `claude-high` or `codex-low`.
 
 After all independent reviews complete, resume every reviewer's own session
-concurrently. Give it the source diff and every `initial-<other-reviewer>.md`,
-but never its own report as a file. Require a `Confirmed`, `Rejected`, or
+concurrently. Give it the source diff, `.pr.body` and `.commits` where they exist, and every
+`initial-<other-reviewer>.md`, but never its own report as a file. Require a `Confirmed`, `Rejected`, or
 `Needs context` verdict with precise source evidence for every externally
 reported finding. Apply the same read-only access scope as the independent
 prompt. It may add only a newly observed **high-confidence** finding.

@@ -52,7 +52,8 @@ ordinary reviews; do not automatically add Pashov agents or duplicate audit pass
 - **Delta scope:** a delta round after the review loop ended ([The review loop](#the-review-loop)):
   the residual [scripts/review-delta.sh](scripts/review-delta.sh) prints, saved as
   `.residual.diff`, and the change itself in context, saved as `.change.diff`, with the full
-  reviewed diff (`<reviewed-base>...<reviewed-head>`) saved as `.reviewed.diff` for context.
+  reviewed diff (`<reviewed-base>...<reviewed-head>`) saved as `.reviewed.diff` for context. The round also
+  saves the PR description as `.pr.body` and the messages of the commits the change adds as `.commits`.
   `scope.md` records both base and head pairs. The round reads source at the new head, and the
   next re-check starts from its new base and head.
 
@@ -75,8 +76,9 @@ git diff --stat "${review_args[@]}" > <run-dir>/.branch.stat
 git log --right-only --format='%B' "${review_args[0]}" > <run-dir>/.commits
 ```
 
-When the branch has a PR, or a PR body file waiting for it, save that body too as `<run-dir>/.pr.body`, because
-the review grades its text by plain-writing.
+When the branch has a PR, save its description as `<run-dir>/.pr.body` with
+`gh pr view <branch> --json body --jq .body`, because the review grades its text by plain-writing. When the PR
+does not exist yet, save the body drafted for it instead.
 
 For PR scope:
 
@@ -266,21 +268,19 @@ finding is fixed by class before the next round.
   feature's own logic, or a rebase whose `main` changes alter what the PR does, the round reviews
   the PR's full diff instead.
 - **Critical and High have no round cap.** Keep fixing and re-reviewing until a round accepts none.
-- **From round 3, Mediums other than writing Mediums go to bug issues.** A round numbered 3 or later
-  ends the loop even when it accepts Mediums. It must accept no Critical or High. The rule also
-  applies to a round in a reopened loop. Its writing Mediums are fixed and re-checked as the next
-  bullet says, and its other Mediums are not fixed in the PR. The agent that owns the PR files each of
-  those other Mediums as its own GitHub issue labelled `bug`, to be fixed soon after in a small PR of
-  its own. This rule approves filing them, so they need no per-issue yes from the user, as an
-  exception to the issue-write rules of agent-create-pr, agent-build-feature, and
-  agent-address-pr-comments. Each issue body is a one-line summary, then `**Where:**` with the
-  `file:line` and `Found by review round <N> of #<PR>.`, then `**Scenario:**` and `**Expected:**`.
-  Record each in the fix notes, after the round log, with its title, `file:line`, scenario, and issue
-  number. When the round accepted no writing Medium, mark the PR ready on exactly the commit that
-  round reviewed. A later commit that needs no round under the re-check above may stand in for that
-  commit. Either commit needs a green `ci-passed`. When the round accepted a writing Medium, the next
-  bullet says on which commit the PR is marked ready. In either case, list the issues in the report to
-  the owner.
+- **From round 3, Mediums other than writing Mediums go to bug issues.** A round numbered 3 or later ends the
+  loop even when it accepts Mediums. It must accept no Critical or High. Such a round's writing Mediums are
+  fixed and re-checked as the next bullet says. The round's other Mediums are not fixed in the PR. The agent
+  that owns the PR files each of them as its own GitHub issue labelled `bug`. Each issue is fixed soon after
+  in a small PR of its own. This rule approves filing them, so they need no per-issue yes from the user. That
+  approval is an exception to the issue-write rules of agent-create-pr, agent-build-feature, and
+  agent-address-pr-comments. Each issue body is a one-line summary, then `**Where:**` with the `file:line` and
+  `Found by review round <N> of #<PR>.`, then `**Scenario:**` and `**Expected:**`. Record each in the fix
+  notes, after the round log, with its title, `file:line`, scenario, and issue number. When the round accepted
+  no writing Medium, mark the PR ready on exactly the commit that round reviewed. A later commit that needs no
+  round under the re-check above may stand in for that commit. Either commit needs a green `ci-passed`. When
+  the round accepted a writing Medium, the next bullet says on which commit the PR is marked ready. In either
+  case, list the issues in the report to the owner. The rule also applies to a round in a reopened loop.
 - **A writing Medium is fixed in the PR at any round.** A writing Medium is a Medium that breaks
   plain-writing or readme-writing. It is fixed in the PR in every round, including round 3 and every later
   round, and it is never filed as an issue.
@@ -288,13 +288,15 @@ finding is fixed by class before the next round.
     changes a pinned code hash, so the fix moves that pin too.
   - A round can end the loop when every Medium it accepts is a writing Medium. It must accept no
     Critical or High. The loop then ends once those Mediums are fixed and re-checked.
-  - The re-check is one delta round over the changed passages and any pin the fix moved. Its reviewers
-    check that each passage keeps every fact and meets the standard.
+  - The re-check is one delta round over the changed passages and any pin the fix moved. A changed passage can
+    be in a file, the PR description or a commit message. The round's reviewers check that each passage keeps
+    every fact and meets the standard.
   - A writing Medium that the delta round accepts is fixed in turn. The owning agent then checks that last
     fix in current-agent mode, confirming that each changed passage keeps every fact, and records that
     check in the round log.
-  - The PR is marked ready on the commit that holds the last fix, once `ci-passed` is green on it. Each round
-    and fix is recorded in the round log.
+  - The PR is marked ready on the commit that holds the last fix, once `ci-passed` is green on it. When the
+    last fix changes only the PR description, the PR is marked ready on the commit that the delta round
+    reviewed. That commit also needs a green `ci-passed`. Each round and fix is recorded in the round log.
 - **A filed Medium stays with its issue.** A later round that finds a recorded filed Medium again,
   with the same scenario and no greater impact, notes its existing issue in its report instead of
   raising it again. When a later change widens its scenario or raises its impact, the round grades
@@ -303,8 +305,9 @@ finding is fixed by class before the next round.
 ## Non-negotiable rules
 
 - Walk every applicable checklist section; name any you could not walk under `Not verified`.
-- Every finding is evidenced in code, config, or tests at the recorded head, and every finding but
-  a style one names the scenario that triggers it; a finding with no reachable scenario is dropped.
+- Every finding is evidenced in code, config, tests, the PR description or a commit message at the recorded
+  head. Every finding but a style one names the scenario that triggers it. A finding with no reachable
+  scenario is dropped.
 - A safety or process rule violation is at least High and an active bypass is Critical; any
   other rule or skill is graded by its impact, per the severity guide.
 - Local Markdown only: never post a review comment, and never apply a suggested fix without an

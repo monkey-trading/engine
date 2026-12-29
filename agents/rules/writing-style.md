@@ -19,8 +19,8 @@ review comments and replies, issues, and docs.
 - Complete sentences of at most 30 words, each with one idea, as
   [plain-writing](plain-writing.md) sets out. No praise openers ("Great catch", "Thanks, …") and no
   stacked hedging.
-- Code comments, issues, pull request text, commit messages, review comments and the agent index follow
-  [plain-writing](plain-writing.md). Public pages follow
+- Code comments, issues, pull request text, commit messages, review comments, the agent index, and the agent
+  rules and skills follow [plain-writing](plain-writing.md). Public pages follow
   [readme-writing](../skills/readme-writing/SKILL.md).
 - Never put production figures — balances, positions, debts, transfer amounts — in anything that
   leaves the workspace: PRs, commits, review comments, issues. Argue from the code path, or say

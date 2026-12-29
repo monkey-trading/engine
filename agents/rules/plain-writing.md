@@ -2,7 +2,8 @@
 
 Load before writing or reviewing any text an engineer reads. That covers code comments and documentation in
 code, issues and issue comments, pull request titles and descriptions, commit messages, review comments and
-replies, and the agent index. Public pages follow [readme-writing](../skills/readme-writing/SKILL.md).
+replies, the agent index, and the agent rules and skills. Public pages follow
+[readme-writing](../skills/readme-writing/SKILL.md).
 
 **Rule**: write complete, plain sentences that a maintainer new to the code understands on one reading,
 in words that maintainer already knows. Brief means saying less, never compressing.

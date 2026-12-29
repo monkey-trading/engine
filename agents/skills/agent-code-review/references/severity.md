@@ -25,9 +25,9 @@ edits one line of it is not asked to rewrite the rest.
 
 A passage that a change adds or edits in any text plain-writing covers, and that breaks plain-writing, is a
 Medium, not a Nit. That text is code comments, issues and issue comments, pull request titles and descriptions,
-commit messages, review comments and replies, and the agent index. A fact, figure, limit or condition that a rewrite
-drops or changes in meaning is at least High. The rest of a file that a change only touches is not graded
-against the change.
+commit messages, review comments and replies, the agent index, and the agent rules and skills. A fact, figure,
+limit or condition that a rewrite drops or changes in meaning is at least High. The rest of a file that a
+change only touches is not graded against the change.
 
 Safety and process rules are those whose breach does harm by itself: `no-deploy`, secrets, pushes
 or GitHub posts without approval, and `no-guessing-current-state`. Any other rule or skill — `use`
