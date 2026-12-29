@@ -1,4 +1,4 @@
-//! `engine-guest`: runs the replay dispute's SP1 guest (`guest/program`) on the CPU; its commands are in the library.
+//! `engine-guest`: runs the replay dispute's SP1 guest (`guest/program`); its commands are in the library.
 
 use std::path::PathBuf;
 
@@ -7,7 +7,7 @@ use engine_core::eip712::B256;
 use engine_guest_host::{execute, program_hash, prove, read_elf, verify, verifying_key};
 
 #[derive(Parser)]
-#[command(name = "engine-guest", about = "Runs the replay dispute's SP1 guest on the CPU")]
+#[command(name = "engine-guest", about = "Runs the replay dispute's SP1 guest")]
 struct Cli {
     #[command(subcommand)]
     command: Run,
@@ -23,8 +23,21 @@ enum Run {
         #[arg(required = true)]
         inputs: Vec<PathBuf>,
     },
-    /// Proves a step, compressed, verifies the proof and saves it.
-    Prove { elf: PathBuf, input: PathBuf, proof: PathBuf },
+    /// Proves a step, compressed, verifies the proof and saves it with its statement.
+    Prove {
+        elf: PathBuf,
+        input: PathBuf,
+        proof: PathBuf,
+        /// The program hash that the release record stores for the input's release. The guest's hash must equal it.
+        #[arg(long)]
+        program: B256,
+        /// The release that the disputed checkpoint binds. The input's binding must specify it.
+        #[arg(long)]
+        release: Option<B256>,
+        /// Proves on SP1's CUDA prover, which needs an NVIDIA GPU, in place of its CPU prover.
+        #[arg(long)]
+        gpu: bool,
+    },
     /// Verifies a proof under the guest a release records.
     Verify {
         elf: PathBuf,
@@ -49,7 +62,9 @@ fn main() -> anyhow::Result<()> {
             println!("{}", program_hash(&vk));
         }
         Run::Execute { elf, inputs } => execute(&read_elf(&elf)?, &inputs)?,
-        Run::Prove { elf, input, proof } => prove(read_elf(&elf)?, &input, &proof)?,
+        Run::Prove { elf, input, proof, program, release, gpu } => {
+            prove(read_elf(&elf)?, &input, &proof, program, release, gpu)?
+        }
         Run::Verify { elf, proof, program, release, statement } => {
             verify(&read_elf(&elf)?, &proof, program, release, statement.as_deref())?
         }

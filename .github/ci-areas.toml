@@ -1213,11 +1213,11 @@ paths = [
 areas = ["guest", "cargo_deny"]
 
 [[rules]]
-# The replay dispute's guest: its program and host, apart from the workspace, the scripts that build and check it, and
-# its dev scenario.
+# The replay dispute's guest: its program, its host and its prover image, apart from the workspace, the scripts that
+# build and check them, and its dev scenario.
 paths = [
-  "guest/*", "scripts/build-guest.sh", "scripts/build-guest-host.sh", "scripts/check-guest-deps.sh",
-  "scripts/dev-guest.sh",
+  "guest/*", "scripts/build-guest.sh", "scripts/build-guest-host.sh", "scripts/build-prover-image.sh",
+  "scripts/check-prover-image.sh", "scripts/check-guest-deps.sh", "scripts/dev-guest.sh",
 ]
 # Its Rust files run `file-loc`, which holds them to the line cap.
 areas = ["guest", "rust_sources"]
@@ -1236,6 +1236,11 @@ areas = ["image", "acme", "release", "guest"]
 # The reader of the image's pinned toolchain, which the image job runs and `test-production` and the guest's builds take
 # their toolchain from, and the Dockerfile it reads the toolchain from.
 paths = ["scripts/pinned-rust.sh", "image/Dockerfile"]
+areas = ["image", "guest"]
+
+[[rules]]
+# The apt settings that the enclave image's build and the guest's prover image's build both copy in.
+paths = ["image/apt.conf"]
 areas = ["image", "guest"]
 
 [[rules]]

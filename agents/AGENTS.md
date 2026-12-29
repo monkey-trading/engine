@@ -527,8 +527,15 @@ an index: load only the rule whose hint matches the current action.
   `sp1-sdk` 6.10, its own lockfile, the commands in `lib.rs` and the CLI in `main.rs`): `program <elf>` prints the program hash a release records (the verifying key's hash as SP1's verifiers
   take a program's key, `HashableKey::bytes32`), `execute` runs inputs in SP1's executor and holds each to its `<input>.statement`, failing a run whose public values
   are no statement, `prove` makes a
-  compressed proof on the CPU (about 28 GiB at one worker of each kind) and `verify` checks one under the program hash a
-  release records, `--release` and `--statement` checking its statement. `deny.toml` is the workspace's cargo-deny
+  compressed proof and `verify` checks one under the program hash a
+  release records, `--release` and `--statement` checking its statement. `prove` proves on SP1's CPU prover, or with
+  `--gpu` on SP1's CUDA prover, and the host's `lib.rs` documents its checks. The host turns on `sp1-sdk`'s `cuda`
+  feature, which adds SP1's client for its GPU prover. The client builds without CUDA. `guest/image/Dockerfile` builds
+  the prover image, which holds the host
+  tool, the release's guest program, SP1's `sp1-gpu-server` and NVIDIA's CUDA runtime, with `engine-guest prove` as its
+  entry point. `scripts/build-prover-image.sh` builds the image as an OCI archive with its digest, and
+  `scripts/check-prover-image.sh` runs a built image. Each script's header describes it. `docs/proving.md` shows a
+  watcher how to check and run the image. `deny.toml` is the workspace's cargo-deny
   policy for both. It allows the repository of SP1's `sha3` patches. It also ignores some advisories in SP1's host
   tree, each with its reason. `README.md` covers building and running it.
 - **crates/wire/** — `engine-wire`: the signed answers the node and its clients share. The
@@ -2201,7 +2208,8 @@ an index: load only the rule whose hint matches the current action.
   again from a pruned, padded witness (`engine replay --micro-steps --witness`) but the activation's walk, which it
   refuses, witnesses missing an owner, an order, a position, a request nonce, a markout, a spread, a bet and a queued
   withdrawal refused or reaching the same claim, and a replay and a restart;
-  `build-guest.sh`, the replay dispute's SP1 guest built reproducibly (`guest/README.md`), and `check-guest-deps.sh`,
+  `build-guest.sh`, the replay dispute's SP1 guest built reproducibly (`guest/README.md`); `build-prover-image.sh` and
+  `check-prover-image.sh`, which build and run the prover image, as the Commands section says; and `check-guest-deps.sh`,
   the guest's lockfile held to the workspace's for engine-core's dependencies but SP1's `sha3` patches; `dev-guest.sh`,
   the guest's dev scenario: the guest and its host built, a dev node with its keys sealed for a release under the mock
   TEE trading BTC, every checkpoint binding that release and each statement the deployment and release of the
@@ -2862,12 +2870,17 @@ an index: load only the rule whose hint matches the current action.
   `main` with a passing push, nightly or manual `ci.yaml` run (`scripts/release-gate.sh`; a dry run warns instead),
   builds the production image, the browser verifier and the replay dispute's guest twice each through the composite
   actions `ci.yaml`'s own builds use (`.github/actions/build-image`, `build-wasm-verifier`, `build-guest`,
-  `compare-builds`), and writes the `release` artifact with `scripts/release-files.py`, whose manifests pin the guest's
-  program hash and ELF SHA-256 in `[guest]` (`engine_verify::release::Guest`), and the notes; then, on a tag only, its `publish` job, the only one holding
-  `contents: write`, `id-token: write` and `attestations: write`, attests every file with
-  `actions/attest-build-provenance` and creates the draft release the owner publishes, or on a rerun completes the
-  draft, refusing a published release. A tag runs its own commit's `release.yaml`, so the owner-only tag ruleset is
-  what limits who can attest a release. The image README's Release
+  `compare-builds`). The `build-guest` action also builds the prover image, so the release's guest jobs and CI's guest
+  job build the image beside the guest. A release, and CI's runs on a push to `main`, nightly and by hand, compare the
+  two builds' archives. CI's guest job also runs the built image with `scripts/check-prover-image.sh`.
+  `release-build.yaml` writes the configurations and manifests into the `release` artifact with
+  `scripts/release-files.py`. It also writes the release notes there. The manifests pin the guest's program hash, its
+  ELF's SHA-256 and the prover image's digest in `[guest]` (`engine_verify::release::Guest`). On a tag only, the
+  `publish` job of `release.yaml` attests every file with `actions/attest-build-provenance` and creates the draft
+  release the owner publishes. That job is the only one
+  holding `contents: write`, `id-token: write` and `attestations: write`. A rerun completes the draft, and the job
+  fails rather than change a published release. A tag runs its own commit's `release.yaml`, so the owner-only tag
+  ruleset is what limits who can attest a release. The image README's Release
   section and `ops/runbooks/deploy-and-rollback.md` give the procedure.
 - **agents/** — this index, `rules/`, and `skills/` (incl. `skills/vendor/` pull-on-demand
   packs); root `AGENTS.md` / `CLAUDE.md` symlink to `agents/AGENTS.md`.
@@ -2890,7 +2903,9 @@ an index: load only the rule whose hint matches the current action.
   `command-line.md`, the options of the `engine` subcommands that need more than a line (`run` and
   its metrics, `replay`, `carry`, `flow-report`, `exit-proof`, `admin`), which `crates/node/README.md`
   links; keep it in step with the commands' arguments in `crates/node/src/main.rs`, `carry/`,
-  `flow_report/`, `exit/` and `admin/`.
+  `flow_report/`, `exit/` and `admin/`. `proving.md` shows a watcher how to check the prover image a
+  release publishes, copy it to a registry and prove a step with it. Keep it in step with
+  `guest/image/Dockerfile`, `scripts/build-prover-image.sh` and `engine-guest prove`.
 - **SECURITY.md** — the security policy: the private reporting channels, response times,
   containment, coordinated disclosure, safe harbour, the scope table, the findings that matter
   most, the operator-key rule, out of scope, what counts as a new finding, supported versions and
@@ -3047,6 +3062,11 @@ Run from the repo root:
   its step natively: `cargo test -p engine-core --lib guest` and `cargo test -p engine-core --test guest`; its lockfile:
   `scripts/check-guest-deps.sh`; its dev scenario: `./scripts/dev-guest.sh` (`GUEST_PROVE=0` on a machine with less than
   about 28 GiB of memory, which runs every input in SP1's executor and proves none)
+- The prover image (`docs/proving.md`): `scripts/build-prover-image.sh <guest-elf> <out-dir>` builds it from the
+  committed tree and the guest that `scripts/build-guest.sh` writes, and prints its digest. It needs Docker with buildx,
+  git and jq. It compiles the host tool inside the build, so run it through the build slot.
+  `scripts/check-prover-image.sh <guest-dir> <inputs-dir>` runs the built image on step inputs and needs Docker and
+  xxd
 - The guest's per-step budget (`guest/README.md`): `scripts/guest-budget.sh [out dir]` on the SEV-SNP host builds the guest, writes the
   inputs with `cargo test --release -p engine-core --test guest_budget -- --ignored --nocapture` (`GUEST_BUDGET_DIR`,
   `GUEST_BUDGET_ACCOUNTS`, `GUEST_BUDGET_SCALE`), executes and proves each, and prints a table against the budget

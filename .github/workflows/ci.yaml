@@ -1505,8 +1505,9 @@ jobs:
   # Builds the replay dispute's SP1 guest and its program hash through the action the release's builds also use,
   # checks the guest's workspaces' formatting and lints its host, writes the guest's input for the first micro-step of
   # each kind of the latest reference log, from V116 on, beside the statement each must make, computed natively, and
-  # runs the guest on each in SP1's executor, which must commit that statement. It then runs the guest's dev scenario,
-  # proving nothing. A pull request and a merge group build it once; a push to main, the nightly run and a manual run
+  # runs the guest on each in SP1's executor, which must commit that statement. The action also builds the prover
+  # image in Docker, and the job runs that image on the same inputs. It then runs the guest's dev scenario, proving
+  # nothing. A pull request and a merge group build it once; a push to main, the nightly run and a manual run
   # build it twice, the second from another checkout path, and `guest-compare` fails if the two differ.
   guest:
     name: guest (${{ matrix.run }})
@@ -1559,6 +1560,11 @@ jobs:
       - name: Run the guest on each input
         if: matrix.run == 'first'
         run: target/guest-host/release/engine-guest execute out/guest/engine-guest out/guest-inputs/*.input
+      # The job runs the prover image that the build-guest action built on the same inputs. It checks the image's
+      # program hash, runs each input in the image's executor, and checks the image's two rejections before proving.
+      - name: Run the prover image on each input
+        if: matrix.run == 'first'
+        run: ./scripts/check-prover-image.sh out/guest out/guest-inputs
       # A CI runner's memory holds no compressed proof, so the scenario runs every input in SP1's executor and proves
       # none.
       - name: Run the guest dev scenario
@@ -1620,10 +1626,12 @@ jobs:
         if: matrix.run == 'first'
         run: |
           set -euo pipefail
-          # The guest builds in its own job; a stand-in ELF and program hash take their place here.
+          # The guest and the prover image build in their own job; a stand-in ELF, program hash and image digest take
+          # their place here.
           printf 'a stand-in for the guest' > "$RUNNER_TEMP/engine-guest"
           python3 -I scripts/release-files.py --guest "$RUNNER_TEMP/engine-guest" \
-            --guest-program "0x$(printf '%064x' 1)" ci out/image/measurement.json out/release-files
+            --guest-program "0x$(printf '%064x' 1)" --prover-image "sha256:$(printf '%064x' 2)" \
+            ci out/image/measurement.json out/release-files
           while read -r _ file; do
             [[ ! -e "out/release-files/$file" ]] || { echo "::error::the release's files and the image both write $file"; exit 1; }
           done < out/image/SHA256SUMS

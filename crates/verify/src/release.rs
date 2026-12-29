@@ -37,6 +37,7 @@ pub const MANIFEST_FORMAT: i64 = 2;
 /// [guest]                  # the release's replay dispute guest
 /// program = "0x…"          # its SP1 program hash, which the timelock records for the release
 /// elf_sha256 = "0x…"       # the SHA-256 of its ELF
+/// prover_image = "sha256:…" # the digest of the prover image that holds it
 /// ```
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -66,8 +67,9 @@ pub struct ReleaseManifest {
     pub guest: Option<Guest>,
 }
 
-/// A release's replay dispute guest: its program hash, which a proof about a checkpoint the release made must be of,
-/// and its ELF's SHA-256.
+/// A release's replay dispute guest, as the release manifest's `[guest]` table records it. A proof about a checkpoint
+/// that the release made must be of the program that `program` identifies. The prover image that `prover_image`
+/// identifies holds the guest and proves with it.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Guest {
@@ -75,6 +77,10 @@ pub struct Guest {
     pub program: [u8; 32],
     #[serde(deserialize_with = "deserialize_hash32")]
     pub elf_sha256: [u8; 32],
+    /// The SHA-256 of the prover image's OCI manifest, written `sha256:<hex>`, the form in which a registry
+    /// identifies an image by its digest.
+    #[serde(deserialize_with = "deserialize_image_digest")]
+    pub prover_image: [u8; 32],
 }
 
 /// The lowest security-version levels a reported TCB must carry, per component.
@@ -170,6 +176,21 @@ where
     bytes.try_into().map_err(|_| serde::de::Error::custom("a hash must be 32 bytes"))
 }
 
+/// Reads an image digest written `sha256:` followed by 32 bytes of hex.
+/// Error cases:
+/// - the text does not start with `sha256:`
+/// - the rest is not hex, or is not 32 bytes
+fn deserialize_image_digest<'de, D>(deserializer: D) -> Result<[u8; 32], D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let text = String::deserialize(deserializer)?;
+    let hex =
+        text.strip_prefix("sha256:").ok_or_else(|| serde::de::Error::custom("an image digest starts with sha256:"))?;
+    let bytes = hex::decode(hex).map_err(serde::de::Error::custom)?;
+    bytes.try_into().map_err(|_| serde::de::Error::custom("an image digest must be 32 bytes"))
+}
+
 fn deserialize_config_hashes<'de, D>(deserializer: D) -> Result<BTreeMap<String, [u8; 32]>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -209,6 +230,7 @@ minimum_tcb = { boot_loader = 0, tee = 0, snp = 8, microcode = 115 }
 [guest]
 program = "0x1111111111111111111111111111111111111111111111111111111111111111"
 elf_sha256 = "0x2222222222222222222222222222222222222222222222222222222222222222"
+prover_image = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
 "#;
 
     fn parsed() -> ReleaseManifest {
@@ -228,7 +250,8 @@ elf_sha256 = "0x2222222222222222222222222222222222222222222222222222222222222222
         assert_eq!(siena.minimum_tcb, MinimumTcb { boot_loader: 0, tee: 0, snp: 8, microcode: 115 });
         assert_eq!(manifest.config_name(&[0xaa; 32]), Some("node.toml"));
         assert_eq!(manifest.config_name(&[0xbb; 32]), None);
-        assert_eq!(manifest.guest, Some(Guest { program: [0x11; 32], elf_sha256: [0x22; 32] }));
+        let guest = Guest { program: [0x11; 32], elf_sha256: [0x22; 32], prover_image: [0x33; 32] };
+        assert_eq!(manifest.guest, Some(guest));
         let before_guests = MANIFEST.split("\n[guest]").next().unwrap();
         assert_eq!(toml::from_str::<ReleaseManifest>(before_guests).unwrap().guest, None, "a release before guests");
     }
@@ -245,6 +268,9 @@ elf_sha256 = "0x2222222222222222222222222222222222222222222222222222222222222222
         let bad_features = MANIFEST.replacen("guest_features = \"0x201\"", "guest_features = \"0xsecure\"", 1);
         let short_program = MANIFEST.replacen("program = \"0x11", "program = \"0x", 1);
         let extra_guest_key = MANIFEST.replacen("elf_sha256 =", "version = 1\nelf_sha256 =", 1);
+        let no_image = MANIFEST.replacen(&format!("prover_image = \"sha256:{}\"\n", "3".repeat(64)), "", 1);
+        let image_as_hex = MANIFEST.replacen("prover_image = \"sha256:", "prover_image = \"0x", 1);
+        let short_image = MANIFEST.replacen("prover_image = \"sha256:33", "prover_image = \"sha256:", 1);
         for manifest in [
             long_digest.as_str(),
             bad_policy.as_str(),
@@ -256,6 +282,9 @@ elf_sha256 = "0x2222222222222222222222222222222222222222222222222222222222222222
             bad_features.as_str(),
             short_program.as_str(),
             extra_guest_key.as_str(),
+            no_image.as_str(),
+            image_as_hex.as_str(),
+            short_image.as_str(),
         ] {
             assert!(toml::from_str::<ReleaseManifest>(manifest).is_err(), "accepted {manifest}");
         }
