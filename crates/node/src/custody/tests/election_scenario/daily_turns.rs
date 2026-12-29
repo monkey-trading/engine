@@ -53,7 +53,7 @@ use load::Client;
 use payouts::Leg;
 use seat::{Holder, Member};
 use seeds::Seeds;
-use switch::{Members, Switched, switch};
+use switch::{Members, Switched, held_to_bar, switch};
 
 sol! {
     struct Turn { address candidate; uint16 position; uint8 reason; uint32 setId; uint64 generation; uint64 prior; bytes32 seed; address source; }
@@ -82,7 +82,8 @@ const TURNS: u64 = 5;
 const DAY_SECS: u64 = 86_400;
 /// The most wall time a switch may take, from the incumbent's last command to the member's
 /// `TurnTaken`: about twice the longest window measured, rounded up: 0.085 to 0.22 s on a
-/// development machine, 0.21 to 0.41 s on a CI runner. The member's full-replay counter, checked
+/// development machine, 0.21 to 0.41 s on a CI runner. CI scales it to the runner's speed
+/// (`ENGINE_BENCH_SCALE_TO_RUNNER`, `common::rerun`), and a breach names the window's parts. The member's full-replay counter, checked
 /// at each switch, is the guard against a replay inside the window. The members run without
 /// `[log_heads]`, so the window holds none of the latest assignment reads a production handover makes
 /// after the stop, the holder's and the successor's: a deployment's switch budget, from which the take
@@ -295,7 +296,7 @@ async fn scenario() {
             );
             None
         } else {
-            let Switched { holder: next, head, scheduled, sealed, window, turn_taken, moved: (bytes, entries, whole) } =
+            let Switched { holder: next, head, scheduled, sealed, turn_taken, parts, moved: (bytes, entries, whole) } =
                 switch(&chain, &members, holder, member, clock.clone(), &mut shared).await;
             let taking = turn_taken.saturating_duration_since(crossed);
             holder = next;
@@ -311,7 +312,8 @@ async fn scenario() {
             let source = scheduled.source.as_ref().map(|source| source.candidate);
             assert_eq!((scheduled.turn, source), (turn, Some(incumbent_account)), "turn {turn}: the handover source");
             assert_eq!(sealed, (members[member].release(), generation));
-            assert!(window <= SWITCH_BUDGET, "turn {turn}: the switch took {window:?}, over {SWITCH_BUDGET:?}");
+            let bar = held_to_bar(parts, SWITCH_BUDGET, crate::common::rerun::runner_permille())
+                .unwrap_or_else(|breach| panic!("turn {turn}: {breach}"));
             assert!(taking <= TAKE_BUDGET, "turn {turn}: TurnTaken came {taking:?} after the boundary");
             assert_eq!(
                 office(&holder.node).await.0,
@@ -325,9 +327,11 @@ async fn scenario() {
                 named(incumbent)
             );
             println!(
-                "PASS: turn {turn}: the switch window was {:.3} s (budget {:.1} s), TurnTaken {:.3} s after the boundary (budget {:.1} s), the tail {bytes} bytes in {entries} entries of a {whole}-byte log, with no whole-log replay, orders placed and cancelled on both sides of it, and {} follows {}",
-                window.as_secs_f64(),
+                "PASS: turn {turn}: the switch window was {:.3} s (bar {:.3} s, the {:.1} s budget at runner scale {}), TurnTaken {:.3} s after the boundary (budget {:.1} s), the tail {bytes} bytes in {entries} entries of a {whole}-byte log, with no whole-log replay, orders placed and cancelled on both sides of it, and {} follows {}",
+                parts.window.as_secs_f64(),
+                bar.as_secs_f64(),
                 SWITCH_BUDGET.as_secs_f64(),
+                crate::common::rerun::scale(),
                 taking.as_secs_f64(),
                 TAKE_BUDGET.as_secs_f64(),
                 named(incumbent),
