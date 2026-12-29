@@ -794,11 +794,13 @@ Fund the account with ether for gas, and with 240,000 USDC for each game that it
 That covers the replay bond, at most 200,000 USDC, and the availability bond that a request for the
 game's instruction deposits, at most 40,000 USDC.
 
-Keep the key file readable by the watcher alone. The watcher never logs it. Use an account apart
-from the `[prove]` and `[availability.challenger]` accounts, and from the staker's account that
-`engine vote` sends from, because two senders at one account take each other's nonces. A
-configuration that shares a key between two of them does not load, and the voter refuses to start
-on the staker's.
+Keep the key file readable by the watcher alone. The watcher never logs it. Two senders at one
+account take each other's nonces, so use an account of its own:
+
+- The account must differ from the `[prove]` and `[availability.challenger]` accounts. The watcher
+  refuses to start when two of its sections name one account.
+- The account must also differ from the staker's account that `engine vote` sends from. The voter
+  refuses to start when its account is one that the watcher sends from.
 
 The bond escrow and the game each credit what they pay the account. The watcher does not pay its
 credits out. Anyone pays a credit out with `claim(<account>)` on the contract that holds it.
