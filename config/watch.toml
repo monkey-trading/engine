@@ -150,3 +150,30 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # base_url = "https://data.alpaca.markets"
 # key_id_file = "data/alpaca-key-id"
 # secret_key_file = "data/alpaca-secret-key"
+
+# The check of every venue quote the log holds: the watcher opens the connections the release's node config names
+# itself and records each source's books, checks each quote against that record by the `PriceVote` contract's rule
+# set in force, again on the venue's published history, and pages `watch_quote_false` for a quote outside both; with
+# `[quotes.challenger]` it also challenges that quote. Optional, and absent here; uncomment it with the deployment's
+# values.
+# [quotes]
+# The deployment's `PriceVote` contract.
+# price_vote = "0x0000000000000000000000000000000000000000"
+# The release's node config, as the release wrote it: the watcher opens its `[feeds.venues]` connections and lists its
+# `[genesis]` markets. Only those sections are read.
+# node_config = "config/release/production.toml"
+# How long each source's books are kept: at least ten minutes. Default "2h".
+# retention = "2h"
+# The watcher's own vendor keys, each a file, under the secret name the node config's connection names. A connection
+# whose key is not given is not opened.
+# [quotes.keys]
+# massive_api_key = "data/massive.key"
+# The venues whose published history a quote outside the record is checked on, each at its REST API's origin.
+# [quotes.sources.coinbase]
+# base_url = "https://api.coinbase.com"
+# [quotes.sources.kraken]
+# base_url = "https://api.kraken.com"
+# [quotes.challenger]
+# A file holding the challenger's private key in hex, funded with ether for gas and USDC for the price bond: an account
+# apart from every other account the watcher and the voter send from, which the watcher refuses to share.
+# key_file = "data/quote-challenger.key"

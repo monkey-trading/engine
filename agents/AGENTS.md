@@ -1438,8 +1438,22 @@ an index: load only the rule whose hint matches the current action.
   challenge unanswered at the deadline and closing it once another dispute struck the checkpoint, and after an answer
   challenging nothing more until its copy moves unless the copy holds the answered range, every challenge read again
   until two hours past its deadline, a start refused on a challenger account that is `[prove]`'s
-  (`watch/availability/`); `ops/runbooks/watcher.md`, and its replay pace on the launch book in
-  `sequencer/recovery_scale/watch_bench.rs`.
+  (`watch/availability/`); with `[quotes]` (#1697, `watch/quotes/`) it checks every venue quote the log holds: it opens
+  the connections the release's node config (`quotes.node_config`) names with the node's own feed code, keyless for the
+  crypto venues and with its own vendor keys (`[quotes.keys]`, by the node config's secret names) for the rest, each
+  feeding a private V23 engine listing the config's genesis markets and the copy's later listings, whose quotes it
+  records by venue time as each second's lowest, highest and last mid for `retention` (`recorder/`, `record.rs`); it
+  reads each `Prices` command of its checked copy from the copy's end at its start (`tail.rs`), and once a quote's window
+  of `PriceVote`'s rule set in force has closed compares it with the record's range by the market's asset class's
+  tolerance, counting each checked quote's distance from the record's book at its time (`check.rs`, metrics
+  `engine_watch_quote*`, `metrics/watch_quotes.rs`); a quote outside is checked again on the venue's published history
+  through `engine vote`'s adapters once the agreed block passes the window by `PUBLICATION_MARGIN_MS`, kept in
+  `quotes.json` until then, and one outside both pages Critical `watch_quote_false` and, with `[quotes.challenger]`, is
+  challenged on `PriceVote` in the first checkpoint the vault holds over it, the bond approved to the vote, Warning
+  `watch_quote_challenge_refused` for a challenge the chain would refuse (`challenge.rs`); a source it does not record
+  pages Warning `watch_source_unchecked`; its dev scenario is `scripts/dev-watch-quotes.sh`
+  (`custody/tests/election_scenario/price_vote/watched.rs`, run in the daily rotation job); `ops/runbooks/watcher.md`,
+  and its replay pace on the launch book in `sequencer/recovery_scale/watch_bench.rs`.
   `engine vote` (`vote/`, #1696) is a staker's voter in `PriceVote`'s challenges, a process of its own on the watcher's
   config (`[vote]`, which both processes check at load and only it acts on) and outside the enclave: at one agreed
   block a poll (`vote/chain.rs`, `custody/watch_reader/vote.rs`) it decides each open challenge from the watcher's
@@ -2524,7 +2538,12 @@ an index: load only the rule whose hint matches the current action.
   `[prove]` over a copy of the node's log warns `watch_balance_low` until funded, keeps the head `LogHeads` holds,
   commits against a checkpoint forged with epoch 2's key in the block after its posting and strikes in the block
   after that, the vault strikes and pauses, a copier of the submitted proof is paid nothing, and the watcher's
-  recipient holds the member's whole self-bond once the window has passed;
+  recipient holds the member's whole self-bond once the window has passed; then the quote leg, `dev-watch-quotes.sh`,
+  the engine-node lib test `price_vote/watched.rs` on the price vote scenario's stage: a dev node priced through its
+  real feed from a loopback Kraken stand-in and a watcher with `[quotes]` recording the same venue on a connection of its
+  own; a `Prices` command from an unlisted source refused, `WATCH_HONEST_MINUTES` (60, CI 3) of honest flow raising
+  nothing, then a book 40 bps off fed to the node alone, the watcher paging `watch_quote_false` and challenging the
+  logged quote, and the stakers upholding it, striking the checkpoint's epoch;
   `dev-input-proofs.sh`, the engine-node lib test `custody/tests/election_scenario/inputs.rs`, each leg on an Anvil of
   its own whose vault names `InputProof` (the scenario chain's, at the least lag, an hour) beside `FaultProof`: a node
   whose mock enclave signs counts its inputs and posts checkpoints, and with the custody quorum's proxies paused
@@ -3117,7 +3136,8 @@ Run from the repo root:
   `production` build); its dev scenario: `./scripts/dev-watch.sh` (Anvil, Forge and installed Soldeer
   dependencies; a dev node under trading load, then the watcher's legs through two restarts and a false checkpoint,
   its page bounded by the next block and a poll, and the proof leg, `./scripts/dev-watch-proves.sh`, which also
-  runs alone), its input proofs' dev scenario: `./scripts/dev-input-proofs.sh` (Anvil, Forge, Python 3 and installed
+  runs alone, and the quote leg, `./scripts/dev-watch-quotes.sh`, which also runs alone, `WATCH_HONEST_MINUTES`
+  setting its honest run), its input proofs' dev scenario: `./scripts/dev-input-proofs.sh` (Anvil, Forge, Python 3 and installed
   Soldeer dependencies; four Anvil chains, three false checkpoints proven and an honest reorganisation proving
   nothing), and its
   replay pace on the launch book: `REPLAY_BENCH_DIR=<dir> cargo test -p engine-node --lib
