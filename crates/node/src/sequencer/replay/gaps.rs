@@ -229,7 +229,8 @@ impl Replay {
     /// It is a prefix point, the checkpoint a later one may name as its parent and a typed payout may prove against,
     /// held to the vault's record at its seq where the replay has one (`set_authorities`).
     /// Error cases:
-    /// - no root was noted at `at`, or the vault's record there holds another root
+    /// - no root was noted at `at`, the replay is not at `at` (`proved_here`), or the vault's record there holds
+    ///   another root
     pub(super) fn restarted_at(&mut self, at: u64) -> anyhow::Result<()> {
         let root = self.gaps.edge.take().filter(|(seq, _)| *seq == at).map(|(_, root)| root);
         let root = root.with_context(|| format!("no root was noted at the gap's edge at seq {at}"))?;

@@ -21,27 +21,20 @@ const DOMAIN: CheckpointDomain = CheckpointDomain { chain_id: 31_337, vault: Acc
 async fn a_checkpoint_a_gaps_edge_proved_on_a_counted_log_is_held_to_the_digest_the_replay_took() {
     let operator = scratch_dir("audit-gap-counted-operator");
     let node = TestSequencer::start(&operator, 1024);
-    let counted_from = node.next_seq().await;
-    node.count_inputs().await;
-    for _ in 0..24 {
-        node.submit(Command::Tick).await;
-    }
+    let (_, before, lacked) = node.count_moving_inputs().await;
     node.stop().await;
     let entries = log_entries(&operator);
-    // The first two checkpoints once the counters are recorded, with a command after the second.
-    let counted: Vec<u64> = entries
-        .iter()
-        .filter_map(|entry| match entry {
-            LogEntry::Checkpoint(cp) if cp.seq >= counted_from => Some(cp.seq),
-            _ => None,
-        })
-        .collect();
-    let (before, lacked) = (counted[0], counted[1]);
     // The digest a whole replay of the log holds at the second checkpoint's entry.
     let signer = AccountId(EnclaveKey::test_key().address());
     let whole = Follower::open(&operator, SEGMENT_COMMANDS, DOMAIN, signer, [signer].into(), None, |_| {}).unwrap();
     let digest = whole.replica().inputs_at(lacked).expect("the digest at the checkpoint entry");
     assert!(!digest.is_zero(), "the counters are recorded, so the digest is not zero");
+    // The vault's counter has counted the first deposit by the lacked checkpoint, and the second right after it, so
+    // its counters differ from the next checkpoint's.
+    let counters = whole.replica().counters_at(lacked).expect("the counters at the checkpoint entry");
+    assert_eq!(counters[0].count, 1);
+    let later = checkpoint_after(&entries, lacked);
+    assert_eq!(whole.replica().counters_at(later).expect("the next checkpoint's counters")[0].count, 2);
     drop(whole);
     let tip = entries.iter().rev().find_map(|entry| match entry {
         LogEntry::Command(command) => Some(command.sequenced.seq),
@@ -84,6 +77,7 @@ async fn a_checkpoint_a_gaps_edge_proved_on_a_counted_log_is_held_to_the_digest_
     assert_eq!(replayed.gaps[0].checkpoints, [lacked], "the edge proved the withheld checkpoint");
     let proved = *replayed.proved.iter().find(|proved| proved.seq == lacked).expect("proved");
     assert_eq!(proved.inputs, digest, "the digest a whole replay holds there");
+    assert_eq!(proved.counters, counters, "and the counters behind it, which move after the lacked checkpoint");
 
     // The vault's record of it: refused with a digest of zero, and matched with the one the replay took.
     let mut chain = Fixture::new("audit-gap-counted-chain").chain;
@@ -106,4 +100,15 @@ async fn a_checkpoint_a_gaps_edge_proved_on_a_counted_log_is_held_to_the_digest_
     chain.stored.lock().unwrap().insert(lacked, record(proved.inputs));
     let report = crate::replay_audit::stored::check(&path, &chain, &replayed.proved).await;
     assert!(report.expect("the record of the digest the replay took").matched >= 1);
+}
+
+/// The seq of the first checkpoint entry after `seq`.
+fn checkpoint_after(entries: &[LogEntry], seq: u64) -> u64 {
+    entries
+        .iter()
+        .find_map(|entry| match entry {
+            LogEntry::Checkpoint(cp) if cp.seq > seq => Some(cp.seq),
+            _ => None,
+        })
+        .expect("a checkpoint after the lacked one")
 }
