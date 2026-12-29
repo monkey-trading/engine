@@ -756,12 +756,20 @@ The second check makes a false challenge less likely, but it cannot make a chall
 
 - A challenge names the checkpoint that covers the quote. That is a checkpoint the vault holds
   whose range of commands includes the quote's. The watcher's own check of checkpoints must also
-  have found that checkpoint's root to be its copy's root at that `seq`. The watcher therefore never
-  challenges a quote in a checkpoint over another history.
-- The watcher keeps each checkpoint that its check has agreed for a day, or until the checkpoint's
-  challenge window has passed. A quote found false after its checkpoint left the chain's recent
-  events can still be challenged in it.
-- The watcher sends at most one challenge in each poll.
+  have found that checkpoint's root and command prefix to be its copy's at that `seq`. The watcher
+  therefore never challenges a quote in a checkpoint over another history.
+- A checkpoint whose entry the copy lacks, which raises `watch_checkpoint_unauthenticated`, still
+  counts when its root and prefix match.
+- The watcher keeps each checkpoint that its check has agreed in `<data_dir>/judged.json`, for a
+  day or until the checkpoint's challenge window has passed. It writes the file before it records
+  that its walk of the chain has passed the checkpoint. A quote found false after its checkpoint
+  left the chain's recent events can therefore still be challenged in it.
+- Just before it sends a challenge, the watcher reads the current rule set and the covering
+  checkpoint again at the latest block. If either has changed since the quote was judged, it sends
+  nothing, and judges the quote again at the next poll.
+- The watcher sends at most one challenge in each poll. A challenge whose landing cannot be read is
+  counted as sent, and the watcher waits ten minutes for it to show on chain before it sends
+  another.
 - While one challenge of a checkpoint is open, the other false quotes in that checkpoint wait. One
   upheld challenge strikes the checkpoint, so a second challenge of it is not needed.
 - When no checkpoint has covered a false quote for an hour, the watcher writes a warning to its
@@ -769,10 +777,17 @@ The second check makes a false challenge less likely, but it cannot make a chall
 - After the chain shows a challenge, the watcher follows it for an hour of the chain's time. If a
   reorganisation of the chain undoes the challenge, the watcher pages the quote again and
   challenges it again.
-- The watcher keeps the quotes that wait for their second check in `<data_dir>/quotes.json`, with
-  the checkpoints it has agreed. The file also records whether each quote was paged or challenged.
-  After a restart, the watcher checks each kept quote again and challenges no quote a second time.
-  It pages the false quotes again, which the alert routing counts as the same episode.
+- A vote that ends without deciding the quote, inconclusive or closed, ends the watcher's work on
+  it. The watcher lets the quote go after an hour and does not challenge it again.
+- The watcher lets a false quote go once a checkpoint that the vault holds over it is past its
+  challenge window, whether or not the watcher agreed that checkpoint.
+- The watcher keeps the quotes that wait for their second check in `<data_dir>/quotes.json`. The
+  file also records whether each quote was paged or challenged. After a restart, the watcher checks
+  each kept quote again and challenges no quote a second time. It pages the false quotes again,
+  which the alert routing counts as the same episode.
+- At its first poll after a start, the watcher resolves the quote alerts of every market and source
+  that has no false quote. A resolution that the earlier run logged and the alert routing never
+  received is then logged again. A resolution of an alert that is not open pages nothing.
 
 **What the watcher cannot check.**
 
@@ -1332,8 +1347,8 @@ config has a `[quotes.challenger]` section, the watcher challenges each quote on
 
 The watcher raises the alert at every poll while one such quote is neither challenged nor let go.
 The alert resolves once the chain shows each of them challenged, from any account. A quote also
-stops counting once the checkpoint that covers it is past its challenge window, and once the
-watcher's copy no longer holds it.
+stops counting once a checkpoint that the vault holds over it is past its challenge window, and
+once the watcher's copy no longer holds it.
 
 Set the variables for the commands below. Run the `cast` calls from any host with an RPC provider
 for the deployment's chain:

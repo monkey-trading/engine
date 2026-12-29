@@ -1459,15 +1459,20 @@ an index: load only the rule whose hint matches the current action.
   keeps its asset class, is judged again from its record and history when the current rule set changes, and is checked
   again on the venue's published history through `engine vote`'s adapters once the agreed block passes the window by
   `PUBLICATION_MARGIN_MS`, at most four histories a poll, read at once under one 30 s deadline, the one tried longest ago
-  first (`checker/history.rs`); a suspect is covered only by a checkpoint whose seq and root the watcher's judge found
-  matching its copy, the judge's agreements kept in `quotes.json` for a day or until the checkpoint settles
-  (`checker/agreed.rs`, `judge.rs`), with each suspect's course; one outside both, once the checked copy is read again
-  at its seq (and again whenever the copy is checked afresh, `checker/copied.rs`), is false, and the false suspects of
-  each market and source page one Critical `watch_quote_false` at every poll until each is challenged or let go and,
-  with `[quotes.challenger]`, an account of its own that the voter also refuses, each is challenged on `PriceVote` in
-  its covering checkpoint, the bond approved to the vote, at most one challenge's transactions a poll and none while
-  another challenge of the checkpoint is open, followed for an hour once the chain shows it and challenged again if a
-  reorganisation undoes it, Warning `watch_quote_challenge_refused` by market and source while the chain would refuse
+  first (`checker/history.rs`); a suspect is covered only by a checkpoint whose seq, root and command prefix the
+  watcher's judge found matching its copy (`Fields::Unauthenticated` counting), the judge's agreements and differing
+  postings kept in `judged.json`, written within the judge's poll before `state.json`, for a day or until the
+  checkpoint settles (`quotes/judged.rs`, `checker/agreed.rs`, `judge.rs`), each suspect's course in `quotes.json`, and
+  a suspect let go once any checkpoint the store holds over it settles; one outside both, once the checked copy is
+  read again at its seq (and again whenever the copy is checked afresh, `checker/copied.rs`), is false, and the false
+  suspects of each market and source page one Critical `watch_quote_false` at every poll until each is challenged or
+  let go, a start resolving every declared market and source's quote alerts not open; with `[quotes.challenger]`, an
+  account of its own that the voter also refuses, each is challenged on `PriceVote` in its covering checkpoint, the
+  bond approved to the vote, the rule set and the checkpoint read again at the latest block before the send and
+  nothing sent where either changed, at most one challenge's transactions a poll and none while another challenge of
+  the checkpoint is open, a send whose landing is not read counted and waited for ten minutes, followed for an hour
+  once the chain shows it, ended by a vote that resolves or closes it (its id kept), and challenged again only if a
+  reorganisation undoes it; Warning `watch_quote_challenge_refused` by market and source while the chain would refuse
   it (`challenge.rs`, `alerts.rs`); a source it does not record pages Warning `watch_source_unchecked`; its dev scenario is `scripts/dev-watch-quotes.sh`
   (`custody/tests/election_scenario/price_vote/watched.rs`, run in the daily rotation job); `ops/runbooks/watcher.md`,
   and its replay pace on the launch book in `sequencer/recovery_scale/watch_bench.rs`.
