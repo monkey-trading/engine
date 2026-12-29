@@ -370,7 +370,7 @@ merges.
 
 - Format Rust code with `cargo fmt`, and keep
   `cargo clippy --workspace --all-targets -- -D warnings` free of warnings. Test the crates you
-  change, and keep each Rust file within 500 lines.
+  change, and keep each Rust file within 500 code lines. Comment lines do not count.
 - `engine-core` must stay deterministic. A change to its rules, state or events ships as a new
   protocol version, as [Adding a protocol version](crates/core/README.md#adding-a-protocol-version)
   describes.

@@ -7,8 +7,9 @@ NatSpec and comments, TypeScript TSDoc and comments, and shell, Python and TOML 
 understands on one reading. Brief means saying less, never compressing.
 
 - Every sentence follows [plain-writing](plain-writing.md).
-- A module's documentation says what the module is responsible for, why it exists, how it works, the
-  protocol versions its rules apply to, and what it leaves to other modules.
+- A module's documentation says what the module is responsible for, why it exists, how it works, and what it
+  leaves to other modules. Where it matters, the documentation also names the protocol versions that its rules
+  apply to.
 - A function's documentation starts with what it returns or does. One sentence follows for each condition or
   edge case, then the reason when the code cannot show it.
 - A field's documentation says what the value represents, its unit and its special values. A constant's

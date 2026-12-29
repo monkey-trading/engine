@@ -7,10 +7,11 @@ multi-agent reviewer. Grade each finding by its impact; confidence is a separate
   safety or process rule.
 - **High** — wrong behavior on a realistic path, a silent failure, a lost or duplicated effect
   after a restart, an unsafe rollout, or a violation of a safety or process rule.
-- **Medium** — wrong behavior on an edge path, an untested changed branch, a test that does not
-  test what it claims, a failure path nobody would notice, a passage of a public page that breaks
+- **Medium** — wrong behavior on an edge path, an untested changed branch, a test that does not test what it
+  claims, a failure path nobody would notice, a passage of a public page that breaks
   [readme-writing](../../readme-writing/SKILL.md), or a passage of any text that
-  [plain-writing](../../../rules/plain-writing.md) covers and that breaks it (below).
+  [plain-writing](../../../rules/plain-writing.md) covers and that breaks plain-writing. A paragraph after
+  this list says how such a passage is graded.
 - **Low** — maintainability or consistency cost with no behavior impact.
 - **Nit** — style or wording that neither readme-writing nor plain-writing covers.
 

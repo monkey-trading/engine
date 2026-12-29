@@ -1,8 +1,8 @@
 # Plain writing
 
 Load before writing or reviewing any text an engineer reads. That covers code comments and documentation in
-code, issues and issue comments, pull request titles and descriptions, commit messages, review comments and
-replies, the agent index, and the agent rules and skills. Public pages follow
+code, issues and issue comments, pull request titles and descriptions, commit messages, and review comments
+and replies. The standard also covers the agent index, and the agent rules and skills. Public pages follow
 [readme-writing](../skills/readme-writing/SKILL.md).
 
 **Rule**: write complete, plain sentences that a maintainer new to the code understands on one reading,
@@ -108,9 +108,9 @@ the type represents. It may open with a noun phrase, by the rule in
 
 ### Fields and constants
 
-- **A field's or a constant's documentation may open with a noun phrase.** The phrase says what one value
-  represents and ends with a full stop: "The equity an account needs to keep a position through a market's
-  weekend gap." Everything after the phrase is complete sentences.
+- **A field's, a constant's or a type's documentation may open with a noun phrase.** The phrase says what one
+  value represents and ends with a full stop: "The equity an account needs to keep a position through a
+  market's weekend gap." Everything after the phrase is complete sentences.
 - **A field's documentation** says what the value represents, its unit, its special values, and when it
   changes.
 - **A constant's documentation** says what it limits or sets, its value in words, and why it has that value.
@@ -259,7 +259,8 @@ the context it needs.
 4. **What to build,** or **Fix** for a bug, lists the work. Each item is one or more complete sentences.
 5. **Acceptance** lists checkable statements, each with its numbers and units.
 6. **Related** names other issues, each with a few words on what it is: "#2239 (the guest's cycle budget)".
-   A blocking issue also gets its `Blocked by #<n>` line, as `agent-plan-feature` requires.
+   When another issue blocks this one, this issue's body also carries a `Blocked by #<n>` line that names the
+   blocker, as `agent-plan-feature` requires.
 
 A feature issue keeps the sections `agent-plan-feature` requires, and a review-loop bug keeps the format
 `agent-code-review` requires. A decision or evidence issue keeps the `Decision: …` or `Evidence: …` title that
@@ -342,8 +343,8 @@ It is not a second copy of the module documentation.
 
 - **A Structure entry** says what the directory is for, the conventions that span it, and where its detail
   is. A crate's entry points to the crate's README and its Layout table rather than repeating them.
-- **A rule, a limit or a protocol version** belongs in the module documentation of the code that implements
-  it. The index names the module.
+- **A Structure entry states no rule, limit or protocol version.** Those belong in the module documentation of
+  the code that implements them. The index names the module.
 - **An entry stays under about 40 lines.** Past that, it is documenting modules.
 - **The Commands section** gives each command with one sentence on what it does and one on what it needs.
 - **The index carries no issue numbers and no history.**

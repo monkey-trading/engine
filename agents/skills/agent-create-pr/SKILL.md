@@ -85,13 +85,13 @@ checklist, no restatement of the diff. There is one exception. A PR that changes
 commands its author ran, after the bullets and before the issue line, as
 [readme-writing](../readme-writing/SKILL.md#commands) asks.
 
-- **Overview** — one to three short paragraphs on *why*: the problem, why it matters, and the
-  constraint that shapes the design, in the present tense. Drop it when the bullets already carry the
-  whole story.
-- **Bullets** — one logical change each, in one to four complete sentences. A bullet leads with the
-  behaviour, then names the module or file, and nests its cases as a list. Anything the diff cannot show
-  gets its own bullet: a required env or secret change, an ordering constraint against another PR or a
-  deploy, a manual step.
+- **Overview** — The overview is one to three short paragraphs on *why*. It states the problem, why it
+  matters, and the constraint that shapes the design, in the present tense. Drop it when the bullets already
+  carry the whole story.
+- **Bullets** — Each bullet holds one logical change, in one to four complete sentences. A bullet leads with
+  the behaviour, then names the module or file, and nests its cases as a list. A bullet also gives the reason
+  for its change when the reason is not obvious. Anything the diff cannot show gets its own bullet: a required
+  env or secret change, an ordering constraint against another PR or a deploy, a manual step.
 - **End with the issue** when the PR is tied to one, one line per issue in the branch name:
   `Closes #12` when the merge finishes the issue, so GitHub closes it on merge. A feature PR always
   ends `Closes #<feature>`: it is marked ready only after its dev scenario has passed, so its merge

@@ -126,8 +126,8 @@ change:
 
 ## Reply format
 
-**One or two complete sentences: that it is fixed, and how.** Pushing back owes a reason and still fits
-in two sentences.
+**A reply is one or two complete sentences that say the comment is fixed, and how.** Pushing back owes a
+reason and still fits in two sentences.
 
 ```
 The hang is fixed. Every chain read has a timeout, so a hung endpoint returns an error instead of stalling.
@@ -141,9 +141,9 @@ The same two-call sequence is already on main, so this PR did not introduce it. 
 The wrapper would have one caller here, so the call stays inline. Say if you want the wrapper anyway.
 ```
 
-Replies follow [writing-style](../../rules/writing-style.md) and [plain-writing](../../rules/plain-writing.md).
-No commit SHAs, branch names, severity
-tags, headings, lists, code blocks, restating the comment, or AI signature.
+Replies follow [writing-style](../../rules/writing-style.md) and
+[plain-writing](../../rules/plain-writing.md). A reply carries no commit SHA, branch name, severity tag,
+heading, list, code block or AI signature, and does not restate the comment.
 
 ## Fixing and verifying
 

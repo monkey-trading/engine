@@ -968,7 +968,7 @@ paths = ["ops/grafana/*", "ops/prometheus/*"]
 areas = []
 
 [[rules]]
-paths = ["rustfmt.toml", "scripts/check-file-loc.sh"]
+paths = ["rustfmt.toml", "scripts/check-file-loc.sh", "scripts/check-file-loc-test.sh"]
 areas = ["rust_sources"]
 
 [[rules]]

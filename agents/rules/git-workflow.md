@@ -41,7 +41,8 @@ Load on request before creating a branch, committing, pushing, or opening or upd
   - Scopes are the areas touched, comma-separated: `[core]` (`crates/core`), `[node]`
     (`crates/node`), `[config]`, `[contracts]`, `[agents]`, `[workspace]` (root manifests and
     tooling) — e.g. `[core,node]`.
-  - Subject: imperative, specific, in plain words, ≤ 72 chars including the tag, no trailing period.
+  - The subject is imperative, specific and in plain words. It has at most 72 characters including the tag,
+    and no full stop at the end.
   - Bullets use `-`, never `*`. Each is a complete sentence that starts with a verb such as `Add`,
     `Update`, `Fix`, `Remove`, or `Refactor`, and describes a logical change, not file-by-file detail.
   - The subject and bullets follow [plain-writing](plain-writing.md).
@@ -64,7 +65,8 @@ to `main` and the nightly run each run every job.
   `cargo test -p <crate>` for each affected crate and each crate that depends on it, with the features
   `python3 -I scripts/ci-areas.py classify <file listing the changed paths>` prints for them
   (`engine-verify/test-fixtures` whenever engine-verify is built), `./scripts/check-reference-logs.sh` when
-  `crates/core/tests/reference/` changes, and `cargo deny check` when dependencies change.
+  `crates/core/tests/reference/` changes, and `cargo deny check` when dependencies change. When
+  `scripts/check-file-loc.sh` or its test changes, also run `./scripts/check-file-loc-test.sh`.
 - A push to a draft PR may carry failing or skipped checks when the PR says which; `ci-passed`
   passes before the PR is marked ready. The first failed job cancels the rest of the PR's run, so
   a push carrying a known failure gets no result from the jobs it cancels.
