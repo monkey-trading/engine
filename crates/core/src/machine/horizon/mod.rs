@@ -261,8 +261,8 @@ impl Engine {
         Event::TraceHorizonRefused { horizon: self.horizon.units, boundary }
     }
 
-    /// From `V120`, at a command's first phase, opens the guard at INIT, at the root before the unit, keeping the state
-    /// where the bound says the room could run out.
+    /// From `V120`, at a command's first phase, opens the guard at INIT, at the root before the unit. A whole engine,
+    /// given no `root`, keeps the state there where the bound says the room could run out.
     pub(crate) fn open_guard(
         &mut self,
         continuation: &mut Continuation,
@@ -273,18 +273,20 @@ impl Engine {
         if self.protocol_version < ProtocolVersion::V120 {
             return;
         }
+        let whole = root.is_none();
         let root = self.restore_root(mode, root);
         continuation.guard = Some(Guard { init: Restore::at(continuation, root), boundary: None, fired: false });
         let room = self.untracked(|engine| engine.trace_bound(input.sequenced())) < self.horizon.guard_at();
         self.restore_states = RestoreStates::default();
-        if mode == Mode::Prove && !room {
+        if mode == Mode::Prove && !room && whole {
             self.restore_states.init = Some(self.encode_state());
         }
     }
 
     /// At the start of a catch-up boundary past the first, moves the guard's boundary restore point here, at the root
     /// before the unit, where the units so far leave the room a deferral from here keeps below the horizon less its
-    /// reserve, keeping the state where the bound from here says the room could run out.
+    /// reserve. A whole engine, given no `root`, keeps the state there where the bound from here says the room could
+    /// run out.
     pub(crate) fn keep_boundary(
         &mut self,
         continuation: &mut Continuation,
@@ -299,7 +301,7 @@ impl Engine {
         // While this point is the latest, the guard is due at the horizon less its reserve, less the point's room.
         let bound = continuation.units.saturating_add(self.untracked(|engine| engine.trace_bound(input.sequenced())));
         let due_at = self.horizon.guard_at().saturating_sub(tail);
-        let kept = (mode == Mode::Prove && bound >= due_at).then(|| self.encode_state());
+        let kept = (mode == Mode::Prove && bound >= due_at && root.is_none()).then(|| self.encode_state());
         let filled = kept.as_ref().and_then(|_| self.filled_accounts.noted.whole().cloned());
         self.restore_states.boundary = kept;
         self.restore_states.boundary_filled = filled;
@@ -418,11 +420,13 @@ impl Engine {
         }
     }
 
-    /// Returns this engine's encoding, which holds every part the root commits. Encoding it records no read of a tracked
-    /// collection. It does read each part with a leaf of its own, so a unit that keeps a restore point reads them all.
+    /// Returns this engine's encoding, which holds every part the root commits. Encoding it records no read of a
+    /// tracked collection or of a part with a leaf of its own. Only a whole engine keeps its state. A step from a
+    /// witness keeps none, since its engine ends with the unit, and a unit that returns stands on the state that the
+    /// witness gives (`Standing::at_point`).
     fn encode_state(&mut self) -> Vec<u8> {
         // Every field is a map, list, string or integer.
-        self.untracked(|engine| serde_json::to_vec(engine).expect("the engine encodes"))
+        self.unnoted(|engine| engine.untracked(|engine| serde_json::to_vec(engine).expect("the engine encodes")))
     }
 
     /// Stands this engine at the state `state` encodes, at the same horizon, rebuilding what a decoded engine lacks at

@@ -250,6 +250,18 @@ impl Engine {
             .collect()
     }
 
+    /// Runs `f`, then sets each part's read flag back to what it was before. What `f` reads of the parts is then no
+    /// read of the unit's. Only a whole engine calls it. On a witness's engine, a read of a part left out still ends
+    /// the step.
+    pub(crate) fn unnoted<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let noted: Vec<bool> = self.lodged_probes.iter().map(|(_, flag)| flag.load(Ordering::Relaxed)).collect();
+        let result = f(self);
+        for ((_, flag), was) in self.lodged_probes.iter().zip(noted) {
+            flag.store(was, Ordering::Relaxed);
+        }
+        result
+    }
+
     /// Drops the value of each part in `parts`, the parts that a micro-step's witness leaves out. A part of an
     /// underlying or a benchmark that the witness leaves out gets an empty place in its map, so the map still holds
     /// every key. Returns the parts in the tree, both those given and those left out.

@@ -81,12 +81,18 @@ fn a_boundary_point_keeps_room_for_the_filled_accounts_a_deferral_checks() {
     let mut engine = Engine { horizon: wide, ..Engine::default() };
     let mut early = at_boundary(&input, 3, 2);
     early.units = 1;
-    engine.keep_boundary(&mut early, Mode::Prove, &input, Some(B256::ZERO));
+    engine.keep_boundary(&mut early, Mode::Prove, &input, None);
     assert!(engine.restore_states.boundary.is_none(), "the bound from here leaves the room");
     let mut proving = at_boundary(&input, 3, 2);
     proving.units = wide.guard_at() - tail - 1;
-    engine.keep_boundary(&mut proving, Mode::Prove, &input, Some(B256::ZERO));
+    engine.keep_boundary(&mut proving, Mode::Prove, &input, None);
     assert!(engine.restore_states.boundary.is_some(), "the bound reaches the guard from here");
+    // A step from a witness, which knows the root, keeps no state at the same point.
+    let mut witnessed = at_boundary(&input, 3, 2);
+    witnessed.units = proving.units;
+    let mut sparse = Engine { horizon: wide, ..Engine::default() };
+    sparse.keep_boundary(&mut witnessed, Mode::Prove, &input, Some(B256::ZERO));
+    assert!(sparse.restore_states.boundary.is_none(), "a step from a witness keeps no state");
 
     // The return to that point takes up the accounts it keeps, not those filled since, and names the deferral at the
     // next boundary on the timeline it stands at.
