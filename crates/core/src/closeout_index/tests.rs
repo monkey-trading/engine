@@ -438,7 +438,7 @@ fn book() -> impl Strategy<Value = (Engine, Account, Valuations, i64)> {
                 let (_, base, _) = MARKETS.iter().find(|(m, ..)| *m == fx).copied().unwrap();
                 if fx == id { price } else { Fixed::from_int(base).mul_bps(10_000 + fx_bp) }
             });
-            let currency = engine.markets[&id].spec.quote_currency;
+            let currency = engine.markets[&id].spec.quote_currency();
             let units = currency.from_usd(Fixed::from_int(usd), fx, Rounding::Down).div(price);
             let qty = if long { units } else { -units };
             let pos = Position { qty, entry: price.mul_bps(10_000 + entry_bp) };

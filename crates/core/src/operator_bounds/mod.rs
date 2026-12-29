@@ -269,7 +269,7 @@ impl Engine {
     pub(crate) fn check_markup_change(&self, spec: &MarketSpec, voted: bool) -> Result<bool, String> {
         let Some(market) = self.markets.get(&spec.id) else { return Ok(false) };
         let (id, new) = (spec.id, spec.financing.markup_bps);
-        if self.protocol_version < ProtocolVersion::V49 || market.spec.financing.markup_bps == new || voted {
+        if self.protocol_version < ProtocolVersion::V49 || market.spec.financing().markup_bps == new || voted {
             return Ok(false);
         }
         match self.operator_bounds.markups.get(&id).filter(|notice| notice.markup_bps == Some(new)) {

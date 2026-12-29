@@ -168,8 +168,11 @@ impl Engine {
                 let (index, live_fx) = *indexes.get(market_id)?;
                 let market = &self.markets[market_id];
                 let (price, fx) = if at_index { (index, live_fx) } else { (market.mark?, market.fx_mark) };
-                let pnl =
-                    market.spec.quote_currency.to_usd(pos.unrealised(price, self.protocol_version), fx, Rounding::Down);
+                let pnl = market.spec.quote_currency().to_usd(
+                    pos.unrealised(price, self.protocol_version),
+                    fx,
+                    Rounding::Down,
+                );
                 Some((pnl, *market_id, *pos))
             })
             .min_by_key(|(upnl, market_id, _)| (*upnl, *market_id))
@@ -182,7 +185,7 @@ impl Engine {
     /// open flag changes only when its session is refreshed, and a close-out can run before that.
     pub(crate) fn tradeable_index(&self, market_id: MarketId) -> Option<(Fixed, Option<Fixed>)> {
         let in_session =
-            self.protocol_version < ProtocolVersion::V6 || self.markets[&market_id].spec.schedule.is_open(self.now);
+            self.protocol_version < ProtocolVersion::V6 || self.markets[&market_id].spec.schedule().is_open(self.now);
         if !in_session {
             return None;
         }

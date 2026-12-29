@@ -94,7 +94,7 @@ impl Engine {
             .filter_map(|(market_id, pos)| self.markets.get(market_id).map(|market| (*market_id, pos, market)))
             .fold((acct.balance, Fixed::ZERO), |(equity, margin), (market_id, pos, market)| {
                 let (price, fx) = price_of(market_id, market, pos);
-                let usd = |amount, rounding| market.spec.quote_currency.to_usd(amount, fx, rounding);
+                let usd = |amount, rounding| market.spec.quote_currency().to_usd(amount, fx, rounding);
                 let notional = usd(pos.qty.abs().mul_rounded(price, charge), Rounding::Up);
                 let pnl = usd(pos.unrealised(price, self.protocol_version), Rounding::Down);
                 (

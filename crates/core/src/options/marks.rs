@@ -19,9 +19,9 @@ impl Engine {
         let now = self.now;
         let marks: Vec<(MarketId, Fixed)> = self
             .markets
-            .values()
-            .filter_map(|market| {
-                let option = market.spec.option.as_ref().filter(|o| o.underlying == underlying)?;
+            .iter()
+            .filter_map(|(id, market)| {
+                let option = market.spec.option().filter(|o| o.underlying == underlying)?;
                 let expiry = option.expiry_ms();
                 if only.is_some_and(|only| only != expiry) {
                     return None;
@@ -34,7 +34,7 @@ impl Engine {
                     let vol = vol_at(&config, surface, spot, option.strike)?;
                     price(option.kind, spot, option.strike, vol, expiry - now)?
                 };
-                (market.mark != Some(mark)).then_some((market.spec.id, mark))
+                (market.mark != Some(mark)).then_some((*id, mark))
             })
             .collect();
         for (id, mark) in marks {
@@ -88,8 +88,8 @@ impl Engine {
         let underlying = underlying
             .ok_or_else(|| format!("option underlying {} is not another listed market", option.underlying))?;
         if underlying.spec.option.is_some()
-            || underlying.spec.knock_out.is_some()
-            || !underlying.spec.quote_currency.is_usd()
+            || underlying.spec.knock_out().is_some()
+            || !underlying.spec.quote_currency().is_usd()
         {
             return Err("an option is on a USD market that is neither an option series nor a knock-out market".into());
         }
@@ -104,13 +104,13 @@ impl Engine {
             return Err("an option expires in the future, within two years".into());
         }
         let mut series = 0u32;
-        for market in self.markets.values() {
-            let Some(other) = &market.spec.option else { continue };
+        for (id, market) in self.markets.iter() {
+            let Some(other) = market.spec.option() else { continue };
             series += 1;
             let same = (other.underlying, other.kind, other.strike, other.expiry_ms())
                 == (option.underlying, option.kind, option.strike, expiry);
             if same {
-                return Err(format!("market {} already lists this option", market.spec.id));
+                return Err(format!("market {id} already lists this option"));
             }
         }
         if series >= config.max_series {
@@ -122,7 +122,7 @@ impl Engine {
     /// Whether `spec`, a listing of a market that may underlie series, leaves it a USD market that takes no
     /// dividend or split when any series is on it.
     fn underlies_ok(&self, spec: &MarketSpec) -> bool {
-        let has_series = self.markets.values().any(|m| m.spec.option.as_ref().is_some_and(|o| o.underlying == spec.id));
+        let has_series = self.markets.values().any(|m| m.spec.option().is_some_and(|o| o.underlying == spec.id));
         !has_series
             || (spec.quote_currency.is_usd() && !matches!(spec.asset_class, AssetClass::Equity | AssetClass::Index))
     }

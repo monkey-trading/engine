@@ -230,7 +230,7 @@ impl Engine {
         for (id, pos) in acct.positions.iter().filter(|(id, _)| !without.contains(id)) {
             let Some(market) = self.markets.get(id) else { continue };
             let (price, fx) = price_of(*id, market, pos);
-            let usd = |amount, rounding| market.spec.quote_currency.to_usd(amount, fx, rounding);
+            let usd = |amount, rounding| market.spec.quote_currency().to_usd(amount, fx, rounding);
             let notional = usd(pos.qty.abs().mul_rounded(price, charge), Rounding::Up);
             let band = self.band_charge(market, notional, basis);
             equity += usd(pos.unrealised(price, self.protocol_version), Rounding::Down);
@@ -325,7 +325,7 @@ impl Engine {
                 let (market, pos) = (&self.markets[id], &acct.positions[id]);
                 let (price, fx) = at_mark(*id, market, pos);
                 let notional =
-                    market.spec.quote_currency.to_usd(pos.qty.abs().mul_rounded(price, charge), fx, Rounding::Up);
+                    market.spec.quote_currency().to_usd(pos.qty.abs().mul_rounded(price, charge), fx, Rounding::Up);
                 let band = self.band_charge(market, notional, Basis::Market);
                 Valued { market: *id, qty: pos.qty, price, notional, band }
             })

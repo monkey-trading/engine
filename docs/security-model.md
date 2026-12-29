@@ -2592,6 +2592,12 @@ listing and the quotes, which open that JSON. The step hashes the JSON, so the m
 is the one the root commits. It decodes a market's listing and quotes only when the step reads
 them.
 
+A step that needs only part of a listing, such as its trading hours or its price rules, reads that
+part from the JSON without decoding the rest. It reads a part directly only when the given JSON is
+the listing alone. That JSON ends with a closing brace and does not continue into the market's
+quotes. In any other case, the step decodes the whole listing. So it accepts and rejects the same
+witnesses as a step that decodes every listing it reads.
+
 The market's other fields follow the quotes, and the step decodes them at once. They must decode
 as the market's own fields and nothing else, which fixes where the quotes end. A listing or quotes
 taken at any other length is not valid JSON. A step that reads one ends with no claim.

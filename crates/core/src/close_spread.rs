@@ -311,7 +311,7 @@ impl Engine {
             if market.spec.asset_class != spec.asset_class {
                 return Err(format!("market {} has a ceiling, so its asset class cannot change", spec.id));
             }
-            if market.spec.quote_currency != spec.quote_currency {
+            if market.spec.quote_currency() != spec.quote_currency {
                 return Err(format!("market {} has a ceiling, so its quote currency cannot change", spec.id));
             }
         } else if self.protocol_version >= ProtocolVersion::V52 {

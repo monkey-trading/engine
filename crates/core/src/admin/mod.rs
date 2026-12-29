@@ -14,7 +14,7 @@ use crate::admin::walks::Walk;
 use crate::auth::auth_failure;
 use crate::closeout::Site;
 use crate::command::{AdminCommand, AdminRequest, Command};
-use crate::engine::Engine;
+use crate::engine::{Engine, MarketState};
 use crate::event::{Event, Events};
 use crate::params::DEFAULT_MAX_RESTING_ORDERS;
 use crate::protocol::ProtocolVersion;
@@ -143,7 +143,11 @@ impl Engine {
                     params.check_notional_weighting()?;
                 }
                 if self.protocol_version >= ProtocolVersion::V13 {
-                    self.markets.values().try_for_each(|market| params.check_divergence_reachable(&market.spec))?;
+                    // Only a market whose `max_divergence_bps` is zero can fail the check, so only such a market's
+                    // spec is decoded.
+                    let unbounded = |market: &&MarketState| market.spec.price_rules().max_divergence_bps == 0;
+                    let mut markets = self.markets.values().filter(unbounded);
+                    markets.try_for_each(|market| params.check_divergence_reachable(&market.spec))?;
                 }
                 if params.max_resting_orders != DEFAULT_MAX_RESTING_ORDERS
                     && self.protocol_version < ProtocolVersion::V14

@@ -17,7 +17,7 @@ fn unavailable(reason: &str) -> Reject {
 impl Engine {
     /// `market`'s knock-out terms, from `V103`, `None` for a market that is not one.
     pub(crate) fn knock_out_spec(&self, market: MarketId) -> Option<KnockOutSpec> {
-        self.markets.get(&market)?.spec.knock_out.filter(|_| self.protocol_version >= ProtocolVersion::V103)
+        self.markets.get(&market)?.spec.knock_out().filter(|_| self.protocol_version >= ProtocolVersion::V103)
     }
 
     /// Refuses `markets` any that is a knock-out market or, from `V107`, a binary, which trade by single market

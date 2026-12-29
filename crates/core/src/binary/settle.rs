@@ -180,7 +180,8 @@ impl Engine {
     fn next_due_strike(&self, (underlying, expiry, kind): Due, after: Option<MarketId>) -> Option<MarketId> {
         let from = after.map_or(Bound::Included(BINARY_ID_BASE), Bound::Excluded);
         self.markets.range((from, Bound::Unbounded)).find_map(|(id, market)| {
-            let binary = market.spec.binary.as_ref()?;
+            market.spec.binary_underlying().filter(|of| *of == underlying)?;
+            let binary = market.spec.binary()?;
             let of_due = (binary.underlying, binary.expiry_ms, binary.kind) == (underlying, expiry, kind);
             (of_due && binary.expiry_ms <= self.now).then_some(*id)
         })
@@ -188,7 +189,7 @@ impl Engine {
 
     /// The settlement of `market`, a strike of `expiry`, before its first holder.
     fn open_strike(&self, market: MarketId, expiry: &ExpirySettlement) -> StrikeSettlement {
-        let strike = self.markets[&market].spec.binary.as_ref().expect("a due market is a binary").strike;
+        let strike = self.markets[&market].spec.binary().expect("a due market is a binary").strike;
         let step = StrikeStep::Payouts {
             after: None,
             paid: Fixed::ZERO,
@@ -237,7 +238,7 @@ impl Engine {
                     let state = &self.markets[&market];
                     let counted = self.protocol_version >= ProtocolVersion::V116;
                     let remaining = if counted { u64::from(state.holders) } else { state.binary_holders.len() as u64 };
-                    let spec = state.spec.binary.clone().expect("a due market is a binary");
+                    let spec = state.spec.binary().cloned().expect("a due market is a binary");
                     if remaining == 0 {
                         self.markets.remove(&market);
                     }
@@ -382,8 +383,7 @@ impl Engine {
 
     /// Drops the frozen models no listed series names and the parameters do not hold.
     fn prune_binary_models(&mut self) {
-        let named: BTreeSet<u32> =
-            self.markets.values().filter_map(|m| m.spec.binary.as_ref().map(|b| b.model)).collect();
+        let named: BTreeSet<u32> = self.markets.values().filter_map(|m| m.spec.binary().map(|b| b.model)).collect();
         let held: Vec<u32> = self
             .binaries
             .models

@@ -73,14 +73,15 @@ impl Engine {
     fn worst_expiry_loss(&self, series: &BinarySpec, market: MarketId, replaced: StrikeBook) -> Fixed {
         let mut strikes: Vec<(Fixed, StrikeBook)> = self
             .markets
-            .values()
-            .filter_map(|m| {
-                let binary = m.spec.binary.as_ref()?;
+            .iter()
+            .filter(|(_, m)| m.spec.binary_underlying() == Some(series.underlying))
+            .filter_map(|(id, m)| {
+                let binary = m.spec.binary()?;
                 (binary.underlying == series.underlying
                     && binary.expiry_ms == series.expiry_ms
                     && binary.kind == series.kind)
                     .then(|| {
-                        let book = if m.spec.id == market { replaced } else { m.strike_book() };
+                        let book = if *id == market { replaced } else { m.strike_book() };
                         (binary.strike, book)
                     })
             })
@@ -140,13 +141,16 @@ impl Engine {
                 held.entry(*market).or_default().insert(*account);
             }
         }
-        let listed = held.keys().all(|id| self.markets.get(id).is_some_and(|market| market.spec.binary.is_some()));
+        let listed =
+            held.keys().all(|id| self.markets.get(id).is_some_and(|market| market.spec.binary_underlying().is_some()));
         let counted = self.protocol_version >= ProtocolVersion::V116;
         listed
-            && self.markets.iter().filter(|(_, market)| market.spec.binary.is_some()).all(|(id, market)| {
-                let accounts = held.get(id).cloned().unwrap_or_default();
-                accounts == market.binary_holders && (!counted || market.holders as usize == accounts.len())
-            })
+            && self.markets.iter().filter(|(_, market)| market.spec.binary_underlying().is_some()).all(
+                |(id, market)| {
+                    let accounts = held.get(id).cloned().unwrap_or_default();
+                    accounts == market.binary_holders && (!counted || market.holders as usize == accounts.len())
+                },
+            )
     }
 
     /// Whether each binary market's book is the sum of its holdings: its yes and no contracts and the premiums behind
@@ -164,7 +168,7 @@ impl Engine {
         }
         self.markets
             .iter()
-            .filter(|(_, market)| market.spec.binary.is_some())
+            .filter(|(_, market)| market.spec.binary_underlying().is_some())
             .all(|(id, market)| market.strike_book() == books.get(id).copied().unwrap_or_default())
     }
 }

@@ -281,7 +281,7 @@ impl Engine {
                 });
                 let priced_fit = walk.priced.iter().zip(&markets).all(|((_, fill), market)| {
                     let converts =
-                        self.markets.get(market).is_some_and(|state| state.spec.quote_currency.fx_market().is_some());
+                        self.markets.get(market).is_some_and(|state| state.spec.quote_currency().fx_market().is_some());
                     fill.fits(*market, converts)
                 });
                 let debt_fits = walk.debt.as_ref().is_none_or(|debt| {
@@ -410,7 +410,7 @@ impl Engine {
             // What charging it works out, with nothing out of range.
             let units = Fixed::from_raw(close.qty.raw().unsigned_abs().min(i128::MAX as u128) as i128);
             let better = (close.level - close.closing_price).max(close.closing_price - close.level);
-            let currency = state.spec.quote_currency;
+            let currency = state.spec.quote_currency();
             let usd = |amount: Option<Fixed>| {
                 amount.and_then(|amount| currency.checked_to_usd(amount, state.fx_mark, Rounding::Up))
             };
@@ -436,7 +436,7 @@ impl Engine {
         if !priced.qty.is_positive() || !self.accounts.contains_key(&exec.account) {
             return false;
         }
-        let currency = market.spec.quote_currency;
+        let currency = market.spec.quote_currency();
         let fx_fits = match currency.fx_market() {
             None => priced.fx.is_none(),
             Some(_) => priced.fx.is_some_and(Fixed::is_valid_input),

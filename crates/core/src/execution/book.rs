@@ -99,7 +99,7 @@ impl Engine {
         market.client_qty -= pos.qty;
         market.client_cost -= pos.cost();
         let realised = pos.apply(priced.delta, priced.price, version);
-        let realised_pnl = market.spec.quote_currency.to_usd(realised, priced.fx, Rounding::Down);
+        let realised_pnl = market.spec.quote_currency().to_usd(realised, priced.fx, Rounding::Down);
         market.client_qty += pos.qty;
         market.client_cost += pos.cost();
         // A position the fill closes stays, at no units, until the booking ends (`book_finish`), so the levels its

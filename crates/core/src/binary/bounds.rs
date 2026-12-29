@@ -63,7 +63,7 @@ impl Engine {
     /// The underlyings holding binary state under `binaries`: those it names and those of the series listed.
     fn binary_holders(&self, binaries: Option<&BinaryParams>) -> BTreeSet<MarketId> {
         let named = binaries.into_iter().flat_map(|params| params.underlyings.iter().map(|terms| terms.market));
-        let listed = self.markets.values().filter_map(|market| market.spec.binary.as_ref().map(|b| b.underlying));
+        let listed = self.markets.values().filter_map(|market| market.spec.binary_underlying());
         named.chain(listed).collect()
     }
 

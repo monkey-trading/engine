@@ -71,7 +71,7 @@ impl Engine {
         }
         let pos = self.accounts.get(&account)?.positions.get(&market).copied()?;
         let mark = state.mark?;
-        let fx = match state.spec.quote_currency.fx_market() {
+        let fx = match state.spec.quote_currency().fx_market() {
             None => None,
             Some(fx_market) if fx_market == market => Some(mark),
             Some(_) => Some(state.fx_mark?),

@@ -176,7 +176,7 @@ impl Engine {
         if market.corporate_action_blocked {
             return Err("market is blocked by a failed split".into());
         }
-        validate_boundaries(&market.spec.schedule, action.previous_close, action.ex_open)?;
+        validate_boundaries(market.spec.schedule(), action.previous_close, action.ex_open)?;
         let capped = self.check_corporate_action_bounds(action, market, voted)?;
         if self.pending_corporate().any(|(_, pending)| {
             pending.instruction.market == action.market
@@ -204,9 +204,9 @@ impl Engine {
         let pending = self.pending_corporate().any(|(_, p)| p.instruction.market == spec.id);
         if pending
             && let Some(old) = self.markets.get(&spec.id)
-            && (old.spec.schedule != spec.schedule
+            && (*old.spec.schedule() != spec.schedule
                 || old.spec.asset_class != spec.asset_class
-                || old.spec.quote_currency != spec.quote_currency
+                || old.spec.quote_currency() != spec.quote_currency
                 || old.spec.symbol != spec.symbol)
         {
             return Err("pending corporate action locks its calendar, class, currency and symbol".into());

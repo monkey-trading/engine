@@ -199,7 +199,7 @@ impl Engine {
         }
         self.markets
             .iter()
-            .try_for_each(|(id, market)| self.check_tiered_spreads(*id, &market.spec.spread_tiers, tiers))
+            .try_for_each(|(id, market)| self.check_tiered_spreads(*id, market.spec.spread_tiers(), tiers))
     }
 
     /// From `V59`, checks `spread_tiers`, a listing's spread bands for `market`, at every tier of the

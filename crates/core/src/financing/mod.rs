@@ -50,7 +50,7 @@ impl Engine {
             .filter_map(|(market_id, pos)| {
                 let terms = terms_of(*market_id)?;
                 let market = self.markets.get(market_id)?;
-                let financing = &market.spec.financing;
+                let financing = market.spec.financing();
                 let markup = discounted_markup(Fixed::from_bps(financing.markup_bps), discount_bps);
                 let annual_rate = if pos.qty.is_positive() { terms.rate + markup } else { markup - terms.rate };
                 let rounding = if annual_rate >= Fixed::ZERO { Rounding::Up } else { Rounding::Down };
@@ -73,7 +73,7 @@ impl Engine {
     pub(crate) fn market_terms(&self, market: MarketId, date: NaiveDate) -> Option<Terms> {
         let market = self.markets.get(&market).filter(|market| !market.corporate_action_blocked)?;
         let mark = market.mark?;
-        let benchmark = &market.spec.financing.benchmark;
+        let benchmark = &market.spec.financing().benchmark;
         let rate = self
             .dated_benchmark(benchmark, date)
             .map(|(_, rate)| rate)

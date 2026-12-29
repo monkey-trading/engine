@@ -19,7 +19,7 @@ impl Engine {
     /// - from `V107`, tighter price rules that give no index, in a market with binaries listed on it
     pub(crate) fn check_priceable(&self, spec: &MarketSpec) -> Result<(), String> {
         let Some(market) = self.markets.get(&spec.id) else { return Ok(()) };
-        let (old, new) = (&market.spec.price_rules, &spec.price_rules);
+        let (old, new) = (market.spec.price_rules(), &spec.price_rules);
         if !old.looser_than(new) {
             return Ok(());
         }
@@ -31,20 +31,20 @@ impl Engine {
             relisted.drop_quotes_older_than(self.now, old.max_age_ms);
         }
         let index = relisted.index(self.now).ok();
-        for affected in self.markets.values() {
-            let own = affected.spec.id == spec.id;
-            let converts = affected.spec.quote_currency.fx_market() == Some(spec.id);
+        for (&affected_id, affected) in self.markets.iter() {
+            let own = affected_id == spec.id;
+            let converts = affected.spec.quote_currency().fx_market() == Some(spec.id);
             if !own && !converts {
                 continue;
             }
             // No index prices nothing; an index too high to convert a currency prices nothing in it.
             let unpriced = match index {
                 None => true,
-                Some(index) => converts && !affected.spec.quote_currency.converts_at(index.mid),
+                Some(index) => converts && !affected.spec.quote_currency().converts_at(index.mid),
             };
             // From `V107` bets on a market's binaries hold it as positions do.
             let bets = own && self.lists_binaries(spec.id);
-            let held = self.holds_positions(affected.spec.id) || bets;
+            let held = self.holds_positions(affected_id) || bets;
             let exempt = self.protocol_version < ProtocolVersion::V88 && self.is_reduce_only(affected);
             if !unpriced || !held || exempt {
                 continue;
@@ -55,7 +55,7 @@ impl Engine {
             if self.protocol_version >= ProtocolVersion::V88 {
                 return Err(format!(
                     "market {} has open positions and would have no price under the price rules of market {}",
-                    affected.spec.id, spec.id
+                    affected_id, spec.id
                 ));
             }
             return Err(if own {
@@ -66,7 +66,7 @@ impl Engine {
             } else {
                 format!(
                     "market {} has open positions and converts at market {}, which the price rules cannot price under, so it needs to be reduce-only first",
-                    affected.spec.id, spec.id
+                    affected_id, spec.id
                 )
             });
         }
@@ -89,7 +89,7 @@ impl Engine {
     /// - a different benchmark, in a market that holds positions
     pub(crate) fn check_held_benchmark(&self, spec: &MarketSpec) -> Result<(), String> {
         let Some(market) = self.markets.get(&spec.id) else { return Ok(()) };
-        let current = &market.spec.financing.benchmark;
+        let current = &market.spec.financing().benchmark;
         if self.protocol_version < ProtocolVersion::V46 || *current == spec.financing.benchmark {
             return Ok(());
         }

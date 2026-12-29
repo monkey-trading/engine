@@ -122,7 +122,7 @@ impl Engine {
     pub(super) fn check_house(&self, exec: &Exec, priced: &Priced, house: &HouseTotals) -> Result<(), Reject> {
         let params = self.params.as_ref().expect("callers check params are set");
         let market = &self.markets[&exec.market];
-        let usd = |amount, rounding| market.spec.quote_currency.to_usd(amount, priced.fx, rounding);
+        let usd = |amount, rounding| market.spec.quote_currency().to_usd(amount, priced.fx, rounding);
         let nav = house.nav;
         // From `V103` a knock-out market's fill counts in its underlying's exposure and against its cap.
         let root = self.exposure_root(exec.market);
@@ -280,7 +280,7 @@ impl Engine {
                 PositionLevels { stop_loss: Some(level), guaranteed: true, premium_tenth_bps, ..Default::default() },
             );
         }
-        let realised = market.spec.quote_currency.to_usd(realised, priced.fx, Rounding::Down);
+        let realised = market.spec.quote_currency().to_usd(realised, priced.fx, Rounding::Down);
         // From `V55` the fee is the closing slice's, at its hold.
         let (_, fee_bps) = self.close_fee_terms(exec.account, exec.market);
         sim.balance += realised - profit_fee(realised, fee_bps, version);

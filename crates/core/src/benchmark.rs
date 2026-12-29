@@ -132,7 +132,7 @@ impl Engine {
         if batch.rates.len() > MAX_BENCHMARK_RATES || batch.checked.len() > 256 {
             return Err("benchmark snapshot is too large".into());
         }
-        if self.markets.values().any(|m| !batch.checked.contains(&m.spec.financing.benchmark)) {
+        if self.markets.values().any(|m| !batch.checked.contains(&m.spec.financing().benchmark)) {
             return Err("benchmark snapshot must check every listed market's benchmark".into());
         }
         let mut seen = BTreeSet::new();
@@ -231,7 +231,7 @@ impl Engine {
     pub(crate) fn benchmark_status(&self, date: NaiveDate, events: &mut Events) {
         let mut markets = BTreeMap::<&str, Vec<MarketId>>::new();
         for (id, market) in self.markets.iter() {
-            markets.entry(&market.spec.financing.benchmark).or_default().push(*id);
+            markets.entry(&market.spec.financing().benchmark).or_default().push(*id);
         }
         for (benchmark, markets) in markets {
             match self.dated_benchmark(benchmark, date) {
@@ -364,7 +364,7 @@ impl Engine {
         BenchmarkState {
             next_rollover: self.next_rollover,
             rollover: self.params.as_ref().map(|p| p.rollover.clone()),
-            required: self.markets.values().map(|m| m.spec.financing.benchmark.clone()).collect(),
+            required: self.markets.values().map(|m| m.spec.financing().benchmark.clone()).collect(),
             history: self.benchmark_history.clone(),
             undated: self.benchmarks.clone(),
             protocol_version: self.protocol_version,
