@@ -1442,24 +1442,31 @@ an index: load only the rule whose hint matches the current action.
   the connections the release's node config (`quotes.node_config`) names with the node's own feed code, keyless for the
   crypto venues and with its own vendor keys (`[quotes.keys]`, by the node config's secret names) for the rest, each
   feeding a private V23 engine listing the config's genesis markets and the copy's later listings, the feeds sending
-  every configured contract's quotes whatever that engine takes (`Held::send_idle`), whose quotes it records by venue
-  time as each second's lowest, highest and last mid for `retention` and each book at its exact time for the last ten
-  minutes (`recorder/`, `record.rs`), a config refused at load when no connection opens or an opened venue has no
-  `[quotes.sources]` section; it reads each `Prices` command of its checked copy from the copy's end at its start
-  (`tail.rs`), each quote waiting by when its window closes (`waiting.rs`, at most `MAX_WAITING`, a quote the engine
-  refuses for its time counted unchecked at once), and once a quote's window of `PriceVote`'s rule set in force has
-  closed compares it with the record's range by the market's asset class's tolerance, counting each checked quote's
-  distance from the record's latest book before its time (`check.rs`, metrics `engine_watch_quote*`,
-  `metrics/watch_quotes.rs`); a quote outside, a suspect, keeps its asset class, is judged again from its record and
-  history when the rule set in force changes, and is checked again on the venue's published history through `engine
-  vote`'s adapters once the agreed block passes the window by `PUBLICATION_MARGIN_MS`, at most four histories a poll;
-  each suspect's covering checkpoint is kept once found and its course kept in `quotes.json` (`checker/`); one outside
-  both, once the checked copy is read again at its seq, pages Critical `watch_quote_false` and, with
-  `[quotes.challenger]`, an account of its own that the voter also refuses, is challenged on `PriceVote` in that
-  checkpoint, the bond approved to the vote, at most one challenge's transactions a poll and none while another
-  challenge of the checkpoint is open, followed for an hour once the chain shows it and challenged again if a
-  reorganisation undoes it, Warning `watch_quote_challenge_refused` for a challenge the chain would refuse
-  (`challenge.rs`, `alerts.rs`); a source it does not record pages Warning `watch_source_unchecked`; its dev scenario is `scripts/dev-watch-quotes.sh`
+  every configured symbol's quotes whatever that engine's listing says of it, and expecting none it does not take to
+  quote, with no listing alert for them (`Held::send_held`, `VenueFeed::sends`), whose quotes it records by venue time
+  as each second's lowest and highest mid for `retention` and each book at its exact time for the last ten minutes,
+  an older window read from the seconds wholly inside it (`recorder/`, `record.rs`), a config refused at load when no
+  connection opens or an opened venue has no `[quotes.sources]` section; it reads each `Prices` command of its checked
+  copy from the copy's end at its start, the listings before it found by a thread's scan that parses only lines naming
+  a listing, a quote whose class only that scan gives waiting for it (`tail.rs`, `tail/scan.rs`), each quote waiting by
+  when its window closes (`waiting.rs`, at most `MAX_WAITING`, a quote the engine refuses for its time counted unchecked
+  at once), and once a quote's window of `PriceVote`'s current rule set has closed compares it with the record's range
+  by the market's asset class's tolerance, counting each checked quote's distance from the record's latest book before
+  its time (`check.rs`, metrics `engine_watch_quote*`, `metrics/watch_quotes.rs`), a poll whose read of the rule set
+  fails checking nothing and three in a row paging Warning `watch_quote_rules_unread`; a quote outside, a suspect,
+  keeps its asset class, is judged again from its record and history when the current rule set changes, and is checked
+  again on the venue's published history through `engine vote`'s adapters once the agreed block passes the window by
+  `PUBLICATION_MARGIN_MS`, at most four histories a poll, read at once under one 30 s deadline, the one tried longest ago
+  first (`checker/history.rs`); a suspect is covered only by a checkpoint whose seq and root the watcher's judge found
+  matching its copy, the judge's agreements kept in `quotes.json` for a day or until the checkpoint settles
+  (`checker/agreed.rs`, `judge.rs`), with each suspect's course; one outside both, once the checked copy is read again
+  at its seq (and again whenever the copy is checked afresh, `checker/copied.rs`), is false, and the false suspects of
+  each market and source page one Critical `watch_quote_false` at every poll until each is challenged or let go and,
+  with `[quotes.challenger]`, an account of its own that the voter also refuses, each is challenged on `PriceVote` in
+  its covering checkpoint, the bond approved to the vote, at most one challenge's transactions a poll and none while
+  another challenge of the checkpoint is open, followed for an hour once the chain shows it and challenged again if a
+  reorganisation undoes it, Warning `watch_quote_challenge_refused` by market and source while the chain would refuse
+  it (`challenge.rs`, `alerts.rs`); a source it does not record pages Warning `watch_source_unchecked`; its dev scenario is `scripts/dev-watch-quotes.sh`
   (`custody/tests/election_scenario/price_vote/watched.rs`, run in the daily rotation job); `ops/runbooks/watcher.md`,
   and its replay pace on the launch book in `sequencer/recovery_scale/watch_bench.rs`.
   `engine vote` (`vote/`, #1696) is a staker's voter in `PriceVote`'s challenges, a process of its own on the watcher's
@@ -2550,8 +2557,10 @@ an index: load only the rule whose hint matches the current action.
   the engine-node lib test `price_vote/watched.rs` on the price vote scenario's stage: a dev node priced through its
   real feed from a loopback Kraken stand-in and a watcher with `[quotes]` recording the same venue on a connection of its
   own; a `Prices` command from an unlisted source refused, `WATCH_HONEST_MINUTES` (60, CI 3) of honest flow raising
-  nothing, then a book 40 bps off fed to the node alone, the watcher paging `watch_quote_false` and challenging the
-  logged quote, and the stakers upholding it, striking the checkpoint's epoch;
+  nothing, then a book 40 bps off fed to the node alone, which the watcher's record finds outside, the node stopped and
+  the watcher restarted over a copy of its log so its judge agrees the checkpoint over the quote, the watcher paging
+  `watch_quote_false` and challenging the logged quote in it, and the stakers upholding it, striking the checkpoint's
+  epoch;
   `dev-input-proofs.sh`, the engine-node lib test `custody/tests/election_scenario/inputs.rs`, each leg on an Anvil of
   its own whose vault names `InputProof` (the scenario chain's, at the least lag, an hour) beside `FaultProof`: a node
   whose mock enclave signs counts its inputs and posts checkpoints, and with the custody quorum's proxies paused

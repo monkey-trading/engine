@@ -7,8 +7,10 @@
 # Prices command naming a source the listing does not name is refused by the engine and reported unchecked by the
 # watcher; for WATCH_HONEST_MINUTES minutes (60 by default) honest books raise no false quote and no challenge; and the
 # node's stand-in alone sends BTC-USD books 40 bps above the truth for a moment, which the watcher finds outside its
-# record and the published trades, pages as false and challenges, the three stakers find outside, and the vote upholds,
-# striking the checkpoint's epoch and returning the watcher's bond.
+# record; the node then stops and the watcher restarts over a copy of its log, so its own check agrees the checkpoint
+# that holds the quote; the watcher finds the quote outside the published trades too, pages it as false and challenges
+# it in that checkpoint, the three stakers find outside, and the vote upholds, striking the checkpoint's epoch and
+# returning the watcher's bond.
 # Needs Anvil, Forge, Cargo, and installed Soldeer dependencies. No external RPC or keys are used.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"

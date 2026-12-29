@@ -3340,7 +3340,7 @@ nothing, since the voters decide.
 **The watcher's check.** `engine watch` can check the venue quotes in the log. With that check on,
 the watcher opens its own connections to each source that the trading server's published config
 names, and records each source's books. It compares every logged quote with its record, within the
-window and tolerance of the rule set in force.
+window and tolerance of the current rule set.
 
 When a quote lies outside the record's range by more than the tolerance, the watcher checks the
 quote again on the venue's published history. The watcher challenges only a quote that lies
