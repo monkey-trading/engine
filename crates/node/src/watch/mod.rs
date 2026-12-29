@@ -51,6 +51,12 @@ pub(crate) mod inputs;
 mod judge;
 mod lines;
 mod prove;
+#[expect(
+    dead_code,
+    unused_imports,
+    reason = "the check of each logged quote that reads it lands with the recorder and the challenger"
+)]
+pub(crate) mod quotes;
 mod reads;
 mod state;
 #[cfg(test)]

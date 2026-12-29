@@ -58,6 +58,10 @@ pub struct WatchConfig {
     /// absent.
     #[serde(default)]
     pub vote: Option<crate::vote::VoterSection>,
+    /// Present, the watcher records the trading server's venue sources itself and checks every venue quote the log
+    /// holds against its record and the venues' published history; absent, it checks no quote.
+    #[serde(default)]
+    pub quotes: Option<crate::watch::quotes::QuotesSection>,
 }
 
 /// What a watcher that proves needs: the fault proof contract, its own submitting account and where its rewards go.
@@ -162,6 +166,7 @@ impl WatchConfig {
     /// - `[prove]` names a zero fault proof contract or recipient, or a zero minimum balance
     /// - `input_proof` is the zero address
     /// - `[vote]` fails its checks (`VoterSection::validate`)
+    /// - `[quotes]` fails its checks (`QuotesSection::validate`)
     pub(super) fn validate(&self, allow_mock: bool) -> anyhow::Result<()> {
         ensure!(!self.data_dir.as_os_str().is_empty(), "data_dir is empty");
         ensure!(
@@ -194,6 +199,9 @@ impl WatchConfig {
         }
         if let Some(vote) = &self.vote {
             vote.validate(self, allow_mock)?;
+        }
+        if let Some(quotes) = &self.quotes {
+            quotes.validate(allow_mock)?;
         }
         // A watcher runs outside the enclave, so no bundle delivers a secret to it.
         for route in [&self.alerts.critical, &self.alerts.warning].into_iter().flatten() {

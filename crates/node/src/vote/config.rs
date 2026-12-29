@@ -119,7 +119,7 @@ impl VoterSection {
 
 impl SourcesSection {
     /// Each configured venue's name and origin.
-    fn origins(&self) -> impl Iterator<Item = (&'static str, &str)> {
+    pub(crate) fn origins(&self) -> impl Iterator<Item = (&'static str, &str)> {
         let coinbase = self.coinbase.as_ref().map(|s| ("coinbase", s.base_url.as_str()));
         let kraken = self.kraken.as_ref().map(|s| ("kraken", s.base_url.as_str()));
         let massive = self.massive.as_ref().map(|s| ("massive", s.base_url.as_str()));
