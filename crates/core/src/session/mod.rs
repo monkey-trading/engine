@@ -10,6 +10,7 @@ use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, TimeZone, Timelike, U
 use chrono_tz::Tz;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+mod decode;
 mod opens;
 mod weekend;
 pub use weekend::*;
@@ -20,7 +21,11 @@ const MINUTES_PER_DAY: u32 = 24 * 60;
 const MS_PER_MINUTE: Millis = 60_000;
 const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// A market's trading hours. It encodes as an object whose first key, `kind`, says which variant it is. It decodes
+/// without serde's buffer for internally tagged enums (`decode`). That module lists the variants and fields again, with
+/// their `default` and `deny_unknown_fields` attributes. Any change to the variants or fields of `Schedule` must also
+/// be made in `decode`. Decoding does not read those attributes here.
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Schedule {
@@ -44,12 +49,15 @@ pub enum Schedule {
     },
 }
 
-/// `[from, to)` in venue-local date and time, written `"2026-11-27T13:00:00"`.
+/// `[from, to)` in venue-local date and time, written `"2026-11-27T13:00:00"`. Each time decodes to the value that
+/// chrono's decoder gives. A time of that shape is parsed without chrono's general format parser (`decode::date_time`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Period {
+    #[serde(deserialize_with = "decode::date_time")]
     pub from: NaiveDateTime,
+    #[serde(deserialize_with = "decode::date_time")]
     pub to: NaiveDateTime,
 }
 
