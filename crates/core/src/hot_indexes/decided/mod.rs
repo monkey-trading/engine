@@ -2,10 +2,14 @@
 //!
 //! Several indexes are built from the accounts given: a market's holders, a strike's holders, and the level and trail
 //! indexes. A witness may give an account in part (`witness::entries`). Such an account has its positions, bets, open
-//! times and levels given at the market of each one the unit reads, and at each market where the unit reads one of
-//! these indexes. An index is complete for a market only when every account given in part has its entries there
-//! decided, given or proven absent. A read of one of these indexes for a market therefore first calls
-//! `Engine::require_decided`, which ends the step while any such entry is undecided.
+//! times and levels given at the market of each of these entries of its own that the unit reads. It has them also at
+//! each market where the unit reads one of these indexes. An index is complete for a market only when every account
+//! given in part has its entries there decided, given or proven absent. A read of one of these indexes that learns
+//! which accounts it holds at a market therefore first calls `Engine::require_decided`. That call ends the step while
+//! any such entry is undecided.
+//!
+//! A walk of every account that holds a position reads no one market, so it makes no such call. It also visits each
+//! account whose positions the witness left out (`HotIndexes::positions_left_out`).
 //!
 //! The live engine gives every account whole, so the check finds no account to look at and costs nothing.
 

@@ -89,9 +89,9 @@ impl Probe {
     }
 
     /// Runs `work` with nothing recorded. It is for a trial's rebuild of the level and trail indexes. A trial gives
-    /// every account whole, so recording the rebuild would name every account's levels and positions, which no unit
-    /// reads. A step's own rebuild reads only the levels given and their positions, which the witness gives beside
-    /// them, so the pause leaves out no read that the step needs.
+    /// every account whole. Recording its rebuild would record every account's levels and positions, most of which the
+    /// unit does not read. A step's own rebuild reads only the levels its witness gives. It also reads their positions,
+    /// which the witness gives beside them. The pause therefore leaves out no read that the step needs.
     pub(crate) fn paused<R>(&self, work: impl FnOnce() -> R) -> R {
         let shift = |by: i32| {
             let mut record = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

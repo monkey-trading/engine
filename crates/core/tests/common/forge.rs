@@ -1,5 +1,7 @@
-//! Forged witnesses for the tests of what a step rejects: a witness's sections as `Witness::encode` lays them out, a
-//! witness joined back from them, and the forgeries that leave one entry of an account given in part undecided.
+//! Forged witnesses for the tests of what a step rejects.
+//!
+//! This module splits a witness into its sections as `Witness::encode` lays them out, and joins them back. It also
+//! runs the forgeries that leave one entry of an account given in part undecided.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -42,7 +44,7 @@ pub fn joined(header: &Value, engine: &Value, markets: &[u8], part: &[u8]) -> Wi
 /// Runs every forgery of `unit`'s witness that leaves one entry of an account given in part undecided at a market.
 /// Returns each market where such a forgery ended the step with `Missing::IndexUndecided`.
 ///
-/// Each forgery takes one position, with its open time and levels, or one bet, out of the engine's encoding, and
+/// Each forgery takes one position, with its open time and levels, or one bet, out of the engine's encoding. It then
 /// raises the count of entries the witness says it left out. A forged witness must end the step, be rejected, or
 /// reach the honest claim. This function panics if one reaches another claim, since the step would then have read an
 /// incomplete index without knowing.
