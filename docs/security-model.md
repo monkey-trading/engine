@@ -6629,9 +6629,11 @@ account that proves conflicts. An `[availability.challenger]` section names the 
 account that challenges ranges of the log. That account approves a challenge's bond, challenges a
 range, and strikes or closes its own challenge once that challenge can no longer be answered.
 
-A `[dispute]` section names the key file of an account that challenges checkpoints on the replay
-dispute game and plays their games. With `defend` set, it defends checkpoints too, as
-[The replay dispute game](#the-replay-dispute-game) describes. Each account differs from the others.
+A `[dispute]` section names the key file of an account that challenges checkpoints in the replay
+dispute game and plays the games of those challenges. With the section's `defend` setting true, the
+watcher also defends challenges of checkpoints that its copy reaches, as
+[The replay dispute game](#the-replay-dispute-game) describes. The watcher refuses to start when
+two of its `[prove]`, `[availability.challenger]` and `[dispute]` sections name the same account.
 
 The watcher follows the current operator's signed stream and public archive into a copy of the
 log, as a standby does. Where neither serves a range published on chain, the copy takes the range,
