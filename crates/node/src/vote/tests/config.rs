@@ -69,7 +69,7 @@ fn the_voter_refuses_an_account_the_watcher_sends_from() {
         dir.join(name).display().to_string()
     };
     let (ours, same, other) = (key("vote.key", "42"), key("same.key", "42"), key("other.key", "43"));
-    let config = |name: &str, prove: &str, challenger: &str| {
+    let config = |name: &str, prove: &str, challenger: &str, dispute: &str| {
         let accounts = format!(
             r#"
 [prove]
@@ -83,6 +83,10 @@ contract = "0x00000000000000000000000000000000000000f2"
 
 [availability.challenger]
 key_file = "{challenger}"
+
+[dispute]
+contract = "0x00000000000000000000000000000000000000f3"
+key_file = "{dispute}"
 "#
         );
         let sections = vote("https://api.coinbase.com", "").replace("data/vote.key", &ours) + &accounts;
@@ -91,11 +95,14 @@ key_file = "{challenger}"
     let refused = |cfg: WatchConfig| {
         account(&cfg, cfg.vote.as_ref().unwrap()).err().map(|e| format!("{e:#}")).expect("the account refused")
     };
-    let prove = refused(config("vote-config-prove", &same, &other));
+    let (third, fourth) = (key("third.key", "44"), key("fourth.key", "45"));
+    let prove = refused(config("vote-config-prove", &same, &other, &third));
     assert!(prove.contains("[vote] names the account [prove] sends from"), "{prove}");
-    let challenger = refused(config("vote-config-challenger", &other, &same));
+    let challenger = refused(config("vote-config-challenger", &other, &same, &third));
     assert!(challenger.contains("[vote] names the account [availability.challenger] sends from"), "{challenger}");
-    let apart = config("vote-config-apart", &other, &key("third.key", "44"));
+    let dispute = refused(config("vote-config-dispute", &other, &third, &same));
+    assert!(dispute.contains("[vote] names the account [dispute] sends from"), "{dispute}");
+    let apart = config("vote-config-apart", &other, &third, &fourth);
     assert!(account(&apart, apart.vote.as_ref().unwrap()).is_ok(), "an account of its own");
 }
 

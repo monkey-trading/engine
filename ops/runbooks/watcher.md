@@ -686,8 +686,9 @@ then polls the vote every `poll_interval`, 30 seconds by default.
 
 - **The staker's own account.** Its weight is its own stake, with its pending unstake and
   self-bond, at the block before the challenge opened. Stake it delegates still counts, and only
-  this account can cast it. The account must differ from the accounts that `[prove]` and
-  `[availability.challenger]` send from, and the voter refuses to start on such a config.
+  this account can cast it. The account must differ from the accounts that `[prove]`,
+  `[availability.challenger]` and `[dispute]` send from, and the voter refuses to start on such a
+  config.
 
   Run exactly one voter for each staking key. A second voter under the same key takes the first's
   nonces. It cannot reveal a commitment that the first made, since each voter draws its own salt.
@@ -794,8 +795,10 @@ That covers the replay bond, at most 200,000 USDC, and the availability bond tha
 game's instruction deposits, at most 40,000 USDC.
 
 Keep the key file readable by the watcher alone. The watcher never logs it. Use an account apart
-from the `[prove]` and `[availability.challenger]` accounts, because two senders at one account take
-each other's nonces. A configuration that shares a key between two of them does not load.
+from the `[prove]` and `[availability.challenger]` accounts, and from the staker's account that
+`engine vote` sends from, because two senders at one account take each other's nonces. A
+configuration that shares a key between two of them does not load, and the voter refuses to start
+on the staker's.
 
 The bond escrow and the game each credit what they pay the account. The watcher does not pay its
 credits out. Anyone pays a credit out with `claim(<account>)` on the contract that holds it.

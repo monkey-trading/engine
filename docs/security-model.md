@@ -3422,10 +3422,13 @@ defender. Every defence opens within the first move's 30 minutes:
   whose root and prefix it reaches too, may take one.
 
 A challenge and an open defence each name the posting that their caller judged: its sequence
-number, signing epoch and posting time. The game refuses either once the store holds another
-posting there, as after a reorganisation. Another checkpoint at the same sequence number and epoch
-would need that epoch's key to sign twice, which a fault proof strikes. The struck checkpoint's
-challenges then close with every bond returned.
+number, signing epoch and posting time. The game refuses a challenge once the store holds another
+posting there, as after a reorganisation, and a defence that names another posting than its
+challenge's. A defence of a challenge whose checkpoint was struck and posted again still opens, and
+its bond comes back when the challenge closes.
+
+Another checkpoint at the same sequence number and epoch would need that epoch's key to sign twice,
+which a fault proof strikes. The struck checkpoint's challenges then close with every bond returned.
 
 The trading server uses the reserved defence to defend its own checkpoints, and pays only gas for
 each defence, however many challenges come at once. It opens each defence, plays each game and
@@ -6600,6 +6603,10 @@ account that proves conflicts. An `[availability.challenger]` section names the 
 account that challenges ranges of the log. That account approves a challenge's bond, challenges a
 range, and strikes or closes its own challenge once that challenge can no longer be answered.
 
+A `[dispute]` section names the key file of an account that challenges checkpoints on the replay
+dispute game and plays their games. With `defend` set, it defends checkpoints too, as
+[The replay dispute game](#the-replay-dispute-game) describes. Each account differs from the others.
+
 The watcher follows the current operator's signed stream and public archive into a copy of the
 log, as a standby does. Where neither serves a range published on chain, the copy takes the range,
 as [Holds and availability challenges](#holds-and-availability-challenges) describes.
@@ -6758,9 +6765,11 @@ section's `min_balance`.
 
 Known limits:
 
-- The watcher opens no price or replay challenge. With an `[availability.challenger]` section, it
+- The watcher opens no price challenge. With an `[availability.challenger]` section, it
   challenges a range of the log that the operator has not served, and bonds that challenge, as
-  [Holds and availability challenges](#holds-and-availability-challenges) describes.
+  [Holds and availability challenges](#holds-and-availability-challenges) describes. With a
+  `[dispute]` section, it challenges a checkpoint whose root its replay does not reach, and bonds
+  that challenge, as [The replay dispute game](#the-replay-dispute-game) describes.
 - An alert that the watcher does not prove is acted on only as fast as the person who reads it. That
   person can submit a proof or a challenge, or ask the guardian to pause withdrawals and retire the
   signing key.

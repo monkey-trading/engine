@@ -8,8 +8,9 @@ import {IReleasePrograms} from "./IReleasePrograms.sol";
 /// commands a checkpoint of that release covers. The dispute game selects the guest by the release the vault named
 /// current when a checkpoint was posted (`CheckpointStore.postedRelease`), so a checkpoint posted before a same-signer
 /// upgrade proves under its own release's guest and a later one under the new release's. The registry deploys it in
-/// its constructor, apart from the registry so the registry stays within EIP-170; the registry's timelock records a release's program once, in the batch that approves, installs or names
-/// the release, from the hash the release's manifest pins (`release.toml`'s `[guest] program`).
+/// its constructor, apart from the registry so the registry stays within EIP-170; the registry's timelock records a
+/// release's program once, in the batch that approves, installs or names the release, from the hash the release's
+/// manifest pins (`release.toml`'s `[guest] program`).
 /// @dev Not upgradeable. A recorded program never changes, so every checkpoint a release made proves under the same
 /// guest; a program recorded in error is answered by a new release, under a new config hash.
 contract ReleasePrograms is IReleasePrograms {
