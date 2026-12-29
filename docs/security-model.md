@@ -2813,8 +2813,8 @@ left comes from the committed size.
 
 The command then allocates the reward period's MONKEY to the weighed accounts by their weights. The
 weighed accounts and their weights form a list, in account order. The claim commits to the list by
-a Merkle tree over it. It holds the number of entries and the root of each complete subtree, which
-is at most 32 hashes.
+a Merkle tree over it. The claim's continuation holds the number of entries and, for each level of
+the tree up to the highest it fills, the root of one complete subtree. That is at most 32 hashes.
 
 Each step takes one account at its place in the list. The witness gives that account's weight with
 the hashes beside its path to the tree's root. The step checks the path before it reads the account
