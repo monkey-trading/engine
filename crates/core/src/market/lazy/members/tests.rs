@@ -61,7 +61,7 @@ fn a_read_from_the_anchor_stops_at_a_member_written_after_the_one_it_seeks() {
     let minimal = br#"{"a":1,"min_order_notional":"1"}"#;
     let anchor = alone(minimal).expect("it holds the anchor");
     assert_eq!(last::<KnockOutSpec>(minimal, anchor, "knock_out"), Read::Absent(None));
-    // A member's value that is not one, and a member no spec writes, read as nothing.
+    // A member whose value has the wrong type reads as nothing. So does a member that no spec writes.
     let not_one = br#"{"a":1,"min_order_notional":"1","knock_out":{"x":1}}"#;
     assert_eq!(last::<KnockOutSpec>(not_one, alone(not_one).unwrap(), "knock_out"), Read::Unread);
     let unknown = br#"{"a":1,"min_order_notional":"1","b":2,"knock_out":{"direction":"bull","underlying":1}}"#;
@@ -88,23 +88,24 @@ fn the_scans_of_a_spec_s_commas_find_what_a_scan_of_every_byte_finds() {
 
 #[test]
 fn contracts_a_source_maps_by_a_member_s_name_stand_in_for_no_member() {
-    // A source's map of contract codes is the one place a spec's JSON holds keys that are no field's names, and from
-    // `V122` a listing names any contract code.
+    // A source's map of contract codes is the only place where a spec's JSON contains keys that are not field names.
+    // In protocol version `V122` and later, a listing may use any contract code.
     let named =
         ["binary", "financing", "knock_out", "min_order_notional", "option", "price_rules", "schedule", "sources"];
     let with_quotes: Vec<&str> = named.iter().copied().chain(["quotes"]).collect();
     for codes in [&named[..], &with_quotes[..]] {
         let spec = mapping(codes);
         let json = serde_json::to_vec(&spec).expect("a spec encodes");
-        // Read through the spec, each member is the spec's, taken from the whole spec where its JSON does not say.
+        // Each accessor returns the spec's own member. Where the JSON does not show the member, the accessor reads it
+        // from the whole spec.
         let lazy = LazySpec::encoded(json.clone().into(), 0..json.len(), spec.quote_currency);
         assert_eq!((lazy.schedule(), lazy.price_rules()), (&spec.schedule, &spec.price_rules));
         assert_eq!((lazy.contracts(), lazy.knock_out()), (spec.contracts.as_slice(), None));
         assert_eq!((lazy.derived_mark(), lazy.binary_underlying(), lazy.binary()), (false, None, None));
         let Some(anchor) = alone(&json) else {
             assert!(codes.contains(&"quotes"), "a spec mapping no contract named quotes is its alone");
-            // Cut short at the source's `,"quotes":`, as a split there leaves it, it is not the spec's alone either, and
-            // every member read ends the step, as the whole decode does.
+            // A witness may split the JSON at the source's `,"quotes":`. The JSON cut there is not the spec alone
+            // either. Every accessor then ends the step, in the same way that decoding the whole spec ends it.
             let at = json.windows(QUOTES.len()).position(|window| window == QUOTES).expect("the source's quotes");
             assert_eq!(alone(&json[..at]), None);
             let cut = || LazySpec::encoded(json[..at].to_vec().into(), 0..at, spec.quote_currency);
@@ -126,7 +127,7 @@ fn contracts_a_source_maps_by_a_member_s_name_stand_in_for_no_member() {
         assert_eq!(last::<IgnoredAny>(&json, anchor, "option"), Read::Absent(Some("sources")));
         let contracts = last::<Vec<FuturesContract>>(&json, anchor, "contracts");
         assert_eq!(contracts, Read::Found(spec.contracts.clone()));
-        // The contract named binary stands at the binary's place, and its symbol is no binary's.
+        // The contract named `binary` is found where a binary would be. Its symbol does not decode as a binary.
         let binary = binary_member(&json, anchor).expect("the contract named binary");
         assert_eq!(first::<MarketId>(binary, "underlying"), None);
         assert!(serde_json::from_slice::<BinarySpec>(binary).is_err());
@@ -135,8 +136,9 @@ fn contracts_a_source_maps_by_a_member_s_name_stand_in_for_no_member() {
 
 #[test]
 fn json_running_on_into_the_quotes_is_not_the_spec_s_alone() {
-    // A split past the spec's end, at a quotes source named `quotes`, runs the spec's JSON on into its quotes up to that
-    // source. The market's checks cannot exclude it. Sources named after members do not stand in for them.
+    // A witness may split the market's JSON at a quotes source named `quotes` that comes after the spec. The spec's
+    // JSON then continues into the quotes up to that source. The market's checks cannot rule this out. Quotes sources
+    // named after members are not read as those members.
     for spec in specs() {
         let json = serde_json::to_string(&spec).expect("a spec encodes");
         let quote = r#"{"source":"v","mid":"1","ts":0}"#;
@@ -173,8 +175,8 @@ fn json_that_is_no_spec_s_reads_no_member() {
 
 // ── Helpers ──
 
-/// The harness's specs, and BTC as a futures market, a knock-out market, an option series, a binary and with every
-/// member a binary's spec can write.
+/// Returns the harness's specs and several variants of BTC. The variants are a futures market, a knock-out market, an
+/// option series, a binary, and a spec that writes every member a binary's spec can write.
 fn specs() -> Vec<MarketSpec> {
     let h = Harness::new();
     let mut specs: Vec<MarketSpec> = h.engine.markets.values().map(|market| (*market.spec).clone()).collect();
@@ -185,12 +187,12 @@ fn specs() -> Vec<MarketSpec> {
     specs.push(MarketSpec { id: 900, symbol: "BTC-BEAR".into(), knock_out: Some(knock_out), ..btc.clone() });
     specs.push(MarketSpec { id: 901, symbol: "BTC-C".into(), option: Some(option()), ..btc.clone() });
     specs.push(MarketSpec { id: 902, symbol: "BTC-B".into(), binary: Some(binary()), ..btc });
-    // A binary's spec names no sources: its binary is its last member.
+    // A binary's spec lists no sources, so its binary is its last member.
     specs.push(MarketSpec { sources: Vec::new(), ..every_member() });
     specs
 }
 
-/// BTC with every member of its spec written, though a binary's names no sources.
+/// Returns BTC with every member of its spec written, including sources, which a binary's spec never lists.
 fn every_member() -> MarketSpec {
     let h = Harness::new();
     let btc = (*h.engine.markets[&BTC].spec).clone();
@@ -210,7 +212,8 @@ fn every_member() -> MarketSpec {
     }
 }
 
-/// BTC as a futures market listing contracts with the codes `codes`, each mapped by a source after a contract `A1`.
+/// Returns BTC as a futures market with a contract `A1` and then contracts with the codes `codes`. One source maps
+/// every contract to a symbol.
 fn mapping(codes: &[&str]) -> MarketSpec {
     let h = Harness::new();
     let btc = (*h.engine.markets[&BTC].spec).clone();
@@ -221,18 +224,18 @@ fn mapping(codes: &[&str]) -> MarketSpec {
     MarketSpec { id: 904, symbol: "BTC-F".into(), contracts, sources: vec![source], ..btc }
 }
 
-/// A futures contract `name` rolled onto at `at` seconds.
+/// Returns a futures contract `name` that the market rolls onto at `at` seconds.
 fn contract(name: &str, at: i64) -> FuturesContract {
     FuturesContract { contract: name.into(), from: DateTime::from_timestamp(at, 0).expect("a time") }
 }
 
-/// A call on BTC.
+/// Returns a call on BTC.
 fn option() -> OptionSpec {
     let expiry = DateTime::from_timestamp(1_900_000_000, 0).expect("a time");
     OptionSpec { underlying: BTC, kind: OptionKind::Call, strike: crate::Fixed::from_int(90), expiry }
 }
 
-/// A binary on BTC.
+/// Returns a binary on BTC.
 fn binary() -> BinarySpec {
     let terms = crate::common::binaries::params().underlyings[0].expiries[0].clone();
     BinarySpec {
@@ -245,7 +248,8 @@ fn binary() -> BinarySpec {
     }
 }
 
-/// How a read of the knock-out link finds `spec` naming none: at the next member it writes, or at its end.
+/// Returns what `last` gives for the knock-out link when `spec` has no link. `last` stops at the next member that the
+/// spec writes, or at the spec's end.
 fn no_knock_out(spec: &MarketSpec) -> Read<KnockOutSpec> {
     let named =
         [("option", spec.option.is_some()), ("binary", spec.binary.is_some()), ("sources", !spec.sources.is_empty())];

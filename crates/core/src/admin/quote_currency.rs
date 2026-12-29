@@ -29,7 +29,8 @@ impl Engine {
         };
         spec.check_fx_market(symbol)?;
         // A market others convert at must stay their pair.
-        // Read each market's quote currency alone, and decode only the specs of those that convert here.
+        // Each market's quote currency is read without decoding its spec. Only the specs of markets that convert at
+        // this market are decoded.
         let converts = |(id, market): &(&MarketId, &MarketState)| {
             **id != spec.id && market.spec.quote_currency().fx_market() == Some(spec.id)
         };

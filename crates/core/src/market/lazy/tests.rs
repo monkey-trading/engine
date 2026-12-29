@@ -133,7 +133,7 @@ fn an_encoded_spec_reads_the_members_units_take_of_every_market_without_decoding
         assert_eq!(lazy.binary_underlying(), spec.binary.as_ref().map(|binary| binary.underlying), "{}", spec.symbol);
         assert_eq!(lazy.binary(), spec.binary.as_ref(), "{}", spec.symbol);
         assert!(!lazy.is_decoded(), "{}: each member reads from its JSON alone", spec.symbol);
-        // Changed, the spec's own members are read.
+        // After a change, each accessor reads the changed spec's members.
         let mut changed = encoded(&json, spec.quote_currency);
         assert_eq!(*changed.price_rules(), spec.price_rules, "{}", spec.symbol);
         changed.price_rules.max_age_ms += 1;
@@ -149,7 +149,8 @@ fn json_that_is_not_a_spec_s_alone_ends_the_step_where_a_member_is_read_as_the_w
     use crate::tracked::Missing;
     let h = Harness::new();
     let btc = serde_json::to_string(&*h.engine.markets[&BTC].spec).expect("a spec encodes");
-    // A split past the spec's end at a quotes source named `quotes` runs the spec's JSON on into its quotes.
+    // A witness may split the market's JSON at a quotes source named `quotes` that comes after the spec. The spec's
+    // JSON then continues into its quotes.
     let run_on = format!(r#"{btc},"quotes":{{"v":{{"source":"v","mid":"1","ts":0}}"#);
     for json in [r#"{"id":1}"#, &run_on] {
         let caught = |read: &dyn Fn(&LazySpec)| {

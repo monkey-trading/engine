@@ -143,7 +143,8 @@ impl Engine {
                     params.check_notional_weighting()?;
                 }
                 if self.protocol_version >= ProtocolVersion::V13 {
-                    // Only a market whose divergence bound is zero can fail the check, so only its spec is decoded.
+                    // Only a market whose `max_divergence_bps` is zero can fail the check, so only such a market's
+                    // spec is decoded.
                     let unbounded = |market: &&MarketState| market.spec.price_rules().max_divergence_bps == 0;
                     let mut markets = self.markets.values().filter(unbounded);
                     markets.try_for_each(|market| params.check_divergence_reachable(&market.spec))?;

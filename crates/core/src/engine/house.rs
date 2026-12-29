@@ -31,8 +31,9 @@ impl Engine {
     /// its knock-out markets count as one, their clients' positions netted in the underlying's direction
     /// (`Engine::exposure_group_qty`).
     pub fn house_gross_exposure(&self) -> Fixed {
-        // One pass sums each underlying's knock-out markets' clients' quantity, as `exposure_group_qty` counts it, so
-        // the exposure reads each market's knock-out link once.
+        // The first pass sums the clients' quantity in each underlying's knock-out markets, counted in the same way as
+        // in `exposure_group_qty`. The second pass adds each sum to its underlying's own quantity. Calling
+        // `exposure_group_qty` for every market would scan every market once for each market.
         let mut knocked: BTreeMap<MarketId, Fixed> = BTreeMap::new();
         for (id, market) in self.markets.iter() {
             if let Some(knock_out) = self.knock_out_spec(*id).filter(|knock_out| knock_out.underlying != *id) {

@@ -27,7 +27,7 @@ use crate::types::MarketId;
 
 #[cfg(test)]
 thread_local! {
-    /// The markets whose spec a read on this thread has decoded whole, for the tests of what a step decodes.
+    /// The markets whose spec has been decoded whole on this thread, for the tests of what a step decodes.
     pub(crate) static DECODED: std::cell::RefCell<Vec<MarketId>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -43,8 +43,8 @@ pub struct LazySpec {
     members: Members,
 }
 
-/// Stores the members of an encoded spec read from its JSON (`members`), and where its JSON's anchor stands. The anchor
-/// is `None` for JSON that is not the spec's alone. Each member is read at most once and then stored.
+/// Stores the members of an encoded spec that were read from its JSON (`members`), and the position of its JSON's
+/// anchor. The anchor is `None` for JSON that is not the spec alone. Each member is read at most once and then stored.
 #[derive(Clone, Default)]
 struct Members {
     alone: OnceLock<Option<usize>>,
@@ -178,7 +178,8 @@ impl LazySpec {
         self.member(&self.members.schedule, |json, _| first(json, "schedule")).unwrap_or_else(|| &self.whole().schedule)
     }
 
-    /// Returns the spec's price rules (`MarketSpec::price_rules`). While the spec is encoded, it reads that member alone.
+    /// Returns the spec's price rules (`MarketSpec::price_rules`). While the spec is encoded, it reads that member
+    /// alone.
     pub fn price_rules(&self) -> &PriceRules {
         let read = |json: &[u8], _| first(json, "price_rules");
         self.member(&self.members.price_rules, read).unwrap_or_else(|| &self.whole().price_rules)
@@ -198,7 +199,7 @@ impl LazySpec {
         self.member(&self.members.financing, read).unwrap_or_else(|| &self.whole().financing)
     }
 
-    /// Returns the futures contracts the spec lists (`MarketSpec::contracts`). While the spec is encoded, it reads that
+    /// Returns the futures contracts in the spec (`MarketSpec::contracts`). While the spec is encoded, it reads that
     /// member alone.
     pub fn contracts(&self) -> &[FuturesContract] {
         let read = |json: &[u8], anchor| match last(json, anchor, "contracts") {
@@ -209,8 +210,8 @@ impl LazySpec {
         self.member(&self.members.contracts, read).unwrap_or_else(|| &self.whole().contracts)
     }
 
-    /// Returns the knock-out link the spec names (`MarketSpec::knock_out`). While the spec is encoded, it reads that
-    /// member alone.
+    /// Returns the spec's knock-out link (`MarketSpec::knock_out`). While the spec is encoded, it reads that member
+    /// alone.
     pub fn knock_out(&self) -> Option<KnockOutSpec> {
         let read = |json: &[u8], anchor| match last(json, anchor, "knock_out") {
             Read::Found(knock_out) => Some(Some(knock_out)),
@@ -220,7 +221,7 @@ impl LazySpec {
         self.member(&self.members.knock_out, read).map_or_else(|| self.whole().knock_out, |knock_out| *knock_out)
     }
 
-    /// Returns the guaranteed stops the spec offers (`MarketSpec::guaranteed_stop`). While the spec is encoded, it reads
+    /// Returns the spec's guaranteed-stop terms (`MarketSpec::guaranteed_stop`). While the spec is encoded, it reads
     /// that member alone.
     pub fn guaranteed_stop(&self) -> Option<GuaranteedStopSpec> {
         let read = |json: &[u8], anchor| match last(json, anchor, "guaranteed_stop") {
@@ -231,8 +232,7 @@ impl LazySpec {
         self.member(&self.members.guaranteed_stop, read).map_or_else(|| self.whole().guaranteed_stop, |stop| *stop)
     }
 
-    /// Returns the option series the spec names (`MarketSpec::option`). While the spec is encoded, it reads that
-    /// member alone.
+    /// Returns the spec's option series (`MarketSpec::option`). While the spec is encoded, it reads that member alone.
     pub fn option(&self) -> Option<&OptionSpec> {
         let read = |json: &[u8], anchor| match last(json, anchor, "option") {
             Read::Found(option) => Some(Some(option)),
@@ -242,8 +242,9 @@ impl LazySpec {
         self.member(&self.members.option, read).map_or_else(|| self.whole().option.as_ref(), Option::as_ref)
     }
 
-    /// Returns whether the market's mark is derived (`MarketSpec::derived_mark`), which holds when the spec names an
-    /// option series or a binary. While the spec is encoded, it reads up to the binary's name and not the binary.
+    /// Returns whether the market's mark is derived (`MarketSpec::derived_mark`). A mark is derived when the spec
+    /// contains an option series or a binary. While the spec is encoded, it reads up to the binary's name and not the
+    /// binary.
     pub fn derived_mark(&self) -> bool {
         let read = |json: &[u8], anchor| match last::<IgnoredAny>(json, anchor, "option") {
             Read::Found(_) | Read::Absent(Some("binary")) => Some(true),
@@ -253,8 +254,8 @@ impl LazySpec {
         self.member(&self.members.derived_mark, read).map_or_else(|| self.whole().derived_mark(), |derived| *derived)
     }
 
-    /// Returns the underlying of the binary the spec names (`BinarySpec::underlying`). While the spec is encoded, it
-    /// reads the binary's first field alone.
+    /// Returns the underlying of the spec's binary (`BinarySpec::underlying`). While the spec is encoded, it reads the
+    /// binary's first field alone.
     pub fn binary_underlying(&self) -> Option<MarketId> {
         let read = |json: &[u8], anchor| {
             binary_member(json, anchor).map_or(Some(None), |binary| first(binary, "underlying").map(Some))
@@ -263,8 +264,7 @@ impl LazySpec {
             .map_or_else(|| self.whole().binary.as_ref().map(|binary| binary.underlying), |underlying| *underlying)
     }
 
-    /// Returns the binary the spec names (`MarketSpec::binary`). While the spec is encoded, it decodes that member
-    /// alone.
+    /// Returns the spec's binary (`MarketSpec::binary`). While the spec is encoded, it decodes that member alone.
     pub fn binary(&self) -> Option<&BinarySpec> {
         let decode = |binary: &[u8]| serde_json::from_slice::<BinarySpec>(binary).ok().map(Some);
         let read = |json: &[u8], anchor| binary_member(json, anchor).map_or(Some(None), decode);
@@ -276,9 +276,10 @@ impl LazySpec {
         self
     }
 
-    /// Returns a member that `read` takes from the spec's JSON and its anchor's place, and keeps it in `cell`. It reads
-    /// only while the spec is encoded and the JSON is the spec's alone (`members::alone`). Otherwise, or where `read`
-    /// gives nothing, it returns `None`. The reader then decodes the whole spec, which rejects JSON that is not a spec.
+    /// Returns a member that `read` reads from the spec's JSON and the anchor's position, and stores it in `cell`. It
+    /// reads only while the spec is encoded and the JSON is the spec alone (`members::alone`). Otherwise, or when
+    /// `read` returns nothing, it returns `None`. The caller then decodes the whole spec, which rejects JSON that is
+    /// not a spec.
     fn member<'a, T>(&'a self, cell: &'a OnceLock<T>, read: impl FnOnce(&[u8], usize) -> Option<T>) -> Option<&'a T> {
         let json = self.spec.json().filter(|_| self.spec.get().is_none())?;
         let anchor = (*self.members.alone.get_or_init(|| alone(json)))?;
