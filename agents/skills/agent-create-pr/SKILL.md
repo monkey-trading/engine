@@ -43,7 +43,9 @@ marked ready, may not.
 - **Feature complete.** A feature PR delivers its issue's whole acceptance list, its dev scenario
   is on the issue and has passed in dev on the branch rebased onto `main` and on each later head
   that changes the feature's behaviour, and the scenario's scripted check passes in CI
-  ([agent-build-feature](../agent-build-feature/SKILL.md)).
+  ([agent-build-feature](../agent-build-feature/SKILL.md)). A draft runs only CI's fast jobs, so the
+  scripted check runs in the run that marking the PR ready starts. A failure there that needs a new commit
+  moves the PR back to draft.
 - **Self-reviewed.** The change was built to
   [development-checklist](../../rules/development-checklist.md); walk every applicable section
   against the final diff once more and fix what it finds by class
@@ -67,8 +69,8 @@ marked ready, may not.
   full-diff round applies instead — and any other change
   gets one round on the residual and the change itself, or on the full diff when either changes
   behaviour beyond resolving a conflict.
-- **Local checks** for the affected crates passed, per git-workflow; CI runs every job
-  the PR's paths affect.
+- **Local checks** for the affected crates passed, per git-workflow; a ready PR's CI runs every job
+  the PR's paths affect, and a draft's runs only the fast jobs.
 
 ## Title
 
@@ -112,6 +114,10 @@ commands its author ran, after the bullets and before the issue line, as
 - Watch the checks afterwards. A red PR is not ready yet: read the first real failure (the failed
   job other than `ci-passed`; CI cancels the rest), fix, push, and re-check. Ask for review once
   `ci-passed` succeeds, naming the PR's head commit.
+- A draft's run holds only CI's fast jobs. Marking the PR ready starts a run of every job its paths
+  select, on the same head. The PR is ready to merge only once that run's `ci-passed` succeeds. A
+  failure there that needs a new commit moves the PR back to draft. A flaky job that a rerun of the
+  failed jobs passes leaves the PR ready.
 
 ## Merging
 

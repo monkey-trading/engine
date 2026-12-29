@@ -51,10 +51,11 @@ Load on request before creating a branch, committing, pushing, or opening or upd
 
 ## Local checks before push
 
-Before a push that opens or updates a PR, check only what the change affects. On the PR, CI runs
-every job the changed paths can affect, and skips the rest; the PR's merge group in the merge queue
-does the same for its changes against `main`; a push
-to `main` and the nightly run each run every job.
+Before a push that opens or updates a PR, check only what the change affects. On a ready PR, CI runs
+every job the changed paths can affect, and skips the rest. On a draft PR, CI runs only the fast jobs
+those paths affect, which the [agent index](../AGENTS.md)'s CI entry lists. The PR's merge group in the
+merge queue runs every job that its changes against `main` affect. A push to `main` and the nightly run
+each run every job.
 
 - Take the validation commands of the `.github/workflows/` jobs the changed paths trigger — format
   check, build or lint, and the tests covering the change — and run them scoped to the affected
@@ -76,8 +77,8 @@ to `main` and the nightly run each run every job.
   deploys, cache or artifact uploads, or repository writes.
 - [context-discipline](context-discipline.md) counts a request to open or update the PR as
   approval for these checks; keep their output out of the prompt as it says.
-- After the push, the PR's CI is the full check of the changed paths once its jobs all ran:
-  read its result before asking for review.
+- After the push, a ready PR's CI is the full check of the changed paths once its jobs all ran:
+  read its result before asking for review. A draft's CI runs only the fast jobs.
 
 ## Push
 

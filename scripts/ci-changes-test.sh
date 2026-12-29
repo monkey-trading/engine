@@ -3,11 +3,14 @@
 # (`.github/ci-areas.toml`) and crates: the areas each event and path sets, from test-only modules, scenario scripts,
 # contracts, the engine's parts, the node's module families and the shared foundations to the workflow itself, a failed
 # diff, and the events that run every job; the crates `clippy` and `test-rest` build; the lanes a `Cargo.lock` change
-# runs; the range each event diffs; and that every page the prose check lists runs it. Then the wiring of every job:
-# its cancel companion, its place in ci-passed's needs and its area entry, and an `if` on an area the classifier sets;
-# and engine-core's test groups: the `test-core` matrix runs each group `scripts/test-core.sh` names, whose check
-# refuses a test binary in no group or in two. Prints one line per case and exits 1 if any case fails. Needs yq, jq,
-# Python 3.11 or later, cargo and git.
+# runs; the range each event diffs; and that every page the prose check lists runs it. It then checks the wiring of
+# every job: its cancel companion, its place in ci-passed's needs and its area entry, and an `if` on an area the
+# classifier sets. It checks how CI treats a draft pull request. It runs the step that reads whether a pull request is
+# a draft, with `gh` stubbed, and compares each job's whole `if` with the one its kind needs. It also runs ci-passed's
+# own step on the jobs of a draft run, a ready run, a merge group and a push. Last, it checks engine-core's test groups.
+# The `test-core` matrix must run each group that `scripts/test-core.sh` lists, and that script rejects a test binary
+# that is in no group or in two. Prints one line per case and exits 1 if any case fails. Needs yq, jq, Python 3.11 or
+# later, cargo and git.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 script="$(yq '.jobs.changes.steps[] | select(.id == "classify") | .run' "$root/.github/workflows/ci.yaml")"
@@ -500,7 +503,7 @@ workflow_case "clippy lints the short-turns build whenever engine-core's or engi
   "needs.changes.outputs.engine_core == 'true' || needs.changes.outputs.engine_node == 'true'"
 workflow_case "the classify step runs under bash" "$(yq '.jobs.changes.steps[] | select(.id == "classify") | .shell' "$wf")" \
   "bash"
-outputs=$(yq '.jobs.changes.outputs | keys | .[]' "$wf" | sort | xargs)
+outputs=$(yq '.jobs.changes.outputs | keys | .[]' "$wf" | grep -vx draft | sort | xargs)
 workflow_case "the changes job outputs what the classifier prints" "$outputs" \
   "$(cd "$root" && python3 -I scripts/ci-areas.py all | cut -d= -f1 | sort | xargs)"
 passed_script="$(yq '.jobs."ci-passed".steps[0].run' "$wf")"
@@ -512,6 +515,115 @@ while read -r job; do
   workflow_case "ci-passed maps $job to an output of changes" "$(grep -cw -- "$area" <<<"${outputs// /$'\n'}")" "1"
   workflow_case "$job runs on its area" "$(yq ".jobs.\"$job\".if" "$wf" | grep -c "needs.changes.outputs.$area == 'true'")" "1"
 done < <(yq '.jobs | keys | .[]' "$wf" | grep -v -e '^changes$' -e '^ci-passed$' -e '^main-failure-issue$' -e '^cancel-')
+# A draft pull request runs only the fast jobs, so marking it ready must start a run. The `changes` job outputs `draft`
+# from a step of its own.
+workflow_case "marking a pull request ready starts a run" "$(yq '.on.pull_request.types | join(" ")' "$wf")" \
+  "opened synchronize reopened ready_for_review"
+# shellcheck disable=SC2016 # the workflow's own expression, not the shell's.
+workflow_case "the changes job outputs the draft step's answer" "$(yq '.jobs.changes.outputs.draft' "$wf")" \
+  '${{ steps.draft.outputs.draft }}'
+# These cases run the draft step as the workflow runs it. The stub `gh` records each request in $GH_LOG. It then
+# answers $GH_ANSWER, or fails when $GH_ANSWER is empty. The stub `sleep` returns at once, and the stub `timeout` runs
+# its command with no time limit.
+mkdir "$tmp/gh"
+cat > "$tmp/gh/gh" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >> "$GH_LOG"
+[[ -n "${GH_ANSWER:-}" ]] || exit 1
+echo "$GH_ANSWER"
+EOF
+printf '#!/usr/bin/env bash\nshift\nexec "$@"\n' > "$tmp/gh/timeout"
+printf '#!/usr/bin/env bash\n' > "$tmp/gh/sleep"
+chmod +x "$tmp/gh/gh" "$tmp/gh/timeout" "$tmp/gh/sleep"
+draft_script="$(yq '.jobs.changes.steps[] | select(.id == "draft") | .run' "$wf")"
+# draft_case <name> <event> <gh's answer, or nothing for a failed request> <expected draft> <expected requests>
+draft_case() {
+  local got=""
+  : > "$tmp/output"; : > "$tmp/gh.log"
+  (GH_ANSWER=$3 GH_LOG="$tmp/gh.log" PATH="$tmp/gh:$PATH" EVENT=$2 NUMBER=7 GH_REPO=owner/repo \
+    GITHUB_OUTPUT="$tmp/output" bash --noprofile --norc -eo pipefail -c "$draft_script" > /dev/null 2>&1) \
+    || got="the step failed"
+  got=${got:-"$(cat "$tmp/output") after $(wc -l < "$tmp/gh.log" | xargs) requests"}
+  workflow_case "$1" "$got" "draft=$4 after $5 requests"
+}
+draft_case "a push to a draft pull request reads it as a draft" pull_request true true 1
+workflow_case "the draft step reads the pull request's current state" "$(cat "$tmp/gh.log")" \
+  "api repos/owner/repo/pulls/7 --jq .draft"
+draft_case "a push to a ready pull request, or marking it ready, reads it as ready" pull_request false false 1
+draft_case "a pull request whose state three requests cannot read runs every job" pull_request "" false 3
+draft_case "an answer that is neither true nor false runs every job" pull_request null false 1
+for event in merge_group push schedule workflow_dispatch; do
+  draft_case "a $event run is no draft and reads no pull request" "$event" true false 0
+done
+# Each job's whole `if` is compared with the one its kind needs. A fast job's `if` is its area's condition alone. A
+# compare job's `if` is its area's condition and two conditions that keep it off pull requests and merge groups.
+# Every other job is a long job. Its `if` is its area's condition and the draft condition, joined by `&&`. The `if` of
+# `release-dry-run` also requires a pull request or a merge group. ci-passed's `$long` lists exactly the long jobs. A
+# new fast job goes in the `fast` list.
+fast=$(xargs -n1 <<<"fmt file-loc clippy test-core test-rest test-production reference-examples reference-logs
+  reference-logs-frozen cargo-deny contracts release-checks review-delta merge-approval ci-changes snp-host prose")
+long=""
+while read -r job; do
+  condition=$(yq ".jobs.\"$job\".if" "$wf")
+  area=$(grep -oE "(^|[ {,])\"?$job\"?: \"[a-z_]+\"" <<<"$passed_script" | sed -E 's/.*: "([a-z_]+)"/\1/')
+  if grep -qxF -- "$job" <<<"$fast"; then
+    workflow_case "$job runs on a draft" "$condition" "needs.changes.outputs.$area == 'true'"
+  elif [[ "$job" == *-compare ]]; then
+    workflow_case "$job runs on no pull request" "$condition" \
+      "needs.changes.outputs.$area == 'true' && github.event_name != 'pull_request' && github.event_name != 'merge_group'"
+  else
+    expected="needs.changes.outputs.$area == 'true' && needs.changes.outputs.draft != 'true'"
+    [[ "$job" != release-dry-run ]] \
+      || expected+=" && (github.event_name == 'pull_request' || github.event_name == 'merge_group')"
+    workflow_case "$job skips on a draft" "$condition" "$expected"
+    long="$long $job"
+  fi
+done < <(yq '.jobs | keys | .[]' "$wf" | grep -v -e '^changes$' -e '^ci-passed$' -e '^main-failure-issue$' -e '^cancel-')
+# shellcheck disable=SC2016 # jq's variable `$long`, not the shell's.
+workflow_case "ci-passed lets each job that skips on a draft skip there" \
+  "$(tr -s '\n ' ' ' <<<"$passed_script" | grep -oE '\[[^]]*\] as \$long' | grep -oE '"[a-z0-9-]+"' | tr -d '"' \
+    | sort | xargs)" "$(xargs -n1 <<<"$long" | sort | xargs)"
+# These cases run ci-passed's own step on the needs of a made-up run. In that run, every area is true, and `changes`
+# outputs `draft` as the case gives it. Every job succeeds, except the jobs that the case names, which skip. The stub
+# `gh` answers whether the pull request is a draft when ci-passed runs, and $GH_LOG counts its requests.
+areas=$(cd "$root" && python3 -I scripts/ci-areas.py all \
+  | jq -Rn '[inputs | capture("^(?<key>[^=]+)=(?<value>.*)$")] | from_entries')
+# passed_case <name> <event> <draft> <gh's answer, or nothing for a failed request> <expected exit> <skipped job>...
+passed_case() {
+  local name=$1 event=$2 draft=$3 answer=$4 want=$5 needs got=0; shift 5
+  needs=$(yq -o=json '.jobs."ci-passed".needs' "$wf" | jq --argjson outputs "$areas" --arg draft "$draft" '
+    $ARGS.positional as $skipped
+    | map({key: ., value: {result: (. as $job | if any($skipped[]; . == $job) then "skipped" else "success" end)}})
+    | from_entries | .changes.outputs = ($outputs + {draft: $draft})' --args "$@")
+  : > "$tmp/gh.log"
+  NEEDS=$needs EVENT=$event NUMBER=7 GH_REPO=owner/repo GH_ANSWER=$answer GH_LOG="$tmp/gh.log" PATH="$tmp/gh:$PATH" \
+    bash --noprofile --norc -eo pipefail -c "$passed_script" > /dev/null 2>&1 || got=$?
+  workflow_case "$name" "$got after $(wc -l < "$tmp/gh.log" | xargs) requests" "$want"
+}
+compares="wasm-verifier-compare guest-compare image-compare"
+# shellcheck disable=SC2086 # each list is the jobs it names.
+{
+  passed_case "a ready pull request's ci-passed passes when every job a pull request runs succeeds" pull_request false \
+    true "0 after 0 requests" $compares
+  passed_case "a draft's ci-passed passes when every long job skips" pull_request true true "0 after 1 requests" \
+    $compares $long
+  passed_case "a draft's ci-passed fails when a fast job skips that its area runs" pull_request true true \
+    "1 after 1 requests" $compares $long clippy
+  passed_case "a rerun of a draft's run fails once the pull request is ready" pull_request true false \
+    "1 after 1 requests" $compares $long
+  passed_case "a draft's ci-passed fails when three requests cannot read the pull request" pull_request true "" \
+    "1 after 3 requests" $compares $long
+  passed_case "a ready pull request's ci-passed fails when a long job skips that its area runs" pull_request false \
+    true "1 after 0 requests" $compares dev-load
+  passed_case "a merge group's ci-passed passes when every job a merge group runs succeeds" merge_group false true \
+    "0 after 0 requests" $compares
+  passed_case "a merge group's ci-passed fails when a long job skips that its area runs" merge_group false true \
+    "1 after 0 requests" $compares guest
+  passed_case "a pull request's ci-passed fails when a build skips whose compare job may" pull_request false true \
+    "1 after 0 requests" $compares image
+  passed_case "a push's ci-passed passes when every job a push runs succeeds" push false true "0 after 0 requests" \
+    release-dry-run
+}
 # shellcheck disable=SC2016 # the steps' own text, not the shell's.
 workflow_case "test-core runs engine-core's groups" "$(yq '.jobs."test-core".steps[-1].run' "$wf")" \
   'scripts/test-core.sh "$GROUP"'

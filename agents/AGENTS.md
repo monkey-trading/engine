@@ -2310,7 +2310,10 @@ an index: load only the rule whose hint matches the current action.
   `pinned-rust.sh`, which prints the toolchain `image/Dockerfile` pins and fails unless it gives one plain version;
   `ci-changes-test.sh`, which runs `ci.yaml`'s `changes` step, `git` stubbed, on a table of events, paths and
   lockfiles, a failing classifier included, and checks every job's wiring (its cancel companion, its place in
-  `ci-passed`, its area entry and an `if` on an area the classifier prints) and engine-core's test groups;
+  `ci-passed`, its area entry and an `if` on an area the classifier prints) and engine-core's test groups. It also
+  runs the `changes` job's draft step with `gh` stubbed. It checks that each fast job's `if` does not read `draft`,
+  and that each long job's `if` is its area's condition and the draft condition. It runs `ci-passed`'s own step on
+  the jobs of a draft run, a ready run, a merge group and a push;
   `test-core.sh`, which runs one group of engine-core's tests as CI's `test-core` matrix does (`state`, which also
   runs the library's unit and doc tests and the examples, `trading` and `custody`), each test binary in exactly one by
   the area it tests, and refuses to run while a binary is in no group or in two, or a group has none;
@@ -2745,6 +2748,15 @@ an index: load only the rule whose hint matches the current action.
   changed files with `scripts/ci-areas.py` by the table `.github/ci-areas.toml` into areas, one or more per job, and
   each job runs only when its area is true. A PR's files are its diff against its base, and a merge group's its diff
   against `main`, which holds every entry ahead of it, so a group runs what its entries need together, as a PR does.
+  A draft PR runs only the fast jobs that its areas select. The fast jobs are `fmt`, `file-loc`, `clippy`,
+  `test-core`, `test-rest`, `test-production`, `reference-examples`, `reference-logs`, `reference-logs-frozen`,
+  `cargo-deny`, `contracts`, `prose` and the script tests (`release-checks`, `review-delta`, `merge-approval`,
+  `ci-changes` and `snp-host`). The long jobs skip on a draft. They are every `dev-*` scenario, `engine-build`,
+  `image`, `guest`, `wasm-verifier` and `release-dry-run`. The `if` of each long job requires the `changes` job's
+  `draft` output not to be true. A PR also starts a run when it is marked ready, on the `ready_for_review` event,
+  and that run runs every job that the PR's paths select. A merge group, a push to `main`, the nightly run and a
+  manual run never count as a draft. The comments on `ci.yaml`'s `concurrency`, its `changes` job's draft step and
+  its `ci-passed` job say how a run decides that a PR is a draft.
   The Rust jobs follow the crate graph `cargo metadata` gives, every kind of dependency counted: a change to a crate's
   code runs its lane and the lane of every crate that depends on it, so an `engine-node`-only change runs no
   `engine-core` job, and a change to its `tests/`, `examples/` or `benches/` its own lane alone; the table names each
@@ -2818,8 +2830,11 @@ an index: load only the rule whose hint matches the current action.
   body lists the likely causes of a failure: a timing guard or race, a timeout, a cancelled run, or a path its area misses.
   Actions are pinned by commit SHA, and the contract jobs install Foundry through `.github/actions/install-foundry`:
   v1.8.3's release archive, pinned by SHA-256 and downloaded under `image/retry`. `cargo-deny` runs from its 0.19.8 release binary, pinned by SHA-256 and downloaded under `image/retry` the same way, with no container. The jobs that build or run images (`image`, the release's builds) call `.github/actions/docker-mirror`, which logs the runner out of the Docker Hub credentials its image carries, which Docker Hub refuses, and sets the daemon's `registry-mirrors` to `mirror.gcr.io`: a base is pulled from the mirror first, and anonymously from Docker Hub when the mirror lacks it, and the bases, pinned by digest, are the same bytes from either. `ci-passed` is the one CI check branch rules require: it passes
-  only when every other job succeeded or was skipped because its area did not change, so each new
-  job must be added to its `needs` and its area map, and every path it reads to `changes`. Each
+  only when every other job succeeded or was skipped because its area did not change. On a draft PR, it also
+  accepts a skipped long job, and the list `$long` in its step holds the long jobs. Each new job must be added to
+  its `needs` and its area map, and every path it reads to
+  `changes`. A new long job also goes in `$long`, with the draft condition in its `if`. A new fast job goes in the
+  `fast` list of `scripts/ci-changes-test.sh`. Each
   job but `changes`, `ci-passed` and `main-failure-issue` has a `cancel-<job>` companion that runs only on a pull
   request or a merge group, and only if that job fails; it cancels the run with its own
   `actions: write` token (the only jobs that hold it; they run no repository code), so the first
@@ -3634,7 +3649,7 @@ designing, writing code and tests, self-review, opening the PR, and reviewing �
 - [rules/plain-writing.md](rules/plain-writing.md) — the standard for every text an engineer reads. That covers comments, issues, pull requests, commits, review comments, this index, and the agent rules and skills. Load `plain-writing` before writing or reviewing any of them.
 - [rules/keep-agents-index-in-sync.md](rules/keep-agents-index-in-sync.md) — keep the nearest `AGENTS.md` in sync (structure, commands, conventions) with any change in a dir it documents; load before changing such a dir.
 - [rules/no-deploy.md](rules/no-deploy.md) — never deploy, sequence admin commands into a live engine, or mutate any environment, contract, or key without explicit per-action approval; load before any deploy / admin command / contract call / secret write.
-- [rules/git-workflow.md](rules/git-workflow.md) — branch naming (`{gh user}/<slug>[-gh<issue>]`), a new branch starting with no fix notes, commit approval and `[scopes] Subject` format, no AI signatures, local checks scoped to the affected crates (PR CI runs every job its paths affect, never publishing steps), force-push with lease; load before creating a branch, committing, pushing, or opening a PR.
+- [rules/git-workflow.md](rules/git-workflow.md) — branch naming (`{gh user}/<slug>[-gh<issue>]`), a new branch starting with no fix notes, commit approval and `[scopes] Subject` format, no AI signatures, local checks scoped to the affected crates (a ready PR's CI runs every job its paths affect, a draft's only the fast ones, never publishing steps), force-push with lease; load before creating a branch, committing, pushing, or opening a PR.
 
 ### Skills
 
