@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use alloy::primitives::{Address, B256, Bytes, U256, address};
 use alloy::sol_types::{SolCall, SolValue};
-use engine_core::command::Command;
 use engine_core::types::AccountId;
 
 use super::copy::{DOMAIN, checkpoints, open, signer};
@@ -26,13 +25,20 @@ const INPUT_PROOF: Address = address!("0x00000000000000000000000000000000000000f
 const COUNTER: Address = address!("0x00000000000000000000000000000000000000d1");
 const LAG: u64 = 3_600;
 
+/// What the vault's counting contract shows: its count, the hash after each count and the time each event was emitted.
+#[derive(Default)]
+struct Shown {
+    count: u64,
+    hashes: BTreeMap<u64, B256>,
+    times: BTreeMap<u64, u64>,
+}
+
 /// `Scripted`, with a store that keeps what a test sets and an input proof that resolves no source, so a judgment
-/// reads nothing more and finds nothing; or, with `emitted` set, resolves the vault source to a contract that counts
-/// one event, emitted at that time in seconds.
+/// reads nothing more and finds nothing; or, with `shown` set, resolves the vault source to a contract that shows it.
 struct Counting {
     inner: Scripted,
     stored: BTreeMap<u64, StoredCheckpoint>,
-    emitted: Option<u64>,
+    shown: Option<Shown>,
 }
 
 impl WatchChain for Counting {
@@ -68,14 +74,22 @@ impl WatchChain for Counting {
     async fn view(&self, _: BlockRef, _: &'static str, to: Address, data: Bytes) -> anyhow::Result<Bytes> {
         if let Ok(call) = sourceOfCall::abi_decode(&data) {
             assert_eq!(to, INPUT_PROOF);
-            let source = if call.source == 0 && self.emitted.is_some() { COUNTER } else { Address::ZERO };
+            let source = if call.source == 0 && self.shown.is_some() { COUNTER } else { Address::ZERO };
             return Ok(source.abi_encode().into());
         }
-        if inputHashAtCall::abi_decode(&data).is_ok() {
-            return Ok(B256::ZERO.abi_encode().into());
+        let shown = self.shown.as_ref().expect("a source is read only where one is shown");
+        if let Ok(call) = inputHashAtCall::abi_decode(&data) {
+            let hash = shown.hashes.get(&call.n.saturating_to::<u64>()).copied().unwrap_or_default();
+            return Ok(hash.abi_encode().into());
         }
-        if inputTimeAtCall::abi_decode(&data).is_ok() {
-            return Ok(self.emitted.unwrap_or_default().abi_encode().into());
+        if let Ok(call) = inputTimeAtCall::abi_decode(&data) {
+            return Ok(shown
+                .times
+                .get(&call.n.saturating_to::<u64>())
+                .copied()
+                .unwrap_or_default()
+                .abi_encode()
+                .into());
         }
         if epochStruckCall::abi_decode(&data).is_ok() {
             return Ok(false.abi_encode().into());
@@ -91,7 +105,7 @@ impl WatchChain for Counting {
         data: Bytes,
     ) -> anyhow::Result<Option<Bytes>> {
         assert_eq!((to, data), (COUNTER, Bytes::from(inputCountCall {}.abi_encode())), "only the count is read so");
-        Ok(Some(U256::from(u64::from(self.emitted.is_some())).abi_encode().into()))
+        Ok(self.shown.as_ref().map(|shown| U256::from(shown.count).abi_encode().into()))
     }
 }
 
@@ -118,7 +132,7 @@ async fn a_checkpoint_posted_after_the_head_at_its_seq_was_replaced_is_held_and_
     let cfg = config(&dir);
     let (_guard, mut alerts, _resolved) = capture_alerts_and_resolutions();
     let scripted = Scripted { observed, verdict: None, asked: Default::default(), events: Vec::new() };
-    let mut watcher = watcher(&cfg, &operator, Counting { inner: scripted, stored: BTreeMap::new(), emitted: None }, 0);
+    let mut watcher = watcher(&cfg, &operator, Counting { inner: scripted, stored: BTreeMap::new(), shown: None }, 0);
     let deployment = (DOMAIN.chain_id, Address::from(DOMAIN.vault.0));
     watcher.inputs = Some(Inputs::open(&cfg.data_dir, deployment, INPUT_PROOF, 3_600).unwrap());
 
@@ -155,17 +169,13 @@ async fn a_checkpoint_posted_after_the_head_at_its_seq_was_replaced_is_held_and_
     assert!(!paged.iter().any(|alert| alert["alert"].starts_with("watch_inputs")), "{paged:?}");
 }
 
-/// The test sequencer's log in `dir`, counting its inputs from right after its genesis, then `count` ticks; the seq
-/// the counters are recorded at.
-async fn counted_ticks(dir: &std::path::Path, count: usize) -> u64 {
+/// The test sequencer's log in `dir`, counting its inputs, the vault's counter moving across two checkpoints; the seqs
+/// of the checkpoints (`TestSequencer::count_moving_inputs`).
+async fn counted_moving(dir: &std::path::Path) -> (u64, u64) {
     let node = TestSequencer::start(dir, 1024);
-    let counted_from = node.next_seq().await;
-    node.count_inputs().await;
-    for _ in 0..count {
-        node.submit(Command::Tick).await;
-    }
+    let (_, before, lacked) = node.count_moving_inputs().await;
     node.stop().await;
-    counted_from
+    (before, lacked)
 }
 
 /// On a log that counts its inputs, a checkpoint whose entry a gap the copy took from chain lacks keeps the digest and
@@ -175,15 +185,15 @@ async fn counted_ticks(dir: &std::path::Path, count: usize) -> u64 {
 #[tokio::test]
 async fn a_checkpoint_a_gap_lacks_is_compared_and_judged_on_the_proved_inputs_once_its_seq_is_let_go() {
     let (operator, dir) = (scratch_dir("watch-inputs-gap-operator"), scratch_dir("watch-inputs-gap-data"));
-    let counted_from = counted_ticks(&operator, 24).await;
-    let counted: Vec<(u64, B256)> =
-        checkpoints(&operator).into_iter().filter(|(seq, _)| *seq >= counted_from).collect();
-    let ((before, _), (seq, root)) = (counted[0], counted[1]);
+    let (before, seq) = counted_moving(&operator).await;
+    let (_, root) = checkpoints(&operator).into_iter().find(|(held, _)| *held == seq).expect("the lacked checkpoint");
     let whole = open(&operator).replica().inputs_at(seq).expect("the digest a whole replay holds there");
     assert!(!whole.is_zero(), "the counters are recorded, so the digest is not zero");
     let mut follower = gapped(&operator, "watch-inputs-gap-copy", (before + 1, seq), false);
     let proved = follower.replica().proved(seq).expect("the gap's edge proved the checkpoint");
     assert_eq!(proved.inputs, whole, "the digest a whole replay holds there");
+    let counters = open(&operator).replica().counters_at(seq).expect("the counters a whole replay holds there");
+    assert_eq!((proved.counters, counters[0].count), (counters, 1), "the vault's counter has counted one deposit");
     follower.release(seq);
     follower.forget_root(seq);
     let held = (follower.replica().inputs_at(seq), follower.replica().counters_at(seq));
@@ -199,10 +209,15 @@ async fn a_checkpoint_a_gap_lacks_is_compared_and_judged_on_the_proved_inputs_on
         finalized: Some(block(4)),
     };
     let cfg = config(&dir);
-    let (_guard, mut alerts, _resolved) = capture_alerts_and_resolutions();
+    let (_guard, mut alerts, mut resolved) = capture_alerts_and_resolutions();
     let events = vec![posted(seq, root, 5)];
     let scripted = Scripted { observed, verdict: None, asked: Default::default(), events };
-    let mut watcher = watcher(&cfg, &operator, Counting { inner: scripted, stored: BTreeMap::new(), emitted: None }, 0);
+    // The vault's contract counts the second deposit too, emitted when the checkpoint was stamped: only the proved
+    // counters, one event behind it, agree with it, and a default counter would make the checkpoint stale.
+    let emitted = proved.stamp / 1_000;
+    let shown = Shown { count: 2, hashes: [(1, counters[0].hash)].into(), times: [(1, emitted), (2, emitted)].into() };
+    let chain = Counting { inner: scripted, stored: BTreeMap::new(), shown: Some(shown) };
+    let mut watcher = watcher(&cfg, &operator, chain, 0);
     let deployment = Deployment { chain_id: DOMAIN.chain_id, vault: DOMAIN.vault };
     watcher.following = Following::over(follower, deployment, cfg.follow.clone());
     let vault = (DOMAIN.chain_id, Address::from(DOMAIN.vault.0));
@@ -228,6 +243,11 @@ async fn a_checkpoint_a_gap_lacks_is_compared_and_judged_on_the_proved_inputs_on
     // A record of the proved digest is held while its block is not final, and judged once it is.
     watcher.chain.stored.insert(seq, record(proved.inputs));
     watcher.stored.insert((seq, root), record(proved.inputs));
+    watcher.judge(&observed).unwrap();
+    let ended: Vec<_> = std::iter::from_fn(|| resolved.try_recv().ok()).collect();
+    assert!(ended.iter().any(|alert| alert["alert_resolved"] == "watch_checkpoint_mismatch"), "{ended:?}");
+    let paged: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).collect();
+    assert!(paged.iter().any(|alert| alert["alert"] == "watch_checkpoint_unauthenticated"), "{paged:?}");
     watcher.judge_inputs(&observed).await.unwrap();
     let pending = |watcher: &crate::watch::Watcher<'_, Counting>| {
         watcher.inputs.as_ref().expect("the judgment runs").pending(&(seq, root))
@@ -263,6 +283,8 @@ async fn a_posting_replaced_while_its_root_differs_is_judged_final_on_the_record
     // The root the copy does not hold at the seq, so each poll pages the posting as `watch_root_mismatch`.
     let root = B256::repeat_byte(0x55);
     let emitted = 6_000;
+    // The vault's contract counts one event, emitted at that time.
+    let shown = Shown { count: 1, times: [(1, emitted)].into(), ..Shown::default() };
     let record = |secs: u64| StoredCheckpoint {
         root,
         inputs: digest,
@@ -285,7 +307,7 @@ async fn a_posting_replaced_while_its_root_differs_is_judged_final_on_the_record
     let events = vec![posted(seq, root, 5)];
     let scripted = Scripted { observed, verdict: None, asked: Default::default(), events };
     let mut watcher =
-        watcher(&cfg, &operator, Counting { inner: scripted, stored: BTreeMap::new(), emitted: Some(emitted) }, 0);
+        watcher(&cfg, &operator, Counting { inner: scripted, stored: BTreeMap::new(), shown: Some(shown) }, 0);
     let deployment = (DOMAIN.chain_id, Address::from(DOMAIN.vault.0));
     watcher.inputs = Some(Inputs::open(&cfg.data_dir, deployment, INPUT_PROOF, LAG).unwrap());
     let faults = |watcher: &crate::watch::Watcher<'_, Counting>| watcher.inputs.as_ref().unwrap().faults();
@@ -346,7 +368,7 @@ async fn a_posting_held_on_a_record_not_read_final_is_read_again_until_it_is() {
     let cfg = config(&dir);
     let (_guard, _alerts, _resolved) = capture_alerts_and_resolutions();
     let scripted = Scripted { observed, verdict: None, asked: Default::default(), events: vec![posted(seq, root, 5)] };
-    let mut watcher = watcher(&cfg, &operator, Counting { inner: scripted, stored: BTreeMap::new(), emitted: None }, 0);
+    let mut watcher = watcher(&cfg, &operator, Counting { inner: scripted, stored: BTreeMap::new(), shown: None }, 0);
     let deployment = (DOMAIN.chain_id, Address::from(DOMAIN.vault.0));
     watcher.inputs = Some(Inputs::open(&cfg.data_dir, deployment, INPUT_PROOF, LAG).unwrap());
     watcher.chain.stored.insert(seq, record(1));

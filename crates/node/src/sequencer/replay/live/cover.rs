@@ -105,7 +105,8 @@ impl LiveReplay {
     }
 
     /// The checkpoint entry the copy lacks at `seq` that a gap's edge proved stood there, with the replay's root,
-    /// prefix and stamp, which a posting at that seq is compared on however late it is judged.
+    /// prefix, stamp, inputs digest and input counters, which a posting at that seq is compared on however late it is
+    /// judged.
     pub(crate) fn proved(&self, seq: u64) -> Option<crate::sequencer::replay::Proved> {
         self.replay.proved(seq)
     }

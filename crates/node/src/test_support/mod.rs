@@ -56,6 +56,7 @@ use std::time::Duration;
 use engine_core::close_spread::CloseSpreadCeiling;
 use engine_core::command::Command;
 use engine_core::event::Event;
+use engine_core::inputs::{InputCounter, InputCounters, InputCountersInit};
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::AccountId;
 use engine_core::{Engine, Fixed};
@@ -278,10 +279,9 @@ impl TestSequencer {
         rx.await.expect("sequencer replied")
     }
 
-    /// Records the log's input counters, the vault's alone at count zero, so each checkpoint after it signs an inputs
-    /// digest that is not zero.
+    /// Records the log's input counters, the vault's alone at count zero, so the engine's inputs digest is not zero
+    /// after it; the test sequencer's own checkpoints sign none.
     pub async fn count_inputs(&self) {
-        use engine_core::inputs::{InputCounter, InputCounters, InputCountersInit};
         let counters = InputCounters { vault: Some(InputCounter::default()), ..InputCounters::default() };
         let init = InputCountersInit { block: 0, block_hash: Default::default(), counters };
         let events = self.submit(Command::Admin(engine_core::command::AdminCommand::InitInputCounters(init))).await;
@@ -311,6 +311,7 @@ impl TestSequencer {
     }
 }
 
+mod counting;
 #[cfg(test)]
 mod tests;
 

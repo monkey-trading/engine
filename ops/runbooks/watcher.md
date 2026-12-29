@@ -799,8 +799,8 @@ there and served them nowhere else. That gap in the copy lacks the checkpoint en
 checkpoint's `seq`. The next instruction's seal proved that a checkpoint stood there, at the root
 that the copy's replay reached.
 
-The watcher compared the root, the prefix, the inputs digest and the timestamp, and they match. It
-also judges the checkpoint's input counters. No entry stands for the checkpoint's seal link, points
+The watcher compares the root, the prefix, the inputs digest and the timestamp, and they match. With
+`input_proof` in its config, it also judges the checkpoint's input counters. No entry stands for the checkpoint's seal link, points
 root, epoch and assignment, so those are unchecked. The alert names the `seq` and the gap's first
 and last sequence numbers.
 

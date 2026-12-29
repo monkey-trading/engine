@@ -6356,8 +6356,8 @@ A promotion can leave the outgoing key's last checkpoint with no entry. A missin
 checkpoint of an ended epoch therefore only logs a warning.
 
 A gap that the copy took from chain can lack a checkpoint entry too. The watcher still compares the
-root, the cumulative command prefix, the inputs digest and the timestamp there, and judges the
-input counters. A root that differs raises Critical `watch_root_mismatch`. A prefix, inputs digest
+root, the cumulative command prefix, the inputs digest and the timestamp there. With `InputProof`
+named in its config, it also judges the input counters. A root that differs raises Critical `watch_root_mismatch`. A prefix, inputs digest
 or timestamp that differs raises Critical `watch_checkpoint_mismatch`.
 
 No entry stands for the seal link, points root, epoch and assignment. For those, the watcher raises
