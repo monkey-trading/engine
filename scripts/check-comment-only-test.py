@@ -168,6 +168,19 @@ class RustTest(unittest.TestCase):
         with self.assertRaises(checker.Unproven):
             proven(checker.check_rust, raw, swap(raw, ("assert!(true)", "assert!(false)")))
 
+    def test_a_changed_indented_doctest_in_a_doc_attribute_is_not_proven(self):
+        for literal in ("a\\n\\n\\tassert!(true);", "a\\r\\r    assert!(true);", "    assert!(true);", "a\\r\\n\\r\\n    assert!(true);"):
+            old = f'#[doc = ""]\n#[doc = "{literal}"]\nfn f() {{}}\n'
+            with self.subTest(literal=literal), self.assertRaises(checker.Unproven):
+                proven(checker.check_rust, old, swap(old, ("assert!(true)", "assert!(false)")))
+
+    def test_an_escaped_backslash_or_a_line_continuation_is_decoded_as_rust_does(self):
+        old = '#[doc = "A literal \\\\x60 and a continued \\\n        line."]\nfn f() {}\n'
+        proven(checker.check_rust, old, swap(old, ("A literal", "The literal")))
+        fenced = '#[doc = "\\\n    ```\\nassert!(true);\\n```"]\nfn f() {}\n'
+        with self.assertRaises(checker.Unproven):
+            proven(checker.check_rust, fenced, swap(fenced, ("assert!(true)", "assert!(false)")))
+
     def test_a_doc_attribute_that_holds_no_code_or_cannot_be_decoded(self):
         old = '#[doc = "A plain \\u{60}word\\u{60} and a \\"quote\\"."]\nfn f() {}\n'
         proven(checker.check_rust, old, swap(old, ("A plain", "A plainer")))

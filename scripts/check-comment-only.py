@@ -189,8 +189,8 @@ QUOTE_MARKER = re.compile(r"^ *(?:(?:[-*+]|\d+[.)])[ \t]+)*>[ ]?")
 # A fence that follows only spaces, tabs, quote markers or list markers.
 FENCE_AFTER_MARKERS = re.compile(r"^[\s>*+\-\d.)]*(?:`{3}|~{3})")
 # A code block inside a `#[doc = "…"]` literal once its escapes are decoded: a fence, or a line indented by four
-# spaces.
-CODE_IN_LITERAL = re.compile(r"```|~~~|\n {4}")
+# spaces or a tab. The literal's start counts as a line start, since doc attributes are joined by line breaks.
+CODE_IN_LITERAL = re.compile(r"```|~~~|(?:^|[\n\r])(?: {4}|\t)")
 # One escape in a string literal, after its backslash: a character, a byte or a Unicode escape, or a line continuation.
 ESCAPE = re.compile(r"""x([0-9a-fA-F]{2})|u\{([0-9a-fA-F_]{1,11})\}|([nrt0\\'"])|\r?\n\s*""")
 ESCAPED = {"n": "\n", "r": "\r", "t": "\t", "0": "\0", "\\": "\\", "'": "'", '"': '"'}
