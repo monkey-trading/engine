@@ -143,6 +143,7 @@ impl Engine {
         };
         for market in &walked {
             let _ = self.markets.get(market);
+            self.require_decided(*market);
         }
         let indexes = self.hot_indexes.as_ref().expect("built above");
         let from = after.map_or(Bound::Unbounded, Bound::Excluded);

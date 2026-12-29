@@ -2646,11 +2646,15 @@ left out. The account leaf counts the account's positions and bets. The count le
 and orders. A count stated wrongly therefore does not match the root. The witness also names keys at
 which it proves that the account holds no entry.
 
-For every market that the witness gives, an account given in part has each entry that the market
-can hold given or proven absent. A binary strike holds bets. Any other market holds positions, with
-their opening times and levels. A step's indexes of a market's holders, levels, trailing stops and
-bets come from the accounts given. Each index is therefore complete for that market among those
-accounts, as it is for an account given whole.
+Several of a step's indexes come from the accounts given: a market's holders, a strike's holders,
+and the indexes of levels and trailing stops. Such an index is complete for a market only when every
+account given in part has its entries there given or proven absent. A step that reads one of these
+indexes for a market therefore first checks every account given in part. If any of them may hold an
+entry there that the witness left out, the step ends with no claim.
+
+The honest witness decides every account's entries at each market where its unit reads such an
+index, and at no other market. Its size then grows with the indexes that the unit reads, not with
+every market that it gives.
 
 A bet and a position in one market would share the position's leaf, and the step rejects a witness
 that gives either in a market of the other kind. A walk of a market's holders reads the market, so

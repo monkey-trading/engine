@@ -338,6 +338,13 @@ impl<K: Ord, V> Held<K, V> {
         self.map.iter()
     }
 
+    /// Returns whether the map's entry at `key` is decided, with no read. It is decided when the witness gave the map
+    /// whole, gave the entry, or proved that the account holds none there. A trial's map is whole.
+    pub(crate) fn decided(&self, key: &K) -> bool {
+        self.map.contains_key(key)
+            || self.left.as_ref().is_none_or(|left| left.probe.is_some() || left.absent.contains(key))
+    }
+
     /// The entry given at `key`, with no read: for the witness's own checks.
     pub(crate) fn given_get(&self, key: &K) -> Option<&V> {
         self.map.get(key)

@@ -17,6 +17,7 @@ use crate::protocol::ProtocolVersion;
 use crate::toxicity::MarkoutLegs;
 use crate::types::{AccountId, MarketId};
 
+mod decided;
 mod levels;
 mod markouts;
 pub(crate) use levels::{AccountInputs, AccountLevels, LevelIndex, MarketInputs, MarketLevels};
@@ -60,6 +61,9 @@ pub(crate) struct HotIndexes {
     /// contains these accounts, so a walk of every holder visits them from this set (`Engine::next_holder`). The set is
     /// empty in the live engine and in a witness builder's trial.
     pub(crate) positions_left_out: BTreeSet<AccountId>,
+    /// The accounts that a micro-step's witness gave in part, whose entries at a market may be undecided there. The
+    /// live engine has none (`Engine::require_decided`).
+    pub(crate) partial: Vec<AccountId>,
 }
 
 impl Engine {
@@ -159,6 +163,9 @@ impl Engine {
             indexes.probe = indexes.probe.take().or_else(|| state.orders.probe().cloned());
             if state.positions.left().is_some_and(|left| left.probe.is_none() && left.count > Some(0)) {
                 indexes.positions_left_out.insert(*account);
+            }
+            if decided::in_part(state) {
+                indexes.partial.push(*account);
             }
             for (market, _) in state.positions.given() {
                 indexes.holders.entry(*market).or_default().insert(*account);

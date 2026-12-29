@@ -10,6 +10,7 @@ use engine_core::witness::{Builder, Keep, Listed, Part, Witness, WitnessError};
 use serde_json::{Value, json};
 
 use super::*;
+pub(super) use crate::common::forge::{Sections, joined, sections};
 
 #[test]
 fn a_forged_witness_is_refused_by_the_check_it_breaks() {
@@ -413,36 +414,6 @@ fn a_witness_that_splits_a_markets_spec_where_it_is_no_spec_is_refused() {
     assert!(matches!(refused.map(|_| ()), Err(WitnessError::Malformed(reason)) if reason.contains("no spec")));
     let (undecided, outcome) = split(&["alpha", "quotes"]);
     assert_eq!(undecided.expect("the unit reads neither part").claim, outcome.claim, "the honest claim");
-}
-
-/// A witness's sections as `Witness::encode` lays them out: its header's JSON, the engine's JSON, its markets' bytes and
-/// the part's bytes.
-pub(super) type Sections = (Value, Value, Vec<u8>, Vec<u8>);
-
-/// A witness's sections (`Sections`).
-pub(super) fn sections(witness: &Witness) -> Sections {
-    let bytes = witness.encode();
-    let len = |at: usize| usize::try_from(u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())).unwrap();
-    let header_end = 8 + len(0);
-    let engine_end = header_end + 8 + len(header_end);
-    let markets_end = engine_end + 8 + len(engine_end);
-    let header = serde_json::from_slice(&bytes[8..header_end]).unwrap();
-    let engine = serde_json::from_slice(&bytes[header_end + 8..engine_end]).unwrap();
-    (header, engine, bytes[engine_end + 8..markets_end].to_vec(), bytes[markets_end..].to_vec())
-}
-
-/// The witness whose sections are `header`, `engine`, `markets` and `part`.
-pub(super) fn joined(header: &Value, engine: &Value, markets: &[u8], part: &[u8]) -> Witness {
-    let mut bytes = Vec::new();
-    for json in [header, engine] {
-        let text = serde_json::to_vec(json).unwrap();
-        bytes.extend(u64::try_from(text.len()).unwrap().to_le_bytes());
-        bytes.extend(text);
-    }
-    bytes.extend(u64::try_from(markets.len()).unwrap().to_le_bytes());
-    bytes.extend(markets);
-    bytes.extend(part);
-    Witness::decode(&bytes).expect("a forged witness still decodes")
 }
 
 /// `part` with its first leaf's value changed.

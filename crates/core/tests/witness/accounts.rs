@@ -70,13 +70,14 @@ fn an_account_a_unit_reads_none_of_is_given_without_its_entries_and_forging_what
     assert_eq!(step(&forged, &engine).err(), mismatch, "positions left out counted as none");
 }
 
-/// The first witness the builder tries for a unit gives each account's entries at the markets the unit reads: a unit
-/// that reads more of an account, or a market's resting orders, ends the step naming what it read, and the builder's
-/// next witness gives it, which every unit then proves from (`every_unit_of_a_session_*`).
+/// The first witness that the honest lists give, before the builder's trial, leaves out each account's entries that
+/// no record of reads names. A unit that reads such an entry, a market's resting orders, or an index built from the
+/// accounts at a market ends the step naming what it read. The builder's trial finds each, and every unit then proves
+/// from the witness it builds.
 #[test]
 fn a_unit_that_reads_an_entry_left_out_ends_naming_it_and_one_reading_a_book_needs_every_order() {
     let (h, _) = family_session(ProtocolVersion::LATEST);
-    let (mut entries, mut books, mut part) = (0, 0, 0);
+    let (mut entries, mut books, mut indexes, mut part) = (0, 0, 0, 0);
     prove_log(&h.log, |unit| {
         part += usize::from(sections(unit.witness).0["given"]["entries"].is_object());
         let first = Builder::new(unit.engine).witness(
@@ -89,6 +90,7 @@ fn a_unit_that_reads_an_entry_left_out_ends_naming_it_and_one_reading_a_book_nee
             Err(payload) => match payload.downcast_ref::<Missing>() {
                 Some(Missing::AccountEntry { .. }) => entries += 1,
                 Some(Missing::Orders) => books += 1,
+                Some(Missing::Undecided(_)) => indexes += 1,
                 other => panic!("a step ended on another kind: {other:?}"),
             },
             Ok(Ok(outcome)) => assert_eq!(outcome.claim, unit.outcome.claim, "the first witness sufficed"),
@@ -97,44 +99,19 @@ fn a_unit_that_reads_an_entry_left_out_ends_naming_it_and_one_reading_a_book_nee
     });
     assert!(part > 0, "no unit's witness gave an account in part");
     assert!(entries > 0 && books > 0, "{entries} units read an entry left out, {books} a book");
+    assert!(indexes > 0, "no unit read an index at a market where an account's entry was left out");
 }
 
-/// A multi-order copies its account into the continuation's overlay, so a witness that leaves out any of the account's
-/// entries cannot carry the copy: an encoding or comparison of a map with entries left out ends the step, the builder
-/// gives the account whole, and every unit reaches the whole replay's claim (`account::Held`).
-/// A witness that gives a market decides each entry there of an account it gives in part, so the market's holders and
-/// levels are each a whole market's among the accounts given: one that drops such a position and counts it left out is
-/// refused (`witness::entries`).
+/// A price's level rounds and close-out walk read indexes built from the accounts given at the priced market. A witness
+/// that leaves an entry of an account given in part undecided there ends the step. Every such forgery ends the step,
+/// is rejected, or reaches the honest claim (`Engine::require_decided`).
 #[test]
-fn a_witness_leaving_out_a_position_at_a_market_it_gives_is_refused() {
-    let (mut h, owner) = family_session(ProtocolVersion::LATEST);
-    let client = Client::new(1);
-    h.price(ETH, "2890");
-    let fill = common::close_spread::trade(&mut h, &client, ETH, Side::Sell, "0.1", "2880");
-    assert!(fill.iter().any(|e| matches!(e, engine_core::event::Event::Fill(_))), "{fill:?}");
-    assert!(h.engine.accounts()[&owner].positions.contains_key(&BTC), "the owner holds BTC");
-    h.engine.state_root();
-    let seq = h.engine.last_seq().map_or(0, |seq| seq + 1);
-    let input = CommandInput::new(Sequenced { seq, ts: h.ts + 1_000, cmd: Command::Tick }, None);
-    let continuation = Continuation::init(seq, h.ts + 1_000, input.commitment(), false);
-    let keep = Keep { markets: [BTC].into(), ..Keep::default() };
-    let lists = [vec![Listed::Account(owner)], Vec::new()];
-    let witness = Builder::new(&h.engine).witness(&continuation, lists, &keep, &Default::default());
-    witness.clone().step(&input).expect("the honest witness proves");
-    let (header, engine, markets, part) = sections(&witness);
-    let key = address(owner);
-    let left = header["given"]["entries"][&key]["positions"].as_u64().expect("ETH left out");
-    let mut forged = header.clone();
-    forged["given"]["entries"][&key]["positions"] = json!(left + 1);
-    let mut dropped = engine.clone();
-    for map in ["positions", "opened_at", "levels"] {
-        if let Some(entries) = dropped["accounts"][&key].get_mut(map).and_then(Value::as_object_mut) {
-            entries.remove(&BTC.to_string());
-        }
-    }
-    let undecided = format!("an account given in part with an entry at market {BTC} neither given nor proven absent");
-    let step = joined(&forged, &dropped, &markets, &part).step(&input).err();
-    assert_eq!(step, Some(WitnessError::Malformed(undecided)), "a position at a market given");
+fn a_witness_leaving_an_entry_undecided_where_a_unit_reads_an_index_ends_the_step() {
+    quiet_missing();
+    let (h, _) = family_session(ProtocolVersion::LATEST);
+    let mut ended = std::collections::BTreeSet::new();
+    prove_log(&h.log, |unit| ended.extend(crate::common::forge::undecided_forgeries(unit)));
+    assert!(ended.contains(&BTC), "the markets whose index a unit read with an entry undecided: {ended:?}");
 }
 
 /// An account that rests an order cancels an order id that another account holds, which the engine rejects. The
@@ -160,6 +137,9 @@ fn a_cancel_of_an_order_another_account_holds_proves_to_the_whole_replays_claim(
     assert!(proved.sparse > 0 && whole > 0, "{proved:?}: {whole} units of the cancel gave the owner's orders whole");
 }
 
+/// A multi-order copies its account into the continuation's overlay, so a witness that leaves out any of the account's
+/// entries cannot carry the copy: an encoding or comparison of a map with entries left out ends the step, the builder
+/// gives the account whole, and every unit reaches the whole replay's claim (`account::Held`).
 #[test]
 fn a_multi_order_by_an_account_with_a_resting_order_proves_to_the_whole_replays_claim() {
     let (mut h, owner) = family_session(ProtocolVersion::LATEST);

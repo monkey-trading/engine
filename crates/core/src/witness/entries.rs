@@ -1,15 +1,18 @@
-//! An account's entries a witness leaves out (`account::Held`). A witness gives an account whole, or gives part of its
-//! positions, bets, orders, open times and levels: those at every market it gives, those its unit reads by key, and
-//! for each kind the keys at which it proves the account holds none. It states how many positions, bets and orders it
-//! left out, which the account's leaf and count leaf commit, so the check binds those counts to the root.
+//! This module sets which of an account's entries a witness leaves out (`account::Held`).
 //!
-//! Every account given in part has its entries at every market given decided, given or proven absent, so a market's
-//! holders, levels, trailing stops and bets, which the step's indexes take from the accounts given, are each a whole
-//! market's among them. Only the entries a market's kind can hold: a binary strike's bets, which a CFD market holds
-//! none of, and any other market's positions, open times and levels, which a strike holds none of, as a position and a
-//! bet at one market share its position leaf and an open time or levels belong to a position. An account's orders are
-//! keyed by id, not by market, so while the witness leaves out any account's orders a read of a market's resting
-//! orders ends the step (`hot_indexes::triggers`).
+//! A witness gives an account whole or in part. An account given in part has its positions, bets, orders, open times
+//! and levels given only where the unit reads them. For each kind, the witness also proves the keys at which the
+//! account holds no entry. It states how many positions, bets and orders it left out. The account's leaf and count
+//! leaf commit those counts, so the check binds them to the root.
+//!
+//! Several indexes are built from the accounts given: a market's holders, a strike's holders, and the level and trail
+//! indexes. Each is complete for a market only when every account given in part has its entries there decided, given
+//! or proven absent. The witness decides them only at the markets where the unit reads such an index. A read of one
+//! of these indexes for any other market ends the step (`Engine::require_decided`). A witness builder's trial finds the
+//! markets where the unit reads an index, and the builder decides every account's entries there.
+//!
+//! An account's orders are keyed by id, not by market. While the witness leaves out any account's orders, a read of a
+//! market's resting orders therefore ends the step (`hot_indexes::triggers`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -143,43 +146,6 @@ fn absent<K: Ord + Copy, V>(held: &Held<K, V>) -> impl Iterator<Item = K> + '_ {
     held.left().into_iter().flat_map(|left| left.absent.iter().copied())
 }
 
-/// Whether an account's map has its entry at `key` decided: held whole, given, or proven absent.
-fn decided<V>(held: &Held<MarketId, V>, key: &MarketId) -> bool {
-    held.given_get(key).is_some() || held.left().is_none_or(|left| left.absent.contains(key))
-}
-
-/// Checks that every account given in part has its entries at each market given decided, those its kind can hold.
-/// Error cases:
-/// - a market given whose spec is no spec
-/// - an account given in part whose bet at a binary strike given, or position, open time or levels at another market
-///   given, the witness neither gives nor proves absent
-pub(super) fn check_decided(engine: &Engine) -> Result<(), WitnessError> {
-    // A strike only in the range the engine lists them at (`Engine::lists_binary`).
-    let binary: BTreeMap<MarketId, bool> = (*engine.markets)
-        .iter()
-        .map(|(id, market)| {
-            let listed = if engine.in_binary_range(*id) { market.spec.is_binary() } else { Some(false) };
-            listed.map(|binary| (*id, binary))
-        })
-        .collect::<Option<_>>()
-        .ok_or_else(|| WitnessError::Malformed("a market's spec that is no spec".into()))?;
-    for acct in (*engine.accounts).values() {
-        for (market, binary) in &binary {
-            let all = if *binary {
-                decided(&acct.binaries, market)
-            } else {
-                decided(&acct.positions, market) && decided(&acct.opened_at, market) && decided(&acct.levels, market)
-            };
-            if !all {
-                return Err(WitnessError::Malformed(format!(
-                    "an account given in part with an entry at market {market} neither given nor proven absent"
-                )));
-            }
-        }
-    }
-    Ok(())
-}
-
 /// The account `id` as a witness gives it under `keep`, with what it leaves out: whole, or its entries at each market
 /// given and those `keep` names, with the keys of each kind proven absent among those.
 pub(super) fn given(engine: &Engine, keep: &Keep, id: AccountId) -> Option<(Account, Option<LeftEntries>)> {
@@ -188,19 +154,21 @@ pub(super) fn given(engine: &Engine, keep: &Keep, id: AccountId) -> Option<(Acco
         return Some((acct.clone(), None));
     }
     let named = |kind: EntryKind| keep.entries.iter().filter(move |(of, k, _)| *of == id && *k == kind).map(|e| e.2);
-    // The markets given of the kind that holds `kind`, as the step decides them (`check_decided`), and those named.
+    // The markets where the unit reads an index built from the accounts, at which every kind of entry is decided
+    // (`Engine::require_decided`), and the keys the unit reads.
     let at = |kind: EntryKind| -> BTreeSet<MarketId> {
-        let binary = |market: &MarketId| {
-            engine.in_binary_range(*market) && (*engine.markets).get(market).is_some_and(|m| m.spec.binary.is_some())
-        };
-        let given = keep.markets.iter().copied().filter(|market| binary(market) == (kind == EntryKind::Bet));
-        given.chain(named(kind).filter_map(|key| MarketId::try_from(key).ok())).collect()
+        let decided = keep.decided.iter().copied();
+        decided.chain(named(kind).filter_map(|key| MarketId::try_from(key).ok())).collect()
     };
     let mut left = LeftEntries::default();
-    let positions = pick(EntryKind::Position, at(EntryKind::Position), &acct.positions, &mut left.absent);
+    // A position's open time and levels have leaves of their own, which a root writes beside the position's leaf. The
+    // witness therefore decides them at every market where it decides the position.
+    let position_markets = at(EntryKind::Position);
+    let beside = |kind: EntryKind| -> BTreeSet<MarketId> { at(kind).union(&position_markets).copied().collect() };
+    let positions = pick(EntryKind::Position, position_markets.clone(), &acct.positions, &mut left.absent);
     let binaries = pick(EntryKind::Bet, at(EntryKind::Bet), &acct.binaries, &mut left.absent);
-    let opened_at = pick(EntryKind::OpenTime, at(EntryKind::OpenTime), &acct.opened_at, &mut left.absent);
-    let levels = pick(EntryKind::Levels, at(EntryKind::Levels), &acct.levels, &mut left.absent);
+    let opened_at = pick(EntryKind::OpenTime, beside(EntryKind::OpenTime), &acct.opened_at, &mut left.absent);
+    let levels = pick(EntryKind::Levels, beside(EntryKind::Levels), &acct.levels, &mut left.absent);
     // An order's leaf is keyed by the order's id alone. Where another account holds an order id that this account's
     // unit reads, no witness can prove that this account holds none there. The witness then gives all of this
     // account's orders, and the account's count leaf shows that they are all there are.

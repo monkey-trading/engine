@@ -1,0 +1,49 @@
+//! The check that an index built from the accounts a micro-step's witness gives is complete for a market.
+//!
+//! A witness may give an account in part (`witness::entries`). Such an account's entries at a market are then given
+//! only where the unit reads them. Several indexes are built from the accounts given: a market's holders, a strike's
+//! holders, and the level and trail indexes. Each is complete for a market only when every account given in part has
+//! its entries there decided, given or proven absent. A read of one of these indexes for a market therefore first
+//! calls `Engine::require_decided`, which ends the step while any such entry is undecided.
+//!
+//! The live engine gives every account whole, so the check finds no account to look at and costs nothing.
+
+use crate::account::{Account, EntryKind};
+use crate::engine::Engine;
+use crate::tracked::{Missing, missing};
+use crate::types::MarketId;
+
+/// Returns whether a witness gave `acct` in part, so that its entries at a market may be undecided.
+pub(super) fn in_part(acct: &Account) -> bool {
+    let partial = |left: bool, trial: bool| left && !trial;
+    partial(acct.positions.left().is_some(), acct.positions.probe().is_some())
+        || partial(acct.binaries.left().is_some(), acct.binaries.probe().is_some())
+        || partial(acct.opened_at.left().is_some(), acct.opened_at.probe().is_some())
+        || partial(acct.levels.left().is_some(), acct.levels.probe().is_some())
+}
+
+impl Engine {
+    /// Ends the step if an account given in part may hold an entry at `market` that the witness left out. A read of an
+    /// index built from the accounts given calls this first for the index's market. The check covers every kind of
+    /// entry, so it needs no market's listing to tell a strike from another market. A witness builder's trial records
+    /// the market instead, and the witness it then builds decides every account's entries there.
+    pub(crate) fn require_decided(&self, market: MarketId) {
+        let Some(indexes) = self.hot_indexes.as_ref() else { return };
+        if let Some(probe) = &indexes.probe {
+            probe.record(None, EntryKind::Position, Some(u64::from(market)));
+        }
+        for account in &indexes.partial {
+            let Some(acct) = (*self.accounts).get(account) else { continue };
+            let decided = acct.positions.decided(&market)
+                && acct.binaries.decided(&market)
+                && acct.opened_at.decided(&market)
+                && acct.levels.decided(&market);
+            if !decided {
+                missing(Missing::Undecided(market));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

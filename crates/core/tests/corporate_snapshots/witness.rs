@@ -1,7 +1,8 @@
 //! A step's witness gives each holding of a corporate action a walk reads (`witness`): every unit of a session that
 //! captures a dividend's and a split's holders together, one holder a unit, then pays the dividend and applies the
 //! split at one open, each walking the holdings one a unit and the split checking and scaling a fill's markout still
-//! pending, proves from its witness, and one that leaves out the holding its unit walks is refused; each unit of
+//! pending, proves from its witness, and one that leaves out the holding its unit walks, or leaves a holder's position
+//! undecided, is refused; each unit of
 //! `V118`'s activation splitting a snapshot proves from its witness too; and the witness the builder gives at once
 //! reaches every holding a unit writes or removes by key.
 
@@ -39,7 +40,10 @@ fn a_payment_and_a_split_prove_from_witnesses_that_give_each_holding_they_walk()
     tick(&mut h, next_ex_open());
     assert!(h.engine.corporate_actions().is_empty());
     let (mut walked, mut refused, mut markouts, mut reached) = (BTreeSet::new(), 0, 0, 0);
+    let mut undecided = BTreeSet::new();
     let proved = prove_log(&h.log, |unit| {
+        // A capture and a split walk the market's holders, an index built from the accounts given.
+        undecided.extend(crate::common::forge::undecided_forgeries(unit));
         reached += reaches_holdings(unit);
         let reads = &unit.outcome.report.reads.reads;
         markouts += usize::from(reads.iter().any(|read| read.collection == "markouts" && read.mode == ReadMode::Key));
@@ -59,6 +63,7 @@ fn a_payment_and_a_split_prove_from_witnesses_that_give_each_holding_they_walk()
     assert!(proved.sparse > 0 && refused >= 9, "{refused} refused: {proved:?}");
     // Each action's three holders written at the capture and taken at the open.
     assert_eq!(reached, 12, "holdings written or removed by key");
+    assert!(undecided.contains(&AAPL), "a walk of AAPL's holders with a holder's position undecided: {undecided:?}");
 }
 
 #[test]
