@@ -249,6 +249,7 @@ impl Row {
     /// valid payload.
     /// Error cases:
     /// - the account or kind is unknown or differs from the list's
+    /// - the state records no indexed command
     /// - the cursor's seq or the timestamp is past the last indexed command
     /// - the timestamp is negative, or is older than the horizon
     /// - the payload is invalid

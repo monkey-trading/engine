@@ -1,5 +1,6 @@
 //! These tests check the root over a frozen copy's rows. The root binds each row's key and every column the row
-//! stores. It accepts rows only in key order, and it stays the value that an earlier build wrote into its snapshots.
+//! stores. It accepts rows only in key order. Its value for given rows never changes, because a start checks each
+//! snapshot's copy against the root that the snapshot carries.
 
 use super::*;
 

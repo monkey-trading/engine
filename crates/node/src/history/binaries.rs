@@ -48,7 +48,7 @@ const MARK_EVERY: u64 = 10_000;
 /// How long a strike's terms are stored after its expiry, beyond the history's retention. The value is a week,
 /// which is the longest that a strike is listed before its expiry.
 const LISTED_AHEAD_MS: Millis = 7 * 24 * 3_600_000;
-/// A tag's length in bytes, 16. The file writes each tag as hex.
+/// A tag's length in bytes, 16. The file writes each tag as hex, so a tag's text is 32 characters long.
 const TAG: usize = 16;
 /// The domain tag used to derive the file's key from the enclave's marks key.
 const KEY_DOMAIN: &[u8] = b"engine.history.binaries.v1";

@@ -21,8 +21,8 @@
 //! The check needs no key. A start under freshly sealed keys therefore accepts the copy in the same way as a start
 //! under the keys that wrote it. A copy that the host rolled back, or altered in any row, is rejected whole.
 //!
-//! A snapshot that carries no root, as snapshots from earlier builds do, is accepted only under the key that wrote
-//! its copy, with every row's tag checked.
+//! A snapshot whose anchors have no `root` field is accepted only under the key that wrote its copy, with every
+//! row's tag checked.
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -70,7 +70,7 @@ pub(crate) struct Frozen {
     pub epoch: Epoch,
     pub pairs: Vec<FrozenPair>,
     /// The root over the copy's rows, computed by `root`. A start under any key checks the rows against it. The root
-    /// is `None` in a snapshot from a build that did not carry it, and a start accepts that snapshot's copy only under
+    /// is `None` when the snapshot's anchors have no `root` field. A start then accepts that snapshot's copy only under
     /// the key that wrote it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root: Option<B256>,
