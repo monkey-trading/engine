@@ -77,8 +77,9 @@ each run every job.
   deploys, cache or artifact uploads, or repository writes.
 - [context-discipline](context-discipline.md) counts a request to open or update the PR as
   approval for these checks; keep their output out of the prompt as it says.
-- After the push, a ready PR's CI is the full check of the changed paths once its jobs all ran:
-  read its result before asking for review. A draft's CI runs only the fast jobs.
+- After the push, a ready PR's CI is the full check of the changed paths once all its jobs have
+  run. Read its result before asking for review. A draft's result covers only the fast jobs, and
+  the long jobs run once the PR is marked ready.
 
 ## Push
 

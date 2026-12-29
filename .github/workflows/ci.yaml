@@ -144,7 +144,7 @@ jobs:
           fi
       # The step reads the pull request's current state, not the state its event recorded, for the reason the
       # workflow's `concurrency` comment gives. It tries up to three times to read the pull request. When every attempt
-      # fails, the step warns and sets `draft` false, so every job runs. For every other event, `draft` is false.
+      # fails, the step warns and sets `draft` false. Every job then runs. For every other event, `draft` is false.
       - name: Read whether the pull request is a draft
         id: draft
         shell: bash
