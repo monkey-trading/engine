@@ -193,7 +193,9 @@ impl Engine {
                 match self.next_reopening_order(market, mid, after) {
                     Some(order) => task.orders.push(order),
                     None => {
-                        self.hot_indexes.as_mut().expect("built for the search").end_walk();
+                        if let Some(indexes) = self.hot_indexes.as_mut() {
+                            indexes.end_walk();
+                        }
                         self.close_first(task);
                     }
                 }
@@ -348,8 +350,8 @@ impl Engine {
         self.markets[&market].stress.level != level
     }
 
-    /// The orders a reopening of `market` at index `mid` fills, in order id order, each with whether it is
-    /// reduce-only: every waiting market order, and every limit and stop `mid` reaches.
+    /// Returns the orders that a reopening of `market` at index `mid` fills, in order id order, each with whether it
+    /// is reduce-only. The orders are every waiting market order and every limit and stop order that `mid` reaches.
     fn reopening_orders(&mut self, market: MarketId, mid: Fixed) -> Vec<(OrderId, AccountId, bool)> {
         self.ensure_hot_indexes();
         self.key_triggers(market);
@@ -362,8 +364,9 @@ impl Engine {
     }
 
     /// Returns the first order with an id after `after` that `reopening_orders` gives, or the first order when `after`
-    /// is `None`, for a micro-step that takes the orders one a unit. The search takes time logarithmic in the number
-    /// of orders that the reopening fills.
+    /// is `None`. A micro-step calls it to take the orders one a unit. The first search builds the trigger index's
+    /// copy of the triggered orders. While the engine stores its derived indexes between units, each later search takes
+    /// time logarithmic in the number of orders that the reopening fills.
     fn next_reopening_order(
         &mut self,
         market: MarketId,
@@ -378,7 +381,7 @@ impl Engine {
         Some(self.reopening_order(order_id, account))
     }
 
-    /// Returns `account`'s order `order_id`, with whether the order is reduce-only.
+    /// Returns the order id `order_id` and the account `account`, with whether that order is reduce-only.
     fn reopening_order(&self, order_id: OrderId, account: AccountId) -> (OrderId, AccountId, bool) {
         (order_id, account, self.accounts[&account].orders[&order_id].reduce_only)
     }

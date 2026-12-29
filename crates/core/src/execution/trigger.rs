@@ -6,7 +6,8 @@
 //! it or moves another's key, so the walk that runs to its end at once takes the triggered orders once, as the price
 //! always has, and a micro-step takes the first after the last it visited from the trigger index: the same orders.
 //! A micro-step finds that order in the index's copy of the walk's triggered orders (`HotIndexes::next_triggered`).
-//! Each unit's search therefore takes time logarithmic in the number of triggered orders.
+//! The walk's first unit builds the copy. While the engine stores its derived indexes between units, each later unit's
+//! search takes time logarithmic in the number of triggered orders.
 
 use std::ops::Not;
 
@@ -135,8 +136,8 @@ impl Engine {
                 self.key_triggers(market);
                 let indexes = self.hot_indexes.as_mut().expect("built above");
                 if stepping {
-                    // Each unit takes the next order from the copy of the triggered orders that the index keeps for
-                    // the walk, in time logarithmic in their number.
+                    // Each unit takes the next order from the copy of the triggered orders that the index stores
+                    // for the walk.
                     let next = indexes.next_triggered(market, mid, walk.after);
                     #[cfg(feature = "closeout-oracle")]
                     if walk.after.is_none() {

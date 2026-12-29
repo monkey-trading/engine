@@ -4,15 +4,25 @@
 //! out, and each market's limits are re-keyed when that rate moves. From `V112` each book also holds the market
 //! orders waiting for the market's reopening, which no price triggers.
 //!
-//! A micro-step takes a price's triggered orders one a unit. To find each next order, the index keeps a copy of the
-//! triggered orders by order id (`Walked`), which it builds once for the market and mid. Each unit then finds the next
-//! order in time logarithmic in the number of triggered orders. Collecting and sorting the triggered orders at every
-//! unit would make the walk quadratic. The copy always equals what `HotIndexes::triggered` gives at its mid, because
-//! every change to the market's book updates it:
+//! A micro-step takes a price's triggered orders one a unit, in order id order. This module calls that pass over the
+//! orders a walk. Collecting and sorting the triggered orders at every unit would make a walk quadratic in their
+//! number.
 //!
-//! - an order that leaves the book leaves the copy;
-//! - an order that enters the book, or a re-keying of the book, drops the copy, and the next search copies the book
-//!   again.
+//! The index therefore stores a copy of a walk's triggered orders by order id, in a `Walked`. A search builds the copy
+//! when none exists for its market and mid. Building it sorts the triggered orders by id, so it takes O(n log n) time
+//! in their number. While the engine stores its derived indexes between units, each later search finds the next order
+//! in the stored copy, in time logarithmic in that number. A witness step's engine rebuilds its derived indexes before
+//! each unit, so it builds the copy again from the orders it holds.
+//!
+//! The copy always equals what `HotIndexes::triggered` gives at its mid, because every change to the market's limits
+//! and stops updates the copy:
+//!
+//! - a limit or stop order that leaves the book leaves the copy;
+//! - a limit or stop order that enters the book drops the copy;
+//! - a re-keying of the book drops the copy. A split changes or removes orders without updating the book, then
+//!   re-keys the book.
+//!
+//! Waiting market orders never enter the copy, so they do not change it. A walk also drops the copy when it ends.
 
 use std::collections::BTreeMap;
 use std::ops::Bound;
@@ -46,7 +56,7 @@ pub(super) struct Triggers {
     owners: BTreeMap<AccountId, u32>,
 }
 
-/// The orders a price at `mid` triggers in `market`, by order id, for a walk that takes them one a unit
+/// The orders that a price at `mid` triggers in `market`, by order id, for a walk that takes them one a unit
 /// (`HotIndexes::next_triggered`).
 #[derive(Debug)]
 pub(super) struct Walked {
@@ -86,8 +96,9 @@ impl HotIndexes {
 
     /// Returns the first order with an id after `after` that a mid of `mid` triggers in `market`. When `after` is
     /// `None`, returns the first triggered order. The result is the first order that `triggered` gives past `after`.
-    /// The first call for a market and mid copies the triggered orders into `Walked`. Each later call searches that
-    /// copy, in time logarithmic in the number of triggered orders.
+    /// When no copy of the triggered orders exists for this market and mid, the search first copies them into a
+    /// `Walked`, which sorts them in O(n log n) time. Otherwise it searches the stored copy, in time logarithmic in
+    /// their number.
     pub(crate) fn next_triggered(
         &mut self,
         market: MarketId,
@@ -103,13 +114,13 @@ impl HotIndexes {
         orders.range((from, Bound::Unbounded)).next().map(|(order_id, account)| (*order_id, *account))
     }
 
-    /// Drops the copy of the triggered orders that `next_triggered` keeps, once the walk that took them has ended.
+    /// Drops the copy of the triggered orders that `next_triggered` stores. A walk calls it when it ends.
     pub(crate) fn end_walk(&mut self) {
         self.walked = None;
     }
 
-    /// Returns the orders in the copy that `next_triggered` keeps, in order id order, so that the close-out oracle can
-    /// check them against a full scan. Returns an empty list when there is no copy.
+    /// Returns the orders in the copy that `next_triggered` stores, in order id order, so that the close-out oracle
+    /// can check them against a full scan. Returns an empty list when there is no copy.
     #[cfg(feature = "closeout-oracle")]
     pub(crate) fn walked_orders(&self) -> Vec<(OrderId, AccountId)> {
         let walked = self.walked.iter().flat_map(|walked| walked.orders.iter());
@@ -165,6 +176,8 @@ impl HotIndexes {
         rate: i64,
         orders: impl Iterator<Item = (AccountId, &'a RestingOrder)>,
     ) {
+        // A split changes or removes a book's orders directly and then re-keys the book, so the copy of the old book is
+        // dropped.
         self.drop_walked(market);
         self.triggers.insert(market, Triggers { rate, ..Triggers::default() });
         orders.for_each(|(account, order)| self.order(account, order, true));
@@ -213,7 +226,7 @@ impl HotIndexes {
         }
     }
 
-    /// Drops the copy of the triggered orders that `next_triggered` keeps, if the copy is of `market`.
+    /// Drops the copy of the triggered orders that `next_triggered` stores, if the copy is of `market`.
     fn drop_walked(&mut self, market: MarketId) {
         if self.walked.as_ref().is_some_and(|walked| walked.market == market) {
             self.walked = None;
@@ -373,7 +386,8 @@ mod tests {
 
     /// A walk that takes the triggered orders one a unit through `next_triggered` takes, at every unit, the first order
     /// that `triggered` gives past the last one it took. That holds while orders enter and leave either book, while
-    /// the books are re-keyed, and across walks of either market at other mids.
+    /// the books are re-keyed, and across walks of either market at other mids. A re-keying sometimes follows the
+    /// direct cancellation of every order of its market, in the same way as a split that rounds every order to nothing.
     #[test]
     fn a_walk_takes_the_first_triggered_order_past_the_last_while_the_books_change() {
         let mut state = 0x2327_u64;
@@ -412,13 +426,20 @@ mod tests {
                     resting.insert(order_id, (account, order));
                 }
                 4 | 5 if !resting.is_empty() => {
-                    let leaving = *resting.keys().nth(draw(resting.len() as u64) as usize).expect("drawn below");
+                    let leaving = *resting
+                        .keys()
+                        .nth(draw(resting.len() as u64) as usize)
+                        .expect("the drawn place is below the number of resting orders");
                     let (account, order) = resting.remove(&leaving).expect("resting");
                     indexes.order(account, &order, false);
                     left_mid_walk += usize::from(after.is_some() && order.market == walk);
                 }
                 6 => {
                     let market = 1 + draw(2) as MarketId;
+                    // A split may cancel every order of the market directly, then re-key the empty book.
+                    if draw(4) == 0 {
+                        resting.retain(|_, (_, order)| order.market != market);
+                    }
                     let orders = resting.values().filter(|(_, order)| order.market == market);
                     indexes.rekey(market, [0, 500, 1_000][draw(3) as usize], orders.map(|(a, o)| (*a, o)));
                 }

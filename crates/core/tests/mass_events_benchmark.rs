@@ -12,8 +12,9 @@
 //! settlement `Tick`, and over 100,000 receipts a finalised frontier's advance and a credit past a gap
 //! (`mass_frontier_advance_units` and `mass_credit_units`) unit by unit, as a replay dispute dissects them, holding each
 //! unit of their walks to every listed market and `UNIT_READS` entries of reads. `mass_crash_triggered_units` runs a
-//! crash that fills every account's resting orders unit by unit on four books, the largest of `MASS_ACCOUNTS`
-//! accounts, and holds the time of each unit of its prices phase flat across them. Run in a quiet CPU window:
+//! crash that fills every account's resting orders, unit by unit, on four books of up to `MASS_ACCOUNTS` accounts. It
+//! holds the average time of a unit of the crash's prices phase steady across the four books. Run in a quiet CPU
+//! window:
 //! `cargo test -p engine-core --test mass_events_benchmark --locked -- --ignored --nocapture --test-threads=1 mass_`
 //! (`MASS_ACCOUNTS` runs a smaller book, `MASS_ORDERS` fewer resting orders in the tier-limit re-key books,
 //! `MASS_BINARY_HOLDINGS` other holdings in the binary settlement, `MASS_RECEIPTS` other receipts above the frontier).

@@ -32,7 +32,8 @@ pub(crate) struct HotIndexes {
     pub(crate) coverage: Box<ReceiptCoverage>,
     triggers: BTreeMap<MarketId, Triggers>,
     /// A copy of the orders that a price triggers in one market, for a micro-step that takes them one a unit
-    /// (`HotIndexes::next_triggered`). `None` when no such walk has copied them.
+    /// (`HotIndexes::next_triggered`). The copy is `None` before a walk's first search and after the walk ends. It is
+    /// also `None` after a limit or stop order enters that market's book, and after the book is re-keyed.
     walked: Option<Walked>,
     /// Pending deposit references by beneficiary; the house's are under `None`.
     pub(crate) pending: BTreeMap<Option<AccountId>, BTreeSet<String>>,

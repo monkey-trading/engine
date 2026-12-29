@@ -2922,7 +2922,9 @@ Run from the repo root:
   `cargo test -p engine-node --lib sequencer::wait_bench::mass -- --ignored --nocapture --test-threads=1`, and behind the
   daily rollover, the MONKEY period close and the notes' epoch accrual, with the rollover's apply and each part of its log entry at the latest
   version and the one before it (#933): `cargo test -p engine-node --lib sequencer::wait_bench::rollover -- --ignored
-  --nocapture --test-threads=1`
+  --nocapture --test-threads=1`. The same `mass_` command also runs `mass_crash_triggered_units`
+  (`mass_events_benchmark/triggered.rs`). It runs a crash that fills every account's resting orders, unit by unit, on
+  four books of up to 100k accounts. It holds the average time of a unit steady across the four books.
 - Property tests: `cargo test -p engine-core --test invariants`
 - Production genesis and its calendars: `cargo test -p engine-node --test production_genesis`
 - Production node template: `cargo test -p engine-node --test production_node_template`

@@ -249,8 +249,9 @@ fn a_price_through_both_legs_fills_the_first_and_cancels_the_second() {
     assert_eq!(h.engine.accounts()[&a.account].positions[&BTC].qty, f("0.1"));
 }
 
-/// A price through both legs, run unit by unit on an engine that keeps its derived indexes between units, takes the
-/// same units as on one that rebuilds them before each unit: the walk never visits the leg the first fill cancelled.
+/// A price through both legs runs unit by unit on two engines. One stores its derived indexes between units, and the
+/// other rebuilds them before each unit. Both take the same units, so neither walk visits the leg that the first fill
+/// cancelled.
 #[test]
 fn a_price_through_both_legs_walked_unit_by_unit_never_visits_the_cancelled_leg() {
     let (mut h, a, _) = funded();
