@@ -3454,7 +3454,7 @@ names a posting other than its challenge's.
 
 A defence does not read the store. Within the first move's 30 minutes, while one of the four defences is
 free, a defence can still open after its checkpoint is struck, until someone closes the challenge.
-Its bond comes back when the challenge closes.
+A defence that posted a bond gets it back when the challenge closes.
 
 Another checkpoint at the same sequence number and epoch would need that epoch's key to sign twice,
 which a fault proof strikes. The struck checkpoint's challenges then close with every bond returned.
