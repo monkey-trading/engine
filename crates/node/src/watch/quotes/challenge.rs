@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use alloy::primitives::{Address, U256};
+use alloy::primitives::{Address, B256, U256};
 use alloy::sol;
 use alloy::sol_types::SolCall;
 use anyhow::Context;
@@ -46,6 +46,8 @@ sol! {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Posting {
     pub seq: u64,
+    /// The root the store keeps for it.
+    pub root: B256,
     /// Its parent's seq, none for the first.
     pub parent: Option<u64>,
     /// Whether it is past its challenge window, so no challenge of it can be opened.
@@ -98,9 +100,10 @@ impl Checkpoints {
         let held = if view(chain, at, store, hasCheckpointAtCall { seq }).await? {
             let parent = view(chain, at, store, parentOfCall { seq }).await?;
             let payable = view(chain, at, store, payableFromCall { seq }).await?;
-            let epoch = view(chain, at, store, checkpointAtCall { seq }).await?.epoch;
+            let stored = view(chain, at, store, checkpointAtCall { seq }).await?;
             let parent = parent.hasParent.then_some(parent.parentSeq);
-            Some(Posting { seq, parent, settled: payable <= U256::from(self.time), epoch })
+            let settled = payable <= U256::from(self.time);
+            Some(Posting { seq, root: stored.root, parent, settled, epoch: stored.epoch })
         } else {
             None
         };
@@ -108,23 +111,28 @@ impl Checkpoints {
         Ok(held)
     }
 
-    /// The first of `candidates`, in the order given, that covers a quote at `seq`: one the store holds at or after
-    /// it whose parent is before it.
+    /// The first of `candidates`, each a checkpoint's seq and root, in the order given, that covers a quote at `seq`:
+    /// one the store holds at or after it, at that root, whose parent is before it.
     /// Error cases:
     /// - a read fails
     pub(crate) async fn covering(
         &mut self,
         chain: &impl AvailabilityChain,
         seq: u64,
-        candidates: impl IntoIterator<Item = u64>,
+        candidates: impl IntoIterator<Item = (u64, B256)>,
     ) -> anyhow::Result<Option<Posting>> {
-        for checkpoint in candidates.into_iter().filter(|checkpoint| *checkpoint >= seq) {
+        for (checkpoint, root) in candidates.into_iter().filter(|(checkpoint, _)| *checkpoint >= seq) {
             let Some(held) = self.held(chain, checkpoint).await? else { continue };
-            if held.parent.is_none_or(|parent| parent < seq) {
+            if held.root == root && held.parent.is_none_or(|parent| parent < seq) {
                 return Ok(Some(held));
             }
         }
         Ok(None)
+    }
+
+    /// Whether this poll's reads showed the store holding the checkpoint at `seq` at `root` past its window.
+    pub(crate) fn shown_settled(&self, seq: u64, root: B256) -> bool {
+        self.read.get(&seq).copied().flatten().is_some_and(|held| held.root == root && held.settled)
     }
 }
 

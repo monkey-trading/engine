@@ -11,9 +11,11 @@
 //! 3. for `WATCH_HONEST_MINUTES` minutes (an hour by default) both stand-ins feed the truth while it moves, and the
 //!    watcher pages no false quote and opens no challenge, and its largest distance stays inside the tolerance;
 //! 4. the node's stand-in alone sends BTC-USD books 40 bps above the truth for a moment, standing in for a forged
-//!    quote, while the published trades keep the true price: the watcher finds the logged quote outside its record and
-//!    outside the published trades, pages `watch_quote_false`, and challenges it, bonded, on the price vote, naming the
-//!    quote and the checkpoint that holds it; nothing else is challenged;
+//!    quote, while the published trades keep the true price: the watcher finds the logged quote outside its record;
+//!    the node then stops and the watcher restarts over a copy of its log, so its judge agrees the checkpoint that
+//!    holds the quote, in which alone the quote check challenges; it finds the quote outside the published trades
+//!    too, pages `watch_quote_false` for BTC-USD's Kraken quotes, and challenges it, bonded, on the price vote, naming
+//!    the quote and that checkpoint; nothing else is challenged;
 //! 5. the stakers each find the quote outside, the vote upholds it, the checkpoint's epoch is struck and the signer
 //!    retired, and the watcher's bond returns to its credit; and the node's log replays to its roots.
 
@@ -44,7 +46,7 @@ use crate::custody::WatchReader;
 use crate::log::LogEntry;
 use crate::metrics::{MarketLabel, WatchQuoteMetrics};
 use crate::tee::EnclaveKey;
-use crate::test_support::{Alert, capture_alerts_and_resolutions, log_entries, scratch_dir};
+use crate::test_support::{Alert, capture_alerts_and_resolutions, copy_dir, log_entries, scratch_dir};
 use crate::watch::Watcher;
 use crate::watch::quotes::{Given, give};
 use stand_in::Feeds;
@@ -205,6 +207,38 @@ async fn dev_scenario_a_watcher_challenges_a_false_quote_and_stakers_uphold_it()
     let forged = forged.into_iter().next().expect("a forged quote");
     println!("    the node logged BTC-USD at {} from Kraken at seq {}; the truth is {truth}", forged.mid, forged.seq);
     let checkpoint = super::covering(&chain, &mut node, forged.seq).await;
+    wait_for("the watcher's record to find the forged quote outside", async {
+        while !kept(&data, "suspects").contains(&forged.seq) {
+            pump(&mut watcher).await;
+            collect(&mut alerts, &mut seen);
+            assert!(!feed.is_finished(), "the node's feed ended");
+        }
+    })
+    .await;
+    // The watcher's base check has followed an empty copy, whose judge agrees no checkpoint. Once the node stops, the
+    // watcher restarts over a copy of its log, which holds the checkpoint over the quote, and takes the suspect up from
+    // what it kept.
+    feed.abort();
+    pace.abort();
+    let (log, clock) = (node.dir.clone(), node.clock.clone());
+    node.stop().await;
+    // Mined past the finality the watcher reads, the node's last checkpoints are final, so its judge settles each in
+    // turn rather than reading the same provisional ones again at every poll.
+    chain.rpc("anvil_mine", json!(["0x80"])).await;
+    drop(watcher);
+    copy_dir(&log, &data.join("judged"));
+    give(Given { venues: stage::venues(&feeds.watcher_url), clock, copy: log.clone() });
+    let reader = WatchReader::connect(&cfg.custody, cfg.log_heads).expect("the custody quorum");
+    let judged = stage::open_copy(&chain, &data.join("judged"), &signing);
+    let mut watcher = Watcher::open_over(&cfg, reader, judged).await.expect("the watcher opens again");
+    watcher.count_quotes_in(metrics.clone());
+    wait_for("the restarted watcher's judge to agree the checkpoint over the quote", async {
+        while !kept(&data, "agreed").contains(&checkpoint) {
+            pump(&mut watcher).await;
+            collect(&mut alerts, &mut seen);
+        }
+    })
+    .await;
     // The publication margin is read on the chain's clock, which may be behind the node's.
     let published = u64::try_from((forged.ts + 30_000 + 300_000) / 1_000).expect("a time");
     if chain.latest_timestamp().await < published {
@@ -214,7 +248,6 @@ async fn dev_scenario_a_watcher_challenges_a_false_quote_and_stakers_uphold_it()
         while challenges(&chain, vote).await.is_empty() {
             pump(&mut watcher).await;
             collect(&mut alerts, &mut seen);
-            assert!(!feed.is_finished(), "the node's feed ended");
         }
     })
     .await;
@@ -230,8 +263,13 @@ async fn dev_scenario_a_watcher_challenges_a_false_quote_and_stakers_uphold_it()
     assert_eq!((named.seq, named.market, named.source.as_str()), (forged.seq, 1, "kraken"), "naming the quote");
     assert_eq!(named.mid.parse::<f64>().expect("a mid"), forged.mid, "at the mid the log holds");
     let pages: Vec<_> = seen.iter().filter(|alert| alert["alert"] == "watch_quote_false").collect();
-    assert_eq!(pages.len(), 1, "one page: {pages:?}");
-    assert_eq!(pages[0]["seq"], forged.seq.to_string(), "naming the quote's seq");
+    assert_eq!(pages.len(), 1, "one page, raised at every poll: {pages:?}");
+    assert_eq!(
+        (pages[0]["market"].as_str(), pages[0]["source"].as_str()),
+        ("1", "kraken"),
+        "for BTC-USD's Kraken quotes"
+    );
+    assert!(pages[0]["message"].contains(&format!("at seq {},", forged.seq)), "naming the quote's seq: {pages:?}");
     assert!(!seen.iter().any(|alert| alert["alert"] == "watch_quote_challenge_refused"), "the chain took it");
     assert_eq!(metrics.challenges.get_or_create(&MarketLabel { market: 1 }).get(), 1, "counted");
     assert_eq!(chain.view(contracts.holds, super::holdsAtCall { seq: checkpoint }).await, U256::from(1), "the hold");
@@ -276,11 +314,7 @@ async fn dev_scenario_a_watcher_challenges_a_false_quote_and_stakers_uphold_it()
     );
 
     // The node's log replays to its roots.
-    feed.abort();
-    pace.abort();
-    let dir = node.dir.clone();
-    node.stop().await;
-    replay_path(&dir).expect("the node's log replays");
+    replay_path(&log).expect("the node's log replays");
     println!("PASS: the node's log replays to its roots");
 }
 
@@ -305,6 +339,15 @@ fn kraken_quotes(dir: &std::path::Path) -> Vec<Logged> {
         }
     }
     quotes
+}
+
+/// The seqs of what the quote check in `data` keeps in `list`: its `suspects`, the quotes its record found outside, or
+/// the checkpoints its judge `agreed`.
+fn kept(data: &std::path::Path, list: &str) -> Vec<u64> {
+    let Ok(kept) = std::fs::read(data.join("quotes.json")) else { return Vec::new() };
+    let kept: serde_json::Value = serde_json::from_slice(&kept).expect("the kept quotes parse");
+    let entries = kept[list].as_array().cloned().unwrap_or_default();
+    entries.iter().filter_map(|entry| entry["seq"].as_u64()).collect()
 }
 
 /// One poll of the watcher, its base check and its quote check.

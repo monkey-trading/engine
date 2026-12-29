@@ -1,0 +1,108 @@
+//! The alerts, raised at every poll while what raised them stands: by market and source, again after a restart; a page
+//! the copy no longer bears out let go without a challenger; and a poll that cannot read the rule set checking and
+//! challenging nothing, warned of once three polls in a row have not read it.
+
+use engine_core::price::SourceQuote;
+
+use super::*;
+use crate::test_support::capture_alerts_and_resolutions;
+
+#[tokio::test]
+async fn a_page_is_raised_at_every_poll_and_again_after_a_restart() {
+    let (_guard, mut alerts, mut resolutions) = capture_alerts_and_resolutions();
+    let dir = data_dir("watch-quotes-page-restart");
+    let fake = Fake::holding(&[5]);
+    let mut first = checker(&dir, false);
+    first.suspects.push(judged(4, false));
+    poll(&mut first, &fake, &[5]).await;
+    poll(&mut first, &fake, &[]).await;
+    assert_eq!(raised(&mut alerts, "alert"), ["watch_quote_false", "watch_quote_false"], "at every poll");
+    drop(first);
+    // A page the router did not keep before the watcher stopped is raised again by the next run.
+    let mut again = checker(&dir, false);
+    poll(&mut again, &fake, &[]).await;
+    let page = alerts.try_recv().expect("raised again");
+    let fields = (page["alert"].as_str(), page["market"].as_str(), page["source"].as_str());
+    assert_eq!(fields, ("watch_quote_false", "1", "coinbase"));
+    assert!(page["message"].contains("at seq 4,"), "{}", page["message"]);
+    assert!(resolutions.try_recv().is_err(), "nothing resolved");
+}
+
+#[tokio::test]
+async fn the_false_quotes_of_one_market_and_source_raise_one_alert_naming_their_seqs() {
+    let (_guard, mut alerts, _) = capture_alerts_and_resolutions();
+    let dir = data_dir("watch-quotes-page-span");
+    let fake = Fake::holding(&[]);
+    let mut checker = checker(&dir, false);
+    // Seqs the copy has not reached, so each page stands until it does.
+    checker.suspects.extend((10..60).map(|seq| Suspect { seq, ..judged(3, true) }));
+    checker.suspects.push(Suspect { seq: 70, source: "kraken".into(), ..judged(3, true) });
+    poll(&mut checker, &fake, &[]).await;
+    let pages: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).collect();
+    let keys: Vec<(&str, &str, &str)> =
+        pages.iter().map(|page| (page["alert"].as_str(), page["market"].as_str(), page["source"].as_str())).collect();
+    assert_eq!(keys, [("watch_quote_false", "1", "coinbase"), ("watch_quote_false", "1", "kraken")], "one a source");
+    let message = &pages[0]["message"];
+    assert!(message.contains("50 quotes from coinbase for market 1, from seq 10 to 59,"), "{message}");
+    assert!(message.contains("the latest, at seq 59, is 102.5 at"), "{message}");
+    assert!(pages[1]["message"].contains("a quote from kraken for market 1, at seq 70,"), "{}", pages[1]["message"]);
+}
+
+#[tokio::test]
+async fn a_page_the_copy_no_longer_bears_out_ends_without_a_challenger() {
+    let (_guard, mut alerts, mut resolutions) = capture_alerts_and_resolutions();
+    let dir = data_dir("watch-quotes-page-copy");
+    let fake = Fake::holding(&[5]);
+    let mut checker = checker(&dir, false);
+    checker.suspects.push(judged(3, false));
+    poll(&mut checker, &fake, &[5]).await;
+    poll(&mut checker, &fake, &[]).await;
+    assert_eq!(raised(&mut alerts, "alert"), ["watch_quote_false", "watch_quote_false"]);
+    // The copy is set aside and replaced by one whose command at 3 holds another quote, as after a promotion.
+    let copy = dir.join("copy");
+    std::fs::remove_file(copy.join(crate::standby::backfill::CHECKED)).unwrap();
+    let entries = [listing(1, BTC, AssetClass::Crypto), prices(3, BTC, &[("coinbase", "101", TS, None)])];
+    write_segment(&copy, 1, &entries);
+    mark_checked(&copy);
+    poll(&mut checker, &fake, &[]).await;
+    assert!(checker.suspects.is_empty(), "let go");
+    assert!(raised(&mut alerts, "alert").is_empty());
+    let resolved = resolutions.try_recv().expect("a resolution");
+    let fields = (resolved["alert_resolved"].as_str(), resolved["market"].as_str(), resolved["source"].as_str());
+    assert_eq!(fields, ("watch_quote_false", "1", "coinbase"));
+}
+
+#[tokio::test]
+async fn a_poll_that_cannot_read_the_rule_set_checks_and_challenges_nothing_and_warns_after_three() {
+    let (_guard, mut alerts, mut resolutions) = capture_alerts_and_resolutions();
+    let dir = data_dir("watch-quotes-rules-unread");
+    let fake = Fake::holding(&[5]);
+    *fake.rules_fail.lock().unwrap() = true;
+    let mut checker = checker(&dir, true);
+    checker.suspects.push(judged(3, true));
+    let quote = SourceQuote { source: "coinbase".into(), mid: fixed("101"), ts: TS, contract: None };
+    checker.queue([(Logged { seq: 4, stamp: TS, market: BTC, quote }, Some(AssetClass::Crypto))]);
+    let unread = |alerts: &mut tokio::sync::mpsc::UnboundedReceiver<crate::test_support::Alert>| {
+        let raised: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).collect();
+        raised.into_iter().filter(|alert| alert["alert"] == "watch_quote_rules_unread").collect::<Vec<_>>()
+    };
+    poll(&mut checker, &fake, &[5]).await;
+    poll(&mut checker, &fake, &[5]).await;
+    assert!(unread(&mut alerts).is_empty(), "two polls are no alert");
+    poll(&mut checker, &fake, &[5]).await;
+    let warned = unread(&mut alerts);
+    assert_eq!(warned.len(), 1, "the third is");
+    assert_eq!(warned[0]["contract"], VOTE.to_string(), "naming the price vote");
+    assert!(warned[0]["message"].contains("no quorum on the rule set"), "and the error: {}", warned[0]["message"]);
+    poll(&mut checker, &fake, &[5]).await;
+    assert_eq!(unread(&mut alerts).len(), 1, "raised at every poll while it stands");
+    assert!(fake.sent.lock().unwrap().is_empty(), "nothing challenged");
+    assert_eq!(checker.waiting.len(), 1, "the quote waits");
+    assert_eq!(checker.metrics.checked.get_or_create(&MarketLabel { market: BTC }).get(), 0, "unchecked");
+    // The rule set reads again: the warning resolves, and the quote is checked and the suspect challenged.
+    *fake.rules_fail.lock().unwrap() = false;
+    poll(&mut checker, &fake, &[]).await;
+    assert_eq!(raised(&mut resolutions, "alert_resolved"), ["watch_quote_rules_unread"]);
+    assert_eq!(checker.metrics.checked.get_or_create(&MarketLabel { market: BTC }).get(), 1);
+    assert_eq!(fake.challenged(), [3]);
+}

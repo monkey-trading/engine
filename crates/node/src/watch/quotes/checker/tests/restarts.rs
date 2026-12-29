@@ -7,8 +7,8 @@ use crate::metrics::SourceLabel;
 use crate::test_support::capture_alerts_and_resolutions;
 
 #[tokio::test]
-async fn a_restart_neither_pages_nor_challenges_a_quote_again() {
-    let (_guard, mut alerts, _) = capture_alerts_and_resolutions();
+async fn a_restart_challenges_no_quote_again_and_ends_the_page_an_earlier_run_left_once_the_chain_shows_it() {
+    let (_guard, mut alerts, mut resolutions) = capture_alerts_and_resolutions();
     let dir = data_dir("watch-quotes-restart");
     let fake = Fake::holding(&[5]);
     let mut first = checker(&dir, true);
@@ -17,20 +17,11 @@ async fn a_restart_neither_pages_nor_challenges_a_quote_again() {
     assert_eq!((raised(&mut alerts, "alert"), fake.challenged()), (vec!["watch_quote_false".to_owned()], vec![3]));
     drop(first);
     let mut again = checker(&dir, true);
-    poll(&mut again, &fake, &[5]).await;
-    assert!(raised(&mut alerts, "alert").is_empty(), "not paged again");
+    poll(&mut again, &fake, &[]).await;
+    assert!(raised(&mut alerts, "alert").is_empty(), "challenged, so not paged again");
     assert_eq!(fake.challenged(), [3], "nor challenged again");
     assert_eq!(again.suspects[0].progress.taken_since, Some(NOW));
-    // A watcher without a challenger keeps its page across a restart too.
-    let dir = data_dir("watch-quotes-restart-paged");
-    let mut first = checker(&dir, false);
-    first.suspects.push(judged(4, false));
-    poll(&mut first, &fake, &[5]).await;
-    assert_eq!(raised(&mut alerts, "alert"), ["watch_quote_false"]);
-    drop(first);
-    let mut again = checker(&dir, false);
-    poll(&mut again, &fake, &[5]).await;
-    assert!(raised(&mut alerts, "alert").is_empty() && again.suspects[0].progress.paged);
+    assert_eq!(raised(&mut resolutions, "alert_resolved"), ["watch_quote_false"], "the earlier run's page ends");
 }
 
 #[tokio::test]
@@ -73,6 +64,7 @@ async fn a_source_left_unchecked_before_a_restart_resolves_once_quiet() {
     let kept = Kept {
         suspects: Vec::new(),
         unrecorded: vec![unrecorded("okx", now - 600_001), unrecorded("bitstamp", now - 60_000)],
+        agreed: Vec::new(),
     };
     KeptFile::in_dir(&dir).save(&kept).unwrap();
     let mut checker = checker(&dir, false);
@@ -92,9 +84,19 @@ fn the_kept_file_keeps_what_it_is_given_whole() {
     let file = KeptFile::in_dir(&dir);
     assert_eq!(file.load().unwrap(), Kept::default(), "nothing kept yet");
     let mut suspect = judged(3, true);
-    suspect.progress = Progress { covered: Some(5), landed: Some(NOW), refused: true, ..suspect.progress };
-    let kept =
-        Kept { suspects: vec![suspect], unrecorded: vec![Unrecorded { market: 1, source: "okx".into(), last_ms: 7 }] };
+    let progress = suspect.progress;
+    suspect.progress = Progress {
+        covered: Some((5, root(5))),
+        landed: Some(NOW),
+        refused: true,
+        history_tried_ms: Some(9),
+        ..progress
+    };
+    let kept = Kept {
+        suspects: vec![suspect],
+        unrecorded: vec![Unrecorded { market: 1, source: "okx".into(), last_ms: 7 }],
+        agreed: vec![Agreed { seq: 5, root: root(5), agreed_at: NOW }],
+    };
     file.save(&kept).unwrap();
     assert_eq!(file.load().unwrap(), kept);
     std::fs::write(dir.join("quotes.json"), b"{\"suspects\":[],\"other\":1}").unwrap();
@@ -108,7 +110,7 @@ async fn a_price_vote_over_another_store_stops_the_check() {
     let other = Address::repeat_byte(0x99);
     *fake.store.lock().unwrap() = Some(other);
     let mut checker = checker(&dir, false);
-    let error = checker.poll(&fake, (AT, NOW), &[]).await.expect_err("another store's vote");
+    let error = checker.poll(&fake, (AT, NOW), &BTreeMap::new()).await.expect_err("another store's vote");
     let text = format!("{error:#}");
     assert!(text.contains(&other.to_string()) && text.contains(&vault_store().to_string()), "{text}");
 }

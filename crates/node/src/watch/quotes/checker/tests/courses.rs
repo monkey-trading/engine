@@ -50,8 +50,9 @@ async fn a_suspect_open_to_challenge_is_challenged_in_the_checkpoint_kept_after_
     let mut checker = checker(&dir, false);
     checker.suspects.push(judged(3, true));
     poll(&mut checker, &fake, &[5]).await;
-    assert_eq!(checker.suspects[0].progress.covered, Some(5), "covered");
-    // The posting leaves the scan, and a watcher with a challenger takes the suspect up from its kept file.
+    assert_eq!(checker.suspects[0].progress.covered, Some((5, root(5))), "covered");
+    // The judge says nothing more of the posting, and a watcher with a challenger takes the suspect up from its kept
+    // file.
     let mut checker = super::checker(&dir, true);
     poll(&mut checker, &fake, &[]).await;
     assert_eq!(fake.challenged(), [3], "challenged in the checkpoint the suspect keeps");
@@ -87,16 +88,20 @@ async fn a_new_rule_set_before_the_challenge_judges_the_suspect_again() {
 
 #[tokio::test]
 async fn the_copy_is_read_again_before_a_suspect_is_paged_or_challenged() {
-    let (_guard, mut alerts, _) = capture_alerts_and_resolutions();
+    let (_guard, mut alerts, mut resolutions) = capture_alerts_and_resolutions();
     let dir = data_dir("watch-quotes-copy");
     let fake = Fake::holding(&[5]);
     let mut checker = checker(&dir, true);
-    // The copy is set aside: nothing is paged or challenged until a checked copy holds the quote.
+    // The copy is set aside: nothing is paged or challenged until a checked copy holds the quote, and the page raised
+    // before stands.
     std::fs::remove_file(dir.join("copy").join(crate::standby::backfill::CHECKED)).unwrap();
     checker.suspects.extend([judged(3, false), judged(4, true)]);
     poll(&mut checker, &fake, &[5]).await;
     assert_eq!(checker.suspects.len(), 2, "both wait");
-    assert!(raised(&mut alerts, "alert").is_empty() && fake.sent.lock().unwrap().is_empty());
+    let paged: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).collect();
+    assert_eq!(paged.len(), 1, "{paged:?}");
+    assert!(paged[0]["message"].contains("at seq 4,"), "the paged one alone: {}", paged[0]["message"]);
+    assert!(fake.sent.lock().unwrap().is_empty());
     // The copy checked afresh holds other quotes at both seqs.
     write_segment(
         &dir.join("copy"),
@@ -107,5 +112,6 @@ async fn the_copy_is_read_again_before_a_suspect_is_paged_or_challenged() {
     poll(&mut checker, &fake, &[5]).await;
     assert!(checker.suspects.is_empty(), "both let go: {:?}", checker.suspects);
     assert!(raised(&mut alerts, "alert").is_empty(), "the unpaged one not paged");
+    assert_eq!(raised(&mut resolutions, "alert_resolved"), ["watch_quote_false"], "the page ends");
     assert!(fake.sent.lock().unwrap().is_empty(), "the paged one not challenged");
 }

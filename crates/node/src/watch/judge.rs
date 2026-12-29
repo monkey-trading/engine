@@ -1,6 +1,7 @@
 //! What a poll makes of what the chain shows: each posted checkpoint and the posted head judged against the
 //! copy, the alerts raised for what does not hold and resolved when it no longer shows, the signed heads the
-//! stream carried kept, and the progress saved.
+//! stream carried kept, and the progress saved. The quote check is told which postings match the copy, root and every
+//! field the store keeps, and which do not, as it challenges a quote only in one that does.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
@@ -13,6 +14,7 @@ use crate::watch::Watcher;
 use crate::watch::chain::HeadVerdict;
 use crate::watch::chain::WatchChain;
 use crate::watch::check::{Judged, Verdict};
+use crate::watch::quotes::Judgment;
 use crate::watch::state::State;
 
 /// Where an open posting was seen.
@@ -189,6 +191,7 @@ impl<C: WatchChain> Watcher<'_, C> {
                             alert = "watch_checkpoint_mismatch", seq, field, posted_root = %root,
                             "the vault stored a checkpoint whose fields differ from the copy's: {why}"
                         );
+                        self.quotes.judged(*posting, Judgment::Differs);
                         self.open_postings.entry(*posting).or_insert(seen_at(&blocks, posting, observed));
                         // A posting compared on the copy's link keeps it while the episode is open, so the replica
                         // passing its window changes neither the field nor the verdict.
@@ -204,6 +207,7 @@ impl<C: WatchChain> Watcher<'_, C> {
                              points root, epoch and assignment are unauthenticated; the copy has passed seq {seq}, so \
                              only an entry read from outside the copy could close this"
                         );
+                        self.quotes.judged(*posting, Judgment::Differs);
                         self.open_postings.entry(*posting).or_insert(seen_at(&blocks, posting, observed));
                         follower.keep_link_present(seq);
                         // What the store keeps is read again at the next poll, final or not: a strike leaves nothing
@@ -216,12 +220,14 @@ impl<C: WatchChain> Watcher<'_, C> {
                     // A posting in a block not yet final may be replaced by one with the same seq and root and other
                     // fields, so its match stays provisional: what the store keeps is read again at the next poll.
                     (Verdict::Matches, _)
-                        if !blocks.get(posting).is_some_and(|block| final_through(observed, *block)) =>
+                        if !posting_final(observed, blocks.get(posting), self.open_postings.get(posting)) =>
                     {
+                        self.quotes.judged(*posting, Judgment::Agrees);
                         self.stored.remove(posting);
                     }
                     (Verdict::Matches, _) => {
                         info!(seq, root = %root, "the vault's checkpoint matches the replay");
+                        self.quotes.judged(*posting, Judgment::Agrees);
                         self.matched.insert(*posting);
                         self.open_postings.remove(posting);
                         self.stored.remove(posting);
@@ -236,6 +242,7 @@ impl<C: WatchChain> Watcher<'_, C> {
                             alert = "watch_root_mismatch", seq, posted_root = %root,
                             "the vault accepted a checkpoint whose root the replay does not reach: posted {root}, replay {replay}"
                         );
+                        self.quotes.judged(*posting, Judgment::Differs);
                         self.open_postings.entry(*posting).or_insert(seen_at(&blocks, posting, observed));
                         open.insert(Open::Differs(what));
                     }
@@ -421,6 +428,17 @@ impl<C: WatchChain> Watcher<'_, C> {
 /// Whether `block` is final at the poll that read `observed`.
 fn final_through(observed: &Observed, block: u64) -> bool {
     observed.finalized.is_some_and(|finalized| block <= finalized.number)
+}
+
+/// Whether a posting's block is final at the poll that read `observed`: the block the walk read it in, `block`, or for
+/// an open posting the block it was seen in, `seen`. One the progress file carried was final when it was kept, and the
+/// walk never reads its block again.
+fn posting_final(observed: &Observed, block: Option<&u64>, seen: Option<&Seen>) -> bool {
+    match (block, seen) {
+        (Some(block), _) | (None, Some(Seen::At(block) | Seen::Latest(block))) => final_through(observed, *block),
+        (None, Some(Seen::Carried)) => true,
+        (None, None) => false,
+    }
 }
 
 /// Where `posting`, judged at the poll that read `observed`, was seen: in the block the walk read it in, or else as

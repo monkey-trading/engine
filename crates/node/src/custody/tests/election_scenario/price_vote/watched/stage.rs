@@ -90,8 +90,8 @@ pub(super) fn watch_config(
     WatchConfig::load(&path, true).expect("the watcher's config loads")
 }
 
-/// A copy of the log in `dir`, empty, opened for `chain`'s vault and signed by `key`: what the watcher's base check
-/// follows, apart from the node's own log its quote check reads.
+/// The copy of the log in `dir`, empty or a copy of the stopped node's, opened for `chain`'s vault and signed by `key`:
+/// what the watcher's base check follows, apart from the node's own log its quote check reads.
 pub(super) fn open_copy(chain: &Chain, dir: &Path, key: &EnclaveKey) -> Follower {
     let domain = CheckpointDomain { chain_id: 31_337, vault: AccountId(chain.vault.into()) };
     let signers = std::iter::once(AccountId(key.address())).collect();

@@ -134,7 +134,7 @@ pub(crate) async fn shutdown_signal() {
 async fn watch(cfg: &WatchConfig, metrics: std::sync::Arc<crate::metrics::Metrics>) -> anyhow::Result<()> {
     let chain = WatchReader::connect(&cfg.custody, cfg.log_heads).context("the custody quorum")?;
     let mut watcher = Watcher::open(cfg, chain).await?;
-    if let Some(quotes) = watcher.quotes.as_mut() {
+    if let Some(quotes) = watcher.quotes.watch.as_mut() {
         quotes.count_in(metrics.watch_quotes.clone());
     }
     loop {
@@ -199,8 +199,9 @@ pub(crate) struct Watcher<'a, C> {
     observed: Option<(BlockRef, u64)>,
     /// The judgment of the input counters, with `input_proof` (`inputs`).
     inputs: Option<inputs::Inputs>,
-    /// The check of each logged venue quote, with `[quotes]` (`quotes`).
-    quotes: Option<quotes::Watch>,
+    /// The check of each logged venue quote, with `[quotes]`, and what the judge found of each posting for it
+    /// (`quotes`).
+    quotes: quotes::Part,
 }
 
 /// The gas the prover keeps beyond an estimate for a strike's promotion, which the proof scenario holds to the deployed
@@ -367,7 +368,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             reread: VecDeque::new(),
             prover,
             inputs,
-            quotes,
+            quotes: quotes::Part::of(quotes),
         };
         // What the start read is judged at once, so a restart pages for a posting it finds already there and the
         // first poll does not walk the history again.

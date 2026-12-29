@@ -1,8 +1,9 @@
 //! What the quote check keeps between runs in `quotes.json`: the quotes the watcher's record found outside their
 //! tolerance and has not yet settled, each with what has become of it (whether it is paged, the checkpoint that covers
-//! it, its challenge), and each source it does not record that a logged quote named lately, so a restart neither pages
-//! nor challenges a quote again and resolves what an earlier run raised. A restart still reads the copy's command at a
-//! quote's seq again before it pages or challenges the quote.
+//! it, its challenge, when its published history was last asked for), the checkpoints the watcher's judge agreed that a
+//! quote may still be challenged in, and each source it does not record that a logged quote named lately, so a restart
+//! challenges no quote again, raises again what an earlier run left open and resolves what it no longer finds. A
+//! restart still reads the copy's command at a quote's seq again before it pages or challenges the quote.
 
 use std::path::{Path, PathBuf};
 
@@ -11,6 +12,7 @@ use engine_core::types::{MarketId, Millis};
 use serde::{Deserialize, Serialize};
 
 use crate::watch::quotes::check::Suspect;
+use crate::watch::quotes::checker::Agreed;
 
 const FILE: &str = "quotes.json";
 
@@ -21,6 +23,8 @@ pub(crate) struct Kept {
     pub suspects: Vec<Suspect>,
     #[serde(default)]
     pub unrecorded: Vec<Unrecorded>,
+    #[serde(default)]
+    pub agreed: Vec<Agreed>,
 }
 
 /// A source the watcher does not record that a logged quote of a market named, and when it last did, by the watcher's

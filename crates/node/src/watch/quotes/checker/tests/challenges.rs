@@ -25,7 +25,7 @@ async fn a_challenge_approves_its_bond_first_only_when_the_allowance_falls_short
 }
 
 #[tokio::test]
-async fn a_refused_challenge_warns_naming_the_quote_alone_and_resolves_once_one_lands() {
+async fn a_refused_challenge_warns_naming_its_market_and_source_and_resolves_once_one_lands() {
     let (_guard, mut alerts, mut resolutions) = capture_alerts_and_resolutions();
     let dir = data_dir("watch-quotes-refused");
     let fake = Fake::holding(&[5]);
@@ -33,12 +33,16 @@ async fn a_refused_challenge_warns_naming_the_quote_alone_and_resolves_once_one_
     let mut checker = checker(&dir, true);
     checker.suspects.push(judged(3, true));
     poll(&mut checker, &fake, &[5]).await;
-    let refused = alerts.try_recv().expect("a warning");
-    assert_eq!(refused["alert"], "watch_quote_challenge_refused");
+    let warned: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).collect();
+    let refused = warned.iter().find(|alert| alert["alert"] == "watch_quote_challenge_refused").expect("a warning");
     let mut keys: Vec<&str> = refused.keys().map(String::as_str).collect();
     keys.retain(|key| !matches!(*key, "alert" | "level" | "message"));
-    assert_eq!(keys, ["market", "seq", "source"], "the quote alone, the balance and bond in the message");
-    assert!(refused["message"].contains("7 USDC base units for a bond of 25000000000"), "{}", refused["message"]);
+    assert_eq!(keys, ["market", "source"], "the market and source alone, the seq, balance and bond in the message");
+    let message = &refused["message"];
+    assert!(
+        message.contains("at seq 3: the challenger holds 7 USDC base units for a bond of 25000000000"),
+        "{message}"
+    );
     assert!(fake.challenged().is_empty());
     *fake.refuses.lock().unwrap() = false;
     poll(&mut checker, &fake, &[5]).await;
@@ -60,8 +64,8 @@ async fn one_challenge_goes_out_a_poll_and_one_a_checkpoint_while_it_is_open() {
     assert_eq!(fake.challenged(), [3, 7], "the quote at 4 waits while the checkpoint at 5 has one open");
     poll(&mut checker, &fake, &[5, 9]).await;
     assert_eq!(fake.challenged(), [3, 7]);
-    let covered: Vec<Option<u64>> = checker.suspects.iter().map(|suspect| suspect.progress.covered).collect();
-    assert_eq!(covered, [Some(5), Some(5), Some(9)]);
+    let covered: Vec<Option<(u64, B256)>> = checker.suspects.iter().map(|suspect| suspect.progress.covered).collect();
+    assert_eq!(covered, [Some((5, root(5))), Some((5, root(5))), Some((9, root(9)))]);
     fake.decide(&judged(3, true));
     poll(&mut checker, &fake, &[5, 9]).await;
     assert_eq!(fake.challenged(), [3, 7, 4], "taken up once the open one is decided");

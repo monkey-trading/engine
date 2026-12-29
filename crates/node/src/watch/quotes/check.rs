@@ -5,6 +5,7 @@
 //! outside is false: the watcher pages it and, with a challenger, challenges it. A suspect keeps the asset class it was
 //! judged under, so a later rule set judges it again by that class (`rebase`).
 
+use alloy::primitives::B256;
 use engine_core::fixed::Fixed;
 use engine_core::types::{AssetClass, Millis};
 use serde::{Deserialize, Serialize};
@@ -78,12 +79,15 @@ pub(crate) struct Progress {
     /// The least and greatest price of the published history that puts it outside under the suspect's rule set; none
     /// until its second check finds it so.
     pub history: Option<(String, String)>,
-    /// `watch_quote_false` is raised for it.
+    /// When its published history was last asked for, by the watcher's clock; none before the first time.
+    pub history_tried_ms: Option<Millis>,
+    /// It is false, and `watch_quote_false` is raised for its market and source while it stays so.
     pub paged: bool,
-    /// `watch_quote_challenge_refused` is raised for it.
+    /// The chain refuses the watcher's challenge of it, and `watch_quote_challenge_refused` is raised for its market and
+    /// source while it does.
     pub refused: bool,
-    /// The seq of the checkpoint that covers it, once a posting is found to.
-    pub covered: Option<u64>,
+    /// The seq and root of the checkpoint that covers it, once a checkpoint the judge agreed is found to.
+    pub covered: Option<(u64, B256)>,
     /// When the watcher's own challenge of it landed, by the agreed block's time in seconds, until a read shows it.
     pub landed: Option<u64>,
     /// When a read first showed it challenged or decided, by the agreed block's time in seconds.

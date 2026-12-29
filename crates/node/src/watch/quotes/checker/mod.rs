@@ -1,15 +1,21 @@
 //! The quote check's work at each poll, apart from the connections that fill its record and the read of the copy that
 //! finds its quotes: each quote waits until its window has closed (`waiting`), the first check compares it with the
-//! record, and each quote outside is followed until it settles (`settle`). The rule set comes from `PriceVote`, which
-//! must judge the vault's own checkpoints; what the check keeps between runs is in `quotes.json` (`state`).
+//! record, and each quote outside is followed until it settles (`settle`), in a checkpoint the watcher's judge agreed
+//! (`agreed`). The rule set comes from `PriceVote`, which must judge the vault's own checkpoints, and a poll that cannot
+//! read it checks and challenges nothing; what the check keeps between runs is in `quotes.json` (`state`).
 
+mod agreed;
+use crate::watch::quotes::checker::agreed::Agreements;
+pub(crate) use crate::watch::quotes::checker::agreed::{Agreed, Judgment};
+mod copied;
+mod history;
 mod settle;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use alloy::primitives::Address;
+use alloy::primitives::{Address, B256};
 use anyhow::ensure;
 use engine_core::types::{AccountId, MarketId, Millis};
 use tracing::{debug, info, warn};
@@ -18,10 +24,11 @@ use crate::clock::Clock;
 use crate::config::VenuesSection;
 use crate::custody::BlockRef;
 use crate::metrics::{MarketLabel, SourceLabel, WatchQuoteMetrics};
+use crate::vote::copy::Generation;
 use crate::vote::sources::Sources;
 use crate::watch::availability::chain::AvailabilityChain;
 use crate::watch::prove::account::Account;
-use crate::watch::quotes::alerts;
+use crate::watch::quotes::alerts::{self, Alerts};
 use crate::watch::quotes::challenge;
 use crate::watch::quotes::check::{self, First, Rules, Suspect};
 use crate::watch::quotes::record::Record;
@@ -57,13 +64,16 @@ pub(crate) struct Checker {
     clock: Arc<dyn Clock>,
     metrics: WatchQuoteMetrics,
     challenger: Option<Account>,
-    /// The rule set read at the last poll that read one.
-    rules: Option<Rules>,
     /// The checkpoint store `PriceVote` judges, once a read showed it is the vault's.
     store: Option<Address>,
     waiting: Waiting,
     /// The quotes the record found outside, until each settles.
     suspects: Vec<Suspect>,
+    /// The checkpoints the watcher's judge agreed, which alone a suspect is covered and challenged in.
+    agreed: Agreements,
+    /// The copy's generation in which each suspect's quote was last read held there, by its seq and name.
+    held: BTreeMap<copied::Quoted, Generation>,
+    alerts: Alerts,
     kept: KeptFile,
     /// What the kept file holds.
     saved: Kept,
@@ -90,10 +100,12 @@ impl Checker {
             clock: parts.clock,
             metrics: WatchQuoteMetrics::default(),
             challenger: parts.challenger,
-            rules: None,
             store: None,
             waiting: Waiting::default(),
             suspects: saved.suspects.clone(),
+            agreed: Agreements::of(&saved.agreed),
+            held: BTreeMap::new(),
+            alerts: Alerts::default(),
             kept: parts.kept,
             saved,
             unrecorded,
@@ -140,9 +152,10 @@ impl Checker {
         }
     }
 
-    /// One poll's work at the agreed block `observed`, its time in seconds, over the vault's postings `postings`: the
-    /// rule set read, each quote whose window has closed checked against the record, each suspect followed on, and the
-    /// sources the watcher does not record warned of.
+    /// One poll's work at the agreed block `observed`, its time in seconds, with what the watcher's judge found of each
+    /// posting since the last poll, `judged`: the rule set read, and only when it reads, each quote whose window has
+    /// closed checked against the record and each suspect followed on; then the alerts raised, and the sources the
+    /// watcher does not record warned of.
     /// Error cases:
     /// - the price vote judges another checkpoint store's checkpoints than the vault's
     /// - the kept file cannot be written
@@ -150,22 +163,28 @@ impl Checker {
         &mut self,
         chain: &impl AvailabilityChain,
         observed: (BlockRef, u64),
-        postings: &[u64],
+        judged: &BTreeMap<(u64, B256), Judgment>,
     ) -> anyhow::Result<()> {
-        self.read_rules(chain, observed.0).await?;
-        if let Some(rules) = self.rules.clone() {
-            self.check_closed(&rules, observed.1);
-            self.settle(chain, observed, postings, &rules).await;
-        }
+        self.alerts.start(&self.suspects);
+        self.agreed.take(judged, observed.1);
+        let read = match self.read_rules(chain, observed.0).await? {
+            Some(rules) => {
+                self.check_closed(&rules, observed.1);
+                self.settle(chain, observed, &rules).await
+            }
+            None => None,
+        };
+        self.agreed.prune(read.as_ref(), observed.1);
+        self.alerts.assert(&self.suspects);
         alerts::unrecorded(&mut self.unrecorded, self.clock.now_ms());
         self.save()
     }
 
-    /// Reads the rule set `PriceVote` holds in force at `at`, and at the first read the checkpoint store it judges; a
-    /// read that fails keeps the rule set read last.
+    /// The rule set `PriceVote` holds in force at `at`, after reading at the first read the checkpoint store it judges;
+    /// none when a read fails, which `Alerts::rules_unread` counts.
     /// Error cases:
     /// - the vote judges another checkpoint store's checkpoints than the vault's
-    async fn read_rules(&mut self, chain: &impl AvailabilityChain, at: BlockRef) -> anyhow::Result<()> {
+    async fn read_rules(&mut self, chain: &impl AvailabilityChain, at: BlockRef) -> anyhow::Result<Option<Rules>> {
         let (vote, held) = (self.vote, self.store);
         let read = async {
             let rules = challenge::rules(chain, at, vote).await?;
@@ -178,8 +197,8 @@ impl Checker {
         let (rules, store) = match read.await {
             Ok(read) => read,
             Err(e) => {
-                warn!("the price vote's rule set cannot be read: {e:#}");
-                return Ok(());
+                self.alerts.rules_unread(vote, &e);
+                return Ok(None);
             }
         };
         if held.is_none() {
@@ -191,8 +210,8 @@ impl Checker {
             );
             self.store = Some(store);
         }
-        self.rules = Some(rules);
-        Ok(())
+        self.alerts.rules_read(vote);
+        Ok(Some(rules))
     }
 
     /// Checks each waiting quote whose window closed `SETTLE_MS` ago against the record, a suspect found at
@@ -255,7 +274,8 @@ impl Checker {
         self.metrics.unchecked.get_or_create(&source).inc();
     }
 
-    /// Keeps the suspects and the sources not recorded, when they differ from what the file holds.
+    /// Keeps the suspects, the agreed checkpoints and the sources not recorded, when they differ from what the file
+    /// holds.
     /// Error cases:
     /// - the file cannot be written
     fn save(&mut self) -> anyhow::Result<()> {
@@ -269,6 +289,7 @@ impl Checker {
                     last_ms: *last_ms,
                 })
                 .collect(),
+            agreed: self.agreed.kept(),
         };
         if kept != self.saved {
             self.kept.save(&kept)?;
