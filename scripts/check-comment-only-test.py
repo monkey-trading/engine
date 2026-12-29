@@ -174,6 +174,11 @@ class RustTest(unittest.TestCase):
             with self.subTest(old=old), self.assertRaises(checker.Unproven):
                 proven(checker.check_rust, old, swap(old, ("assert_eq!(1, 1)", "assert_eq!(1, 2)")))
 
+    def test_a_line_that_starts_with_a_marker_inside_a_fence_is_code(self):
+        for old in ("/// ```\n///     > 2;\n/// ```\nfn f() {}\n", "/// > ```\n/// > > 2;\n/// > ```\nfn f() {}\n"):
+            with self.subTest(old=old), self.assertRaises(checker.Unproven):
+                proven(checker.check_rust, old, swap(old, ("> 2;", ">> 2;" if "    >" in old else "> 3;")))
+
     def test_a_doctest_in_a_quote_that_is_not_a_doctest_may_change(self):
         old = "///   > ```text\n///   > words\n///   > ```\nfn f() {}\n"
         proven(checker.check_rust, old, swap(old, ("words", "other words")))

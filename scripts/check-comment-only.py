@@ -206,19 +206,22 @@ def doc_code_blocks(comments):
             lines.append(comment[3:])
         elif comment.startswith(("/**", "/*!")) and not comment.startswith("/***"):
             lines.extend(re.sub(r"^\s*\*?", "", line) for line in comment[3:-2].splitlines())
-    blocks, current, fence, info = [], None, None, None
+    blocks, current, fence, info, quoted = [], None, None, None, 0
     for line in lines:
         # A line indented by four spaces may be indented code, or a quote whose markers follow common indentation.
         # Both are read, so a change inside it is seen either way.
         if current is None and line.removeprefix(" ").startswith("    ") and line.strip():
             blocks.append(("indented", line))
-        # A block quote can hold code blocks, so its markers are removed first.
-        while QUOTE_MARKER.match(line):
+        # A block quote can hold code blocks, so its markers are removed first. Inside a fence only the markers of the
+        # quote that held its opening are removed, so a `>` that the code itself starts a line with stays.
+        depth = 0
+        while QUOTE_MARKER.match(line) and (current is None or depth < quoted):
             line = " " + QUOTE_MARKER.sub("", line, count=1)
+            depth += 1
         stripped = line.strip()
         opening = FENCE.match(LIST_MARKER.sub("", stripped, count=1)) if current is None else None
         if current is None and opening:
-            fence, info, current = opening.group(1), opening.group(2).strip(), []
+            fence, info, current, quoted = opening.group(1), opening.group(2).strip(), [], depth
         elif current is not None and stripped.startswith(fence[0] * len(fence)) and not stripped.strip(fence[0]):
             if info not in ("text", "txt", "plain"):
                 blocks.append((info, "\n".join(current)))
