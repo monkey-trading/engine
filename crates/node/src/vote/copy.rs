@@ -18,6 +18,7 @@ use std::ops::ControlFlow;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
+use alloy::primitives::{B256, keccak256};
 use anyhow::{Context, bail};
 use engine_core::command::{AdminCommand, Command, Sequenced};
 use engine_core::event::Event;
@@ -72,6 +73,11 @@ pub(crate) struct Catalog {
     generation: Option<Generation>,
     segment: u64,
     offset: u64,
+    /// The length and hash of the last line taken, which end at `offset`: a scan resumes only where the copy still
+    /// holds those bytes, so a cut and refilled copy is scanned again. None in a catalog kept before it named them,
+    /// which is scanned again from its start unless it has read nothing.
+    #[serde(default)]
+    last: Option<(u64, B256)>,
     through: Option<u64>,
     /// Each market's classes, each from the seq of the applied listing that set it.
     classes: BTreeMap<MarketId, Vec<(u64, AssetClass)>>,
@@ -122,7 +128,7 @@ impl Catalog {
     fn scan_checked(&mut self, dir: &Path, budget: u64, fresh: Self) -> anyhow::Result<()> {
         let segments = list_segments(dir)?;
         let start = match segments.iter().position(|(first, _)| *first == self.segment) {
-            Some(at) if length(&segments[at].1)? >= self.offset => at,
+            Some(at) if length(&segments[at].1)? >= self.offset && self.holds_last(&segments[at].1)? => at,
             _ => {
                 if *self != fresh {
                     warn!("the copy no longer holds where the asset-class catalog stopped, so it is scanned again");
@@ -136,6 +142,7 @@ impl Catalog {
             let from = if at == start && *first == self.segment { self.offset } else { 0 };
             let end = whole_lines(path, from, |line| {
                 self.take(line)?;
+                self.last = Some((line.len() as u64, keccak256(line)));
                 left = left.saturating_sub(line.len() as u64);
                 Ok(if left == 0 { ControlFlow::Break(()) } else { ControlFlow::Continue(()) })
             })?;
@@ -148,6 +155,18 @@ impl Catalog {
             }
         }
         Ok(())
+    }
+
+    /// Whether the segment at `path` still holds, ending at the offset the scan stopped at, the last line the scan took.
+    /// Error cases:
+    /// - the segment cannot be read
+    fn holds_last(&self, path: &Path) -> anyhow::Result<bool> {
+        let Some((len, hash)) = self.last else { return Ok(self.offset == 0) };
+        let Some(from) = self.offset.checked_sub(len) else { return Ok(false) };
+        let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+        file.seek(SeekFrom::Start(from)).with_context(|| format!("reading {}", path.display()))?;
+        let mut bytes = vec![0; usize::try_from(len).context("a line longer than memory")?];
+        Ok(std::io::Read::read_exact(&mut file, &mut bytes).is_ok() && keccak256(&bytes) == hash)
     }
 
     /// The generation of the checked copy the catalog was read from.
