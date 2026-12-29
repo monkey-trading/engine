@@ -31,7 +31,8 @@ const SEND_MARGIN: Duration = Duration::from_millis(100);
 
 impl VenueFeed {
     /// Sequences the newest quote for each symbol, unless the engine would refuse it: its market
-    /// unlisted, its contract not taken, or stamped or sent while its market is closed. A book
+    /// unlisted or its contract not taken, which a feed that sends every symbol (`Held::send_held`)
+    /// sends all the same, or stamped or sent while its market is closed. A book
     /// update sequences its symbol's quote at once, whatever its stamp: the engine stores one
     /// stamped ahead of its sequenced time as stamped at it. Each symbol has a budget of `BURST`
     /// quotes that refills one per `timing.interval`, so venue messages an injected host floods in
@@ -83,7 +84,7 @@ impl VenueFeed {
                 // refuse; an out-of-session one is logged. The engine needs the market open from
                 // the venue stamp to the sequencer's stamp, which may come up to an interval
                 // after this one, when the budget holds a symbol's next quote.
-                let held = self.is_held(symbol);
+                let held = !self.sends(symbol);
                 let in_session = self.in_session(market, quote.ts, now);
                 if !held && !in_session {
                     let (venue, feed) = (self.conn.venue.name(), self.conn.url.as_str());
@@ -157,20 +158,20 @@ impl VenueFeed {
 }
 
 impl VenueFeed {
-    /// Every symbol held back from the engine: unlisted, unnamed, or idle.
+    /// Every symbol the engine does not take quotes for: unlisted, unnamed, or idle.
     pub(super) fn held(&self) -> BTreeSet<String> {
-        let idle = self.idle.iter().filter(|symbol| self.is_idle(symbol));
-        self.held_back.values().flatten().chain(idle).cloned().collect()
+        self.held_back.values().flatten().chain(&self.idle).cloned().collect()
     }
 
-    /// Whether `symbol`'s contract is one the engine does not take now and its quotes are held back for it.
-    pub(super) fn is_idle(&self, symbol: &str) -> bool {
-        !self.send_idle && self.idle.contains(symbol)
-    }
-
-    /// Whether `symbol` is held back from the engine (see `held`).
+    /// Whether the engine does not take `symbol`'s quotes (see `held`), so it is not expected to quote.
     pub(super) fn is_held(&self, symbol: &str) -> bool {
-        self.is_idle(symbol) || self.held_back.values().any(|held| held.contains(symbol))
+        self.idle.contains(symbol) || self.held_back.values().any(|held| held.contains(symbol))
+    }
+
+    /// Whether the feed sends `symbol`'s quotes: one the engine takes, or any while the feed sends every symbol
+    /// (`Held::send_held`).
+    pub(super) fn sends(&self, symbol: &str) -> bool {
+        self.send_held || !self.is_held(symbol)
     }
 
     /// When the bound on the age of `symbol`'s quote stamped `ts` runs out, read without consuming

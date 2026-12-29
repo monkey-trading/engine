@@ -2,7 +2,8 @@
 //! ahead waits alone and holds back no other. Under any one rule set a quote's window ends a fixed span after its time,
 //! so the quotes fall due in the order of their times, then of their seqs. The engine refuses a quote stamped more than
 //! `MAX_QUOTE_LEAD_MS` past its command's time, or before the epoch, so no such quote waits: it is reported unchecked
-//! at once. The queue holds at most a cap of quotes, past which the soonest due is let go unchecked.
+//! at once. The queue holds at most a cap of quotes, past which the soonest due is let go unchecked. The read of the copy
+//! holds the quotes that wait for its scan of the copy's listings in one of its own (`tail`).
 
 use std::collections::BTreeMap;
 

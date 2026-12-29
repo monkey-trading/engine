@@ -330,13 +330,13 @@ pub(super) fn feed_with_rules(known: bool) -> (VenueFeed, mpsc::Receiver<Request
 
 /// Emits `quote` for the one symbol with no pace in the way, returning when the emit timer should
 /// next wake.
-pub(super) async fn emit_one(feed: &mut VenueFeed, quote: SourceQuote) -> Option<Instant> {
+async fn emit_one(feed: &mut VenueFeed, quote: SourceQuote) -> Option<Instant> {
     let mut buffered = BTreeMap::from([(SYMBOL.to_owned(), Pending::default())]);
     buffered.get_mut(SYMBOL).unwrap().add(quote, now_ms()).unwrap();
     feed.emit(&mut buffered, &mut BTreeMap::new()).await.unwrap()
 }
 
-pub(super) fn sequenced(rx: &mut mpsc::Receiver<Request>) -> Option<SourceQuote> {
+fn sequenced(rx: &mut mpsc::Receiver<Request>) -> Option<SourceQuote> {
     sequenced_with_bound(rx).map(|(quote, _)| quote)
 }
 

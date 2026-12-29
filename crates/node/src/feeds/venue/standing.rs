@@ -216,7 +216,7 @@ impl VenueFeed {
         let mut redated = false;
         for Redated { symbol, read_ts, venue_ts, quote } in self.standing.redate(ping) {
             let market = self.instruments[&symbol].market;
-            let why = if self.is_held(&symbol) {
+            let why = if !self.sends(&symbol) {
                 Some("its symbol is held back")
             } else if !self.open_throughout(market, read_ts, now.max(venue_ts)) {
                 Some("its market has not stayed open since it")

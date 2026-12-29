@@ -61,16 +61,28 @@ fn a_quiet_book_still_holds_its_mid_in_every_second_read() {
 }
 
 #[test]
-fn an_older_window_falls_back_to_whole_seconds_with_the_book_of_an_earlier_second() {
+fn an_older_window_falls_back_to_the_seconds_wholly_within_it_with_no_book_at_the_quotes_time() {
     // Eleven minutes of books later, the exact books no longer reach back to the window, so its seconds answer.
     let mut books = vec![(10_100, "100"), (10_900, "102"), (11_500, "99"), (13_200, "101")];
     books.push((700_000, "150"));
     let record = record_of(3_600_000, &books);
     let seen = record.seen(&key(), Window { from: 10_500, to: 13_999 }, 11_700).unwrap();
-    assert_eq!((seen.lo, seen.hi), (mid("99"), mid("102")), "the whole second of 10.100 s counts");
-    assert_eq!(seen.at, Some(mid("102")), "the last book of the second before the quote's");
+    assert_eq!((seen.lo, seen.hi), (mid("99"), mid("101")), "the second of 10.100 s runs past the window's start");
+    assert_eq!(seen.at, None, "the seconds cannot say which book stood at the quote's time");
     let seen = record.seen(&key(), Window { from: 10_000, to: 13_999 }, 10_500).unwrap();
-    assert_eq!(seen.at, None, "no second before the quote's in the window");
+    assert_eq!((seen.lo, seen.hi), (mid("99"), mid("102")), "a window from 10 s holds the whole of its second");
+    assert_eq!(record.seen(&key(), Window { from: 10_500, to: 11_400 }, 11_000), None, "no whole second within it");
+}
+
+#[test]
+fn an_older_window_is_never_wider_than_the_books_shown_within_it() {
+    // The window of a quote at 100.500 s runs from 70.500 s to 130.500 s, and the source showed 100 throughout it, but
+    // 97 at 70.400 s and 101 at 130.900 s, inside the window's edge seconds. Once the exact books have gone, neither edge
+    // second counts, so a forged quote of 101 or 97 lies outside the record and goes on to the published history.
+    let books = [(70_400, "97"), (100_500, "100"), (130_200, "100"), (130_900, "101"), (900_000, "150")];
+    let record = record_of(3_600_000, &books);
+    let seen = record.seen(&key(), Window { from: 70_500, to: 130_500 }, 100_500).unwrap();
+    assert_eq!((seen.lo, seen.hi, seen.at), (mid("100"), mid("100"), None));
 }
 
 #[test]
