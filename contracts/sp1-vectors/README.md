@@ -122,6 +122,9 @@ These departures reach SP1's result by another route:
   - The public values. SP1 checks them after the shard proof, and the verifier in the header.
   - The jagged tables' round count and preprocessed widths. SP1 checks them before the GKR proof, and the verifier in
     the jagged part.
+  - The compress key's tree path. SP1 checks it after the shard proof, and the verifier in the header.
+  - The jagged tables' row counts and main widths, against the chips. SP1 checks them after the dense commitment's
+    check, and the verifier before the jagged reduction.
   - The final polynomial. SP1 checks it after the queries, and the verifier before the proof of work that samples them.
 - **The prefix sums' order.** SP1 requires `full_geq` of each pair of consecutive prefix sums, taken as bits, to be 1.
   On bits, `full_geq` is 1 exactly when the second number is at least the first, so the verifier compares the numbers.
