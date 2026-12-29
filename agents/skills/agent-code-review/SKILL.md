@@ -55,10 +55,21 @@ ordinary reviews; do not automatically add Pashov agents or duplicate audit pass
   - `.change.diff`, the change itself in context;
   - `.reviewed.diff`, the full reviewed diff (`<reviewed-base>...<reviewed-head>`), for context;
   - `.pr.body`, the PR title and description;
-  - `.commits`, the message of every commit on the branch.
+  - `.commits`, the message of every commit on the branch;
+  - `.reviewed.pr.body` and `.reviewed.commits`, the title, description and commit messages that the reviewed
+    round saved. They are copied from that round's run directory.
 
-  `scope.md` records both base and head pairs. The round reads source at the new head, and the next re-check
-  starts from its new base and head.
+  Copy the reviewed round's text with:
+
+  ```bash
+  cp <reviewed-run-dir>/.pr.body <run-dir>/.reviewed.pr.body
+  cp <reviewed-run-dir>/.commits <run-dir>/.reviewed.commits
+  ```
+
+  The round's reviewers compare each rewritten passage of the PR title, description or commit messages with its
+  earlier text in `.reviewed.pr.body` or `.reviewed.commits`. They grade only the new text. `scope.md` records
+  both base and head pairs, the reviewed round's run directory and the two `cp` commands. The round reads source
+  at the new head, and the next re-check starts from its new base and head.
 
 Honor a user-provided base ref, path subset, or commit range exactly. In PR scope, re-check the
 head SHA immediately before the review begins. Use only read-only `gh` commands, and never print or
@@ -296,8 +307,9 @@ finding is fixed by class before the next round.
     diff, and no Low or Nit is fixed.
   - The re-check is one delta round over the changed passages and any pin the fix moved. Its reviewed base and
     head are those of the round that accepted the writing Mediums. A changed passage can be in a file, the PR
-    title or description, or a commit message. The round's reviewers check that each passage keeps every fact
-    and meets the standard.
+    title or description, or a commit message. The round's reviewers compare each rewritten passage with its
+    earlier text in `.reviewed.diff`, `.reviewed.pr.body` or `.reviewed.commits`. They check that each passage
+    keeps every fact and meets the standard.
   - A writing Medium that the delta round accepts is fixed in turn. The owning agent then checks that last
     fix in current-agent mode, confirming that each changed passage keeps every fact, and records that
     check in the round log.

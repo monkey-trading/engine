@@ -61,7 +61,9 @@ that worktree must be clean and at the recorded head SHA: check that `git status
 empty and `git rev-parse HEAD` is that SHA before launching it. Give each
 reviewer only that captured diff; a delta round ([the review
 loop](../SKILL.md#the-review-loop)) gives it `.residual.diff` and `.change.diff`
-to review and `.reviewed.diff` as context. Do not provide a session ID,
+to review and `.reviewed.diff` as context. A delta round also gives `.reviewed.pr.body` and `.reviewed.commits`
+to each reviewer and to each validator's resumed session, and permits them to read both. Those two files hold the
+earlier text for comparison with `.pr.body` and `.commits`, and are not graded. Do not provide a session ID,
 current-conversation context, or another agent's output. Each requested level
 launches two independent review processes: one Claude and one Codex. Save each
 response as `initial-<reviewer>.md`. Name each `<reviewer>`
