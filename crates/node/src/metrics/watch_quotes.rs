@@ -1,5 +1,6 @@
 //! The log watcher's metrics for its check of the trading server's venue quotes (`watch::quotes`), by market.
 
+use engine_core::types::MarketId;
 use prometheus_client::encoding::EncodeLabelSet;
 use prometheus_client::metrics::counter::Counter;
 use prometheus_client::metrics::family::Family;
@@ -8,7 +9,6 @@ use prometheus_client::metrics::histogram::Histogram;
 use prometheus_client::registry::Registry;
 
 use crate::metrics::MarketLabel;
-use engine_core::types::MarketId;
 
 /// The basis points a checked quote's distance is counted in.
 const DIFFERENCE_BUCKETS: [f64; 10] = [1.0, 2.0, 5.0, 10.0, 15.0, 20.0, 50.0, 100.0, 200.0, 500.0];
@@ -53,7 +53,7 @@ impl WatchQuoteMetrics {
         r.register(
             "watch_quotes_unchecked",
             "Venue quotes the log holds that the watcher could not compare, by market and source: a source it does \
-             not record, or no book of it in the quote's window",
+             not record, no book of it in the quote's window, or a market with no known asset class",
             self.unchecked.clone(),
         );
         r.register(

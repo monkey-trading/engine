@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use crate::clock::now_ms;
-use crate::feeds::venue::quiet_tests::{SYMBOL, at, feed_with_rules};
+use crate::feeds::venue::quiet_tests::{SYMBOL, at, emit_one, feed_with_rules, sequenced};
 use crate::feeds::venue::quotes::Pending;
 use crate::sequencer::Request;
 
@@ -54,4 +54,24 @@ fn received(rx: &mut mpsc::Receiver<Request>) -> Option<std::time::Instant> {
         Ok(_) => panic!("expected a price command"),
         Err(_) => None,
     }
+}
+
+/// The node holds an idle contract's quotes back; a feed told to send them (`Held::send_idle`, the watcher's) sends
+/// them, and holds back what is held for other reasons as before.
+#[tokio::test]
+async fn a_feed_sends_an_idle_contracts_quotes_only_when_told_to() {
+    let (mut feed, mut rx) = feed_with_rules(true);
+    feed.idle.insert(SYMBOL.to_owned());
+    assert!(feed.is_held(SYMBOL));
+    emit_one(&mut feed, at(100, now_ms() - 10)).await;
+    assert_eq!(sequenced(&mut rx), None, "the node's feed holds an idle symbol back");
+
+    feed.send_idle = true;
+    assert!(!feed.is_held(SYMBOL) && feed.held().is_empty());
+    let sent = at(100, now_ms());
+    emit_one(&mut feed, sent.clone()).await;
+    assert_eq!(sequenced(&mut rx), Some(sent), "the watcher's feed sends it");
+
+    feed.held_back.entry("venue_market_unlisted").or_default().insert(SYMBOL.to_owned());
+    assert!(feed.is_held(SYMBOL), "a symbol held for another reason stays held");
 }

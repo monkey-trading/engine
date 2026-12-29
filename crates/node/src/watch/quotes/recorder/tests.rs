@@ -79,6 +79,33 @@ async fn a_connection_records_each_book_by_its_venue_time_and_one_without_a_key_
     assert!(recorder.running());
 }
 
+/// The node holds an idle contract's quotes back, and the recorder's feeds send them: the record must hold every
+/// contract the trading server prices from, whichever one the private engine takes.
+#[test]
+fn the_recorders_feeds_send_the_quotes_of_a_contract_the_private_engine_does_not_take() {
+    assert!(held().send_idle);
+    assert!(!Held::never().send_idle, "the node's feeds hold an idle symbol back");
+    assert!(*held().live.borrow(), "and are live from the outset");
+}
+
+/// The connections that open are those whose keys the section gives, and a start where none can is refused with the
+/// connections it left closed named.
+#[tokio::test]
+async fn a_start_where_no_connection_can_open_is_refused() {
+    let clock: Arc<dyn Clock> = Arc::new(TestClock::at(now_ms()));
+    let mut keyed = venues("wss://ws.kraken.com/v2");
+    keyed.connections.remove(0);
+    let mut section = section(Path::new("unused"));
+    assert!(opening(&section, &keyed).is_empty());
+    let refused = Recorder::open(keyed, Vec::new(), &Delivered::default(), record(), clock)
+        .err()
+        .map(|e| format!("{e:#}"))
+        .expect("refused");
+    assert!(refused.contains("no connection") && refused.contains("massive wss://socket.massive.com"), "{refused}");
+    section.keys.insert("massive_key".into(), "massive".into());
+    assert_eq!(opening(&section, &venues("wss://ws.kraken.com/v2")), ["kraken", "massive"]);
+}
+
 /// A key the watcher is given, trimmed, opens the connection that names it; a name that is no secret name is refused
 /// without quoting a value.
 #[test]

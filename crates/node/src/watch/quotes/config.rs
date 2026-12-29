@@ -13,8 +13,10 @@ use serde::Deserialize;
 
 use crate::ct_watch::endpoint_url;
 use crate::vote::SourcesSection;
+use crate::vote::sources::Sources;
 use crate::watch::WatchConfig;
 use crate::watch::prove::account::Account;
+use crate::watch::quotes::recorder;
 
 /// The shortest retention: a quote's window, the publication margin and the copy's usual lag behind the stream.
 const MIN_RETENTION: Duration = Duration::from_secs(600);
@@ -66,13 +68,33 @@ impl QuotesSection {
     /// - the contract is the zero address, or the retention is shorter than ten minutes
     /// - the node config cannot be read, or its `[feeds.venues]` fails the node's check (`vote::config::load_venues`)
     /// - a key's file name is empty
+    /// - no connection of the node config opens under the keys given
+    /// - a connection that opens is of a venue whose published history the second check reads, and `sources` has no
+    ///   section for it
     /// - a history source's origin is not HTTPS (or loopback HTTP with `allow_mock`), or has a path
     pub(crate) fn validate(&self, allow_mock: bool) -> anyhow::Result<()> {
         ensure!(!self.price_vote.is_zero(), "quotes.price_vote is the zero address");
         ensure!(self.retention >= MIN_RETENTION, "quotes.retention must be at least ten minutes");
-        crate::vote::load_venues(&self.node_config).context("quotes.node_config")?;
+        let venues = crate::vote::load_venues(&self.node_config).context("quotes.node_config")?;
         for (name, path) in &self.keys {
             ensure!(!path.as_os_str().is_empty(), "quotes.keys.{name} names no file");
+        }
+        let opened = recorder::opening(self, &venues);
+        ensure!(
+            !opened.is_empty(),
+            "quotes.keys gives no key that a connection of quotes.node_config names, so none opens: add the keys of \
+             at least one"
+        );
+        // A recorded source with no history to check it against could never be confirmed, so a quote of it the
+        // record finds outside its tolerance would go unchallenged.
+        for conn in venues.connections.iter().filter(|conn| opened.contains(&conn.venue.name())) {
+            let venue = conn.venue.name();
+            let Some(section) = Sources::section(conn.venue) else { continue };
+            ensure!(
+                self.sources.origins().any(|(name, _)| name == section),
+                "quotes.node_config opens a {venue} connection, whose published history the second check reads: add \
+                 a [quotes.sources.{section}] section"
+            );
         }
         for (venue, base_url) in self.sources.origins() {
             let url = endpoint_url(base_url, allow_mock).with_context(|| format!("quotes.sources.{venue}.base_url"))?;
@@ -82,8 +104,9 @@ impl QuotesSection {
     }
 }
 
-/// The challenger's account, which must be apart from every other account the watcher and the voter send from: two
-/// senders at one account would take each other's nonces.
+/// The challenger's account, which must be apart from the accounts `[prove]` and `[availability.challenger]` send
+/// from: two senders at one account would take each other's nonces. The voter's key is not read here; the voter
+/// refuses an account of the challenger's (`vote::config::account`).
 /// Error cases:
 /// - a key file cannot be read or holds no key, or the challenger's account is another section's
 pub(crate) fn account(cfg: &WatchConfig, challenger: &QuoteChallenger) -> anyhow::Result<Account> {
@@ -95,7 +118,6 @@ pub(crate) fn account(cfg: &WatchConfig, challenger: &QuoteChallenger) -> anyhow
             .as_ref()
             .and_then(|section| section.challenger.as_ref())
             .map(|challenger| ("[availability.challenger]", &challenger.key_file)),
-        cfg.vote.as_ref().map(|vote| ("[vote]", &vote.key_file)),
     ];
     for (section, path) in others.into_iter().flatten() {
         let other = Account::load(path, chain_id).with_context(|| format!("{section}'s key file"))?;
@@ -108,3 +130,6 @@ pub(crate) fn account(cfg: &WatchConfig, challenger: &QuoteChallenger) -> anyhow
     }
     Ok(ours)
 }
+
+#[cfg(test)]
+mod tests;

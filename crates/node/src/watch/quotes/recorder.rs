@@ -7,32 +7,38 @@
 
 mod config;
 mod sequencer;
-#[cfg(test)]
-mod tests;
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use anyhow::Context;
 use engine_core::market::MarketSpec;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
-pub(super) use self::config::read_node_config;
-use self::sequencer::Sequencer;
-use super::{QuotesSection, Record, SeriesKey};
 use crate::clock::Clock;
 use crate::config::{VenueConnection, VenuesSection};
 use crate::feeds::status::FeedStatus;
 use crate::feeds::venue::{self, Credentials, Held, Timing};
 use crate::node::secrets::Delivered;
+use crate::watch::quotes::recorder::sequencer::Sequencer;
+use crate::watch::quotes::{QuotesSection, Record, SeriesKey};
+
+pub(in crate::watch::quotes) use crate::watch::quotes::recorder::config::read_node_config;
 
 /// The requests the connections may have waiting for the engine, as the trading server's channel holds.
 const CHANNEL_CAPACITY: usize = 65_536;
 
 /// How often a connection may send a symbol's quote: nearly every book update, so the record sees each book.
 const SPACING: Duration = Duration::from_millis(10);
+
+/// The switch each connection's feed holds: live from the outset, and sending the quotes of a contract the private
+/// engine does not take now, which the trading server's feeds hold back. The private engine rolls a futures market on
+/// its own clock and may take another front than the trading server does, and the record must hold every contract
+/// the trading server prices from; the engine refuses such a quote, but the record has taken it by then.
+fn held() -> Held {
+    Held { send_idle: true, ..Held::never() }
+}
 
 /// The running connections and the engine that answers their questions.
 pub(crate) struct Recorder {
@@ -51,6 +57,7 @@ impl Recorder {
     /// Error cases:
     /// - a key file cannot be read or holds no legal value
     /// - the venues' TLS configuration cannot be built
+    /// - no connection can open, each lacking a key it names
     pub(crate) fn start(
         section: &QuotesSection,
         (venues, markets): (VenuesSection, Vec<MarketSpec>),
@@ -64,6 +71,7 @@ impl Recorder {
     /// `start`, over the connections and markets already read and the keys already loaded.
     /// Error cases:
     /// - the venues' TLS configuration cannot be built
+    /// - no connection can open, each lacking a key it names
     fn open(
         venues: VenuesSection,
         markets: Vec<MarketSpec>,
@@ -100,12 +108,19 @@ impl Recorder {
                 }
             }
             info!(venue = name, url = %conn.url, symbols = conn.symbols.len(), "recording venue connection");
-            let quotes = (tx.clone(), Held::never(), clock.clone());
+            let quotes = (tx.clone(), held(), clock.clone());
             let (tls, status) = (tls.clone(), status.clone());
             tasks.push(tokio::spawn(async move {
                 let ended = venue::run_reporting(conn, credentials, timing, tls, quotes, (status, index), None).await;
                 warn!(venue = name, ?ended, "a recording venue connection stopped");
             }));
+        }
+        if tasks.len() == 1 {
+            tasks.iter().for_each(JoinHandle::abort);
+            anyhow::bail!(
+                "no connection of the node config opens, for want of the keys they name: {}",
+                unopened.join(", ")
+            );
         }
         Ok(Self { tasks, listings: listing_tx, unopened })
     }
@@ -127,6 +142,13 @@ impl Recorder {
     }
 }
 
+impl Drop for Recorder {
+    /// Stops the engine's task and every connection's.
+    fn drop(&mut self) {
+        self.tasks.iter().for_each(JoinHandle::abort);
+    }
+}
+
 /// `conn`'s credentials from the keys the watcher holds, decided by the node's own rules.
 /// Error cases:
 /// - the connection names a delivered secret the watcher was not given, or its credentials cannot be built
@@ -141,9 +163,13 @@ fn credentials(
     delivered.credentials_with(conn, tls, timeout, |var| std::env::var(var).ok())
 }
 
-impl Drop for Recorder {
-    /// Stops the engine's task and every connection's.
-    fn drop(&mut self) {
-        self.tasks.iter().for_each(JoinHandle::abort);
-    }
+/// The venue of each connection in `venues` that opens under the keys `section` gives: one naming no key, or only
+/// keys `section.keys` holds.
+pub(in crate::watch::quotes) fn opening(section: &QuotesSection, venues: &VenuesSection) -> Vec<&'static str> {
+    let given =
+        |conn: &&VenueConnection| conn.secret_fields().all(|(_, name)| section.keys.contains_key(&name.to_string()));
+    venues.connections.iter().filter(given).map(|conn| conn.venue.name()).collect()
 }
+
+#[cfg(test)]
+mod tests;

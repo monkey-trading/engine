@@ -30,12 +30,20 @@ pub struct Held {
     /// Each market's sources, as the engine last held them, which the feed holds its symbols to before the engine
     /// first answers and again as it goes live (`sources`); empty for none known.
     pub listings: watch::Receiver<Arc<Listings>>,
+    /// Whether the feed sends the quotes of a symbol whose contract the engine does not take now, which the node's feeds
+    /// hold back. A watcher that records every configured contract sets it; its engine refuses such a quote.
+    pub send_idle: bool,
 }
 
 impl Held {
     /// A feed its node starts: live from the outset, with no hours known until the engine answers.
     pub fn never() -> Self {
-        Self { live: watch::channel(true).1, hours: Arc::default(), listings: watch::channel(Arc::default()).1 }
+        Self {
+            live: watch::channel(true).1,
+            hours: Arc::default(),
+            listings: watch::channel(Arc::default()).1,
+            send_idle: false,
+        }
     }
 }
 
@@ -45,7 +53,14 @@ impl VenueFeed {
     /// opens, so its going live restarts its counts however its attempts went meanwhile.
     pub(super) fn held_back_by(self, held: Held) -> Self {
         let holding = !*held.live.borrow();
-        let mut feed = Self { live: held.live, schedules: held.hours, listings: held.listings, holding, ..self };
+        let mut feed = Self {
+            live: held.live,
+            schedules: held.hours,
+            listings: held.listings,
+            send_idle: held.send_idle,
+            holding,
+            ..self
+        };
         let listings = feed.listings.borrow().clone();
         feed.judge_sources(&listings);
         feed

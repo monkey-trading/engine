@@ -12,7 +12,7 @@ use engine_core::market::MarketSpec;
 use engine_core::protocol::ProtocolVersion;
 use engine_core::types::{AccountId, Millis};
 use tokio::sync::mpsc;
-use tracing::debug;
+use tracing::{debug, warn};
 
 use crate::clock::Clock;
 use crate::sequencer::Request;
@@ -32,6 +32,8 @@ pub(super) struct Sequencer {
 impl Sequencer {
     /// An engine running `V23`, which stores each quote as its venue stamped it and names no sources in a listing,
     /// with each of `markets` listed.
+    /// # Panics
+    /// If the engine refuses one of the setup commands, which are fixed and sit at the start of every engine's life.
     pub(super) fn new(markets: Vec<MarketSpec>, record: Arc<Mutex<Record>>, clock: Arc<dyn Clock>) -> Self {
         let mut this = Self { engine: Engine::new(), next_seq: 0, record, clock };
         let address: AccountId = OPERATOR.parse().expect("the fixed operator address parses");
@@ -41,8 +43,8 @@ impl Sequencer {
             AdminCommand::SetOperator(operator),
             AdminCommand::ActivateProtocol { version: ProtocolVersion::V23 },
         ] {
-            let events = this.apply(Command::Admin(admin));
-            debug_assert!(!rejected(&events), "{events:?}");
+            let events = this.try_apply(Command::Admin(admin)).expect("the recorder's engine takes its setup commands");
+            assert!(!rejected(&events), "the recorder's engine refused a setup command: {events:?}");
         }
         for market in markets {
             this.list(market);
@@ -50,29 +52,37 @@ impl Sequencer {
         this
     }
 
-    /// Lists `spec` with no sources, as a log at `V23` lists a market; a refusal is logged and changes nothing.
+    /// Lists `spec` with no sources, as a log at `V23` lists a market; a refusal is logged, with the market and the
+    /// engine's reason, and changes nothing.
     pub(super) fn list(&mut self, spec: MarketSpec) {
         let market = spec.id;
         let events = self.apply(Command::Admin(AdminCommand::UpsertMarket(MarketSpec { sources: Vec::new(), ..spec })));
-        if rejected(&events) {
-            debug!(market, ?events, "the recorder's engine refused a listing");
+        for event in &events {
+            if let Event::AdminRejected { reason } = event {
+                warn!(
+                    market,
+                    reason, "the recorder's engine refused a listing, so the market's quotes are not applied"
+                );
+            }
         }
     }
 
-    /// Applies `cmd` at the clock's time, or the engine's if that is later. A command the engine refuses outright
-    /// changes nothing and gives no events.
-    fn apply(&mut self, cmd: Command) -> Vec<Event> {
+    /// Applies `cmd` at the clock's time, or the engine's if that is later.
+    /// Error cases:
+    /// - the engine refuses the command outright, which changes nothing
+    fn try_apply(&mut self, cmd: Command) -> Result<Vec<Event>, String> {
         let ts: Millis = self.clock.now_ms().max(self.engine.now());
-        match self.engine.apply(&Sequenced { seq: self.next_seq, ts, cmd }) {
-            Ok(events) => {
-                self.next_seq += 1;
-                events
-            }
-            Err(e) => {
-                debug!(error = %e, "the recorder's engine refused a command");
-                Vec::new()
-            }
-        }
+        let events = self.engine.apply(&Sequenced { seq: self.next_seq, ts, cmd }).map_err(|e| e.to_string())?;
+        self.next_seq += 1;
+        Ok(events)
+    }
+
+    /// `try_apply`, a refusal logged and given no events.
+    fn apply(&mut self, cmd: Command) -> Vec<Event> {
+        self.try_apply(cmd).unwrap_or_else(|reason| {
+            debug!(reason, "the recorder's engine refused a command");
+            Vec::new()
+        })
     }
 
     /// Takes each quote of `cmd`, a price command, into the record under its source, market and contract.
