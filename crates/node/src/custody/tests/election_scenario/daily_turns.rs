@@ -21,6 +21,7 @@ mod checks;
 mod install;
 mod load;
 mod payouts;
+mod scale;
 mod seat;
 mod seeds;
 mod switch;
@@ -83,8 +84,8 @@ const DAY_SECS: u64 = 86_400;
 /// The most wall time a switch may take, from the incumbent's last command to the member's
 /// `TurnTaken`: about twice the longest window measured, rounded up: 0.085 to 0.22 s on a
 /// development machine, 0.21 to 0.41 s on a CI runner. CI scales it to the runner's speed
-/// (`ENGINE_BENCH_SCALE_TO_RUNNER`, `common::rerun`), and a breach names the window's parts. The member's full-replay counter, checked
-/// at each switch, is the guard against a replay inside the window. The members run without
+/// (`ENGINE_BENCH_SCALE_TO_RUNNER`, `scale`), and a breach names the window's parts. The member's
+/// full-replay counter, checked at each switch, is the guard against a replay inside the window. The members run without
 /// `[log_heads]`, so the window holds none of the latest assignment reads a production handover makes
 /// after the stop, the holder's and the successor's: a deployment's switch budget, from which the take
 /// window's minimum is set, is this budget plus two such reads at its providers' latency, each a fixed
@@ -106,6 +107,8 @@ async fn dev_scenario_each_daily_turn_takes_the_keys_at_its_boundary() {
 }
 
 async fn scenario() {
+    // Measured here, with the nodes not yet running, so a stall in a switch does not read as a slow runner.
+    scale::runner_permille();
     let _tracing = tracing::subscriber::set_default(
         tracing_subscriber::fmt().with_ansi(false).with_writer(std::io::stderr).finish(),
     );
@@ -312,7 +315,7 @@ async fn scenario() {
             let source = scheduled.source.as_ref().map(|source| source.candidate);
             assert_eq!((scheduled.turn, source), (turn, Some(incumbent_account)), "turn {turn}: the handover source");
             assert_eq!(sealed, (members[member].release(), generation));
-            let bar = held_to_bar(parts, SWITCH_BUDGET, crate::common::rerun::runner_permille())
+            let bar = held_to_bar(parts, SWITCH_BUDGET, scale::runner_permille())
                 .unwrap_or_else(|breach| panic!("turn {turn}: {breach}"));
             assert!(taking <= TAKE_BUDGET, "turn {turn}: TurnTaken came {taking:?} after the boundary");
             assert_eq!(
@@ -327,11 +330,11 @@ async fn scenario() {
                 named(incumbent)
             );
             println!(
-                "PASS: turn {turn}: the switch window was {:.3} s (bar {:.3} s, the {:.1} s budget at runner scale {}), TurnTaken {:.3} s after the boundary (budget {:.1} s), the tail {bytes} bytes in {entries} entries of a {whole}-byte log, with no whole-log replay, orders placed and cancelled on both sides of it, and {} follows {}",
+                "PASS: turn {turn}: the switch window was {:.3} s (bar {:.3} s, the {:.1} s budget at runner scale {:.3}), TurnTaken {:.3} s after the boundary (budget {:.1} s), the tail {bytes} bytes in {entries} entries of a {whole}-byte log, with no whole-log replay, orders placed and cancelled on both sides of it, and {} follows {}",
                 parts.window.as_secs_f64(),
                 bar.as_secs_f64(),
                 SWITCH_BUDGET.as_secs_f64(),
-                crate::common::rerun::scale(),
+                scale::runner_permille() as f64 / 1_000.0,
                 taking.as_secs_f64(),
                 TAKE_BUDGET.as_secs_f64(),
                 named(incumbent),

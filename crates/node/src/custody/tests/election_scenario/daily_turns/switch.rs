@@ -244,9 +244,9 @@ pub(super) struct Parts {
 }
 
 /// The bar a switch is held to: `budget` scaled to a runner at `permille` thousandths of the reference's time
-/// (`common::rerun`, 1,000 unless CI sets `ENGINE_BENCH_SCALE_TO_RUNNER`).
+/// (`scale`, 1,000 unless CI sets `ENGINE_BENCH_SCALE_TO_RUNNER`).
 pub(super) fn bar_at(budget: Duration, permille: u128) -> Duration {
-    let micros = crate::common::rerun::scaled_with(budget.as_micros(), permille);
+    let micros = super::scale::scaled_with(budget.as_micros(), permille);
     Duration::from_micros(u64::try_from(micros).expect("a bar of a few seconds"))
 }
 
