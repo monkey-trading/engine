@@ -2652,10 +2652,10 @@ account given in part has its entries there given or proven absent. A step that 
 indexes for a market therefore first checks every account given in part. If any of them may hold an
 entry there that the witness left out, the step ends with no claim.
 
-At each market where its unit reads one of these indexes, the honest witness gives or proves absent
-every entry of each account that it gives in part. At any other market, it gives only the entries
-that the unit reads. The witness's size then grows with the indexes that the unit reads, not with
-every market that it gives.
+At each market where a step reads one of these indexes, the honest witness gives every entry of each
+account that it gives in part, or proves the entry absent. At any other market, the witness
+gives only the entries that the step reads. The witness's size then grows with the indexes that the
+step reads, not with every market that it gives.
 
 A bet and a position in one market would share the position's leaf, and the step rejects a witness
 that gives either in a market of the other kind. A walk of a market's holders reads the market, so

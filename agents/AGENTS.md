@@ -417,8 +417,8 @@ an index: load only the rule whose hint matches the current action.
   to the first one absent) with every address-keyed leaf given or proven absent, each account's resting orders, pending markouts and
   open bet holdings complete against its count leaf (kind 44, `merkle/counts.rs`, absent while all zero; the account
   leaf and `ExitVerifier` unchanged), an account given in part having its positions, bets, open times and levels only at the
-  keys a unit reads and the markets whose index built from the accounts it reads (a market's or a strike's holders,
-  the level and trail indexes; each such read first calls `Engine::require_decided`, `hot_indexes/decided/`, ending
+  keys a unit reads and the markets at which it reads an index built from the accounts (a market's or a strike's
+  holders, the level and trail indexes; each such read first calls `Engine::require_decided`, `hot_indexes/decided/`, ending
   the step with `Missing::Undecided` while an account given in part may hold an entry there left out), the rest counted by its account and count leaves or proven absent, its
   orders whole or only those read, and its pending markouts only those read by place, its count leaf counting the rest
   (`account/held.rs`, `witness/entries.rs`, `Engine::markouts_left`; a read of one left out, or a fill's match against

@@ -166,9 +166,20 @@ impl Engine {
             // index it reads (`account::Held`, `Engine::require_decided`).
             .flat_map(|(account, acct)| acct.levels.given().map(|(market, _)| (*account, *market)))
             .collect();
-        held.into_iter().for_each(|(account, market)| self.key_levels(account, market));
-        if self.protocol_version >= ProtocolVersion::V96 {
-            self.index_all_trails();
+        // A witness builder's trial records none of the rebuild's reads. The rebuild keys only the levels given, and
+        // reads each one's position in the same market, which a witness gives beside its levels (`witness::entries`).
+        // The final witness therefore decides every read the rebuild makes, without naming an entry the unit itself
+        // does not read.
+        let probe = self.hot_indexes.as_ref().and_then(|indexes| indexes.probe.clone());
+        let rebuild = |engine: &mut Self| {
+            held.into_iter().for_each(|(account, market)| engine.key_levels(account, market));
+            if engine.protocol_version >= ProtocolVersion::V96 {
+                engine.index_all_trails();
+            }
+        };
+        match probe {
+            Some(probe) => probe.paused(|| rebuild(self)),
+            None => rebuild(self),
         }
     }
 

@@ -155,22 +155,18 @@ pub(super) fn given(engine: &Engine, keep: &Keep, id: AccountId) -> Option<(Acco
         return Some((acct.clone(), None));
     }
     let named = |kind: EntryKind| keep.entries.iter().filter(move |(of, k, _)| *of == id && *k == kind).map(|e| e.2);
-    // The markets where the unit reads an index built from the accounts, at which every kind of entry is decided
-    // (`Engine::require_decided`), and the keys the unit reads.
-    let at = |kind: EntryKind| -> BTreeSet<MarketId> {
-        let decided = keep.decided.iter().copied();
-        decided.chain(named(kind).filter_map(|key| MarketId::try_from(key).ok())).collect()
-    };
+    // The witness decides every kind of entry together at each market it decides any of them. A position and a bet at
+    // one market share the position's leaf. A position's open time and levels have leaves of their own, which a root
+    // writes beside the position's leaf. The markets are those where the unit reads an index built from the accounts
+    // (`Engine::require_decided`), and those of the keys the unit reads.
+    let kinds = [EntryKind::Position, EntryKind::Bet, EntryKind::OpenTime, EntryKind::Levels];
+    let named_markets = kinds.into_iter().flat_map(named).filter_map(|key| MarketId::try_from(key).ok());
+    let markets: BTreeSet<MarketId> = keep.decided.iter().copied().chain(named_markets).collect();
     let mut left = LeftEntries::default();
-    // A position's open time and levels have leaves of their own, which a root writes beside the position's leaf. The
-    // witness therefore decides the position, its open time and its levels together, wherever it decides any of them.
-    let position_markets: BTreeSet<MarketId> =
-        [EntryKind::Position, EntryKind::OpenTime, EntryKind::Levels].into_iter().flat_map(at).collect();
-    let beside = |kind: EntryKind| -> BTreeSet<MarketId> { at(kind).union(&position_markets).copied().collect() };
-    let positions = pick(EntryKind::Position, position_markets.clone(), &acct.positions, &mut left.absent);
-    let binaries = pick(EntryKind::Bet, at(EntryKind::Bet), &acct.binaries, &mut left.absent);
-    let opened_at = pick(EntryKind::OpenTime, beside(EntryKind::OpenTime), &acct.opened_at, &mut left.absent);
-    let levels = pick(EntryKind::Levels, beside(EntryKind::Levels), &acct.levels, &mut left.absent);
+    let positions = pick(EntryKind::Position, markets.clone(), &acct.positions, &mut left.absent);
+    let binaries = pick(EntryKind::Bet, markets.clone(), &acct.binaries, &mut left.absent);
+    let opened_at = pick(EntryKind::OpenTime, markets.clone(), &acct.opened_at, &mut left.absent);
+    let levels = pick(EntryKind::Levels, markets, &acct.levels, &mut left.absent);
     // An order's leaf is keyed by the order's id alone. Where another account holds an order id that this account's
     // unit reads, no witness can prove that this account holds none there. The witness then gives all of this
     // account's orders, and the account's count leaf shows that they are all there are.

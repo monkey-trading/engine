@@ -55,7 +55,14 @@ pub(crate) struct Left<K> {
 /// witness gave the account in part is recorded here instead. The builder then gives each recorded entry in the
 /// witness it returns. A clone shares the record, so every map of every account adds to one set.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Probe(Arc<Mutex<BTreeSet<ProbedRead>>>);
+pub(crate) struct Probe(Arc<Mutex<Record>>);
+
+/// What a `Probe` holds: the reads recorded, and how many pauses are open, during which nothing is recorded.
+#[derive(Debug, Default)]
+struct Record {
+    reads: BTreeSet<ProbedRead>,
+    paused: u32,
+}
 
 /// One read that a trial records: the account, the kind of entry and the entry's key. A key of `None` means a read of
 /// every entry of that kind. An account of `None` with a key is a read of an index built from the accounts at the
@@ -75,12 +82,28 @@ impl Eq for Probe {}
 impl Probe {
     /// Adds one read to the record, in the form `ProbedRead` describes.
     pub(crate) fn record(&self, account: Option<AccountId>, kind: EntryKind, key: Option<u64>) {
-        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert((account, kind, key));
+        let mut record = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if record.paused == 0 {
+            record.reads.insert((account, kind, key));
+        }
+    }
+
+    /// Runs `work` with nothing recorded. It is for a rebuild of a derived index whose reads the final witness decides
+    /// for another reason, so that they name no entry the unit does not read.
+    pub(crate) fn paused<R>(&self, work: impl FnOnce() -> R) -> R {
+        let shift = |by: i32| {
+            let mut record = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            record.paused = record.paused.saturating_add_signed(by);
+        };
+        shift(1);
+        let done = work();
+        shift(-1);
+        done
     }
 
     /// Returns every read recorded, in order.
     pub(crate) fn reads(&self) -> Vec<ProbedRead> {
-        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().copied().collect()
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).reads.iter().copied().collect()
     }
 }
 

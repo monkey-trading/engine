@@ -1,5 +1,6 @@
-//! Witnesses of binary units (`engine_core::witness`): an account's bets and CFD positions given or left out by their
-//! market's kind, a forged bet at a strike given refused, and a bets-only account's multi-order proved unit by unit.
+//! These tests check witnesses of binary units (`engine_core::witness`). A bet given with a CFD position left out
+//! proves, and so does a rejected request for levels at a held strike. A settlement whose witness leaves a holder's bet
+//! undecided ends the step. A multi-order from an account holding only bets proves unit by unit.
 
 use super::micro_steps::settling;
 use super::settlement::straddling;
@@ -37,6 +38,24 @@ fn a_witness_giving_a_bet_and_leaving_out_a_cfd_position_elsewhere_proves() {
     let left = &left_out(&witness)[address(client.account)];
     assert!(left["positions"].as_u64().is_some_and(|left| left > 0), "{left}");
     witness.step(&input).expect("the unit proves from the witness");
+}
+
+/// A request to set levels at a binary strike reads the account's position there, which a strike never holds, and the
+/// engine rejects it. The account's bet at the strike shares that position's leaf, so the witness gives the bet beside
+/// the position it proves absent, while it leaves out the account's position in another market. Every unit proves to
+/// the whole replay's claim.
+#[test]
+fn a_rejected_request_for_levels_at_a_held_strike_proves_to_the_whole_replays_claim() {
+    let (mut h, _, [low, _]) = settling();
+    let client = Client::new(1);
+    h.price(ETH, "3000");
+    let filled = trade(&mut h, &client, ETH, Side::Buy, "1", "3000");
+    assert!(filled.iter().any(|e| matches!(e, Event::Fill(_))), "{filled:?}");
+    let levels = common::levels::trailing(None, Some(100));
+    let refused = common::levels::set(&mut h, &client, low, levels);
+    assert!(h.engine.accounts()[&client.account].levels.is_empty(), "no levels at a strike: {refused:?}");
+    let proved = common::witness::prove_log(&h.log, |_| {});
+    assert!(proved.sparse > 0, "{proved:?}");
 }
 
 /// A settlement finds each holder of a strike in the strike's holders, an index built from the accounts given. A
