@@ -1,13 +1,19 @@
 //! The watcher's own record of each source's books: every quote its venue connections read, kept as the least, greatest
-//! and last mid in each second of venue time, for as long as the retention says. A logged quote is compared with the
-//! range this record holds around its time.
+//! and last mid in each second of venue time for as long as the retention says, and, for the last ten minutes, as each
+//! book at its exact time. A logged quote is compared with the range this record holds around its time.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound::{Excluded, Included};
 
 use engine_core::fixed::Fixed;
 use engine_core::types::{MarketId, Millis};
 
 use crate::vote::sources::Window;
+
+/// How far behind a series' newest quote the record keeps each book at its exact time, within the retention.
+const EXACT_MS: Millis = 600_000;
+/// A second of venue time.
+const SECOND_MS: Millis = 1_000;
 
 /// One source's quotes for one market and, for a futures market, one contract: the key a logged quote is found under.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -26,17 +32,28 @@ struct Bucket {
     last: Fixed,
 }
 
+/// One series: its seconds for the retention, and its books at their exact times for the last `EXACT_MS`.
+#[derive(Debug, Default)]
+struct Series {
+    buckets: BTreeMap<i64, Bucket>,
+    /// Each mid read that differs from the book before it, or is the first read in a later second than that book's,
+    /// by venue time, and the one before the last `EXACT_MS`: so the book at any time from the first is the latest at
+    /// or before it, and a second with no entry is one the connection read nothing in.
+    books: BTreeMap<Millis, Fixed>,
+    /// Whether books older than the first were let go: until they are, the books hold every one the series read.
+    pruned: bool,
+}
+
 /// What the record holds of a series within a window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Seen {
-    /// The least and greatest mid read in the window's seconds, whole seconds included at either end.
+    /// The least and greatest book the source showed in the window: exactly within it while the record holds its
+    /// books at their exact times, and otherwise in its seconds, whole seconds included at either end.
     pub lo: Fixed,
     pub hi: Fixed,
-    /// The last mid read in the second of `at`, or the latest second before it within the window: the book the
-    /// source showed at that time.
+    /// The book the source showed at the quote's time, read before it within the window; none when the record holds no
+    /// book before it.
     pub at: Option<Fixed>,
-    /// How many seconds of the window held a quote.
-    pub seconds: usize,
 }
 
 /// Every series the watcher records, each a run of seconds no older than the retention behind its newest quote.
@@ -45,7 +62,37 @@ pub(crate) struct Record {
     retention: Millis,
     /// The series the connections quote, whether or not any quote has come yet.
     declared: BTreeSet<SeriesKey>,
-    series: BTreeMap<SeriesKey, BTreeMap<i64, Bucket>>,
+    series: BTreeMap<SeriesKey, Series>,
+}
+
+impl Series {
+    /// What the series' exact books hold of `window` and at `at`; none unless they hold every book of the window.
+    fn exact(&self, window: Window, at: Millis) -> Option<Option<Seen>> {
+        let (first, _) = self.books.first_key_value()?;
+        if self.pruned && *first > window.from {
+            return None;
+        }
+        // The book standing at the window's start counts only if the connection read it within the second before.
+        let fresh = |ts: Millis| ts >= window.from.saturating_sub(SECOND_MS);
+        let standing = self.books.range(..=window.from).next_back().filter(|(ts, _)| fresh(**ts));
+        let within = self.books.range((Excluded(window.from), Included(window.to)));
+        let mids: Vec<Fixed> = standing.into_iter().chain(within).map(|(_, mid)| *mid).collect();
+        let (Some(lo), Some(hi)) = (mids.iter().min(), mids.iter().max()) else { return Some(None) };
+        let book = self.books.range(..=at.min(window.to)).next_back().filter(|(ts, _)| fresh(**ts));
+        Some(Some(Seen { lo: *lo, hi: *hi, at: book.map(|(_, mid)| *mid) }))
+    }
+
+    /// What the series' seconds hold of `window` and before the second of `at`.
+    fn seconds(&self, window: Window, at: Millis) -> Option<Seen> {
+        let (from, to) = (window.from.div_euclid(SECOND_MS), window.to.div_euclid(SECOND_MS));
+        let mut buckets = self.buckets.range(from..=to).map(|(_, bucket)| bucket);
+        let first = buckets.next()?;
+        let (lo, hi) = buckets.fold((first.lo, first.hi), |(lo, hi), bucket| (lo.min(bucket.lo), hi.max(bucket.hi)));
+        // A second's last book may have come after the quote within it, so the book at its time is an earlier one's.
+        let before = at.div_euclid(SECOND_MS).clamp(from, to.saturating_add(1));
+        let book = self.buckets.range(from..before).next_back().map(|(_, bucket)| bucket.last);
+        Some(Seen { lo, hi, at: book })
+    }
 }
 
 impl Record {
@@ -64,43 +111,44 @@ impl Record {
         self.declared.contains(key)
     }
 
-    /// Takes `mid`, read for `key` at venue time `ts`, and drops the seconds of the series past its retention.
+    /// Takes `mid`, read for `key` at venue time `ts`, and drops what the series holds past its retention.
     pub(crate) fn insert(&mut self, key: &SeriesKey, mid: Fixed, ts: Millis) {
-        let second = ts.div_euclid(1_000);
-        let buckets = self.series.entry(key.clone()).or_default();
-        buckets
+        let series = self.series.entry(key.clone()).or_default();
+        let second = ts.div_euclid(SECOND_MS);
+        series
+            .buckets
             .entry(second)
             .and_modify(|bucket| *bucket = Bucket { lo: bucket.lo.min(mid), hi: bucket.hi.max(mid), last: mid })
             .or_insert(Bucket { lo: mid, hi: mid, last: mid });
-        let newest = *buckets.keys().next_back().expect("a second was just taken");
-        let oldest = newest.saturating_sub(self.retention.div_euclid(1_000));
-        while buckets.first_key_value().is_some_and(|(second, _)| *second < oldest) {
-            buckets.pop_first();
+        let newest = *series.buckets.keys().next_back().expect("a second was just taken");
+        let oldest = newest.saturating_sub(self.retention.div_euclid(SECOND_MS));
+        while series.buckets.first_key_value().is_some_and(|(second, _)| *second < oldest) {
+            series.buckets.pop_first();
+        }
+        let before = series.books.range(..=ts).next_back();
+        if before.is_none_or(|(at, book)| *book != mid || at.div_euclid(SECOND_MS) != second) {
+            series.books.insert(ts, mid);
+        }
+        let span = EXACT_MS.min(self.retention);
+        let cutoff = series.books.keys().next_back().expect("a book was just taken").saturating_sub(span);
+        while series.books.keys().nth(1).is_some_and(|ts| *ts <= cutoff) {
+            series.books.pop_first();
+            series.pruned = true;
         }
     }
 
     /// The venue time of the newest second `key` holds a quote in, at its end; none before any quote.
+    #[cfg(test)]
     pub(crate) fn latest(&self, key: &SeriesKey) -> Option<Millis> {
-        let second = *self.series.get(key)?.keys().next_back()?;
-        Some(second.saturating_mul(1_000).saturating_add(999))
+        let second = *self.series.get(key)?.buckets.keys().next_back()?;
+        Some(second.saturating_mul(SECOND_MS).saturating_add(SECOND_MS - 1))
     }
 
-    /// What `key` holds within `window`, the book at `at` included; none when no second of the window holds a quote.
+    /// What `key` holds within `window`, the book at `at` included: from its exact books when they hold every book of
+    /// the window, and otherwise from its seconds; none when the connection read nothing in the window.
     pub(crate) fn seen(&self, key: &SeriesKey, window: Window, at: Millis) -> Option<Seen> {
-        let buckets = self.series.get(key)?;
-        let (from, to) = (window.from.div_euclid(1_000), window.to.div_euclid(1_000));
-        let mut seen: Option<Seen> = None;
-        for bucket in buckets.range(from..=to).map(|(_, bucket)| bucket) {
-            seen = Some(match seen {
-                None => Seen { lo: bucket.lo, hi: bucket.hi, at: None, seconds: 1 },
-                Some(seen) => {
-                    Seen { lo: seen.lo.min(bucket.lo), hi: seen.hi.max(bucket.hi), seconds: seen.seconds + 1, ..seen }
-                }
-            });
-        }
-        let at_second = at.div_euclid(1_000).clamp(from, to);
-        let book = buckets.range(from..=at_second).next_back().map(|(_, bucket)| bucket.last);
-        seen.map(|seen| Seen { at: book, ..seen })
+        let series = self.series.get(key)?;
+        series.exact(window, at).unwrap_or_else(|| series.seconds(window, at))
     }
 }
 

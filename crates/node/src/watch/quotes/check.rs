@@ -2,18 +2,19 @@
 //! quote's time and the tolerance of the market's asset class. The first compares the quote with the watcher's own
 //! record of its source within the window; the second, only for a quote the first finds outside, compares it with the
 //! venue's published history, read as `engine vote` reads it, once that history is published. A quote both find
-//! outside is false: the watcher pages it and, with a challenger, challenges it.
+//! outside is false: the watcher pages it and, with a challenger, challenges it. A suspect keeps the asset class it was
+//! judged under, so a later rule set judges it again by that class (`rebase`).
 
 use engine_core::fixed::Fixed;
 use engine_core::types::{AssetClass, Millis};
 use serde::{Deserialize, Serialize};
 
-use super::record::{Record, SeriesKey};
-use super::tail::Logged;
 use crate::config::VenuesSection;
 use crate::vote::chain::Answer;
-use crate::vote::decide::judge;
+use crate::vote::decide::{Named, PUBLICATION_MARGIN_MS, judge};
 use crate::vote::sources::{Reference, Sources, Window, product_of};
+use crate::watch::quotes::record::{Record, SeriesKey};
+use crate::watch::quotes::tail::Logged;
 
 /// Basis points in one.
 const BPS: i128 = 10_000;
@@ -25,6 +26,94 @@ pub(crate) struct Rules {
     pub version: u64,
     pub window_secs: u32,
     pub tolerance_bps: [u16; 8],
+}
+
+/// What the first check found of a logged quote.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum First {
+    /// No connection of the watcher's quotes the source for the market.
+    Unrecorded,
+    /// The record holds no book of the source in the quote's window.
+    NoBook,
+    /// No listing the watcher's copy holds gives the market an asset class.
+    NoClass,
+    /// Within the tolerance of the record's range; `difference_bps` is the quote's distance from the book at its time,
+    /// none when the record holds no book before it.
+    Inside { difference_bps: Option<i64> },
+    /// More than the tolerance outside the record's range.
+    Outside { difference_bps: Option<i64>, suspect: Box<Suspect> },
+}
+
+/// A quote the watcher's record finds outside its tolerance, waiting for the venue's published history or its
+/// challenge: what a challenge names, what the first check saw, and what has become of it since.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Suspect {
+    pub seq: u64,
+    pub market: u32,
+    pub source: String,
+    /// The mid as the log spells it, which a challenge names.
+    pub mid: String,
+    pub ts: u64,
+    pub contract: Option<String>,
+    /// The market's asset class at the quote's seq, which picks its tolerance from any rule set.
+    pub class: AssetClass,
+    /// The rule set the window and the tolerance are of.
+    pub rules_version: u64,
+    pub window_from: Millis,
+    pub window_to: Millis,
+    pub tolerance_bps: u16,
+    /// The least and greatest mid the record held in the window.
+    pub record: (String, String),
+    /// The agreed block's time, in seconds, at the poll that found it.
+    pub found_at: u64,
+    #[serde(default)]
+    pub progress: Progress,
+}
+
+/// What has become of a suspect since the first check found it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Progress {
+    /// The least and greatest price of the published history that puts it outside under the suspect's rule set; none
+    /// until its second check finds it so.
+    pub history: Option<(String, String)>,
+    /// `watch_quote_false` is raised for it.
+    pub paged: bool,
+    /// `watch_quote_challenge_refused` is raised for it.
+    pub refused: bool,
+    /// The seq of the checkpoint that covers it, once a posting is found to.
+    pub covered: Option<u64>,
+    /// When the watcher's own challenge of it landed, by the agreed block's time in seconds, until a read shows it.
+    pub landed: Option<u64>,
+    /// When a read first showed it challenged or decided, by the agreed block's time in seconds.
+    pub taken_since: Option<u64>,
+    /// Whether the watcher has warned that no checkpoint has covered it for an hour.
+    pub uncovered_warned: bool,
+}
+
+/// What the second check found of a suspect.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Second {
+    /// More than the tolerance outside the published range: the quote is false.
+    Outside(Reference),
+    /// Within the tolerance of the published range.
+    Inside(Reference),
+    /// The history cannot judge it: no product of the source for the market, a venue the watcher does not read, or no
+    /// published price in the window.
+    Unjudged(&'static str),
+}
+
+/// What a rule set other than a suspect's own makes of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Rebased {
+    /// Its window and tolerance are those it already had.
+    Unchanged,
+    /// Its window or tolerance moved, and the record, where it holds a book of the new window, still puts it outside:
+    /// the published history judges it again.
+    Moved,
+    /// The record puts it within the new rule set's tolerance.
+    Inside,
 }
 
 impl Rules {
@@ -40,62 +129,44 @@ impl Rules {
     }
 }
 
-/// What the first check found of a logged quote.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum First {
-    /// No connection of the watcher's quotes the source for the market.
-    Unrecorded,
-    /// The record holds no book of the source in the quote's window.
-    NoBook,
-    /// No listing the watcher's copy holds gives the market an asset class.
-    NoClass,
-    /// Within the tolerance of the record's range; `difference_bps` is the quote's distance from the book at its time.
-    Inside { difference_bps: i64 },
-    /// More than the tolerance outside the record's range.
-    Outside { difference_bps: i64, suspect: Suspect },
-}
-
-/// A quote the watcher's record finds outside its tolerance, waiting for the venue's published history: what a
-/// challenge names, and what the first check saw.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Suspect {
-    pub seq: u64,
-    pub market: u32,
-    pub source: String,
-    /// The mid as the log spells it, which a challenge names.
-    pub mid: String,
-    pub ts: u64,
-    pub contract: Option<String>,
-    pub rules_version: u64,
-    pub window_from: Millis,
-    pub window_to: Millis,
-    pub tolerance_bps: u16,
-    /// The least and greatest mid the record held in the window.
-    pub record: (String, String),
-}
-
 impl Suspect {
     /// The quote's window.
     pub(crate) fn window(&self) -> Window {
         Window { from: self.window_from, to: self.window_to }
     }
+
+    /// When the quote's window's history is published, by the agreed block's time in milliseconds.
+    pub(crate) fn published_at(&self) -> Millis {
+        self.window_to.saturating_add(PUBLICATION_MARGIN_MS)
+    }
+
+    /// The quote as a challenge and the voters name it.
+    pub(crate) fn named(&self) -> Named {
+        Named {
+            seq: self.seq,
+            market: self.market,
+            source: self.source.clone(),
+            mid: self.mid.clone(),
+            ts: self.ts,
+            contract: self.contract.clone().unwrap_or_default(),
+        }
+    }
+
+    /// The record's key of the quote.
+    fn key(&self) -> SeriesKey {
+        SeriesKey { source: self.source.clone(), market: self.market, contract: self.contract.clone() }
+    }
 }
 
-/// What the second check found of a suspect.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Second {
-    /// More than the tolerance outside the published range: the quote is false.
-    Outside(Reference),
-    /// Within the tolerance of the published range.
-    Inside(Reference),
-    /// The history cannot judge it: no product of the source for the market, a venue the watcher does not read, or no
-    /// published price in the window.
-    Unjudged(&'static str),
-}
-
-/// The first check of `logged`, by `rules` and the market's asset class at its seq, `class`, against `record`.
-pub(crate) fn first(record: &Record, logged: &Logged, class: Option<AssetClass>, rules: &Rules) -> First {
+/// The first check of `logged`, by `rules` and the market's asset class at its seq, `class`, against `record`; a
+/// suspect it finds is found at `found_at`, the agreed block's time in seconds.
+pub(crate) fn first(
+    record: &Record,
+    logged: &Logged,
+    class: Option<AssetClass>,
+    rules: &Rules,
+    found_at: u64,
+) -> First {
     let key = key_of(logged);
     if !record.records(&key) {
         return First::Unrecorded;
@@ -104,27 +175,54 @@ pub(crate) fn first(record: &Record, logged: &Logged, class: Option<AssetClass>,
     let Some(seen) = record.seen(&key, window, logged.quote.ts) else { return First::NoBook };
     let Some(class) = class else { return First::NoClass };
     let mid = logged.quote.mid;
-    let difference_bps = seen.at.map_or(0, |at| difference_bps(mid, at));
+    let difference_bps = seen.at.map(|at| difference_bps(mid, at));
     let tolerance_bps = rules.tolerance(class);
     match judge(mid, (seen.lo, seen.hi), tolerance_bps) {
         (Answer::Outside, _) => First::Outside {
             difference_bps,
-            suspect: Suspect {
+            suspect: Box::new(Suspect {
                 seq: logged.seq,
                 market: logged.market,
                 source: logged.quote.source.clone(),
                 mid: mid.to_string(),
-                ts: u64::try_from(logged.quote.ts).unwrap_or_default(),
+                ts: u64::try_from(logged.quote.ts).expect("a quote whose time the engine refuses is not checked"),
                 contract: logged.quote.contract.clone(),
+                class,
                 rules_version: rules.version,
                 window_from: window.from,
                 window_to: window.to,
                 tolerance_bps,
                 record: (seen.lo.to_string(), seen.hi.to_string()),
-            },
+                found_at,
+                progress: Progress::default(),
+            }),
         },
         _ => First::Inside { difference_bps },
     }
+}
+
+/// Moves `suspect` onto `rules` when they are another rule set's than its own: its window, tolerance and publication
+/// time rebuilt by its class, and, where `record` holds a book of the new window, judged again on it. A suspect whose
+/// window or tolerance moved is judged again on the published history.
+pub(crate) fn rebase(record: &Record, suspect: &mut Suspect, rules: &Rules) -> Rebased {
+    if suspect.rules_version == rules.version {
+        return Rebased::Unchanged;
+    }
+    let ts = Millis::try_from(suspect.ts).unwrap_or(Millis::MAX);
+    let (window, tolerance_bps) = (rules.window(ts), rules.tolerance(suspect.class));
+    suspect.rules_version = rules.version;
+    if window == suspect.window() && tolerance_bps == suspect.tolerance_bps {
+        return Rebased::Unchanged;
+    }
+    (suspect.window_from, suspect.window_to, suspect.tolerance_bps) = (window.from, window.to, tolerance_bps);
+    suspect.progress.history = None;
+    let Ok(mid) = suspect.mid.parse::<Fixed>() else { return Rebased::Moved };
+    let Some(seen) = record.seen(&suspect.key(), window, ts) else { return Rebased::Moved };
+    if judge(mid, (seen.lo, seen.hi), tolerance_bps).0 != Answer::Outside {
+        return Rebased::Inside;
+    }
+    suspect.record = (seen.lo.to_string(), seen.hi.to_string());
+    Rebased::Moved
 }
 
 /// The second check of `suspect` on the published history `sources` reads, for the product `venues` gives the source.

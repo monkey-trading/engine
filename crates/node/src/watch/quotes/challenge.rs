@@ -1,21 +1,24 @@
-//! The watcher's reads of `PriceVote` and its challenges of a false quote: the rule set in force, the checkpoint whose
-//! range holds a quote, and the challenge itself, bonded with USDC the challenger approves to the vote, each call made
-//! from the challenger's own account through the custody providers, as the availability challenger's are.
+//! The watcher's reads of `PriceVote` and its challenges of a false quote: the rule set in force, the checkpoint store
+//! the vote judges, the checkpoint whose range holds a quote, whether the quote is challenged in its epoch, and the
+//! challenge itself, bonded with USDC the challenger approves to the vote, each call made from the challenger's own
+//! account through the custody providers, as the availability challenger's are.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
-use alloy::primitives::{Address, B256, U256};
+use alloy::primitives::{Address, U256};
 use alloy::sol;
 use alloy::sol_types::SolCall;
 use anyhow::Context;
 
-use super::check::{Rules, Suspect};
 use crate::checkpoints::store::{checkpointAtCall, parentOfCall, payableFromCall};
 use crate::custody::BlockRef;
 use crate::vote::chain::{escrowCall, rulesOfCall, storeCall};
-use crate::watch::availability::account::call_from;
+use crate::vote::decide::Named;
+use crate::watch::availability::account::{Failed, call_counted};
 use crate::watch::availability::chain::AvailabilityChain;
 use crate::watch::prove::account::Account;
+use crate::watch::quotes::check::Rules;
 
 /// How long a challenger's call is waited for.
 const LAND_WAIT: Duration = Duration::from_secs(60);
@@ -25,11 +28,11 @@ const PRICE: u8 = 1;
 // The calls and views of `contracts/src/PriceVote.sol`, its escrow, the checkpoint store and USDC that the challenger
 // makes beyond the voter's.
 sol! {
-    struct Named { uint64 seq; uint32 market; string source; string mid; uint64 ts; string contractCode; }
+    struct QuoteName { uint64 seq; uint32 market; string source; string mid; uint64 ts; string contractCode; }
     function rulesVersion() external view returns (uint256);
     function usdc() external view returns (address);
-    function challenge(uint64 checkpointSeq, Named quote) external returns (uint256 id);
-    function subjectOf(uint64 epoch, Named quote) external pure returns (bytes32);
+    function challenge(uint64 checkpointSeq, QuoteName quote) external returns (uint256 id);
+    function subjectOf(uint64 epoch, QuoteName quote) external pure returns (bytes32);
     function openChallenge(bytes32 subject) external view returns (uint256);
     function decided(bytes32 subject) external view returns (bool);
     function bondOf(uint8 kind) external view returns (uint256);
@@ -39,28 +42,89 @@ sol! {
     function hasCheckpointAt(uint64 seq) external view returns (bool);
 }
 
-/// Where a suspect's challenge stands on chain.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Standing {
-    /// No checkpoint the vault holds covers the quote yet.
-    Uncovered,
-    /// The checkpoint that covers it is past its challenge window: no challenge can be opened.
-    Settled(u64),
-    /// A challenge of it is open, or a vote decided it.
-    Taken(u64),
-    /// It can be challenged in the checkpoint at this seq, whose subject is given.
-    Open { checkpoint: u64, subject: B256 },
+/// A checkpoint the store holds, as a quote's challenge reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Posting {
+    pub seq: u64,
+    /// Its parent's seq, none for the first.
+    pub parent: Option<u64>,
+    /// Whether it is past its challenge window, so no challenge of it can be opened.
+    pub settled: bool,
+    pub epoch: u64,
 }
 
-/// The challenge's name of `suspect`.
-fn named(suspect: &Suspect) -> Named {
-    Named {
-        seq: suspect.seq,
-        market: suspect.market,
-        source: suspect.source.clone(),
-        mid: suspect.mid.clone(),
-        ts: suspect.ts,
-        contractCode: suspect.contract.clone().unwrap_or_default(),
+/// Whether a quote is challenged in a checkpoint's epoch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Challenged {
+    No,
+    /// A challenge of it is open.
+    Open,
+    /// A vote decided a challenge of it.
+    Decided,
+}
+
+/// What a challenge's attempt came to.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Opened {
+    /// The challenge landed.
+    Landed,
+    /// The chain would refuse it: the challenger's USDC and the bond, for the page.
+    Refused { balance: U256, bond: U256 },
+}
+
+/// The store's checkpoints as one poll reads them at its agreed block, each read once.
+pub(crate) struct Checkpoints {
+    at: BlockRef,
+    /// The agreed block's time, in seconds.
+    time: u64,
+    store: Address,
+    read: BTreeMap<u64, Option<Posting>>,
+}
+
+impl Checkpoints {
+    /// The checkpoints of `store` at the agreed block `at`, whose time is `time` in seconds.
+    pub(crate) fn at(at: BlockRef, time: u64, store: Address) -> Self {
+        Self { at, time, store, read: BTreeMap::new() }
+    }
+
+    /// The checkpoint at `seq`; none when the store holds none there.
+    /// Error cases:
+    /// - a read fails
+    async fn held(&mut self, chain: &impl AvailabilityChain, seq: u64) -> anyhow::Result<Option<Posting>> {
+        if let Some(held) = self.read.get(&seq) {
+            return Ok(*held);
+        }
+        let (at, store) = (self.at, self.store);
+        let held = if view(chain, at, store, hasCheckpointAtCall { seq }).await? {
+            let parent = view(chain, at, store, parentOfCall { seq }).await?;
+            let payable = view(chain, at, store, payableFromCall { seq }).await?;
+            let epoch = view(chain, at, store, checkpointAtCall { seq }).await?.epoch;
+            let parent = parent.hasParent.then_some(parent.parentSeq);
+            Some(Posting { seq, parent, settled: payable <= U256::from(self.time), epoch })
+        } else {
+            None
+        };
+        self.read.insert(seq, held);
+        Ok(held)
+    }
+
+    /// The first of `candidates`, in the order given, that covers a quote at `seq`: one the store holds at or after
+    /// it whose parent is before it.
+    /// Error cases:
+    /// - a read fails
+    pub(crate) async fn covering(
+        &mut self,
+        chain: &impl AvailabilityChain,
+        seq: u64,
+        candidates: impl IntoIterator<Item = u64>,
+    ) -> anyhow::Result<Option<Posting>> {
+        for checkpoint in candidates.into_iter().filter(|checkpoint| *checkpoint >= seq) {
+            let Some(held) = self.held(chain, checkpoint).await? else { continue };
+            if held.parent.is_none_or(|parent| parent < seq) {
+                return Ok(Some(held));
+            }
+        }
+        Ok(None)
     }
 }
 
@@ -77,80 +141,94 @@ pub(crate) async fn rules(chain: &impl AvailabilityChain, at: BlockRef, vote: Ad
     })
 }
 
-/// Where `suspect`'s challenge stands at the agreed block `at`, whose time is `time` in seconds, among the checkpoints
-/// `postings` names, the vault's postings the watcher's scan holds, in seq order: the first of them at or after the
-/// quote whose parent the store records before it covers it.
+/// The checkpoint store whose checkpoints `vote` judges, at the agreed block `at`.
+/// Error cases:
+/// - the read fails
+pub(crate) async fn store(chain: &impl AvailabilityChain, at: BlockRef, vote: Address) -> anyhow::Result<Address> {
+    view(chain, at, vote, storeCall {}).await
+}
+
+/// Whether the quote `named` is challenged in `epoch` on `vote`, at the agreed block `at`.
 /// Error cases:
 /// - a read fails
-pub(crate) async fn standing(
+pub(crate) async fn challenged(
     chain: &impl AvailabilityChain,
-    (at, time): (BlockRef, u64),
+    at: BlockRef,
     vote: Address,
-    postings: &[u64],
-    suspect: &Suspect,
-) -> anyhow::Result<Standing> {
-    let store = view(chain, at, vote, storeCall {}).await?;
-    for &checkpoint in postings.iter().filter(|seq| **seq >= suspect.seq) {
-        if !view(chain, at, store, hasCheckpointAtCall { seq: checkpoint }).await? {
-            continue;
-        }
-        let parent = view(chain, at, store, parentOfCall { seq: checkpoint }).await?;
-        if parent.hasParent && parent.parentSeq >= suspect.seq {
-            continue;
-        }
-        let payable = view(chain, at, store, payableFromCall { seq: checkpoint }).await?;
-        if payable <= U256::from(time) {
-            return Ok(Standing::Settled(checkpoint));
-        }
-        let epoch = view(chain, at, store, checkpointAtCall { seq: checkpoint }).await?.epoch;
-        let subject = view(chain, at, vote, subjectOfCall { epoch, quote: named(suspect) }).await?;
-        if view(chain, at, vote, openChallengeCall { subject }).await? != U256::ZERO
-            || view(chain, at, vote, decidedCall { subject }).await?
-        {
-            return Ok(Standing::Taken(checkpoint));
-        }
-        return Ok(Standing::Open { checkpoint, subject });
+    epoch: u64,
+    named: &Named,
+) -> anyhow::Result<Challenged> {
+    let subject = view(chain, at, vote, subjectOfCall { epoch, quote: quote_name(named) }).await?;
+    if view(chain, at, vote, openChallengeCall { subject }).await? != U256::ZERO {
+        return Ok(Challenged::Open);
     }
-    Ok(Standing::Uncovered)
+    Ok(if view(chain, at, vote, decidedCall { subject }).await? { Challenged::Decided } else { Challenged::No })
 }
 
-/// What a challenge's attempt came to.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Opened {
-    /// The challenge landed.
-    Landed,
-    /// The chain would refuse it: the challenger's USDC and the bond, for the page.
-    Refused { balance: U256, bond: U256 },
-}
-
-/// Challenges `suspect` in the checkpoint at `checkpoint` from `account`, first approving the bond to `vote` when the
-/// allowance falls short, at the agreed block `at`.
+/// Challenges the quote `named` in the checkpoint at `checkpoint` from `account`, first approving the bond to `vote`
+/// when the allowance falls short, at the nonce voted at the agreed block `at` and the calls `sent` counts as gone out
+/// since, which counts each call this sends, landed or not.
 /// Error cases:
 /// - a read, the approval or the challenge's send fails, or it does not land
 pub(crate) async fn open(
     chain: &impl AvailabilityChain,
-    at: BlockRef,
+    (at, sent): (BlockRef, &mut u64),
     (vote, account): (Address, &Account),
     checkpoint: u64,
-    suspect: &Suspect,
+    named: &Named,
 ) -> anyhow::Result<Opened> {
     let escrow = view(chain, at, vote, escrowCall {}).await?;
     let usdc = view(chain, at, vote, usdcCall {}).await?;
     let bond = view(chain, at, escrow, bondOfCall { kind: PRICE }).await?;
     let allowance = view(chain, at, usdc, allowanceCall { owner: account.address, spender: vote }).await?;
-    let mut sent = 0;
     if allowance < bond {
         let approval = approveCall { spender: vote, amount: bond }.abi_encode();
-        call_from(account, chain, (at, sent), usdc, approval.into(), LAND_WAIT).await.context("approving the bond")?;
-        sent += 1;
+        send(chain, (at, &mut *sent), account, usdc, approval).await.context("approving the bond")?;
     }
-    let call = challengeCall { checkpointSeq: checkpoint, quote: named(suspect) }.abi_encode();
+    let call = challengeCall { checkpointSeq: checkpoint, quote: quote_name(named) }.abi_encode();
     if chain.estimate(account.address, vote, call.clone().into()).await?.is_none() {
         let balance = view(chain, at, usdc, balanceOfCall { account: account.address }).await?;
         return Ok(Opened::Refused { balance, bond });
     }
-    call_from(account, chain, (at, sent), vote, call.into(), LAND_WAIT).await.context("opening the challenge")?;
+    send(chain, (at, sent), account, vote, call).await.context("opening the challenge")?;
     Ok(Opened::Landed)
+}
+
+/// Sends `input` to `to` from `account` at the nonce voted at `at` and `sent` more, counting it in `sent` once it went
+/// out, whether it then lands or not.
+/// Error cases:
+/// - as `call_counted`'s
+async fn send(
+    chain: &impl AvailabilityChain,
+    (at, sent): (BlockRef, &mut u64),
+    account: &Account,
+    to: Address,
+    input: Vec<u8>,
+) -> anyhow::Result<()> {
+    let outcome = call_counted(account, chain, (at, *sent), to, input.into(), LAND_WAIT).await;
+    match outcome {
+        Ok(()) => {
+            *sent += 1;
+            Ok(())
+        }
+        Err(Failed::Sent(e)) => {
+            *sent += 1;
+            Err(e)
+        }
+        Err(Failed::Unsent(e)) => Err(e),
+    }
+}
+
+/// The contract's name of the quote `named`.
+fn quote_name(named: &Named) -> QuoteName {
+    QuoteName {
+        seq: named.seq,
+        market: named.market,
+        source: named.source.clone(),
+        mid: named.mid.clone(),
+        ts: named.ts,
+        contractCode: named.contract.clone(),
+    }
 }
 
 /// The view `call` to `to`, voted at the agreed block `at`.

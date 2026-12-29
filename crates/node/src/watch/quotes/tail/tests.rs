@@ -40,7 +40,9 @@ fn a_copy_checked_afresh_starts_again_at_its_end() {
     let mut tail = Tail::default();
     tail.read(&dir, u64::MAX).unwrap();
     write_segment(&dir, 2, &[prices(2, BTC, &[("coinbase", "100", TS, None)])]);
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    mark_checked(&dir);
+    // A new mark, made while the old one stands so it takes another inode, put in its place: a copy checked afresh.
+    let (mark, fresh) = (dir.join(crate::standby::backfill::CHECKED), dir.join("checked.fresh"));
+    std::fs::File::create(&fresh).unwrap();
+    std::fs::rename(&fresh, &mark).unwrap();
     assert!(tail.read(&dir, u64::MAX).unwrap().quotes.is_empty(), "a copy checked afresh is read from its end");
 }
