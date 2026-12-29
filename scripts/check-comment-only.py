@@ -182,6 +182,12 @@ def strip_doc_attributes(tokens):
 FENCE = re.compile(r"^(`{3,}|~{3,})(.*)$")
 # The marker that opens a Markdown list item, such as `- ` or `1. `.
 LIST_MARKER = re.compile(r"^(?:[-*+]|\d+[.)])\s+")
+# A block quote's marker and the one space after it, which follow spaces and any list item markers. Rustdoc removes the
+# comment's common indentation before it reads Markdown, so the spaces before a marker cannot be told from a quote
+# inside an indented list item, and any number of them is read as a quote.
+QUOTE_MARKER = re.compile(r"^ *(?:(?:[-*+]|\d+[.)])[ \t]+)*>[ ]?")
+# A fence that follows only spaces, tabs, quote markers or list markers.
+FENCE_AFTER_MARKERS = re.compile(r"^[\s>*+\-\d.)]*(?:`{3}|~{3})")
 # A code block inside a `#[doc = "…"]` literal: a fence, or a line indented by four spaces after an escaped newline.
 CODE_IN_LITERAL = re.compile(r"```|~~~|(?:\\n|\n) {4}")
 
@@ -202,8 +208,13 @@ def doc_code_blocks(comments):
             lines.extend(re.sub(r"^\s*\*?", "", line) for line in comment[3:-2].splitlines())
     blocks, current, fence, info = [], None, None, None
     for line in lines:
+        # A line indented by four spaces may be indented code, or a quote whose markers follow common indentation.
+        # Both are read, so a change inside it is seen either way.
+        if current is None and line.removeprefix(" ").startswith("    ") and line.strip():
+            blocks.append(("indented", line))
         # A block quote can hold code blocks, so its markers are removed first.
-        line = re.sub(r"^ ?(?:>\s?)+", " ", line) if line.lstrip().startswith(">") else line
+        while QUOTE_MARKER.match(line):
+            line = " " + QUOTE_MARKER.sub("", line, count=1)
         stripped = line.strip()
         opening = FENCE.match(LIST_MARKER.sub("", stripped, count=1)) if current is None else None
         if current is None and opening:
@@ -216,6 +227,8 @@ def doc_code_blocks(comments):
             current.append(line)
         elif line.removeprefix(" ").startswith("    ") and stripped:
             blocks.append(("indented", line))
+        elif FENCE_AFTER_MARKERS.match(line):
+            raise Unproven("a code fence follows quote or list markers that the checker cannot read")
     if current is not None:
         raise Unproven("a fenced code block in a doc comment never closes")
     return blocks
