@@ -684,6 +684,9 @@ then polls the vote every `poll_interval`, 30 seconds by default.
   this account can cast it. The account must differ from the accounts that `[prove]` and
   `[availability.challenger]` send from, and the voter refuses to start on such a config.
 
+  Run exactly one voter for each staking key. A second voter under the same key takes the first's
+  nonces. It cannot reveal a commitment that the first made, since each voter draws its own salt.
+
   **The key file controls the whole stake.** Anyone who reads it can vote that stake and unstake it.
   Keep the file readable by the voter's user alone, on a host that runs nothing else of value.
 - **Ether for gas.** Voting takes a commit transaction and a reveal transaction. A challenge may also
