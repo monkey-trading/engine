@@ -2650,6 +2650,11 @@ restore point, that step runs on the state saved there. Its witness therefore pr
 against the root saved with the restore point. The claim's continuation holds that root, so the
 witness cannot choose it.
 
+One part of a witness is proven against the claim's continuation rather than a root. A step that
+allocates a reward period's MONKEY takes one account's weight from its witness. The witness proves
+that weight against the tree of weights that the continuation commits to, as the allocation below
+describes.
+
 Every entry that a witness gives must be covered by a leaf under the root. A position and a bet
 share one kind of leaf, and the account leaf counts them together. A step therefore rejects a
 position at a binary market or at the senior notes' market, and a bet at any other market.
@@ -2797,7 +2802,8 @@ position, and needs no list.
 A command that closes a MONKEY reward period first weighs each account that has a period result. An
 account's period result holds its realised results and write-offs over the reward period, from which
 the engine computes the account's weight. Each step weighs the account with the least address that
-still has a period result.
+still has a period result. An account with a positive weight joins the end of the list of weights
+that the allocation reads.
 
 The honest list names that account. For each listed address below it, the witness proves that the
 address has no period result. The union therefore yields the same account. The number of accounts
@@ -2806,8 +2812,13 @@ left comes from the committed size.
 #### Allocating a reward period's MONKEY
 
 The command then allocates the reward period's MONKEY to the weighed accounts by their weights. The
-claim commits to the list of weights. Each step takes one account, at its place in that list, and
-reads it by address. No other account is read.
+weighed accounts and their weights form a list, in account order. The claim commits to the list by
+a Merkle tree over it. It holds the number of entries and the root of each complete subtree, which
+is at most 32 hashes.
+
+Each step takes one account at its place in the list. The witness gives that account's weight with
+the hashes beside its path to the tree's root. The step checks the path before it reads the account
+by address. No other account is read.
 
 #### The stress refresh
 
@@ -2960,9 +2971,6 @@ each forgery with the error that names it.
 - The release that a checkpoint names is stored as signed. Nothing on chain checks it against the
   release that held the signing key. A checkpoint that names a release with no recorded program, or
   a release whose guest refuses its state, cannot be proven under its own release.
-- The weights of a MONKEY reward period's close are held in the continuation, one entry for each
-  account with a weight. A step in that close therefore carries every such account's weight, and its
-  cost grows with the number of accounts that have a result in the reward period.
 - The superset property is a property of the engine's code, not of the root. The tests above check
   it for every kind of step, but they cannot cover every state.
 - A step that changes custody state is rejected, because a witness cannot yet show that the index

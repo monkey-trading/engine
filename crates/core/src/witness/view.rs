@@ -275,6 +275,7 @@ impl Engine {
             admin_walks: _,
             horizon: _,
             restore_states: _,
+            emission_weights: _,
             trace_units: _,
         } = self;
         let given: BTreeMap<AccountId, Account> = keep

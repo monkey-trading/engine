@@ -42,9 +42,15 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::Fixed;
 use crate::engine::Engine;
 use crate::event::{Event, Events};
+use crate::merkle::accumulator::Accumulator;
 use crate::params::MAX_RATE_BPS;
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MAX_STAMP_MS, Millis};
+
+mod weights;
+pub(crate) use weights::Weighed;
+#[doc(hidden)]
+pub use weights::weight_leaf;
 
 /// The length of one emission period: ten minutes.
 pub const PERIOD_MS: Millis = 600_000;
@@ -84,8 +90,9 @@ pub struct Emissions {
     pub cancelled: TokenUnits,
 }
 
-/// The close of a period under way across a command's units: the accounts weighed so far with their weights' total,
-/// and the budget allocated so far.
+/// The close of a period under way across a command's units: the accounts weighed so far, committed by an accumulator
+/// of their weights, which the engine holds while the close is under way (`Weighed`), with the weights' total, and the
+/// budget allocated so far. The accumulator holds at most 32 hashes however many accounts the period weighed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct EmissionClose {
@@ -94,21 +101,23 @@ pub(crate) struct EmissionClose {
     /// The period the sequenced time is in.
     pub(crate) current: u64,
     pub(crate) budget: TokenUnits,
-    /// Each account with weight, in account order.
-    pub(crate) weights: Vec<(AccountId, Fixed)>,
+    /// Each account with weight, in account order, by its leaf (`weight_leaf`), while the close runs unit by unit. A
+    /// close run in one call, as `Engine::apply` runs a command it does not count, whose continuation nothing reads,
+    /// keeps its weights in the engine alone and commits none here.
+    pub(crate) weights: Accumulator,
     pub(crate) total: U256,
     pub(crate) allocated: TokenUnits,
 }
 
 impl EmissionClose {
-    /// Whether the close stays within its budget: no more allocated than the budget, and the allocation of the weight
-    /// at `next`, the one the allocation takes next, a positive weight at most the total whose share fits what the
-    /// budget has left.
-    pub(crate) fn allocatable(&self, next: Option<usize>) -> bool {
+    /// Whether the close stays within its budget: no more allocated than the budget, and the allocation of `next`,
+    /// the weight the allocation takes next where it is known, a positive weight at most the total whose share fits
+    /// what the budget has left.
+    pub(crate) fn allocatable(&self, next: Option<Fixed>) -> bool {
         let Some(left) = self.budget.0.checked_sub(self.allocated.0) else { return false };
         let fits =
             |weight: Fixed| weight.is_positive() && weight_units(weight) <= self.total && self.share(weight) <= left;
-        next.and_then(|at| self.weights.get(at)).is_none_or(|(_, weight)| fits(*weight))
+        next.is_none_or(fits)
     }
 
     /// The share of the budget `weight` of the total takes, rounded down: at most the budget, for a positive weight
@@ -394,11 +403,19 @@ impl Engine {
         let (schedule, open) = (emissions.schedule, emissions.period);
         let current = schedule.period_at(self.now).filter(|current| *current > open)?;
         let budget = TokenUnits(schedule.budget(open));
-        Some(EmissionClose { open, current, budget, weights: Vec::new(), total: U256::ZERO, allocated: TokenUnits(0) })
+        let weights = Accumulator::default();
+        Some(EmissionClose { open, current, budget, weights, total: U256::ZERO, allocated: TokenUnits(0) })
     }
 
-    /// Weighs `account`'s `result` in the closing period, taken from the open results, into `close`.
-    pub(crate) fn weigh_emission(&mut self, account: AccountId, result: &PeriodResult, close: &mut EmissionClose) {
+    /// Weighs `account`'s `result` in the closing period, taken from the open results, into `close`, committing its
+    /// weight to the close's accumulator when `commit`: a close run unit by unit, whose continuation each claim hashes.
+    pub(crate) fn weigh_emission(
+        &mut self,
+        account: AccountId,
+        result: &PeriodResult,
+        close: &mut EmissionClose,
+        commit: bool,
+    ) {
         let version = self.protocol_version;
         let period_end = self.emissions.as_ref().expect("a close is open").schedule.period_end(close.open);
         // From `V98` an owner's weight is forfeited while any of its accounts holds negative cash.
@@ -410,7 +427,14 @@ impl Engine {
         let weight = self.boosted(account, weight, period_end);
         if weight.is_positive() {
             close.total += weight_units(weight);
-            close.weights.push((account, weight));
+            let held = &mut self.emission_weights;
+            if commit {
+                held.push(close.weights.len(), (account, weight));
+                close.weights.push(weight_leaf(account, weight));
+                held.accumulator = close.weights.clone();
+            } else {
+                held.push(held.end(), (account, weight));
+            }
         }
     }
 
@@ -449,6 +473,7 @@ impl Engine {
                 cancelled: TokenUnits(skipped),
             });
         }
+        self.emission_weights = Weighed::default();
         let emissions = self.emissions.as_mut().expect("read above");
         emissions.period = current;
         emissions.entitled.0 += allocated;

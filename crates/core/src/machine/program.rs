@@ -8,6 +8,7 @@ use crate::access::CreditScreening;
 use crate::closeout::{CloseoutWalk, Site};
 use crate::command::Command;
 use crate::derived::DerivedOutput;
+use crate::emissions::Weighed;
 use crate::engine::Engine;
 use crate::event::{Event, Events};
 use crate::machine::work::Task;
@@ -104,16 +105,18 @@ impl Engine {
     fn emission_weigh(&mut self, run: &mut Run<'_>) -> Flow {
         if run.program.frame().left == 0 && run.program.frame().cursor.is_none() {
             run.program.locals.emission = self.open_emission_close();
+            // No weight an earlier close left, as one a step that stopped mid-close did, stands in this one.
+            self.emission_weights = Weighed::default();
         }
         let Some(close) = run.program.locals.emission.as_mut() else { return Flow::Next };
         if !run.stepping {
             for (account, result) in self.period_results.take_all() {
-                self.weigh_emission(account, &result, close);
+                self.weigh_emission(account, &result, close, false);
             }
             return Flow::Next;
         }
         let Some((account, result)) = self.period_results.pop_first() else { return Flow::Next };
-        self.weigh_emission(account, &result, close);
+        self.weigh_emission(account, &result, close, true);
         let frame = run.program.frame_mut();
         frame.cursor = Some(Cursor::Account(account));
         frame.left = self.period_results.len() as u64;
@@ -123,19 +126,23 @@ impl Engine {
     /// Allocates the closing period's budget to each weighed account, one a unit.
     fn emission_allocate(&mut self, run: &mut Run<'_>) -> Flow {
         let Some(close) = run.program.locals.emission.as_ref() else { return Flow::Next };
-        let from = run.program.frame().cursor.map_or(0, Cursor::index);
-        let to = if run.stepping { (from + 1).min(close.weights.len()) } else { close.weights.len() };
+        // A close run whole weighed into the engine alone (`EmissionClose::weights`).
+        let weighed = if run.stepping { close.weights.len() } else { self.emission_weights.end() };
+        let from = run.program.frame().cursor.map_or(0, Cursor::index) as u64;
+        let to = if run.stepping { (from + 1).min(weighed) } else { weighed };
         let mut allocated = 0;
         for at in from..to {
-            let (account, weight) = close.weights[at];
+            // The engine that weighed the period holds every weight; a micro-step's holds the one its witness gives,
+            // which a unit checks before it runs (`Engine::holds_next_weight`).
+            let &(account, weight) = self.emission_weights.get(at).expect("the engine holds the weight");
             allocated += self.allocate_emission(account, weight, close, &mut run.events);
         }
         let close = run.program.locals.emission.as_mut().expect("read above");
         close.allocated.0 += allocated;
-        let left = close.weights.len() - to;
+        let left = weighed - to;
         let frame = run.program.frame_mut();
-        frame.cursor = Some(Cursor::Index(to as u64));
-        frame.left = left as u64;
+        frame.cursor = Some(Cursor::Index(to));
+        frame.left = left;
         if left == 0 { Flow::Next } else { Flow::More }
     }
 

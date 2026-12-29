@@ -20,7 +20,7 @@ mod stall;
 #[path = "trace_horizon/support.rs"]
 mod support;
 
-use common::micro::entry_digest;
+use common::micro::{entry_digest, step_through};
 use common::weekend::{client, genesis_at, globex};
 use common::{BTC, Harness};
 use engine_core::Engine;
@@ -178,6 +178,52 @@ fn a_step_resumed_on_a_rebuilt_engine_takes_the_restore_points_state_held_to_its
     let mut live = replay(&h.log, horizon);
     live.apply(&price).expect("in sequence");
     assert_eq!(rebuilt.state_root(), live.state_root());
+}
+
+/// As above with the guard due at an allocation unit of a MONKEY period close: the return reads no weight, so an
+/// engine decoded from the state, which holds none, takes it once given the state at INIT.
+#[test]
+fn a_return_at_a_period_close_allocation_reads_no_weight() {
+    let mut h = Harness::emitting_at(ProtocolVersion::LATEST, 1_000_000);
+    let clients: Vec<common::Client> = (11..14).map(common::Client::new).collect();
+    for client in &clients {
+        common::close_spread::attest(&mut h, client);
+        common::close_spread::fund(&mut h, client, "50000");
+    }
+    for (price, side) in [("100000", Side::Buy), ("99000", Side::Sell)] {
+        h.price(BTC, price);
+        for client in &clients {
+            common::close_spread::trade(&mut h, client, BTC, side, "0.1", price);
+        }
+    }
+    let emissions = h.engine.emissions().expect("emissions are initialised");
+    let ts = emissions.schedule.period_end(emissions.period);
+    let tick = Sequenced { seq: h.log.len() as u64, ts, cmd: Command::Tick };
+    let whole = step_through(&mut replay(&h.log, Horizon::RELEASE), &tick, None, false, false);
+    let mut allocations = whole
+        .trace
+        .iter()
+        .enumerate()
+        .filter(|(_, (phase, drain))| *phase == engine_core::machine::Phase::EmissionAllocate && !drain);
+    let at = allocations.nth(1).expect("a second allocation unit").0 as u64;
+    let horizon = horizon_at(at);
+    let mut sparse = replay(&h.log, horizon);
+    let init = serde_json::to_vec(&sparse).expect("the engine encodes");
+    let input = CommandInput::new(tick.clone(), None);
+    let mut continuation = Continuation::init(tick.seq, tick.ts, input.commitment(), false);
+    while continuation.units() < at {
+        continuation = sparse.step(continuation, &input).expect("a unit").0;
+    }
+    assert_eq!(continuation.frames()[0].phase, engine_core::machine::Phase::EmissionAllocate);
+    let mut rebuilt: Engine = serde_json::from_slice(&serde_json::to_vec(&sparse).unwrap()).unwrap();
+    rebuilt.rebuild_resting();
+    rebuilt.restore_indexes();
+    rebuilt.set_horizon(horizon);
+    assert_eq!(rebuilt.step(continuation.clone(), &input).err(), Some(StepError::Unrestorable));
+    rebuilt.witness_restore(&continuation, &init).expect("the state at INIT is the root's");
+    let (_, report) = rebuilt.step(continuation, &input).expect("the return");
+    assert_eq!(report.restored, Some(0));
+    assert_eq!(report.events, vec![Event::TraceHorizonRefused { horizon: horizon.units, boundary: None }]);
 }
 
 #[test]

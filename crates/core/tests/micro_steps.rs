@@ -1,13 +1,16 @@
 //! Commands as micro-steps (`Engine::step`), each replayed whole and unit by unit to the same events, roots and entry
 //! digests: an event longer than a unit's 64 KiB streams across units with the string it copies from the command
 //! kept as its place in the input, a refused and an accepted ten-leg multi-order rewrite only their own group, the
-//! emission close takes one account a unit, a step from HALT is the identity, and claims agree when computed twice.
+//! emission close takes one account a unit, refusing a continuation whose weights the engine does not hold, a step
+//! from HALT is the identity, and claims agree when computed twice.
 
 #[path = "micro_steps/admin.rs"]
 mod admin;
 mod common;
 #[path = "micro_steps/corporate.rs"]
 mod corporate;
+#[path = "micro_steps/emissions.rs"]
+mod emissions;
 #[path = "micro_steps/mass.rs"]
 mod mass;
 #[path = "withdrawals/setup.rs"]
@@ -35,6 +38,7 @@ use common::portfolio::{genesis_with_grid, pairs, params_with};
 use common::weekend::{client, genesis_listing, globex};
 use common::{BTC, ETH, Harness, acct, f};
 use engine_core::command::{Command, Sequenced};
+use engine_core::emissions::weight_leaf;
 use engine_core::event::Event;
 use engine_core::machine::{CommandInput, Continuation, EVENT_BYTES_PER_UNIT, Phase, ReadMode, StepError, UnitReads};
 use engine_core::price::SourceQuote;
@@ -263,8 +267,9 @@ fn a_continuation_naming_a_place_no_unit_resumes_from_is_refused() {
             "emission_allocate" => serde_json::json!([{ "phase": phase, "cursor": { "index": 0 } }]),
             _ => serde_json::json!([{ "phase": phase }]),
         };
+        let weights = serde_json::json!({ "count": 1, "frontier": [weight_leaf(acct(1), f(weight))] });
         let close = serde_json::json!({
-            "open": open, "current": current, "budget": budget.to_string(), "weights": [[acct(1), weight]],
+            "open": open, "current": current, "budget": budget.to_string(), "weights": weights,
             "total": total, "allocated": allocated.to_string()
         });
         move |value: &mut serde_json::Value| {
@@ -311,8 +316,13 @@ fn a_continuation_naming_a_place_no_unit_resumes_from_is_refused() {
             value["read"] = 1.into();
             value["program"]["frames"] = serde_json::json!([{ "phase": "emission_close" }]);
             value["program"]["locals"]["emission"] = serde_json::json!({
-                "open": 999, "current": 1000, "budget": "1", "weights": [], "total": "0x0", "allocated": "0"
+                "open": 999, "current": 1000, "budget": "1", "weights": { "count": 0, "frontier": [] },
+                "total": "0x0", "allocated": "0"
             });
+        }),
+        ("an emission close whose weights' frontier is not its count's", &|value| {
+            closing("emission_close", (budget, open + 1, 0), ("1", "0x3b9aca00"))(value);
+            value["program"]["locals"]["emission"]["weights"]["count"] = 2.into();
         }),
         ("an emission close at a budget other than its period's", &allocating(budget + 1, open + 1, 0)),
         ("an emission close to a period its stamp is not in", &allocating(budget, open + 2, 0)),
@@ -325,16 +335,35 @@ fn a_continuation_naming_a_place_no_unit_resumes_from_is_refused() {
             "an emission allocation of a weight past its total",
             &closing("emission_allocate", (budget, open + 1, 0), ("1", "0x0")),
         ),
-        (
-            "an emission allocation of a weight that is not positive",
-            &closing("emission_allocate", (budget, open + 1, 0), ("-1", "0x3b9aca00")),
-        ),
     ];
-    for (case, edit) in cases {
-        assert_eq!(engine.step(altered(edit), &input).map(|(_, report)| report), Err(StepError::Malformed), "{case}");
+    // The engine holds the weight the allocation takes next with the continuation's accumulator, as a step's witness
+    // gives it.
+    let held = |engine: &mut engine_core::Engine, edit: Edit<'_>, weight: &str| {
+        let continuation = altered(edit.1);
+        engine.hold_emission_weight(&continuation, 0, acct(1), f(weight));
+        engine.step(continuation, &input).map(|(_, report)| report)
+    };
+    for case in cases {
+        assert_eq!(held(&mut engine, case, "1"), Err(StepError::Malformed), "{}", case.0);
     }
-    let (_, report) =
-        engine.step(altered(&allocating(budget, open + 1, 0)), &input).expect("an allocation within its budget");
+    let negative = closing("emission_allocate", (budget, open + 1, 0), ("-1", "0x3b9aca00"));
+    let refused = held(&mut engine, ("", &negative), "-1");
+    assert_eq!(refused, Err(StepError::Malformed), "an emission allocation of a weight that is not positive");
+    // A weight the engine holds with another accumulator than the continuation's.
+    let elsewhere = altered(&allocating(budget, open + 1, 0));
+    engine.hold_emission_weight(
+        &altered(&closing("emission_close", (budget, open + 1, 0), ("2", "0x3b9aca00"))),
+        0,
+        acct(1),
+        f("1"),
+    );
+    let refused = engine.step(elsewhere, &input).map(|(_, report)| report);
+    assert_eq!(refused, Err(StepError::Malformed), "a weight held with another accumulator");
+    // An engine decoded from its state holds no weight.
+    let unweighed = replayed(&h.log).step(altered(&allocating(budget, open + 1, 0)), &input);
+    assert_eq!(unweighed.map(|(_, report)| report), Err(StepError::Unweighed), "an engine that holds no weight");
+    let report =
+        held(&mut engine, ("", &allocating(budget, open + 1, 0)), "1").expect("an allocation within its budget");
     assert_eq!(engine.entitlement(acct(1)).0, budget, "{report:?}");
 }
 

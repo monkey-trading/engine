@@ -34,6 +34,20 @@ fn every_unit_of_a_session_with_a_family_resting_orders_markouts_and_a_trail_pro
 
 #[test]
 fn every_unit_of_an_emission_close_and_a_withdrawal_walk_proves_from_its_witness() {
+    let h = emission_close();
+    let mut phases = BTreeSet::new();
+    let proved = prove_log(&h.log, |unit| {
+        phases.insert(unit.outcome.report.phase);
+    });
+    assert!(proved.sparse > 50, "{proved:?}");
+    for phase in [Phase::EmissionWeigh, Phase::EmissionAllocate, Phase::StressMarkets, Phase::Withdrawals] {
+        assert!(phases.contains(&phase), "no {phase:?} unit proved from its witness: {phases:?}");
+    }
+}
+
+/// Five accounts that each lost on BTC, three of them with a withdrawal queued, and the tick that closes the MONKEY
+/// period they lost in.
+fn emission_close() -> Harness {
     let mut h = Harness::emitting_at(ProtocolVersion::LATEST, 1_000_000);
     let clients: Vec<Client> = (11..16).map(Client::new).collect();
     for client in &clients {
@@ -54,14 +68,7 @@ fn every_unit_of_an_emission_close_and_a_withdrawal_walk_proves_from_its_witness
     let end = h.engine.emissions().expect("initialised").schedule.period_end(0);
     h.advance_to(end);
     h.cmd(engine_core::command::Command::Tick);
-    let mut phases = BTreeSet::new();
-    let proved = prove_log(&h.log, |unit| {
-        phases.insert(unit.outcome.report.phase);
-    });
-    assert!(proved.sparse > 50, "{proved:?}");
-    for phase in [Phase::EmissionWeigh, Phase::EmissionAllocate, Phase::StressMarkets, Phase::Withdrawals] {
-        assert!(phases.contains(&phase), "no {phase:?} unit proved from its witness: {phases:?}");
-    }
+    h
 }
 
 #[test]

@@ -16,6 +16,7 @@ use crate::sub_accounts::MAX_SUB_ACCOUNTS;
 use crate::types::{AccountId, Millis};
 use crate::witness::classes::{Class, collection_kind};
 use crate::witness::view::Keep;
+use crate::witness::weight::GivenWeight;
 use crate::witness::{Given, Listed, Outcome, Witness, WitnessError};
 
 /// Builds a unit's witness from a whole engine whose inline tree holds the root of its state as it stands.
@@ -79,6 +80,7 @@ impl<'a> Builder<'a> {
                 })
                 .collect(),
             peaks: keep.peaks.clone(),
+            weight: GivenWeight::next(engine, continuation),
         };
         let encoding = engine.witness_encoding(&keep);
         let markets: std::sync::Arc<[u8]> = crate::witness::markets::encode(engine, &keep.peaks).into();

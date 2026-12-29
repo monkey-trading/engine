@@ -31,6 +31,7 @@ pub(crate) mod work;
 pub use crate::admin::activation::MigrationStep;
 pub use classes::{TransientClass, classify_transients};
 pub use digest::{ENTRY_CHUNK, EntryDigest};
+pub(crate) use driver::next_weight_at;
 pub(crate) use horizon::{Guard, Mode, RestoreStates, Standing, Unit};
 pub use horizon::{Horizon, TAIL_UNITS_PER_FILLED_ACCOUNT, TRACE_HORIZON, TRACE_RESERVE};
 pub(crate) use input::Hashed;
@@ -339,6 +340,8 @@ pub enum StepError {
     Malformed,
     #[error("the unit returns to a horizon restore point at which no state was kept")]
     Unrestorable,
+    #[error("the unit allocates a MONKEY period close's weight the engine does not hold")]
+    Unweighed,
     #[error("the next unit returns to no horizon restore point")]
     NoRestorePoint,
     #[error("the state given for a horizon restore point is not the one its root commits")]

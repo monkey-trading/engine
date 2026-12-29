@@ -63,6 +63,8 @@
 
 mod leaf;
 pub use leaf::*;
+// An append-only list a walk carries across units by its frontier, the emission close's weights among them.
+pub(crate) mod accumulator;
 mod proof;
 pub use proof::*;
 mod proofs;

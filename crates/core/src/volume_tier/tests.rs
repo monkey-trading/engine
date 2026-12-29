@@ -175,8 +175,9 @@ fn the_boost_grows_the_weight_left_after_the_emission_debt() {
     *engine.emission_ledgers.entry(account).or_default() = EmissionLedger { earned: usd(0), debt: usd(10) };
     let mut close = engine.open_emission_close().expect("the sequenced time has passed the period's end");
     let result = engine.period_results.take_all().remove(&account).expect("the account's result");
-    engine.weigh_emission(account, &result, &mut close);
-    assert_eq!(close.weights, vec![(account, usd(50))]);
+    engine.weigh_emission(account, &result, &mut close, true);
+    assert_eq!(close.weights.len(), 1);
+    assert_eq!(engine.emission_weights.get(0), Some(&(account, usd(50))));
 }
 
 #[test]

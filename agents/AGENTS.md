@@ -332,7 +332,9 @@ an index: load only the rule whose hint matches the current action.
   before a command (`election/due.rs`) and a carried part's entries (`carry/walk.rs`), the custody walks and a carried
   part's before the dispatch's nested walks and the refresh and repayment after them
   (`machine/program.rs`, `Engine::custody_dispatch`), each walk's state in `apply`'s locals and checked before a unit
-  resumes it (`Engine::admits`), with the payouts' tree kept as its frontier (`binary/payouts.rs`), and a walk's next
+  resumes it (`Engine::admits`), with the payouts' tree kept as its frontier (`binary/payouts.rs`) and the emission
+  close's weights as an append-only keccak accumulator's (`merkle/accumulator.rs`), the engine holding the weights and a
+  step's witness the one its unit allocates, with its path (`witness/weight.rs`), and a walk's next
   member read by `TrackedMap::next_after`; and from #1873 a phase's nested walks, each a task on the
   continuation's work stack (`machine/work/`, its checks in `shape.rs`): a price's consequences (`marks.rs::Indices`:
   guaranteed stops, resting orders one a unit, `execution/trigger.rs`, level rounds whose candidates are taken one a
@@ -414,7 +416,9 @@ an index: load only the rule whose hint matches the current action.
   the stops they cover and its holders, a binary strike's its contracts' (read from `V116` by every test of a market
   for positions and a settlement's count of a strike's holders left, and a test of a market for levels reads its first
   holder's account, so no rebuilt index's emptiness or size decides a step outside the accounts read); peaks and
-  pending markouts a witness leaves out end the step if read (`tracked::Missing`); the part of the tree
+  pending markouts a witness leaves out end the step if read (`tracked::Missing`); a period close's allocation unit
+  takes its weight from the witness with its path, checked against the continuation's accumulator
+  (`WitnessError::Weight`), and is refused with none (`StepError::Unweighed`); the part of the tree
   (`witness/part.rs`, `StateTree::part`) takes each branch off its paths by its two children's hashes; `Witness::step`
   checks the part against the claim's root, every leaf the given engine encodes and every leaf the closure, the
   markets and the lists need, runs `Engine::step`, checks each read against its kind's classes (`witness/classes.rs`:

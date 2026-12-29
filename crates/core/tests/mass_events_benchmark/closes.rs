@@ -10,7 +10,7 @@ use engine_core::notes::MAX_NOTE_EPOCHS_PER_COMMAND;
 
 use crate::common::launch_book::{Book, Mix, NamedCounts, Origin, build};
 use crate::common::micro::copy;
-use crate::support::{accounts, bounded_apply, count, finish, held, report, unit_reads};
+use crate::support::{accounts, bounded_apply, count, finish, held, report, small_book, stepped_reads, unit_reads};
 
 const NAMED: NamedCounts = NamedCounts { adders: 1, openers: 0, closeouts: 0 };
 const STAKERS: usize = 10_000;
@@ -18,6 +18,9 @@ const STAKERS: usize = 10_000;
 const START_AFTER_MS: i64 = 15 * 60_000;
 /// Emission periods are ten minutes, so an epoch of 25 never ends with one.
 const EPOCH_MS: i64 = 25 * 60_000;
+/// The longest continuation a unit of the MONKEY period close resumes from, however many accounts it weighs: the
+/// close's accumulator holds a hash for each bit of the count, at most 32.
+const CLOSE_CONTINUATION_BYTES: usize = 8 * 1024;
 
 /// The close of emission period 0, where every account lost and each of its tiers' boost is read.
 #[test]
@@ -27,6 +30,26 @@ fn mass_emission_period_close() {
 }
 
 pub(crate) fn mass_emission_period_close_measured() {
+    emission_period_close(false);
+}
+
+/// The same close unit by unit, each unit reading no more than every listed market and `UNIT_READS` entries and
+/// resuming from a continuation no longer than `CLOSE_CONTINUATION_BYTES`.
+#[test]
+#[ignore = "100k-account benchmark: run in an isolated CPU window"]
+fn mass_emission_period_close_units() {
+    emission_period_close(true);
+}
+
+/// The close unit by unit on a small book, its continuation held to the size it keeps at 100k accounts.
+#[test]
+fn the_period_close_keeps_its_weights_out_of_the_continuation() {
+    small_book(400);
+    emission_period_close(true);
+}
+
+/// The close of emission period 0: timed, or with `units` run unit by unit to the events it emits whole.
+fn emission_period_close(units: bool) {
     let mix = Mix {
         origin: Some(Origin { start_after: START_AFTER_MS, epoch_ms: 24 * 3_600_000 }),
         period_losses: true,
@@ -38,6 +61,18 @@ pub(crate) fn mass_emission_period_close_measured() {
     book.h.advance_to(end - 1);
     book.apply(Command::Tick);
     book.h.advance_to(end);
+    if units {
+        let name = "mass_emission_period_close";
+        let stepped = stepped_reads(name, copy(&book.h.engine), (end, Command::Tick), Phase::EmissionAllocate);
+        assert_eq!(stepped.units_in(Phase::EmissionAllocate), accounts() - book.named_total());
+        for phase in [Phase::EmissionWeigh, Phase::EmissionAllocate, Phase::EmissionClose] {
+            let largest = stepped.largest_continuation_in[&phase];
+            println!("CONTINUATION {name} {phase:?}={largest}");
+            assert!(largest <= CLOSE_CONTINUATION_BYTES, "a unit of {phase:?} resumed from {largest} bytes");
+        }
+        assert_eq!(stepped.events, book.apply(Command::Tick), "its units release the events the whole command emits");
+        return;
+    }
     let (events, us) = bounded_apply(&mut book, Command::Tick);
     let allocated = count(&events, |e| matches!(e, Event::EmissionAllocated { .. }));
     assert_eq!(allocated, accounts() - book.named_total(), "every account that lost is allocated");

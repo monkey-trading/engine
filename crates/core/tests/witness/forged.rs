@@ -192,6 +192,69 @@ fn a_price_unit_that_reads_peaks_its_witness_leaves_out_ends_the_step() {
     assert!(ended > 0, "no price unit read the peaks the witness left out ({units} units)");
 }
 
+/// Each allocation unit of a MONKEY period close takes the weight its witness gives once its path reaches the
+/// accumulator the continuation holds: a weight forged in any part is refused, and so is a witness that gives none or
+/// gives another place's genuine weight.
+#[test]
+fn a_period_close_weight_the_witness_forges_or_leaves_out_is_refused() {
+    use engine_core::machine::StepError;
+    let h = emission_close();
+    let mut allocations: Vec<(Sections, CommandInput)> = Vec::new();
+    prove_log(&h.log, |unit| {
+        let (header, engine, markets, part) = sections(unit.witness);
+        let step = |header: &Value| {
+            catch_unwind(AssertUnwindSafe(|| joined(header, &engine, &markets, &part).step(unit.input)))
+        };
+        let (phase, weight) = (unit.outcome.report.phase, &header["given"]["weight"]);
+        if weight.is_null() {
+            // A weight given where no period closes.
+            let closed = unit.continuation.frames()[0].phase > Phase::EmissionClose;
+            if let Some(((given, ..), _)) = allocations.last().filter(|_| closed) {
+                let mut forged = header.clone();
+                forged["given"]["weight"] = given["given"]["weight"].clone();
+                assert_eq!(step(&forged).expect("a refusal").err(), Some(WitnessError::Weight), "at {phase:?}");
+            }
+            return;
+        }
+        assert_eq!(phase, Phase::EmissionAllocate, "only an allocation unit is given a weight");
+        let at = weight["at"].as_u64().expect("the weight's place");
+        let mut forgeries = Vec::new();
+        for (field, value) in [
+            ("at", json!(at + 1)),
+            ("account", json!(format!("0x{}", "ee".repeat(20)))),
+            ("weight", json!("12345.678")),
+            ("siblings", json!(weight["siblings"].as_array().unwrap()[1..])),
+        ] {
+            let mut forged = header.clone();
+            forged["given"]["weight"][field] = value;
+            forgeries.push((field, forged));
+        }
+        let mut forged = header.clone();
+        forged["given"]["weight"]["siblings"][0] = json!(format!("0x{}", "33".repeat(32)));
+        forgeries.push(("a sibling", forged));
+        for (what, forged) in forgeries {
+            assert_eq!(step(&forged).expect("a refusal").err(), Some(WitnessError::Weight), "{what} at {at}");
+        }
+        let mut left_out = header.clone();
+        left_out["given"].as_object_mut().unwrap().remove("weight");
+        let refused = step(&left_out).expect("a refusal").err();
+        assert_eq!(refused, Some(WitnessError::Step(StepError::Unweighed)), "no weight given at {at}");
+        allocations.push(((header.clone(), engine.clone(), markets.clone(), part.clone()), unit.input.clone()));
+    });
+    assert_eq!(allocations.len(), 5, "every account that lost is allocated in a unit of its own");
+    // Every weight proves against every allocation unit's accumulator, so the step reads it at its own place alone.
+    for (unit, ((header, engine, markets, part), input)) in allocations.iter().enumerate() {
+        for other in
+            [unit.checked_sub(1), Some(unit + 1).filter(|next| *next < allocations.len())].into_iter().flatten()
+        {
+            let mut forged = header.clone();
+            forged["given"]["weight"] = allocations[other].0.0["given"]["weight"].clone();
+            let refused = joined(&forged, engine, markets, part).step(input).err();
+            assert_eq!(refused, Some(WitnessError::Step(StepError::Unweighed)), "unit {unit} given unit {other}'s");
+        }
+    }
+}
+
 /// A catch-up that reads every pending corporate action, given a witness with one dropped, is refused as incomplete.
 #[test]
 fn a_witness_missing_a_corporate_action_is_refused_by_the_unit_that_reads_them_all() {
@@ -320,7 +383,10 @@ fn a_witness_that_repeats_a_binary_underlyings_launch_terms_is_refused() {
 
 /// A witness's sections as `Witness::encode` lays them out: its header's JSON, the engine's JSON, its markets' bytes and
 /// the part's bytes.
-fn sections(witness: &Witness) -> (Value, Value, Vec<u8>, Vec<u8>) {
+type Sections = (Value, Value, Vec<u8>, Vec<u8>);
+
+/// A witness's sections (`Sections`).
+fn sections(witness: &Witness) -> Sections {
     let bytes = witness.encode();
     let len = |at: usize| usize::try_from(u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())).unwrap();
     let header_end = 8 + len(0);
