@@ -274,7 +274,7 @@ areas = ["@lib_tests"]
 [[rules]]
 # The feeds' tests and stand-ins, whose venues the recovery scenario's flow also prices from.
 paths = ["crates/node/src/feeds/tests/*"]
-areas = ["@feeds", "scenario_tests", "recovery_scale"]
+areas = ["@feeds", "scenario_tests", "recovery_scale", "daily_rotation", "vault_deposits"]
 
 [[rules]]
 # Test-only helpers that the ignored scenario tests reach, which `test-rest` compiles but does not run: the API's
@@ -706,7 +706,7 @@ areas = [
 paths = ["crates/node/src/metrics/mod.rs", "crates/node/src/metrics/listener.rs"]
 areas = [
   "scenario_tests", "dashboard_data", "metrics_alerts", "snapshot_restart", "node_load", "soak", "recovery_scale",
-  "venue_load", "vault_deposits", "acme", "alert_outbox", "ct_watch", "production_secrets",
+  "venue_load", "vault_deposits", "acme", "alert_outbox", "ct_watch", "production_secrets", "daily_rotation",
 ]
 
 [[rules]]
@@ -885,6 +885,7 @@ paths = [
 ]
 areas = [
   "scenario_tests", "dashboard_data", "metrics_alerts", "snapshot_restart", "node_load", "soak", "recovery_scale",
+  "daily_rotation",
 ]
 
 [[rules]]
@@ -1046,7 +1047,7 @@ paths = [
   "scripts/dev-operator-faults.sh", "scripts/dev-bounty-awards.sh", "scripts/dev-vault-move.sh",
   "scripts/dev-watch-proves.sh",
   "scripts/dev-availability.sh", "scripts/dev-price-vote.sh",
-  "scripts/dev-watch-proves.sh", "scripts/dev-input-proofs.sh",
+  "scripts/dev-watch-proves.sh", "scripts/dev-input-proofs.sh", "scripts/dev-watch-quotes.sh",
 ]
 areas = ["daily_rotation"]
 

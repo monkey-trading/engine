@@ -27,7 +27,7 @@ struct NodeGenesis {
 /// checks it, and the markets its `[genesis]` lists, none when it has no `[genesis]`. The rest of the file is not read.
 /// Error cases:
 /// - the file cannot be read, or its `[feeds.venues]` or `[genesis]` markets do not parse or fail the node's check
-pub(super) fn read_node_config(path: &Path) -> anyhow::Result<(VenuesSection, Vec<MarketSpec>)> {
+pub(in crate::watch::quotes) fn read_node_config(path: &Path) -> anyhow::Result<(VenuesSection, Vec<MarketSpec>)> {
     let venues = crate::vote::load_venues(path)?;
     let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     let genesis: NodeGenesis =

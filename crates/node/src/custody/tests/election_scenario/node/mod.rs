@@ -68,7 +68,7 @@ pub(super) struct Node {
     operators: Option<JoinHandle<anyhow::Result<()>>>,
     history: JoinHandle<anyhow::Result<()>>,
     /// The trusted time sample the API's signing reads, kept current as the clock moves.
-    samples: watch::Sender<Option<Sample>>,
+    samples: Arc<watch::Sender<Option<Sample>>>,
     key: Arc<EnclaveKey>,
     posting: bool,
     /// A seat's stream since the start, whose drain gives a handover's final head, and whether the
@@ -423,7 +423,7 @@ impl Node {
             access: source,
             operators,
             history: history_task,
-            samples,
+            samples: Arc::new(samples),
             key,
             posting: post_checkpoints,
             handover,
@@ -481,6 +481,7 @@ impl Node {
 
 mod http;
 mod lifecycle;
+mod pace;
 pub(super) mod setup;
 pub(super) use setup::{carry_config, custody_section, earlier_signers, minter_schedule, scenario_config};
 

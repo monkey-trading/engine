@@ -37,6 +37,19 @@ impl Staker {
         copy: &Path,
         (seed, stake): (u8, u64),
     ) -> Self {
+        Self::start_reading(chain, custody, (contract, log_heads), copy, (seed, stake), None).await
+    }
+
+    /// `start`, with the voter also reading Kraken's published history from `kraken`, the origin of a stand-in, when
+    /// one is given.
+    pub(super) async fn start_reading(
+        chain: &Chain,
+        custody: &CustodySection,
+        (contract, log_heads): (Address, Address),
+        copy: &Path,
+        (seed, stake): (u8, u64),
+        kraken: Option<&str>,
+    ) -> Self {
         let key = SigningKey::from_slice(&[seed; 32]).expect("a staker's key");
         let account = Account::from_key(key.clone(), 31_337);
         let address = account.address;
@@ -60,6 +73,7 @@ impl Staker {
             node_config: DEV_CONFIG.into(),
             sources: SourcesSection {
                 coinbase: Some(PublicSource { base_url: venue.url.clone() }),
+                kraken: kraken.map(|url| PublicSource { base_url: url.to_owned() }),
                 ..SourcesSection::default()
             },
             poll_interval: Duration::from_secs(1),

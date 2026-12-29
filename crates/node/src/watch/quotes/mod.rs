@@ -75,6 +75,50 @@ pub(crate) struct Watch {
     largest: BTreeMap<MarketId, i64>,
 }
 
+/// Where the check reads and what it reads with, which a test gives in place of what the node's config file and the
+/// system give: the venues the watcher's connections open, the clock, and the checked copy of the log.
+#[cfg(test)]
+pub(crate) struct Given {
+    pub venues: VenuesSection,
+    pub clock: Arc<dyn Clock>,
+    pub copy: PathBuf,
+}
+
+/// What the next `Watch::open` takes in place of the node config's venues, the system clock and `<data_dir>/copy`.
+#[cfg(test)]
+static GIVEN: Mutex<Option<Given>> = Mutex::new(None);
+
+/// Has the next `Watch::open` use `given`. A scenario that runs alone in its process calls it right before it opens a
+/// watcher; no production build holds it.
+#[cfg(test)]
+pub(crate) fn give(given: Given) {
+    *GIVEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(given);
+}
+
+/// What the check opens its connections, reads its copy and tells the time by.
+struct Ground {
+    venues: VenuesSection,
+    markets: Vec<engine_core::market::MarketSpec>,
+    clock: Arc<dyn Clock>,
+    copy: PathBuf,
+}
+
+impl Ground {
+    /// The ground `section` and `cfg` name: the node config's venues and genesis markets, the system clock and the
+    /// copy in the data directory.
+    /// Error cases:
+    /// - the node config cannot be read, or its `[feeds.venues]` or `[genesis]` markets fail the node's check
+    fn of(cfg: &WatchConfig, section: &QuotesSection) -> anyhow::Result<Self> {
+        let (venues, markets) = recorder::read_node_config(&section.node_config).context("quotes.node_config")?;
+        let clock: Arc<dyn Clock> = Arc::new(crate::clock::SystemClock);
+        #[cfg(test)]
+        if let Some(given) = GIVEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
+            return Ok(Self { venues: given.venues, markets, clock: given.clock, copy: given.copy });
+        }
+        Ok(Self { venues, markets, clock, copy: cfg.data_dir.join("copy") })
+    }
+}
+
 impl Watch {
     /// The check `section` describes within `cfg`: its connections opened, its kept suspects taken back.
     /// Error cases:
@@ -82,16 +126,15 @@ impl Watch {
     /// - the challenger's key file cannot be read, or names another section's account (`config::account`)
     pub(crate) fn open(cfg: &WatchConfig, section: &QuotesSection) -> anyhow::Result<Self> {
         let challenger = section.challenger.as_ref().map(|c| config::account(cfg, c)).transpose()?;
-        let venues = crate::vote::load_venues(&section.node_config).context("quotes.node_config")?;
+        let Ground { venues, markets, clock, copy } = Ground::of(cfg, section)?;
         let retention = Millis::try_from(section.retention.as_millis()).context("quotes.retention")?;
         let record = Arc::new(Mutex::new(Record::new(retention)));
-        let clock: Arc<dyn Clock> = Arc::new(crate::clock::SystemClock);
-        let recorder = Recorder::start(section, record.clone(), clock.clone())?;
+        let recorder = Recorder::start(section, (venues.clone(), markets), record.clone(), clock.clone())?;
         let kept = KeptFile::in_dir(&cfg.data_dir);
         let suspects = kept.load()?.suspects;
         Ok(Self {
             vote: section.price_vote,
-            copy: cfg.data_dir.join("copy"),
+            copy,
             venues,
             record,
             recorder,
@@ -350,11 +393,19 @@ impl<C: crate::watch::chain::WatchChain + AvailabilityChain> crate::watch::Watch
     /// postings name; none once a poll's read failed.
     /// Error cases:
     /// - the copy or the kept file cannot be read or written, or a venue connection's task ended (`Watch::step`)
-    pub(in crate::watch) async fn quotes(&mut self) -> anyhow::Result<()> {
+    pub(crate) async fn quotes(&mut self) -> anyhow::Result<()> {
         let (Some(quotes), Some(observed)) = (self.quotes.as_mut(), self.observed) else { return Ok(()) };
         let mut postings: BTreeSet<u64> = self.scan.events().iter().map(|event| event.seq).collect();
         postings.extend(self.open_postings.keys().map(|(seq, _)| *seq));
         let postings: Vec<u64> = postings.into_iter().collect();
         quotes.step(&self.chain, observed, &postings).await
+    }
+
+    /// Counts the quote check's work in `metrics`, which a test reads.
+    #[cfg(test)]
+    pub(crate) fn count_quotes_in(&mut self, metrics: WatchQuoteMetrics) {
+        if let Some(quotes) = self.quotes.as_mut() {
+            quotes.count_in(metrics);
+        }
     }
 }

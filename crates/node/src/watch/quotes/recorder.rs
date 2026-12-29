@@ -19,6 +19,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
+pub(super) use self::config::read_node_config;
 use self::sequencer::Sequencer;
 use super::{QuotesSection, Record, SeriesKey};
 use crate::clock::Clock;
@@ -44,18 +45,18 @@ pub(crate) struct Recorder {
 }
 
 impl Recorder {
-    /// Opens the connections `section`'s node config names that the watcher holds keys for, each feeding `record`,
-    /// and lists the markets its `[genesis]` names in the engine that answers them. A connection whose key is not
-    /// given is not opened, and its series are not declared.
+    /// Opens the connections of `venues` that the watcher holds keys for in `section`, each feeding `record`, and lists
+    /// `markets` in the engine that answers them. A connection whose key is not given is not opened, and its series
+    /// are not declared.
     /// Error cases:
-    /// - the node config cannot be read, or a key file cannot be read or holds no legal value
+    /// - a key file cannot be read or holds no legal value
     /// - the venues' TLS configuration cannot be built
     pub(crate) fn start(
         section: &QuotesSection,
+        (venues, markets): (VenuesSection, Vec<MarketSpec>),
         record: Arc<Mutex<Record>>,
         clock: Arc<dyn Clock>,
     ) -> anyhow::Result<Self> {
-        let (venues, markets) = config::read_node_config(&section.node_config).context("quotes.node_config")?;
         let delivered = config::delivered(section)?;
         Self::open(venues, markets, &delivered, record, clock)
     }
