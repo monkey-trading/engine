@@ -7,6 +7,8 @@
 
 #[path = "micro_steps/admin.rs"]
 mod admin;
+#[path = "micro_steps/comments.rs"]
+mod comments;
 mod common;
 #[path = "micro_steps/corporate.rs"]
 mod corporate;
@@ -408,22 +410,28 @@ fn the_markout_pass_takes_one_markout_a_unit() {
 fn no_engine_code_rewrites_events_outside_a_declared_buffer() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut offenders = Vec::new();
-    visit(&src, &mut |path, text| {
-        let sink = path.ends_with("event/sink.rs");
-        for (number, line) in text.lines().enumerate() {
-            let raw_sink = line.contains("&mut Vec<Event>");
-            let rewrite = [".pop()", ".truncate(", ".insert(", ".remove(", ".retain(", ".drain(", ".clear()"]
-                .iter()
-                .any(|call| line.contains(&format!("events{call}")));
-            if raw_sink || (rewrite && !sink) {
-                offenders.push(format!("{}:{}: {}", path.display(), number + 1, line.trim()));
-            }
-        }
-    });
+    visit(&src, &mut |path, text| offenders.extend(event_rewrites(path, text)));
     assert!(offenders.is_empty(), "event rewrites outside the declared buffers:\n{}", offenders.join("\n"));
 }
 
 // ── Helpers ──
+
+/// The lines of `text`, a source file at `path`, whose code rewrites events outside a declared buffer. Comments are
+/// not code, so a comment that names such a call is no offender.
+fn event_rewrites(path: &Path, text: &str) -> Vec<String> {
+    let sink = path.ends_with("event/sink.rs");
+    let mut offenders = Vec::new();
+    for (number, line) in comments::without_comments(text).lines().enumerate() {
+        let raw_sink = line.contains("&mut Vec<Event>");
+        let rewrite = [".pop()", ".truncate(", ".insert(", ".remove(", ".retain(", ".drain(", ".clear()"]
+            .iter()
+            .any(|call| line.contains(&format!("events{call}")));
+        if raw_sink || (rewrite && !sink) {
+            offenders.push(format!("{}:{}: {}", path.display(), number + 1, line.trim()));
+        }
+    }
+    offenders
+}
 
 /// A named change to a continuation's JSON encoding.
 type Edit<'a> = (&'a str, &'a dyn Fn(&mut serde_json::Value));
