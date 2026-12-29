@@ -1,34 +1,37 @@
 //! The members of a spec a unit reads of every market, taken from the spec's canonical JSON without decoding the rest:
 //! its schedule, price rules and financing terms read on from the JSON's start, its futures contracts, knock-out link
 //! and whether it names an option series or a binary read on from `min_order_notional`, and its binary's underlying
-//! from its last member.
+//! from its binary, the last member a binary's spec writes.
 //!
-//! A witness's spec JSON starts where the market's JSON opens it, and runs either exactly to the spec's end or, past a
-//! split the market's checks cannot exclude, on into its quotes (`witness::markets`), past the `,"quotes":` that opens
-//! them. No spec's JSON holds `,"quotes":`, as none of its members or theirs is named `quotes` and a string escapes
-//! every quotation mark it holds; every spec's holds `,"min_order_notional":`, which it always writes and nothing in
-//! it nests. So JSON that holds the one and not the other is the spec's alone (`alone`), and only then is a member read
-//! from it: each read gives the member the whole decode gives, and where the JSON is not the spec's alone the reader
-//! decodes the whole spec, which refuses JSON that runs on. A member read accepts and refuses each witness as the whole
-//! decode does.
+//! A witness gives a spec's JSON as the market's JSON opens it, ending at a `,"quotes":` that the market's checks
+//! cannot tell from the one opening its quotes (`witness::markets`): the spec's own end, one inside the quotes, past
+//! which the JSON runs on into them, or, from `V122`, one inside the spec, where a source maps a contract named
+//! `quotes`, short of which the JSON ends inside a string's value. Only the spec's own JSON both ends with a closing
+//! brace and holds no `,"quotes":`. Its first `,"min_order_notional":` is its own member, the anchor: no member before
+//! it holds a key that is not a field's name, and a string escapes every quotation mark it holds. So JSON that ends so
+//! and holds the anchor and no `,"quotes":` is the spec's alone (`alone`), and only then is a member read from it.
+//! Each read walks the members of the spec's own object and gives the member the whole decode gives, or nothing, and
+//! where it gives nothing, or the JSON is not the spec's alone, the reader decodes the whole spec, which refuses JSON
+//! that is not the spec's. A member read accepts and refuses each witness as the whole decode does.
 //!
 //! The spec's JSON is its canonical encoding, whose members follow `MarketSpec`'s order, so a read from the anchor stops
 //! at the first member written after the one it seeks (`LAST`), passing over nothing that follows.
-
 use std::fmt;
 use std::marker::PhantomData;
 
 use serde::de::{DeserializeOwned, DeserializeSeed, Deserializer, Error, IgnoredAny, MapAccess, Visitor};
 
-/// The member every spec's JSON holds before its last members, as `MarketSpec` orders its fields: it is always written.
+/// The member every spec's JSON holds before its last members, as `MarketSpec` orders its fields: it is always written,
+/// and no member before it holds it.
 const ANCHOR: &[u8] = b",\"min_order_notional\":";
-/// What opens the quotes the market's JSON writes after the spec's, and that no spec's JSON holds.
+/// What opens the quotes the market's JSON writes after the spec's, and that a spec's JSON holds only where a source maps
+/// a contract named `quotes`.
 const QUOTES: &[u8] = b",\"quotes\":";
-/// How a spec's JSON names its binary: its last member, as `MarketSpec` orders its fields.
+/// How a spec's JSON names its binary: the last member of a binary's spec, which names no sources.
 pub(super) const BINARY_MEMBER: &[u8] = b",\"binary\":";
 
 /// The members `MarketSpec` writes from `min_order_notional` on, in its order.
-pub(super) const LAST: [&str; 10] = [
+pub(super) const LAST: [&str; 11] = [
     "min_order_notional",
     "house_cap_floor",
     "contracts",
@@ -39,6 +42,7 @@ pub(super) const LAST: [&str; 10] = [
     "knock_out",
     "option",
     "binary",
+    "sources",
 ];
 
 /// What a read of one of a spec's last members found.
@@ -52,16 +56,19 @@ pub(super) enum Read<T> {
     Unread,
 }
 
-/// Where the anchor last stands in the spec JSON `json`, if `json` is the spec's alone: it holds the anchor and not the
-/// quotes' opening. Both open with a comma, so one pass over the commas finds them.
+/// Where the anchor stands in the spec JSON `json`, if `json` is the spec's alone: it ends with a closing brace and holds
+/// the anchor and not the quotes' opening. Both open with a comma, so one pass over the commas finds them.
 pub(super) fn alone(json: &[u8]) -> Option<usize> {
+    if json.last() != Some(&b'}') {
+        return None;
+    }
     let mut anchor = None;
     for at in commas(json) {
         let rest = &json[at..];
         if rest.starts_with(QUOTES) {
             return None;
         }
-        if rest.starts_with(ANCHOR) {
+        if anchor.is_none() && rest.starts_with(ANCHOR) {
             anchor = Some(at);
         }
     }
@@ -101,7 +108,8 @@ pub(super) fn last<T: DeserializeOwned>(json: &[u8], anchor: usize, name: &'stat
 }
 
 /// The JSON of the binary the spec's JSON `json` names, which is the spec's alone with its anchor at `anchor`: its last
-/// member's value, which follows the anchor, or `None` where it names none.
+/// member's value, which follows the anchor, or `None` where it names none. A spec that is no binary's may map a
+/// contract named `binary`, whose symbol, a string, then stands at the binary's place and decodes as no binary.
 pub(super) fn binary_member(json: &[u8], anchor: usize) -> Option<&[u8]> {
     let at = anchor + rfind(&json[anchor..], BINARY_MEMBER)?;
     json.get(at + BINARY_MEMBER.len()..json.len().checked_sub(1)?)

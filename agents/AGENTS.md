@@ -416,8 +416,8 @@ an index: load only the rule whose hint matches the current action.
   step hashes and rebuilds the market from, its spec and quotes kept as that JSON until a unit reads them (one given at a length not its own ends the step
   if read, `Missing::Value`),
   `lazy.rs`, `market::LazySpec`, whose members the units reading every market take, the schedule, price rules,
-  financing, futures contracts, knock-out link and derived mark, read from that JSON alone where its end shows it is
-  the spec's, `market/lazy/members.rs`, the part's subtree hashes taken once and only the written paths' again,
+  financing, futures contracts, knock-out link, derived mark and binary, read from that JSON alone where it is the
+  spec's alone, `market/lazy/members.rs`, the part's subtree hashes taken once and only the written paths' again,
   `Part::rehash`, and the level index built only once a unit reads a level, `Engine::ensure_level_index`), and the
   remaining
   state, which names the market ids, each counted set's size (`merkle/sets.rs`, a sparse map's length the
