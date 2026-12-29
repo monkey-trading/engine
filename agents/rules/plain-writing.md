@@ -20,7 +20,9 @@ every sentence. They do not need to open another file, except one the text names
 
 These are the readme-writing skill's sentence rules, adapted for engineering text.
 
-- **Write complete sentences.** A label in a list or a table may be a phrase. Explanatory text may not.
+- **Write complete sentences.** A label in a list or a table may be a phrase. So may the opening of a field's,
+  constant's or type's documentation, as [Fields and constants](#fields-and-constants) says. Other explanatory
+  text may not.
 - **Keep sentences to 30 words or fewer,** and most to 15 to 20. A sentence that needs more holds two ideas.
 - **Give each sentence one idea and at most one condition.** Two conditions take two sentences, or a list.
 - **Name every subject.** Never write "it", "its", "this" or "that" for something the sentence, or the one
@@ -101,10 +103,14 @@ or it holds operator or client detail that belongs in a runbook or under `docs/`
 4. **Keep each repository's error form exactly:** the summary, then `Error cases:`, then one item per case.
 
 A function's documentation is usually one to four sentences. A type's documentation says what one value of
-the type represents.
+the type represents. It may open with a noun phrase, by the rule in
+[Fields and constants](#fields-and-constants).
 
 ### Fields and constants
 
+- **A field's or a constant's documentation may open with a noun phrase.** The phrase says what one value
+  represents and ends with a full stop: "The equity an account needs to keep a position through a market's
+  weekend gap." Everything after the phrase is complete sentences.
 - **A field's documentation** says what the value represents, its unit, its special values, and when it
   changes.
 - **A constant's documentation** says what it limits or sets, its value in words, and why it has that value.

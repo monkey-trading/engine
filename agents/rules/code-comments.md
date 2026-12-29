@@ -12,7 +12,8 @@ understands on one reading. Brief means saying less, never compressing.
 - A function's documentation starts with what it returns or does. One sentence follows for each condition or
   edge case, then the reason when the code cannot show it.
 - A field's documentation says what the value represents, its unit and its special values. A constant's
-  also says why it has its value.
+  also says why it has its value. A field's, constant's or type's documentation may open with a noun phrase,
+  by plain-writing's [Fields and constants](plain-writing.md#fields-and-constants) rule.
 - An inline comment says why a step is there, or what the next lines rely on. It never restates the code.
 - Conditions, units, rounding, order, trust, failure behaviour, limits, special values and the reason for an
   unusual choice each get their own clause or sentence.
