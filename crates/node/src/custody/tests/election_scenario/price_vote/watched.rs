@@ -208,7 +208,7 @@ async fn dev_scenario_a_watcher_challenges_a_false_quote_and_stakers_uphold_it()
     println!("    the node logged BTC-USD at {} from Kraken at seq {}; the truth is {truth}", forged.mid, forged.seq);
     let checkpoint = super::covering(&chain, &mut node, forged.seq).await;
     wait_for("the watcher's record to find the forged quote outside", async {
-        while !kept(&data, "suspects").contains(&forged.seq) {
+        while !kept(&data, ("quotes.json", "suspects"), &["seq"]).contains(&forged.seq) {
             pump(&mut watcher).await;
             collect(&mut alerts, &mut seen);
             assert!(!feed.is_finished(), "the node's feed ended");
@@ -233,7 +233,7 @@ async fn dev_scenario_a_watcher_challenges_a_false_quote_and_stakers_uphold_it()
     let mut watcher = Watcher::open_over(&cfg, reader, judged).await.expect("the watcher opens again");
     watcher.count_quotes_in(metrics.clone());
     wait_for("the restarted watcher's judge to agree the checkpoint over the quote", async {
-        while !kept(&data, "agreed").contains(&checkpoint) {
+        while !kept(&data, ("judged.json", "agreed"), &["id", "seq"]).contains(&checkpoint) {
             pump(&mut watcher).await;
             collect(&mut alerts, &mut seen);
         }
@@ -244,6 +244,8 @@ async fn dev_scenario_a_watcher_challenges_a_false_quote_and_stakers_uphold_it()
     if chain.latest_timestamp().await < published {
         chain.mine_at(published).await;
     }
+    // A start resolves what an earlier run may have left open: only a resolution after the challenge counts.
+    while resolutions.try_recv().is_ok() {}
     wait_for("the watcher to challenge the forged quote", async {
         while challenges(&chain, vote).await.is_empty() {
             pump(&mut watcher).await;
@@ -273,8 +275,9 @@ async fn dev_scenario_a_watcher_challenges_a_false_quote_and_stakers_uphold_it()
     assert!(!seen.iter().any(|alert| alert["alert"] == "watch_quote_challenge_refused"), "the chain took it");
     assert_eq!(metrics.challenges.get_or_create(&MarketLabel { market: 1 }).get(), 1, "counted");
     assert_eq!(chain.view(contracts.holds, super::holdsAtCall { seq: checkpoint }).await, U256::from(1), "the hold");
-    let resolved = std::iter::from_fn(|| resolutions.try_recv().ok())
-        .any(|resolution| resolution["alert_resolved"] == "watch_quote_false");
+    let resolved = std::iter::from_fn(|| resolutions.try_recv().ok()).any(|resolution| {
+        (resolution["alert_resolved"].as_str(), resolution["market"].as_str()) == ("watch_quote_false", "1")
+    });
     assert!(resolved, "the page resolves once the quote is challenged");
     println!(
         "PASS: the node's quote of {} at seq {} lay outside the watcher's record and Kraken's published trades; the \
@@ -341,13 +344,14 @@ fn kraken_quotes(dir: &std::path::Path) -> Vec<Logged> {
     quotes
 }
 
-/// The seqs of what the quote check in `data` keeps in `list`: its `suspects`, the quotes its record found outside, or
-/// the checkpoints its judge `agreed`.
-fn kept(data: &std::path::Path, list: &str) -> Vec<u64> {
-    let Ok(kept) = std::fs::read(data.join("quotes.json")) else { return Vec::new() };
-    let kept: serde_json::Value = serde_json::from_slice(&kept).expect("the kept quotes parse");
+/// The seqs of what `file`, a file the quote check keeps in `data`, lists in `list`, each at `path` within its entry:
+/// the suspects of `quotes.json`, the quotes its record found outside, or the checkpoints `judged.json` holds agreed.
+fn kept(data: &std::path::Path, (file, list): (&str, &str), path: &[&str]) -> Vec<u64> {
+    let Ok(kept) = std::fs::read(data.join(file)) else { return Vec::new() };
+    let kept: serde_json::Value = serde_json::from_slice(&kept).expect("the kept file parses");
     let entries = kept[list].as_array().cloned().unwrap_or_default();
-    entries.iter().filter_map(|entry| entry["seq"].as_u64()).collect()
+    let seq = |entry: &serde_json::Value| path.iter().fold(entry.clone(), |at, key| at[*key].clone()).as_u64();
+    entries.iter().filter_map(seq).collect()
 }
 
 /// One poll of the watcher, its base check and its quote check.

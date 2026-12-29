@@ -1,11 +1,10 @@
-//! The two checks of a logged quote, each by the rule set `PriceVote` holds in force: the window either side of the
+//! The two checks of a logged quote, each by `PriceVote`'s current rule set: the window either side of the
 //! quote's time and the tolerance of the market's asset class. The first compares the quote with the watcher's own
 //! record of its source within the window; the second, only for a quote the first finds outside, compares it with the
 //! venue's published history, read as `engine vote` reads it, once that history is published. A quote both find
 //! outside is false: the watcher pages it and, with a challenger, challenges it. A suspect keeps the asset class it was
 //! judged under, so a later rule set judges it again by that class (`rebase`).
 
-use alloy::primitives::B256;
 use engine_core::fixed::Fixed;
 use engine_core::types::{AssetClass, Millis};
 use serde::{Deserialize, Serialize};
@@ -14,6 +13,7 @@ use crate::config::VenuesSection;
 use crate::vote::chain::Answer;
 use crate::vote::decide::{Named, PUBLICATION_MARGIN_MS, judge};
 use crate::vote::sources::{Reference, Sources, Window, product_of};
+use crate::watch::quotes::judged::CheckpointId;
 use crate::watch::quotes::record::{Record, SeriesKey};
 use crate::watch::quotes::tail::Logged;
 
@@ -86,8 +86,10 @@ pub(crate) struct Progress {
     /// The chain refuses the watcher's challenge of it, and `watch_quote_challenge_refused` is raised for its market and
     /// source while it does.
     pub refused: bool,
-    /// The seq and root of the checkpoint that covers it, once a checkpoint the judge agreed is found to.
-    pub covered: Option<(u64, B256)>,
+    /// The checkpoint that covers it, once one the judge agreed is found to.
+    pub covered: Option<CheckpointId>,
+    /// The id of the challenge of it a read last showed open, by which a vote's end is told from a challenge undone.
+    pub challenge: Option<u64>,
     /// When the watcher's own challenge of it landed, by the agreed block's time in seconds, until a read shows it.
     pub landed: Option<u64>,
     /// When a read first showed it challenged or decided, by the agreed block's time in seconds.

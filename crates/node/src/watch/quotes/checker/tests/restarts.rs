@@ -21,7 +21,7 @@ async fn a_restart_challenges_no_quote_again_and_ends_the_page_an_earlier_run_le
     assert!(raised(&mut alerts, "alert").is_empty(), "challenged, so not paged again");
     assert_eq!(fake.challenged(), [3], "nor challenged again");
     assert_eq!(again.suspects[0].progress.taken_since, Some(NOW));
-    assert_eq!(raised(&mut resolutions, "alert_resolved"), ["watch_quote_false"], "the earlier run's page ends");
+    assert_eq!(resolved(&mut resolutions, "watch_quote_false").len(), 1, "the earlier run's page ends");
 }
 
 #[tokio::test]
@@ -64,13 +64,12 @@ async fn a_source_left_unchecked_before_a_restart_resolves_once_quiet() {
     let kept = Kept {
         suspects: Vec::new(),
         unrecorded: vec![unrecorded("okx", now - 600_001), unrecorded("bitstamp", now - 60_000)],
-        agreed: Vec::new(),
     };
     KeptFile::in_dir(&dir).save(&kept).unwrap();
     let mut checker = checker(&dir, false);
     poll(&mut checker, &Fake::holding(&[]), &[]).await;
-    let resolved = resolutions.try_recv().expect("a resolution");
-    assert_eq!((resolved["alert_resolved"].as_str(), resolved["source"].as_str()), ("watch_source_unchecked", "okx"));
+    let quiet = resolved(&mut resolutions, "watch_source_unchecked");
+    assert_eq!(quiet.iter().map(|alert| alert["source"].as_str()).collect::<Vec<_>>(), ["okx"]);
     let open = alerts.try_recv().expect("a warning");
     assert_eq!((open["alert"].as_str(), open["source"].as_str()), ("watch_source_unchecked", "bitstamp"));
     let left = KeptFile::in_dir(&dir).load().unwrap().unrecorded;
@@ -86,17 +85,15 @@ fn the_kept_file_keeps_what_it_is_given_whole() {
     let mut suspect = judged(3, true);
     let progress = suspect.progress;
     suspect.progress = Progress {
-        covered: Some((5, root(5))),
+        covered: Some(id(5)),
+        challenge: Some(4),
         landed: Some(NOW),
         refused: true,
         history_tried_ms: Some(9),
         ..progress
     };
-    let kept = Kept {
-        suspects: vec![suspect],
-        unrecorded: vec![Unrecorded { market: 1, source: "okx".into(), last_ms: 7 }],
-        agreed: vec![Agreed { seq: 5, root: root(5), agreed_at: NOW }],
-    };
+    let kept =
+        Kept { suspects: vec![suspect], unrecorded: vec![Unrecorded { market: 1, source: "okx".into(), last_ms: 7 }] };
     file.save(&kept).unwrap();
     assert_eq!(file.load().unwrap(), kept);
     std::fs::write(dir.join("quotes.json"), b"{\"suspects\":[],\"other\":1}").unwrap();
@@ -110,7 +107,8 @@ async fn a_price_vote_over_another_store_stops_the_check() {
     let other = Address::repeat_byte(0x99);
     *fake.store.lock().unwrap() = Some(other);
     let mut checker = checker(&dir, false);
-    let error = checker.poll(&fake, (AT, NOW), &BTreeMap::new()).await.expect_err("another store's vote");
+    let mut found = Judged::open(&dir).unwrap();
+    let error = checker.poll(&fake, (AT, NOW), &mut found).await.expect_err("another store's vote");
     let text = format!("{error:#}");
     assert!(text.contains(&other.to_string()) && text.contains(&vault_store().to_string()), "{text}");
 }

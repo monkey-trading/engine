@@ -111,6 +111,11 @@ impl Record {
         self.declared.insert(key);
     }
 
+    /// Every series a connection quotes.
+    pub(crate) fn declared(&self) -> impl Iterator<Item = &SeriesKey> {
+        self.declared.iter()
+    }
+
     /// Whether a connection quotes `key`.
     pub(crate) fn records(&self, key: &SeriesKey) -> bool {
         self.declared.contains(key)

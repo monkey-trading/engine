@@ -25,7 +25,7 @@ async fn a_suspect_whose_checkpoint_is_past_its_window_settles() {
     checker.suspects.push(judged(3, true));
     poll(&mut checker, &fake, &[5]).await;
     assert!(checker.suspects.is_empty() && fake.sent.lock().unwrap().is_empty(), "let go unchallenged");
-    assert_eq!(raised(&mut resolutions, "alert_resolved"), ["watch_quote_false"]);
+    assert_eq!(resolved(&mut resolutions, "watch_quote_false").len(), 1);
 }
 
 #[tokio::test]
@@ -33,13 +33,13 @@ async fn a_suspect_challenged_already_is_kept_unchallenged_and_its_page_ends() {
     let (_guard, _, mut resolutions) = capture_alerts_and_resolutions();
     let dir = data_dir("watch-quotes-taken");
     let fake = Fake::holding(&[5]);
-    fake.open.lock().unwrap().insert(Fake::subject_of(&judged(3, true)));
+    fake.open_of(&judged(3, true));
     let mut checker = checker(&dir, true);
     checker.suspects.push(judged(3, true));
     poll(&mut checker, &fake, &[5]).await;
     assert!(fake.sent.lock().unwrap().is_empty(), "another challenger's challenge stands");
     assert_eq!(checker.suspects[0].progress.taken_since, Some(NOW), "kept while it stands");
-    assert_eq!(raised(&mut resolutions, "alert_resolved"), ["watch_quote_false"]);
+    assert_eq!(resolved(&mut resolutions, "watch_quote_false").len(), 1);
 }
 
 #[tokio::test]
@@ -50,7 +50,7 @@ async fn a_suspect_open_to_challenge_is_challenged_in_the_checkpoint_kept_after_
     let mut checker = checker(&dir, false);
     checker.suspects.push(judged(3, true));
     poll(&mut checker, &fake, &[5]).await;
-    assert_eq!(checker.suspects[0].progress.covered, Some((5, root(5))), "covered");
+    assert_eq!(checker.suspects[0].progress.covered, Some(id(5)), "covered");
     // The judge says nothing more of the posting, and a watcher with a challenger takes the suspect up from its kept
     // file.
     let mut checker = super::checker(&dir, true);
@@ -59,10 +59,10 @@ async fn a_suspect_open_to_challenge_is_challenged_in_the_checkpoint_kept_after_
     let call = challengeCall::abi_decode(&fake.sent.lock().unwrap().last().unwrap().2).unwrap();
     assert_eq!((call.checkpointSeq, call.quote.mid.as_str(), call.quote.contractCode.as_str()), (5, "102.5", ""));
     assert_eq!(checker.suspects[0].progress.landed, Some(NOW));
-    assert!(raised(&mut resolutions, "alert_resolved").is_empty(), "the page stands until the chain shows it");
+    assert!(resolved(&mut resolutions, "watch_quote_false").is_empty(), "the page stands until the chain shows it");
     poll(&mut checker, &fake, &[]).await;
     assert_eq!(checker.suspects[0].progress.taken_since, Some(NOW), "the chain shows it");
-    assert_eq!(raised(&mut resolutions, "alert_resolved"), ["watch_quote_false"]);
+    assert_eq!(resolved(&mut resolutions, "watch_quote_false").len(), 1);
     assert_eq!(checker.metrics.challenges.get_or_create(&MarketLabel { market: BTC }).get(), 1);
 }
 
@@ -77,7 +77,7 @@ async fn a_new_rule_set_before_the_challenge_judges_the_suspect_again() {
     checker.suspects.push(judged(3, true));
     poll(&mut checker, &fake, &[5]).await;
     assert!(checker.suspects.is_empty() && fake.sent.lock().unwrap().is_empty(), "let go unchallenged");
-    assert_eq!(raised(&mut resolutions, "alert_resolved"), ["watch_quote_false"]);
+    assert_eq!(resolved(&mut resolutions, "watch_quote_false").len(), 1);
     // Under 20 bps the record still puts it outside, so its history judges it again before any challenge: with no
     // history read, it is let go.
     *fake.rules.lock().unwrap() = (3, 20);
@@ -112,6 +112,6 @@ async fn the_copy_is_read_again_before_a_suspect_is_paged_or_challenged() {
     poll(&mut checker, &fake, &[5]).await;
     assert!(checker.suspects.is_empty(), "both let go: {:?}", checker.suspects);
     assert!(raised(&mut alerts, "alert").is_empty(), "the unpaged one not paged");
-    assert_eq!(raised(&mut resolutions, "alert_resolved"), ["watch_quote_false"], "the page ends");
+    assert_eq!(resolved(&mut resolutions, "watch_quote_false").len(), 1, "the page ends");
     assert!(fake.sent.lock().unwrap().is_empty(), "the paged one not challenged");
 }

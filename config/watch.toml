@@ -152,8 +152,8 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # secret_key_file = "data/alpaca-secret-key"
 
 # The check of every venue quote the log holds: the watcher opens the connections the release's node config names
-# itself and records each source's books, checks each quote against that record by the `PriceVote` contract's rule
-# set in force, again on the venue's published history, and pages `watch_quote_false` for a quote outside both; with
+# itself and records each source's books, checks each quote against that record by the `PriceVote` contract's current
+# rule set, again on the venue's published history, and pages `watch_quote_false` for a quote outside both; with
 # `[quotes.challenger]` it also challenges that quote. Optional, and absent here; uncomment it with the deployment's
 # values.
 # [quotes]

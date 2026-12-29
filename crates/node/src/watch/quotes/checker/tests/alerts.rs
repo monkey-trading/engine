@@ -1,6 +1,7 @@
 //! The alerts, raised at every poll while what raised them stands: by market and source, again after a restart; a page
-//! the copy no longer bears out let go without a challenger; and a poll that cannot read the rule set checking and
-//! challenging nothing, warned of once three polls in a row have not read it.
+//! the copy no longer bears out let go without a challenger; a poll that cannot read the rule set checking and
+//! challenging nothing, warned of once three polls in a row have not read it; and a start resolving what an earlier run
+//! may have left open.
 
 use engine_core::price::SourceQuote;
 
@@ -25,7 +26,7 @@ async fn a_page_is_raised_at_every_poll_and_again_after_a_restart() {
     let fields = (page["alert"].as_str(), page["market"].as_str(), page["source"].as_str());
     assert_eq!(fields, ("watch_quote_false", "1", "coinbase"));
     assert!(page["message"].contains("at seq 4,"), "{}", page["message"]);
-    assert!(resolutions.try_recv().is_err(), "nothing resolved");
+    assert!(resolved(&mut resolutions, "watch_quote_false").is_empty(), "the page not resolved");
 }
 
 #[tokio::test]
@@ -67,9 +68,9 @@ async fn a_page_the_copy_no_longer_bears_out_ends_without_a_challenger() {
     poll(&mut checker, &fake, &[]).await;
     assert!(checker.suspects.is_empty(), "let go");
     assert!(raised(&mut alerts, "alert").is_empty());
-    let resolved = resolutions.try_recv().expect("a resolution");
-    let fields = (resolved["alert_resolved"].as_str(), resolved["market"].as_str(), resolved["source"].as_str());
-    assert_eq!(fields, ("watch_quote_false", "1", "coinbase"));
+    let ended = resolved(&mut resolutions, "watch_quote_false");
+    let fields: Vec<_> = ended.iter().map(|alert| (alert["market"].as_str(), alert["source"].as_str())).collect();
+    assert_eq!(fields, [("1", "coinbase")]);
 }
 
 #[tokio::test]
@@ -102,7 +103,32 @@ async fn a_poll_that_cannot_read_the_rule_set_checks_and_challenges_nothing_and_
     // The rule set reads again: the warning resolves, and the quote is checked and the suspect challenged.
     *fake.rules_fail.lock().unwrap() = false;
     poll(&mut checker, &fake, &[]).await;
-    assert_eq!(raised(&mut resolutions, "alert_resolved"), ["watch_quote_rules_unread"]);
+    assert_eq!(resolved(&mut resolutions, "watch_quote_rules_unread").len(), 1);
     assert_eq!(checker.metrics.checked.get_or_create(&MarketLabel { market: BTC }).get(), 1);
     assert_eq!(fake.challenged(), [3]);
+}
+
+#[tokio::test]
+async fn a_start_resolves_what_an_earlier_run_may_have_left_open_once() {
+    let (_guard, mut alerts, mut resolutions) = capture_alerts_and_resolutions();
+    let dir = data_dir("watch-quotes-start-resolves");
+    let fake = Fake::holding(&[]);
+    let mut checker = checker(&dir, false);
+    poll(&mut checker, &fake, &[]).await;
+    let ended: Vec<(String, String)> = std::iter::from_fn(|| resolutions.try_recv().ok())
+        .map(|alert| {
+            let named = alert.get("contract").or(alert.get("source")).cloned().unwrap_or_default();
+            (alert["alert_resolved"].clone(), named)
+        })
+        .collect();
+    let expected = [
+        ("watch_quote_rules_unread", VOTE.to_string()),
+        ("watch_quote_false", "coinbase".to_owned()),
+        ("watch_quote_challenge_refused", "coinbase".to_owned()),
+    ]
+    .map(|(name, named)| (name.to_owned(), named));
+    assert_eq!(ended, expected, "the rule set's warning at its first read, and the record's one market and source");
+    assert!(raised(&mut alerts, "alert").is_empty(), "nothing raised");
+    poll(&mut checker, &fake, &[]).await;
+    assert!(resolutions.try_recv().is_err(), "a later poll resolves none of them again");
 }

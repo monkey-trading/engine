@@ -71,8 +71,8 @@ impl WatchQuoteMetrics {
         );
         r.register(
             "watch_quote_challenges",
-            "Price challenges the watcher opened on quotes both its record and the venue's published history put \
-             outside their tolerance, by market",
+            "Price challenges the watcher sent, whether or not their landing was confirmed, on quotes both its record \
+             and the venue's published history put outside their tolerance, by market",
             self.challenges.clone(),
         );
     }

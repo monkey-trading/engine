@@ -18,6 +18,7 @@ use crate::custody::Observed;
 use crate::log::{CommandEntry, LogEntry, Offset, offset_of};
 use crate::standby::Follower;
 use crate::test_support::{capture_alerts_and_resolutions, cut_after_checkpoint, log_entries, scratch_dir};
+use crate::watch::Watcher;
 use crate::watch::following::{Deployment, Following};
 
 /// A copy of the log in `operator`, under `label`, through its checkpoint before `first`, with the gap file beside it,
@@ -115,6 +116,7 @@ async fn a_checkpoint_a_gap_lacks_pages_a_warning_until_what_the_copy_holds_diff
     let mut watcher = watcher(&cfg, &operator, chain, 0);
     let deployment = Deployment { chain_id: DOMAIN.chain_id, vault: DOMAIN.vault };
     watcher.following = Following::over(follower, deployment, cfg.follow.clone());
+    watcher.quotes = crate::watch::quotes::Part::keeping(&dir);
     watcher.scan.read(&watcher.chain, block(20), 1_000).await.unwrap();
     let record = |prefix: B256| StoredCheckpoint {
         root: alloy::primitives::B256::from(root.0),
@@ -134,6 +136,11 @@ async fn a_checkpoint_a_gap_lacks_pages_a_warning_until_what_the_copy_holds_diff
         assert_eq!(named, (seq.as_str(), first.as_str(), end.as_str()));
         assert!(!watcher.matched.contains(&(last, root)), "the posting stays open");
     }
+    let agreed = |watcher: &Watcher<'_, Scripted>| {
+        watcher.quotes.found().agreed.iter().map(|agreed| (agreed.id.seq, agreed.id.prefix)).collect::<Vec<_>>()
+    };
+    let prefix = B256::from(link.link.0);
+    assert_eq!(agreed(&watcher), [(last, prefix)], "the quote check may challenge in it: its root and prefix match");
     assert!(resolved.try_recv().is_err(), "nothing resolves while the vault holds the posting");
     // A posting of an ended epoch whose entry the gap lacks stays unauthenticated.
     watcher.stored.insert((last, root), StoredCheckpoint { epoch: observed.epoch - 1, ..record(link.link.0.into()) });
@@ -148,6 +155,7 @@ async fn a_checkpoint_a_gap_lacks_pages_a_warning_until_what_the_copy_holds_diff
     watcher.judge(&observed).unwrap();
     let paged = alerts.try_recv().expect("a page for the prefix");
     assert_eq!((paged["alert"].as_str(), paged["field"].as_str()), ("watch_checkpoint_mismatch", "prefix"));
+    assert!(agreed(&watcher).is_empty(), "nor once its prefix differs");
     let ended = resolved.try_recv().expect("the warning's episode resolves");
     assert_eq!(ended["alert_resolved"], "watch_checkpoint_unauthenticated");
     let gap = (ended["gap_first"].as_str(), ended["gap_last"].as_str());

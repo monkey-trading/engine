@@ -1,9 +1,9 @@
 //! What the quote check keeps between runs in `quotes.json`: the quotes the watcher's record found outside their
 //! tolerance and has not yet settled, each with what has become of it (whether it is paged, the checkpoint that covers
-//! it, its challenge, when its published history was last asked for), the checkpoints the watcher's judge agreed that a
-//! quote may still be challenged in, and each source it does not record that a logged quote named lately, so a restart
-//! challenges no quote again, raises again what an earlier run left open and resolves what it no longer finds. A
-//! restart still reads the copy's command at a quote's seq again before it pages or challenges the quote.
+//! it, its challenge, when its published history was last asked for), and each source it does not record that a logged
+//! quote named lately, so a restart challenges no quote again, raises again what an earlier run left open and resolves
+//! what it no longer finds. A restart still reads the copy's command at a quote's seq again before it pages or
+//! challenges the quote. The checkpoints the judge found are kept apart, in `judged.json` (`judged`).
 
 use std::path::{Path, PathBuf};
 
@@ -12,7 +12,6 @@ use engine_core::types::{MarketId, Millis};
 use serde::{Deserialize, Serialize};
 
 use crate::watch::quotes::check::Suspect;
-use crate::watch::quotes::checker::Agreed;
 
 const FILE: &str = "quotes.json";
 
@@ -23,8 +22,6 @@ pub(crate) struct Kept {
     pub suspects: Vec<Suspect>,
     #[serde(default)]
     pub unrecorded: Vec<Unrecorded>,
-    #[serde(default)]
-    pub agreed: Vec<Agreed>,
 }
 
 /// A source the watcher does not record that a logged quote of a market named, and when it last did, by the watcher's
@@ -61,15 +58,22 @@ impl KeptFile {
     /// Error cases:
     /// - the file cannot be written or renamed into place
     pub(crate) fn save(&self, kept: &Kept) -> anyhow::Result<()> {
-        let temporary = self.0.with_extension("json.tmp");
-        let mut file =
-            std::fs::File::create(&temporary).with_context(|| format!("creating {}", temporary.display()))?;
-        std::io::Write::write_all(&mut file, &serde_json::to_vec(kept)?).context("writing the kept quotes")?;
-        file.sync_all().context("syncing the kept quotes")?;
-        std::fs::rename(&temporary, &self.0).with_context(|| format!("replacing {}", self.0.display()))?;
-        if let Some(dir) = self.0.parent() {
-            std::fs::File::open(dir).and_then(|dir| dir.sync_all()).context("syncing the data directory")?;
-        }
-        Ok(())
+        write_whole(&self.0, &serde_json::to_vec(kept)?)
     }
+}
+
+/// Writes `bytes` to `path`, whole or not at all: through a file beside it, synced and renamed into place, with the
+/// directory synced after.
+/// Error cases:
+/// - the file cannot be written, synced or renamed into place, or the directory synced
+pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    let temporary = path.with_extension("json.tmp");
+    let mut file = std::fs::File::create(&temporary).with_context(|| format!("creating {}", temporary.display()))?;
+    std::io::Write::write_all(&mut file, bytes).with_context(|| format!("writing {}", temporary.display()))?;
+    file.sync_all().with_context(|| format!("syncing {}", temporary.display()))?;
+    std::fs::rename(&temporary, path).with_context(|| format!("replacing {}", path.display()))?;
+    if let Some(dir) = path.parent() {
+        std::fs::File::open(dir).and_then(|dir| dir.sync_all()).context("syncing the data directory")?;
+    }
+    Ok(())
 }
