@@ -18,13 +18,14 @@ pub(crate) const UNRECORDED_QUIET_MS: Millis = 600_000;
 /// Pages `suspect` as false: both its source's record and its published history put it outside its tolerance.
 pub(crate) fn page(suspect: &mut Suspect) {
     let (lo, hi) = suspect.progress.history.clone().unwrap_or_default();
+    let contract = suspect.contract.as_ref().map(|code| format!(" for contract {code}")).unwrap_or_default();
     error!(
         alert = "watch_quote_false",
         seq = suspect.seq,
         market = suspect.market,
         source = suspect.source,
-        "the log holds a quote of {} from {} at {} that lies outside both the watcher's record, {} to {}, and the \
-         source's published history, {lo} to {hi}, by more than {} bps",
+        "the log holds a quote of {} from {} at {}{contract} that lies outside both the watcher's record, {} to {}, \
+         and the source's published history, {lo} to {hi}, by more than {} bps",
         suspect.mid,
         suspect.source,
         suspect.ts,

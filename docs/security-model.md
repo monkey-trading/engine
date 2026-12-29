@@ -3337,16 +3337,21 @@ many trades, quotes, candles or bars it held. `engine vote --show` prints it. Th
 raises Warning `price_challenged` while a price challenge holds one of its checkpoints. It answers
 nothing, since the voters decide.
 
-**The watcher's check.** `engine watch`, with its quote check on, records each source the trading
-server's published config names, on connections of its own. It compares every logged quote with
-that record, within the rule set's window and tolerance. It checks a quote outside again on the
-venue's published history, and challenges only a quote outside both.
+**The watcher's check.** `engine watch` can check the venue quotes in the log. With that check on,
+the watcher opens its own connections to each source that the trading server's published config
+names, and records each source's books. It compares every logged quote with its record, within the
+window and tolerance of the rule set in force.
+
+When a quote lies outside the record's range by more than the tolerance, the watcher checks the
+quote again on the venue's published history. The watcher challenges only a quote that lies
+outside both ranges.
 
 **Known limits:**
 
 - One honest watcher must notice a false quote and challenge it within the checkpoint's window.
 - A watcher reads each class from the trading server's own vendor. An outage of that vendor leaves
-  both without the source, so a quote skewed during it goes unchecked.
+  both the watcher and the trading server without the source, so a quote skewed during it goes
+  unchecked.
 - A watcher checks only the quotes logged after it starts, and only those from sources it records.
 - The stake that votes decides, and a quorum must take part. At launch, the owner's stake share
   decides these votes.

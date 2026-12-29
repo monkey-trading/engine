@@ -137,7 +137,6 @@ impl Recorder {
     }
 
     /// The connections not opened for want of a key, each as its venue and URL.
-    #[cfg(test)]
     pub(crate) fn unopened(&self) -> &[String] {
         &self.unopened
     }

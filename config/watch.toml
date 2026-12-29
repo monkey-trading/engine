@@ -165,14 +165,25 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # How long each source's books are kept: at least ten minutes. Default "2h".
 # retention = "2h"
 # The watcher's own vendor keys, each a file, under the secret name the node config's connection names. A connection
-# whose key is not given is not opened.
+# whose key is not given is not opened. Use a vendor account of the watcher's own: a keyed vendor allows one live
+# connection an account, so the trading server's key would end the trading server's connection.
 # [quotes.keys]
 # massive_api_key = "data/massive.key"
-# The venues whose published history a quote outside the record is checked on, each at its REST API's origin.
+# alpaca_key_id = "data/alpaca-key-id"
+# alpaca_secret_key = "data/alpaca-secret-key"
+# The venues whose published history a quote outside the record is checked on, each at its REST API's origin. Every
+# venue the watcher opens a connection to needs one, or the watcher refuses to start.
 # [quotes.sources.coinbase]
 # base_url = "https://api.coinbase.com"
 # [quotes.sources.kraken]
 # base_url = "https://api.kraken.com"
+# [quotes.sources.massive]
+# base_url = "https://api.massive.com"
+# api_key_file = "data/massive.key"
+# [quotes.sources.alpaca]
+# base_url = "https://data.alpaca.markets"
+# key_id_file = "data/alpaca-key-id"
+# secret_key_file = "data/alpaca-secret-key"
 # [quotes.challenger]
 # A file holding the challenger's private key in hex, funded with ether for gas and USDC for the price bond: an account
 # apart from every other account the watcher and the voter send from, which the watcher refuses to share.

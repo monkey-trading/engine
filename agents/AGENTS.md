@@ -1441,17 +1441,25 @@ an index: load only the rule whose hint matches the current action.
   (`watch/availability/`); with `[quotes]` (#1697, `watch/quotes/`) it checks every venue quote the log holds: it opens
   the connections the release's node config (`quotes.node_config`) names with the node's own feed code, keyless for the
   crypto venues and with its own vendor keys (`[quotes.keys]`, by the node config's secret names) for the rest, each
-  feeding a private V23 engine listing the config's genesis markets and the copy's later listings, whose quotes it
-  records by venue time as each second's lowest, highest and last mid for `retention` (`recorder/`, `record.rs`); it
-  reads each `Prices` command of its checked copy from the copy's end at its start (`tail.rs`), and once a quote's window
-  of `PriceVote`'s rule set in force has closed compares it with the record's range by the market's asset class's
-  tolerance, counting each checked quote's distance from the record's book at its time (`check.rs`, metrics
-  `engine_watch_quote*`, `metrics/watch_quotes.rs`); a quote outside is checked again on the venue's published history
-  through `engine vote`'s adapters once the agreed block passes the window by `PUBLICATION_MARGIN_MS`, kept in
-  `quotes.json` until then, and one outside both pages Critical `watch_quote_false` and, with `[quotes.challenger]`, is
-  challenged on `PriceVote` in the first checkpoint the vault holds over it, the bond approved to the vote, Warning
-  `watch_quote_challenge_refused` for a challenge the chain would refuse (`challenge.rs`); a source it does not record
-  pages Warning `watch_source_unchecked`; its dev scenario is `scripts/dev-watch-quotes.sh`
+  feeding a private V23 engine listing the config's genesis markets and the copy's later listings, the feeds sending
+  every configured contract's quotes whatever that engine takes (`Held::send_idle`), whose quotes it records by venue
+  time as each second's lowest, highest and last mid for `retention` and each book at its exact time for the last ten
+  minutes (`recorder/`, `record.rs`), a config refused at load when no connection opens or an opened venue has no
+  `[quotes.sources]` section; it reads each `Prices` command of its checked copy from the copy's end at its start
+  (`tail.rs`), each quote waiting by when its window closes (`waiting.rs`, at most `MAX_WAITING`, a quote the engine
+  refuses for its time counted unchecked at once), and once a quote's window of `PriceVote`'s rule set in force has
+  closed compares it with the record's range by the market's asset class's tolerance, counting each checked quote's
+  distance from the record's latest book before its time (`check.rs`, metrics `engine_watch_quote*`,
+  `metrics/watch_quotes.rs`); a quote outside, a suspect, keeps its asset class, is judged again from its record and
+  history when the rule set in force changes, and is checked again on the venue's published history through `engine
+  vote`'s adapters once the agreed block passes the window by `PUBLICATION_MARGIN_MS`, at most four histories a poll;
+  each suspect's covering checkpoint is kept once found and its course kept in `quotes.json` (`checker/`); one outside
+  both, once the checked copy is read again at its seq, pages Critical `watch_quote_false` and, with
+  `[quotes.challenger]`, an account of its own that the voter also refuses, is challenged on `PriceVote` in that
+  checkpoint, the bond approved to the vote, at most one challenge's transactions a poll and none while another
+  challenge of the checkpoint is open, followed for an hour once the chain shows it and challenged again if a
+  reorganisation undoes it, Warning `watch_quote_challenge_refused` for a challenge the chain would refuse
+  (`challenge.rs`, `alerts.rs`); a source it does not record pages Warning `watch_source_unchecked`; its dev scenario is `scripts/dev-watch-quotes.sh`
   (`custody/tests/election_scenario/price_vote/watched.rs`, run in the daily rotation job); `ops/runbooks/watcher.md`,
   and its replay pace on the launch book in `sequencer/recovery_scale/watch_bench.rs`.
   `engine vote` (`vote/`, #1696) is a staker's voter in `PriceVote`'s challenges, a process of its own on the watcher's

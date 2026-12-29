@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Context;
 use engine_core::types::Millis;
+use tracing::info;
 
 use crate::clock::Clock;
 use crate::config::VenuesSection;
@@ -106,6 +107,12 @@ impl Watch {
         let recorder = Recorder::start(section, (venues.clone(), markets), record.clone(), clock.clone())?;
         let sources = Sources::open(&section.sources).context("quotes.sources")?;
         let kept = KeptFile::in_dir(&cfg.data_dir);
+        info!(
+            price_vote = %section.price_vote,
+            challenger = ?challenger.as_ref().map(|account| account.address),
+            unopened = ?recorder.unopened(),
+            "the watcher checks the log's venue quotes"
+        );
         let parts = Parts { vote: section.price_vote, copy, venues, record, sources, clock, challenger, kept };
         Ok(Self { recorder, tail: Tail::default(), checker: Checker::open(parts)? })
     }
