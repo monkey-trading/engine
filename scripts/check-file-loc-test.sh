@@ -115,6 +115,21 @@ scratch reopened
 } >> "$root/$first/src/within.rs"
 expect "a block that opens after another closes on the same line hides the lines inside it" 0 "$(run)" "$done_line"
 
+scratch after-multiline-block
+{
+  echo "/* a block comment"
+  echo "   that spans lines */"
+  echo "let y = 2;"
+} >> "$root/$first/src/within.rs"
+expect "a code line after a block comment that spans lines counts" 1 "$(run)" "$first/src/within.rs"
+
+scratch closing-line-code
+{
+  echo "/* a block comment"
+  echo "   closed here */ let y = 2;"
+} >> "$root/$first/src/within.rs"
+expect "code after the */ that closes a block comment on a later line counts" 1 "$(run)" "$first/src/within.rs"
+
 scratch line-comment-after-block
 file="$root/$first/src/header.rs"
 echo "/* Header. */ // Example: /*" > "$file"
