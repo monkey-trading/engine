@@ -1,27 +1,29 @@
-//! Each suspect's course, a step at every poll: moved onto a new rule set and judged again; its covering checkpoint
-//! found among those the watcher's judge agreed (`agreed`), and let go once that checkpoint is past its window; checked
-//! on its published history once that is published (`history`); held to the checked copy at every poll until a
-//! challenge takes it, paged once both checks put it outside, and let go once the copy holds another command at its seq
-//! (`copied`); and challenged in its covering checkpoint, once the copy is read again, until the chain shows it
-//! challenged or decided for an hour or something else lets it go. A poll sends at most one challenge's transactions;
-//! while a challenge of a checkpoint is open the other suspects it covers wait, since one challenge upheld strikes the
-//! checkpoint's epoch whole.
+//! Each suspect's course, a step at every poll: moved onto a new rule set and judged again; let go once the checkpoint
+//! the store holds over it is past its window, whatever the judge found of it, and covered only by one the judge agreed
+//! (`judged`); checked on its published history once that is published (`history`); held to the checked copy at every
+//! poll until a challenge takes it, paged once both checks put it outside, and let go once the copy holds another
+//! command at its seq (`copied`); and challenged in its covering checkpoint, once the copy is read again and the latest
+//! block still holds its rule set and checkpoint, until the chain shows it challenged, decided or its challenge ended
+//! for an hour, or something else lets it go. A poll sends at most one challenge's transactions; while a challenge of a
+//! checkpoint is open the other suspects it covers wait, since one challenge upheld strikes the checkpoint's epoch
+//! whole.
 
 use std::collections::BTreeSet;
 
 use tracing::{info, warn};
 
 use crate::custody::BlockRef;
+use crate::vote::chain::VoteChain;
 use crate::watch::availability::chain::AvailabilityChain;
 use crate::watch::quotes::alerts;
 use crate::watch::quotes::challenge::{self, Challenged, Checkpoints, Opened, Posting};
 use crate::watch::quotes::check::{self, Rebased, Rules, Suspect};
 use crate::watch::quotes::checker::Checker;
-use crate::watch::quotes::checker::agreed::Agreements;
 use crate::watch::quotes::checker::copied::Copied;
+use crate::watch::quotes::judged::Judged;
 
-/// How long a suspect stays once a read showed it challenged or decided, in seconds of the agreed block's time, so a
-/// reorganisation that undoes its challenge finds it still held.
+/// How long a suspect stays once a read showed it challenged, decided or its challenge ended, in seconds of the agreed
+/// block's time, so a reorganisation that undoes its challenge finds it still held.
 const TAKEN_FOR: u64 = 3_600;
 /// How long a challenge the watcher landed may take to show at the agreed block, in seconds of its time.
 const LANDING_FOR: u64 = 600;
@@ -48,15 +50,16 @@ struct Round {
 }
 
 impl Checker {
-    /// Follows each suspect a step on, at the agreed block `observed` and by `rules`: first every suspect up to its
-    /// published history, then the histories due, then every suspect up to its challenge, so every checkpoint a
-    /// challenge is open in is known, then the challenges. A suspect whose step fails is kept, and taken on at the next
-    /// poll. Gives the poll's reads of the store; none before a read showed the vote judges the vault's store.
+    /// Follows each suspect a step on, at the agreed block `observed`, by `rules` and over the checkpoints the judge
+    /// found, `judged`: first every suspect up to its published history, then the histories due, then every suspect up
+    /// to its challenge, so every checkpoint a challenge is open in is known, then the challenges. A suspect whose step
+    /// fails is kept, and taken on at the next poll. Gives the poll's reads of the store; none before a read showed the
+    /// vote judges the vault's store.
     pub(super) async fn settle(
         &mut self,
-        chain: &impl AvailabilityChain,
+        chain: &impl VoteChain,
         observed: (BlockRef, u64),
-        rules: &Rules,
+        (rules, judged): (&Rules, &Judged),
     ) -> Option<Checkpoints> {
         let store = self.store?;
         let checkpoints = Checkpoints::at(observed.0, observed.1, store);
@@ -65,7 +68,7 @@ impl Checker {
         // for the next poll.
         let (mut kept, mut stepped, mut going, mut places) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for (place, mut suspect) in std::mem::take(&mut self.suspects).into_iter().enumerate() {
-            match self.before_history(chain, rules, &mut round, &mut suspect).await {
+            match self.before_history(chain, (rules, judged), &mut round, &mut suspect).await {
                 Ok(None) => {
                     going.push(suspect);
                     places.push(place);
@@ -103,7 +106,7 @@ impl Checker {
     async fn before_history(
         &self,
         chain: &impl AvailabilityChain,
-        rules: &Rules,
+        (rules, judged): (&Rules, &Judged),
         round: &mut Round,
         suspect: &mut Suspect,
     ) -> anyhow::Result<Option<Fate>> {
@@ -129,8 +132,9 @@ impl Checker {
                 rules.version
             ),
         }
-        // The checkpoint that covers a quote is the one checkpoint that can, so once it is past its window none can.
-        if let Some(posting) = cover(chain, &self.agreed, round, suspect).await?
+        // The checkpoint the store holds over a quote is the one checkpoint that can take its challenge, so once it is
+        // past its window none can, whether the judge agreed it or not.
+        if let Some(posting) = cover(chain, judged, round, suspect).await?
             && posting.settled
         {
             return Ok(Some(Fate::End(format!("the checkpoint at {} over the quote is past its window", posting.seq))));
@@ -166,7 +170,7 @@ impl Checker {
     ) -> anyhow::Result<Option<Fate>> {
         let (at, time) = round.observed;
         let posting = match suspect.progress.covered {
-            Some(covered) => round.checkpoints.covering(chain, suspect.seq, [covered]).await?,
+            Some(covered) => round.checkpoints.named(chain, suspect.seq, covered).await?,
             None => None,
         };
         let Some(posting) = posting else {
@@ -179,16 +183,25 @@ impl Checker {
                 Fate::Keep
             }));
         };
-        match challenge::challenged(chain, at, self.vote, posting.epoch, &suspect.named()).await? {
-            Challenged::Open => {
-                taken(suspect, posting.seq, time);
+        let known = suspect.progress.challenge;
+        match challenge::challenged(chain, at, self.vote, (posting.epoch, &suspect.named()), known).await? {
+            Challenged::Open(id) => {
+                taken(suspect, (posting.seq, Some(id)), time);
                 round.busy.insert(posting.seq);
                 Ok(Some(Fate::Keep))
             }
             Challenged::Decided => {
-                let since = taken(suspect, posting.seq, time);
+                let since = taken(suspect, (posting.seq, None), time);
                 Ok(Some(if time.saturating_sub(since) >= TAKEN_FOR {
                     Fate::End(format!("a vote decided the challenge of the quote in the checkpoint at {}", posting.seq))
+                } else {
+                    Fate::Keep
+                }))
+            }
+            Challenged::Ended(id, how) => {
+                let since = taken(suspect, (posting.seq, Some(id)), time);
+                Ok(Some(if time.saturating_sub(since) >= TAKEN_FOR {
+                    Fate::End(format!("challenge {id} of the quote, in the checkpoint at {}, {how}", posting.seq))
                 } else {
                     Fate::Keep
                 }))
@@ -215,19 +228,20 @@ impl Checker {
                     "the challenge of a false quote the chain showed is gone, as a reorganisation undoes it: the quote \
                      is paged and challenged again"
                 );
-                suspect.progress.taken_since = None;
+                (suspect.progress.taken_since, suspect.progress.challenge) = (None, None);
                 Ok(None)
             }
         }
     }
 
     /// `suspect`'s challenge: none while its checkpoint is busy, the poll has tried one already or it is not yet
-    /// paged, and only once the checked copy still holds it.
+    /// paged, and only once the checked copy still holds it. One that went out is counted, whether or not it is known to
+    /// have landed.
     /// Error cases:
     /// - the chain or the copy cannot be read, or a call fails
     async fn challenge(
         &mut self,
-        chain: &impl AvailabilityChain,
+        chain: &impl VoteChain,
         round: &mut Round,
         suspect: &mut Suspect,
     ) -> anyhow::Result<Fate> {
@@ -238,22 +252,26 @@ impl Checker {
         else {
             return Ok(Fate::Keep);
         };
-        let seq = covered.0;
+        let seq = covered.seq;
         if round.busy.contains(&seq) {
             return Ok(Fate::Keep);
         }
-        let Some(posting) = round.checkpoints.covering(chain, suspect.seq, [covered]).await? else {
+        let Some(posting) = round.checkpoints.named(chain, suspect.seq, covered).await? else {
             return Ok(Fate::Keep);
         };
         let named = suspect.named();
-        match challenge::challenged(chain, at, self.vote, posting.epoch, &named).await? {
-            Challenged::Open => {
-                taken(suspect, seq, time);
+        match challenge::challenged(chain, at, self.vote, (posting.epoch, &named), suspect.progress.challenge).await? {
+            Challenged::Open(id) => {
+                taken(suspect, (seq, Some(id)), time);
                 round.busy.insert(seq);
                 return Ok(Fate::Keep);
             }
             Challenged::Decided => {
-                taken(suspect, seq, time);
+                taken(suspect, (seq, None), time);
+                return Ok(Fate::Keep);
+            }
+            Challenged::Ended(id, _) => {
+                taken(suspect, (seq, Some(id)), time);
                 return Ok(Fate::Keep);
             }
             Challenged::No => {}
@@ -267,48 +285,62 @@ impl Checker {
             Copied::Other => return Ok(Fate::End(other_command(suspect))),
         }
         let Some(account) = &self.challenger else { return Ok(Fate::Keep) };
-        let opened = challenge::open(chain, (at, &mut round.sent), (self.vote, account), seq, &named).await?;
-        match opened {
-            Opened::Landed => {
+        let judged_by = (covered, suspect.rules_version);
+        let opened = challenge::open(chain, (at, &mut round.sent), (self.vote, account), judged_by, &named).await?;
+        match &opened {
+            Opened::Landed | Opened::Sent(_) => {
+                // One whose landing is not known waits to show as one that landed does, rather than going out again.
                 suspect.progress.landed = Some(time);
                 suspect.progress.refused = false;
                 round.busy.insert(seq);
-                let market = crate::metrics::MarketLabel { market: suspect.market };
-                self.metrics.challenges.get_or_create(&market).inc();
-                info!(
-                    seq = suspect.seq,
-                    market = suspect.market,
-                    source = suspect.source,
-                    checkpoint = seq,
-                    "the watcher challenged the false quote"
-                );
+                self.metrics.challenges.get_or_create(&crate::metrics::MarketLabel { market: suspect.market }).inc();
+                let (quote, market, source) = (suspect.seq, suspect.market, &suspect.source);
+                match &opened {
+                    Opened::Sent(why) => warn!(
+                        seq = quote,
+                        market,
+                        source,
+                        checkpoint = seq,
+                        "the watcher's challenge of the false quote went out, and whether it landed is not known: {why}"
+                    ),
+                    _ => info!(seq = quote, market, source, checkpoint = seq, "the watcher challenged the false quote"),
+                }
             }
-            Opened::Refused { balance, bond } => self.alerts.refused(suspect, balance, bond),
+            Opened::Refused { balance, bond } => self.alerts.refused(suspect, *balance, *bond),
+            Opened::Changed(why) => info!(
+                seq = suspect.seq,
+                market = suspect.market,
+                source = suspect.source,
+                checkpoint = seq,
+                "the watcher's challenge of the false quote is not sent: {why}; the quote is judged again at the next poll"
+            ),
         }
         Ok(Fate::Keep)
     }
 }
 
-/// Finds the checkpoint that covers `suspect` among those the judge agreed, `agreed`, keeps it in the suspect's
-/// progress, and warns once the suspect has stayed uncovered for an hour.
+/// Finds the checkpoint the store holds over `suspect` among those the judge found, `judged`, keeps it in the
+/// suspect's progress as covering it only when the judge agreed it, and warns once the suspect has stayed uncovered for
+/// an hour. Gives the checkpoint over it, agreed or not.
 /// Error cases:
 /// - the chain cannot be read
 async fn cover(
     chain: &impl AvailabilityChain,
-    agreed: &Agreements,
+    judged: &Judged,
     round: &mut Round,
     suspect: &mut Suspect,
 ) -> anyhow::Result<Option<Posting>> {
     let held = suspect.progress.covered;
-    let posting = round.checkpoints.covering(chain, suspect.seq, agreed.from(suspect.seq)).await?;
-    let covered = posting.map(|posting| (posting.seq, posting.root));
+    let posting = round.checkpoints.over(chain, suspect.seq, judged.seqs_from(suspect.seq)).await?;
+    let covered = posting.map(|posting| posting.id()).filter(|id| judged.agrees(*id));
     if covered != held {
         info!(
             seq = suspect.seq,
             market = suspect.market,
             source = suspect.source,
-            covered = ?covered.map(|(seq, _)| seq),
-            root = ?covered.map(|(_, root)| root),
+            covered = ?covered.map(|id| id.seq),
+            root = ?covered.map(|id| id.root),
+            prefix = ?covered.map(|id| id.prefix),
             "the checkpoint that covers a quote outside the watcher's record"
         );
     }
@@ -332,10 +364,14 @@ fn other_command(suspect: &Suspect) -> String {
     format!("the checked copy's command {} holds no such quote", suspect.seq)
 }
 
-/// Marks `suspect` challenged or decided in the checkpoint at `checkpoint`, as a read at `time` shows it, which ends
-/// its page and refusal; when the chain first showed it so.
-fn taken(suspect: &mut Suspect, checkpoint: u64, time: u64) -> u64 {
+/// Marks `suspect` challenged, decided or its challenge ended in the checkpoint at `checkpoint`, by the challenge of id
+/// `id` where the read names one, as a read at `time` shows it, which ends its page and refusal; when the chain first
+/// showed it so.
+fn taken(suspect: &mut Suspect, (checkpoint, id): (u64, Option<u64>), time: u64) -> u64 {
     suspect.progress.landed = None;
+    if id.is_some() {
+        suspect.progress.challenge = id;
+    }
     (suspect.progress.paged, suspect.progress.refused) = (false, false);
     if let Some(since) = suspect.progress.taken_since {
         return since;

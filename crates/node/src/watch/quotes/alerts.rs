@@ -1,6 +1,9 @@
 //! The quote check's alerts. Each is derived at every poll from what the check holds and raised at every poll while it
 //! stands, as the watcher's other alerts are, so a restart or an alert lost on its way out raises it again; and each is
-//! resolved at the first poll that no longer finds it. Critical `watch_quote_false` is raised for each market and
+//! resolved at the first poll that no longer finds it. At the first poll after a start, each alert of a market and
+//! source the record declares that does not stand is resolved, and the rule set's warning is resolved at the first good
+//! read, so a resolution an earlier run logged that never reached the router is logged again; the router pages a
+//! resolution only for an episode it holds open. Critical `watch_quote_false` is raised for each market and
 //! source while one of its quotes is false, both checks finding it outside, and no challenge has taken it. Warning
 //! `watch_quote_challenge_refused` is raised for each market and source while the chain would refuse the watcher's
 //! challenge of one of its false quotes. Warning `watch_quote_rules_unread` is raised while the price vote's rule set
@@ -33,8 +36,10 @@ struct Span<'a> {
 /// The alerts the check holds open, and what it says in them.
 #[derive(Default)]
 pub(crate) struct Alerts {
-    /// Whether the first poll took the alerts the kept suspects hold.
+    /// Whether the first poll took the alerts that may stand from an earlier run.
     started: bool,
+    /// Whether a read of the rule set has succeeded since the start.
+    rules_read: bool,
     /// The keys `watch_quote_false` and `watch_quote_challenge_refused` stood for at the last poll.
     paged: BTreeSet<Key>,
     refused: BTreeSet<Key>,
@@ -45,12 +50,15 @@ pub(crate) struct Alerts {
 }
 
 impl Alerts {
-    /// Takes, at the first poll alone, the alerts the suspects kept from an earlier run stand for, so a poll that no
-    /// longer finds one resolves it.
-    pub(crate) fn start(&mut self, suspects: &[Suspect]) {
+    /// Takes, at the first poll alone, every alert that may stand from an earlier run: those the kept suspects stand
+    /// for, and one of each kind for every market and source of `declared`, those the record declares, so the poll
+    /// resolves each it does not find.
+    pub(crate) fn start(&mut self, suspects: &[Suspect], declared: BTreeSet<Key>) {
         if !std::mem::replace(&mut self.started, true) {
-            self.paged = spans(suspects, |progress| progress.paged).into_keys().collect();
-            self.refused = spans(suspects, |progress| progress.refused).into_keys().collect();
+            let kept =
+                |holds: fn(&Progress) -> bool| spans(suspects, holds).into_keys().chain(declared.iter().cloned());
+            self.paged = kept(|progress| progress.paged).collect();
+            self.refused = kept(|progress| progress.refused).collect();
         }
     }
 
@@ -94,7 +102,7 @@ impl Alerts {
         (self.paged, self.refused) = (paged, refused);
     }
 
-    /// Notes a poll whose read of the rule set `vote` holds in force failed with `error`, and warns once
+    /// Notes a poll whose read of the current rule set of `vote` failed with `error`, and warns once
     /// `RULES_UNREAD_POLLS` such polls have run in a row.
     pub(crate) fn rules_unread(&mut self, vote: Address, error: &anyhow::Error) {
         self.rules_unread = self.rules_unread.saturating_add(1);
@@ -111,10 +119,11 @@ impl Alerts {
         );
     }
 
-    /// Notes a poll that read the rule set `vote` holds in force, which resolves the warning a run of failed reads
-    /// raised.
+    /// Notes a poll that read the current rule set of `vote`, which resolves the warning a run of failed reads raised,
+    /// and at the first such read since the start whatever raised it.
     pub(crate) fn rules_read(&mut self, vote: Address) {
-        if std::mem::take(&mut self.rules_unread) >= RULES_UNREAD_POLLS {
+        let first = !std::mem::replace(&mut self.rules_read, true);
+        if std::mem::take(&mut self.rules_unread) >= RULES_UNREAD_POLLS || first {
             info!(alert_resolved = "watch_quote_rules_unread", contract = %vote, "the price vote's current rule set reads");
         }
     }

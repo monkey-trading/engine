@@ -25,8 +25,8 @@ const MIN_RETENTION: Duration = Duration::from_secs(600);
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct QuotesSection {
-    /// The deployment's `PriceVote` contract: the rule set in force there sets each quote's window and tolerance, and
-    /// a challenger opens its challenges on it.
+    /// The deployment's `PriceVote` contract: its current rule set sets each quote's window and tolerance, and a
+    /// challenger opens its challenges on it.
     pub price_vote: Address,
     /// The trading server's published config. The watcher opens the connections its `[feeds.venues]` names and lists
     /// the markets its `[genesis]` names; it reads nothing else of the file.

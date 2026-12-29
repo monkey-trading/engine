@@ -1,10 +1,12 @@
 //! The quote check against a fake `PriceVote` and checkpoint store: each suspect's course through a covering checkpoint
-//! that is missing, past its window, challenged already or open; the checkpoints the judge agreed, which alone cover a
-//! suspect; the bond approved before a challenge and a refusal warned of and resolved; one challenge a poll and one a
-//! checkpoint at a time; a challenge that disappears made again; a new rule set judging a suspect again, and a poll
-//! that cannot read one checking nothing; the copy read again before a page or a challenge; the histories read in turn;
-//! the alerts raised at every poll by market and source, again after a restart that challenges nothing again; a quote
-//! stamped far ahead holding back no other; and what the kept file keeps.
+//! that is missing, past its window, challenged already or open; the checkpoints the judge found, of which only those
+//! it agreed, at their root and prefix, cover a suspect, while any past its window lets one go; the bond approved before
+//! a challenge, a refusal warned of and resolved, and a challenge sent only while the latest block holds its rule set
+//! and checkpoint, and counted once it went out; one challenge a poll and one a checkpoint at a time; a challenge that
+//! disappears made again, and one whose vote ended let go; a new rule set judging a suspect again, and a poll that
+//! cannot read one checking nothing; the copy read again before a page or a challenge; the histories read in turn; the
+//! alerts raised at every poll by market and source, again after a restart that challenges nothing again, and resolved
+//! at a start; a quote stamped far ahead holding back no other; and what the kept file keeps.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,20 +22,23 @@ use crate::checkpoints::store::{StoredCheckpoint, checkpointAtCall, parentOfCall
 use crate::clock::test_clock::TestClock;
 use crate::test_support::scratch_dir;
 use crate::vote::SourcesSection;
-use crate::vote::chain::{Rules as RuleSet, escrowCall, rulesOfCall, storeCall};
+use crate::vote::chain::{
+    Challenge, Committers, Opening, Rules as RuleSet, challengeOfCall, escrowCall, rulesOfCall, storeCall,
+};
 use crate::vote::tests::{BTC, TS, fixed, listing, mark_checked, node_config, prices, write_segment};
 use crate::watch::quotes::challenge::{
     QuoteName, allowanceCall, approveCall, balanceOfCall, bondOfCall, challengeCall, decidedCall, hasCheckpointAtCall,
     openChallengeCall, rulesVersionCall, subjectOfCall, usdcCall,
 };
 use crate::watch::quotes::check::Progress;
+use crate::watch::quotes::judged::{CheckpointId, Judged, Judgment};
 use crate::watch::quotes::record::SeriesKey;
 
-mod agreed;
 mod alerts;
 mod challenges;
 mod courses;
 mod history;
+mod judged;
 mod restarts;
 
 const VOTE: Address = Address::repeat_byte(0x7e);
@@ -42,6 +47,8 @@ const USDC: Address = Address::repeat_byte(0xdc);
 const VAULT: Address = Address::repeat_byte(0x11);
 const BOND: u64 = 25_000_000_000;
 const AT: BlockRef = BlockRef { number: 1, hash: B256::ZERO };
+/// The latest agreed block, which a challenge reads again right before it is sent.
+const LATEST: BlockRef = BlockRef { number: 2, hash: B256::repeat_byte(2) };
 /// The agreed block's time the tests poll at, in seconds: a minute past the publication of the window around `TS`.
 const NOW: u64 = (TS as u64 + 330_000) / 1_000 + 60;
 /// The challenger's key.
@@ -49,19 +56,29 @@ const KEY: [u8; 32] = [0x71; 32];
 
 /// The fake vote, its escrow, USDC and the vault's checkpoint store.
 struct Fake {
-    /// The rule set in force: its version and crypto's tolerance.
+    /// The current rule set: its version and crypto's tolerance.
     rules: Mutex<(u64, u16)>,
+    /// The current rule set's version at the latest block, the poll's where none is named.
+    latest_rules: Mutex<Option<u64>>,
     /// The store the vote names, the vault's when none.
     store: Mutex<Option<Address>>,
-    /// Whether the rule set in force fails to read.
+    /// Whether the current rule set fails to read.
     rules_fail: Mutex<bool>,
     /// The store's checkpoints by seq, each with its epoch and when, in seconds, it is past its window.
     checkpoints: Mutex<BTreeMap<u64, (u64, u64)>>,
-    /// The root the store keeps at a seq, `root(seq)` where none is named.
+    /// The root and prefix the store keeps at a seq, `root(seq)` and `prefix(seq)` where none is named, and the prefix
+    /// at the latest block where it is another.
     roots: Mutex<BTreeMap<u64, B256>>,
-    /// The subjects a challenge is open of, and those a vote decided.
-    open: Mutex<BTreeSet<B256>>,
+    prefixes: Mutex<BTreeMap<u64, B256>>,
+    latest_prefixes: Mutex<BTreeMap<u64, B256>>,
+    /// The subjects a challenge is open of, by its id, and those a vote decided.
+    open: Mutex<BTreeMap<B256, u64>>,
     decided: Mutex<BTreeSet<B256>>,
+    /// The challenges that ended without deciding their quote: each one's subject and status, by id; and the ids given.
+    ended: Mutex<BTreeMap<u64, (B256, u8)>>,
+    ids: Mutex<u64>,
+    /// Whether no receipt reads.
+    receipts_fail: Mutex<bool>,
     allowance: Mutex<U256>,
     /// Whether the chain refuses every challenge.
     refuses: Mutex<bool>,
@@ -77,12 +94,18 @@ impl Default for Fake {
     fn default() -> Self {
         Self {
             rules: Mutex::new((1, 15)),
+            latest_rules: Mutex::new(None),
             store: Mutex::new(None),
             rules_fail: Mutex::new(false),
             checkpoints: Mutex::new(BTreeMap::new()),
             roots: Mutex::new(BTreeMap::new()),
-            open: Mutex::new(BTreeSet::new()),
+            prefixes: Mutex::new(BTreeMap::new()),
+            latest_prefixes: Mutex::new(BTreeMap::new()),
+            open: Mutex::new(BTreeMap::new()),
             decided: Mutex::new(BTreeSet::new()),
+            ended: Mutex::new(BTreeMap::new()),
+            ids: Mutex::new(0),
+            receipts_fail: Mutex::new(false),
             allowance: Mutex::new(U256::ZERO),
             refuses: Mutex::new(false),
             ignores: Mutex::new(false),
@@ -139,12 +162,27 @@ impl Fake {
     /// A vote decides the open challenge of `suspect`'s quote.
     fn decide(&self, suspect: &Suspect) {
         let subject = Self::subject_of(suspect);
-        assert!(self.open.lock().unwrap().remove(&subject), "a challenge open of the quote");
+        assert!(self.open.lock().unwrap().remove(&subject).is_some(), "a challenge open of the quote");
         self.decided.lock().unwrap().insert(subject);
     }
 
-    /// The store's views.
-    fn store_view(&self, data: &[u8]) -> anyhow::Result<Bytes> {
+    /// Opens a challenge of `suspect`'s quote from another account; its id.
+    fn open_of(&self, suspect: &Suspect) -> u64 {
+        let mut ids = self.ids.lock().unwrap();
+        *ids += 1;
+        self.open.lock().unwrap().insert(Self::subject_of(suspect), *ids);
+        *ids
+    }
+
+    /// The open challenge of `suspect`'s quote ends without deciding it, with `status`.
+    fn end(&self, suspect: &Suspect, status: u8) {
+        let subject = Self::subject_of(suspect);
+        let id = self.open.lock().unwrap().remove(&subject).expect("a challenge open of the quote");
+        self.ended.lock().unwrap().insert(id, (subject, status));
+    }
+
+    /// The store's views at `at`.
+    fn store_view(&self, at: BlockRef, data: &[u8]) -> anyhow::Result<Bytes> {
         let checkpoints = self.checkpoints.lock().unwrap();
         let out = if let Ok(call) = hasCheckpointAtCall::abi_decode(data) {
             checkpoints.contains_key(&call.seq).abi_encode()
@@ -154,8 +192,13 @@ impl Fake {
         } else if let Ok(call) = payableFromCall::abi_decode(data) {
             U256::from(checkpoints[&call.seq].1).abi_encode()
         } else if let Ok(call) = checkpointAtCall::abi_decode(data) {
-            let root = self.roots.lock().unwrap().get(&call.seq).copied().unwrap_or(root(call.seq));
-            stored(checkpoints[&call.seq].0, root).abi_encode()
+            let seq = call.seq;
+            let root = self.roots.lock().unwrap().get(&seq).copied().unwrap_or(root(seq));
+            let mut prefix = self.prefixes.lock().unwrap().get(&seq).copied().unwrap_or(prefix(seq));
+            if at == LATEST {
+                prefix = self.latest_prefixes.lock().unwrap().get(&seq).copied().unwrap_or(prefix);
+            }
+            stored(checkpoints[&seq].0, (root, prefix)).abi_encode()
         } else {
             anyhow::bail!("an unexpected view of the store")
         };
@@ -168,11 +211,12 @@ impl AvailabilityChain for Fake {
         VAULT
     }
 
-    async fn view(&self, _: BlockRef, _: &'static str, to: Address, data: Bytes) -> anyhow::Result<Bytes> {
+    async fn view(&self, at: BlockRef, _: &'static str, to: Address, data: Bytes) -> anyhow::Result<Bytes> {
         let (version, crypto) = *self.rules.lock().unwrap();
         let out = if rulesVersionCall::abi_decode(&data).is_ok() {
             anyhow::ensure!(!*self.rules_fail.lock().unwrap(), "no quorum on the rule set");
-            U256::from(version).abi_encode()
+            let latest = *self.latest_rules.lock().unwrap();
+            U256::from(latest.filter(|_| at == LATEST).unwrap_or(version)).abi_encode()
         } else if rulesOfCall::abi_decode(&data).is_ok() {
             RuleSet { window: 30, toleranceBps: [5, 10, 10, 10, 10, 10, 10, crypto] }.abi_encode()
         } else if storeCall::abi_decode(&data).is_ok() {
@@ -190,12 +234,19 @@ impl AvailabilityChain for Fake {
         } else if let Ok(call) = subjectOfCall::abi_decode(&data) {
             Self::subject(call.epoch, &call.quote).abi_encode()
         } else if let Ok(call) = openChallengeCall::abi_decode(&data) {
-            U256::from(u8::from(self.open.lock().unwrap().contains(&call.subject))).abi_encode()
+            U256::from(self.open.lock().unwrap().get(&call.subject).copied().unwrap_or(0)).abi_encode()
+        } else if let Ok(call) = challengeOfCall::abi_decode(&data) {
+            let ended = self.ended.lock().unwrap().get(&call.id.to::<u64>()).copied();
+            let (subject, status) = ended.unwrap_or_default();
+            challengeOfCall::abi_encode_returns(&Challenge {
+                opening: Opening { subject, status, ..Opening::default() },
+                ..Challenge::default()
+            })
         } else if let Ok(call) = decidedCall::abi_decode(&data) {
             self.decided.lock().unwrap().contains(&call.subject).abi_encode()
         } else {
             assert_eq!(to, vault_store(), "a view of the vault's store");
-            return self.store_view(&data);
+            return self.store_view(at, &data);
         };
         Ok(out.into())
     }
@@ -208,7 +259,7 @@ impl AvailabilityChain for Fake {
         let Ok(call) = challengeCall::abi_decode(&data) else { return Ok(Some(50_000)) };
         assert_eq!(to, VOTE);
         let subject = Self::subject(1, &call.quote);
-        let taken = self.open.lock().unwrap().contains(&subject) || self.decided.lock().unwrap().contains(&subject);
+        let taken = self.open.lock().unwrap().contains_key(&subject) || self.decided.lock().unwrap().contains(&subject);
         let unfunded = *self.allowance.lock().unwrap() < U256::from(BOND);
         Ok((!*self.refuses.lock().unwrap() && !taken && !unfunded).then_some(300_000))
     }
@@ -231,14 +282,35 @@ impl AvailabilityChain for Fake {
             && !*self.ignores.lock().unwrap()
         {
             let epoch = self.checkpoints.lock().unwrap()[&call.checkpointSeq].0;
-            self.open.lock().unwrap().insert(Self::subject(epoch, &call.quote));
+            let mut ids = self.ids.lock().unwrap();
+            *ids += 1;
+            self.open.lock().unwrap().insert(Self::subject(epoch, &call.quote), *ids);
         }
         self.sent.lock().unwrap().push((to, nonce, input));
         Ok(())
     }
 
     async fn landed(&self, _: B256) -> anyhow::Result<Option<bool>> {
+        anyhow::ensure!(!*self.receipts_fail.lock().unwrap(), "no provider gives the receipt");
         Ok(Some(true))
+    }
+}
+
+impl VoteChain for Fake {
+    async fn agreed(&self) -> anyhow::Result<(BlockRef, u64)> {
+        Ok((LATEST, NOW))
+    }
+
+    async fn finalized(&self) -> anyhow::Result<Option<BlockRef>> {
+        unreachable!("the quote check reads no final block")
+    }
+
+    async fn balance(&self, _: BlockRef, _: Address) -> anyhow::Result<U256> {
+        unreachable!("the quote check reads no ether balance")
+    }
+
+    async fn committers(&self, _: Address, _: u64, _: (u64, u64, u64)) -> anyhow::Result<Committers> {
+        unreachable!("the quote check reads no committers")
     }
 }
 
@@ -247,11 +319,11 @@ fn vault_store() -> Address {
     crate::checkpoints::store::address(AccountId(VAULT.into()))
 }
 
-/// A stored checkpoint of `epoch` at `root`.
-fn stored(epoch: u64, root: B256) -> StoredCheckpoint {
+/// A stored checkpoint of `epoch` at `root` and `prefix`.
+fn stored(epoch: u64, (root, prefix): (B256, B256)) -> StoredCheckpoint {
     StoredCheckpoint {
         root,
-        prefix: B256::ZERO,
+        prefix,
         inputs: B256::ZERO,
         sealLink: B256::ZERO,
         points: B256::ZERO,
@@ -279,9 +351,18 @@ fn data_dir(name: &str) -> PathBuf {
     dir
 }
 
-/// The root the fake store keeps at `seq` unless a test names another, and the judge agrees.
+/// The root and the prefix the fake store keeps at `seq` unless a test names others, and the judge agrees.
 fn root(seq: u64) -> B256 {
     B256::from(U256::from(seq))
+}
+
+fn prefix(seq: u64) -> B256 {
+    B256::from(U256::from(seq + 1_000))
+}
+
+/// The checkpoint at `seq` as the judge agrees it.
+fn id(seq: u64) -> CheckpointId {
+    CheckpointId { seq, root: root(seq), prefix: prefix(seq) }
 }
 
 /// The check in `dir`, its record holding Coinbase's BTC books from 100 to 102 around `TS`, its clock `TS` plus 40 s,
@@ -335,21 +416,43 @@ fn judged(seq: u64, paged: bool) -> Suspect {
 }
 
 /// One poll of `checker` over `fake` at `NOW`, at a new agreed block, the judge having agreed the postings at `agreed`
-/// at their roots since the last.
+/// at their roots and prefixes since the last.
 async fn poll(checker: &mut Checker, fake: &Fake, agreed: &[u64]) {
     poll_at(checker, fake, NOW, agreed).await;
 }
 
 /// `poll`, at `time`.
 async fn poll_at(checker: &mut Checker, fake: &Fake, time: u64, agreed: &[u64]) {
-    let judged = agreed.iter().map(|seq| ((*seq, root(*seq)), Judgment::Agrees)).collect();
+    let judged: Vec<_> =
+        agreed.iter().map(|seq| ((*seq, root(*seq)), Judgment::Agrees { prefix: prefix(*seq) })).collect();
     poll_judged(checker, fake, time, &judged).await;
 }
 
-/// One poll of `checker` over `fake` at `time`, at a new agreed block, the judge having found `judged` since the last.
-async fn poll_judged(checker: &mut Checker, fake: &Fake, time: u64, judged: &BTreeMap<(u64, B256), Judgment>) {
+/// One poll of `checker` over `fake` at `time`, at a new agreed block, the judge having found `judged` since the last,
+/// the checkpoints it found kept in the checker's data directory as the watcher keeps them.
+async fn poll_judged(checker: &mut Checker, fake: &Fake, time: u64, judged: &[((u64, B256), Judgment)]) {
+    let dir = checker.copy().parent().expect("the data directory").to_path_buf();
+    let mut found = Judged::open(&dir).unwrap();
+    for (posting, judgment) in judged {
+        found.note(*posting, *judgment, time);
+    }
     fake.mine();
-    checker.poll(fake, (AT, time), judged).await.unwrap();
+    checker.poll(fake, (AT, time), &mut found).await.unwrap();
+    found.save().unwrap();
+}
+
+/// The checkpoints the judge found, as `dir` keeps them.
+fn found(dir: &Path) -> crate::watch::quotes::judged::Kept {
+    Judged::open(dir).unwrap().kept()
+}
+
+/// The resolutions of the alert `name` logged so far, of any market and source. A start resolves at its first poll
+/// whatever may stand from an earlier run, so a test reads only those of the alert it is about.
+fn resolved(
+    alerts: &mut tokio::sync::mpsc::UnboundedReceiver<crate::test_support::Alert>,
+    name: &str,
+) -> Vec<crate::test_support::Alert> {
+    std::iter::from_fn(|| alerts.try_recv().ok()).filter(|alert| alert["alert_resolved"] == name).collect()
 }
 
 /// The names of the alerts raised so far.

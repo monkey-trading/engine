@@ -1,8 +1,11 @@
 //! The challenges: the bond approved first, a refusal warned of and resolved, one challenge a poll and one a checkpoint
-//! at a time, one the chain does not show waited for, and one the chain no longer shows made again.
+//! at a time, one the chain does not show waited for, one the chain no longer shows made again, one whose vote ended
+//! without deciding the quote let go, none sent once the latest block holds another rule set or checkpoint, and one
+//! counted once it went out.
 
 use super::*;
 use crate::test_support::capture_alerts_and_resolutions;
+use crate::vote::chain::{CLOSED, RESOLVED};
 
 #[tokio::test]
 async fn a_challenge_approves_its_bond_first_only_when_the_allowance_falls_short() {
@@ -47,7 +50,7 @@ async fn a_refused_challenge_warns_naming_its_market_and_source_and_resolves_onc
     *fake.refuses.lock().unwrap() = false;
     poll(&mut checker, &fake, &[5]).await;
     assert_eq!(fake.challenged(), [3]);
-    assert_eq!(raised(&mut resolutions, "alert_resolved"), ["watch_quote_challenge_refused"]);
+    assert_eq!(resolved(&mut resolutions, "watch_quote_challenge_refused").len(), 1);
     assert!(!checker.suspects[0].progress.refused);
 }
 
@@ -64,8 +67,8 @@ async fn one_challenge_goes_out_a_poll_and_one_a_checkpoint_while_it_is_open() {
     assert_eq!(fake.challenged(), [3, 7], "the quote at 4 waits while the checkpoint at 5 has one open");
     poll(&mut checker, &fake, &[5, 9]).await;
     assert_eq!(fake.challenged(), [3, 7]);
-    let covered: Vec<Option<(u64, B256)>> = checker.suspects.iter().map(|suspect| suspect.progress.covered).collect();
-    assert_eq!(covered, [Some((5, root(5))), Some((5, root(5))), Some((9, root(9)))]);
+    let covered: Vec<Option<CheckpointId>> = checker.suspects.iter().map(|suspect| suspect.progress.covered).collect();
+    assert_eq!(covered, [Some(id(5)), Some(id(5)), Some(id(9))]);
     fake.decide(&judged(3, true));
     poll(&mut checker, &fake, &[5, 9]).await;
     assert_eq!(fake.challenged(), [3, 7, 4], "taken up once the open one is decided");
@@ -81,7 +84,7 @@ async fn a_challenge_the_chain_no_longer_shows_is_paged_and_made_again() {
     poll(&mut checker, &fake, &[5]).await;
     poll(&mut checker, &fake, &[5]).await;
     assert_eq!((fake.challenged(), raised(&mut alerts, "alert")), (vec![3], vec!["watch_quote_false".to_owned()]));
-    assert_eq!(raised(&mut resolutions, "alert_resolved"), ["watch_quote_false"], "the chain shows it challenged");
+    assert_eq!(resolved(&mut resolutions, "watch_quote_false").len(), 1, "the chain shows it challenged");
     // A reorganisation undoes the challenge.
     fake.open.lock().unwrap().clear();
     poll(&mut checker, &fake, &[5]).await;
@@ -108,4 +111,66 @@ async fn a_challenge_the_chain_does_not_show_is_waited_for_before_it_is_made_aga
     assert_eq!(fake.challenged(), [3], "neither made again nor another in its checkpoint while it may yet show");
     poll_at(&mut checker, &fake, NOW + 600, &[5]).await;
     assert_eq!(fake.challenged(), [3, 3], "made again once it has not shown for ten minutes");
+}
+
+#[tokio::test]
+async fn a_challenge_is_sent_only_while_the_latest_block_holds_the_rule_set_and_checkpoint_that_judged_it() {
+    let dir = data_dir("watch-quotes-latest");
+    let fake = Fake::holding(&[5]);
+    let mut checker = checker(&dir, true);
+    checker.suspects.push(judged(3, true));
+    // The timelock's change to rule set 2 lands between the poll's agreed block and the send.
+    *fake.latest_rules.lock().unwrap() = Some(2);
+    poll(&mut checker, &fake, &[5]).await;
+    assert!(fake.sent.lock().unwrap().is_empty(), "nothing sent under rule set 2");
+    // The next poll moves the suspect onto rule set 2, whose window and tolerance are rule set 1's; at the latest block
+    // the store now holds another checkpoint at 5, with another prefix.
+    *fake.rules.lock().unwrap() = (2, 15);
+    *fake.latest_rules.lock().unwrap() = None;
+    fake.latest_prefixes.lock().unwrap().insert(5, B256::repeat_byte(0x55));
+    poll(&mut checker, &fake, &[]).await;
+    assert_eq!(checker.suspects[0].rules_version, 2);
+    assert!(fake.sent.lock().unwrap().is_empty(), "nothing sent in another checkpoint");
+    fake.latest_prefixes.lock().unwrap().clear();
+    poll(&mut checker, &fake, &[]).await;
+    assert_eq!(fake.challenged(), [3], "sent once the latest block holds what judged it");
+}
+
+#[tokio::test]
+async fn a_challenge_whose_receipt_does_not_read_is_counted_and_waited_for() {
+    let dir = data_dir("watch-quotes-unread-receipt");
+    let fake = Fake::holding(&[5]);
+    *fake.receipts_fail.lock().unwrap() = true;
+    let mut checker = checker(&dir, true);
+    checker.suspects.push(judged(3, true));
+    poll(&mut checker, &fake, &[5]).await;
+    let counted = || checker.metrics.challenges.get_or_create(&MarketLabel { market: BTC }).get();
+    assert_eq!((fake.challenged(), counted()), (vec![3], 1), "counted once it went out");
+    assert_eq!(checker.suspects[0].progress.landed, Some(NOW), "waited for as one that landed is");
+    poll(&mut checker, &fake, &[]).await;
+    assert_eq!(fake.challenged(), [3], "not sent again: the chain shows it");
+    assert_eq!(checker.suspects[0].progress.challenge, Some(1));
+}
+
+#[tokio::test]
+async fn a_suspect_whose_challenge_ended_without_deciding_it_is_let_go_not_challenged_again() {
+    for (name, status) in [("inconclusive", RESOLVED), ("closed", CLOSED)] {
+        let (_guard, mut alerts, _) = capture_alerts_and_resolutions();
+        let dir = data_dir(&format!("watch-quotes-ended-{name}"));
+        let fake = Fake::holding(&[5]);
+        let mut checker = checker(&dir, true);
+        checker.suspects.push(judged(3, true));
+        poll(&mut checker, &fake, &[5]).await;
+        poll(&mut checker, &fake, &[]).await;
+        assert_eq!(checker.suspects[0].progress.challenge, Some(1), "{name}: the open challenge's id kept");
+        // The vote ends with no quorum, or the challenge closes: the subject is no longer open, and nothing decided it.
+        fake.end(&judged(3, true), status);
+        while alerts.try_recv().is_ok() {}
+        poll_at(&mut checker, &fake, NOW + 3_599, &[]).await;
+        assert!(raised(&mut alerts, "alert").is_empty(), "{name}: not paged again");
+        assert_eq!(checker.suspects.len(), 1, "{name}: kept for an hour");
+        poll_at(&mut checker, &fake, NOW + 3_600, &[]).await;
+        assert!(checker.suspects.is_empty(), "{name}: let go");
+        assert_eq!(fake.challenged(), [3], "{name}: never challenged again");
+    }
 }

@@ -368,7 +368,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             reread: VecDeque::new(),
             prover,
             inputs,
-            quotes: quotes::Part::of(quotes),
+            quotes: quotes::Part::of(quotes, dir)?,
         };
         // What the start read is judged at once, so a restart pages for a posting it finds already there and the
         // first poll does not walk the history again.

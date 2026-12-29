@@ -1,7 +1,7 @@
-//! The watcher's reads of `PriceVote` and its challenges of a false quote: the rule set in force, the checkpoint store
-//! the vote judges, the checkpoint whose range holds a quote, whether the quote is challenged in its epoch, and the
-//! challenge itself, bonded with USDC the challenger approves to the vote, each call made from the challenger's own
-//! account through the custody providers, as the availability challenger's are.
+//! The watcher's reads of `PriceVote` and its challenges of a false quote: the current rule set, the checkpoint store
+//! the vote judges, the checkpoint whose range holds a quote, whether the quote is challenged in its epoch and how a
+//! challenge of it ended, and the challenge itself, bonded with USDC the challenger approves to the vote, each call
+//! made from the challenger's own account through the custody providers, as the availability challenger's are.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -13,12 +13,13 @@ use anyhow::Context;
 
 use crate::checkpoints::store::{checkpointAtCall, parentOfCall, payableFromCall};
 use crate::custody::BlockRef;
-use crate::vote::chain::{escrowCall, rulesOfCall, storeCall};
+use crate::vote::chain::{CLOSED, RESOLVED, VoteChain, challengeOfCall, escrowCall, rulesOfCall, storeCall};
 use crate::vote::decide::Named;
 use crate::watch::availability::account::{Failed, call_counted};
 use crate::watch::availability::chain::AvailabilityChain;
 use crate::watch::prove::account::Account;
 use crate::watch::quotes::check::Rules;
+use crate::watch::quotes::judged::CheckpointId;
 
 /// How long a challenger's call is waited for.
 const LAND_WAIT: Duration = Duration::from_secs(60);
@@ -46,8 +47,9 @@ sol! {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Posting {
     pub seq: u64,
-    /// The root the store keeps for it.
+    /// The root and command prefix the store keeps for it.
     pub root: B256,
+    pub prefix: B256,
     /// Its parent's seq, none for the first.
     pub parent: Option<u64>,
     /// Whether it is past its challenge window, so no challenge of it can be opened.
@@ -59,10 +61,13 @@ pub(crate) struct Posting {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Challenged {
     No,
-    /// A challenge of it is open.
-    Open,
+    /// The challenge of this id is open.
+    Open(u64),
     /// A vote decided a challenge of it.
     Decided,
+    /// The challenge of this id ended, as named, without deciding the quote: inconclusive, or closed once another
+    /// dispute struck its checkpoint.
+    Ended(u64, &'static str),
 }
 
 /// What a challenge's attempt came to.
@@ -70,8 +75,12 @@ pub(crate) enum Challenged {
 pub(crate) enum Opened {
     /// The challenge landed.
     Landed,
+    /// The challenge went out, and whether it landed is not known, as said.
+    Sent(String),
     /// The chain would refuse it: the challenger's USDC and the bond, for the page.
     Refused { balance: U256, bond: U256 },
+    /// Nothing was sent, as the latest block no longer holds what the quote was judged by, as said.
+    Changed(String),
 }
 
 /// The store's checkpoints as one poll reads them at its agreed block, each read once.
@@ -81,6 +90,13 @@ pub(crate) struct Checkpoints {
     time: u64,
     store: Address,
     read: BTreeMap<u64, Option<Posting>>,
+}
+
+impl Posting {
+    /// The checkpoint as a challenge names it.
+    pub(crate) fn id(&self) -> CheckpointId {
+        CheckpointId { seq: self.seq, root: self.root, prefix: self.prefix }
+    }
 }
 
 impl Checkpoints {
@@ -103,7 +119,7 @@ impl Checkpoints {
             let stored = view(chain, at, store, checkpointAtCall { seq }).await?;
             let parent = parent.hasParent.then_some(parent.parentSeq);
             let settled = payable <= U256::from(self.time);
-            Some(Posting { seq, root: stored.root, parent, settled, epoch: stored.epoch })
+            Some(Posting { seq, root: stored.root, prefix: stored.prefix, parent, settled, epoch: stored.epoch })
         } else {
             None
         };
@@ -111,32 +127,44 @@ impl Checkpoints {
         Ok(held)
     }
 
-    /// The first of `candidates`, each a checkpoint's seq and root, in the order given, that covers a quote at `seq`:
-    /// one the store holds at or after it, at that root, whose parent is before it.
+    /// The checkpoint the store holds over a quote at `seq`, found among `candidates`, seqs in order: the first the
+    /// store holds at or after `seq`, when its parent is before `seq`. Its range ends at the first held checkpoint past
+    /// the quote, so no later candidate can hold the quote once one is held.
     /// Error cases:
     /// - a read fails
-    pub(crate) async fn covering(
+    pub(crate) async fn over(
         &mut self,
         chain: &impl AvailabilityChain,
         seq: u64,
-        candidates: impl IntoIterator<Item = (u64, B256)>,
+        candidates: impl IntoIterator<Item = u64>,
     ) -> anyhow::Result<Option<Posting>> {
-        for (checkpoint, root) in candidates.into_iter().filter(|(checkpoint, _)| *checkpoint >= seq) {
-            let Some(held) = self.held(chain, checkpoint).await? else { continue };
-            if held.root == root && held.parent.is_none_or(|parent| parent < seq) {
-                return Ok(Some(held));
+        for checkpoint in candidates.into_iter().filter(|checkpoint| *checkpoint >= seq) {
+            if let Some(held) = self.held(chain, checkpoint).await? {
+                return Ok(held.parent.is_none_or(|parent| parent < seq).then_some(held));
             }
         }
         Ok(None)
     }
 
-    /// Whether this poll's reads showed the store holding the checkpoint at `seq` at `root` past its window.
-    pub(crate) fn shown_settled(&self, seq: u64, root: B256) -> bool {
-        self.read.get(&seq).copied().flatten().is_some_and(|held| held.root == root && held.settled)
+    /// The checkpoint `id`, over a quote at `seq`, while the store holds it so.
+    /// Error cases:
+    /// - a read fails
+    pub(crate) async fn named(
+        &mut self,
+        chain: &impl AvailabilityChain,
+        seq: u64,
+        id: CheckpointId,
+    ) -> anyhow::Result<Option<Posting>> {
+        Ok(self.over(chain, seq, [id.seq]).await?.filter(|posting| posting.id() == id))
+    }
+
+    /// What this poll's reads showed the store holding at `seq`, once read and held.
+    pub(crate) fn shown(&self, seq: u64) -> Option<Posting> {
+        self.read.get(&seq).copied().flatten()
     }
 }
 
-/// The rule set `vote` holds in force at the agreed block `at`.
+/// The current rule set of `vote` at the agreed block `at`.
 /// Error cases:
 /// - a read fails, or the version is past `u64`
 pub(crate) async fn rules(chain: &impl AvailabilityChain, at: BlockRef, vote: Address) -> anyhow::Result<Rules> {
@@ -156,33 +184,46 @@ pub(crate) async fn store(chain: &impl AvailabilityChain, at: BlockRef, vote: Ad
     view(chain, at, vote, storeCall {}).await
 }
 
-/// Whether the quote `named` is challenged in `epoch` on `vote`, at the agreed block `at`.
+/// Whether the quote `named` is challenged in `epoch` on `vote`, at the agreed block `at`, and how the challenge of it
+/// with the id `known`, the one last seen open, ended once none is open.
 /// Error cases:
 /// - a read fails
 pub(crate) async fn challenged(
     chain: &impl AvailabilityChain,
     at: BlockRef,
     vote: Address,
-    epoch: u64,
-    named: &Named,
+    (epoch, named): (u64, &Named),
+    known: Option<u64>,
 ) -> anyhow::Result<Challenged> {
     let subject = view(chain, at, vote, subjectOfCall { epoch, quote: quote_name(named) }).await?;
-    if view(chain, at, vote, openChallengeCall { subject }).await? != U256::ZERO {
-        return Ok(Challenged::Open);
+    let open = view(chain, at, vote, openChallengeCall { subject }).await?;
+    if open != U256::ZERO {
+        return Ok(Challenged::Open(u64::try_from(open).context("a challenge id past u64")?));
     }
-    Ok(if view(chain, at, vote, decidedCall { subject }).await? { Challenged::Decided } else { Challenged::No })
+    if view(chain, at, vote, decidedCall { subject }).await? {
+        return Ok(Challenged::Decided);
+    }
+    let Some(id) = known else { return Ok(Challenged::No) };
+    // An id a reorganisation freed may name another quote's challenge since: only one of this subject is the one seen.
+    let opening = view(chain, at, vote, challengeOfCall { id: U256::from(id) }).await?.opening;
+    Ok(match (opening.subject == subject, opening.status) {
+        (true, RESOLVED) => Challenged::Ended(id, "resolved without deciding the quote"),
+        (true, CLOSED) => Challenged::Ended(id, "closed, another dispute having struck its checkpoint"),
+        _ => Challenged::No,
+    })
 }
 
-/// Challenges the quote `named` in the checkpoint at `checkpoint` from `account`, first approving the bond to `vote`
-/// when the allowance falls short, at the nonce voted at the agreed block `at` and the calls `sent` counts as gone out
-/// since, which counts each call this sends, landed or not.
+/// Challenges the quote `named` in the checkpoint `checkpoint` from `account`, first approving the bond to `vote` when
+/// the allowance falls short, at the nonce voted at the agreed block `at` and the calls `sent` counts as gone out since,
+/// which counts each call this sends, landed or not. Right before it sends, the latest agreed block must still hold the
+/// rule set `rules`, the version the quote was judged under, and the checkpoint as named, or nothing is sent.
 /// Error cases:
-/// - a read, the approval or the challenge's send fails, or it does not land
+/// - a read, the approval, or the challenge's send before it went out fails
 pub(crate) async fn open(
-    chain: &impl AvailabilityChain,
+    chain: &impl VoteChain,
     (at, sent): (BlockRef, &mut u64),
     (vote, account): (Address, &Account),
-    checkpoint: u64,
+    (checkpoint, rules): (CheckpointId, u64),
     named: &Named,
 ) -> anyhow::Result<Opened> {
     let escrow = view(chain, at, vote, escrowCall {}).await?;
@@ -191,15 +232,37 @@ pub(crate) async fn open(
     let allowance = view(chain, at, usdc, allowanceCall { owner: account.address, spender: vote }).await?;
     if allowance < bond {
         let approval = approveCall { spender: vote, amount: bond }.abi_encode();
-        send(chain, (at, &mut *sent), account, usdc, approval).await.context("approving the bond")?;
+        send(chain, (at, &mut *sent), account, usdc, approval)
+            .await
+            .map_err(Failed::into_error)
+            .context("approving the bond")?;
     }
-    let call = challengeCall { checkpointSeq: checkpoint, quote: quote_name(named) }.abi_encode();
+    let call = challengeCall { checkpointSeq: checkpoint.seq, quote: quote_name(named) }.abi_encode();
     if chain.estimate(account.address, vote, call.clone().into()).await?.is_none() {
         let balance = view(chain, at, usdc, balanceOfCall { account: account.address }).await?;
         return Ok(Opened::Refused { balance, bond });
     }
-    send(chain, (at, sent), account, vote, call).await.context("opening the challenge")?;
-    Ok(Opened::Landed)
+    // The vote judges by the rule set current when the challenge lands. One that changes between this read and the
+    // landing is not caught here, but every change passes the timelock's delay, so it is public days before it lands.
+    let (latest, _) = chain.agreed().await?;
+    let current = view(chain, latest, vote, rulesVersionCall {}).await?;
+    if current != U256::from(rules) {
+        return Ok(Opened::Changed(format!(
+            "the current rule set is {current}, and rule set {rules} judged the quote"
+        )));
+    }
+    let stored = view(chain, latest, checkpoint_store(chain), checkpointAtCall { seq: checkpoint.seq }).await?;
+    if (stored.root, stored.prefix) != (checkpoint.root, checkpoint.prefix) {
+        return Ok(Opened::Changed(format!(
+            "the store's checkpoint at {} is no longer the one agreed",
+            checkpoint.seq
+        )));
+    }
+    Ok(match send(chain, (at, sent), account, vote, call).await {
+        Ok(()) => Opened::Landed,
+        Err(Failed::Sent(e)) => Opened::Sent(format!("{e:#}")),
+        Err(Failed::Unsent(e)) => return Err(e.context("opening the challenge")),
+    })
 }
 
 /// Sends `input` to `to` from `account` at the nonce voted at `at` and `sent` more, counting it in `sent` once it went
@@ -212,19 +275,17 @@ async fn send(
     account: &Account,
     to: Address,
     input: Vec<u8>,
-) -> anyhow::Result<()> {
+) -> Result<(), Failed> {
     let outcome = call_counted(account, chain, (at, *sent), to, input.into(), LAND_WAIT).await;
-    match outcome {
-        Ok(()) => {
-            *sent += 1;
-            Ok(())
-        }
-        Err(Failed::Sent(e)) => {
-            *sent += 1;
-            Err(e)
-        }
-        Err(Failed::Unsent(e)) => Err(e),
+    if matches!(outcome, Ok(()) | Err(Failed::Sent(_))) {
+        *sent += 1;
     }
+    outcome
+}
+
+/// The checkpoint store of `chain`'s vault, whose checkpoints the vote judges.
+fn checkpoint_store(chain: &impl AvailabilityChain) -> Address {
+    crate::checkpoints::store::address(engine_core::types::AccountId(chain.vault().into()))
 }
 
 /// The contract's name of the quote `named`.

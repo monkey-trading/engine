@@ -1,15 +1,14 @@
 //! The watcher's check of every venue quote the trading server logged (`[quotes]`). The watcher opens the trading
 //! server's venue connections itself and records each source's books by venue time (`recorder`, `record`); it reads
 //! each `Prices` command its checked copy of the log holds (`tail`) and, once a quote's window has closed, compares the
-//! quote with its own record of that source within the window the `PriceVote` contract's rule set in force names, by
+//! quote with its own record of that source within the window the `PriceVote` contract's current rule set names, by
 //! that rule set's tolerance for the market's asset class (`check`). A quote outside it is checked again on the venue's
 //! published history, as `engine vote` reads it, once that is published, and only a quote that fails both is paged as
 //! false and, with a challenger, challenged (`challenge`), each followed a step at every poll until it settles
-//! (`checker`), in a checkpoint the watcher's judge found to match its copy. A source it does not record is reported
-//! unchecked.
+//! (`checker`), in a checkpoint the watcher's judge found to match its copy (`judged`). A source it does not record is
+//! reported unchecked.
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use alloy::primitives::B256;
@@ -21,18 +20,20 @@ use crate::clock::Clock;
 use crate::config::VenuesSection;
 use crate::custody::BlockRef;
 use crate::metrics::WatchQuoteMetrics;
+use crate::vote::chain::VoteChain;
 use crate::vote::sources::Sources;
 use crate::watch::WatchConfig;
-use crate::watch::availability::chain::AvailabilityChain;
 
 mod alerts;
 mod challenge;
 mod check;
 mod checker;
-pub(crate) use crate::watch::quotes::checker::Judgment;
 use crate::watch::quotes::checker::{Checker, Parts};
 mod config;
 pub use crate::watch::quotes::config::QuotesSection;
+mod judged;
+use crate::watch::quotes::judged::Judged;
+pub(crate) use crate::watch::quotes::judged::Judgment;
 mod record;
 pub(crate) use crate::watch::quotes::record::{Record, SeriesKey};
 mod recorder;
@@ -53,29 +54,47 @@ pub(crate) struct Watch {
     checker: Checker,
 }
 
-/// The quote check's part of the watcher: the check, with `[quotes]`, and what the judge has found of each posting
-/// since the check last took it, the last finding of each standing.
+/// The quote check's part of the watcher, with `[quotes]`: the check, and the checkpoints the judge found, which the
+/// judge's poll saves before its own progress.
 #[derive(Default)]
 pub(crate) struct Part {
     pub(crate) watch: Option<Watch>,
-    judged: BTreeMap<(u64, B256), Judgment>,
+    judged: Option<Judged>,
 }
 
 impl Part {
-    /// The part of `watch`, none without `[quotes]`.
-    pub(crate) fn of(watch: Option<Watch>) -> Self {
-        Self { watch, judged: BTreeMap::new() }
+    /// The part of `watch`, with the checkpoints kept in the data directory `dir`; none without `[quotes]`.
+    /// Error cases:
+    /// - the checkpoints' file cannot be read or does not parse
+    pub(crate) fn of(watch: Option<Watch>, dir: &Path) -> anyhow::Result<Self> {
+        let judged = watch.as_ref().map(|_| Judged::open(dir)).transpose()?;
+        Ok(Self { watch, judged })
     }
 
-    /// Notes what the judge found of `posting`, its seq and root, for the check's next poll.
-    pub(crate) fn judged(&mut self, posting: (u64, B256), judgment: Judgment) {
-        self.judged.insert(posting, judgment);
+    /// Takes what the judge found of `posting`, its seq and root, at a poll whose agreed block's time is `time`.
+    pub(crate) fn judged(&mut self, posting: (u64, B256), judgment: Judgment, time: u64) {
+        if let Some(judged) = self.judged.as_mut() {
+            judged.note(posting, judgment, time);
+        }
     }
 
-    /// What the judge has found since the check last took it.
+    /// Keeps what the judge found.
+    /// Error cases:
+    /// - the checkpoints' file cannot be written
+    pub(crate) fn commit(&mut self) -> anyhow::Result<()> {
+        self.judged.as_mut().map_or(Ok(()), Judged::save)
+    }
+
+    /// The part a test judges into, with the checkpoints kept in `dir` and no check.
     #[cfg(test)]
-    pub(crate) fn noted(&self) -> &BTreeMap<(u64, B256), Judgment> {
-        &self.judged
+    pub(crate) fn keeping(dir: &Path) -> Self {
+        Self { watch: None, judged: Some(Judged::open(dir).expect("the checkpoints' file")) }
+    }
+
+    /// What the judge found, as kept.
+    #[cfg(test)]
+    pub(crate) fn found(&self) -> crate::watch::quotes::judged::Kept {
+        self.judged.as_ref().map(Judged::kept).unwrap_or_default()
     }
 }
 
@@ -151,17 +170,16 @@ impl Watch {
         self.checker.count_in(metrics);
     }
 
-    /// One poll's work at the agreed block `observed`, its time in seconds, with what the judge found of each posting
-    /// since the last, `judged`: the copy read on, its quotes taken to wait for their windows, and the check's poll
-    /// (`Checker::poll`).
+    /// One poll's work at the agreed block `observed`, its time in seconds, over the checkpoints the judge found,
+    /// `judged`: the copy read on, its quotes taken to wait for their windows, and the check's poll (`Checker::poll`).
     /// Error cases:
     /// - the copy or the kept file cannot be read or written, or a connection task ended
     /// - the price vote judges another checkpoint store's checkpoints than the vault's
     pub(crate) async fn step(
         &mut self,
-        chain: &impl AvailabilityChain,
+        chain: &impl VoteChain,
         observed: (BlockRef, u64),
-        judged: &BTreeMap<(u64, B256), Judgment>,
+        judged: &mut Judged,
     ) -> anyhow::Result<()> {
         anyhow::ensure!(self.recorder.running(), "a venue connection of the quote check ended");
         let read = self.tail.read(self.checker.copy(), READ_BUDGET)?;
@@ -173,21 +191,20 @@ impl Watch {
     }
 }
 
-impl<C: crate::watch::chain::WatchChain + AvailabilityChain> crate::watch::Watcher<'_, C> {
-    /// The quote check's part of a poll, at the agreed block the poll read, with what the judge found of each posting
-    /// since the check's last poll; none once a poll's read failed, whose findings wait for the next.
+impl<C: crate::watch::chain::WatchChain + VoteChain> crate::watch::Watcher<'_, C> {
+    /// The quote check's part of a poll, at the agreed block the poll read, over the checkpoints the judge found, and
+    /// what it let go of them kept; none once a poll's read failed.
     /// Error cases:
-    /// - the copy or the kept file cannot be read or written, or a venue connection's task ended (`Watch::step`)
+    /// - the copy, the kept file or the checkpoints' file cannot be read or written, or a venue connection's task
+    ///   ended (`Watch::step`)
     /// - the price vote judges another checkpoint store's checkpoints than the vault's
     pub(crate) async fn quotes(&mut self) -> anyhow::Result<()> {
         let Part { watch, judged } = &mut self.quotes;
-        let Some(watch) = watch.as_mut() else {
-            judged.clear();
+        let (Some(watch), Some(judged), Some(observed)) = (watch.as_mut(), judged.as_mut(), self.observed) else {
             return Ok(());
         };
-        let Some(observed) = self.observed else { return Ok(()) };
-        let judged = std::mem::take(judged);
-        watch.step(&self.chain, observed, &judged).await
+        watch.step(&self.chain, observed, judged).await?;
+        judged.save()
     }
 
     /// Counts the quote check's work in `metrics`, which a test reads.
