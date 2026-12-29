@@ -36,7 +36,7 @@ const HOUSE_CAPITAL_USD: i64 = 2_000_000_000;
 const UNIT_TIME_SPREAD: f64 = 2.0;
 
 /// What one price did when it ran unit by unit.
-pub(crate) struct SteppedCrash {
+pub(crate) struct SteppedPrice {
     /// The accounts on the book, the orders they rested, and the orders the price filled and cancelled.
     accounts: usize,
     resting: usize,
@@ -50,7 +50,7 @@ pub(crate) struct SteppedCrash {
     slowest: Duration,
 }
 
-impl SteppedCrash {
+impl SteppedPrice {
     /// Returns the average time of a unit of the prices phase, in nanoseconds.
     fn unit_ns(&self) -> f64 {
         self.took.as_nanos() as f64 / self.units.max(1) as f64
@@ -62,8 +62,8 @@ pub(crate) fn books(largest: usize) -> [usize; 4] {
     [largest / 8, largest / 4, largest / 2, largest]
 }
 
-/// Builds a book of `accounts` accounts that each hold `market` alone. Each account rests as many buys as tier 0's
-/// limit allows, inside the market's first band, so a fall of a tenth triggers them all.
+/// Builds a book of `accounts` accounts that each have a position in `market` alone. Each account rests as many buys
+/// as tier 0's limit allows, inside the market's first band, so a fall of a tenth triggers them all.
 pub(crate) fn resting_book(market: MarketId, accounts: usize) -> Book {
     let mix = Mix {
         only: Some(market),
@@ -79,14 +79,14 @@ pub(crate) fn resting_book(market: MarketId, accounts: usize) -> Book {
 /// Runs `cmd` at the book's clock unit by unit on the book's engine, and prints what it did as `UNIT_TIME <name> ...`.
 /// That engine stores its derived indexes between units, in the same way as a node replaying a log. Each unit of the
 /// prices phase, where the price's resting orders are visited, is timed.
-pub(crate) fn step_price(name: &str, book: &mut Book, cmd: Command) -> SteppedCrash {
+pub(crate) fn step_price(name: &str, book: &mut Book, cmd: Command) -> SteppedPrice {
     let engine = &mut book.h.engine;
     let sequenced = Sequenced { seq: engine.last_seq().map_or(0, |seq| seq + 1), ts: book.h.ts, cmd };
     let input = CommandInput::new(sequenced.clone(), None);
     let mut continuation = Continuation::init(sequenced.seq, sequenced.ts, input.commitment(), true);
     let accounts = engine.accounts().len();
     let resting = engine.accounts().values().map(|account| account.orders.len()).sum();
-    let mut walked = SteppedCrash {
+    let mut walked = SteppedPrice {
         accounts,
         resting,
         fills: 0,
@@ -126,20 +126,20 @@ pub(crate) fn step_price(name: &str, book: &mut Book, cmd: Command) -> SteppedCr
 
 /// Checks that each of `walks` filled nearly every order its book rests, and that the average time of a unit of the
 /// prices phase stays within `UNIT_TIME_SPREAD` across them. Prints the spread as `UNIT_TIME <name> spread=...`.
-pub(crate) fn hold_flat(name: &str, walks: &[SteppedCrash]) {
+pub(crate) fn hold_flat(name: &str, walks: &[SteppedPrice]) {
     for walk in walks {
         let (fills, resting) = (walk.fills, walk.resting);
         assert!(resting >= walk.accounts * 20, "{} accounts rest {resting} orders", walk.accounts);
         assert!(fills * 10 >= resting * 9, "the price fills nearly every order: {fills} of {resting}");
     }
-    let times: Vec<f64> = walks.iter().map(SteppedCrash::unit_ns).collect();
+    let times: Vec<f64> = walks.iter().map(SteppedPrice::unit_ns).collect();
     let (least, most) = times.iter().fold((f64::MAX, 0.0_f64), |(l, m), t| (l.min(*t), m.max(*t)));
     println!("UNIT_TIME {name} spread={:.2} bound={UNIT_TIME_SPREAD}", most / least);
     assert!(most <= least * UNIT_TIME_SPREAD, "a unit's average time grows with the triggered orders: {times:?}");
 }
 
 /// Runs the crash on a book of `accounts` accounts, each resting its buys inside BTC-USD's first band.
-fn stepped_crash(accounts: usize) -> SteppedCrash {
+fn stepped_crash(accounts: usize) -> SteppedPrice {
     let mut book = resting_book(BTC, accounts);
     book.h.advance(70_000);
     let cmd = price_command(&book.h, BTC, CRASH_MID, book.h.ts);
@@ -154,7 +154,7 @@ fn stepped_crash(accounts: usize) -> SteppedCrash {
 #[ignore = "100k-account benchmark: run in an isolated CPU window"]
 fn mass_crash_triggered_units() {
     held("mass_crash_triggered_units", || {
-        let walks: Vec<SteppedCrash> = books(accounts()).into_iter().map(stepped_crash).collect();
+        let walks: Vec<SteppedPrice> = books(accounts()).into_iter().map(stepped_crash).collect();
         hold_flat("mass_crash_triggered", &walks);
     });
 }

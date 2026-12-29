@@ -59,7 +59,7 @@ pub(crate) struct Reopening {
     pub(crate) awaiting: Option<Awaiting>,
     /// What the reopening stores of its order list between units (`RestPlace`), which its encoding leaves out.
     #[serde(skip)]
-    pub(crate) place: RestPlace,
+    pub(super) place: RestPlace,
 }
 
 /// Where a reopening is.
@@ -170,6 +170,7 @@ impl Engine {
         stepping: bool,
     ) -> Step {
         let market = task.market;
+        task.count_unreduced();
         if let Some(awaiting) = task.awaiting.take() {
             return self.reopening_resumed(task, awaiting, outcome, events);
         }

@@ -1,36 +1,32 @@
-//! A reopening's stored place in its order list (`RestPlace`), which lets each micro-step unit of the reopening find
-//! the next order to fill, and count the orders that are not reduce-only, without scanning the list from its start.
+//! This module stores where a reopening's Rest stage last found its order, so that a unit does not search the order
+//! list from its start. It also stores how many orders are not reduce-only, so that a unit does not count them.
 //!
-//! A reopening fills the orders that are not reduce-only one a unit, in its Rest stage. The reopening's encoding
-//! records only how many of them it has filled, `Reopening::rest_at`. Finding the next one from that count alone
-//! means passing over every order before it, so a reopening that fills m orders would pass over about m * m / 2
-//! entries in all. The stored place keeps where the last order was found, so each unit starts from there.
+//! A reopening fills the orders that are not reduce-only in its Rest stage, one order per unit. The reopening's
+//! encoding records only how many of them it has filled, `Reopening::rest_at`. Finding the next order from that count
+//! alone means passing over every order before it. A reopening that fills m orders would then pass over about m * m / 2
+//! entries in all. The stored place, a `RestPlace`, records where the last order was found, so each unit starts there.
 //!
-//! The place is derived data. It changes no unit, event, continuation encoding or state root. The code that changes
-//! a reopening's order list, in `pre_open::reopen`, keeps the place in step with it.
+//! The place is derived data. It changes no unit, event, continuation encoding or state root. The stored count stays
+//! correct because every change to a reopening's order list goes through `Reopening::push_order` or
+//! `Reopening::set_orders`, which update the count. The stored order stays correct because the order list never
+//! changes once the Rest stage begins.
 
 use crate::pre_open::reopen::Reopening;
 use crate::types::{AccountId, OrderId};
 
 /// What a reopening stores of its order list between units, so that a unit neither counts the list nor searches it
-/// from its start. The reopening's encoding leaves this out, so a decoded reopening starts with nothing stored. Its
-/// first unit then counts the list, in time proportional to the list, which the decoded encoding already holds. Two
-/// stored places always compare equal, because a place is derived from the order list and is no part of the
-/// reopening's state.
+/// from its start. The reopening's encoding leaves this out, so a decoded reopening starts with nothing stored. Before
+/// its first unit, `Work::fits` counts the list as part of the continuation's admission check. Its helpers `waits_for`
+/// and `rests`, in `machine/work/shape.rs`, read the count through `Reopening::unreduced`. The unit then stores the
+/// count. Counting takes time proportional to the list, which the decoded encoding already holds. Two stored places
+/// always compare equal, because a place is derived from the order list and is no part of the reopening's state.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RestPlace {
     /// How many of the orders are not reduce-only, or `None` until they are counted.
     unreduced: Option<usize>,
-    /// The order that the Rest stage last took: its place among the orders that are not reduce-only, and its index in
-    /// the order list. `None` until the stage takes an order.
+    /// The order that the Rest stage last took, as its place among the orders that are not reduce-only and its index
+    /// in the order list. The value is `None` until the stage takes an order.
     taken: Option<(usize, usize)>,
-}
-
-impl RestPlace {
-    /// Returns the place of a reopening whose order list is empty, with its count of orders that are not reduce-only.
-    pub(super) fn counted() -> Self {
-        RestPlace { unreduced: Some(0), taken: None }
-    }
 }
 
 impl PartialEq for RestPlace {
@@ -40,15 +36,30 @@ impl PartialEq for RestPlace {
     }
 }
 
+impl RestPlace {
+    /// Returns the place of a reopening whose order list is empty, with its count of orders that are not reduce-only.
+    pub(super) fn counted() -> Self {
+        RestPlace { unreduced: Some(0), taken: None }
+    }
+}
+
 impl Reopening {
-    /// Returns how many of the orders the reopening fills are not reduce-only. A reopening decoded since it last
-    /// counted them counts them now.
+    /// Returns how many of the orders the reopening fills are not reduce-only. When no count is stored, as after a
+    /// decode, it counts them without storing the count.
     pub(crate) fn unreduced(&self) -> usize {
         let count = || self.orders.iter().filter(|(_, _, reduce_only)| !reduce_only).count();
         self.place.unreduced.unwrap_or_else(count)
     }
 
-    /// Adds `order`, the next order the reopening fills, to the end of its order list, and keeps the stored count.
+    /// Stores the count of orders that are not reduce-only, when none is stored. Each unit of the reopening calls it
+    /// first, so the units after a decode read the stored count.
+    pub(super) fn count_unreduced(&mut self) {
+        if self.place.unreduced.is_none() {
+            self.place.unreduced = Some(self.unreduced());
+        }
+    }
+
+    /// Adds `order`, the next order the reopening fills, to the end of its order list, and updates the stored count.
     pub(super) fn push_order(&mut self, order: (OrderId, AccountId, bool)) {
         if let Some(unreduced) = self.place.unreduced.as_mut().filter(|_| !order.2) {
             *unreduced += 1;
@@ -92,21 +103,27 @@ mod tests {
     use crate::machine::work::Task;
     use crate::pre_open::reopen::ReopenStage;
 
-    /// A reopening of market 1 with an empty order list, as `Reopening::task` makes one.
+    /// Returns a reopening of market 1 with an empty order list, in the same way as `Reopening::task`.
     fn reopening() -> Reopening {
         let Task::Reopen(reopening) = Reopening::task(1) else { unreachable!("a reopening's task") };
         reopening
     }
 
-    /// The order at place `rest_at` among the orders that are not reduce-only, found by passing over every order.
+    /// Returns the order at place `rest_at` among the orders that are not reduce-only, found by passing over every
+    /// order.
     fn nth_unreduced(reopening: &Reopening) -> Option<(OrderId, AccountId)> {
         let unreduced = reopening.orders.iter().filter(|(_, _, reduce_only)| !reduce_only);
         unreduced.map(|(order_id, account, _)| (*order_id, *account)).nth(reopening.rest_at)
     }
 
-    /// The Rest stage's next order and the count of orders that are not reduce-only are those a full pass over the
-    /// order list gives, at every unit. That holds while the list grows one order a unit or is set whole, while the
-    /// stage takes orders, takes the same order again or passes one, and after a decode drops the stored place.
+    /// The Rest stage's next order and the count of orders that are not reduce-only are those that a full pass over
+    /// the order list gives, at every unit. The test checks them in these cases:
+    ///
+    /// - the list grows one order at a time, with the count checked after each order;
+    /// - the list is set whole;
+    /// - the stage takes the next order;
+    /// - the stage searches again at the same place, which the engine never does but which starts at the stored order;
+    /// - a decode drops the stored place, and the next unit counts the list again and stores the count.
     #[test]
     fn the_stored_place_gives_what_a_pass_over_the_order_list_gives() {
         let mut state = 0x2336_u64;
@@ -120,7 +137,11 @@ mod tests {
             let mut reopening = reopening();
             let length = draw(40);
             if list % 2 == 0 {
-                (1..=length).for_each(|order_id| reopening.push_order(order(order_id, draw(3) == 0)));
+                for order_id in 1..=length {
+                    reopening.push_order(order(order_id, draw(3) == 0));
+                    let counted = reopening.orders.iter().filter(|(_, _, reduce_only)| !reduce_only).count();
+                    assert_eq!(reopening.place.unreduced, Some(counted), "list {list} at order {order_id}");
+                }
             } else {
                 reopening.set_orders((1..=length).map(|order_id| order(order_id, draw(3) == 0)).collect());
             }
@@ -129,12 +150,15 @@ mod tests {
                 let counted = reopening.orders.iter().filter(|(_, _, reduce_only)| !reduce_only).count();
                 assert_eq!(reopening.unreduced(), counted, "list {list}");
                 match draw(8) {
-                    // A decode leaves the place out, so the next unit searches from the first order.
+                    // A decode leaves the place out. The next unit counts the list, stores the count and searches
+                    // from the first order.
                     0 => {
                         reopening.place = RestPlace::default();
+                        reopening.count_unreduced();
+                        assert_eq!(reopening.place.unreduced, Some(counted), "list {list} after a decode");
                         resumed += 1;
                     }
-                    // The stress level moved, so a round of closes runs before the same order is taken again.
+                    // A search at the same place starts at the stored order and must not move past it.
                     1 => {}
                     _ => reopening.rest_at += usize::from(reopening.rest_at < counted),
                 }
