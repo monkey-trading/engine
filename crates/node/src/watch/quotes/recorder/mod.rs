@@ -4,6 +4,8 @@
 //! The connections send their quotes where the trading server's sequencer would read them. Here a private engine reads
 //! them (`sequencer`): it takes each quote into the record by its venue's time and applies the command, so the
 //! connection's later questions (a market's hours, the quote the engine holds) are answered as they are on the node.
+//! It lists each market from the newest listing the recorder knows, listed afresh when a relisting would leave it on an
+//! older one or on a contract that has rolled off.
 
 mod config;
 mod sequencer;
@@ -34,10 +36,10 @@ const SPACING: Duration = Duration::from_millis(10);
 
 /// The switch each connection's feed holds: live from the outset, and sending the quotes of every configured symbol,
 /// whatever the private engine's listing says of it, which the trading server's feeds hold back when their engine does
-/// not take it. The private engine lists a market when the watcher starts, so it may take another front contract than
-/// the trading server does, refuse a relisting that drops that front, or not list a market at all, and the record must
-/// hold every contract the trading server prices from; the engine refuses such a quote, but the record has taken it by
-/// then. Such a symbol is not expected to quote, so it is never silent or resubscribed, and no alert names it.
+/// not take it. The private engine follows the trading server's listings, but a contract it does not take now, or a
+/// market whose newest listing it refuses, may still be one the trading server prices from, and the record must hold
+/// it; the engine refuses such a quote, but the record has taken it by then. Such a symbol is not expected to quote, so
+/// it is never silent or resubscribed, and no alert names it.
 fn held() -> Held {
     Held { send_held: true, ..Held::never() }
 }
