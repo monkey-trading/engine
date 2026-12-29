@@ -3448,10 +3448,13 @@ defender. Every defence opens within the first move's 30 minutes:
   whose root and prefix it reaches too, may take one.
 
 A challenge and an open defence each name the posting that their caller judged: its sequence
-number, signing epoch and posting time. The game refuses a challenge once the store holds another
-posting there, as after a reorganisation, and a defence that names another posting than its
-challenge's. A defence of a challenge whose checkpoint was struck and posted again still opens, and
-its bond comes back when the challenge closes.
+number, signing epoch and posting time. The game refuses a challenge when the store holds a
+different posting at that sequence number, as after a reorganisation. It refuses a defence that
+names a posting other than its challenge's.
+
+A defence does not read the store. Within the first move's 30 minutes, while one of the four defences is
+free, a defence can still open after its checkpoint is struck, until someone closes the challenge.
+Its bond comes back when the challenge closes.
 
 Another checkpoint at the same sequence number and epoch would need that epoch's key to sign twice,
 which a fault proof strikes. The struck checkpoint's challenges then close with every bond returned.
