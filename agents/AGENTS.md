@@ -1464,7 +1464,7 @@ an index: load only the rule whose hint matches the current action.
   shows it open and Warning `watch_challenge_refused` for a refusal no open or published range explains, striking its
   challenge unanswered at the deadline and closing it once another dispute struck the checkpoint, and after an answer
   challenging nothing more until its copy moves unless the copy holds the answered range, every challenge read again
-  until two hours past its deadline, a start refused on a challenger account that is `[prove]`'s
+  until two hours past its deadline, a start refused on a challenger account that is `[prove]`'s or `[dispute]`'s
   (`watch/availability/`); with `[dispute]` (`watch/dispute/`, from #1698) it challenges, once a read back of every
   challenge shows none of its own for the posting (seq, signer epoch and posting time), each posting it judges
   `watch_root_mismatch` inside its window from a key of its own (held apart from `[prove]`'s and

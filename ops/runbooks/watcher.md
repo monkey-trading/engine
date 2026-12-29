@@ -614,8 +614,9 @@ key_file = "/etc/engine-watch/challenger.key"   # the account's private key in h
 
 Fund the account with ether for gas and USDC for the capped bond, $40,000 at launch, since the bond
 doubles after each lost challenge for 30 days. Keep the key file readable by the watcher alone. The
-watcher never logs it. The account must not be the one that `[prove]` submits from, because two
-senders at one account take each other's nonces. The watcher refuses to start on such a config.
+watcher never logs it. The account must not be the one that `[prove]` or `[dispute]` sends from,
+because two senders at one account take each other's nonces. The watcher refuses to start on such a
+config. Nor may it be the staker's account that `engine vote` sends from, which the voter refuses.
 
 ## Price challenges
 
