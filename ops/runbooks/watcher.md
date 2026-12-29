@@ -768,17 +768,18 @@ The second check makes a false challenge less likely, but it cannot make a chall
   checkpoint again at the latest block. If either has changed since the quote was judged, it sends
   nothing, and judges the quote again at the next poll.
 - The watcher sends at most one challenge in each poll. A challenge whose landing cannot be read is
-  counted as sent, and the watcher waits ten minutes for it to show on chain before it sends
-  another.
+  counted as sent. The watcher then waits ten minutes for it to show on chain before it challenges
+  another quote in the same checkpoint. Quotes in other checkpoints are still challenged.
 - While one challenge of a checkpoint is open, the other false quotes in that checkpoint wait. One
   upheld challenge strikes the checkpoint, so a second challenge of it is not needed.
-- When no checkpoint has covered a false quote for an hour, the watcher writes a warning to its
-  log. The quote cannot be challenged until a checkpoint covers it.
-- After the chain shows a challenge, the watcher follows it for an hour of the chain's time. If a
+- When no checkpoint has covered a quote outside the watcher's record for an hour, the watcher
+  writes a warning to its log. The quote cannot be challenged until a checkpoint covers it.
+- Once the chain shows a challenge, the watcher reads it at every poll while it is open. If a
   reorganisation of the chain undoes the challenge, the watcher pages the quote again and
   challenges it again.
-- A vote that ends without deciding the quote, inconclusive or closed, ends the watcher's work on
-  it. The watcher lets the quote go after an hour and does not challenge it again.
+- Once the vote has ended, the watcher lets the quote go, but no sooner than an hour after it first
+  saw the challenge. It does not challenge the quote again, whatever the outcome. The vote can end
+  inconclusive, or the challenge can close because another dispute struck the checkpoint.
 - The watcher lets a false quote go once a checkpoint that the vault holds over it is past its
   challenge window, whether or not the watcher agreed that checkpoint.
 - The watcher keeps the quotes that wait for their second check in `<data_dir>/quotes.json`. The

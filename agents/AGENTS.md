@@ -1462,7 +1462,7 @@ an index: load only the rule whose hint matches the current action.
   first (`checker/history.rs`); a suspect is covered only by a checkpoint whose seq, root and command prefix the
   watcher's judge found matching its copy (`Fields::Unauthenticated` counting), the judge's agreements and differing
   postings kept in `judged.json`, written within the judge's poll before `state.json`, for a day or until the
-  checkpoint settles (`quotes/judged.rs`, `checker/agreed.rs`, `judge.rs`), each suspect's course in `quotes.json`, and
+  checkpoint settles (`quotes/judged.rs`, `judge.rs`), each suspect's course in `quotes.json`, and
   a suspect let go once any checkpoint the store holds over it settles; one outside both, once the checked copy is
   read again at its seq (and again whenever the copy is checked afresh, `checker/copied.rs`), is false, and the false
   suspects of each market and source page one Critical `watch_quote_false` at every poll until each is challenged or
