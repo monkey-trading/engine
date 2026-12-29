@@ -16,6 +16,8 @@
 
 mod account;
 pub(crate) use account::{CloseOut, Context};
+mod filled;
+pub(crate) use filled::{Filled, FilledRoot, FilledRoots, FilledSet};
 mod walk;
 pub(crate) use walk::{CloseoutWalk, FilledCheck, Site};
 

@@ -64,7 +64,7 @@ fn a_catch_up_defers_at_the_boundary_its_count_reaches_the_horizon_in() {
         continuation = resumed.step(continuation, &input).expect("a unit").0;
     }
     let state = serde_json::to_vec(&resumed).expect("the engine encodes");
-    assert_eq!(resumed.witness_restore(&continuation, &state), Err(StepError::NoRestorePoint));
+    assert_eq!(resumed.witness_restore(&continuation, &state, &Default::default()), Err(StepError::NoRestorePoint));
 }
 
 #[test]
@@ -167,8 +167,8 @@ fn a_step_resumed_on_a_rebuilt_engine_takes_the_restore_points_state_held_to_its
     rebuilt.set_horizon(horizon);
     assert_eq!(rebuilt.step(continuation.clone(), &input).err(), Some(StepError::Unrestorable));
     let here = serde_json::to_vec(&rebuilt).unwrap();
-    assert_eq!(rebuilt.witness_restore(&continuation, &here), Err(StepError::WitnessMismatch));
-    rebuilt.witness_restore(&continuation, &init).expect("the state at INIT is the root's");
+    assert_eq!(rebuilt.witness_restore(&continuation, &here, &Default::default()), Err(StepError::WitnessMismatch));
+    rebuilt.witness_restore(&continuation, &init, &Default::default()).expect("the state at INIT is the root's");
     let (mut continuation, report) = rebuilt.step(continuation, &input).expect("the return");
     assert_eq!(report.restored, Some(0));
     assert_eq!(report.events, vec![Event::TraceHorizonRefused { horizon: horizon.units, boundary: None }]);
@@ -220,7 +220,7 @@ fn a_return_at_a_period_close_allocation_reads_no_weight() {
     rebuilt.restore_indexes();
     rebuilt.set_horizon(horizon);
     assert_eq!(rebuilt.step(continuation.clone(), &input).err(), Some(StepError::Unrestorable));
-    rebuilt.witness_restore(&continuation, &init).expect("the state at INIT is the root's");
+    rebuilt.witness_restore(&continuation, &init, &Default::default()).expect("the state at INIT is the root's");
     let (_, report) = rebuilt.step(continuation, &input).expect("the return");
     assert_eq!(report.restored, Some(0));
     assert_eq!(report.events, vec![Event::TraceHorizonRefused { horizon: horizon.units, boundary: None }]);

@@ -286,7 +286,7 @@ impl Engine {
     pub(crate) fn note_filled(&mut self, account: AccountId, cause: FillCause) {
         let closing_out = matches!(cause, FillCause::CloseOut | FillCause::WeekendCloseOut);
         if !closing_out && self.portfolio_rules().is_some() {
-            self.filled_accounts.insert(account);
+            self.filled_accounts.noted.insert(account);
         }
     }
 }

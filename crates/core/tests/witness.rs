@@ -1,9 +1,12 @@
 //! A micro-step's complete witness (`engine_core::witness`), from `V116`: every unit of a log runs from the witness of
 //! an honest side's list to the claim the whole engine reaches; padding the lists with genuine accounts before and after
-//! the ones listed, with addresses no account holds and with whole families gives the same claim; and a witness that
-//! leaves out any member it gives of a set its unit reads is refused or reaches the same claim.
+//! the ones listed, with addresses no account holds and with whole families gives the same claim; a witness that
+//! leaves out any member it gives of a set its unit reads is refused or reaches the same claim; and the accounts a
+//! command's fills touched prove from the parts of their trees the witness gives.
 
 mod common;
+#[path = "witness/filled.rs"]
+mod filled;
 #[path = "witness/forged.rs"]
 mod forged;
 

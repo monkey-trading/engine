@@ -36,6 +36,8 @@ mod closes;
 mod corporate;
 #[path = "mass_events_benchmark/custody.rs"]
 mod custody;
+#[path = "mass_events_benchmark/fills.rs"]
+mod fills;
 #[path = "mass_events_benchmark/migrations.rs"]
 mod migrations;
 #[path = "mass_events_benchmark/protocol.rs"]
@@ -53,6 +55,7 @@ fn every_mass_event_reads_only_as_its_kinds_classes_allow() {
     closeouts::mass_crash_measured();
     closeouts::mass_weekend_gap_start_measured();
     closeouts::mass_stress_level_change_measured();
+    fills::crash_fills_measured();
     corporate::mass_split_two_for_one_measured();
     corporate::mass_cash_dividend_measured();
     binaries::mass_binary_settlement_measured();
@@ -75,6 +78,7 @@ fn every_unit_of_every_mass_event_proves_from_its_witness() {
     closeouts::mass_crash_measured();
     closeouts::mass_weekend_gap_start_measured();
     closeouts::mass_stress_level_change_measured();
+    fills::crash_fills_measured();
     corporate::mass_split_two_for_one_measured();
     corporate::mass_cash_dividend_measured();
     binaries::mass_binary_settlement_measured();

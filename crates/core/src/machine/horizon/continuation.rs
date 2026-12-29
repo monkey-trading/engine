@@ -4,6 +4,7 @@
 
 use alloy_primitives::B256;
 
+use crate::closeout::{FilledRoot, FilledRoots};
 use crate::corporate::{Timeline, TimelineStage};
 use crate::machine::horizon::{Horizon, Restore, Slot, TAIL_UNITS_PER_FILLED_ACCOUNT, Verdict};
 use crate::machine::work::Task;
@@ -46,7 +47,7 @@ impl Continuation {
     /// Whether a boundary's point kept here would leave the room its deferral keeps below the horizon less its
     /// reserve: recorded at the guard's threshold or before it, the point's return, its room and the end fit.
     pub(crate) fn point_fits_here(&self, horizon: Horizon) -> bool {
-        let tail = (self.filled_accounts.len() as u64).saturating_mul(TAIL_UNITS_PER_FILLED_ACCOUNT);
+        let tail = self.filled_accounts.noted.count.saturating_mul(TAIL_UNITS_PER_FILLED_ACCOUNT);
         self.units.saturating_add(tail) <= horizon.guard_at()
     }
 
@@ -97,6 +98,11 @@ impl Continuation {
     /// stands on: none when the guard is not due, or the unit defers where it stands. A unit at a boundary's start
     /// first keeps its point there where there is room, as `Engine::step` does.
     pub(crate) fn next_return(&self, horizon: Horizon, here: B256, input: &CommandInput) -> Option<B256> {
+        self.next_return_point(horizon, here, input).map(|point| point.root)
+    }
+
+    /// The restore point `next_return` names the root of.
+    pub(crate) fn next_return_point(&self, horizon: Horizon, here: B256, input: &CommandInput) -> Option<Restore> {
         if !self.well_formed(input) {
             return None;
         }
@@ -107,16 +113,16 @@ impl Continuation {
         if !probe.guard_due(horizon) {
             return None;
         }
-        probe.return_point().map(|(point, _)| point.root)
+        probe.return_point().map(|(point, _)| point.clone())
     }
 
-    /// Takes up the restore point `point`, leaving the units and the guard as they are. No activation's migration is
-    /// under way at a restore point.
+    /// Takes up the restore point `point`, leaving the units and the guard as they are. No activation's migration or
+    /// check of the accounts a fill touched is under way at a restore point.
     pub(super) fn resume_from(&mut self, point: Restore) {
         self.digest = point.digest;
         self.stream = point.stream;
         self.program = point.program;
-        self.filled_accounts = point.filled_accounts;
+        self.filled_accounts = FilledRoots { noted: point.filled_accounts, checking: FilledRoot::default() };
         self.migration = None;
     }
 

@@ -92,7 +92,9 @@ fn waits_for(parent: &Task, child: &Task) -> bool {
         }
         (Task::Trigger(trigger), Task::LevelFire(_)) => matches!(trigger.stage, TriggerStage::Attached),
         (Task::Closeouts(_), Task::CloseOut(_)) => true,
-        (Task::FilledCheck(check), Task::CloseOut(_)) => check.at < check.accounts.len(),
+        (Task::FilledCheck(check), Task::CloseOut(close_out)) => {
+            check.at < check.count && check.after == Some(close_out.account)
+        }
         (Task::CloseOut(close_out), Task::Book(_)) => close_out.filling(),
         (Task::OrderFill(fill), Task::Book(_)) => fill.filling,
         (Task::Place(placing), Task::OrderFill(_) | Task::Resting(_) | Task::Trigger(_)) => placing.begun,
@@ -159,7 +161,7 @@ fn rests(task: &Task) -> bool {
         }
         Task::Resting(_) | Task::Closeouts(_) => true,
         Task::CloseOut(close_out) => !close_out.filling(),
-        Task::FilledCheck(check) => check.at <= check.accounts.len(),
+        Task::FilledCheck(check) => check.at <= check.count && check.after.is_some() == (check.at > 0),
         Task::Book(booking) => booking.booked.is_some(),
         Task::CloseAll(walk) => walk.at <= walk.req.closes.len(),
         Task::Oco(oco) => oco.at <= oco.ids.len(),

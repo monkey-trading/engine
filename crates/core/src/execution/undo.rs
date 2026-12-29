@@ -130,7 +130,7 @@ impl Engine {
             period_result: self.period_results.get(&standing).copied(),
             volume: self.volumes.get(&account).cloned(),
             reversed: self.reversed_deposits.get(&account).cloned(),
-            noted: self.filled_accounts.contains(&account),
+            noted: self.filled_accounts.noted.contains(account),
         }
     }
 
@@ -162,9 +162,9 @@ impl Engine {
         restore(&mut self.reversed_deposits, account, parts.reversed.clone());
         self.record_reversed(account);
         if parts.noted {
-            self.filled_accounts.insert(account);
+            self.filled_accounts.noted.insert(account);
         } else {
-            self.filled_accounts.remove(&account);
+            self.filled_accounts.noted.remove(account);
         }
         for kept in &parts.markets {
             let market = self.markets.get_mut(&kept.id).expect("listed when the order began");

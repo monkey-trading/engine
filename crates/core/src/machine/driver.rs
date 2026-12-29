@@ -66,6 +66,8 @@ impl Engine {
     /// - the unit returns to a restore point at which the bound kept no state, and none was witnessed
     /// - the unit allocates a MONKEY period close's weight the engine does not hold: an engine decoded during the close
     ///   holds none, and a micro-step's holds only the one its witness gives
+    /// - the unit runs a phase while the engine does not hold the accounts a fill touched as the continuation commits
+    ///   them: an engine decoded after a fill holds none
     pub fn step(
         &mut self,
         continuation: Continuation,
@@ -171,7 +173,10 @@ impl Engine {
                         restored: None,
                     }
                 }
-                None => self.compute(continuation, input),
+                None => {
+                    self.check_filled(continuation, mode)?;
+                    self.compute(continuation, input, mode)
+                }
             };
             report.restored = restored;
             return Ok(Unit::Ran(report));
@@ -200,7 +205,8 @@ impl Engine {
                 if !self.holds_next_weight(continuation) {
                     return Err(StepError::Unweighed);
                 }
-                self.compute(continuation, input)
+                self.check_filled(continuation, mode)?;
+                self.compute(continuation, input, mode)
             }
         }))
     }
@@ -235,6 +241,18 @@ impl Engine {
         next_weight_at(continuation)
             .filter(|at| *at < close.weights.len())
             .is_none_or(|at| self.emission_weights.get(at).is_some())
+    }
+
+    /// Holds the unit to the accounts a fill touched that the engine holds: those `continuation` commits, as the engine
+    /// that ran the command's units holds them or a micro-step's witness proved their parts; when counting, by their
+    /// counts alone (`Filled::committed`).
+    /// Error cases:
+    /// - the engine holds other accounts, as one decoded after a fill does
+    fn check_filled(&mut self, continuation: &Continuation, mode: Mode) -> Result<(), StepError> {
+        if self.filled_accounts.committed(mode) != continuation.filled_accounts {
+            return Err(StepError::Untouched);
+        }
+        Ok(())
     }
 
     /// Whether this engine's state is one `continuation`'s locals can belong to, for `cmd`: an activation under way only
@@ -343,10 +361,10 @@ impl Engine {
     }
 
     /// Runs one unit of the command's phase: restores what the continuation commits of the engine's transient
-    /// state, runs the unit, streams the events it released and puts up to 64 KiB of them into the digest.
-    fn compute(&mut self, continuation: &mut Continuation, input: &CommandInput) -> UnitReport {
+    /// state, runs the unit, streams the events it released, puts up to 64 KiB of them into the digest and commits
+    /// the accounts a fill touched by their trees' roots, or when counting by their counts.
+    fn compute(&mut self, continuation: &mut Continuation, input: &CommandInput, mode: Mode) -> UnitReport {
         let phase = continuation.program.phase();
-        self.filled_accounts = std::mem::take(&mut continuation.filled_accounts);
         self.migration = continuation.migration.take();
         let earlier = std::mem::take(&mut continuation.stream.earlier);
         let mut run = Run {
@@ -367,7 +385,7 @@ impl Engine {
         continuation.stream.earlier = earlier;
         released.iter().for_each(|event| continuation.stream.queue(event, input.bytes()));
         continuation.stream.absorb(&mut continuation.digest, input.bytes(), EVENT_BYTES_PER_UNIT);
-        continuation.filled_accounts = std::mem::take(&mut self.filled_accounts);
+        continuation.filled_accounts = self.filled_accounts.committed(mode);
         continuation.migration = self.migration.take();
         UnitReport { phase, drain: false, events: released, reads: UnitReads::default(), restored: None }
     }

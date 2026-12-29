@@ -63,8 +63,10 @@ fn a_continuation_whose_walks_carry_places_or_values_no_unit_takes_is_refused() 
         }),
         ("a check waiting on a close-out past its accounts", &|value| {
             value["program"]["frames"][0]["phase"] = "filled_check".into();
+            let root = format!("0x{}", "01".repeat(32));
+            value["filled_accounts"] = serde_json::json!({ "checking": { "root": root, "count": 1 } });
             value["program"]["work"] = serde_json::json!([
-                { "filled_check": { "accounts": [account], "at": u64::MAX, "level_bps": level } },
+                { "filled_check": { "count": 1, "at": u64::MAX, "after": account, "level_bps": level } },
                 { "close_out": { "account": account, "context": { "price": { "level_bps": level } } } },
             ]);
         }),
