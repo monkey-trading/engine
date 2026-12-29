@@ -8,48 +8,7 @@ use engine_core::machine::Horizon;
 
 #[test]
 fn a_passed_change_refused_at_the_horizon_is_held_while_the_change_behind_it_applies_and_sequencing_goes_on() {
-    // A log at the latest version, under the dev config's hybrid operator key, where the horizon guards.
-    let operator = dev_config().operator().unwrap();
-    let policy = Some(access::policy());
-    let (dir, clock) = staked_log_recording("vote-horizon", (Some(FRONTIER), policy.clone()), operator, |_| {});
-    let genesis = finished_genesis(&log_entries(&dir));
-    let (manifest, _) = watch::channel(Manifest::default());
-    let governance = Some(config(3_600_000));
-    let cfg = SequencerConfig {
-        clock: clock.clone(),
-        genesis,
-        operator,
-        governance,
-        access_policy: policy,
-        ..sequencer_config(&dir, manifest)
-    };
-    let (key, frames, alerts) =
-        (Arc::new(EnclaveKey::test_key()), broadcast::channel(16).0, mpsc::unbounded_channel().0);
-    let mut seq = Sequencer::recover(cfg, key, frames, alerts).unwrap();
-    seq.activate_protocol().unwrap();
-    seq.trust(sample_around(clock.as_ref())).unwrap();
-    assert_eq!(seq.engine.protocol_version(), ProtocolVersion::LATEST);
-    switch_on(&mut seq);
-    // A rotation set of one member whose admin key pairs with an ML-DSA-65 key, as the registry pairs them.
-    let member = SetMember {
-        candidate: AccountId([0xc1; 20]),
-        admin_key: AccountId([0xa1; 20]),
-        admin_pq_key_id: Some(B256::repeat_byte(0xa1)),
-        weight: TokenUnits(1),
-    };
-    let now = seq.engine.now();
-    let set = RegistryRotationSet {
-        set: 1,
-        epoch: 1,
-        effective_at: now,
-        quorum: true,
-        members: vec![member],
-        block: 11,
-        chain_ref: "0x01:1".to_owned(),
-        input: None,
-    };
-    let events = seq.sequence(Command::AdoptRotationSet(set)).unwrap().expect("admitted");
-    assert!(matches!(events.last(), Some(Event::RotationSetAdopted { .. })), "{events:?}");
+    let (mut seq, dir, clock) = governed_at_latest("vote-horizon", Some(access::policy()));
     // Clients holding BTC, whose close-out check the first change's raised bands walk, one a unit; none holds ETH.
     sequenced(&mut seq, prices(BTC, "100000", clock.now_ms()));
     for seed in 1..=8 {
@@ -110,4 +69,50 @@ fn a_passed_change_refused_at_the_horizon_is_held_while_the_change_behind_it_app
     let before = applied(&written);
     seq.sequence(Command::Tick).unwrap().expect("admitted");
     assert_eq!(applied(&log_entries_flushed(&mut seq, &dir)), before);
+}
+
+/// A sequencer on a log at the latest version, under the dev config's hybrid operator key, with rotation on and a
+/// rotation set of one member in effect, so votes govern.
+pub(super) fn governed_at_latest(name: &str, policy: Option<AccessPolicy>) -> (Sequencer, PathBuf, Arc<TestClock>) {
+    let operator = dev_config().operator().unwrap();
+    let (dir, clock) = staked_log_recording(name, (Some(FRONTIER), policy.clone()), operator, |_| {});
+    let genesis = finished_genesis(&log_entries(&dir));
+    let (manifest, _) = watch::channel(Manifest::default());
+    let governance = Some(config(3_600_000));
+    let cfg = SequencerConfig {
+        clock: clock.clone(),
+        genesis,
+        operator,
+        governance,
+        access_policy: policy,
+        ..sequencer_config(&dir, manifest)
+    };
+    let (key, frames, alerts) =
+        (Arc::new(EnclaveKey::test_key()), broadcast::channel(16).0, mpsc::unbounded_channel().0);
+    let mut seq = Sequencer::recover(cfg, key, frames, alerts).unwrap();
+    seq.activate_protocol().unwrap();
+    seq.trust(sample_around(clock.as_ref())).unwrap();
+    assert_eq!(seq.engine.protocol_version(), ProtocolVersion::LATEST);
+    switch_on(&mut seq);
+    // A rotation set of one member whose admin key pairs with an ML-DSA-65 key, as the registry pairs them.
+    let member = SetMember {
+        candidate: AccountId([0xc1; 20]),
+        admin_key: AccountId([0xa1; 20]),
+        admin_pq_key_id: Some(B256::repeat_byte(0xa1)),
+        weight: TokenUnits(1),
+    };
+    let now = seq.engine.now();
+    let set = RegistryRotationSet {
+        set: 1,
+        epoch: 1,
+        effective_at: now,
+        quorum: true,
+        members: vec![member],
+        block: 11,
+        chain_ref: "0x01:1".to_owned(),
+        input: None,
+    };
+    let events = seq.sequence(Command::AdoptRotationSet(set)).unwrap().expect("admitted");
+    assert!(matches!(events.last(), Some(Event::RotationSetAdopted { .. })), "{events:?}");
+    (seq, dir, clock)
 }
