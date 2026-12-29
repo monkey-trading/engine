@@ -13,8 +13,9 @@
 //! (`mass_frontier_advance_units` and `mass_credit_units`) unit by unit, as a replay dispute dissects them, holding each
 //! unit of their walks to every listed market and `UNIT_READS` entries of reads. `mass_crash_triggered_units` runs a
 //! crash that fills every account's resting orders, unit by unit, on four books of up to `MASS_ACCOUNTS` accounts. It
-//! holds the average time of a unit of the crash's prices phase steady across the four books. Run in a quiet CPU
-//! window:
+//! holds the average time of a unit of the crash's prices phase steady across the four books.
+//! `mass_reopening_units` does the same for a market's reopening from its pre-open window, on four books of up to
+//! half `MASS_ACCOUNTS` accounts. Run in a quiet CPU window:
 //! `cargo test -p engine-core --test mass_events_benchmark --locked -- --ignored --nocapture --test-threads=1 mass_`
 //! (`MASS_ACCOUNTS` runs a smaller book, `MASS_ORDERS` fewer resting orders in the tier-limit re-key books,
 //! `MASS_BINARY_HOLDINGS` other holdings in the binary settlement, `MASS_RECEIPTS` other receipts above the frontier).
@@ -45,6 +46,8 @@ mod fills;
 mod migrations;
 #[path = "mass_events_benchmark/protocol.rs"]
 mod protocol;
+#[path = "mass_events_benchmark/reopening.rs"]
+mod reopening;
 #[path = "mass_events_benchmark/triggered.rs"]
 mod triggered;
 
@@ -61,6 +64,7 @@ fn every_mass_event_reads_only_as_its_kinds_classes_allow() {
     closeouts::mass_weekend_gap_start_measured();
     closeouts::mass_stress_level_change_measured();
     fills::crash_fills_measured();
+    reopening::mass_reopening_measured();
     corporate::mass_split_two_for_one_measured();
     corporate::mass_cash_dividend_measured();
     binaries::mass_binary_settlement_measured();
@@ -84,6 +88,7 @@ fn every_unit_of_every_mass_event_proves_from_its_witness() {
     closeouts::mass_weekend_gap_start_measured();
     closeouts::mass_stress_level_change_measured();
     fills::crash_fills_measured();
+    reopening::mass_reopening_measured();
     corporate::mass_split_two_for_one_measured();
     corporate::mass_cash_dividend_measured();
     binaries::mass_binary_settlement_measured();
