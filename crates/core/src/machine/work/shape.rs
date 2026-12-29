@@ -138,7 +138,7 @@ fn waits_for(parent: &Task, child: &Task) -> bool {
             rollover.stage == RolloverStage::Closeouts && matches!(walk.site, Site::All)
         }
         (Task::Reopen(reopening), child) => {
-            let rest = reopening.orders.iter().filter(|(_, _, reduce_only)| !reduce_only).count();
+            let rest = reopening.unreduced();
             let in_round = || reopening.round.as_ref().is_some_and(|round| round.at < round.due.len());
             match (&reopening.awaiting, child) {
                 (Some(Awaiting::MarketOrder { close: true, .. }), Task::OrderFill(_)) => in_round(),
@@ -173,7 +173,7 @@ fn rests(task: &Task) -> bool {
                 && (walk.debt.is_none() || settling && walk.priced.len() == walk.req.legs.len())
         }
         Task::Reopen(reopening) => {
-            let rest = reopening.orders.iter().filter(|(_, _, reduce_only)| !reduce_only).count();
+            let rest = reopening.unreduced();
             let round_fits = reopening
                 .round
                 .as_ref()

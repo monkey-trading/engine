@@ -18,6 +18,7 @@ use crate::event::{CancelReason, Event, Events, Reject};
 use crate::execution::{OrderFill, OrderTrigger, PriceGuard};
 use crate::levels::{FillCause, LevelFire};
 use crate::machine::work::{Outcome, Step, Task};
+use crate::pre_open::place::RestPlace;
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MarketId, OrderId};
 
@@ -56,6 +57,9 @@ pub(crate) struct Reopening {
     /// What the task it called is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) awaiting: Option<Awaiting>,
+    /// What the reopening stores of its order list between units (`RestPlace`), which its encoding leaves out.
+    #[serde(skip)]
+    pub(super) place: RestPlace,
 }
 
 /// Where a reopening is.
@@ -122,15 +126,8 @@ impl Reopening {
             rest_level: 0,
             round: None,
             awaiting: None,
+            place: RestPlace::counted(),
         })
-    }
-
-    /// The orders the reopening fills that are not reduce-only, in order id order.
-    fn rest(&self) -> impl Iterator<Item = (OrderId, AccountId)> + '_ {
-        self.orders
-            .iter()
-            .filter(|(_, _, reduce_only)| !reduce_only)
-            .map(|(order_id, account, _)| (*order_id, *account))
     }
 }
 
@@ -173,6 +170,7 @@ impl Engine {
         stepping: bool,
     ) -> Step {
         let market = task.market;
+        task.count_unreduced();
         if let Some(awaiting) = task.awaiting.take() {
             return self.reopening_resumed(task, awaiting, outcome, events);
         }
@@ -182,7 +180,7 @@ impl Engine {
             events.push(Event::MarketReopened { market, index: mid });
             task.mid = Some(mid);
             if !stepping {
-                task.orders = self.reopening_orders(market, mid);
+                task.set_orders(self.reopening_orders(market, mid));
                 self.close_first(task);
             }
             return Step::Yield;
@@ -191,7 +189,7 @@ impl Engine {
             ReopenStage::Orders => {
                 let after = task.orders.last().map(|(order_id, _, _)| *order_id);
                 match self.next_reopening_order(market, mid, after) {
-                    Some(order) => task.orders.push(order),
+                    Some(order) => task.push_order(order),
                     None => {
                         if let Some(indexes) = self.hot_indexes.as_mut() {
                             indexes.end_walk();
@@ -203,7 +201,7 @@ impl Engine {
             }
             ReopenStage::Closes { then_rest } => self.step_closes(task, mid, then_rest, events, stepping),
             ReopenStage::Rest => {
-                let Some((order_id, account)) = task.rest().nth(task.rest_at) else {
+                let Some((order_id, account)) = task.next_rest() else {
                     task.stage = ReopenStage::Closes { then_rest: false };
                     return Step::Yield;
                 };

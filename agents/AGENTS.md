@@ -3107,6 +3107,8 @@ Run from the repo root:
   --nocapture --test-threads=1`. The same `mass_` command also runs `mass_crash_triggered_units`
   (`mass_events_benchmark/triggered.rs`). It runs a crash that fills every account's resting orders, unit by unit, on
   four books of up to 100k accounts. It holds the average time of a unit steady across the four books.
+  `mass_reopening_units` (`mass_events_benchmark/reopening.rs`) does the same for US100's reopening after its daily
+  break, on four books of up to 50k accounts.
 - Property tests: `cargo test -p engine-core --test invariants`
 - Production genesis and its calendars: `cargo test -p engine-node --test production_genesis`
 - Production node template: `cargo test -p engine-node --test production_node_template`
