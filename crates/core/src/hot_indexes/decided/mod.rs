@@ -1,4 +1,4 @@
-//! The check that an index built from the accounts a micro-step's witness gives is complete for a market.
+//! This module checks that an index built from the accounts a micro-step's witness gives is complete for a market.
 //!
 //! A witness may give an account in part (`witness::entries`). Such an account's entries at a market are then given
 //! only where the unit reads them. Several indexes are built from the accounts given: a market's holders, a strike's

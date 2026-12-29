@@ -212,6 +212,7 @@ impl<'a> Builder<'a> {
     /// - A read of every entry of a kind gives the whole account.
     /// - A read of an account's pending markouts gives all of them.
     /// - A read of a market's resting orders gives every account's orders.
+    /// - A read of an index built from the accounts at a market decides every account's entries there.
     fn name_reads(&self, keep: &mut Keep, whole: &BTreeSet<AccountId>, reads: Vec<ProbedRead>) {
         for read in reads {
             match read {

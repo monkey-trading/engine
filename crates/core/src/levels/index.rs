@@ -162,7 +162,8 @@ impl Engine {
         let held: Vec<(AccountId, MarketId)> = self
             .accounts
             .iter()
-            // A step's witness gives each account's levels in the markets it gives (`account::Held`).
+            // A step's witness gives an account's levels where its unit reads them, and at each market whose level
+            // index it reads (`account::Held`, `Engine::require_decided`).
             .flat_map(|(account, acct)| acct.levels.given().map(|(market, _)| (*account, *market)))
             .collect();
         held.into_iter().for_each(|(account, market)| self.key_levels(account, market));

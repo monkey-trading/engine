@@ -58,8 +58,9 @@ pub(crate) struct Left<K> {
 pub(crate) struct Probe(Arc<Mutex<BTreeSet<ProbedRead>>>);
 
 /// One read that a trial records: the account, the kind of entry and the entry's key. A key of `None` means a read of
-/// every entry of that kind. An account of `None` means a read of a market's resting orders, which needs every
-/// account's orders.
+/// every entry of that kind. An account of `None` with a key is a read of an index built from the accounts at the
+/// market the key names (`Engine::require_decided`). An account of `None` with no key is a read of a market's
+/// resting orders, which needs every account's orders.
 pub(crate) type ProbedRead = (Option<AccountId>, EntryKind, Option<u64>);
 
 impl PartialEq for Probe {

@@ -48,8 +48,8 @@ pub enum Missing {
     /// The orders of an account the witness left out, which a read of a market's resting orders needs
     /// (`hot_indexes::triggers`).
     Orders,
-    /// A market whose index built from the accounts given a step read while an account given in part may hold an
-    /// entry there that the witness left out (`Engine::require_decided`).
+    /// A step read a market's index built from the accounts given, while an account given in part may hold an entry
+    /// there that the witness left out (`Engine::require_decided`).
     Undecided(crate::types::MarketId),
 }
 

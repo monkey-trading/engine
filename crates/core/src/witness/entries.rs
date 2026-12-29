@@ -146,8 +146,9 @@ fn absent<K: Ord + Copy, V>(held: &Held<K, V>) -> impl Iterator<Item = K> + '_ {
     held.left().into_iter().flat_map(|left| left.absent.iter().copied())
 }
 
-/// The account `id` as a witness gives it under `keep`, with what it leaves out: whole, or its entries at each market
-/// given and those `keep` names, with the keys of each kind proven absent among those.
+/// Returns the account `id` as a witness gives it under `keep`, with what it leaves out. The account is given whole,
+/// or with its entries at each market that `keep.decided` names and those that `keep` names by key. The keys among
+/// those at which the account holds no entry are proven absent.
 pub(super) fn given(engine: &Engine, keep: &Keep, id: AccountId) -> Option<(Account, Option<LeftEntries>)> {
     let acct = (*engine.accounts).get(&id)?;
     if keep.whole_accounts.contains(&id) {
@@ -162,8 +163,9 @@ pub(super) fn given(engine: &Engine, keep: &Keep, id: AccountId) -> Option<(Acco
     };
     let mut left = LeftEntries::default();
     // A position's open time and levels have leaves of their own, which a root writes beside the position's leaf. The
-    // witness therefore decides them at every market where it decides the position.
-    let position_markets = at(EntryKind::Position);
+    // witness therefore decides the position, its open time and its levels together, wherever it decides any of them.
+    let position_markets: BTreeSet<MarketId> =
+        [EntryKind::Position, EntryKind::OpenTime, EntryKind::Levels].into_iter().flat_map(at).collect();
     let beside = |kind: EntryKind| -> BTreeSet<MarketId> { at(kind).union(&position_markets).copied().collect() };
     let positions = pick(EntryKind::Position, position_markets.clone(), &acct.positions, &mut left.absent);
     let binaries = pick(EntryKind::Bet, at(EntryKind::Bet), &acct.binaries, &mut left.absent);

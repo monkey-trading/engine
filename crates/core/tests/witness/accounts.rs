@@ -75,7 +75,7 @@ fn an_account_a_unit_reads_none_of_is_given_without_its_entries_and_forging_what
 /// accounts at a market ends the step naming what it read. The builder's trial finds each, and every unit then proves
 /// from the witness it builds.
 #[test]
-fn a_unit_that_reads_an_entry_left_out_ends_naming_it_and_one_reading_a_book_needs_every_order() {
+fn a_unit_that_reads_an_entry_a_book_or_an_index_left_out_ends_naming_it() {
     let (h, _) = family_session(ProtocolVersion::LATEST);
     let (mut entries, mut books, mut indexes, mut part) = (0, 0, 0, 0);
     prove_log(&h.log, |unit| {
@@ -112,6 +112,23 @@ fn a_witness_leaving_an_entry_undecided_where_a_unit_reads_an_index_ends_the_ste
     let mut ended = std::collections::BTreeSet::new();
     prove_log(&h.log, |unit| ended.extend(crate::common::forge::undecided_forgeries(unit)));
     assert!(ended.contains(&BTC), "the markets whose index a unit read with an entry undecided: {ended:?}");
+}
+
+/// An order that names levels is checked against the account's levels in its market before the distance of its trail.
+/// A rejected order whose check reads the levels, and not the position they belong to, proves from a witness that
+/// gives the position beside them (`witness::entries`).
+#[test]
+fn a_rejected_order_that_reads_an_accounts_levels_proves_to_the_whole_replays_claim() {
+    let (mut h, owner) = family_session(ProtocolVersion::LATEST);
+    let client = Client::new(1);
+    open_with(&mut h, &client, BTC, Side::Sell, "0.02", "99000", trailing(None, Some(100)));
+    assert!(h.engine.accounts()[&owner].levels.contains_key(&BTC), "the owner trails BTC");
+    let limit = engine_core::command::OrderKind::Limit { price: common::f("50000") };
+    let events =
+        common::levels::order_with(&mut h, &client, BTC, Side::Buy, "0.01", limit, false, trailing(None, Some(5001)));
+    assert!(!events.iter().any(|e| matches!(e, engine_core::event::Event::OrderAccepted { .. })), "{events:?}");
+    let proved = prove_log(&h.log, |_| {});
+    assert!(proved.sparse > 0, "{proved:?}");
 }
 
 /// An account that rests an order cancels an order id that another account holds, which the engine rejects. The
