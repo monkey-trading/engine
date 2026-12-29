@@ -2630,8 +2630,10 @@ stop was set. The peaks hold those prices for the market's stops. The market's l
 stops that the peaks cover.
 
 The second is the pending markouts of accounts that no list names. The third is the part of the
-tree of a command's touched accounts that lies off the paths to the accounts that the step reads. If
-a step reads an entry that the witness left out, the step ends without a result.
+tree of a command's touched accounts that lies off the paths to the accounts that the step reads. The
+touched accounts are the accounts that the command's fills touched, and
+[The checks after fills and the markout pass](#the-checks-after-fills-and-the-markout-pass) defines
+their tree. If a step reads an entry that the witness left out, the step ends without a result.
 
 The witness proves each part against the claim's root. It gives the part of the state tree on the
 paths from the root to each key that the step reads or writes. It gives each subtree off those paths
@@ -2651,10 +2653,11 @@ restore point, that step runs on the state saved there. Its witness therefore pr
 against the root saved with the restore point. The claim's continuation holds that root, so the
 witness cannot choose it.
 
-One part of a witness is proven against the claim's continuation rather than a root. A step that
-allocates a reward period's MONKEY takes one account's weight from its witness. The witness proves
-that weight against the tree of weights that the continuation commits to, as the allocation below
-describes.
+Two parts of a witness are proven against what the claim's continuation commits to, not against a
+root. The first is the part of the tree of the touched accounts, which the witness proves against the
+root that the claim holds. The second is one account's weight, which a step that allocates a reward
+period's MONKEY takes from its witness. The witness proves it against the tree of weights that the
+continuation commits to.
 
 Every entry that a witness gives must be covered by a leaf under the root. A position and a bet
 share one kind of leaf, and the account leaf counts them together. A step therefore rejects a
