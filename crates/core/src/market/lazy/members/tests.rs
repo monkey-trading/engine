@@ -7,6 +7,7 @@ use super::*;
 use crate::binary::BinarySpec;
 use crate::common::{BTC, Harness, guaranteed};
 use crate::futures::FuturesContract;
+use crate::guaranteed_stop::GuaranteedStopSpec;
 use crate::knock_out::{KnockOutDirection, KnockOutSpec};
 use crate::market::{LazySpec, ListedSource, MarketSpec};
 use crate::options::{OptionKind, OptionSpec};
@@ -20,6 +21,7 @@ fn every_member_read_from_a_spec_s_json_is_the_spec_s() {
         let anchor = alone(&json).unwrap_or_else(|| panic!("{}: its JSON is its alone", spec.symbol));
         assert_eq!(first(&json, "schedule").as_ref(), Some(&spec.schedule), "{}", spec.symbol);
         assert_eq!(first(&json, "price_rules").as_ref(), Some(&spec.price_rules), "{}", spec.symbol);
+        assert_eq!(first(&json, "spread_tiers").as_ref(), Some(&spec.spread_tiers), "{}", spec.symbol);
         assert_eq!(first(&json, "financing").as_ref(), Some(&spec.financing), "{}", spec.symbol);
         let contracts = match last::<Vec<FuturesContract>>(&json, anchor, "contracts") {
             Read::Found(contracts) => contracts,
@@ -28,7 +30,15 @@ fn every_member_read_from_a_spec_s_json_is_the_spec_s() {
         };
         assert_eq!(contracts, spec.contracts, "{}", spec.symbol);
         let knock_out = last::<KnockOutSpec>(&json, anchor, "knock_out");
-        assert_eq!(knock_out, spec.knock_out.map_or_else(|| no_knock_out(&spec), Read::Found), "{}", spec.symbol);
+        assert_eq!(
+            knock_out,
+            spec.knock_out.map_or_else(|| absent(&spec, "knock_out"), Read::Found),
+            "{}",
+            spec.symbol
+        );
+        let stop = last::<GuaranteedStopSpec>(&json, anchor, "guaranteed_stop");
+        let no_stop = || absent(&spec, "guaranteed_stop");
+        assert_eq!(stop, spec.guaranteed_stop.map_or_else(no_stop, Read::Found), "{}", spec.symbol);
         let option = last::<IgnoredAny>(&json, anchor, "option");
         assert_eq!(matches!(option, Read::Found(_)), spec.option.is_some(), "{}", spec.symbol);
         let binary = binary_member(&json, anchor).map(<[u8]>::to_vec);
@@ -115,11 +125,16 @@ fn contracts_a_source_maps_by_a_member_s_name_stand_in_for_no_member() {
                 assert_eq!(ended.downcast_ref::<Missing>(), Some(&Missing::Value));
             };
             ends(&|lazy| _ = lazy.schedule());
+            ends(&|lazy| _ = lazy.price_rules());
+            ends(&|lazy| _ = lazy.spread_tiers());
+            ends(&|lazy| _ = lazy.financing());
             ends(&|lazy| _ = lazy.contracts());
             ends(&|lazy| _ = lazy.knock_out());
+            ends(&|lazy| _ = lazy.guaranteed_stop());
             ends(&|lazy| _ = lazy.option());
             ends(&|lazy| _ = lazy.derived_mark());
             ends(&|lazy| _ = lazy.binary_underlying());
+            ends(&|lazy| _ = lazy.binary());
             continue;
         };
         assert_eq!(&json[anchor..anchor + ANCHOR.len()], ANCHOR);
@@ -175,8 +190,10 @@ fn json_that_is_no_spec_s_reads_no_member() {
 
 // ── Helpers ──
 
-/// Returns the harness's specs and several variants of BTC. The variants are a futures market, a knock-out market, an
-/// option series, a binary, and a spec that writes every member a binary's spec can write.
+/// Returns the harness's specs and these variants of BTC:
+/// - a futures market, a knock-out market and an option series;
+/// - a market that offers guaranteed stops;
+/// - a binary, and a spec that writes every member that a binary's spec can write.
 fn specs() -> Vec<MarketSpec> {
     let h = Harness::new();
     let mut specs: Vec<MarketSpec> = h.engine.markets.values().map(|market| (*market.spec).clone()).collect();
@@ -186,6 +203,12 @@ fn specs() -> Vec<MarketSpec> {
     let knock_out = KnockOutSpec { direction: KnockOutDirection::Bear, underlying: BTC };
     specs.push(MarketSpec { id: 900, symbol: "BTC-BEAR".into(), knock_out: Some(knock_out), ..btc.clone() });
     specs.push(MarketSpec { id: 901, symbol: "BTC-C".into(), option: Some(option()), ..btc.clone() });
+    specs.push(MarketSpec {
+        id: 905,
+        symbol: "BTC-G".into(),
+        guaranteed_stop: Some(guaranteed::SPEC_V102),
+        ..btc.clone()
+    });
     specs.push(MarketSpec { id: 902, symbol: "BTC-B".into(), binary: Some(binary()), ..btc });
     // A binary's spec lists no sources, so its binary is its last member.
     specs.push(MarketSpec { sources: Vec::new(), ..every_member() });
@@ -248,11 +271,16 @@ fn binary() -> BinarySpec {
     }
 }
 
-/// Returns what `last` gives for the knock-out link when `spec` has no link. `last` stops at the next member that the
-/// spec writes, or at the spec's end.
-fn no_knock_out(spec: &MarketSpec) -> Read<KnockOutSpec> {
-    let named =
-        [("option", spec.option.is_some()), ("binary", spec.binary.is_some()), ("sources", !spec.sources.is_empty())];
-    let next = named.into_iter().find(|(_, named)| *named);
-    Read::Absent(next.map(|(name, _)| name))
+/// Returns what `last` gives for the member `name` when `spec` does not write it. `last` stops at the next member in
+/// `LAST` that the spec writes, or at the spec's end.
+fn absent<T>(spec: &MarketSpec, name: &str) -> Read<T> {
+    let written = [
+        ("knock_out", spec.knock_out.is_some()),
+        ("option", spec.option.is_some()),
+        ("binary", spec.binary.is_some()),
+        ("sources", !spec.sources.is_empty()),
+    ];
+    let rank = |member: &str| LAST.iter().position(|last| *last == member).expect("a last member");
+    let next = written.into_iter().find(|(member, written)| *written && rank(member) > rank(name));
+    Read::Absent(next.map(|(member, _)| member))
 }
