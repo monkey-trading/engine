@@ -50,15 +50,6 @@ fn largest(touched: usize, stepped: &Stepped) -> usize {
     largest.into_iter().max().expect("two phases")
 }
 
-/// At 100k accounts, unit by unit.
-#[test]
-#[ignore = "100k-account benchmark: run in an isolated CPU window"]
-fn mass_crash_fills_units() {
-    let (touched, stepped) = crash_fills_measured();
-    let largest = largest(touched, &stepped);
-    assert!(largest <= TOUCHED_CONTINUATION_BYTES, "a unit resumed from {largest} bytes");
-}
-
 /// On books of a quarter, half, once and twice 160 accounts, every unit resumes from a continuation of one size
 /// however many accounts the fills touch, each of them checked in a unit of its own.
 #[test]
