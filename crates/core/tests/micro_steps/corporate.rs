@@ -112,7 +112,7 @@ fn a_continuation_whose_timeline_walks_no_unit_resumes_from_is_refused() {
     ];
     refused(&mut engine, &input, &taken, &cases);
     let level = engine.params().expect("set").closeout_level_bps;
-    let check = serde_json::json!({ "filled_check": { "accounts": [], "at": 0, "level_bps": level } });
+    let check = serde_json::json!({ "filled_check": { "count": 0, "level_bps": level } });
     let cases: [Case; 1] = [("a filled-account check under a timeline not deferred", &|value| {
         value["program"]["work"].as_array_mut().expect("work").push(check.clone())
     })];

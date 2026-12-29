@@ -386,7 +386,7 @@ fn a_witness_that_repeats_a_binary_underlyings_launch_terms_is_refused() {
 type Sections = (Value, Value, Vec<u8>, Vec<u8>);
 
 /// A witness's sections (`Sections`).
-fn sections(witness: &Witness) -> Sections {
+pub(super) fn sections(witness: &Witness) -> Sections {
     let bytes = witness.encode();
     let len = |at: usize| usize::try_from(u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())).unwrap();
     let header_end = 8 + len(0);
@@ -398,7 +398,7 @@ fn sections(witness: &Witness) -> Sections {
 }
 
 /// The witness whose sections are `header`, `engine`, `markets` and `part`.
-fn joined(header: &Value, engine: &Value, markets: &[u8], part: &[u8]) -> Witness {
+pub(super) fn joined(header: &Value, engine: &Value, markets: &[u8], part: &[u8]) -> Witness {
     let mut bytes = Vec::new();
     for json in [header, engine] {
         let text = serde_json::to_vec(json).unwrap();
@@ -412,7 +412,7 @@ fn joined(header: &Value, engine: &Value, markets: &[u8], part: &[u8]) -> Witnes
 }
 
 /// `part` with its first leaf's value changed.
-fn altered(part: &Part) -> Part {
+pub(super) fn altered(part: &Part) -> Part {
     match part {
         Part::Leaf { key, value } => Part::Leaf { key: *key, value: B256::from(value.0.map(|byte| !byte)) },
         Part::Branch(left, right) if contains_leaf(left) => Part::Branch(Box::new(altered(left)), right.clone()),

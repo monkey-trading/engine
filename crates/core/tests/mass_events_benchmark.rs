@@ -9,9 +9,10 @@
 //! scaled to the runner and run once more when it breaks it (`common::rerun`), except an activation and the
 //! first price after a relisting, which the owner accepted above it (#904) and which are only reported. The `_units`
 //! cases run the staking epoch close, the notes' accrual, a `SetParams`' toxicity history clamp, the first binary
-//! settlement `Tick`, and over 100,000 receipts a finalised frontier's advance and a credit past a gap
-//! (`mass_frontier_advance_units` and `mass_credit_units`) unit by unit, as a replay dispute dissects them, holding each
-//! unit of their walks to every listed market and `UNIT_READS` entries of reads. Run in a quiet CPU window:
+//! settlement `Tick`, a crash whose fills touch every account (`mass_crash_fills_units`), and over 100,000 receipts a
+//! finalised frontier's advance and a credit past a gap (`mass_frontier_advance_units` and `mass_credit_units`) unit by
+//! unit, as a replay dispute dissects them, holding each unit of their walks to every listed market and `UNIT_READS`
+//! entries of reads. Run in a quiet CPU window:
 //! `cargo test -p engine-core --test mass_events_benchmark --locked -- --ignored --nocapture --test-threads=1 mass_`
 //! (`MASS_ACCOUNTS` runs a smaller book, `MASS_ORDERS` fewer resting orders in the tier-limit re-key books,
 //! `MASS_BINARY_HOLDINGS` other holdings in the binary settlement, `MASS_RECEIPTS` other receipts above the frontier).
@@ -36,6 +37,8 @@ mod closes;
 mod corporate;
 #[path = "mass_events_benchmark/custody.rs"]
 mod custody;
+#[path = "mass_events_benchmark/fills.rs"]
+mod fills;
 #[path = "mass_events_benchmark/migrations.rs"]
 mod migrations;
 #[path = "mass_events_benchmark/protocol.rs"]
@@ -53,6 +56,7 @@ fn every_mass_event_reads_only_as_its_kinds_classes_allow() {
     closeouts::mass_crash_measured();
     closeouts::mass_weekend_gap_start_measured();
     closeouts::mass_stress_level_change_measured();
+    fills::crash_fills_measured();
     corporate::mass_split_two_for_one_measured();
     corporate::mass_cash_dividend_measured();
     binaries::mass_binary_settlement_measured();
@@ -75,6 +79,7 @@ fn every_unit_of_every_mass_event_proves_from_its_witness() {
     closeouts::mass_crash_measured();
     closeouts::mass_weekend_gap_start_measured();
     closeouts::mass_stress_level_change_measured();
+    fills::crash_fills_measured();
     corporate::mass_split_two_for_one_measured();
     corporate::mass_cash_dividend_measured();
     binaries::mass_binary_settlement_measured();

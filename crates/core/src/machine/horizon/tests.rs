@@ -97,11 +97,35 @@ fn a_boundary_point_keeps_room_for_the_filled_accounts_a_deferral_checks() {
     assert_eq!(returning.verdict(), (Verdict::Defer { boundary: 4 }, true));
     let (restored, refusal) = engine.return_to_restore_point(&mut returning, &input, false).expect("the state is kept");
     assert_eq!((restored, refusal), (Some(kept.stream.events), None));
-    assert_eq!(returning.filled_accounts, kept.filled_accounts);
+    assert_eq!(
+        (returning.filled_accounts.noted, returning.filled_accounts.checking),
+        (kept.filled_accounts, FilledRoot::default())
+    );
     let Some(Task::Timeline(timeline)) = returning.program.work.tasks.first() else {
         panic!("at the point's timeline")
     };
     assert_eq!((timeline.started, timeline.defer_at), (3, Some(4)));
+}
+
+#[test]
+fn a_restore_point_whose_touched_accounts_root_is_not_a_set_s_is_refused_alone() {
+    let horizon = Horizon { units: 1 << 20, reserve: 1 << 8 };
+    let engine = &mut Engine { horizon, ..Engine::default() };
+    let input = CommandInput::new(Sequenced { seq: 0, ts: 0, cmd: Command::Tick }, None);
+    let mut continuation = at_boundary(&input, 3, 2);
+    engine.keep_boundary(&mut continuation, Mode::Count, &input, None);
+    let guard = continuation.guard.as_ref().expect("on");
+    let point = guard.boundary.clone().expect("kept");
+    assert!(point.well_formed(Phase::Timeline), "the point as kept");
+    // Its count and room kept, its root the empty tree's.
+    let mut empty_root = point.clone();
+    empty_root.filled_accounts.root = crate::merkle::EMPTY;
+    assert!(!empty_root.well_formed(Phase::Timeline), "two accounts at the empty tree's root");
+    // INIT's point holds no account, its room none, at a root other than the empty tree's.
+    let mut init = guard.init.clone();
+    assert!(init.well_formed(Phase::Begin), "INIT as opened");
+    init.filled_accounts.root = B256::with_last_byte(7);
+    assert!(!init.well_formed(Phase::Begin), "no account at another root");
 }
 
 #[test]
@@ -172,6 +196,6 @@ fn at_boundary(input: &CommandInput, started: u64, filled: u8) -> Continuation {
     let stage = TimelineStage::Next { at: 50, due: Vec::new() };
     let timeline = Timeline { target: 100, walked: started, stage, started, first: Some(7), defer_at: None };
     continuation.program.work.tasks = vec![Task::Timeline(timeline)];
-    continuation.filled_accounts = (1..=filled).map(|n| AccountId([n; 20])).collect();
+    continuation.filled_accounts.noted = FilledSet::of((1..=filled).map(|n| AccountId([n; 20])).collect()).root();
     continuation
 }

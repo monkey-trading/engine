@@ -2624,13 +2624,14 @@ An action is removed once it applies. A dividend that fails is also removed. A s
 stays pending, and its holders keep their leaves. A step that reads all of an action's holders at
 once rejects a witness that gives fewer holders than the action's leaf counts.
 
-A witness may leave out two kinds of entry that a step does not read. The first is a market's
+A witness may leave out three kinds of entry that a step does not read. The first is a market's
 trailing-stop peaks. A trailing stop follows the best price that the market has reached since the
 stop was set. The peaks hold those prices for the market's stops. The market's leaf still counts the
 stops that the peaks cover.
 
-The second is the pending markouts of accounts that no list names. If a step reads an entry that the
-witness left out, the step ends without a result.
+The second is the pending markouts of accounts that no list names. The third is the part of the
+tree of a command's touched accounts that lies off the paths to the accounts that the step reads. If
+a step reads an entry that the witness left out, the step ends without a result.
 
 The witness proves each part against the claim's root. It gives the part of the state tree on the
 paths from the root to each key that the step reads or writes. It gives each subtree off those paths
@@ -2790,8 +2791,21 @@ charges so far. Each charge extends them, and the last charge gives the root ove
 
 #### The checks after fills and the markout pass
 
-The claim holds the accounts that a command's fills touched. Each step reads one of those accounts
-by address, and checks whether it is below its close-out level.
+The accounts that a command's fills touched are its touched accounts. The claim commits to them
+through a Merkle tree over them. Each account's key in the tree is its address, so the keys run in
+account order. The claim holds the tree's root and the number of accounts, and so stays the same
+size however many accounts the fills touch. While a check runs, the claim commits to the accounts it
+checks in the same way.
+
+A fill adds its account to the tree, unless the tree already holds it. The witness gives the part of
+the tree on the path to that account, which shows whether the tree holds it. Each step of a check
+takes one account, the next after the last one it took. The witness gives the part of the tree on
+the paths to both accounts, which shows that no account lies between them. The first step takes the
+account with the lowest address, and its path shows that no account comes before it.
+
+The step checks each part against the root in the claim. The step then reads the account by
+address, and checks whether that account is below its close-out level. A step that reads an account
+that a part leaves out ends without a result.
 
 The markout pass takes one markout per step from the head of the queue. It returns those that must
 still wait, one per step. The queue runs without a gap, so the step reads it at its ends or by
@@ -3025,8 +3039,9 @@ each forgery with the error that names it.
 - The activation of V119 starts the committed custody indexes in a separate step. It then builds
   them from every receipt, in a separate step for each receipt. It then lists the exit terms'
   missing ids, in a separate step for each id. Each of those steps is rejected too.
-- A step that reads a trailing-stop peak or a pending markout that the witness left out ends without
-  a result, instead of returning an error. Either way, no proof can be made from that witness.
+- A step may read a trailing-stop peak, a pending markout or an account that a command's fills
+  touched. If the witness left it out, the step ends without a result, instead of returning an
+  error. Either way, no proof can be made from that witness.
 
 ## Holds and availability challenges
 

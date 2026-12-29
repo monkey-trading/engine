@@ -23,15 +23,17 @@ pub use queue::{Slot, TrackedQueue};
 mod seek;
 
 /// What a micro-step's witness left out that a unit read in place, the payload of the panic that ends the step with
-/// no claim: an entry of a set it holds only part of, a market's trailing-stop peaks or a pending markout (`witness`);
-/// or a market's spec or quotes it gave at a length that is not theirs, whose JSON is then no value (`witness::markets`).
-/// The live engine holds every entry and decodes every value, so it never panics with one.
+/// no claim: an entry of a set it holds only part of, a market's trailing-stop peaks, a pending markout, or whether an
+/// account is one a fill touched, or the next after it (`witness`, `closeout::filled`); or a market's spec or quotes it
+/// gave at a length that is not theirs, whose JSON is then no value (`witness::markets`). The live engine holds every
+/// entry and decodes every value, so it never panics with one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Missing {
     Entries,
     Peaks(crate::types::MarketId),
     Markout,
     Value,
+    Filled(crate::types::AccountId),
 }
 
 /// Ends a step whose witness left out what a unit read.

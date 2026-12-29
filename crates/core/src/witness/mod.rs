@@ -8,16 +8,18 @@
 //! remaining-state leaf, whose committed sizes stand for the members of each set the witness leaves out
 //! (`merkle::SetCounts`); every holder of each corporate action whose holders the unit reads as a group, against the
 //! count the action's leaf holds, and each holding a walk of them reaches (`corporate::holdings`); the weight a MONKEY
-//! period close's allocation unit takes, proven against the accumulator its continuation holds (`weight`); and each
-//! other entry the unit reads. Its part of the state tree (`Part`) proves all of it against the claim's root, and
-//! takes each subtree off its paths by its two children's hashes.
+//! period close's allocation unit takes, proven against the accumulator its continuation holds (`weight`); the parts
+//! of the trees of the accounts a command's fills touched that the unit reads, proven against the roots its
+//! continuation holds (`filled`); and each other entry the unit reads. Its part of the state tree (`Part`) proves all
+//! of it against the claim's root, and takes each subtree off its paths by its two children's hashes.
 //!
 //! The step checks the witness, runs the unit on it with every read recorded but those a check makes of entries the
 //! witness gives whole for another reason (`Engine::unrecorded`: a multi-order's matched markouts, its account's own),
 //! checks each read against the classes of the kind of leaf it reads (`classes`), writes what the unit changed into the part, and gives the claim after it with
 //! each side's weight: how many addresses its list names once closed over families, and how many other keys. A step
 //! from a witness that lacks what a unit reads is refused: by an error, or for an entry the unit reads in place, a
-//! trailing-stop peak or a pending markout, by a panic whose payload names it (`Missing`). From `V120` a unit that
+//! trailing-stop peak, a pending markout or an account a command's fills touched, by a panic whose payload names it
+//! (`Missing`). From `V120` a unit that
 //! returns to a restore point (`machine::horizon`) runs on the state at that point, which its witness proves against
 //! the root the continuation holds for it.
 //!
@@ -33,6 +35,7 @@
 
 mod build;
 mod classes;
+mod filled;
 mod markets;
 mod part;
 mod reads;
@@ -114,8 +117,8 @@ pub struct Witness {
 }
 
 /// What a witness gives beside the engine's encoding: the committed sizes it fills the sets out to, the pending
-/// markouts at their indices, the markets whose trailing-stop peaks it gives, and the weight a period close's
-/// allocation unit takes.
+/// markouts at their indices, the markets whose trailing-stop peaks it gives, the weight a period close's
+/// allocation unit takes, and the parts of the touched accounts' trees the unit reads.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Given {
@@ -124,6 +127,8 @@ pub(crate) struct Given {
     pub(crate) peaks: BTreeSet<MarketId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) weight: Option<weight::GivenWeight>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) filled: Option<filled::GivenFilled>,
 }
 
 /// What a witness encodes before the engine and the part.
@@ -180,6 +185,10 @@ pub enum WitnessError {
     Activation,
     #[error("the weight the witness gives is not the period close's at its place")]
     Weight,
+    #[error(
+        "a part of the touched accounts' trees the witness gives does not hash to the root the continuation commits"
+    )]
+    Filled,
     #[error(transparent)]
     Step(#[from] StepError),
 }
@@ -362,6 +371,7 @@ impl Witness {
     /// - a unit of an activation's walks, or under a version before `V116`
     /// - a unit read that the kind of leaf it reads does not allow, or whose answer the witness does not decide
     /// - a unit that changes custody state or the exit terms
+    /// - a part of the touched accounts' trees that does not hash to the root the continuation commits for its set
     /// - as `Engine::step`
     pub fn step(self, input: &CommandInput) -> Result<Outcome, WitnessError> {
         self.step_under(input, Horizon::RELEASE)
@@ -389,6 +399,13 @@ impl Witness {
         let (mut engine, markets) = state::sparse_engine(&self.engine, &self.markets, &self.given)?;
         engine.horizon = horizon;
         engine.emission_weights = weight::GivenWeight::proven(self.given.weight.as_ref(), &self.continuation)?;
+        engine.filled_accounts = filled::GivenFilled::proven(
+            self.given.filled.as_ref(),
+            &self.continuation,
+            horizon,
+            self.claim.root,
+            input,
+        )?;
         // A unit that returns to a restore point stands on the state there, at the root the continuation holds for it.
         let returns = self.continuation.next_return(horizon, self.claim.root, input);
         // Nothing the root committed before the walk bounds an account's orders or markouts, so no witness shows the

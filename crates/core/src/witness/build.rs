@@ -15,6 +15,7 @@ use crate::notes::NOTES_MARKET;
 use crate::sub_accounts::MAX_SUB_ACCOUNTS;
 use crate::types::{AccountId, Millis};
 use crate::witness::classes::{Class, collection_kind};
+use crate::witness::filled::GivenFilled;
 use crate::witness::view::Keep;
 use crate::witness::weight::GivenWeight;
 use crate::witness::{Given, Listed, Outcome, Witness, WitnessError};
@@ -81,6 +82,7 @@ impl<'a> Builder<'a> {
                 .collect(),
             peaks: keep.peaks.clone(),
             weight: GivenWeight::next(engine, continuation),
+            filled: GivenFilled::new(engine, continuation, &keep.accounts),
         };
         let encoding = engine.witness_encoding(&keep);
         let markets: std::sync::Arc<[u8]> = crate::witness::markets::encode(engine, &keep.peaks).into();

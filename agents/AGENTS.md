@@ -315,9 +315,11 @@ an index: load only the rule whose hint matches the current action.
   and takes back (`Engine::attach_tree`), `tests/root_deltas.rs`). It does no IO and uses no clocks,
   randomness, or floats. From #1866 a command runs as a fixed sequence of phases of resumable units (`machine/`):
   `Engine::apply` runs every unit in one call, `Engine::step` one unit from the state the root commits and a
-  `Continuation` (the phase and walk cursor, `apply`'s locals, the accounts a fill touched, I and its read position,
-  the entry digest's chain value and SHA-256 midstate, the event stream's pending segments and held-back events, the
-  unit count), each input chunk proven against I (`machine/input.rs`), at most 64 KiB of event bytes a unit with a
+  `Continuation` (the phase and walk cursor, `apply`'s locals, the accounts a fill touched and those the check after the
+  fills walks, each as a sparse Merkle tree's root and count keyed by address, the engine holding the accounts
+  (`closeout/filled.rs`), I and its read position, the entry digest's chain value and SHA-256 midstate, the event
+  stream's pending segments and held-back events, the unit count), each input chunk proven against I
+  (`machine/input.rs`), at most 64 KiB of event bytes a unit with a
   long run the input holds kept as its place there (`machine/stream.rs`), HALT finalising d, the entry's identity in
   the command prefix (`machine/digest.rs`), and a step from HALT the identity; `Engine::claim_at` the (root,
   continuation hash) a dispute posts; walks one member a unit: the emission close's weigh and allocate passes, the
@@ -377,10 +379,10 @@ an index: load only the rule whose hint matches the current action.
   and the trigger index against full scans;
   from `V120` the horizon guard (`machine/horizon/`, #1876): every trace fits `TRACE_HORIZON` (2^32) units,
   `TRACE_RESERVE` (2^12) kept for a command's end, the continuation's `Guard` holding the restore points (root, digest,
-  stream, place, filled accounts) at INIT and at the latest start of a boundary past the first, where the timeline
-  stops before the boundary it found (`TimelineStage::Next`, a unit of its own), each root the one the step knows
-  before its unit, a witness's claim root (`horizon::Standing`), and a unit at the horizon less its reserve returning
-  there (`horizon/continuation.rs`): a catch-up that kept a boundary's point deferred at the latest one kept
+  stream, place, filled accounts' root and count) at INIT and at the latest start of a boundary past the first, where
+  the timeline stops before the boundary it found (`TimelineStage::Next`, a unit of its own), each root the one the step
+  knows before its unit, a witness's claim root (`horizon::Standing`), and a unit at the horizon less its reserve
+  returning there (`horizon/continuation.rs`): a catch-up that kept a boundary's point deferred at the latest one kept
   (`CatchUpDeferred`), one that kept none refused naming its first boundary when it reached the horizon inside it
   (until a second begins, the timeline's search for it and the drains of its last unit's events included) or had
   begun two or more, any other command undone and refused (`TraceHorizonRefused`);
@@ -390,8 +392,9 @@ an index: load only the rule whose hint matches the current action.
   can be due at (`guard_floor`): in place, unit by unit, where the bound keeps the guard from falling due whatever
   accounts fills touch, else on a copy first, running the verdict (`horizon/count.rs`), `Engine::step` keeps the state at a restore point
   only where the bound says the room could run out, a returning unit's witness gives the state at its point, proven
-  against the point's root (`Witness::step`, `Builder::returning`, `Engine::return_state`), `Engine::witness_restore`
-  takes that state for a step on a whole engine rebuilt from the root, and `catch_up_pending` asks for `Tick`s first
+  against the point's root (`Witness::step`, `Builder::returning`, `Engine::return_state`), with the accounts a fill
+  had touched there, against the point's touched-accounts root, `Engine::witness_restore` takes that state and those
+  accounts for a step on a whole engine rebuilt from the root, and `catch_up_pending` asks for `Tick`s first
   where a deferral could fall; the `short-horizon` feature takes 2^8 for development stacks, which a `production`
   node build refuses (`tests/trace_horizon.rs`, `tests/trace_horizon/`, the bound held to every reference log's
   count in `tests/reference_logs.rs`, to the mass cases' in `tests/mass_events_benchmark/` and to the count of a
@@ -426,8 +429,13 @@ an index: load only the rule whose hint matches the current action.
   holder's account, so no rebuilt index's emptiness or size decides a step outside the accounts read); peaks and
   pending markouts a witness leaves out end the step if read (`tracked::Missing`); a period close's allocation unit
   takes its weight from the witness with its path, checked against the continuation's accumulator
-  (`WitnessError::Weight`), and is refused with none (`StepError::Unweighed`); the part of the tree
-  (`witness/part.rs`, `StateTree::part`) takes each branch off its paths by its two children's hashes; `Witness::step`
+  (`WitnessError::Weight`), and is refused with none (`StepError::Unweighed`); a unit that notes, tests or checks the
+  accounts a fill touched reads them from the parts of their trees the witness gives on the paths to its lists'
+  accounts, the least noted account and a check's cursor and next account (`witness/filled.rs`), checked against the
+  continuation's roots (`WitnessError::Filled`), an account off a part's paths ending the step (`Missing::Filled`), and
+  an engine that holds other accounts than the continuation commits is refused (`StepError::Untouched`); the part of
+  the tree (`witness/part.rs`, `StateTree::part`) takes each branch off its paths by its two children's hashes;
+  `Witness::step`
   checks the part against the claim's root, every leaf the given engine encodes and every leaf the closure, the
   markets and the lists need, runs `Engine::step`, checks each read against its kind's classes (`witness/classes.rs`:
   whole, address-keyed, market-keyed, point lookup, walked, contiguous queue, emptiness by committed count, scan),

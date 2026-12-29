@@ -57,8 +57,10 @@ impl Engine {
         let sequenced = run.cmd;
         if run.program.locals.elections.is_none() {
             // Each command checks the accounts its fills touched before it returns, on every path that may follow a
-            // fill.
-            assert!(self.filled_accounts.is_empty(), "each command checks the accounts its fills touched");
+            // fill. A tree an earlier command's units kept goes, so a command run whole keeps none.
+            let filled = &mut self.filled_accounts;
+            assert!(filled.noted.is_empty() && filled.checking.is_empty(), "each command checks its fills' accounts");
+            filled.clear();
             if is_admin(&sequenced.cmd) {
                 run.events.start_hold();
             }

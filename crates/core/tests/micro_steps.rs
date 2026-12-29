@@ -1,8 +1,9 @@
 //! Commands as micro-steps (`Engine::step`), each replayed whole and unit by unit to the same events, roots and entry
 //! digests: an event longer than a unit's 64 KiB streams across units with the string it copies from the command
 //! kept as its place in the input, a refused and an accepted ten-leg multi-order rewrite only their own group, the
-//! emission close takes one account a unit, refusing a continuation whose weights the engine does not hold, a step
-//! from HALT is the identity, and claims agree when computed twice.
+//! emission close takes one account a unit, refusing a continuation whose weights the engine does not hold, a unit
+//! runs only on an engine that holds the accounts a fill touched as the continuation commits them, a step from HALT is
+//! the identity, and claims agree when computed twice.
 
 #[path = "micro_steps/admin.rs"]
 mod admin;
@@ -11,6 +12,8 @@ mod common;
 mod corporate;
 #[path = "micro_steps/emissions.rs"]
 mod emissions;
+#[path = "micro_steps/filled.rs"]
+mod filled;
 #[path = "micro_steps/mass.rs"]
 mod mass;
 #[path = "withdrawals/setup.rs"]
@@ -305,7 +308,8 @@ fn a_continuation_naming_a_place_no_unit_resumes_from_is_refused() {
         ("a fill noted before the command begins", &|value| {
             value["read"] = 1.into();
             value["program"]["frames"] = serde_json::json!([{ "phase": "begin" }]);
-            value["filled_accounts"] = serde_json::json!([format!("0x{}", "01".repeat(20))]);
+            let root = format!("0x{}", "01".repeat(32));
+            value["filled_accounts"] = serde_json::json!({ "noted": { "root": root, "count": 1 } });
         }),
         ("a command that is not an admin command's last event held back", &|value| {
             value["read"] = 1.into();

@@ -9,7 +9,7 @@
 //! MONKEY staking and USDC distributions in `staking.rs`, and the elected operator key in `election.rs`, and an
 //! account's equity and margin in `margin.rs`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 mod alone;
 mod house;
@@ -294,9 +294,11 @@ pub struct Engine {
     #[serde(skip)]
     pub(crate) closeout_index: crate::closeout_index::CloseoutIndex,
     /// From `V81`, the accounts a fill but a close-out's touched in the command being applied, which the
-    /// command checks for close-out once its fills are done (`Engine::check_filled_accounts`).
+    /// command checks for close-out once its fills are done (`Engine::check_filled_accounts`), and those the check
+    /// under way walks. A command run unit by unit commits them in its continuation by their trees' roots
+    /// (`closeout::filled`), and a micro-step's witness gives the parts of the trees the unit reads.
     #[serde(skip)]
-    pub(crate) filled_accounts: BTreeSet<AccountId>,
+    pub(crate) filled_accounts: crate::closeout::Filled,
     /// The activation under way in the command being applied, whose steps the phase it applies in runs
     /// (`admin::activation`).
     #[serde(skip)]
