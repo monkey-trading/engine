@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 
 use super::witness::Unit;
 
-/// A witness's sections as `Witness::encode` lays them out: its header's JSON, the engine's JSON, its markets' bytes and
-/// the part's bytes.
+/// A witness's sections as `Witness::encode` lays them out: its header's JSON, the engine's JSON, its markets' bytes
+/// and the part's bytes.
 pub type Sections = (Value, Value, Vec<u8>, Vec<u8>);
 
 /// Returns a witness's sections (`Sections`).
@@ -39,8 +39,8 @@ pub fn joined(header: &Value, engine: &Value, markets: &[u8], part: &[u8]) -> Wi
     Witness::decode(&bytes).expect("a forged witness still decodes")
 }
 
-/// Runs every forgery of `unit`'s witness that leaves one entry of an account given in part undecided at a market,
-/// and returns each market where such a forgery ended the step with `Missing::IndexUndecided`.
+/// Runs every forgery of `unit`'s witness that leaves one entry of an account given in part undecided at a market.
+/// Returns each market where such a forgery ended the step with `Missing::IndexUndecided`.
 ///
 /// Each forgery takes one position, with its open time and levels, or one bet, out of the engine's encoding, and
 /// raises the count of entries the witness says it left out. A forged witness must end the step, be rejected, or

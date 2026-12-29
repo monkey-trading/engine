@@ -7,8 +7,9 @@
 //! - each listed address closed over its family, which is the owner, from its sub-account leaf, and the owner's
 //!   sub-accounts, derived from the factory. Each address has every leaf keyed by it given or proven absent.
 //! - each such account whole or in part (`entries`). An account given in part has the entries that the unit reads.
-//!   It has all its positions, bets, open times and levels at the market of each such entry, and at each market where
-//!   the unit reads an index built from the accounts. The witness states how many entries it leaves out, and the account's leaves count them.
+//!   At the market of each position, bet, open time or levels that the unit reads, it has all four kinds. It also has
+//!   all four at each market where the unit reads an index built from the accounts. The witness states how many
+//!   positions, bets, orders and pending markouts it leaves out, and the account's leaves count them.
 //! - the leaves of the markets that the unit reads, and of the markets of the positions and bets given
 //!   (`markets`). The remaining state names every other market.
 //! - the remaining-state leaf, whose committed sizes stand for the members of each set that the witness leaves out
@@ -40,6 +41,8 @@
 //!
 //! - a market, or a market's bounds;
 //! - an account's entry, or a market's resting orders while any account's orders are left out;
+//! - an index built from the accounts, at a market where an account given in part may hold an entry that the witness
+//!   left out (`Engine::require_decided`);
 //! - a trailing-stop peak;
 //! - a pending markout;
 //! - an account that a command's fills touched;

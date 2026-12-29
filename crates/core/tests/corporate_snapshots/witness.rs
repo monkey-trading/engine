@@ -1,12 +1,14 @@
-//! A step's witness gives each holding of a corporate action that a walk reads (`witness`).
+//! A step's witness gives each holding of a corporate action that a unit reads as it goes through the holdings
+//! (`witness`).
 //!
-//! A session captures a dividend's and a split's holders together, one holder a unit. It then pays the dividend and
-//! applies the split at one open, each walking the holdings one a unit. The split also checks and scales a fill's
-//! markout that is still pending. Every unit of the session proves from its witness. A witness that leaves out the
-//! holding its unit walks is refused. A witness that leaves a holder's position undecided ends the step.
+//! A session captures a dividend's and a split's holders together, one holder per unit. It then pays the dividend and
+//! applies the split at one open, each going through the holdings one per unit. The split also checks and scales a
+//! fill's markout that is still pending. Every unit of the session proves from its witness. A witness that leaves out
+//! the holding its unit reads is rejected. A witness that leaves a holder's position undecided ends the step.
 //!
-//! Each unit of `V118`'s activation that splits a snapshot also proves from its witness. The builder's witness reaches
-//! every holding that a unit writes or removes by key.
+//! Each unit of `V118`'s activation that splits a snapshot also proves from its witness. The first witness the builder
+//! gives, before any retry adds a key, reaches every holding that a unit writes or removes by key.
+
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 

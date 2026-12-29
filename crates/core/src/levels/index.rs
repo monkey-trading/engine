@@ -162,8 +162,8 @@ impl Engine {
         let held: Vec<(AccountId, MarketId)> = self
             .accounts
             .iter()
-            // A step's witness gives an account's levels where its unit reads them, and at each market whose level
-            // index it reads (`account::Held`, `Engine::require_decided`).
+            // A step's witness gives an account's levels at the markets that `witness::entries` describes, among
+            // them each market whose level index the unit reads (`account::Held`, `Engine::require_decided`).
             .flat_map(|(account, acct)| acct.levels.given().map(|(market, _)| (*account, *market)))
             .collect();
         // A witness builder's trial records none of the rebuild's reads. The rebuild keys only the levels given, and

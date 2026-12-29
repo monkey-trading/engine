@@ -48,9 +48,9 @@ pub struct Keep {
     pub markouts: BTreeSet<u64>,
     /// The markets given, each with its markout spread; every other market is left out, named by the remaining state.
     pub markets: BTreeSet<MarketId>,
-    /// The accounts given whole. Every other account given gives the orders that `entries` names. It also gives every
-    /// kind of entry at each market that `decided` names and at the market of each entry that `entries` names
-    /// (`witness::entries`).
+    /// The accounts given whole. Every other account gives all four kinds of entry at each market that `decided` names,
+    /// and at the market of each of its positions, bets, open times and levels that `entries` names. It gives the
+    /// orders that `entries` names, or all of them (`witness::entries`).
     pub whole_accounts: BTreeSet<AccountId>,
     /// The markets at which every account given in part has its entries decided, given or proven absent, because the
     /// unit reads an index built from the accounts there (`Engine::require_decided`).

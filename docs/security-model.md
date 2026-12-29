@@ -2652,17 +2652,18 @@ account given in part has its entries there given or proven absent. A step that 
 indexes for a market therefore first checks every account given in part. If any of them may hold an
 entry there that the witness left out, the step ends with no claim.
 
-At each market where a step reads one of these indexes, the honest witness gives every entry of each
-account that it gives in part, or proves the entry absent. It does the same at the market of each
-entry that the step reads. A bet would sit at the leaf of a position in the same market, and a
-position's opening time and levels sit beside that leaf.
+At each market where a step reads one of these indexes, the honest witness gives every entry there
+of each account given in part, or proves it absent. Here an entry is a position, a bet, an opening
+time or a set of levels. For each account, the witness does the same at the market of each such
+entry of that account that the step reads.
 
-At any other market, the witness leaves the account's entries out. The witness's size then grows
-with what the step reads, not with every market that it gives.
+All four kinds go together because a bet would sit at a position's leaf in the same market, and a
+position's opening time and levels sit beside it. At any other market, the witness leaves these
+entries out. The witness's size then grows with what the step reads, not with every market that it
+gives.
 
-A bet and a position in one market would share the position's leaf, and the step rejects a witness
-that gives either in a market of the other kind. A walk of a market's holders reads the market, so
-the witness gives it.
+The step rejects a witness that gives a bet or a position in a market of the other kind. A walk of
+a market's holders reads the market, so the witness gives it.
 
 A step that reads an entry that the witness neither gives nor proves absent ends with no claim. So
 does a step that reads all of an account's entries of one kind while some are left out, which
@@ -2670,7 +2671,9 @@ includes matching a fill against the account's pending markouts.
 
 A step that reads a market's working orders while any account's orders are left out also ends with
 no claim. Orders are keyed by their id and not by their market, so a witness cannot prove which of a
-market's orders an account rests without giving all of them.
+market's orders an account rests without giving all of them. For the same reason, a witness gives
+all of an account's orders when the step reads an order id that another account holds. It cannot
+otherwise prove that the account holds no order with that id.
 
 The witness also gives the leaf of the remaining state, which holds the state that no other leaf
 holds. That leaf names every listed market and holds the size of each set that a step counts or
@@ -2861,7 +2864,7 @@ step reads that account's whole list of pending markouts, so the witness gives a
 | Class | What the step requires | Kinds of leaf |
 |---|---|---|
 | Given whole | the leaf, or every member of the set | the remaining state, the exit terms, the custody state, pending corporate actions, and the operator, vote and binary records in leaves of their own, except the bounds of markets that the step does not read; the witness proves that the root holds the bounds leaf of each market it leaves out |
-| Keyed by an address | every leaf keyed by each listed address and its family alone, given or proven absent. The witness gives an account's orders that the step reads. It gives all of the account's positions, bets, opening times and levels at each market where the step reads one of them, or reads an index built from the accounts given. Each is given or proven absent, and the account's leaves count the rest | accounts and every entry keyed by an account |
+| Keyed by an address | every leaf keyed by each listed address and its family alone, given or proven absent. Of an account given in part, the witness gives the orders that the step reads, or all of them. It gives every position, bet, opening time and set of levels at the market of each one that the step reads. It does the same at each market where the step reads an index built from the accounts given. The account's leaves count the positions, bets and orders left out | accounts and every entry keyed by an account |
 | Keyed by a market | each market the step reads, or every market for a step that reads them all; the remaining-state leaf names the rest | markets, markout spreads |
 | Looked up by key | each key the step reads, proven present or absent | credited and staking references, receipts and their transactions, legacy principal, approvals, corporate references, a market's trailing-stop peaks, a corporate action's captured holders as a capture writes them and a payment or removal takes them, the custody indexes' entries but the withdrawal tickets, the largest parts of the remaining state in `V123` and later |
 | Given whole by group | every member of each group the step reads, as many as the group's own leaf counts | a corporate action's captured holders, if a step reads them all at once |

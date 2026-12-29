@@ -1,10 +1,11 @@
 //! This module checks that an index built from the accounts a micro-step's witness gives is complete for a market.
 //!
-//! A witness may give an account in part (`witness::entries`). Such an account's entries at a market are then given
-//! only where the unit reads them. Several indexes are built from the accounts given: a market's holders, a strike's
-//! holders, and the level and trail indexes. Each is complete for a market only when every account given in part has
-//! its entries there decided, given or proven absent. A read of one of these indexes for a market therefore first
-//! calls `Engine::require_decided`, which ends the step while any such entry is undecided.
+//! Several indexes are built from the accounts given: a market's holders, a strike's holders, and the level and trail
+//! indexes. A witness may give an account in part (`witness::entries`). Such an account has its positions, bets, open
+//! times and levels given at the market of each one the unit reads, and at each market where the unit reads one of
+//! these indexes. An index is complete for a market only when every account given in part has its entries there
+//! decided, given or proven absent. A read of one of these indexes for a market therefore first calls
+//! `Engine::require_decided`, which ends the step while any such entry is undecided.
 //!
 //! The live engine gives every account whole, so the check finds no account to look at and costs nothing.
 
