@@ -8,6 +8,8 @@ use super::*;
 
 #[path = "governance/horizon.rs"]
 mod horizon;
+#[path = "governance/stamp.rs"]
+mod stamp;
 
 use engine_core::access::AccessPolicy;
 use engine_core::governance::{GovernanceConfig, PassedProposal, command_hash};
@@ -355,11 +357,16 @@ fn pass_raise_on(seq: &mut Sequencer, market: u32, proposal: u64) -> (Millis, Ve
     let mut margin_tiers = spec.margin_tiers.clone();
     margin_tiers[0] = Tier { bps: margin_tiers[0].bps * 2, ..margin_tiers[0] };
     let raise = AdminCommand::UpsertMarket(MarketSpec { margin_tiers: margin_tiers.clone(), ..spec });
+    (pass_change(seq, proposal, raise), margin_tiers)
+}
+
+/// Passes `proposal`, carrying `change`, returning when it applies.
+fn pass_change(seq: &mut Sequencer, proposal: u64, change: AdminCommand) -> Millis {
     let passed = PassedProposal {
         proposal,
         fast: false,
-        command_hash: command_hash(&raise),
-        command: Some(raise),
+        command_hash: command_hash(&change),
+        command: Some(change),
         block: 12,
         chain_ref: format!("0x{proposal:02x}:0"),
         set: None,
@@ -370,7 +377,7 @@ fn pass_raise_on(seq: &mut Sequencer, market: u32, proposal: u64) -> (Millis, Ve
     };
     let events = seq.sequence(Command::PassProposal(Box::new(passed))).unwrap().expect("admitted");
     let Some(Event::ProposalScheduled { applies_at, .. }) = events.last().cloned() else { panic!("{events:?}") };
-    (applies_at, margin_tiers)
+    applies_at
 }
 
 /// Turns rotation on in the log, with a rotation set in effect, so votes govern.
