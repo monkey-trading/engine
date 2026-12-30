@@ -3,7 +3,7 @@
 //! A drain asks the owner to handle every input before it and waits for the owner's answer. The forwarder sends the
 //! drain as its last input, once the feed ends or a send fails.
 //!
-//! This module does not index the commands left at a stop. After the next start, `runtime` indexes them from the log.
+//! This module does not index the commands left at a stop. After the next start, they are indexed from the log.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

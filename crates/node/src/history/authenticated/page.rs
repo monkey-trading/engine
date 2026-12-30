@@ -1,10 +1,10 @@
 //! This module reads one page of an account's history from the authenticated index.
 //!
 //! A page's `before` and `after` cursors are exclusive limits. A binary search over the list's ranks finds where
-//! each limit falls, and the ranks on both sides of it are proved. The host therefore cannot hide an event at the
-//! edge of a page. The page then reads consecutive ranks, newest first, and one rank more than the page holds.
-//! That extra event, the lookahead, shows whether an older page follows. Every event's complete payload is
-//! rebuilt, including the lookahead's.
+//! each limit falls, and the ranks on both sides of it are proved, where those ranks exist in the list. The host
+//! therefore cannot hide an event at the edge of a page. The page then reads consecutive ranks, newest first, up to
+//! one rank more than the page holds. That extra event, the lookahead, shows whether an older page follows. Every
+//! event's complete payload is rebuilt, including the lookahead's when there is one.
 //!
 //! This module does not choose which version of the index a page reads. `history::reader` pins one complete version for
 //! each read.
@@ -34,8 +34,7 @@ impl Index {
     /// - the ranks read are out of order
     /// - a rank read crosses one of the query's cursors
     /// - a search's witnesses fail their checks, as for `Search::bound`
-    /// - a payload is malformed, as `read_event` checks
-    /// - a payload does not belong to the account or kind
+    /// - reading an event fails, as for `read_event`
     pub fn page(&self, query: PageQuery) -> Result<Page> {
         query.validate()?;
         let list = ListId { account: query.account, kind: query.kind.as_deref().map(kind_id).transpose()? };

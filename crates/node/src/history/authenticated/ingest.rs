@@ -1,8 +1,8 @@
 //! This module indexes commands in the authenticated index.
 //!
 //! An update indexes a batch of consecutive commands. For each command, it first expires the events older than the
-//! horizon, then appends the command's account events. All of this work runs in private stages, each proved and
-//! limited in size. The update publishes one new head only when every command in the batch has been indexed.
+//! horizon, then appends the command's account events. All of this work runs in stages, which `staging` limits in
+//! size. The update publishes one new head only when every command in the batch has been indexed.
 //!
 //! This module does not commit the stages itself. `staging` splits the update into stages and commits each one.
 
@@ -211,7 +211,7 @@ fn stage_commands(
 }
 
 /// Returns the queue item at `ordinal` and its event's header. Both lists hold that header at the item's ranks.
-/// The item and both list references are proved before expiry trusts them to decide anything.
+/// The item and both list references are read through the overlay and checked before expiry uses them.
 /// Error cases:
 /// - `ordinal` is outside the old state's queue range
 /// - the storage or a proof fails

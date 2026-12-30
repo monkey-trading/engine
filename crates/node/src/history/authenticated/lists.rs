@@ -1,8 +1,7 @@
 //! This module creates, extends and shortens the dense lists of the authenticated index.
 //!
 //! Every read goes through an overlay, so each value is proved against the old root or is a write the current
-//! stage made. A list is created with a fresh list generation when its metadata is absent. The metadata is absent
-//! when a proof shows that the old root holds none, or when the current stage has deleted it.
+//! stage made. A list is created with a fresh list generation when `metadata` finds no metadata for it.
 //!
 //! A list's metadata records the list's first rank, `lo`, and the rank after its last, `hi`. New events are appended
 //! at `hi`. Expiry removes events from `lo`, which holds the list's oldest event.
@@ -15,8 +14,8 @@ use crate::history::authenticated::model::{ListId, Metadata, Position, Row};
 use crate::history::authenticated::overlay::Overlay;
 use crate::history::authenticated::state::State;
 
-/// Returns the metadata of `list`. Metadata that is present is validated. Returns `None` when a proof shows that the
-/// old root holds no metadata for `list`, or when the current stage has deleted the metadata.
+/// Returns the metadata of `list`, read through `overlay`. Metadata that is present is validated. Returns `None` when
+/// the overlay's read finds no metadata, as `Overlay::read` defines it.
 /// Error cases:
 /// - the storage, the proof or the decoding fails
 /// - the list holds no rank
@@ -43,8 +42,8 @@ pub(super) fn row(overlay: &mut Overlay, list: ListId, meta: &Metadata, rank: u6
     Ok(row)
 }
 
-/// Appends `value` to `list` and returns its position. When the list's metadata is absent, as `metadata` defines it,
-/// a fresh list generation is allocated for the list first.
+/// Appends `value` to `list` and returns its position. When `metadata` returns `None`, a fresh list generation is
+/// allocated for the list first.
 /// Error cases:
 /// - `value` is invalid for `list`, as `Row::validate` checks
 /// - reading the list's metadata or its last header fails, as for `metadata` and `row`
@@ -75,7 +74,7 @@ pub(super) fn append(overlay: &mut Overlay, list: ListId, value: &Row, state: &m
     Ok(position)
 }
 
-/// Removes the oldest rank of `list`, which a proved queue item references at `position`. The list's metadata is
+/// Removes the oldest rank of `list`, which a queue item references at `position`. The list's metadata is
 /// deleted once its last rank is removed.
 /// Error cases:
 /// - reading the list's metadata or the header at `position` fails, as for `metadata` and `row`

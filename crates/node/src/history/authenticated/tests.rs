@@ -70,8 +70,11 @@ fn query(account: AccountId) -> PageQuery {
 }
 
 /// Returns the page that `query` should give, worked out from the original commands without the index. The cursors
-/// carry each event's original index in its command. The function panics when an event cannot be serialized or has no
-/// `type`, or when an event's index in its command does not fit a `u32`.
+/// carry each event's original index in its command. The function panics when:
+///
+/// - an event cannot be serialized;
+/// - an event's JSON has no `type` string;
+/// - an event's index in its command does not fit a `u32`.
 fn expected(commands: &[CommandEntry], query: &PageQuery, retention_ms: Millis) -> Page {
     let horizon = commands.last().map_or(i64::MIN, |last| last.sequenced.ts.saturating_sub(retention_ms));
     let mut events: Vec<HistoryEvent> = commands
@@ -101,8 +104,11 @@ fn expected(commands: &[CommandEntry], query: &PageQuery, retention_ms: Millis) 
     Page { events, next, retained_from_ms }
 }
 
-/// Returns a list's metadata, proved and decoded through the real `Store`. The function panics when the read or its
-/// proof fails, when the list is absent, or when the metadata does not decode.
+/// Returns a list's metadata, proved and decoded through the real `Store`. The function panics when:
+///
+/// - the read or its proof fails;
+/// - the list is absent;
+/// - the metadata does not decode.
 fn meta(index: &Index, account: AccountId, kind: Option<u8>) -> Metadata {
     let bytes = index
         .store
@@ -112,8 +118,11 @@ fn meta(index: &Index, account: AccountId, kind: Option<u8>) -> Metadata {
     Metadata::decode(&bytes).expect("fixture metadata")
 }
 
-/// Returns the header at `position`, proved and decoded through the real `Store`. The function panics when the read or
-/// its proof fails, when the rank is absent, or when the header does not decode.
+/// Returns the header at `position`, proved and decoded through the real `Store`. The function panics when:
+///
+/// - the read or its proof fails;
+/// - the rank is absent;
+/// - the header does not decode.
 fn stored_row(index: &Index, position: Position) -> Row {
     let bytes = index.store.read(&index.head.root, &position.key()).expect("proved rank").expect("fixture rank");
     Row::decode(&bytes).expect("fixture row")
@@ -140,8 +149,8 @@ fn rewrite(index: &mut Index, changes: Vec<(Vec<u8>, Option<Vec<u8>>)>) {
 }
 
 /// Returns an index that holds six deposits of one account, each in a command of its own. Each rank is therefore known
-/// to a test that injects a fault. The function panics when the fixture cannot be created or a command cannot be
-/// indexed.
+/// to a test that injects a fault. The function panics when the fixture cannot be created. It also panics when a
+/// command cannot be indexed.
 fn ranked_fixture(name: &str) -> (Index, PathBuf) {
     let (mut index, path) = fixture(name, 1_000);
     for seq in 0..6 {
@@ -156,8 +165,8 @@ fn ranked_fixture(name: &str) -> (Index, PathBuf) {
 /// payload whole, after a 0 byte (`stored_whole`).
 ///
 /// The function writes through a separate connection, as the host could. The connection only injects faults, and
-/// the index never trusts it. The function panics when the connection or the SQL statement fails, or when no stored
-/// value matches `original`.
+/// the index never trusts it. The function panics when the connection or the SQL statement fails. It also panics when
+/// no stored value matches `original`.
 fn tamper_payload(path: &Path, original: &[u8], replacement: Option<&[u8]>) {
     let conn = rusqlite::Connection::open(path).expect("host connection to private fixture");
     let original = stored_whole(original);
@@ -178,7 +187,7 @@ fn stored_whole(value: &[u8]) -> Vec<u8> {
 }
 
 /// Opens the store at `path` and enables writes, standing in for the preflight that authorizes writes. The function
-/// panics when the store cannot be opened or its writes cannot be enabled.
+/// panics when the store cannot be opened. It also panics when the store's writes cannot be enabled.
 fn open_writer(path: &Path) -> Store {
     let store = open_store(path);
     store.enable_writes().expect("authorize fixture writes after preflight");
@@ -200,7 +209,13 @@ fn stored_event(index: &Index, row: &Row) -> Event {
 }
 
 /// Checks every page of the account's history, and all the pages together, against the pages worked out from the
-/// original commands.
+/// original commands. The function panics when:
+///
+/// - `expected` panics;
+/// - a page cannot be read;
+/// - a page differs from the page worked out from the commands;
+/// - the pages together differ from every event worked out from the commands;
+/// - pagination needs more pages than the number of events plus one.
 fn assert_all_pages(index: &Index, commands: &[CommandEntry], account: AccountId, kind: Option<&str>, limit: usize) {
     let mut request = PageQuery { account, kind: kind.map(str::to_owned), limit: usize::MAX, ..query(account) };
     let all = expected(commands, &request, index.head().retention_ms).events;

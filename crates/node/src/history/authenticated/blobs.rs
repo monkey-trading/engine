@@ -1,8 +1,8 @@
 //! This module writes, reads and deletes the payload chunks that hold each event's JSON in the authenticated
 //! index.
 //!
-//! Each chunk is at most `PAYLOAD_CHUNK_BYTES` long and is proved on every read. A read returns an event only
-//! after it has rebuilt and checked the complete payload, so a partial event never reaches the API.
+//! Each chunk is at most `PAYLOAD_CHUNK_BYTES` long. `read_event` proves every chunk that it reads, and returns an
+//! event only after it has rebuilt and checked the complete payload. A partial event therefore never reaches the API.
 //!
 //! This module does not decide which events the index holds. `ingest` appends and expires them.
 
@@ -63,8 +63,9 @@ pub(super) fn read_event(store: &Store, root: &Root, row: &Row) -> Result<Event>
     Ok(event)
 }
 
-/// Deletes every payload chunk of the event that `row` locates, proving each chunk first. Expiry calls this
-/// before it removes the event's list and queue headers. The stage commits whenever it is full.
+/// Deletes every payload chunk of the event that `row` locates. The function reads each chunk through the stage's
+/// overlay and checks its length before deleting it. Expiry calls this before it removes the event's list and queue
+/// headers. The stage commits whenever it is full.
 /// Error cases:
 /// - the payload is invalid
 /// - a chunk is missing

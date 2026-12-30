@@ -3,9 +3,9 @@
 //! A signed head records a complete version of the index on disk. A later start can resume the index at a signed
 //! head, and index from the log the commands after that head.
 //!
-//! Signed heads and recovery caches refer to versions of the index. The owner holds a pin on each version that such
-//! a reference names. A pin is a lease in the store, so collection cannot retire the pinned version. A refresh of the
-//! pins reads every reference again. Collection runs only after a refresh that succeeds.
+//! Signed heads and recovery caches refer to versions of the index. A pin is a lease in the store, and collection
+//! cannot retire a pinned version. A refresh of the pins reads every reference again. Collection runs only after a
+//! refresh that succeeds.
 //!
 //! The owner signs a head and collects at the interval that `CERTIFY_COMMANDS` sets. The documentation of
 //! `CERTIFY_COMMANDS` also lists the other times at which the owner signs a head. Each run of `maintain` makes at most
@@ -140,7 +140,11 @@ impl Actor {
     /// Refreshes the complete set of retained references. The refresh runs under the same publication gate that
     /// orders durable writes and metadata.
     /// Error cases:
-    /// - a pending directory barrier, the authentication of a reference or a version's lease cannot complete
+    /// - the publication owner is poisoned (`Lifecycle::publication`)
+    /// - settling the publication fails, as for `Publication::settle`, which includes a pending directory barrier
+    /// - the retained references cannot be listed
+    /// - a retained reference cannot be authenticated
+    /// - a referenced version cannot be leased
     pub(super) fn settle_pins(&mut self) -> Result<()> {
         let mut publication = self.lifecycle.publication()?;
         publication.settle()?;

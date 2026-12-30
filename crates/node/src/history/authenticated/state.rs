@@ -25,7 +25,8 @@ pub(super) const STATE_KEY: &[u8] = b"history/v2/state";
 /// reads that header from the lists.
 const FORMAT: u32 = 3;
 
-/// A fixed-size identity of one command. The digest covers the whole canonical command and its logged events.
+/// A fixed-size identity of one command. The digest covers the whole canonical command, its seal and its logged
+/// events.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CommandId {
@@ -87,6 +88,7 @@ impl CommandId {
     /// digest of a truncated list of events.
     /// Error cases:
     /// - the canonical encoding of the command fails
+    /// - the seal's signature is malformed, as for `command_digest`
     pub fn of(command: &CommandEntry) -> Result<Self> {
         Ok(Self { seq: command.sequenced.seq, ts: command.sequenced.ts, digest: command_digest(command)? })
     }

@@ -12,13 +12,15 @@ pub(crate) struct TestState {
     pub catalog_pins: usize,
     pub history_pins: usize,
     pub pending_receipts: u64,
-    /// The oldest history version that anything pins. Collection may retire the versions below it.
+    /// The oldest version that anything pins in the namespace of the current head's root, and at most that root's own
+    /// version. Collection may retire the versions below it. The value is 0 when the floor cannot be read, which
+    /// includes a head whose root has no version yet.
     pub pinned_floor: u64,
 }
 
 impl Actor {
     /// Replies to every waiting inspection. The owner calls this after its maintenance, when it is about to wait
-    /// for its next input.
+    /// for its next input. When the pending receipts cannot be read, `pending_receipts` reports `u64::MAX`.
     pub(super) fn reply_inspections(&mut self) {
         for done in self.inspections.drain(..) {
             let _ = done.send(TestState {

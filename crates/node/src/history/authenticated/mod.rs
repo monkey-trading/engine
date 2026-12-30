@@ -10,8 +10,9 @@
 //! command in the log up to a seq. A head therefore states that the index holds the history of exactly one
 //! prefix of the log.
 //!
-//! An update commits its work in stages (`staging`), each to a private root. A private root can hold partial
-//! work, so it never becomes a head. Only the root that a complete update ends at becomes the new head.
+//! An update commits its work in stages (`staging`). Each stage but the last commits to a private, pending root. A
+//! private root can hold partial work, so it never becomes a head. Only the root that a complete update ends at
+//! becomes the new head.
 //!
 //! This module does not decide when commands are indexed, when retired versions are collected or when a head is
 //! signed. The history owner in `history::runtime` decides that.

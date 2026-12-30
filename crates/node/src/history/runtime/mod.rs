@@ -1,4 +1,5 @@
-//! This module runs the history owner, the one blocking task that changes the authenticated index.
+//! This module runs the history owner, the blocking task that changes the authenticated index while the node runs.
+//! Before the owner starts, the node's start trims the index or rebuilds it (`history::startup`).
 //!
 //! A supervisor runs the owner. The owner applies history updates, checkpoint sealing and verified repair one at a
 //! time, so none of them overlaps another. Each pass of the owner's loop is a turn. In a turn, the owner receives up
@@ -51,10 +52,11 @@ pub(crate) use inspect::TestState;
 
 /// The number of commands indexed, 1,024, after which the owner signs a head and collects retired versions again.
 ///
-/// The interval counts from the last head that the owner certified and the last collection, both in the same
-/// process. The first turn after a start in which the index holds any command, even a turn that indexes nothing new,
-/// therefore signs a head and collects at once. The owner also signs heads at captured checkpoints, after a
-/// collection moves the root, at a drain, after a repair and at shutdown.
+/// The signing interval counts from the last head that the owner certified in this process. The collection
+/// interval counts from the last collection in this process that went idle or stopped moving the root. A collection
+/// that is still progressing stays due. The first turn after a start in which the index holds any command, even a
+/// turn that indexes nothing new, therefore signs a head and collects at once. The owner also signs heads at captured
+/// checkpoints, after a collection moves the root, at a drain, after a repair and at shutdown.
 ///
 /// Signing a head and collecting each cost several fsyncs, so they run at this interval rather than on every
 /// turn. The owner checks whether a signed head is due only once a turn, and a failed signing leaves it due. A
@@ -68,7 +70,7 @@ const MAX_COLLECTION_TURNS: usize = if cfg!(test) { 2 } else { 32 };
 
 /// The largest number of commands in one update of a turn's commands, 512. Each update ends in one synced commit, so
 /// an owner behind the log catches up faster with larger updates. The owner checks for a requested stop before it
-/// takes each batch of these commands.
+/// removes each batch of these commands from its buffer.
 pub(crate) const INDEX_BATCH: usize = 512;
 
 pub(crate) enum Input {
@@ -113,7 +115,7 @@ pub(crate) struct Config {
 }
 
 /// The history owner and the task that forwards its input. The node owns the forwarder. The forwarder's blocking
-/// child, the `Actor`, owns every change to the history and every certificate.
+/// child, the `Actor`, owns every change to the history and every certificate while the `Actor` runs.
 pub(crate) struct Runtime {
     actor: Actor,
     reader: Reader,
@@ -269,7 +271,7 @@ impl Runtime {
     /// Forwards every log entry to the owner, including the checkpoints that act as fences. A stop wakes the owner
     /// with an explicit input. The owner receives each command's derived rows from `deriver`.
     /// Error cases:
-    /// - the verified backfill fails
+    /// - the feed fails, as for `Feed::next`
     /// - the owner fails, which includes a repair that a requested stop cancels
     /// - the owner panics
     /// - the owner ends without a requested stop
@@ -426,7 +428,8 @@ impl Actor {
         }
         let at = message.offset;
         if self.pending.as_ref().is_some_and(|capture| capture.snapshot.offset <= at) {
-            // A repair during indexing drops the pending capture, so the capture is taken only afterwards.
+            // A repair during indexing drops the pending capture, so the capture is removed from `pending` only
+            // afterwards.
             self.index_commands()?;
         }
         self.at_checkpoint = match &message.body {
@@ -442,7 +445,7 @@ impl Actor {
     }
 
     /// Indexes the buffered commands in updates of at most `INDEX_BATCH` commands, and publishes the resulting
-    /// complete version. Before it takes each batch, the owner checks for a requested stop.
+    /// complete version. Before it removes each batch from the buffer, the owner checks for a requested stop.
     /// Error cases:
     /// - indexing fails for a reason that a fresh generation cannot fix
     /// - a repair fails
