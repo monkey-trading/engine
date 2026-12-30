@@ -1,7 +1,8 @@
 //! This module supplies `ingest_and_collection_at_scale` with its commands and its measurements.
 //!
-//! The commands come from the recorded log, read pass after pass. The measurements come from a connection of the
-//! module's own to the store's file. They show what each update wrote and what the file holds.
+//! The commands come from the recorded log, read pass after pass. The figures for what each update wrote, and for
+//! the file's free space and layout, come from a connection of the module's own to the store's file. The benchmark
+//! takes its timings itself.
 
 use std::fs;
 use std::ops::AddAssign;
@@ -248,8 +249,9 @@ impl Written {
             .expect("dbstat rows");
         rows.for_each(|row| println!("{}", row.expect("a dbstat row")));
         // Each kind is recognised by its stored form:
-        // - A header (`model::Stored`) or an event is stored whole in its leaf after a 0 byte. A header is known by
-        //   its fixed length, and an event or the state by its JSON's first field.
+        // - A header (`model::Stored`) or a chunk of an event is stored whole in its leaf after a 0 byte. A header is
+        //   known by its fixed length. An event's first chunk, or the state, is known by its JSON's first field. A
+        //   later chunk of a large event counts as `other_whole`, or as a header when its length matches one.
         // - A receipt (`Receipt::encode`) is known by the namespace it starts with.
         // - The collection queue is known by its JSON.
         let kinds = |sql: &str, label: &str, params: &[&dyn rusqlite::ToSql]| {

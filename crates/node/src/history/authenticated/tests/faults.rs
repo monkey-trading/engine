@@ -1,5 +1,10 @@
-//! These tests check the index's semantic guards. They use roots that are deliberately inconsistent in meaning,
-//! not proofs the host forged.
+//! These tests check the index's semantic guards. Most of them use `rewrite` to build roots whose contents contradict
+//! each other in meaning, not proofs that the host forged. Three tests do something else:
+//!
+//! - One resumes the index from heads whose fixed fields differ from the stored state.
+//! - One checks that a head's JSON must carry its fields that can be null.
+//! - One deletes the private state's bytes through a host connection during an update. It checks that the next proof
+//!   rejects the update.
 
 use super::*;
 
