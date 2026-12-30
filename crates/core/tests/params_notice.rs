@@ -256,7 +256,7 @@ fn a_markup_change_needs_a_notice_and_applies_once_from_its_time() {
 
     let due = h.ts + NOTICE_MS;
     h.operator_admin(AdminCommand::AnnounceMarkup { market: BTC, markup_bps: markup, effective_at: due });
-    assert_eq!(h.engine.operator_bounds().markups[&BTC], ListingNotice::markup(markup, due));
+    assert_eq!(*h.engine.operator_bounds().markups[&BTC], ListingNotice::markup(markup, due));
     h.advance_to(due - 1);
     let command = relisted(&h, BTC, markup);
     assert_eq!(
@@ -288,8 +288,8 @@ fn each_market_keeps_its_own_markup_notice() {
     // A second notice for BTC replaces BTC's alone.
     h.operator_admin(AdminCommand::AnnounceMarkup { market: BTC, markup_bps: btc + 1, effective_at: due + 2_000 });
     let markups = &h.engine.operator_bounds().markups;
-    assert_eq!(markups[&BTC], ListingNotice::markup(btc + 1, due + 2_000));
-    assert_eq!(markups[&ETH], ListingNotice::markup(eth, due + 1_000));
+    assert_eq!(*markups[&BTC], ListingNotice::markup(btc + 1, due + 2_000));
+    assert_eq!(*markups[&ETH], ListingNotice::markup(eth, due + 1_000));
     // A parameter notice leaves them alone.
     h.operator_admin(stress_notice(&wider(&h), due));
     assert_eq!(h.engine.operator_bounds().markups.len(), 2);
@@ -378,7 +378,7 @@ fn a_refused_relisting_keeps_its_markup_notice() {
     spec.price_rules.max_divergence_bps = 0;
     let events = h.operate(AdminCommand::UpsertMarket(spec));
     assert!(rejected(&events).starts_with("a divergence share above zero can never fire in"), "{events:?}");
-    assert_eq!(h.engine.operator_bounds().markups[&BTC], ListingNotice::markup(markup, due));
+    assert_eq!(*h.engine.operator_bounds().markups[&BTC], ListingNotice::markup(markup, due));
     let command = relisted(&h, BTC, markup);
     assert!(applied(&h.operate(command)));
 }

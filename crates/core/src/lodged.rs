@@ -20,7 +20,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::tracked::{Missing, missing};
 
-/// A part of the state that has a leaf of its own in protocol version `V123` and later. It encodes and decodes as the
+/// A part of the state that has a leaf of its own in protocol version `V123` and later. A market's pending listing
+/// notice is such a part in protocol version `ProtocolVersion::NOTICE_LEAVES` and later. It encodes and decodes as the
 /// value it wraps.
 pub struct Lodged<T> {
     /// The value. It is `None` only in a micro-step's engine whose witness left the part out.

@@ -4,7 +4,19 @@ use crate::protocol::ProtocolVersion;
 
 impl ProtocolVersion {
     /// The newest version this build implements.
-    pub const LATEST: ProtocolVersion = ProtocolVersion::V126;
+    pub const LATEST: ProtocolVersion = ProtocolVersion::V127;
+
+    /// The first version in which each market's pending listing notice has a leaf of its own
+    /// (`merkle::Lodging::ListingNotice`).
+    ///
+    /// The rule's code and tests read this constant. These also name the version:
+    /// - the version list and `LATEST`;
+    /// - the reference session's part and its proposal id;
+    /// - the reference logs `v127.jsonl` and `v127-vault.jsonl`;
+    /// - the mass events benchmark's activations and its `LATEST` check;
+    /// - the guest budget's inputs under the version before, `V126`;
+    /// - `docs/security-model.md`.
+    pub const NOTICE_LEAVES: ProtocolVersion = ProtocolVersion::V127;
 
     /// Whether access screening applies; the standalone legacy V25 rules predate access.
     pub fn supports_access(self) -> bool {

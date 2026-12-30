@@ -2,7 +2,8 @@
 //!
 //! Every micro-step's witness gives the remaining-state leaf. With every size cap reached, a few parts of that state
 //! make up almost all of its bytes, and most steps never read them. In protocol version `V123` and later, each such
-//! part has a leaf of its own. A witness then gives each part only to a step that reads it (`lodged`).
+//! part has a leaf of its own. In protocol version `ProtocolVersion::NOTICE_LEAVES` and later, each market's pending
+//! listing notice has a leaf of its own too. A witness then gives each part only to a step that reads it (`lodged`).
 //!
 //! # Keys
 //!
@@ -18,7 +19,8 @@
 //! - tag 7, an underlying's option volatility surfaces, keyed by its `uint32` market id;
 //! - tag 8, an underlying's binary settlement windows, keyed by its `uint32` market id;
 //! - tag 9, an underlying's binary volatility level, keyed by its `uint32` market id;
-//! - tag 10, a benchmark's dated rates, keyed by its name's UTF-8 bytes.
+//! - tag 10, a benchmark's dated rates, keyed by its name's UTF-8 bytes;
+//! - tag 11, a market's pending listing notice, keyed by its `uint32` market id.
 //!
 //! # Values
 //!
@@ -27,12 +29,19 @@
 //! The parts of the first seven tags are in the tree once the activation has moved them. A part of an underlying or a
 //! benchmark is in the tree while the state holds its key, and the remaining-state leaf lists each such key.
 //!
-//! Every state root writes each part that the engine holds. A micro-step's root writes each part that its witness
-//! gives. No record of changes is stored, so none can miss a change. A part that the witness leaves out keeps its leaf,
-//! because reading or changing it ends the step. A step may still replace such a part, or remove it from its map,
-//! without reading it. The root then writes the new value, or removes the leaf.
+//! Every state root writes each part that the engine holds, except the listing notices. A micro-step's root writes
+//! each such part that its witness gives. No record of changes is stored, so none can miss a change.
 //!
-//! The activation of `V123` moves the parts into their leaves one a unit (`merkle::lodging`).
+//! A root writes a listing notice's leaf together with its market's bounds leaf (`merkle::relaid`). Every change to a
+//! notice records the market's bounds leaf as changed. A root therefore writes a notice's leaf whenever the notice may
+//! have changed.
+//!
+//! A part that the witness leaves out keeps its leaf, because reading or changing it ends the step. A step may still
+//! replace such a part, or remove it from its map, without reading it. The root then writes the new value, or removes
+//! the leaf.
+//!
+//! The activation of `V123` moves the parts into their leaves, one part in each unit. The activation of
+//! `ProtocolVersion::NOTICE_LEAVES` moves the notices, one market in each unit (`merkle::lodging`).
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -51,8 +60,9 @@ use crate::types::MarketId;
 
 const LODGED: u8 = 71;
 
-/// A part of the state that has a leaf of its own in protocol version `V123` and later. The activation of `V123` moves
-/// the parts in the order that the variants and their keys sort in (`merkle::lodging`).
+/// A part of the state that has a leaf of its own in protocol version `V123` and later. A listing notice has one in
+/// protocol version `ProtocolVersion::NOTICE_LEAVES` and later. The activations move the parts in the order that the
+/// variants and their keys sort in (`merkle::lodging`).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -72,6 +82,9 @@ pub enum Lodging {
     Level(MarketId),
     /// A benchmark's dated rates, by the benchmark's name.
     History(String),
+    /// A market's pending listing notice, by the market's id. It has a leaf of its own in protocol version
+    /// `ProtocolVersion::NOTICE_LEAVES` and later.
+    ListingNotice(MarketId),
 }
 
 /// The value of a part in a leaf of its own, whatever the value's type.
@@ -114,14 +127,28 @@ impl Lodging {
             Lodging::Windows(market) => (8, market.to_be_bytes().to_vec()),
             Lodging::Level(market) => (9, market.to_be_bytes().to_vec()),
             Lodging::History(name) => (10, name.as_bytes().to_vec()),
+            Lodging::ListingNotice(market) => (11, market.to_be_bytes().to_vec()),
         };
         keccak(&[&[LODGED, tag], &id])
     }
 
-    /// Returns whether the part belongs to one underlying or one benchmark. Such a part is in the state only while its
-    /// key is.
+    /// Returns whether the part belongs to one underlying, one benchmark or one market. Such a part is in the state
+    /// only while its key is.
     pub(crate) fn is_keyed(&self) -> bool {
-        matches!(self, Lodging::Surfaces(_) | Lodging::Windows(_) | Lodging::Level(_) | Lodging::History(_))
+        matches!(
+            self,
+            Lodging::Surfaces(_)
+                | Lodging::Windows(_)
+                | Lodging::Level(_)
+                | Lodging::History(_)
+                | Lodging::ListingNotice(_)
+        )
+    }
+
+    /// Returns whether a root writes the part's leaf together with the other parts' leaves. A root writes a listing
+    /// notice's leaf together with its market's bounds leaf instead (`Engine::relaid_updates`).
+    fn written_alone(&self) -> bool {
+        !matches!(self, Lodging::ListingNotice(_))
     }
 }
 
@@ -155,6 +182,9 @@ impl Engine {
         parts.extend(levels.map(|(market, part)| (Lodging::Level(*market), value(part))));
         let history = self.benchmark_history.iter();
         parts.extend(history.map(|(name, part)| (Lodging::History(name.clone()), value(part))));
+        // Listing the parts is not a read of any of them. The notices are therefore listed with no read recorded.
+        let notices = (*self.operator_bounds.markups).iter();
+        parts.extend(notices.map(|(market, part)| (Lodging::ListingNotice(*market), value(part))));
         parts
     }
 
@@ -183,6 +213,10 @@ impl Engine {
         parts.extend(levels.map(|(market, part)| (Lodging::Level(*market), part as &mut dyn LodgedValue)));
         let history = benchmark_history.iter_mut();
         parts.extend(history.map(|(name, part)| (Lodging::History(name.clone()), part as &mut dyn LodgedValue)));
+        // The notices are taken from the entries given. Taking them records no read of the map. A market whose bounds a
+        // witness left out does not end the step here.
+        let notices = operator_bounds.markups.given_mut();
+        parts.extend(notices.map(|(market, part)| (Lodging::ListingNotice(*market), part as &mut dyn LodgedValue)));
         parts
     }
 
@@ -191,10 +225,13 @@ impl Engine {
     /// Each part that the engine holds is written at its value's hash. A part whose holder is absent is written at the
     /// hash of JSON `null`. `held` is the set of parts in the tree before. Each part of it that the state no longer
     /// holds is removed. A part that a micro-step's witness left out is not written, and stays as the tree holds it.
+    /// This function neither writes nor removes a listing notice's leaf. A root writes that leaf together with the
+    /// market's bounds leaf.
     pub(crate) fn lodged_updates(&self, held: &BTreeSet<Lodging>) -> (Vec<LeafUpdate>, BTreeSet<Lodging>) {
         let mut updates = Vec::new();
         let mut present = BTreeSet::new();
-        for (part, value) in self.lodged_parts().into_iter().filter(|(part, _)| self.is_lodged(part)) {
+        let parts = self.lodged_parts().into_iter().filter(|(part, _)| part.written_alone() && self.is_lodged(part));
+        for (part, value) in parts {
             let hash = match value {
                 Some(value) => value.hash(),
                 None => Some(json_hash(&serde_json::Value::Null)),
@@ -204,7 +241,8 @@ impl Engine {
             }
             present.insert(part);
         }
-        updates.extend(held.difference(&present).map(|part| LeafUpdate::hashed(part.key(), None)));
+        let gone = held.difference(&present).filter(|part| part.written_alone());
+        updates.extend(gone.map(|part| LeafUpdate::hashed(part.key(), None)));
         (updates, present)
     }
 
@@ -263,11 +301,12 @@ impl Engine {
     }
 
     /// Drops the value of each part in `parts`, the parts that a micro-step's witness leaves out. A part of an
-    /// underlying or a benchmark that the witness leaves out gets an empty place in its map, so the map still holds
-    /// every key. Returns the parts in the tree, both those given and those left out.
+    /// underlying, a benchmark or a market that the witness leaves out gets an empty place in its map, so the map still
+    /// holds every key. Returns the parts in the tree, both those given and those left out.
     /// Error cases:
     /// - a part not in a leaf of its own at this state, or one whose holder is absent
-    /// - a part of an underlying or a benchmark the witness both gives and leaves out
+    /// - a part of an underlying, a benchmark or a market the witness both gives and leaves out
+    /// - a market's listing notice named as left out while the witness also leaves out the market's bounds
     pub(crate) fn leave_out_lodged(&mut self, parts: &BTreeSet<Lodging>) -> Result<BTreeSet<Lodging>, String> {
         if let Some(part) = parts.iter().find(|part| !self.is_lodged(part)) {
             return Err(format!("{part:?}, which is not in a leaf of its own, is left out"));
@@ -278,6 +317,14 @@ impl Engine {
                 Lodging::Windows(market) => self.binaries.windows.insert(*market, Lodged::left_out()).is_none(),
                 Lodging::Level(market) => self.binaries.levels.insert(*market, Lodged::left_out()).is_none(),
                 Lodging::History(name) => self.benchmark_history.insert(name.clone(), Lodged::left_out()).is_none(),
+                // The engine holds no notice of a market whose bounds the witness leaves out. Such a notice cannot
+                // also be named as left out on its own.
+                Lodging::ListingNotice(market) if self.operator_bounds.left_out().contains(market) => {
+                    return Err(format!("{part:?} is left out with its market's bounds"));
+                }
+                Lodging::ListingNotice(market) => {
+                    self.operator_bounds.markups.insert(*market, Lodged::left_out()).is_none()
+                }
                 _ => unreachable!("filtered to the keyed parts"),
             };
             if !placed {

@@ -149,8 +149,10 @@ impl Latest {
             return None;
         }
         let params = engine.params().map(|params| ParamsAt { seq: params_seq, params: params.clone() });
-        let (params_notice, listing_notices) =
-            ((*engine.operator_bounds().notice).clone(), (*engine.operator_bounds().markups).clone());
+        let (params_notice, listing_notices) = (
+            (*engine.operator_bounds().notice).clone(),
+            engine.operator_bounds().markups.iter().map(|(id, notice)| (*id, (**notice).clone())).collect(),
+        );
         let score_rules = (engine.protocol_version() >= ProtocolVersion::V54).then_some(SCORE_RULES);
         let governance = Some(engine.governance()).filter(|governance| !governance.is_default()).cloned();
         let (seq, pending_ceiling, checkpoint) =

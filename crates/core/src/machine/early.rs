@@ -97,7 +97,8 @@ impl Engine {
             // `V116` it then writes the accounts' count leaves, one a unit, from `V118` it splits the snapshots
             // captured before it, one holder a unit, and from `V119` it builds the custody indexes, one item a unit. An
             // activation that crosses `V123` then moves the largest parts of the remaining state into leaves of their
-            // own, one a unit.
+            // own, one a unit. An activation that crosses `ProtocolVersion::NOTICE_LEAVES` then moves the markets'
+            // pending listing notices into leaves of their own, one market in each unit.
             return if self.activation_walks() { Flow::More } else { Flow::Done };
         }
         if run.program.locals.notes_behind {
@@ -169,8 +170,9 @@ impl Engine {
 
     /// Moves each of the largest parts of the remaining state into its own leaf, one part a unit (`merkle::lodging`).
     /// It runs at the activation of `V123`, in the units of its phase after the one that activates it and after the
-    /// earlier versions' walks. The command ends once the last part has moved. The engine stores the last part moved,
-    /// and the root commits it, so the frame holds no cursor.
+    /// earlier versions' walks. At the activation of `ProtocolVersion::NOTICE_LEAVES`, it also moves each market's
+    /// pending listing notice into its own leaf, one market in each unit. The command ends once the last part has
+    /// moved. The engine stores the last part moved, and the root commits it, so the frame holds no cursor.
     fn lodging_walk(&mut self, run: &mut Run<'_>) -> Flow {
         while let Some(more) = self.lodging_next() {
             if !more {
