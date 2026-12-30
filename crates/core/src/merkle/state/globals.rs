@@ -181,6 +181,10 @@ impl Engine {
             protocol_version,
             client_auth,
             request_nonces: _,
+            // Each account's request buckets have a leaf of their own (`merkle::request_bucket_key`). The shared
+            // budgets have one leaf (`merkle::request_budgets_key`).
+            request_buckets: _,
+            request_budgets: _,
             operator,
             global_reduce_only,
             markout_base,

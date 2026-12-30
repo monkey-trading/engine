@@ -82,6 +82,7 @@ impl Engine {
             ("credited_refs", self.credited_refs.read_log()),
             ("staking_refs", self.staking_refs.read_log()),
             ("request_nonces", self.request_nonces.read_log()),
+            ("request_buckets", self.request_buckets.read_log()),
             ("period_results", self.period_results.read_log()),
             ("entitlements", self.entitlements.read_log()),
             ("corporate_actions", self.corporate_actions.read_log()),

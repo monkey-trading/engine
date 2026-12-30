@@ -63,11 +63,12 @@ use crate::merkle::SetCounts;
 use crate::types::{AccountId, MarketId};
 
 /// The engine's keyed collections, by their fields in its encoding, whose members `Witness::members` lists.
-const COLLECTIONS: [&str; 27] = [
+const COLLECTIONS: [&str; 28] = [
     "accounts",
     "credited_refs",
     "staking_refs",
     "request_nonces",
+    "request_buckets",
     "period_results",
     "entitlements",
     "corporate_actions",

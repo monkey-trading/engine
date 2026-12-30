@@ -1,10 +1,15 @@
-//! The volume tiers' cost from `V59` at 100k accounts, against `V58` running the same commands, and
-//! earned leverage's from `V64` against `V63`: a fill by an account whose volume book is full, and one
-//! price triggering 20k stops, each account's book busy. A full book holds the most a book can: 30 days
-//! of counted volume, `MAX_OPENING_LOTS` opening lots pending in every launch market and
-//! `MAX_CLOSING_LOTS` closing lots within the horizon, so each fill's tier and count read every lot. A
-//! busy book holds the 30 days and, in BTC alone, `MAX_OPENING_LOTS` opening and as many closing lots,
-//! which keeps 20k books in memory.
+//! Measures the cost of three rules at 100,000 accounts, each against the version before it running the same
+//! commands. The rules are the volume tiers (`V59` against `V58`), earned leverage (`V64` against `V63`) and the
+//! request buckets (`V123` against `V122`).
+//!
+//! Each rule is measured on a fill by an account whose volume book is full. The volume tiers and earned leverage are
+//! also measured on one price that triggers 20,000 stops while each account's book is busy.
+//!
+//! A full book contains the most that a book can contain. That is 30 days of counted volume, `MAX_OPENING_LOTS`
+//! opening lots pending in every launch market, and `MAX_CLOSING_LOTS` closing lots within the horizon. Each fill's
+//! tier and count therefore read every lot. A busy book contains the 30 days of counted volume. Its lots are all in
+//! BTC, with `MAX_OPENING_LOTS` opening lots and as many closing lots. A busy book is smaller than a full one, so
+//! 20,000 busy books fit in memory.
 
 use super::common::close_spread::trade;
 use super::toxicity::scored_fixture;
@@ -38,6 +43,18 @@ fn earned_leverage_fill_latency_measured() {
     // The same fills: from `V64` each open's margin check charges every band at least the tier's
     // margin floor, read with the best-price share from the one tier the fill reads.
     fill_latency("earned_leverage", [ProtocolVersion::V63, ProtocolVersion::V64]);
+}
+
+#[test]
+#[ignore = "100k-account benchmark: run in an isolated CPU window"]
+fn logged_refusals_fill_latency() {
+    rerun_once("logged_refusals_fill_latency", logged_refusals_fill_latency_measured);
+}
+
+fn logged_refusals_fill_latency_measured() {
+    // The same fills. In protocol version `V123` and later, each signed request reads its account's tier for its
+    // request bucket, from the full book, and spends a token of the bucket before its nonce is used.
+    fill_latency("logged_refusals", [ProtocolVersion::V122, ProtocolVersion::V123]);
 }
 
 #[test]

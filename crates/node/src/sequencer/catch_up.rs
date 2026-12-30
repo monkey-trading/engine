@@ -15,7 +15,7 @@ use engine_core::bounds::check_command_bytes;
 use engine_core::command::Command;
 use engine_core::event::Event;
 use engine_core::types::Millis;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::sequencer::required::runs_alone;
 use crate::sequencer::{Sequencer, Stamped};
@@ -28,6 +28,9 @@ impl Sequencer {
     /// guard stalls sequencing at is logged and answered with its refusal.
     /// A command whose canonical encoding could pass `MAX_COMMAND_BYTES` is refused the same way, under Warning
     /// `command_too_large`: the tools that build commands split or refuse one first, so only a fault in one reaches here.
+    /// In protocol version `V123` and later, a compact refusal past the refusal allowance at `ts` is answered with no
+    /// events, and nothing is logged. The API checked the allowance before it sent the record, but records sent at the
+    /// same time may have spent it (`engine_core::request_limits`).
     /// Error cases:
     /// - as `stamp_once`
     /// - the engine defers a command although the catch-up was drained, which means the engine's
@@ -53,6 +56,12 @@ impl Sequencer {
             // The latch tripped, or the fence closed, while the catch-up drained (a blocked log
             // write, say): refuse the command itself, like an unadmitted stamp.
             return Ok(None);
+        }
+        if let Command::RefusedRequest(record) = &cmd
+            && self.engine.refusal_wait_ms(record.account, ts) > 0
+        {
+            debug!(account = %record.account, "a compact refusal past the refusal allowance; rejected before sequencing");
+            return Ok(Some(Stamped::default()));
         }
         let due = self.engine.mass_event_due(ts) || self.engine.handover_refusal_may_be_due(ts);
         if !snapshot && !activation && carries_reply(&cmd) && due {
@@ -132,6 +141,7 @@ fn carries_reply(cmd: &Command) -> bool {
             | Command::Withdraw { .. }
             | Command::RegisterSessionKey { .. }
             | Command::RevokeSessionKey { .. }
+            | Command::RefusedRequest(_)
     )
 }
 

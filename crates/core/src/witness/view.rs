@@ -202,6 +202,8 @@ impl Engine {
             protocol_version,
             client_auth,
             request_nonces,
+            request_buckets,
+            request_budgets,
             operator,
             global_reduce_only,
             markout_base,
@@ -317,6 +319,8 @@ impl Engine {
         put("protocol_version", serde_json::to_value(protocol_version));
         put("client_auth", serde_json::to_value(client_auth));
         put("request_nonces", serde_json::to_value(Picked { map: request_nonces, keep: &nonces }));
+        put("request_buckets", serde_json::to_value(Picked { map: request_buckets, keep: &keep.accounts }));
+        put("request_budgets", serde_json::to_value(request_budgets));
         put("operator", serde_json::to_value(operator));
         put("global_reduce_only", serde_json::to_value(global_reduce_only));
         put("markout_base", serde_json::to_value(markout_base));

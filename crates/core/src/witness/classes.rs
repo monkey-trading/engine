@@ -102,11 +102,13 @@ pub enum LeafKind {
     LegacyCount,
     WithdrawalTicket,
     CorporateHolding,
+    RequestBuckets,
+    RequestBudgets,
 }
 
 impl LeafKind {
     /// Every kind, in the order of their kind bytes.
-    pub const ALL: [LeafKind; 64] = [
+    pub const ALL: [LeafKind; 66] = [
         LeafKind::Globals,
         LeafKind::Account,
         LeafKind::Market,
@@ -171,6 +173,8 @@ impl LeafKind {
         LeafKind::LegacyCount,
         LeafKind::WithdrawalTicket,
         LeafKind::CorporateHolding,
+        LeafKind::RequestBuckets,
+        LeafKind::RequestBudgets,
     ];
 
     /// The byte the kind's keys start with. Two pairs share one, told apart by their ids' lengths: the eligibility
@@ -240,6 +244,8 @@ impl LeafKind {
             LegacyCount => 65,
             WithdrawalTicket => 66,
             CorporateHolding => 70,
+            RequestBuckets => 75,
+            RequestBudgets => 76,
         }
     }
 
@@ -303,6 +309,10 @@ impl LeafKind {
             // walked one a unit by a payment and the action's removal; a read of an action's holders as a group, which
             // no step now makes, is given whole against the count the action's leaf holds.
             CorporateHolding => &[PointLookup, CountedWalk, CountedGroup],
+            // These are an account's request buckets, and the budgets that every account shares, in protocol version
+            // `V123` and later (`request_limits`). Every root writes the budgets, and the witness gives them whole.
+            RequestBuckets => &[AccountKeyed],
+            RequestBudgets => &[Whole],
         }
     }
 
@@ -348,6 +358,7 @@ pub fn collection_kind(collection: &str) -> Option<LeafKind> {
         "credited_refs" => CreditedRef,
         "staking_refs" => StakingRef,
         "request_nonces" => RequestNonce,
+        "request_buckets" => RequestBuckets,
         "period_results" => PeriodResult,
         "entitlements" => Entitlement,
         "corporate_actions" => CorporateAction,

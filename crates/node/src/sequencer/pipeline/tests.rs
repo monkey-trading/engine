@@ -16,6 +16,7 @@ use engine_core::command::{AdminCommand, Command, OrderKind, OrderRequest};
 use engine_core::eip712::{self, order_hash};
 use engine_core::event::Event;
 use engine_core::types::{AccountId, Side};
+use futures_util::FutureExt;
 use k256::ecdsa::SigningKey;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -133,9 +134,19 @@ impl Gated {
     }
 }
 
-/// Whether `rx` has nothing yet, after the sequencer has had every chance to answer.
-async fn silent<T>(rx: &mut oneshot::Receiver<T>) -> bool {
-    timeout(Duration::from_millis(150), rx).await.is_err()
+/// Returns whether `pending` has no answer yet, 150 ms after the check starts. When `pending` is a route's future and
+/// not a channel, the route runs on this task while the check waits.
+async fn silent<F: Future + Unpin>(pending: &mut F) -> bool {
+    timeout(Duration::from_millis(150), pending).await.is_err()
+}
+
+/// Returns the status that `route` answers, failing with `what` unless it answers within ten seconds.
+async fn answered<F, E>(route: F, what: &str) -> StatusCode
+where
+    F: Future<Output = Result<axum::response::Response, E>>,
+    E: std::fmt::Debug,
+{
+    timeout(Duration::from_secs(10), route).await.expect(what).unwrap().status()
 }
 
 /// The reply of a released batch, failing with `what` unless it arrives within ten seconds.
@@ -419,7 +430,10 @@ async fn refused_signed_and_admin_requests_wait_for_their_batchs_sync() {
     node.sync_started();
     let expires_at = api.clock.now_ms() + 60_000;
 
-    // A signed order from a never-credited account is refused on the speculative state a held sync could take back.
+    // The API rejects a signed order from a never-credited account after it reads the engine's state. That state
+    // includes a batch whose sync the test holds. A crash before that sync finishes could lose that batch. The API logs
+    // a compact record of the order, and the engine rejects the record. The order's reply waits for the sync of the
+    // batch with the record.
     let stranger = SigningKey::from_slice(&[9; 32]).unwrap();
     let mut order = OrderRequest {
         account: eip712::address(stranger.verifying_key()),
@@ -436,8 +450,13 @@ async fn refused_signed_and_admin_requests_wait_for_their_batchs_sync() {
         guaranteed_stop: false,
     };
     let hash = order_hash(&eip712::domain(31337, AccountId([0; 20])), &order, 0, expires_at);
+    // A key that is not the account's signs the same order. The API rejects it with nothing logged.
+    let mut imposter = order.clone();
+    let signature = eip712::sign(&SigningKey::from_slice(&[7; 32]).unwrap(), &hash);
+    imposter.auth = Some(RequestAuth { nonce: 0, expires_at, signature, pq: None });
     order.auth = Some(RequestAuth { nonce: 0, expires_at, signature: eip712::sign(&stranger, &hash), pq: None });
-    // An admin command the operator key did not sign: refused on the same state.
+    // The operator key did not sign this admin command. The API rejects it on the first batch's state, with nothing
+    // logged.
     let forged = crate::admin::sign(
         &SigningKey::from_slice(&[8; 32]).unwrap(),
         &api.operator,
@@ -446,36 +465,48 @@ async fn refused_signed_and_admin_requests_wait_for_their_batchs_sync() {
         expires_at,
     );
     let peer = MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 9)));
-    let (orders_app, admin_app) = (crate::api::router(api.clone()).layer(peer), crate::api::router(api).layer(peer));
-    let (signed_tx, mut signed_rx) = oneshot::channel();
-    tokio::spawn(async move {
-        let request = HttpRequest::post("/v1/orders")
-            .header("content-type", "application/json")
-            .body(Body::from(serde_json::to_vec(&order).unwrap()))
-            .unwrap();
-        _ = signed_tx.send(orders_app.oneshot(request).await.unwrap().status());
-    });
-    let (admin_tx, mut admin_rx) = oneshot::channel();
-    tokio::spawn(async move {
-        let request = HttpRequest::post("/v1/admin")
-            .header("content-type", "application/json")
-            .body(Body::from(serde_json::to_vec(&forged).unwrap()))
-            .unwrap();
-        _ = admin_tx.send(admin_app.oneshot(request).await.unwrap().status());
-    });
+    let app = crate::api::router(api).layer(peer);
+    // Each route runs only while the test polls it. One poll sends its query to the engine. The barrier query that the
+    // test sends next returns only after the sequencer has answered the route's query, since the channel is FIFO.
+    let route = |path: &'static str, body: Vec<u8>| {
+        let request =
+            HttpRequest::post(path).header("content-type", "application/json").body(Body::from(body)).unwrap();
+        Box::pin(app.clone().oneshot(request))
+    };
 
-    // The channel is FIFO: this query answering proves the API's reads above ran, so the refusals
-    // are decided and now wait on the held sync's publish.
+    // The two requests that log nothing are sent first, while the first batch's sync is held. Nothing else is sequenced
+    // in this phase.
+    let mut admin = route("/v1/admin", serde_json::to_vec(&forged).unwrap());
+    let mut imposter = route("/v1/orders", serde_json::to_vec(&imposter).unwrap());
+    assert!(admin.as_mut().now_or_never().is_none(), "the admin route queries the engine");
+    assert!(imposter.as_mut().now_or_never().is_none(), "the order route queries the engine");
     node.applied().await;
-    assert!(silent(&mut signed_rx).await, "the signed refusal waits for the batch's sync");
-    assert!(silent(&mut admin_rx).await, "the admin refusal waits for it too");
-
+    assert!(silent(&mut admin).await, "the admin refusal waits for the batch's sync");
+    assert!(silent(&mut imposter).await, "the signed refusal that logs nothing waits for it too");
     node.permits.send(Verdict::Pass).unwrap();
     released(first, "the first batch is released").await;
-    let signed = timeout(Duration::from_secs(10), signed_rx).await.expect("the signed refusal is answered").unwrap();
-    assert_eq!(signed, StatusCode::FORBIDDEN);
-    let admin = timeout(Duration::from_secs(10), admin_rx).await.expect("the admin refusal is answered").unwrap();
-    assert_eq!(admin, StatusCode::UNAUTHORIZED);
+    assert_eq!(answered(admin, "the admin refusal is answered").await, StatusCode::UNAUTHORIZED);
+    assert_eq!(answered(imposter, "the imposter is answered").await, StatusCode::UNAUTHORIZED);
+
+    // The signed order is decided while a second batch's sync is held. Its compact record goes into a later batch.
+    let second = node.tick().await;
+    node.sync_started();
+    let before = node.applied().await;
+    let mut signed = route("/v1/orders", serde_json::to_vec(&order).unwrap());
+    assert!(signed.as_mut().now_or_never().is_none(), "the order route waits for the engine");
+    node.applied().await;
+    // The next poll sends the order's compact record, if the first did not. The barrier after it returns once the
+    // record is in a batch.
+    assert!(signed.as_mut().now_or_never().is_none(), "the order route waits for its record's answer");
+    assert!(node.applied().await > before, "the order's compact record is sequenced");
+    assert!(silent(&mut signed).await, "the signed refusal waits for the held batch's sync");
+    node.permits.send(Verdict::Pass).unwrap();
+    released(second, "the second batch is released").await;
+    // The batch with the order's record is now syncing, and the reply waits for that sync too.
+    node.sync_started();
+    assert!(silent(&mut signed).await, "the signed refusal waits for its record's sync");
+    node.permits.send(Verdict::Pass).unwrap();
+    assert_eq!(answered(signed, "the signed refusal is answered").await, StatusCode::FORBIDDEN);
 }
 
 /// A dropped sequencer leaves its sync thread writing what was queued to it: the thread has not ended

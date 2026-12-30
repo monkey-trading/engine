@@ -43,6 +43,7 @@ pub(crate) struct Touched {
     pub(crate) accounts: BTreeSet<AccountId>,
     pub(crate) markets: BTreeSet<MarketId>,
     pub(crate) nonces: BTreeSet<AccountId>,
+    pub(crate) buckets: BTreeSet<AccountId>,
     pub(crate) refs: BTreeSet<String>,
     pub(crate) staking_refs: BTreeSet<String>,
     pub(crate) period_results: BTreeSet<AccountId>,
@@ -100,6 +101,7 @@ impl crate::engine::Engine {
             accounts: self.accounts.take_touched(),
             markets: self.markets.take_touched(),
             nonces: self.request_nonces.take_touched(),
+            buckets: self.request_buckets.take_touched(),
             refs: self.credited_refs.take_touched(),
             staking_refs: self.staking_refs.take_touched(),
             period_results: self.period_results.take_touched(),
@@ -139,6 +141,7 @@ impl crate::engine::Engine {
         self.accounts.touched_len()
             + self.markets.touched_len()
             + self.request_nonces.touched_len()
+            + self.request_buckets.touched_len()
             + self.credited_refs.touched_len()
             + self.staking_refs.touched_len()
             + self.period_results.touched_len()
@@ -189,6 +192,7 @@ impl crate::engine::Engine {
             accounts: self.accounts.keys().copied().collect(),
             markets: self.markets.keys().copied().collect(),
             nonces: self.request_nonces.keys().copied().collect(),
+            buckets: self.request_buckets.keys().copied().collect(),
             refs: self.credited_refs.iter().cloned().collect(),
             staking_refs: self.staking_refs.iter().cloned().collect(),
             period_results: self.period_results.keys().copied().collect(),
@@ -254,6 +258,7 @@ impl Touched {
             accounts,
             markets,
             nonces,
+            buckets,
             refs,
             staking_refs,
             period_results,
@@ -287,6 +292,7 @@ impl Touched {
         self.accounts.extend(accounts);
         self.markets.extend(markets);
         self.nonces.extend(nonces);
+        self.buckets.extend(buckets);
         self.refs.extend(refs);
         self.staking_refs.extend(staking_refs);
         self.period_results.extend(period_results);
@@ -330,6 +336,7 @@ impl crate::engine::Engine {
         let positions = take_first(&mut self.changed.positions, &mut left);
         let accounts = take_first(self.accounts.touched_mut(), &mut left);
         let nonces = take_first(self.request_nonces.touched_mut(), &mut left);
+        let buckets = take_first(self.request_buckets.touched_mut(), &mut left);
         let refs = take_first(self.credited_refs.touched_mut(), &mut left);
         let staking_refs = take_first(self.staking_refs.touched_mut(), &mut left);
         let period_results = take_first(self.period_results.touched_mut(), &mut left);
@@ -374,6 +381,7 @@ impl crate::engine::Engine {
             pending,
             accounts,
             nonces,
+            buckets,
             refs,
             staking_refs,
             period_results,
@@ -414,6 +422,7 @@ impl crate::engine::Engine {
             accounts,
             markets,
             nonces,
+            buckets,
             refs,
             staking_refs,
             period_results,
@@ -447,6 +456,7 @@ impl crate::engine::Engine {
         self.accounts.touched_mut().extend(accounts);
         self.markets.touched_mut().extend(markets);
         self.request_nonces.touched_mut().extend(nonces);
+        self.request_buckets.touched_mut().extend(buckets);
         self.credited_refs.touched_mut().extend(refs);
         self.staking_refs.touched_mut().extend(staking_refs);
         self.period_results.touched_mut().extend(period_results);

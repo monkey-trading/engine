@@ -7,6 +7,7 @@ use engine_core::auth::{ClientAuth, RequestAuth};
 use engine_core::command::Command;
 use engine_core::eip712::{B256, Eip712Domain};
 use engine_core::event::{Event, Reject};
+use engine_core::request_limits::RequestKind;
 use engine_core::types::{AccountId, Millis};
 use engine_core::volume_tier::RequestLimit;
 use tokio::sync::oneshot;
@@ -16,11 +17,15 @@ use tracing::{Span, debug};
 use crate::api::{ApiError, ApiState};
 use crate::sequencer;
 
+mod logged;
+
 /// A request the API admits: the auth to sequence with it, and the account whose screening stands for it, the
 /// account's owner for a sub-account's (`Engine::standing_account`).
 pub(super) struct Admitted {
     pub(super) auth: Option<RequestAuth>,
     pub(super) standing: AccountId,
+    /// Whether the log runs `V123` or later, so a refusal the API would make is logged (`logged`).
+    pub(super) logged: bool,
 }
 
 /// How the API admits a signed request from an account the engine has never credited.
@@ -45,12 +50,14 @@ impl ApiState {
     /// Checks the request may act for `account`, records it as the request's id, counts it against
     /// the account's rate, and returns the auth to sequence with it: the client's, or none where
     /// the node trusts the `account` field.
-    /// `hash` gives the digest the request signs under a domain with its nonce and expiry. A signed
-    /// request stays out of the log unless its account has been credited, its nonce is the
-    /// account's next, and it has not expired: otherwise it could do nothing now, a nonce ahead of
-    /// the next would stay replayable from the public log, and free keys or copied requests could
-    /// grow the log and engine state. A request refused this way uses no nonce, so it stays valid
-    /// until its expiry. The engine checks the nonce and expiry again at the sequenced time.
+    /// `hash` gives the digest the request signs under a domain with its nonce and expiry. In protocol
+    /// version `V123` and later, `admit_logged` admits the request and logs these refusals (`logged`).
+    ///
+    /// In earlier versions, a signed request stays out of the log unless its account has been credited, its nonce is
+    /// the account's next, and it has not expired. Otherwise it could do nothing now. A nonce ahead of the next would
+    /// stay replayable from the public log, and free keys or copied requests could grow the log and engine state. A
+    /// request refused this way uses no nonce, so it stays valid until its expiry. The engine checks the nonce and
+    /// expiry again at the sequenced time.
     /// Error cases:
     /// - signatures are required and the request has none, or one that is not `account`'s
     /// - the request is signed and the engine has never credited `account`
@@ -63,10 +70,10 @@ impl ApiState {
         &self,
         account: AccountId,
         auth: Option<RequestAuth>,
-        session: bool,
+        (kind, session): (RequestKind, bool),
         hash: impl FnOnce(&Eip712Domain, &RequestAuth) -> B256,
     ) -> Result<Option<RequestAuth>, ApiError> {
-        Ok(self.admit_screened(account, auth, session, hash).await?.auth)
+        Ok(self.admit_screened(account, auth, (kind, session), hash).await?.auth)
     }
 
     /// `authorise`, also naming the account whose screening stands for the request, for a route that
@@ -77,10 +84,10 @@ impl ApiState {
         &self,
         account: AccountId,
         auth: Option<RequestAuth>,
-        session: bool,
+        (kind, session): (RequestKind, bool),
         hash: impl FnOnce(&Eip712Domain, &RequestAuth) -> B256,
     ) -> Result<Admitted, ApiError> {
-        self.authorise_request(account, auth, hash, session, BeforeCredit::Refused, None).await
+        self.authorise_request(account, auth, hash, (kind, session), BeforeCredit::Refused, None).await
     }
 
     /// `session` decides whether a registered session key's signature may stand in for the
@@ -108,12 +115,12 @@ impl ApiState {
         account: AccountId,
         auth: Option<RequestAuth>,
         hash: impl FnOnce(&Eip712Domain, &RequestAuth) -> B256,
-        session: bool,
+        scope: (RequestKind, bool),
         before_credit: BeforeCredit,
         peer: Option<IpAddr>,
     ) -> Result<Admitted, ApiError> {
         let mut seen = None;
-        let admitted = self.admit(account, auth, hash, session, before_credit, peer, &mut seen).await;
+        let admitted = self.admit(account, auth, hash, scope, before_credit, peer, &mut seen).await;
         // A refusal states what the engine had taken in, a nonce a crash could still take back.
         if admitted.is_err() {
             self.durable(seen).await?;
@@ -130,7 +137,7 @@ impl ApiState {
         account: AccountId,
         auth: Option<RequestAuth>,
         hash: impl FnOnce(&Eip712Domain, &RequestAuth) -> B256,
-        session: bool,
+        (kind, session): (RequestKind, bool),
         before_credit: BeforeCredit,
         peer: Option<IpAddr>,
         seen: &mut Option<u64>,
@@ -151,11 +158,16 @@ impl ApiState {
         if rules == ClientAuth::Unsigned {
             // An unsigned request may act for any account it names, so the named one is counted.
             self.limits.check_account(account)?;
-            return Ok(Admitted { auth: None, standing: account });
+            return Ok(Admitted { auth: None, standing: account, logged: false });
         }
         // The signature is recovered once, whether it is the account's or a session key's.
+        let mut digest = B256::ZERO;
+        let signed_over = |domain: &Eip712Domain, auth: &RequestAuth| {
+            digest = hash(domain, auth);
+            digest
+        };
         let signer = rules
-            .signer(auth.as_ref(), hash)
+            .signer(auth.as_ref(), signed_over)
             .map_err(|reason| {
                 debug!(?reason, "request refused");
                 ApiError::Unauthorized(match reason {
@@ -165,11 +177,15 @@ impl ApiState {
             })?
             .expect("signed rules recover a signer from every request they pass");
         let auth = auth.expect("signed rules refuse an unsigned request");
+        if signer != account && declaration {
+            debug!(reason = ?Reject::InvalidSignature, "request refused");
+            return Err(ApiError::Unauthorized("invalid signature"));
+        }
+        let signed = logged::Signed { account, signer, auth: auth.clone(), kind, digest, session };
+        if let Some(admitted) = self.admit_logged(signed, before_credit, peer, seen).await? {
+            return Ok(admitted);
+        }
         if signer != account {
-            if declaration {
-                debug!(reason = ?Reject::InvalidSignature, "request refused");
-                return Err(ApiError::Unauthorized("invalid signature"));
-            }
             return self.authorise_other(account, auth, signer, session, before_credit, peer, seen).await;
         }
         self.admit_signed(account, account, auth, before_credit, peer, seen).await
@@ -240,7 +256,7 @@ impl ApiState {
         // or expiry check first and spends nothing.
         let limit = if credited { self.request_limit(account).await? } else { None };
         self.limits.check_account_at(account, limit)?;
-        Ok(Admitted { auth: Some(auth), standing: owner })
+        Ok(Admitted { auth: Some(auth), standing: owner, logged: false })
     }
 
     /// Admits a request signed by `signer`, a key other than the account's: from `V94` the owner of the
@@ -310,7 +326,7 @@ impl ApiState {
         // starve the wallet's requests, its revocation above all.
         let limit = self.request_limit(account).await?;
         self.limits.check_session_account_at(account, limit)?;
-        Ok(Admitted { auth: Some(auth), standing: owner.unwrap_or(account) })
+        Ok(Admitted { auth: Some(auth), standing: owner.unwrap_or(account), logged: false })
     }
 
     /// The request rate `account`'s volume tier admits, read on the stats worker's copy of the engine

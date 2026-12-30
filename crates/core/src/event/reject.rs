@@ -149,7 +149,9 @@ pub enum Reject {
     /// From `V94`, a request a sub-account cannot make: opening a sub-account, or an on-chain withdrawal,
     /// which leaves through its owner's main account.
     SubAccountRefused,
-    /// From `V94`, an open request from an account never credited.
+    /// An open request from an account never credited, in protocol version `V94` and later. In protocol version `V123`
+    /// and later, it is also any signed request from such an account but a declaration or a session-key request
+    /// (`request_limits`).
     NotCredited,
     /// From `V94`, an open request from an owner that already has `max` sub-accounts.
     TooManySubAccounts {
@@ -220,6 +222,20 @@ pub enum Reject {
     BinaryUnavailable {
         reason: String,
     },
+    /// A signed request on its next nonce whose account's request bucket contains no token, in protocol version `V123`
+    /// and later (`request_limits`). `per_second` is the bucket's rate. The account's volume tier `tier` sets it when
+    /// the tier sets a rate.
+    RateLimited {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tier: Option<usize>,
+        per_second: u32,
+    },
+    /// A never-credited account's declaration or session-key request while the setup budget that such accounts share
+    /// contains no token, in protocol version `V123` and later (`request_limits`).
+    SetupBudget,
+    /// A never-credited account's session-key request before it has declared, in protocol version `V123` and later
+    /// (`request_limits`).
+    NotDeclared,
 }
 
 /// Which cap a guaranteed stop would have passed.

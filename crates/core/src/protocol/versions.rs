@@ -731,4 +731,11 @@ pub enum ProtocolVersion {
     /// listed before it takes a quote from any source until a relisting names them; only a listing notice or a vote
     /// changes them, never back to none, and a relisting drops the quotes held from a source it leaves out.
     V122,
+    /// Logged refusals (`request_limits`). A signed client request that reaches the trading server ends in a logged
+    /// command, except for the few refusals that the node leaves unlogged. A refusal that changes no state is a
+    /// compact record of the request, with no signature or body. The engine decides its reason from its state. A signed
+    /// request on its next nonce spends a token of its account's request bucket before it uses the nonce. A
+    /// never-credited account's setup request spends the setup budget that such accounts share. The engine never
+    /// rejects a request logged in full for an empty bucket.
+    V123,
 }

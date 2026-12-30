@@ -107,7 +107,7 @@ pub(super) async fn reissue(
         }
         Some(ReissueScreening {
             request_hash: hash,
-            evidence: api_screen(&s, peer, account, hash, SlotFor::Kind(SlotKind::Reducing)).await?,
+            evidence: api_screen(&s, peer, account, false, hash, SlotFor::Kind(SlotKind::Reducing)).await?,
         })
     } else {
         None

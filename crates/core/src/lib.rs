@@ -151,6 +151,7 @@ pub mod portfolio;
 pub mod pre_open;
 pub mod price;
 pub mod protocol;
+pub mod request_limits;
 pub mod session;
 pub mod session_keys;
 pub mod spread_tier;

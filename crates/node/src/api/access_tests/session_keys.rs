@@ -34,13 +34,15 @@ async fn a_session_key_trades_for_its_account_until_revoked() {
     let rejection = events.as_array().unwrap().iter().find(|e| e["type"] == "withdrawal_rejected").unwrap();
     assert_eq!(rejection["reason"]["kind"], "session_key_scope", "{events}");
 
-    // An account-signed revocation kills the key at the node: its next request is unauthorized.
+    // An account-signed revocation kills the key: its next request reaches the log, and the engine rejects it, using
+    // the key's nonce.
     let revoke = revocation(&account, &session, 2);
     let (status, events) = delete(&node, "/v1/session-keys", revoke).await;
     assert_eq!(status, StatusCode::OK, "{events}");
     assert_eq!(events[0]["type"], "session_key_revoked", "{events}");
-    let (status, body) = node.post("/v1/orders", session_order(&account, &session, 2)).await;
-    assert_eq!((status, body["error"].as_str()), (StatusCode::UNAUTHORIZED, Some("session key revoked")));
+    let (status, events) = node.post("/v1/orders", session_order(&account, &session, 2)).await;
+    assert_eq!((status, &events[0]["reason"]["kind"]), (StatusCode::OK, &json!("session_key_revoked")), "{events}");
+    assert_eq!(node.get(&format!("/v1/accounts/{session_id}/nonce")).await["next_nonce"], 3);
 
     // An unknown key is an invalid signature.
     let stranger = key(8);
@@ -49,7 +51,7 @@ async fn a_session_key_trades_for_its_account_until_revoked() {
 }
 
 #[tokio::test]
-async fn an_expired_session_key_is_refused_at_the_node() {
+async fn an_expired_session_keys_request_is_refused_in_the_log() {
     let node = Node::start("session-key-expiry", true).await;
     let account = key(1);
     let session = key(7);
@@ -58,10 +60,10 @@ async fn an_expired_session_key_is_refused_at_the_node() {
     let register = registration(&account, &session, 1, NOW + 60_000);
     assert_eq!(node.post("/v1/session-keys", register).await.0, StatusCode::OK);
 
-    // Past the key's expiry the node refuses, distinctly from an unknown key.
+    // Past the key's expiry the engine rejects its request in the log, distinctly from an unknown key's.
     node.move_time(2 * 60_000).await;
-    let (status, body) = node.post("/v1/orders", session_order_at(&account, &session, 0, NOW + 3 * 60_000)).await;
-    assert_eq!((status, body["error"].as_str()), (StatusCode::UNAUTHORIZED, Some("session key expired")));
+    let (status, events) = node.post("/v1/orders", session_order_at(&account, &session, 0, NOW + 3 * 60_000)).await;
+    assert_eq!((status, &events[0]["reason"]["kind"]), (StatusCode::OK, &json!("session_key_expired")), "{events}");
 }
 
 #[tokio::test]
@@ -223,7 +225,7 @@ async fn a_flooding_key_cannot_starve_the_accounts_revocation() {
 }
 
 #[tokio::test]
-async fn a_key_expired_by_the_clock_is_refused_before_sequencing() {
+async fn a_key_expired_by_the_clock_has_its_request_refused_in_the_log_at_the_stamp() {
     let node = Node::start("session-key-clock-expiry", true).await;
     let account = key(1);
     let session = key(7);
@@ -231,20 +233,14 @@ async fn a_key_expired_by_the_clock_is_refused_before_sequencing() {
     let register = registration(&account, &session, 1, NOW + 60_000);
     assert_eq!(node.post("/v1/session-keys", register).await.0, StatusCode::OK);
 
-    // The clock passes the key's expiry while no command advances the sequenced time past it;
-    // the request itself is still fresh. The node refuses before sequencing, spending nothing.
+    // The clock passes the key's expiry while no command advances the sequenced time past it; the request itself is
+    // still fresh. The sequencer stamps it past the key's expiry, so the engine rejects it, using the key's nonce.
     node.clock.advance(Duration::from_millis(2 * 60_000));
     node.retrust().await;
-    let (status, body) = node.post("/v1/orders", session_order_at(&account, &session, 0, NOW + 3 * 60_000)).await;
-    assert_eq!((status, body["error"].as_str()), (StatusCode::UNAUTHORIZED, Some("session key expired")));
+    let (status, events) = node.post("/v1/orders", session_order_at(&account, &session, 0, NOW + 3 * 60_000)).await;
+    assert_eq!((status, &events[0]["reason"]["kind"]), (StatusCode::OK, &json!("session_key_expired")), "{events}");
     let session_id = eip712::address(session.verifying_key());
-    assert_eq!(node.get(&format!("/v1/accounts/{session_id}/nonce")).await["next_nonce"], 0);
-    assert!(
-        node.entries().iter().all(
-            |entry| !matches!(entry, LogEntry::Command(c) if matches!(c.sequenced.cmd, Command::AccessOrder { .. }))
-        ),
-        "the expired key's order never reached the log"
-    );
+    assert_eq!(node.get(&format!("/v1/accounts/{session_id}/nonce")).await["next_nonce"], 1);
 }
 
 #[tokio::test]

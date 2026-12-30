@@ -194,7 +194,8 @@ async fn a_wallets_session_keys_are_held_to_its_tiers_rate_in_a_bucket_apart_fro
 /// The rate a request is held to is read on the stats worker's copy of the engine, not on the
 /// sequencer: a worker started over the engine while a wallet is at tier 0 never sees it reach tier 2
 /// (nothing feeds it), so its requests, and its session keys', are held to tier 0's rate where a read
-/// on the sequencer would give tier 2's.
+/// on the sequencer would give tier 2's. In protocol version `V123` and later, the request past it is logged as a
+/// compact refusal. The engine rejects that record only while its own bucket, at tier 2's rate, is empty.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_requests_tier_rate_is_read_on_the_stats_workers_copy() {
     // At tier 0's 2 a second the account's bucket holds 26 requests and its keys' 4; at tier 2's 10 a
@@ -219,29 +220,35 @@ async fn a_requests_tier_rate_is_read_on_the_stats_workers_copy() {
     let limit = node.state.query(move |engine| engine.request_limit(wallet)).await.unwrap();
     assert_eq!(limit, Some(RequestLimit { tier: 2, per_second: 10 }));
 
-    // The keys' bucket takes the copy's 4 requests, and the fifth gets 429 naming tier 0.
+    // The keys' bucket takes the copy's 4 requests, and the fifth is rejected. It is logged as a compact refusal,
+    // which the engine, whose own bucket counts tier 2's rate, logs with no reason.
     let mut refused = None;
     for nonce in 0..8 {
         let (status, body) = node.post("/v1/orders", session_order(&account, &session, nonce)).await;
-        if status == StatusCode::TOO_MANY_REQUESTS {
-            refused = Some((nonce, body));
+        if status != StatusCode::OK {
+            refused = Some((nonce, status, body));
             break;
         }
-        assert_eq!(status, StatusCode::OK, "{nonce}: {body}");
     }
-    let tier_zero = json!({ "error": "rate limited", "tier": 0, "requests_per_second": 2 });
-    assert_eq!(refused, Some((4, tier_zero.clone())));
+    let unfounded = json!({ "error": crate::api::NO_REASON });
+    assert_eq!(refused, Some((4, StatusCode::CONFLICT, unfounded.clone())));
     // So does the account's own bucket, within its 26 less the requests spent above.
-    let mut refused = None;
-    for _ in 0..30 {
-        let (status, body) = bid(&node, &account).await;
-        if status == StatusCode::TOO_MANY_REQUESTS {
-            refused = Some(body);
-            break;
+    let refused = {
+        let mut refused = None;
+        for attempt in 0..30 {
+            let (status, body) = bid(&node, &account).await;
+            if status != StatusCode::OK {
+                refused = Some((attempt, body));
+                break;
+            }
         }
-        assert_eq!(status, StatusCode::OK, "{body}");
-    }
-    assert_eq!(refused, Some(tier_zero));
+        refused
+    };
+    // The engine logs the record with no reason while its own bucket, at tier 2's rate, still contains a token, and
+    // rejects it at tier 2's rate once that bucket is empty.
+    let tier_two = json!({ "error": "rate limited", "tier": 2, "requests_per_second": 10 });
+    let answered = |body: &Value| *body == unfounded || *body == tier_two;
+    assert!(refused.as_ref().is_some_and(|(attempt, body)| *attempt < 26 && answered(body)), "{refused:?}");
 }
 
 /// A node whose tier table is dev's with the production genesis's limits and thresholds a few fills

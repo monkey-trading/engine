@@ -81,10 +81,14 @@ async fn an_owner_opens_sub_accounts_and_moves_cash_between_its_accounts() {
     let (id, stranger_id) = (eip712::address(owner.verifying_key()), eip712::address(stranger.verifying_key()));
     node.onboard(&owner).await;
 
-    // With no factory recorded, the routes refuse before anything reaches the log.
-    let (status, body) = open(&node, &owner, 0).await;
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{body}");
-    assert_eq!(logged(&node, |cmd| matches!(cmd, Command::AccessOpenSubAccount { .. })), 0);
+    // With no factory recorded, an opening reaches the log, and the engine rejects it, using its nonce.
+    let (status, events) = open(&node, &owner, 0).await;
+    assert_eq!(
+        (status, &events[0]["reason"]["kind"]),
+        (StatusCode::OK, &json!("sub_accounts_unavailable")),
+        "{events}"
+    );
+    assert_eq!(logged(&node, |cmd| matches!(cmd, Command::AccessOpenSubAccount { .. })), 1);
     let recorded = node.state.submit(Command::Admin(AdminCommand::SetSubAccountFactory(factory()))).await.unwrap();
     assert_eq!(recorded, [Event::AdminApplied]);
 
@@ -108,18 +112,19 @@ async fn an_owner_opens_sub_accounts_and_moves_cash_between_its_accounts() {
         (Some("2500"), &json!({ "owner": id, "index": 0 }))
     );
 
-    // A transfer to another wallet, or one another wallet signs, never reaches the log.
+    // A transfer to another wallet reaches the log, and the engine rejects it. One another wallet signs never does.
     let before = logged(&node, |cmd| matches!(cmd, Command::AccessTransferFunds { .. }));
-    assert_eq!(transfer(&node, &owner, sub, stranger_id, "10").await.0, StatusCode::BAD_REQUEST);
+    let (status, events) = transfer(&node, &owner, sub, stranger_id, "10").await;
+    assert_eq!((status, &events[0]["reason"]["kind"]), (StatusCode::OK, &json!("transfer_target")), "{events}");
     assert_eq!(transfer(&node, &stranger, sub, id, "10").await.0, StatusCode::UNAUTHORIZED);
-    assert_eq!(logged(&node, |cmd| matches!(cmd, Command::AccessTransferFunds { .. })), before);
-    // A sub-account cannot open one.
+    assert_eq!(logged(&node, |cmd| matches!(cmd, Command::AccessTransferFunds { .. })), before + 1);
+    // A sub-account cannot open one: the engine rejects its request in the log.
     let (nonce, expires_at) = (next_nonce(&node, sub).await, node.clock.now_ms() + 60_000);
     let hash = eip712::open_sub_account_hash(&eip712::domain(31_337, VAULT), sub, 0, nonce, expires_at);
     let auth = RequestAuth { nonce, expires_at, signature: eip712::sign(&owner, &hash), pq: None };
-    let (status, body) =
+    let (status, events) =
         node.post("/v1/sub-accounts", json!(OpenSubAccountRequest { account: sub, index: 0, auth })).await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!((status, &events[0]["reason"]["kind"]), (StatusCode::OK, &json!("sub_account_refused")), "{events}");
 }
 
 #[tokio::test]
@@ -144,15 +149,16 @@ async fn a_sub_accounts_request_runs_on_its_owners_signature_and_screening_and_i
     let stranger_id = eip712::address(stranger.verifying_key());
     assert_eq!(buy(&node, &stranger, sub, stranger_id).await.0, StatusCode::UNAUTHORIZED);
 
-    // A withdrawal the owner signs for the sub-account is refused before the log; the main account's is not.
+    // A withdrawal the owner signs for the sub-account reaches the log, and the engine rejects it.
     let before = logged(&node, |cmd| matches!(cmd, Command::AccessWithdraw { .. }));
     let (nonce, expires_at) = (next_nonce(&node, sub).await, node.clock.now_ms() + 60_000);
     let amount = "100".parse().unwrap();
     let hash = eip712::withdrawal_hash(&eip712::domain(31_337, VAULT), sub, amount, nonce, expires_at);
     let auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(&owner, &hash), pq: None });
-    let (status, body) = node.post("/v1/withdrawals", json!(WithdrawalRequest { account: sub, amount, auth })).await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    assert_eq!(logged(&node, |cmd| matches!(cmd, Command::AccessWithdraw { .. })), before);
+    let (status, events) = node.post("/v1/withdrawals", json!(WithdrawalRequest { account: sub, amount, auth })).await;
+    let rejected = of_type(&events, "withdrawal_rejected");
+    assert_eq!((status, &rejected[0]["reason"]["kind"]), (StatusCode::OK, &json!("sub_account_refused")), "{events}");
+    assert_eq!(logged(&node, |cmd| matches!(cmd, Command::AccessWithdraw { .. })), before + 1);
 
     // A session key the owner registers for the sub-account trades for it alone.
     let expires_at = node.clock.now_ms() + 60_000;

@@ -326,6 +326,16 @@ pub enum Event {
     InputRefused {
         reason: String,
     },
+    /// The refusal of a signed request that a compact record logs, in protocol version `V123` and later
+    /// (`request_limits`). It contains the record's account, signing key and nonce, and the command contains the full
+    /// record. `reason` is the refusal that the engine finds for the request at the sequencer's timestamp. It is `None`
+    /// when the engine finds none. The request was then not run, and the node answers it as one to send again.
+    RequestRefused {
+        account: AccountId,
+        signer: AccountId,
+        nonce: u64,
+        reason: Option<Reject>,
+    },
     /// From `V120`, a command undone and refused because its trace reached `horizon` micro-steps less those kept for
     /// its end (`machine::horizon`). `boundary` names the first boundary of a catch-up it could not defer past that
     /// boundary, which no later command passes either.

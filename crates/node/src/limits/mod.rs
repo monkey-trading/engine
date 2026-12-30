@@ -39,6 +39,7 @@ use crate::config::{ApiSection, Budget, RateLimit};
 use crate::metrics::latency::ReplyTimes;
 use crate::metrics::{LATENCY_BUCKETS, LatencyMetrics};
 
+mod setup;
 mod throttled;
 pub(crate) use throttled::ThrottledAlert;
 mod tier;
@@ -49,6 +50,8 @@ const RETAIN_EVERY: Duration = Duration::from_secs(10);
 /// Least time between two raises of one alert.
 const ALERT_EVERY: Duration = Duration::from_secs(60);
 pub(crate) const SHARED_CAP_FULL: &str = "a cap every client shares is full; clients are being refused";
+/// What `api_refusal_allowance_full` logs.
+const REFUSALS_FULL: &str = "the refusal allowance that accounts share is spent; refusals are not logged";
 
 /// Most quote reads, across all connections, queued at the sequencer at once. The sequencer runs the
 /// reads of a batch after its commands, so this bounds the time a command waits behind them to this
@@ -73,6 +76,8 @@ pub struct ApiLimits<C: Clock = DefaultClock> {
     /// share of it, and the rate of a paid account's declarations.
     initial_accounts: KeyedLimiter<(), C>,
     initial_accounts_full: ThrottledAlert,
+    /// Alerts while the refusal allowance that accounts share is spent, in protocol version `V123` and later.
+    refusals_full: ThrottledAlert,
     initial_per_ip: KeyedLimiter<IpAddr, C>,
     paid_declarations: KeyedLimiter<AccountId, C>,
     paid_per_ip: KeyedLimiter<IpAddr, C>,
@@ -181,6 +186,7 @@ impl<C: Clock + Clone> ApiLimits<C> {
             session_accounts: RateLimiter::dashmap_with_clock(quota(cfg.per_account), clock.clone()),
             initial_accounts: RateLimiter::dashmap_with_clock(budget_quota(&quota, fresh.shared), clock.clone()),
             initial_accounts_full: ThrottledAlert::new("api_initial_budget_full", SHARED_CAP_FULL),
+            refusals_full: ThrottledAlert::new("api_refusal_allowance_full", REFUSALS_FULL),
             initial_per_ip: RateLimiter::dashmap_with_clock(budget_quota(&quota, fresh.per_client), clock.clone()),
             paid_declarations: RateLimiter::dashmap_with_clock(budget_quota(&quota, fresh.per_client), clock.clone()),
             paid_per_ip: RateLimiter::dashmap_with_clock(budget_quota(&quota, fresh.per_client), clock.clone()),
@@ -249,6 +255,12 @@ impl<C: Clock + Clone> ApiLimits<C> {
         check(&self.per_ip_connections, &client_key(ip), "connection")
     }
 
+    /// Raises `api_refusal_allowance_full`, at most once a minute, for a compact refusal that the shared refusal
+    /// allowance turned away.
+    pub(crate) fn refusal_allowance_full(&self) {
+        self.refusals_full.raise(&"compact refusals");
+    }
+
     /// Counts one request from `ip`.
     /// Error cases:
     /// - the client is over its rate: `RateLimited`, with the wait until it may send again
@@ -296,39 +308,6 @@ impl<C: Clock + Clone> ApiLimits<C> {
     ///   may act again
     pub(crate) fn check_session_account(&self, account: AccountId) -> Result<(), ApiError> {
         check(&self.session_accounts, &account, "session_account")
-    }
-
-    /// Counts one declaration or session-key request from a never-credited account: first against
-    /// its client's share, so no one client can take the whole budget, then against the budget all
-    /// clients share, so fresh signing keys cannot multiply it. These are the requests a wallet can
-    /// put in the public log for free, so an exhausted shared budget raises `api_initial_budget_full`:
-    /// every new wallet is refused while it lasts.
-    /// Error cases:
-    /// - the client is over its share, or the shared budget is exhausted: `SetupLimited`
-    pub(crate) fn check_initial_account(&self, ip: Option<IpAddr>) -> Result<(), ApiError> {
-        if let Some(ip) = ip {
-            setup_limited(check(&self.initial_per_ip, &client_key(ip), "initial_ip"))?;
-        }
-        setup_limited(check(&self.initial_accounts, &(), "initial_account"))
-            .inspect_err(|_| self.initial_accounts_full.raise(&"fresh-account admissions"))
-    }
-
-    /// Counts one declaration from a never-credited account with a pending deposit, which has paid:
-    /// it takes nothing from the unpaid budgets. The account is held to the client share's rate, so a
-    /// declaration the engine keeps refusing cannot be repeated freely, its client `ip` to the same
-    /// rate for all its paid wallets, and all paid declarations to a budget of their own at the shared
-    /// rate, so no one client and no crowd of paid wallets takes it all. A refusal spends the tokens of
-    /// the buckets checked before the one that refused. An exhausted paid budget raises
-    /// `api_paid_declaration_budget_full`.
-    /// Error cases:
-    /// - the account or its client is over its rate, or the paid budget is exhausted: `SetupLimited`
-    pub(crate) fn check_paid_declaration(&self, account: AccountId, ip: Option<IpAddr>) -> Result<(), ApiError> {
-        setup_limited(check(&self.paid_declarations, &account, "paid_declaration"))?;
-        if let Some(ip) = ip {
-            setup_limited(check(&self.paid_per_ip, &client_key(ip), "paid_declaration_ip"))?;
-        }
-        setup_limited(check(&self.paid_declarations_shared, &(), "paid_declaration_shared"))
-            .inspect_err(|_| self.paid_declarations_full.raise(&"paid declarations"))
     }
 
     /// A place for one more stream subscriber, held until it disconnects.
@@ -459,15 +438,6 @@ pub(crate) fn client_key(ip: IpAddr) -> IpAddr {
 fn budget_quota(quota: &impl Fn(RateLimit) -> Quota, budget: Budget) -> Quota {
     let per_second = quota(RateLimit { per_second: budget.per_minute, burst: budget.burst });
     Quota::with_period(per_second.replenish_interval() * 60).map_or(per_second, |slow| slow.allow_burst(budget.burst))
-}
-
-/// Answers a fresh-account refusal as `SetupLimited`, so the client is told to try again later
-/// rather than that it sent too many requests.
-fn setup_limited(checked: Result<(), ApiError>) -> Result<(), ApiError> {
-    checked.map_err(|e| match e {
-        ApiError::RateLimited(wait) => ApiError::SetupLimited(wait),
-        other => other,
-    })
 }
 
 /// A bucket of `burst` requests, refilled at `per_second`.

@@ -11,6 +11,7 @@ use engine_core::command::{Command, OrderKind, OrderRequest};
 use engine_core::eip712::{self, Eip712Domain, cancel_hash, order_hash, withdrawal_hash};
 use engine_core::event::{Event, Reject};
 use engine_core::price::SourceQuote;
+use engine_core::request_limits::RequestKind;
 use engine_core::types::{Millis, Side};
 use governor::{Quota, clock::DefaultClock};
 use k256::ecdsa::SigningKey;
@@ -220,8 +221,13 @@ async fn two_copies_of_a_withdrawal_that_both_pass_the_api_are_paid_once() {
         eip712::sign(&client, &withdrawal_hash(&eip712::domain(CHAIN_ID, VAULT), account, amount, 0, expires_at));
     let auth = RequestAuth { nonce: 0, expires_at, signature, pq: None };
     // Both copies pass the API's checks before either is sequenced, as two racing requests can.
-    let first = node.state.authorise(account, Some(auth.clone()), true, hash).await.expect("passes the API");
-    let second = node.state.authorise(account, Some(auth), true, hash).await.expect("passes the API");
+    let first = node
+        .state
+        .authorise(account, Some(auth.clone()), (RequestKind::Withdrawal, true), hash)
+        .await
+        .expect("passes the API");
+    let second =
+        node.state.authorise(account, Some(auth), (RequestKind::Withdrawal, true), hash).await.expect("passes the API");
     let withdraw = |auth| Command::Withdraw { account, amount, auth };
     let approved = node.state.submit(withdraw(first)).await.expect("the sequencer is running");
     let refused = node.state.submit(withdraw(second)).await.expect("the sequencer is running");

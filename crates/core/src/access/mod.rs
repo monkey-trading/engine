@@ -111,6 +111,9 @@ pub enum SourceFailure {
     MissingPeer,
     Unavailable,
     InvalidResponse,
+    /// The node had no screening slot for the request. Nodes send it in protocol version `V123` and later
+    /// (`request_limits`).
+    Capacity,
 }
 
 /// The actual source result used for one action, including failures.
@@ -188,6 +191,8 @@ pub enum AccessReject {
     AlreadyAttested,
     DepositHeld,
     DepositPending,
+    /// The node had no screening slot for the request, in protocol version `V123` and later.
+    ScreeningCapacity,
 }
 
 impl Screening {

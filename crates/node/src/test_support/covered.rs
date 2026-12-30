@@ -52,6 +52,7 @@ pub(super) fn every_variant(events: &[Event]) {
             | Event::AdminApplied
             | Event::AdminRejected { .. }
             | Event::InputRefused { .. }
+            | Event::RequestRefused { .. }
             | Event::TraceHorizonRefused { .. }
             | Event::MirroredInputRefused { .. }
             | Event::EmissionAllocated { .. }

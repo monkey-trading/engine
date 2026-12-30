@@ -47,6 +47,8 @@ fn source_failure_episodes_survive_unauthenticated_requests_and_resolve_on_verif
         assert!(state.failed, "a forged claimant says nothing about source recovery");
         note(&mut state, &[rejected(Reject::Access { reason: AccessReject::AlreadyAttested })]);
         assert!(state.failed, "a repeat declaration says nothing about source recovery");
+        note(&mut state, &[rejected(Reject::Access { reason: AccessReject::ScreeningCapacity })]);
+        assert!(state.failed, "a request that found no screening slot asked no source");
         assert_eq!(logs.count("alert_resolved=\"access_source_failed\""), episode - 1);
         note(&mut state, &[rejected(Reject::Access { reason: AccessReject::UnitedStates })]);
         assert!(!state.failed, "a verified excluding decision still proves the source recovered");

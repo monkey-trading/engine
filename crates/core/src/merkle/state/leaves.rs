@@ -20,8 +20,8 @@ use crate::merkle::{
     credited_ref_hash, credited_ref_key, distribution_hash, distribution_key, eligibility_key, entitlement_hash,
     entitlement_key, held_deposit_key, json_hash, levels_hash, levels_key, market_key, markout_hash, markout_key,
     order_hash, order_key, pending_deposit_key, pending_receipt_hash, period_result_hash, period_result_key,
-    position_hash, position_key, request_nonce_hash, request_nonce_key, session_key_hash, session_key_key, staked_hash,
-    staked_key, withdrawal_approval_hash, withdrawal_queue_hash, withdrawal_queue_key,
+    position_hash, position_key, request_bucket_key, request_nonce_hash, request_nonce_key, session_key_hash,
+    session_key_key, staked_hash, staked_key, withdrawal_approval_hash, withdrawal_queue_hash, withdrawal_queue_key,
 };
 use crate::notes::NOTES_MARKET;
 use crate::protocol::ProtocolVersion;
@@ -37,6 +37,7 @@ impl Engine {
             accounts,
             markets,
             nonces,
+            buckets,
             refs,
             staking_refs,
             period_results,
@@ -117,6 +118,9 @@ impl Engine {
                 .iter()
                 .map(|id| (request_nonce_key(*id), self.request_nonces.get(id).map(|nonce| request_nonce_hash(*nonce))))
                 .map(hashed),
+        );
+        updates.extend(
+            buckets.iter().map(|id| (request_bucket_key(*id), self.request_buckets.get(id).map(json_hash))).map(hashed),
         );
         updates.extend(
             refs.iter()

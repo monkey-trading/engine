@@ -14,6 +14,7 @@ mod holding_fee;
 mod knock_outs;
 mod levels;
 mod levels_scenario;
+mod logged_refusals;
 mod margin_discount;
 mod micro_steps;
 mod nonce_race;
@@ -72,7 +73,7 @@ use crate::sequencer::{self, Sequencer, SignedWithdrawal, replay, replay_with_si
 use crate::tee::{EnclaveKey, MockAttestor, attest_bundle};
 use crate::test_support::{dev_config, log_entries, sample_around, scratch_dir, sequencer_config, sources_of};
 
-use bodies::{declaration, key, order, withdrawal};
+use bodies::{declaration, key, order, order_expiring, withdrawal};
 const NOW: i64 = 1_792_504_800_000;
 const VAULT: AccountId = AccountId([0xaa; 20]);
 

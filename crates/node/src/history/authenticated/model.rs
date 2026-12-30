@@ -322,6 +322,7 @@ pub(super) fn event_kind(event: &Event) -> Result<u8> {
         Event::NotesRedemptionQueued(_) => "notes_redemption_queued",
         Event::NotesRedeemed(_) => "notes_redeemed",
         Event::NotesRejected { .. } => "notes_rejected",
+        Event::RequestRefused { .. } => "request_refused",
         // Listed, not matched by a wildcard, so a new event does not compile until it is classified.
         Event::HouseCapitalMoved { .. }
         | Event::BinaryListed(_)

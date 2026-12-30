@@ -12,9 +12,9 @@ use crate::merkle::state::Unwritten;
 use crate::merkle::{
     Relaid, account_key, binary_holding_key, counts_key, custody_state_key, distribution_key, eligibility_key,
     emission_ledger_key, entitlement_key, exit_terms_key, globals_key, levels_bound, levels_key, market_key,
-    markout_spread_key, note_holding_key, open_time_key, period_result_key, position_key, request_nonce_key,
-    reversed_deposits_key, session_key_key, staked_key, sub_account_key, toxicity_score_key, trail_peaks_key,
-    volume_key,
+    markout_spread_key, note_holding_key, open_time_key, period_result_key, position_key, request_bucket_key,
+    request_budgets_key, request_nonce_key, reversed_deposits_key, session_key_key, staked_key, sub_account_key,
+    toxicity_score_key, trail_peaks_key, volume_key,
 };
 use crate::notes::NOTES_MARKET;
 use crate::protocol::ProtocolVersion;
@@ -227,6 +227,11 @@ pub(super) fn check(
     if engine.protocol_version >= ProtocolVersion::V119 {
         need(custody_state_key())?;
     }
+    // In protocol version `V123` and later, the witness needs the request budgets that every account shares. Every root
+    // writes them once a budget is spent.
+    if engine.protocol_version >= crate::request_limits::LOGGED_REFUSALS {
+        need(request_budgets_key())?;
+    }
     // The exit terms are carried forward as the part holds them (`Engine::witness_changes`).
     part.get(&exit_terms_key()).map_err(|OffPath(key)| WitnessError::Undecided(key))?;
     let addresses = |list: &[Listed]| {
@@ -312,6 +317,7 @@ pub(super) fn account_keys(engine: &Engine, account: AccountId) -> Vec<B256> {
     let mut keys = vec![
         account_key(account),
         request_nonce_key(account),
+        request_bucket_key(account),
         entitlement_key(account),
         period_result_key(account),
         distribution_key(account),
