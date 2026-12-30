@@ -2,6 +2,7 @@
 //! the standby keys, the member link, the liveness caller and the standby certificate, a promoted
 //! start, and the key's registration.
 
+use engine_core::types::Millis;
 use tracing::{debug, info, warn};
 
 use crate::handover::evidence::Quoting;
@@ -145,6 +146,20 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
             open.register(&Quoting::from(&self.cfg.tee), self.attestor.as_ref(), reached, operator).await;
         }
         Ok(Kept::Follow)
+    }
+
+    /// Reads the set's keys for `standby_keys_single_epoch` and keeps the standby key vouched for under the current
+    /// signer epoch (`Standby::upkeep`), asking `operator`, at `reached`. The member loop calls it on a pass that
+    /// follows, outside the quiet span before the member's own turn, once it has resolved the operator.
+    pub(in crate::node::member) async fn standby_upkeep(
+        &self,
+        standby: &mut Option<Standby>,
+        operator: &Followed,
+        reached: Millis,
+    ) {
+        if let Some(open) = standby.as_mut() {
+            open.upkeep(&Quoting::from(&self.cfg.tee), self.attestor.as_ref(), reached, operator).await;
+        }
     }
 }
 

@@ -32,16 +32,16 @@ fn only_the_current_signers_vouch_is_taken() {
 fn the_single_epoch_alert_starts_unknown_and_fires_once_an_episode() {
     let (_guard, mut alerts, mut resolved) = capture_alerts_and_resolutions();
     let mut first_healthy = SingleEpoch::default();
-    first_healthy.note((1, 3, 1));
+    first_healthy.note(Nameable { epoch: 1, keys: 3, beyond: 1 });
     assert_eq!(resolved.try_recv().unwrap()["alert_resolved"], "standby_keys_single_epoch", "an earlier episode");
     let mut episode = SingleEpoch::default();
-    episode.note((1, 3, 0));
-    episode.note((1, 3, 0));
+    episode.note(Nameable { epoch: 1, keys: 3, beyond: 0 });
+    episode.note(Nameable { epoch: 1, keys: 3, beyond: 0 });
     assert_eq!(alerts.try_recv().unwrap()["alert"], "standby_keys_single_epoch");
     assert!(alerts.try_recv().is_err(), "once an episode");
-    episode.note((2, 3, 2));
+    episode.note(Nameable { epoch: 2, keys: 3, beyond: 2 });
     assert_eq!(resolved.try_recv().unwrap()["alert_resolved"], "standby_keys_single_epoch");
-    episode.note((2, 3, 2));
+    episode.note(Nameable { epoch: 2, keys: 3, beyond: 2 });
     assert!(resolved.try_recv().is_err());
 }
 
@@ -56,8 +56,30 @@ fn the_set_is_read_every_watch_interval_whatever_a_read_finds() {
     assert!(episode.due(now + WATCH_EVERY));
 }
 
-/// The quiet span before the member's own turn is three minutes, in milliseconds.
+/// A member that follows reads the set and tries a re-vouch unless its own turn's boundary is less than
+/// `QUIET_BEFORE_TURN`, three minutes, away.
 #[test]
-fn the_quiet_span_before_a_turn_is_three_minutes() {
-    assert_eq!(quiet_before_turn_ms(), 180_000);
+fn the_upkeep_waits_within_three_minutes_of_the_members_own_turn() {
+    let reached: Millis = 1_800_000_000_000;
+    assert!(upkeep_allowed(None, reached), "no own turn drawn");
+    assert!(!upkeep_allowed(Some(reached + 179_999), reached));
+    assert!(upkeep_allowed(Some(reached + 180_000), reached));
+    assert!(!upkeep_allowed(Some(reached - 1), reached), "a boundary already reached");
+}
+
+/// Each early return of an attempt: the key needs nothing, an attempt for the epoch began within `RETRY_AFTER`, no one
+/// can be asked, and no caller can send. Only then is the signer's vouch asked for, from the caller.
+#[test]
+fn an_attempt_asks_only_when_it_is_due_and_someone_can_be_asked_and_send() {
+    let due = Due { epoch: 2, signer: Address::repeat_byte(0x51), check: Address::repeat_byte(0x5d) };
+    let (now, mut revouching) = (Instant::now(), Revouching::default());
+    assert_eq!(attempt(None, &revouching, now, true, Some(())), Attempt::Settled, "the key holds the epoch's vouch");
+    assert_eq!(attempt(Some(due), &revouching, now, false, Some(())), Attempt::NoOneToAsk, "no operator");
+    assert_eq!(attempt(Some(due), &revouching, now, true, None::<()>), Attempt::NoSender(2), "no [liveness] caller");
+    assert_eq!(attempt(Some(due), &revouching, now, true, Some(())), Attempt::Ask(due, ()));
+    revouching.attempted(2, now);
+    let soon = now + RETRY_AFTER - Duration::from_secs(1);
+    assert_eq!(attempt(Some(due), &revouching, soon, true, Some(())), Attempt::Waiting, "within the retry");
+    let later = now + RETRY_AFTER;
+    assert_eq!(attempt(Some(due), &revouching, later, true, Some(())), Attempt::Ask(due, ()));
 }

@@ -1,0 +1,122 @@
+//! This module counts the standby keys of the current set that a promotion past a strike of the current signer epoch
+//! could install, for Warning `standby_keys_single_epoch` (`node/member/standby/revouch.rs`). It reads the members
+//! as the schedule's promotion does (`OperatorSchedule.promote`), with the epoch read as struck.
+
+use alloy::primitives::{Address, U256};
+use alloy::sol;
+use alloy::sol_types::SolCall;
+use anyhow::Context;
+use engine_core::types::AccountId;
+use futures_util::{StreamExt, TryStreamExt, stream};
+
+use super::vouches::{KEY_READS, check_address, rest_beyond, vouches};
+use super::{AgreedBlock, StandbyDomain, call};
+use crate::liveness::chain::{LivenessDomain, turn_set};
+
+// As the schedule and the registry declare them.
+sol! {
+    interface Members {
+        struct SetMember {
+            address candidate;
+            address adminKey;
+            uint256 cumulative;
+        }
+        function logHeads() external view returns (address);
+        function setOf(uint32 setId)
+            external
+            view
+            returns (uint64 epoch, uint64 effectiveAt, address[] candidates, uint256[] weights);
+        function memberOf(uint32 setId, uint256 index) external view returns (SetMember member);
+        function heldTurn(uint64 turn, address candidate) external view returns (bool);
+        function heldKeys(uint64 turn, address candidate) external view returns (bool);
+        function promotable(address candidate) external view returns (address key);
+        function isListed(address candidate) external view returns (bool);
+        function keyHolder(address adminKey) external view returns (address candidate);
+    }
+}
+
+// As `LogHeads` declares them. A log heads contract deployed before `struckHolder` reverts that read.
+sol! {
+    interface StruckHolder {
+        function keyHolder() external view returns (address holder, uint64 epoch);
+        function struckHolder() external view returns (address holder, uint64 epoch);
+    }
+}
+
+/// The keys that a promotion past a strike of the current signer epoch could install, as `nameable_keys` counts them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Nameable {
+    /// The current signer epoch.
+    pub epoch: u64,
+    /// The number of promotable standby keys in the current set that such a promotion could install.
+    pub keys: usize,
+    /// The number of those keys that rest on more than the epoch (`vouches::rest_beyond`).
+    pub beyond: usize,
+}
+
+/// Counts at `block` the promotable standby keys of the current set that a promotion past a strike of the current
+/// signer epoch could install, and those of them that rest on more than the epoch. The count leaves out the members
+/// that such a promotion passes over:
+/// - each member that held an assignment of the current turn, or the turn's keys;
+/// - the member that the epoch's key holder would be once the epoch is struck (`LogHeads.struckHolder`);
+/// - each member that the registry does not list under the admin key that its set adopted.
+///
+/// A log heads contract with no `struckHolder` leaves out the member that its `keyHolder` names. `None` before a turn
+/// is drawn, and when the check has no `vouchesOf`. Members are read `KEY_READS` at a time.
+/// Error cases:
+/// - a read fails, or its return does not decode
+pub(crate) async fn nameable_keys(
+    block: &impl AgreedBlock,
+    domain: &StandbyDomain,
+) -> anyhow::Result<Option<Nameable>> {
+    let epoch = call(block, "standby_signer_epoch", domain.vault, super::signerEpochCall {}).await?;
+    let check = check_address(block, domain).await?;
+    if vouches(block, check, AccountId([0; 20])).await?.is_none() {
+        return Ok(None);
+    }
+    let liveness = LivenessDomain { standby: *domain, log_heads: Address::ZERO };
+    let Some((set, turn, ..)) = turn_set(block, &liveness).await? else { return Ok(None) };
+    let holder = struck_holder(block, domain).await?;
+    let listed = call(block, "standby_set", domain.schedule, Members::setOfCall { setId: set }).await?;
+    let member = |(index, candidate): (usize, Address)| async move {
+        if candidate == holder {
+            return anyhow::Ok(None);
+        }
+        let place = Members::memberOfCall { setId: set, index: U256::from(index) };
+        let adopted = call(block, "standby_set_member", domain.schedule, place).await?.adminKey;
+        let (assigned, held_keys, registered, key_holder, key) = futures_util::try_join!(
+            call(block, "standby_held_turn", domain.schedule, Members::heldTurnCall { turn, candidate }),
+            call(block, "standby_held_keys", domain.schedule, Members::heldKeysCall { turn, candidate }),
+            call(block, "standby_listed", domain.registry, Members::isListedCall { candidate }),
+            call(block, "standby_admin_holder", domain.registry, Members::keyHolderCall { adminKey: adopted }),
+            call(block, "standby_nameable", domain.schedule, Members::promotableCall { candidate }),
+        )?;
+        let named = !assigned && !held_keys && registered && key_holder == candidate && !key.is_zero();
+        Ok(named.then_some(AccountId(key.0.0)))
+    };
+    let members: Vec<Option<AccountId>> =
+        stream::iter(listed.candidates.into_iter().enumerate()).map(member).buffered(KEY_READS).try_collect().await?;
+    let keys: Vec<AccountId> = members.into_iter().flatten().collect();
+    let rests = |key: AccountId| async move {
+        let held = vouches(block, check, key).await?.unwrap_or_default();
+        rest_beyond(block, domain, &held, epoch).await
+    };
+    let read: Vec<bool> = stream::iter(keys.iter().copied()).map(rests).buffered(KEY_READS).try_collect().await?;
+    Ok(Some(Nameable { epoch, keys: keys.len(), beyond: read.into_iter().filter(|rests| *rests).count() }))
+}
+
+/// The candidate that the current signer epoch's key holder would be once a strike marked the epoch
+/// (`LogHeads.struckHolder`), read from the schedule's log heads contract at `block`. A contract with no
+/// `struckHolder` gives its `keyHolder`.
+/// Error cases:
+/// - a read fails for another reason, or its return does not decode
+async fn struck_holder(block: &impl AgreedBlock, domain: &StandbyDomain) -> anyhow::Result<Address> {
+    let log_heads = call(block, "standby_log_heads", domain.schedule, Members::logHeadsCall {}).await?;
+    let data = StruckHolder::struckHolderCall {}.abi_encode().into();
+    if let Some(out) = block.call_or_revert("standby_struck_holder", log_heads, data).await? {
+        let held =
+            StruckHolder::struckHolderCall::abi_decode_returns(&out).context("decoding standby_struck_holder")?;
+        return Ok(held.holder);
+    }
+    Ok(call(block, "standby_epoch_holder", log_heads, StruckHolder::keyHolderCall {}).await?.holder)
+}

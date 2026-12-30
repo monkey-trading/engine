@@ -8,7 +8,6 @@ use alloy::sol;
 use alloy::sol_types::SolCall;
 use anyhow::Context;
 use engine_core::types::AccountId;
-use futures_util::{StreamExt, TryStreamExt, stream};
 
 use super::{AgreedBlock, StandbyDomain, call};
 use crate::standby_key::vouch::StandbyRegistration;
@@ -16,7 +15,7 @@ use crate::standby_key::vouch::StandbyRegistration;
 /// The most keys whose vouches are read at the same time when the set's keys are read. It is eight, the same as the
 /// number of members read at the same time (`MEMBER_READS`). A set at the member limit then reads in about thirteen
 /// rounds.
-const KEY_READS: usize = 8;
+pub(super) const KEY_READS: usize = 8;
 
 // As the schedule and its check declare them once the check stores each key's vouches. An older schedule deployed a
 // check with none of these functions.
@@ -109,29 +108,6 @@ pub(crate) async fn revouch_due(
     }
     let signer = call(block, "standby_signer", domain.vault, super::checkpointSignerCall {}).await?;
     Ok((!signer.is_zero()).then_some(Due { epoch, signer, check }))
-}
-
-/// The current signer epoch at `block`, and how many of `keys` rest on more than it (`rest_beyond`). The keys are read
-/// `KEY_READS` at a time. `None` when the check has no `vouchesOf`, which a read of no key's vouches finds whatever
-/// `keys` holds.
-/// Error cases:
-/// - a read fails
-pub(crate) async fn rest_beyond_epoch(
-    block: &impl AgreedBlock,
-    domain: &StandbyDomain,
-    keys: &[AccountId],
-) -> anyhow::Result<Option<(u64, usize)>> {
-    let epoch = call(block, "standby_signer_epoch", domain.vault, super::signerEpochCall {}).await?;
-    let check = check_address(block, domain).await?;
-    if vouches(block, check, AccountId([0; 20])).await?.is_none() {
-        return Ok(None);
-    }
-    let rests = |key: AccountId| async move {
-        let held = vouches(block, check, key).await?.unwrap_or_default();
-        rest_beyond(block, domain, &held, epoch).await
-    };
-    let read: Vec<bool> = stream::iter(keys.iter().copied()).map(rests).buffered(KEY_READS).try_collect().await?;
-    Ok(Some((epoch, read.into_iter().filter(|rests| *rests).count())))
 }
 
 /// Returns whether `check` never promotes standby key `key` at `block` (`StandbyCheck.excluded`). `None` when the check

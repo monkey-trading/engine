@@ -15,11 +15,11 @@ use tracing::{info, warn};
 
 use crate::handover::evidence::Quoting;
 use crate::liveness::caller::Sending;
-use crate::liveness::chain::{LivenessDomain, members};
 use crate::node::member::standby::Standby;
 use crate::standby::Followed;
 use crate::standby_key::chain::StandbyChain;
-use crate::standby_key::chain::vouches::{Due, add_vouch_calldata, rest_beyond_epoch, revouch_due};
+use crate::standby_key::chain::nameable::{Nameable, nameable_keys};
+use crate::standby_key::chain::vouches::{Due, add_vouch_calldata, revouch_due};
 use crate::standby_key::vouch::request;
 use crate::tee::Attestor;
 
@@ -38,9 +38,12 @@ const WATCH_DEADLINE: Duration = Duration::from_secs(30);
 /// the member's take of the turn.
 const QUIET_BEFORE_TURN: Duration = Duration::from_secs(3 * 60);
 
-/// `QUIET_BEFORE_TURN` in milliseconds, as the member loop's boundaries count time.
-pub(super) fn quiet_before_turn_ms() -> Millis {
-    Millis::try_from(QUIET_BEFORE_TURN.as_millis()).unwrap_or(Millis::MAX)
+/// Returns whether a member that follows may read the set's keys and try to have its key vouched for at `reached`,
+/// trusted time's lower bound, with its own next turn's boundary at `own_next`. It may unless that boundary is less
+/// than `QUIET_BEFORE_TURN` away.
+pub(in crate::node::member) fn upkeep_allowed(own_next: Option<Millis>, reached: Millis) -> bool {
+    let quiet = Millis::try_from(QUIET_BEFORE_TURN.as_millis()).unwrap_or(Millis::MAX);
+    own_next.is_none_or(|next| next.saturating_sub(reached) >= quiet)
 }
 
 /// The member's attempts to have its key vouched for under the current signer epoch.
@@ -65,6 +68,44 @@ impl Revouching {
     /// Forgets the attempts once the key holds a vouch of the current epoch.
     pub(super) fn settled(&mut self) {
         self.last = None;
+    }
+}
+
+/// The next step of an attempt to have the key vouched for under the current signer epoch.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Attempt<S> {
+    /// The key holds a vouch of the current epoch, or needs none, so the attempts are forgotten.
+    Settled,
+    /// An attempt for the epoch began less than `RETRY_AFTER` ago.
+    Waiting,
+    /// The member follows no operator and does not vouch itself, so no one can be asked.
+    NoOneToAsk,
+    /// The member has no `[liveness]` caller to send the vouch for this signer epoch from.
+    NoSender(u64),
+    /// Ask for the signer's vouch that `Due` names, and send it from the sender `S`.
+    Ask(Due, S),
+}
+
+/// Returns the next step of an attempt at `now`. `due` is what the key needs (`revouch_due`), `None` when it needs
+/// nothing. `asks` is whether the member has anyone to ask for a vouch, and `sender` is its `[liveness]` caller.
+pub(super) fn attempt<S>(
+    due: Option<Due>,
+    revouching: &Revouching,
+    now: Instant,
+    asks: bool,
+    sender: Option<S>,
+) -> Attempt<S> {
+    let Some(due) = due else { return Attempt::Settled };
+    if !revouching.may_try(due.epoch, now) {
+        return Attempt::Waiting;
+    }
+    // With no one to ask, an attempt would only wait out `RETRY_AFTER`, so the next call that has someone tries.
+    if !asks {
+        return Attempt::NoOneToAsk;
+    }
+    match sender {
+        Some(sender) => Attempt::Ask(due, sender),
+        None => Attempt::NoSender(due.epoch),
     }
 }
 
@@ -95,9 +136,9 @@ impl SingleEpoch {
         self.read = Some(now);
     }
 
-    /// Takes a read of the current set, in which `beyond` of `keys` promotable standby keys rest on more than signer
-    /// epoch `epoch`. The alert is raised once an episode while none does, and resolved once one does.
-    pub(super) fn note(&mut self, (epoch, keys, beyond): (u64, usize, usize)) {
+    /// Takes a read of the current set (`Nameable`), in which `beyond` of `keys` promotable standby keys rest on more
+    /// than signer epoch `epoch`. The alert is raised once an episode while none does, and resolved once one does.
+    pub(super) fn note(&mut self, Nameable { epoch, keys, beyond }: Nameable) {
         if beyond > 0 {
             if self.open.replace(false) != Some(false) {
                 info!(
@@ -117,12 +158,30 @@ impl SingleEpoch {
 }
 
 impl Standby {
+    /// Reads the set's keys for `standby_keys_single_epoch` (`watch_single_epoch`). Then, while the last registration
+    /// pass found the key promotable, has the key vouched for under the current signer epoch (`revouch`), asking
+    /// `operator`. Quotes the request at `reached`, trusted time's lower bound. The member loop calls it only on a pass
+    /// that follows, outside the quiet span before the member's own turn (`upkeep_allowed`), so it never delays the
+    /// take of a turn.
+    pub(in crate::node::member) async fn upkeep(
+        &mut self,
+        quoting: &Quoting<'_>,
+        attestor: &dyn Attestor,
+        reached: Millis,
+        operator: &Followed,
+    ) {
+        self.watch_single_epoch().await;
+        if self.listed {
+            self.revouch(quoting, attestor, reached, Some(operator)).await;
+        }
+    }
+
     /// Has the promotable standby key vouched for by the vault's signer when the key holds no vouch of the current
     /// signer epoch. The vouch is asked for as a registration's is, from the operator alone (`vouched_by_operator`),
     /// and taken only from the signer. Each attempt for an epoch waits `RETRY_AFTER` after the last, however it ended.
     /// Error cases:
     /// - none: a failed read, vouch or send is tried again at a later call
-    pub(super) async fn revouch(
+    async fn revouch(
         &mut self,
         quoting: &Quoting<'_>,
         attestor: &dyn Attestor,
@@ -135,28 +194,25 @@ impl Standby {
             revouch_due(&block, &self.domain, key).await
         });
         let due = match read.await {
-            Ok(Some(due)) => due,
-            Ok(None) => return self.revouching.settled(),
+            Ok(due) => due,
             Err(e) => return warn!("reading the standby key's vouches failed: {e:#}"),
         };
         let now = Instant::now();
-        if !self.revouching.may_try(due.epoch, now) {
-            return;
-        }
-        // With no operator to ask, an attempt would only wait out `RETRY_AFTER`: the next call that has one tries.
-        if operator.is_none() && self.vouching.is_none() {
-            return;
-        }
-        let Some(sending) = self.sending.clone() else {
-            if !std::mem::replace(&mut self.unsent, true) {
-                warn!(
-                    epoch = due.epoch,
-                    "the standby key holds no vouch of signer epoch {}. This member has no [liveness] caller, so it \
-                     sends none",
-                    due.epoch
-                );
+        let asks = operator.is_some() || self.vouching.is_some();
+        let (due, sending) = match attempt(due, &self.revouching, now, asks, self.sending.clone()) {
+            Attempt::Settled => return self.revouching.settled(),
+            Attempt::Waiting | Attempt::NoOneToAsk => return,
+            Attempt::NoSender(epoch) => {
+                if !std::mem::replace(&mut self.unsent, true) {
+                    warn!(
+                        epoch,
+                        "the standby key holds no vouch of signer epoch {epoch}. This member has no [liveness] caller, \
+                         so it sends none"
+                    );
+                }
+                return;
             }
-            return;
+            Attempt::Ask(due, sending) => (due, sending),
         };
         self.revouching.attempted(due.epoch, now);
         let asked = request(quoting, attestor, &self.keys, &self.domain, self.candidate, reached).await;
@@ -183,26 +239,20 @@ impl Standby {
         }
     }
 
-    /// Reads, every `WATCH_EVERY`, how many promotable standby keys of the current set rest on more than the current
-    /// signer epoch, for `standby_keys_single_epoch`. It leaves out each member that a promotion past a strike may pass
-    /// over (`Member::held`): the turn's source, and each member that held an assignment of the current turn or the one
-    /// before it. The members and their vouches are read at one block. Nothing is noted before a turn is drawn, or when
-    /// the check has no `vouchesOf`. A read that fails or passes `WATCH_DEADLINE` leaves the episode as it was.
-    pub(super) async fn watch_single_epoch(&mut self) {
+    /// Reads, every `WATCH_EVERY`, how many standby keys of the current set that a promotion past a strike of the
+    /// current signer epoch could install rest on more than that epoch, for `standby_keys_single_epoch`
+    /// (`nameable_keys`). The members and their vouches are read at one block. Nothing is noted before a turn is
+    /// drawn, or when the check has no `vouchesOf`. A read that fails or passes `WATCH_DEADLINE` leaves the episode as
+    /// it was.
+    async fn watch_single_epoch(&mut self) {
         let now = Instant::now();
         if !self.single_epoch.due(now) {
             return;
         }
         self.single_epoch.begun(now);
-        let read: BoxFuture<'_, anyhow::Result<Option<(u64, usize, usize)>>> = Box::pin(async {
+        let read: BoxFuture<'_, anyhow::Result<Option<Nameable>>> = Box::pin(async {
             let block = self.chain.latest().await?;
-            let domain = LivenessDomain { standby: self.domain, log_heads: Address::ZERO };
-            let Some(turn) = crate::liveness::chain::turn_set(&block, &domain).await? else { return Ok(None) };
-            let members = members(&block, &self.domain, turn).await?;
-            let keys: Vec<_> =
-                members.into_iter().filter(|member| !member.held).filter_map(|member| member.standby).collect();
-            let rested = rest_beyond_epoch(&block, &self.domain, &keys).await?;
-            Ok(rested.map(|(epoch, beyond)| (epoch, keys.len(), beyond)))
+            nameable_keys(&block, &self.domain).await
         });
         match tokio::time::timeout(WATCH_DEADLINE, read).await {
             Ok(Ok(Some(read))) => self.single_epoch.note(read),

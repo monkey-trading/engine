@@ -378,17 +378,32 @@ contract LogHeads {
     /// boundary is at or before the epoch's start (`_turnSince`), at a cost that does not grow with the turns the
     /// epoch ran unless it began in a turn nobody drew.
     function keyHolder() public view returns (address holder, uint64 epoch) {
+        return _keyHolder(false);
+    }
+
+    /// @notice Returns the candidate that `keyHolder` would name if a strike marked the vault's signer epoch, and that
+    /// epoch. A promotion past such a strike passes over this candidate (`OperatorSchedule.promote`). It also passes
+    /// over each member that held an assignment of the turn or the turn's keys.
+    function struckHolder() external view returns (address holder, uint64 epoch) {
+        return _keyHolder(true);
+    }
+
+    /// @dev `keyHolder`. When `assumeStruck` is true, it reads the vault's signer epoch as one that a strike marked.
+    function _keyHolder(bool assumeStruck) private view returns (address holder, uint64 epoch) {
         OperatorRegistry registry = vault.registry();
         OperatorSchedule schedule = registry.schedule();
         epoch = vault.signerEpoch();
         uint64 first = schedule.registryTurn();
-        bytes32 release = _freshRelease(epoch, schedule.boundary(first));
-        if (release != 0) return (registry.releaseOwner(release), epoch);
+        if (!assumeStruck) {
+            bytes32 release = _freshRelease(epoch, schedule.boundary(first));
+            if (release != 0) return (registry.releaseOwner(release), epoch);
+        }
         uint64 since = vault.signerSince();
         (uint64 turn, OperatorSchedule.Turn memory named) = schedule.turnAt(uint64(block.timestamp));
         CheckpointStore store = vault.checkpointStore();
-        if (store.epochStruck(epoch)) (turn, named) = _turnSince(schedule, since, turn, first);
-        while (named.reason != REASON_PROMOTED && !_latched(store, turn, named.position)) {
+        if (assumeStruck || store.epochStruck(epoch)) (turn, named) = _turnSince(schedule, since, turn, first);
+        uint64 assumed = assumeStruck ? epoch : 0;
+        while (named.reason != REASON_PROMOTED && !_latched(store, turn, named.position, assumed)) {
             if (since >= schedule.boundary(turn)) {
                 holder = schedule.skippedHolder(epoch);
                 return (holder == address(0) ? named.candidate : holder, epoch);
@@ -420,10 +435,11 @@ contract LogHeads {
     }
 
     /// @dev Whether a head latched turn `turn`'s assignment at `position` under an epoch no strike marked: a struck
-    /// epoch's heads may be another history's, so they name no key holder.
-    function _latched(CheckpointStore store, uint64 turn, uint16 position) private view returns (bool) {
+    /// epoch's heads may be another history's, so they name no key holder. A latch under epoch `assumed` counts as
+    /// struck too. `assumed` is zero when no epoch is read as struck.
+    function _latched(CheckpointStore store, uint64 turn, uint16 position, uint64 assumed) private view returns (bool) {
         Latch storage latch = latches[turn][position];
-        return latch.at != 0 && !store.epochStruck(latch.signerEpoch);
+        return latch.at != 0 && latch.signerEpoch != assumed && !store.epochStruck(latch.signerEpoch);
     }
 
     /// @notice The release of the vault's signer epoch's verified head while it is a v2 head its enclave signed

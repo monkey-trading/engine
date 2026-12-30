@@ -89,6 +89,16 @@ impl Holding {
             Self::Hold | Self::Take(_) => None,
         }
     }
+
+    /// Returns whether the pass may read the set's keys and try a re-vouch at `reached` (`Standby::upkeep`). Only a
+    /// pass that follows may, outside the quiet span before the member's own turn (`upkeep_allowed`). A pass that
+    /// takes a turn, a skip's included, or holds never does, so neither delays the take.
+    fn upkeep(&self, reached: Millis) -> bool {
+        match self {
+            Self::Follow(_, own_next) => crate::node::member::standby::upkeep_allowed(*own_next, reached),
+            Self::Hold | Self::Take(_) => false,
+        }
+    }
 }
 
 impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
@@ -167,11 +177,14 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
                 Err(e) => self.episodes.blocked(Step::ReadTurn, e),
             }
             if let Ok(holding) = &holding {
-                if let Some(standby) = standby.as_mut() {
-                    standby.own_turn_at(holding.own_next());
-                }
                 self.warm_for(holding.taking().is_some(), holding.own_next(), follower.as_ref()).await;
             }
+            let upkeep = match &holding {
+                Ok(holding @ Holding::Follow(..)) => {
+                    self.reached().await.ok().filter(|&reached| holding.upkeep(reached))
+                }
+                _ => None,
+            };
             let (turn, own_next) = match holding {
                 Ok(Holding::Hold) => return Ok(Turn::Hold),
                 Ok(Holding::Take(turn)) => {
@@ -336,6 +349,9 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
                 }
             }
             let (operator, _) = followed.as_ref().expect("resolved above");
+            if let Some(reached) = upkeep {
+                self.standby_upkeep(standby, operator, reached).await;
+            }
             let (replica, ..) = match follower.as_mut() {
                 Some(opened) => opened,
                 None => match self.open(Some(operator)).await {

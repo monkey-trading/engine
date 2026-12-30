@@ -1298,6 +1298,7 @@ an index: load only the rule whose hint matches the current action.
   root vouch and only struck epochs' vouches pages Warning `standby_key_excluded` and asks no vouch for it
   (`standby/excluded.rs`). `node/member/standby/revouch.rs` holds the member's re-vouch of its standby key under each
   new signer epoch and Warning `standby_keys_single_epoch`, and `standby_key/chain/vouches.rs` reads the vouches.
+  `standby_key/chain/nameable.rs` counts the keys that a promotion past a strike could install, for that alert.
   A down successor (#596): handovers bind the turn's assignment at the latest agreed block
   (`handover/assigned.rs`; a skip's member records the skip beside the keys it seals for it, `assigned/skip_taken.rs`,
   by which its restart keeps its own provisional tail), which the holder checks before its stop and before the keys go and the
@@ -1922,6 +1923,7 @@ an index: load only the rule whose hint matches the current action.
   it (`LogHeads.promotionAnchors`), `keyHolder` names no one from a struck epoch's heads or latches, starting its walk
   at the turn the epoch began in, and no standby
   key is promotable once a strike marked every epoch it rests on (`StandbyCheck.excluded`, which `promotable` asks).
+  `LogHeads.struckHolder` names the key holder that a strike of the current epoch would leave.
   `StandbyCheck` stores each key's vouches, with `addVouch` and `rootVouch` (`test/StandbyVouches.t.sol`). A
   promotion's scan reads each member's release as one word (`OperatorRegistry.releaseOf`), so a strike's
   `PROMOTION_GAS` covers it at the member limit.

@@ -21,6 +21,7 @@ contract LivenessGasTest is LivenessTest {
     function _cool() internal {
         vm.cool(address(logHeads));
         vm.cool(address(schedule));
+        vm.cool(address(schedule.standbyCheck()));
         vm.cool(address(registry));
         vm.cool(address(vault));
         vm.cool(address(ARB));
