@@ -166,10 +166,10 @@ impl Engine {
             // them each market whose level index the unit queries (`account::Held`, `hot_indexes::decided`).
             .flat_map(|(account, acct)| acct.levels.given().map(|(market, _)| (*account, *market)))
             .collect();
-        // A witness builder's trial records none of the rebuild's reads. The rebuild keys only the levels given, and
-        // reads each one's position in the same market, which a witness gives beside its levels (`witness::entries`).
-        // The final witness therefore decides every read the rebuild makes. The pause keeps the trial from recording
-        // an entry for the rebuild alone.
+        // A trial gives every account whole, so recording its rebuild would make the witness give every account's
+        // levels and positions. The rebuild therefore runs inside `Probe::paused`, which records none of its reads. The
+        // rebuild keys only the levels given, and reads each one's position in the same market, which a witness gives
+        // beside its levels (`witness::entries`). The final witness therefore decides every read the rebuild makes.
         let probe = self.hot_indexes.as_ref().and_then(|indexes| indexes.probe.clone());
         let rebuild = |engine: &mut Self| {
             held.into_iter().for_each(|(account, market)| engine.key_levels(account, market));

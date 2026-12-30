@@ -5,16 +5,18 @@
 //! when every account given in part has its entries there decided. An entry is decided when the witness gives it or
 //! proves it absent.
 //!
-//! Apart from the two reads below, a query of an index is any read in a micro-step whose result depends on which
-//! accounts the index holds at one market. A read made only in a whole apply, or only before `V116`, is no query, since
-//! no micro-step makes it. Each query first calls `Engine::require_decided` for its market. The call ends the step with
-//! `Missing::IndexUndecided` while an account given in part has an entry undecided there. A witness builder's trial
-//! records the market instead, and the witness it then builds decides every account's entries there.
+//! Apart from the two reads below, a query of an index is a read whose result depends on which accounts the index holds
+//! at one market. Only a read in a micro-step can be a query. A read made only in the live path, which runs every unit
+//! of a command in one call, is no query. A read made only in protocol versions up to `V115` is no query either,
+//! because `Witness::step` rejects a unit under those versions. Each query first calls `Engine::require_decided` for
+//! its market. The call ends the step with `Missing::IndexUndecided` while an account given in part has an entry
+//! undecided there. A witness builder's trial records the market instead, and the witness it then builds decides every
+//! account's entries there.
 //!
-//! The two reads that are not queries make no such call. The first is the walk of every account that holds a position,
-//! which visits each such account in account order (`Engine::next_holder`). It reads every market's holders, and also
-//! visits each account that has positions the witness left out (`HotIndexes::positions_left_out`). The account's leaf
-//! counts its positions, so the step knows which accounts those are. Every market's holders and the accounts in
+//! The two reads that are not queries make no such call. The first is the walk of every account that holds a position
+//! (`Engine::next_holder`). The walk visits each such account in account order. It reads every market's holders, and
+//! also visits each account that has positions the witness left out (`HotIndexes::positions_left_out`). The account's
+//! leaf counts its positions, so the step knows which accounts those are. Every market's holders and the accounts in
 //! `positions_left_out` together are every account given that has a position. A read of only some markets' holders has
 //! no such guarantee, so it is a query.
 //!
