@@ -42,8 +42,10 @@ A change that rewrites comments already in the tree, and leaves the code as it i
    small change completely. In a large change, a file can pass several rounds of review without being read closely.
 6. Never invent a reason for a value. When nothing records why a constant has its value, list it in an issue. File
    one issue for each area that holds such constants.
-7. When a fix of a claim fails review, remove the claim rather than sharpen it. Say what the code or the test does,
-   and name the fields it compares. The code stays the full account of the rest.
+7. When a fix of a claim fails review, remove the claim rather than sharpen it. Say what the code or the test does.
+   When the test compares values, name the fields that it compares. The code stays the full account of the rest.
 8. A rewrite of this kind gets three full review rounds. After them, a comment that a round flags as High has its
-   claim deleted, not rewritten, and the change's description lists each deletion. The loop ends on a round that
-   finds nothing to fix but such deletions, or no Critical or High finding. A change to code has no such limit.
+   claim deleted, not rewritten, and the change's description lists each deletion. The loop ends on a round whose
+   only accepted Highs are such deletions, or that accepts no Critical or High. A change to code has no such limit.
+   Run clippy on a rewrite of this kind before it is handed over. Rustfmt and `scripts/check-comment-only.py` do not
+   check doc lints such as `doc_lazy_continuation`.
