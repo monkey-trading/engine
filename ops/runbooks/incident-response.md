@@ -672,7 +672,8 @@ nothing and pauses nothing.
    send the claim, and the bond always goes to the member:
 
    ```shell
-   APPEAL=$(cast call $BOND_APPEAL 'appealOf(address,uint256)(uint256)' <dispute contract> <hold> --rpc-url $RPC)
+   APPEAL=$(cast call $BOND_APPEAL 'appealOf(address,uint256)(uint256)' <dispute contract> <hold> --rpc-url $RPC \
+     | cut -d' ' -f1)
    cast send $BOND_APPEAL 'claimBond(uint256)' "$APPEAL" --account <candidate> --rpc-url $RPC
    ```
 
