@@ -3848,6 +3848,7 @@ Known limits:
   operator registered, with any ML-DSA key id.
 - The chain does not check the address that an operator registered against an attestation, and the
   registry names no enclave's ML-DSA key.
+- The timelock's own delay and roles change through the timelock, after the delay in force.
 - The vault trusts the timelock's choice of `PqVerifier`. A verifier that accepts every ML-DSA
   signature leaves the ECDSA check as the only check that applies.
 - The choice of `PqVerifier` also decides the key store in which standby registrations store their
@@ -4036,7 +4037,6 @@ Known limits:
   can reserve any staker's stake and pending unstake that no other reservation holds, and slash it
   to a recipient of its choice. It can also take any member's locked self-bond, hold any checkpoint
   inside its challenge window for as long as it likes, and strike any signer epoch.
-- The timelock's own delay and roles change through the timelock, after the delay in force.
 - Reservations are exclusive. Stake that one vote reserved does not count again for another vote
   until it is released. How much of a voter's weight a vote reserves is the vote contract's rule,
   not the staking contract's.

@@ -68,19 +68,29 @@ remove the need for that trust.
 The multisig proposes changes through the timelock, the contract that delays each change by three
 days at launch. Through the timelock, the multisig can:
 
-- install the vault's signing key. While rotation is on, the vault accepts only the enclave that the
-  member holding the turn registered. While rotation is off, it accepts any key;
+- install the vault's signing key. A key that the multisig installs can sign any state root, and so
+  authorise any withdrawal and any MONKEY claim. While rotation is on, the vault accepts only the
+  key that the member holding the turn registered, and no contract checks that this key belongs to
+  an enclave. Once rotation is off and the multisig has installed an operator, it accepts any key;
 - approve the release of each operator candidate, and delist a candidate. A delisted candidate is
-  drawn for no later turn, and it is never skipped or promoted to;
+  drawn for no later turn, and it is never skipped or promoted to. The next rotation set that the
+  registry adopts leaves it out;
 - replace the contract that seeds the draws with one that chooses each turn's member;
 - turn rotation off. No turn is drawn after that, and the turns already drawn end within two turns.
   The multisig can then install an operator of its choice. That operator's instructions change the
   parameters in place of votes, within the limits and notices that
   [the security model](security-model.md#trading-rules-and-the-operators-bounds) describes;
-- hold withdrawals paused until it lifts the pause;
+- change the price vote's rules within fixed bounds. Each asset class's tolerance can rise to 500
+  basis points, and the reference window to five minutes either side of a quote;
+- replace the contract that checks every ML-DSA signature. A contract that accepts any signature
+  leaves only the ECDSA half of each check. One that refuses stops checkpoints, withdrawals and the
+  fault proofs that carry ML-DSA signatures;
+- hold withdrawals and distribution claims paused until it lifts the pause;
 - name a dispute contract of its choice, which nothing removes. Such a contract can take any
-  staker's staked MONKEY and any member's locked self-bond. It can hold checkpoints so that no
-  withdrawal or claim is paid, and strike any signer epoch, which retires the signing key;
+  staker's staked MONKEY and any member's locked self-bond. It can hold the latest checkpoint and
+  every later one, so that no withdrawal or claim proven against them is paid. It can strike any
+  signer epoch. Striking the epoch in force retires the signing key and pauses withdrawals and
+  claims. Once the replay dispute game is named, the multisig also decides how that game judges;
 - change the timelock's own delay and roles, after the delay in force.
 
 As the guardian, the multisig can act with no delay. It can pause withdrawals and distribution
@@ -95,9 +105,10 @@ the next as independent parties take up the roles.
 
 ### At launch
 
-The launch operator fills every role, as the previous section describes. The fault proofs and the
-watcher software are in place. The replay dispute game is deployed, and it holds no checkpoint until
-the vault's timelock names it.
+The launch operator fills every role, as [Where the project stands at
+launch](#where-the-project-stands-at-launch) describes. The fault proofs and the watcher software
+are in place. The replay dispute game is deployed, and it holds no checkpoint until the vault's
+timelock names it.
 
 ### Shared
 
@@ -117,14 +128,19 @@ More than half of that weight must also say that the price was outside its toler
 stakers that the launch operator does not control can meet both conditions without its vote, and
 against it.
 
-A dispute contract that the multisig names can reserve their stake first. While parameter votes
-govern, the launch operator also cannot pass one without the vote of a member that it does not
-control.
+A dispute contract that the multisig names can reserve those stakers' stake before they vote, so
+that they cannot vote. The multisig can also widen the tolerances by which a challenge is judged.
 
-While the launch operator holds the multisig, it keeps every power in the previous section. It can
-also take every turn with its own members, about three days and two turns after it delists the
-others or replaces the seed contract. A turn by a member that the launch operator does not control
-changes who is in control of the trading server only until then.
+While parameter votes govern, the launch operator cannot pass one without the vote of a member that
+it does not control. Delisting such a member removes that protection. The registry leaves the member
+out of the next rotation set that it adopts. Once that set takes effect, at most about three weeks
+after the delisting, the launch operator can pass parameter votes alone.
+
+While the launch operator holds the multisig, it keeps every power that [What the multisig can
+do](#what-the-multisig-can-do) lists. It can also take every turn with its own members, about three
+days and two turns after it delists the others or replaces the seed contract. A turn by a member
+that the launch operator does not control changes who is in control of the trading server only until
+then.
 
 A watcher that an operator does not control can prove two conflicting histories that one operator
 signed, or input counters that the contracts contradict. A checkpoint whose state root alone is
@@ -142,11 +158,13 @@ The system is open when these conditions hold:
 The launch vault fixes the guardian's power to retire the signing key. Reaching this stage
 therefore needs a new vault.
 
-At this stage the launch operator cannot pause alone. A guardian pause lasts seven days, and the
-guardian cannot extend a pause while it runs. It can pause again once a pause ends. The timelock,
-after its delay, can hold withdrawals paused until it lifts the pause. A strike that refuses a
-checkpoint, or strikes the signing key in force, also pauses withdrawals and claims until a
-checkpoint of a later epoch settles.
+At this stage the launch operator cannot use alone any power that
+[What the multisig can do](#what-the-multisig-can-do) lists, pausing included.
+
+A guardian pause lasts seven days, and the guardian cannot extend a pause while it runs. It can
+pause again once a pause ends. The timelock, after its delay, can hold withdrawals paused until it
+lifts the pause. A strike that refuses a checkpoint, or strikes the signing key in force, also
+pauses withdrawals and claims until a checkpoint of a later epoch settles.
 
 ## How anyone can take part
 
