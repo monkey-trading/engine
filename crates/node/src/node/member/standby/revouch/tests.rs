@@ -1,4 +1,4 @@
-//! The re-vouch's decisions, and the `standby_keys_single_epoch` episode.
+//! These tests cover the re-vouch's decisions and the `standby_keys_single_epoch` episode.
 
 use super::*;
 use crate::test_support::capture_alerts_and_resolutions;
@@ -31,27 +31,33 @@ fn only_the_current_signers_vouch_is_taken() {
 #[test]
 fn the_single_epoch_alert_starts_unknown_and_fires_once_an_episode() {
     let (_guard, mut alerts, mut resolved) = capture_alerts_and_resolutions();
-    let now = Instant::now();
     let mut first_healthy = SingleEpoch::default();
-    first_healthy.note(now, (1, 3, 1));
+    first_healthy.note((1, 3, 1));
     assert_eq!(resolved.try_recv().unwrap()["alert_resolved"], "standby_keys_single_epoch", "an earlier episode");
     let mut episode = SingleEpoch::default();
-    episode.note(now, (1, 3, 0));
-    episode.note(now, (1, 3, 0));
+    episode.note((1, 3, 0));
+    episode.note((1, 3, 0));
     assert_eq!(alerts.try_recv().unwrap()["alert"], "standby_keys_single_epoch");
     assert!(alerts.try_recv().is_err(), "once an episode");
-    episode.note(now, (2, 3, 2));
+    episode.note((2, 3, 2));
     assert_eq!(resolved.try_recv().unwrap()["alert_resolved"], "standby_keys_single_epoch");
-    episode.note(now, (2, 3, 2));
+    episode.note((2, 3, 2));
     assert!(resolved.try_recv().is_err());
 }
 
-/// The set's keys are read at the first call, then every `WATCH_EVERY`, after a note or a read with nothing to note.
+/// The set's keys are read at the first call, then once `WATCH_EVERY` has passed since the last read began, whatever
+/// that read found.
 #[test]
-fn the_set_is_read_every_watch_interval() {
+fn the_set_is_read_every_watch_interval_whatever_a_read_finds() {
     let (now, mut episode) = (Instant::now(), SingleEpoch::default());
     assert!(episode.due(now));
-    episode.skipped(now);
-    assert!(!episode.due(now + WATCH_EVERY - Duration::from_secs(1)));
+    episode.begun(now);
+    assert!(!episode.due(now + WATCH_EVERY - Duration::from_secs(1)), "a read that failed waits too");
     assert!(episode.due(now + WATCH_EVERY));
+}
+
+/// The quiet span before the member's own turn is three minutes, in milliseconds.
+#[test]
+fn the_quiet_span_before_a_turn_is_three_minutes() {
+    assert_eq!(quiet_before_turn_ms(), 180_000);
 }

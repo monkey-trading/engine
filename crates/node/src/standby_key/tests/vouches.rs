@@ -20,7 +20,7 @@ async fn a_key_needs_the_signers_vouch_until_it_holds_one_of_the_current_epoch()
     assert_eq!(due().await, None, "no signer to vouch");
     chain.set(|chain| chain.signer = signer);
     chain.set(|chain| chain.legacy_check = true);
-    assert_eq!(due().await, None, "a check from before kept vouches");
+    assert_eq!(due().await, None, "a check with no vouchesOf");
     chain.set(|chain| chain.legacy_check = false);
     chain.set(|chain| _ = chain.vouches.insert(address(key), (false, vec![1, 2])));
     assert_eq!(due().await, None, "re-vouched under epoch 2");
@@ -40,8 +40,11 @@ async fn a_key_rests_beyond_the_current_epoch_on_a_root_vouch_or_another_unstruc
     assert_eq!(beyond().await, Some((2, 0)), "epoch 1 is struck");
     chain.set(|chain| _ = chain.vouches.insert(address(two), (true, vec![1])));
     assert_eq!(beyond().await, Some((2, 1)), "a root vouch");
+    let none = || async { rest_beyond_epoch(&chain.latest().await.unwrap(), &DOMAIN, &[]).await.unwrap() };
+    assert_eq!(none().await, Some((2, 0)), "no keys to count on a check that stores vouches");
     chain.set(|chain| chain.legacy_check = true);
-    assert_eq!(beyond().await, None, "a check from before kept vouches");
+    assert_eq!(beyond().await, None, "a check with no vouchesOf");
+    assert_eq!(none().await, None, "a check with no vouchesOf, whatever the keys");
 }
 
 /// The member's vouch goes to the check as `addVouch(candidate, nonce, expiry, signature, pqSignature)`.

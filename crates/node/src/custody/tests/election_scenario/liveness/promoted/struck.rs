@@ -1,14 +1,17 @@
-//! The strike leg's end, once the member the liveness promotion named serves and the third member follows it. The
-//! third member's node first has its standby key vouched for again under the promoted epoch: it asks the promoted
-//! member's signer key for a vouch and sends it to the schedule's check from its liveness caller, and the key keeps the
-//! first epoch's vouch beside the new one. Two command seals the promoted member's key signs at one seq over different
-//! links then prove that it signed two histories. Anyone submits the proof. The vault refuses that epoch's checkpoints
-//! inside their window, retires the key, pauses payments and, in the same transaction, promotes the third member, whose
-//! standby key keeps the first epoch's vouch, which no strike marked.
-//! The struck member refuses client requests. The third member starts in process from its copy, cut back to the
-//! checkpoint its promotion fixed. The failed first operator's host starts it again as a member, which follows the third
-//! member and confirms its log, as the third member's liveness rule needs before it takes a command: its notice names
-//! the rollback, every market is in its pre-open window and the order it takes waits. Its first checkpoint lands over the fixed one, and its log replays with checkpoints of the first
+//! The strike leg's end, once the member the liveness promotion named serves and the third member follows it.
+//!
+//! The third member's node first has its standby key vouched for again under the promoted epoch. It asks the promoted
+//! member's signer key for the vouch, and sends it to the schedule's check from its liveness caller. The key keeps the
+//! first epoch's vouch beside the new one.
+//!
+//! Two command seals the promoted member's key signs at one seq over different links then prove that it signed two
+//! histories. Anyone submits the proof. The vault refuses that epoch's checkpoints inside their window, retires the
+//! key, pauses payments and, in the same transaction, promotes the third member. That member's standby key still holds
+//! the first epoch's vouch, which no strike marked. The struck member refuses client requests. The third member starts
+//! in process from its copy, cut back to the checkpoint its promotion fixed. The failed first operator's host starts it
+//! again as a member, which follows the third member and confirms its log, as the third member's liveness rule needs
+//! before it takes a command: its notice names the rollback, every market is in its pre-open window and the order it
+//! takes waits. Its first checkpoint lands over the fixed one, and its log replays with checkpoints of the first
 //! epoch's key and its own alone, the struck epoch's past the fixed checkpoint cut.
 
 use std::collections::BTreeSet;
@@ -57,9 +60,9 @@ const READS_OF_THE_STRIKE: [&str; 2] = [
     "the vault names another key than this enclave's: ending this run",
 ];
 
-/// Strikes signer epoch `epoch`, whose key the member `seats[p]` holds since the liveness promotion, on `chain` with the
-/// stand-ins `services`, and checks the third member's start past the strike, `trader` ordering through it; `first` is
-/// the first epoch's key, A's.
+/// Strikes signer epoch `epoch`, whose key the member `seats[p]` holds since the liveness promotion, on `chain` with
+/// the stand-ins `services`, and checks the third member's start past the strike, `trader` ordering through it; `first`
+/// is the first epoch's key, A's.
 /// Error cases:
 /// - the strike promotes no member or another, the struck member keeps taking orders, or the third member's start,
 ///   rollback, first checkpoint or replay is not as the module docs say

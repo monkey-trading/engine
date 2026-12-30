@@ -102,6 +102,13 @@ impl<R: VaultReader + Send + Sync> AgreedBlock for ReaderBlock<'_, R> {
         self.reader.quorum.call_as(operation, self.at, to, data).await
     }
 
+    /// The call's return data, `None` when it reverts, a revert voting as one answer at the block under `operation`.
+    /// Error cases:
+    /// - no quorum
+    async fn call_or_revert(&self, operation: &'static str, to: Address, data: Bytes) -> anyhow::Result<Option<Bytes>> {
+        self.reader.quorum.call_or_revert_as(operation, self.at, to, data).await
+    }
+
     /// The posted ML-DSA half, read at or before the block (`Quorum::posted_half`).
     async fn posted_half(
         &self,
@@ -154,6 +161,13 @@ impl<R: VaultReader + Send + Sync> AgreedBlock for QuorumBlock<'_, R> {
     /// - no quorum
     async fn call(&self, operation: &'static str, to: Address, data: Bytes) -> anyhow::Result<Bytes> {
         self.quorum.call_as(operation, self.at, to, data).await
+    }
+
+    /// The call's return data, `None` when it reverts, a revert voting as one answer at the block under `operation`.
+    /// Error cases:
+    /// - no quorum
+    async fn call_or_revert(&self, operation: &'static str, to: Address, data: Bytes) -> anyhow::Result<Option<Bytes>> {
+        self.quorum.call_or_revert_as(operation, self.at, to, data).await
     }
 
     /// The posted ML-DSA half, read at or before the block (`Quorum::posted_half`).

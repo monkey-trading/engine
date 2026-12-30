@@ -126,6 +126,7 @@ impl Renewal {
             revouching: Default::default(),
             unsent: true,
             single_epoch: Default::default(),
+            own_next: None,
         };
         let quoting = Quoting { provider: tee.0, processor: tee.1.as_deref(), kds_base: &tee.2 };
         let mut opened = false;

@@ -92,6 +92,8 @@ pub(crate) struct Standby {
     unsent: bool,
     /// The `standby_keys_single_epoch` episode.
     single_epoch: revouch::SingleEpoch,
+    /// This member's own next turn's boundary, as the member loop last read it.
+    own_next: Option<Millis>,
 }
 
 /// Whether a member runs the rule's standby side: rotation on, `[log_heads]`, EVM custody, sealing.
@@ -233,6 +235,7 @@ impl Standby {
             revouching: revouch::Revouching::default(),
             unsent: false,
             single_epoch: revouch::SingleEpoch::default(),
+            own_next: None,
         };
         let samples = standby.samples.subscribe();
         standby.spawn(cfg, samples)?;
@@ -330,6 +333,11 @@ impl Standby {
         self.spawn(cfg, samples)
     }
 
+    /// Takes this member's own next turn's boundary from the member loop's latest read, `None` while none is drawn.
+    pub(crate) fn own_turn_at(&mut self, own_next: Option<Millis>) {
+        self.own_next = own_next;
+    }
+
     /// Takes the member's latest trusted time sample, for the vouches the member link answers.
     pub(crate) fn sampled(&self, sample: Sample) {
         self.samples.send_replace(Some(sample));
@@ -402,7 +410,11 @@ impl Standby {
         reached: Millis,
         operator: Option<&Followed>,
     ) {
-        self.watch_single_epoch().await;
+        // Close to its own turn, the member leaves both to later calls, so neither delays its take.
+        let quiet = self.own_next.is_some_and(|next| next.saturating_sub(reached) < revouch::quiet_before_turn_ms());
+        if !quiet {
+            self.watch_single_epoch().await;
+        }
         let read: BoxFuture<'_, anyhow::Result<Option<AccountId>>> = Box::pin(async {
             let block = self.chain.latest().await?;
             promotable(&block, &self.domain, self.candidate).await
@@ -417,7 +429,10 @@ impl Standby {
                 }
                 // The operator takes this member's statuses on both halves of the key once it verifies the
                 // key's attestation, which the member link answers with from the task beside it.
-                return self.revouch(quoting, attestor, reached, operator).await;
+                if !quiet {
+                    self.revouch(quoting, attestor, reached, operator).await;
+                }
+                return;
             }
             Ok(_) if self.excluded().await => return,
             Ok(_) => {}

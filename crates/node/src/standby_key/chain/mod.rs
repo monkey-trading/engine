@@ -135,6 +135,20 @@ pub(crate) trait AgreedBlock: Send + Sync {
         data: Bytes,
     ) -> impl Future<Output = anyhow::Result<Bytes>> + Send;
 
+    /// `call`, with `None` when the call reverts. A revert votes as one answer (`Quorum::call_or_revert_as`), so a read
+    /// of a function that an older contract lacks tells that apart from a lost quorum. A block that does not tell a
+    /// revert apart answers as `call` does.
+    /// Error cases:
+    /// - no quorum
+    fn call_or_revert(
+        &self,
+        operation: &'static str,
+        to: Address,
+        data: Bytes,
+    ) -> impl Future<Output = anyhow::Result<Option<Bytes>>> + Send {
+        async move { self.call(operation, to, data).await.map(Some) }
+    }
+
     /// The ML-DSA half that log head `seq` of signer epoch `epoch` at `contract`, posted at block time `posted_at`,
     /// carried, the bytes its log carries that hash to `pq_hash` (`Quorum::posted_half`), at or before the block. A
     /// block that cannot read it refuses.

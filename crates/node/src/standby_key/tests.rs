@@ -113,8 +113,8 @@ struct ChainState {
     checkpoint_epoch: u64,
     /// The signer epochs a strike struck (`CheckpointStore.epochStruck`).
     struck: BTreeSet<u64>,
-    /// Each standby key's vouches, its root vouch and its signer epochs (`StandbyCheck.vouchesOf`). A key not here holds
-    /// one vouch, epoch 1's.
+    /// Each standby key's vouches, its root vouch and its signer epochs (`StandbyCheck.vouchesOf`). A key not here
+    /// holds one vouch, epoch 1's.
     vouches: BTreeMap<Address, (bool, Vec<u64>)>,
     /// The schedule's check was deployed before kept vouches, so it reverts their reads.
     legacy_check: bool,
@@ -175,6 +175,15 @@ impl AgreedBlock for FakeBlock<'_> {
             })));
         }
         answer(&chain, to, &data).map(Bytes::from)
+    }
+
+    /// `call`, a revert answering `None`, as a quorum of providers that agree on it votes.
+    async fn call_or_revert(&self, operation: &'static str, to: Address, data: Bytes) -> anyhow::Result<Option<Bytes>> {
+        match self.call(operation, to, data).await {
+            Ok(out) => Ok(Some(out)),
+            Err(e) if format!("{e:#}").contains("reverted") => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 }
 

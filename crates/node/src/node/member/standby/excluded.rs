@@ -6,8 +6,8 @@ use super::Standby;
 
 impl Standby {
     /// Whether the schedule holds this member's standby key but never promotes it (`standby_key::chain::excluded`). The
-    /// key has no root vouch and a strike marked the epoch of every vouch it holds, or it was once the vault's signer. The
-    /// schedule never registers a key twice, so the member asks for no vouch for it. It pages Warning
+    /// key has no root vouch and a strike marked the epoch of every vouch it holds, or it was once the vault's signer.
+    /// The schedule never registers a key twice, so the member asks for no vouch for it. It pages Warning
     /// `standby_key_excluded` once, naming the restart that seals a new key. A failed read counts as not excluded, so
     /// the registration goes on as before.
     pub(super) async fn excluded(&mut self) -> bool {
@@ -18,8 +18,8 @@ impl Standby {
                     warn!(
                         alert = "standby_key_excluded",
                         "no promotion installs the standby key {key}. It has no root vouch and a strike marked the \
-                         epoch of every vouch it holds, or it was once the vault's signer, and the schedule takes no new \
-                         registration of it. Restart this member, which seals a new standby key"
+                         epoch of every vouch it holds, or it was once the vault's signer, and the schedule takes no \
+                         new registration of it. Restart this member, which seals a new standby key"
                     );
                 }
                 true

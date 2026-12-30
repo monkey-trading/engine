@@ -6384,10 +6384,11 @@ asks the new epoch's signing key for a vouch, and sends the vouch to the schedul
 from its liveness caller's account. Anyone may send such a vouch, since it only adds an epoch that a
 current voucher signed for that key. The key keeps its earlier vouches.
 
-After a strike, a key stays promotable only with a root vouch, or with a vouch of another epoch that
-no strike has marked. A key vouched for under the current epoch and an earlier one therefore
-survives a strike of either. A vouch under the current epoch never helps against a strike of that
-epoch.
+After a strike, a key stays promotable only with a root vouch, or with a vouch of an epoch that no
+strike has marked. A vouch under the current epoch never helps against a strike of that epoch. A
+strike of an earlier epoch can mark the current epoch too, when it refuses a checkpoint that the
+current epoch's history runs through. A key vouched for under those two epochs alone then needs a
+third epoch or a root vouch.
 
 The launch's first epoch has no earlier epoch. The deployment's timelock batch therefore gives every
 member's standby key a root vouch, and so does the batch that approves a later member. A strike of
@@ -6396,6 +6397,10 @@ the first epoch then leaves those members promotable, and the vault promotes one
 Every member's trading server watches the current set, and raises the alert
 `standby_keys_single_epoch` while no promotable key in that set rests on more than the current
 epoch. A root vouch counts, and so does another epoch that no strike has marked.
+
+The count leaves out the member that the turn took its keys from. It also leaves out each member
+that held an assignment of the current turn or the one before it. A promotion past a strike may pass
+over any of them.
 
 When every member's standby key rests only on a struck epoch, no member is promotable. In that case,
 withdrawals stay paused until the timelock's `setSigner` installs the next enclave, after the

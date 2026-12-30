@@ -98,9 +98,10 @@ interface IStandbyKeyStore {
 /// @dev The schedule deploys it and asks it alone. It stores each key's vouches, and reads the schedule's registry,
 /// vault and standby records back from the schedule that deployed it. Not upgradeable.
 contract StandbyCheck {
-    /// @notice The most vouches the check stores for a standby key (`vouchesOf`).
+    /// @notice The most vouches the check stores for a standby key (`vouchesOf`). Four 64-bit fields fill one storage
+    /// word, so an exclusion check reads one word for them all.
     uint256 public constant KEPT_VOUCHES = 4;
-    /// @dev The field of a key's root vouch, epoch 0 plus one.
+    /// @dev The field that stores a key's root vouch: epoch 0 plus one.
     uint64 private constant ROOT_FIELD = 1;
 
     /// @notice The schedule that deployed this check, which the digest names.
@@ -209,8 +210,8 @@ contract StandbyCheck {
         emit StandbyVouched(candidate, vouch.key, voucher);
     }
 
-    /// @dev The vouch that `addVouch` checks for `candidate`'s promotable standby key, with `nonce` and `expiry`, and
-    /// the vault that the schedule's registry follows.
+    /// @dev Returns the vouch that `addVouch` checks for `candidate`'s promotable standby key, with `nonce` and
+    /// `expiry`, and the vault that the schedule's registry follows.
     function _revouched(address candidate, uint64 nonce, uint64 expiry)
         private
         view
@@ -237,8 +238,9 @@ contract StandbyCheck {
         emit StandbyRootVouched(key);
     }
 
-    /// @notice Whether the schedule never promotes standby key `key`. That holds when the vault installed the key as a
-    /// signer once, or when the key has no root vouch and a strike marked the epoch of every vouch it holds.
+    /// @notice Returns whether the schedule never promotes standby key `key`. It never does once the vault installed
+    /// the key as a signer. Nor does it while the key has no root vouch and a strike marked the epoch of every vouch
+    /// the key holds.
     function excluded(address key) external view returns (bool) {
         uint256 fields = kept[key];
         for (uint256 i = 0; i < KEPT_VOUCHES; ++i) {
