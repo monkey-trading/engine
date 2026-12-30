@@ -1,18 +1,19 @@
 //! Account close-out and negative balance protection.
 //!
 //! Margin is shared across an account's positions. When equity falls below the close-out level of
-//! the margin requirement, the largest losing position in USD that can trade right now is closed,
-//! and so on until the account is back above the level; positions in markets that cannot trade wait
-//! until they price again. A loss beyond the account's balance is written off against the house once
-//! the account is flat.
+//! the margin requirement, positions that can trade right now are closed, step by step, until the
+//! account is back above the level; positions in markets that cannot trade wait until they price
+//! again. While the parameters name an offset grid (`V81`, the launch rule), each step closes the least
+//! that restores the level, keeping each group together (`portfolio::closeout`). With no grid, and before
+//! `V81`, each step closes the position with the lowest unrealised PnL in USD (`Engine::next_closeout`).
+//! A loss beyond the account's balance is written off against the house once the account is flat.
 //!
 //! A price update checks the accounts holding its market, one account's close-out a unit of a micro-step, and within
 //! it one position or portfolio step a unit (`walk`, `account`). From `V6`, financing and parameter or
 //! listing changes check accounts too, only a market inside its trading session can trade, and a
 //! market that can trade counts at the index a close-out would fill it at. From `V12`, so does any
 //! change to a market's index without a price update, before the next command acts. From `V81`, while
-//! the parameters name an offset grid, the requirement is the portfolio requirement and a close-out
-//! closes the least that restores the level, keeping each group together (`portfolio::closeout`).
+//! the parameters name an offset grid, the requirement is the portfolio requirement.
 
 mod account;
 pub(crate) use account::{CloseOut, Context};

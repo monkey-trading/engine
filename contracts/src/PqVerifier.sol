@@ -29,7 +29,8 @@ contract PqVerifier {
     bytes4 public constant MAGIC = PqVerifier.verify.selector;
     /// @notice What `verify` returns for any other.
     bytes4 public constant REFUSED = 0xffffffff;
-    /// @notice The gas the verifier is given: its costliest input on the 48-byte message needs 1,554,290.
+    /// @notice The gas the verifier is given. The costliest valid input on the 48-byte message
+    /// needs at least 1,591,569, as `snapshots/PqVerifier.json` records, so this leaves room above it.
     uint256 public constant VERIFY_GAS = 2_000_000;
     /// @dev The domain the ML-DSA half signs under, before the digest (`engine_wire::HYBRID_TAG`).
     bytes16 internal constant HYBRID_TAG = "engine.hybrid.v1";
