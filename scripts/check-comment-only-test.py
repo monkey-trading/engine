@@ -162,6 +162,32 @@ class RustTest(unittest.TestCase):
             with self.subTest(old=old), self.assertRaises(checker.Unproven):
                 proven(checker.check_rust, old, swap(old, ("assert_eq!(1, 1)", "assert_eq!(1, 2)")))
 
+    def test_a_changed_doctest_in_an_indented_or_nested_block_quote_is_not_proven(self):
+        forms = ("///   > ```\n///   > assert_eq!(1, 1);\n///   > ```\nfn f() {}\n",
+                 "/// - > ```\n///   > assert_eq!(1, 1);\n///   > ```\nfn f() {}\n",
+                 "/// 1. > ```\n///    > assert_eq!(1, 1);\n///    > ```\nfn f() {}\n",
+                 "/// > > ```\n/// > > assert_eq!(1, 1);\n/// > > ```\nfn f() {}\n",
+                 "/// - > - ```\n///   >   assert_eq!(1, 1);\n///   >   ```\nfn f() {}\n",
+                 "///    > ```\n///    > assert_eq!(1, 1);\n///    > ```\nfn f() {}\n",
+                 "///   >     assert_eq!(1, 1);\nfn f() {}\n")
+        for old in forms:
+            with self.subTest(old=old), self.assertRaises(checker.Unproven):
+                proven(checker.check_rust, old, swap(old, ("assert_eq!(1, 1)", "assert_eq!(1, 2)")))
+
+    def test_a_line_that_starts_with_a_marker_inside_a_fence_is_code(self):
+        for old in ("/// ```\n///     > 2;\n/// ```\nfn f() {}\n", "/// > ```\n/// > > 2;\n/// > ```\nfn f() {}\n"):
+            with self.subTest(old=old), self.assertRaises(checker.Unproven):
+                proven(checker.check_rust, old, swap(old, ("> 2;", ">> 2;" if "    >" in old else "> 3;")))
+
+    def test_a_doctest_in_a_quote_that_is_not_a_doctest_may_change(self):
+        old = "///   > ```text\n///   > words\n///   > ```\nfn f() {}\n"
+        proven(checker.check_rust, old, swap(old, ("words", "other words")))
+
+    def test_a_fence_after_markers_that_the_checker_cannot_read_is_not_proven(self):
+        for old in ("/// - - ```\n///     assert_eq!(1, 1);\n/// ```\nfn f() {}\n", "///\t> ```\n///\t> x\n///\t> ```\nfn f() {}\n"):
+            with self.subTest(old=old), self.assertRaises(checker.Unproven):
+                proven(checker.check_rust, old, old + "// A comment.\n")
+
     def test_a_space_that_splits_or_joins_an_operator_is_not_proven(self):
         old = "fn f(a: bool, b: bool) -> bool { a && b }\n"
         with self.assertRaises(checker.Unproven):
