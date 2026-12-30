@@ -92,7 +92,7 @@ pub struct AvailabilityWatch {
 #[serde(deny_unknown_fields)]
 pub struct ChallengerSection {
     /// A file holding the account's secp256k1 private key in hex, read once at the start and never logged: an account
-    /// apart from `[prove]`'s, which the start refuses to share.
+    /// apart from `[prove]`'s and `[dispute]`'s, which the start refuses to share (`apart`).
     pub key_file: PathBuf,
 }
 

@@ -219,8 +219,8 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
     /// Error cases:
     /// - the data directory or the progress file cannot be read or written, or the copy cannot be opened
     /// - `[prove]`'s key file cannot be read, or holds a key of the deployment's (`prove::Prover::open`)
-    /// - `[availability]`'s directory or its challenger's key file cannot be read, or the challenger shares `[prove]`'s
-    ///   account (`availability::apart`)
+    /// - `[availability]`'s directory or its challenger's key file cannot be read, or two of `[prove]`,
+    ///   `[availability.challenger]` and `[dispute]` share an account (`availability::apart`)
     /// - `input_proof` has no code, serves another vault, or is not one of the vault's dispute contracts
     ///   (`inputs::Refused`)
     pub(super) async fn open(cfg: &'a WatchConfig, chain: C) -> anyhow::Result<Self> {
