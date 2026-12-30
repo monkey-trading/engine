@@ -68,10 +68,15 @@ second. Their quotes must also agree to within the market's divergence limit. Ot
 has no price, and no order in it can be executed. The same is true while the market's exchange is
 closed.
 
-Every market requires two venues, except the foreign exchange, index and commodity markets. Massive
-is the only source for the foreign exchange, index and commodity markets. None of them has a price
-while Massive is unavailable. The index and commodity markets are priced from their front-month
-futures contracts.
+The three crypto markets, BTC-USD, ETH-USD and SOL-USD, require two venues. The other 31 markets
+require one venue. Massive is the only source for the 4 foreign exchange, 4 index and 3 commodity
+markets, and none of them has a price while Massive is unavailable. Alpaca is the only source for
+the 20 US share markets, and none of them has a price while Alpaca is unavailable. The index and
+commodity markets are priced from their front-month futures contracts.
+
+A divergence limit compares a market's venues with each other. A market with one venue has nothing
+to compare, so its divergence limit has no effect. The table lists those limits as the market's
+configuration holds them.
 
 The divergence limit is measured in basis points, abbreviated to bps. One basis point is one
 hundredth of one percent.
