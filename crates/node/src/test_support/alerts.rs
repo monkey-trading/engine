@@ -75,13 +75,15 @@ pub fn capture_alerts_everywhere() -> mpsc::UnboundedReceiver<Alert> {
 }
 
 /// As `capture_alerts_everywhere`, and the fields of every event that carries a `key` field arrive on the second
-/// receiver.
+/// receiver. Every line at `info` and above is also written to standard error, so a run that fails shows what the
+/// node did.
 pub fn capture_alerts_and_field_everywhere(
     key: &'static str,
 ) -> (mpsc::UnboundedReceiver<Alert>, mpsc::UnboundedReceiver<Alert>) {
     let (tx, rx) = mpsc::unbounded_channel();
     let (field_tx, field_rx) = mpsc::unbounded_channel();
-    let subscriber = Registry::default().with(AlertLayer(tx, "alert")).with(AlertLayer(field_tx, key));
+    let lines = fmt::layer().with_writer(std::io::stderr).with_ansi(false).with_filter(LevelFilter::INFO);
+    let subscriber = Registry::default().with(AlertLayer(tx, "alert")).with(AlertLayer(field_tx, key)).with(lines);
     tracing::subscriber::set_global_default(subscriber).expect("no other global subscriber");
     (rx, field_rx)
 }
