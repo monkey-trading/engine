@@ -2,7 +2,8 @@
 //! set aside, paged and backfilled again from the operator, and the standby never follows onto it; one
 //! the operator itself serves that does not replay is refused; a copy not yet marked checked (a crash
 //! before the check, an earlier release's copy, or files an interrupted fetch left) is checked first;
-//! and one that replays, or an archive that lists nothing, pages nothing.
+//! and one that replays, or an archive that lists nothing, pages nothing. A read that the archive rejects with `429`
+//! is sent again, up to a limit.
 
 use std::path::{Path, PathBuf};
 
@@ -344,6 +345,7 @@ fn a_refused_copy_set_aside_earlier_is_never_replaced() {
 }
 
 mod planted;
+mod rate_limited;
 mod refresh;
 mod snapshot;
 

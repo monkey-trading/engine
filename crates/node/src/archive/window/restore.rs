@@ -15,6 +15,7 @@ use tokio::task::spawn_blocking;
 use tracing::{debug, error, info, warn};
 
 use crate::archive::read::{Ranges, Unread};
+use crate::archive::retry_rate_limited;
 use crate::archive::window::{Floors, FreshStart, MAX_RESTORES, Window, fresh_start};
 use crate::archive::{Bucket, Store, range_seqs};
 use crate::config::NodeConfig;
@@ -99,13 +100,18 @@ impl Sources {
         Ok(bytes)
     }
 
-    /// Whether the bucket's public origin answers `404` for the object of a range `listed` holds seqs of.
+    /// Whether the bucket's public origin answers `404` for the object of a range `listed` holds seqs of. After a
+    /// `429`, the request is sent again, as `retry_rate_limited` describes.
     /// Error cases:
-    /// - an object's URL does not form, or the origin cannot be asked or answers other than `200` or `404`
+    /// - an object's URL does not form, or the origin cannot be asked
+    /// - the origin answers other than `200` or `404`, or answers `429` to every send
     pub(crate) async fn lacks_a_range(&self, listed: &SegmentInfo) -> anyhow::Result<bool> {
         for index in listed.first_seq / range_seqs()..=listed.last_seq / range_seqs() {
             let url = self.bucket.object(index)?;
-            let answer = self.http.head(url.clone()).send().await.with_context(|| format!("asking for {url}"))?;
+            let answer = retry_rate_limited(url.as_str(), || async {
+                self.http.head(url.clone()).send().await.with_context(|| format!("asking for {url}"))
+            })
+            .await?;
             match answer.status() {
                 StatusCode::OK => {}
                 StatusCode::NOT_FOUND => return Ok(true),

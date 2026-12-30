@@ -215,6 +215,16 @@ pages them again.
 **If it fails:** a watcher that exits at start names the key or file in its error. A config that
 carries `danger_accept_invalid_certs` or `--allow-mock` is refused in a production build.
 
+A trading server limits the requests from each client address, and the archive's bucket may limit
+them too. A server over its limit answers `429 Too Many Requests`. The watcher then waits the number
+of seconds that the answer's `Retry-After` gives, and sends the request again. When the answer gives
+no number of seconds, the watcher waits 1 s, then 2 s, 4 s and 8 s. Each wait is at most 30 s.
+
+A request rejected five times fails that read. At a start, the watcher then tries the next
+operator, and then the archive's bucket when `follow.bucket` is set. It exits when none of them
+gives the copy, and its log names the URL that each operator rejected. Start the watcher again
+later, or from an address that no other client of the trading server shares.
+
 ## Prove what it finds
 
 A watcher with a `[prove]` section in its config submits proofs to the deployment's `FaultProof`

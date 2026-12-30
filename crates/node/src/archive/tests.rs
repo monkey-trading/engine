@@ -108,6 +108,35 @@ async fn an_upload_signed_with_another_key_is_refused() {
     assert_eq!(bucket.with(|b| (b.unsigned, b.objects.len())), (1, 0));
 }
 
+/// A request for an object that the bucket rejects with `429` is sent again: a read, a read for the digest and an
+/// existence check each answer as they would have on the second send. A request rejected at every send fails after
+/// `RATE_LIMITED_SENDS` sends, a failure and never an absence.
+#[tokio::test]
+async fn a_request_the_bucket_rejects_is_sent_again_up_to_the_limit() {
+    let bucket = StandIn::start().await;
+    let store = bucket.store("log/");
+    assert_eq!(store.create("log/a.zst", b"first".to_vec(), ZSTD).await.unwrap(), Created::New);
+    let reject_once = || bucket.with(|b| b.rate_limited = 1);
+    reject_once();
+    assert_eq!(store.read("log/a.zst", 5).await.unwrap(), Object::Read(b"first".to_vec()));
+    reject_once();
+    let digested = store.digest("log/a.zst", 5, std::time::Duration::from_secs(5)).await.unwrap();
+    assert!(matches!(digested, Digested::Read { bytes: 5, .. }), "{digested:?}");
+    reject_once();
+    assert!(store.holds("log/a.zst").await.unwrap());
+    assert_eq!(bucket.with(|b| (b.read, b.asked, b.rate_limited)), (4, 2, 0), "each request rejected once");
+    bucket.with(|b| b.rate_limited = u64::MAX);
+    let sends = crate::archive::RATE_LIMITED_SENDS;
+    let limit = format!("answered 429 Too Many Requests to each of {sends} sends");
+    for (what, failed) in
+        [("read", store.read("log/a.zst", 5).await.err()), ("check", store.holds("log/a.zst").await.err())]
+    {
+        let e = failed.unwrap_or_else(|| panic!("the rejected {what} did not fail"));
+        assert!(format!("{e:#}").contains(&limit), "{what}: {e:#}");
+    }
+    assert_eq!(bucket.with(|b| (b.read, b.asked)), (4 + u64::from(sends), 2 + u64::from(sends)));
+}
+
 #[tokio::test]
 async fn an_unavailable_bucket_is_a_failure_never_an_absence() {
     let bucket = StandIn::start().await;

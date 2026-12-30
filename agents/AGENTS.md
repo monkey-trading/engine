@@ -649,7 +649,8 @@ an index: load only the rule whose hint matches the current action.
   nothing past the last it held under Warning `archive_copy_superseded` (`archive/finality.rs`), and counted as archived only once a read from the bucket's public origin gives back the same
   entries, spelt as `standby::chain::spelt` reads them; a restart resumes at the first range the bucket lacks; a range that reads back otherwise stops that node's
   uploads, across a change of writer; Warning `archive_upload_lagging` and `archive_object_mismatch`; never waited on by the sequencer; the
-  loopback bucket and vault stand-ins in `archive/stand_in.rs`; read by `archive/read/`: a reader derives each range's key from the
+  loopback bucket and vault stand-ins in `archive/stand_in.rs`; `archive/rate_limited.rs` sends a request to the archive again
+  after a `429`; read by `archive/read/`: a reader derives each range's key from the
   seqs it needs, reads it from the bucket's public origin itself, never through the enclave, and rebuilds a listed segment from
   the ranges holding it, each decompressed within a bound and checked to hold its own seqs in order, taking it only as the bytes
   its manifest line names; every backfill reads the bucket its own `[archive]` names first (`Followed::archive`,
