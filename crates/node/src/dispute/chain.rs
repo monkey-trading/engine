@@ -26,16 +26,17 @@ const LOOKBACK: u64 = 500_000;
 const LOG_WINDOW: u64 = 10_000;
 /// What a call's gas limit adds to its estimate.
 const GAS_MARGIN_DIVISOR: u64 = 4;
-/// How long a sent transaction is waited for, and how often its receipt is asked for. The wait covers a transaction
-/// that lands slowly, a few minutes on a congested chain, well inside a move's time.
+/// A sent transaction is waited for six minutes. A congested chain can take a few minutes to land one, and six minutes
+/// is still well inside a move's 30 minutes.
 const RECEIPT_WAIT: Duration = Duration::from_secs(360);
+/// How often a sent transaction's receipt is asked for.
 const RECEIPT_POLL: Duration = Duration::from_millis(500);
 
-/// The Unix time a send's move must land by: its game's deadline for the move, or `WHENEVER` for a move with none,
-/// which anyone may make at any time.
+/// The Unix time by which a send's move must land. It is the game's deadline for the move. A move that anyone may make
+/// at any time has none, and carries `WHENEVER`.
 pub(crate) type Due = u64;
 
-/// The deadline of a move with none: it goes after every move that has one.
+/// The deadline of a move that has none. Such a move goes after every move that has a deadline.
 pub(crate) const WHENEVER: Due = u64::MAX;
 
 /// What a side reads of the chain at one agreed block.
@@ -84,18 +85,19 @@ pub(crate) trait Sends: Send + Sync {
     fn logs(&self, filter: Filter) -> impl Future<Output = anyhow::Result<Vec<Log>>> + Send;
 }
 
-/// An account's transactions in two steps, a submission and the wait for it to land, so the next can be submitted while
-/// the last waits (`defend::DeadlineSends`).
+/// An account's transactions, each sent in two steps. The first submits it, and the second waits for it to land. The
+/// next transaction can then be submitted while the last one waits (`defend::DeadlineSends`).
 pub(crate) trait Submits: Send + Sync {
     /// The account the transactions come from.
     fn sender(&self) -> Address;
 
-    /// The account's next nonce, counting the transactions waiting to land as the endpoint sees them.
+    /// The account's next nonce, as the endpoint counts it. The count includes the transactions the endpoint holds that
+    /// wait to land, up to the first gap.
     /// Error cases:
     /// - the read fails or times out
     fn pending_nonce(&self) -> impl Future<Output = anyhow::Result<u64>> + Send;
 
-    /// Estimates `data` to `to` and sends it at `nonce`, or at the nonce the endpoint gives with none: its hash.
+    /// Estimates `data` to `to`, then sends it at `nonce` and returns its hash. With no nonce, the endpoint gives one.
     /// Error cases:
     /// - the estimate shows the chain would refuse it (`Refusal`), or the send fails
     fn submit(
@@ -105,7 +107,7 @@ pub(crate) trait Submits: Send + Sync {
         nonce: Option<u64>,
     ) -> impl Future<Output = anyhow::Result<B256>> + Send;
 
-    /// Waits for the transaction `hash` to land: the block it landed in.
+    /// Waits for the transaction `hash` to land, and returns the block it landed in.
     /// Error cases:
     /// - it reverts (`Refusal`), it does not land in time, or a read fails
     fn landed(&self, hash: B256) -> impl Future<Output = anyhow::Result<u64>> + Send;
@@ -222,8 +224,9 @@ impl Submits for Endpoint {
     }
 }
 
-/// Each move sent at the nonce the endpoint gives and waited for until it lands, as a development chain's other sides
-/// send theirs.
+/// A development chain's other sides send each move at the nonce the endpoint gives, and wait for it to land. Only the
+/// scenarios use this.
+#[cfg(test)]
 impl Sends for Endpoint {
     fn sender(&self) -> Address {
         self.sender
@@ -340,7 +343,7 @@ mod tests {
     use alloy::primitives::Address;
     use alloy::rpc::types::{Filter, Log};
 
-    use super::{LOG_WINDOW, LOOKBACK, Refusal, Sends, newest_matching, refused};
+    use super::{LOG_WINDOW, LOOKBACK, Refusal, Sends, Submits, newest_matching, refused};
 
     /// Logs at block numbers, and the windows read.
     struct Windows {
@@ -392,6 +395,53 @@ mod tests {
         assert!(!refused(&anyhow::anyhow!("replay dispute send timed out")));
     }
 
+    /// The endpoint's estimate that reverts is a refusal, which sends nothing; a send it allows goes at the nonce given,
+    /// and the endpoint's count is the one it reads.
+    #[tokio::test]
+    async fn a_reverted_estimate_is_a_refusal_and_a_send_carries_its_nonce() {
+        use alloy::primitives::B256;
+        use std::sync::Arc;
+        let sent = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
+        let recorded = sent.clone();
+        let answer = move |axum::Json(request): axum::Json<serde_json::Value>| {
+            let recorded = recorded.clone();
+            async move {
+                let id = request["id"].clone();
+                let reply = |result| serde_json::json!({"jsonrpc": "2.0", "id": id, "result": result});
+                axum::Json(match request["method"].as_str().unwrap() {
+                    "eth_estimateGas" if request["params"][0]["input"] == "0xee" => serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": request["id"],
+                        "error": {"code": 3, "message": "execution reverted"}
+                    }),
+                    "eth_estimateGas" => reply(serde_json::json!("0x5208")),
+                    "eth_getTransactionCount" => reply(serde_json::json!("0x7")),
+                    _ => {
+                        recorded.lock().unwrap().push(request["params"][0].clone());
+                        reply(serde_json::json!(B256::ZERO))
+                    }
+                })
+            }
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            axum::serve(listener, axum::Router::new().fallback(axum::routing::post(answer))).await.unwrap()
+        });
+        let section: crate::config::CheckpointSection = toml::from_str(&format!(
+            "rpc_url = '{url}'\nrelayer = '{}'\nretry_interval = '1s'\nrpc_timeout = '2s'",
+            Address::ZERO
+        ))
+        .unwrap();
+        let endpoint = super::Endpoint::checkpoint(&section, Address::repeat_byte(1), 31_337).unwrap();
+        let refused = Submits::submit(&endpoint, Address::ZERO, vec![0xee], Some(3)).await.unwrap_err();
+        assert!(refused.chain().any(|cause| cause.is::<Refusal>()), "{refused:#}");
+        assert!(sent.lock().unwrap().is_empty(), "nothing sent");
+        assert_eq!(Submits::pending_nonce(&endpoint).await.unwrap(), 7);
+        Submits::submit(&endpoint, Address::ZERO, vec![0x01], Some(7)).await.unwrap();
+        assert_eq!(sent.lock().unwrap()[0]["nonce"], "0x7", "sent at the nonce given");
+    }
+
     /// A transport failure at the checkpoint endpoint names none of its URL's credential-bearing parts.
     #[tokio::test]
     async fn the_endpoints_credentials_are_redacted_from_its_errors() {
@@ -403,7 +453,7 @@ mod tests {
         )
         .unwrap();
         let endpoint = super::Endpoint::checkpoint(&section, Address::repeat_byte(1), 1).unwrap();
-        let error = super::Submits::logs(&endpoint, Filter::new()).await.unwrap_err().to_string();
+        let error = Submits::logs(&endpoint, Filter::new()).await.unwrap_err().to_string();
         assert!(error.contains("<redacted>") && !error.contains("FAKE"), "{error}");
     }
 }

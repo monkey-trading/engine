@@ -61,6 +61,8 @@ struct Game {
     current: (u64, Address),
     /// Whether another dispute struck the challenged checkpoint, which the store then reads as never posted.
     struck: bool,
+    /// When each challenge opened, by id, where not at 1,000.
+    opened: std::collections::BTreeMap<u64, u64>,
 }
 
 /// The game every reader reads.
@@ -139,7 +141,10 @@ impl AgreedBlock for Block<'_> {
                     bail!("the challenge read failed");
                 }
                 let status = if self.final_block { game.final_status.unwrap_or(game.status) } else { game.status };
-                ChallengeState { status, seq: 9, epoch: 2, openedAt: 1_000, live: 1, ..Default::default() }.abi_encode()
+                let id = u64::try_from(challengeOfCall::abi_decode(&data)?.id)?;
+                let opened_at = game.opened.get(&id).copied().unwrap_or(1_000);
+                ChallengeState { status, seq: 9, epoch: 2, openedAt: opened_at, live: 1, ..Default::default() }
+                    .abi_encode()
             }
             // A struck checkpoint's every field reads zero.
             checkpointAtCall::SELECTOR if game.struck => vec![0; 13 * 32],
@@ -207,6 +212,7 @@ fn defender_reading(
         slow,
         current: (2, signer),
         struck,
+        opened: Default::default(),
     };
     let chain = Arc::new(Chain(Mutex::new(game)));
     let relayer = Relayer::new(&chain, refusing);

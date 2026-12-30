@@ -27,6 +27,11 @@ pub(super) struct Relayer {
     /// Notified at each timeout sent.
     pub moved: tokio::sync::Notify,
     pub lands_after: Mutex<Duration>,
+    /// While `hold` is set, each submission waits for a permit of `held`.
+    pub hold: AtomicBool,
+    pub held: tokio::sync::Semaphore,
+    /// The challenges whose reserved defences were submitted, in order.
+    pub openings: Mutex<Vec<u64>>,
 }
 
 impl Relayer {
@@ -41,6 +46,9 @@ impl Relayer {
             closes: Mutex::default(),
             moved: tokio::sync::Notify::new(),
             lands_after: Mutex::default(),
+            hold: AtomicBool::new(false),
+            held: tokio::sync::Semaphore::new(0),
+            openings: Mutex::default(),
         }
     }
 }
@@ -56,6 +64,9 @@ impl Submits for Relayer {
 
     async fn submit(&self, _: Address, data: Vec<u8>, _: Option<u64>) -> anyhow::Result<B256> {
         assert!(!self.sending.swap(true, Ordering::SeqCst), "two submissions at once from one relayer");
+        if self.hold.load(Ordering::SeqCst) {
+            self.held.acquire().await?.forget();
+        }
         tokio::time::sleep(Duration::from_millis(5)).await;
         self.sending.store(false, Ordering::SeqCst);
         if *self.refusing.lock().unwrap() {
@@ -71,6 +82,7 @@ impl Submits for Relayer {
         if data[..4] == defendReservedCall::SELECTOR {
             let id = u64::try_from(defendReservedCall::abi_decode(&data)?.id)?;
             *self.sent.lock().unwrap() += 1;
+            self.openings.lock().unwrap().push(id);
             let mut game = self.chain.0.lock().unwrap();
             // Challenge 1's reserved game, 4, is the head the fake reads; the others' are kept by game.
             match id {

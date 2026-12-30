@@ -14,10 +14,10 @@ use anyhow::{Context, ensure};
 use tokio::task::{Id, JoinSet};
 use tracing::{error, info};
 
-use super::DeadlineSends;
 use crate::dispute::chain::{Due, Reads, Sends, Submits};
 use crate::dispute::claims::LogClaims;
 use crate::dispute::contract::{SLOTS, defendReservedCall, reservedDigestCall};
+use crate::dispute::defend::DeadlineSends;
 use crate::dispute::play::{Deployment, Played, Side};
 use crate::dispute::prove::Prover;
 use crate::standby_key::chain::StandbyChain;

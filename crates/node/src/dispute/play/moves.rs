@@ -1,0 +1,43 @@
+//! How a side sends a move to the game: one anyone may make, whose refusal means another transaction made it, or one
+//! only this side may make, whose refusal is its own.
+
+use alloy::sol_types::SolCall;
+use tracing::debug;
+
+use crate::dispute::chain::{Due, Sends, refused};
+use crate::dispute::play::{Played, Side};
+
+impl Side<'_> {
+    /// Sends `call`, a move anyone may make, by `due`. A refusal means another transaction already made the move.
+    pub(super) async fn attempt<C: SolCall + Send>(
+        &self,
+        (sends, due): (&impl Sends, Due),
+        what: &'static str,
+        call: C,
+    ) -> anyhow::Result<Played> {
+        match sends.send(self.deployment.game, call.abi_encode(), due).await {
+            Ok(block) => Ok(Played::Moved(what, block)),
+            Err(e) if refused(&e) => {
+                debug!(what, "the move was refused: {e:#}");
+                Ok(Played::Waiting)
+            }
+            Err(e) => Err(e.context(format!("sending {what}"))),
+        }
+    }
+
+    /// Sends `call`, a move only this side may make, by `due`, the game's deadline for it. No other transaction makes
+    /// it. The side also reads the game only at or past the block of its last move (`play_after`). A refusal is
+    /// therefore the move's own, which is reported and never read as made.
+    pub(super) async fn own<C: SolCall + Send>(
+        &self,
+        (sends, due): (&impl Sends, Due),
+        what: &'static str,
+        call: C,
+    ) -> anyhow::Result<Played> {
+        match sends.send(self.deployment.game, call.abi_encode(), due).await {
+            Ok(block) => Ok(Played::Moved(what, block)),
+            Err(e) if refused(&e) => Ok(Played::Refused(what, format!("{e:#}"))),
+            Err(e) => Err(e.context(format!("sending {what}"))),
+        }
+    }
+}

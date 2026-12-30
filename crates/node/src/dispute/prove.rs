@@ -61,12 +61,11 @@ impl Prover {
         let statement = self.kept(game, bound, side.statement(reads, sends, game, state, challenge)).await?;
         let proofs = side.deployment.proofs;
         let sessions = (proofs, side.deployment.session_time);
-        // A session opens by the proof window's end, and each session is verified and decided within its time, so by
-        // that end and a session's time at the latest.
+        // A session opens by the proof window's end, and each is verified and decided by the end of its own time.
         let proving_from = if state.stage == stage::LISTS { state.due } else { state.provingFrom };
         let opens_by = proving_from.saturating_add(side.deployment.proof_window);
-        let verified_by = opens_by.saturating_add(side.deployment.session_time);
-        match next(reads, sessions, (game, keccak256(&statement)), opens).await? {
+        let (next, verified_by) = next(reads, sessions, (game, keccak256(&statement)), opens).await?;
+        match next {
             Next::Wait => Ok(Played::Waiting),
             Next::Open => {
                 info!(game, step = state.lo, "opening a verification session of the last step");
@@ -147,7 +146,8 @@ enum Next {
 /// once verified and has its verifier verify until then, so no session anyone opens later draws the proof away from it,
 /// else a new one while `opens`. Sessions of other statements are listed apart and never read. The list runs in the
 /// order the sessions opened, so those past their time come first and the oldest live one is found by halving the
-/// list: a number of reads that grows with the logarithm of the sessions anyone opened, however many.
+/// list: a number of reads that grows with the logarithm of the sessions anyone opened, however many. With the move
+/// comes the time the chosen session ends, by which a verification or decision in it must land; zero with none.
 /// Error cases:
 /// - a read fails
 async fn next(
@@ -155,7 +155,7 @@ async fn next(
     (proofs, session_time): (Address, u64),
     (game, hash): (u64, B256),
     opens: bool,
-) -> anyhow::Result<Next> {
+) -> anyhow::Result<(Next, Due)> {
     let game_id = U256::from(game);
     let count: U256 = reads.view(proofs, sessionCountOfCall { game: game_id, statement: hash }).await?;
     let count = u64::try_from(count).context("a session count past u64")?;
@@ -171,11 +171,12 @@ async fn next(
             lo = mid + 1;
         }
     }
-    let Some((id, session)) = oldest_live else { return Ok(if opens { Next::Open } else { Next::Wait }) };
+    let Some((id, session)) = oldest_live else { return Ok((if opens { Next::Open } else { Next::Wait }, 0)) };
+    let ends = session.openedAt.saturating_add(session_time);
     if reads.view(session.verifier, verifiedCall { session: session.verifierSession }).await? {
-        return Ok(Next::Decide(id));
+        return Ok((Next::Decide(id), ends));
     }
-    Ok(Next::Verify { verifier: session.verifier, session: session.verifierSession })
+    Ok((Next::Verify { verifier: session.verifier, session: session.verifierSession }, ends))
 }
 
 /// Sends `call` to `to` by `due`, reading a refusal as the move already made.

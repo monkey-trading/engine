@@ -3652,6 +3652,9 @@ bond is already higher, up to the escrow's cap. Challenges opened together there
   a copy the host changed plays no move.
 - The trading server never raises a transaction's fee. A transaction that the chain keeps waiting
   for its fee holds every later one from the relayer behind it until it lands.
+- A transaction that the chain drops holds the relayer's later transactions for up to six minutes.
+  The trading server then stops waiting for it, and its next transaction takes the dropped one's
+  nonce.
 - The trading server writes a checkpoint at every interval cap only while nothing withholds its
   signature. A retired signing key, collateral that does not reconcile, or the first reconciliation
   after a restart each pass the cap. So do a crash between an instruction and its checkpoint entry
