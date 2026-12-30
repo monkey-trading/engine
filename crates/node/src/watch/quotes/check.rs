@@ -90,6 +90,10 @@ pub(crate) struct Progress {
     pub covered: Option<CheckpointId>,
     /// The id of the challenge of it a read last showed open, by which a vote's end is told from a challenge undone.
     pub challenge: Option<u64>,
+    /// The vote's count of challenges at the latest block right before the watcher sent its challenge of it, kept
+    /// until a read finds that challenge's id, so a challenge sent before a restart that lost its landing is found
+    /// among those after it.
+    pub challenges_before: Option<u64>,
     /// When the watcher's own challenge of it landed, by the agreed block's time in seconds, until a read shows it.
     pub landed: Option<u64>,
     /// When a read first showed it challenged or decided, by the agreed block's time in seconds.
@@ -116,7 +120,7 @@ pub(crate) enum Rebased {
     /// Its window and tolerance are those it already had.
     Unchanged,
     /// Its window or tolerance moved, and the record, where it holds a book of the new window, still puts it outside:
-    /// the published history judges it again.
+    /// the published history judges it again, and it is no longer paged or refused until both checks find it false.
     Moved,
     /// The record puts it within the new rule set's tolerance.
     Inside,
@@ -209,7 +213,7 @@ pub(crate) fn first(
 
 /// Moves `suspect` onto `rules` when they are another rule set's than its own: its window, tolerance and publication
 /// time rebuilt by its class, and, where `record` holds a book of the new window, judged again on it. A suspect whose
-/// window or tolerance moved is judged again on the published history.
+/// window or tolerance moved is judged again on the published history, and is neither paged nor refused until it is.
 pub(crate) fn rebase(record: &Record, suspect: &mut Suspect, rules: &Rules) -> Rebased {
     if suspect.rules_version == rules.version {
         return Rebased::Unchanged;
@@ -221,7 +225,8 @@ pub(crate) fn rebase(record: &Record, suspect: &mut Suspect, rules: &Rules) -> R
         return Rebased::Unchanged;
     }
     (suspect.window_from, suspect.window_to, suspect.tolerance_bps) = (window.from, window.to, tolerance_bps);
-    suspect.progress.history = None;
+    // The verdicts of the old rule set no longer stand: the current one's checks must find the quote false again.
+    (suspect.progress.history, suspect.progress.paged, suspect.progress.refused) = (None, false, false);
     let Ok(mid) = suspect.mid.parse::<Fixed>() else { return Rebased::Moved };
     let Some(seen) = record.seen(&suspect.key(), window, ts) else { return Rebased::Moved };
     if judge(mid, (seen.lo, seen.hi), tolerance_bps).0 != Answer::Outside {

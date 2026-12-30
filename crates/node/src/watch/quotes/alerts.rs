@@ -8,7 +8,8 @@
 //! `watch_quote_challenge_refused` is raised for each market and source while the chain would refuse the watcher's
 //! challenge of one of its false quotes. Warning `watch_quote_rules_unread` is raised while the price vote's rule set
 //! has not read for `RULES_UNREAD_POLLS` polls in a row. Warning `watch_source_unchecked` is raised for each market and
-//! source the log names that the watcher does not record.
+//! source the log names that the watcher does not record; once resolved, the source is kept for a day, and the first
+//! poll after a start logs its resolution again.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,9 +18,12 @@ use engine_core::types::{MarketId, Millis};
 use tracing::{error, info, warn};
 
 use crate::watch::quotes::check::{Progress, Suspect};
+use crate::watch::quotes::checker::Suspects;
 
 /// How long a source the watcher does not record stays paged after its last unchecked quote.
 pub(crate) const UNRECORDED_QUIET_MS: Millis = 600_000;
+/// How long a source whose warning resolved is kept, so a start logs its resolution again.
+const RESOLVED_FOR_MS: Millis = 86_400_000;
 /// The polls in a row the price vote's rule set may go unread before the watcher warns.
 pub(crate) const RULES_UNREAD_POLLS: u32 = 3;
 
@@ -33,11 +37,21 @@ struct Span<'a> {
     latest: &'a Suspect,
 }
 
+/// A source the watcher does not record that a logged quote named: when one last did, by the watcher's clock, and
+/// when its warning resolved, none while it stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Unchecked {
+    pub last_ms: Millis,
+    pub resolved_ms: Option<Millis>,
+}
+
 /// The alerts the check holds open, and what it says in them.
 #[derive(Default)]
 pub(crate) struct Alerts {
     /// Whether the first poll took the alerts that may stand from an earlier run.
     started: bool,
+    /// Whether a poll has taken the sources not recorded since the start.
+    unrecorded_taken: bool,
     /// Whether a read of the rule set has succeeded since the start.
     rules_read: bool,
     /// The keys `watch_quote_false` and `watch_quote_challenge_refused` stood for at the last poll.
@@ -53,7 +67,7 @@ impl Alerts {
     /// Takes, at the first poll alone, every alert that may stand from an earlier run: those the kept suspects stand
     /// for, and one of each kind for every market and source of `declared`, those the record declares, so the poll
     /// resolves each it does not find.
-    pub(crate) fn start(&mut self, suspects: &[Suspect], declared: BTreeSet<Key>) {
+    pub(crate) fn start(&mut self, suspects: &Suspects, declared: BTreeSet<Key>) {
         if !std::mem::replace(&mut self.started, true) {
             let kept =
                 |holds: fn(&Progress) -> bool| spans(suspects, holds).into_keys().chain(declared.iter().cloned());
@@ -70,7 +84,7 @@ impl Alerts {
     }
 
     /// Raises each alert `suspects` stand for, and resolves each the last poll raised that they no longer do.
-    pub(crate) fn assert(&mut self, suspects: &[Suspect]) {
+    pub(crate) fn assert(&mut self, suspects: &Suspects) {
         let paged = spans(suspects, |progress| progress.paged);
         for ((market, source), span) in &paged {
             error!(alert = "watch_quote_false", market, source, "{}", false_text((*market, source), span));
@@ -150,24 +164,49 @@ pub(crate) fn page(suspect: &mut Suspect) {
     suspect.progress.paged = true;
 }
 
-/// Warns of each source the watcher does not record that a logged quote named in the last `UNRECORDED_QUIET_MS` by
-/// `now`, and resolves and forgets those quiet longer.
-pub(crate) fn unrecorded(sources: &mut BTreeMap<(MarketId, String), Millis>, now: Millis) {
-    sources.retain(|(market, source), last| {
-        if now.saturating_sub(*last) > UNRECORDED_QUIET_MS {
-            info!(alert_resolved = "watch_source_unchecked", market, source, "no unchecked quote from the source");
-            return false;
-        }
-        warn!(
-            alert = "watch_source_unchecked",
-            market, source, "the log holds quotes from a source the watcher does not record, which it cannot check"
-        );
-        true
-    });
+impl Alerts {
+    /// Warns of each source of `sources` the watcher does not record that a logged quote named in the last
+    /// `UNRECORDED_QUIET_MS` by `now`, and resolves those quiet longer; logs again, the first time after a start, the
+    /// resolution of each resolved since; and forgets those resolved a day before. Gives whether `sources` changed.
+    pub(crate) fn unrecorded(&mut self, sources: &mut BTreeMap<Key, Unchecked>, now: Millis) -> bool {
+        let first = !std::mem::replace(&mut self.unrecorded_taken, true);
+        let mut changed = false;
+        sources.retain(|(market, source), unchecked| match unchecked.resolved_ms {
+            None if now.saturating_sub(unchecked.last_ms) > UNRECORDED_QUIET_MS => {
+                info!(alert_resolved = "watch_source_unchecked", market, source, "no unchecked quote from the source");
+                unchecked.resolved_ms = Some(now);
+                changed = true;
+                true
+            }
+            None => {
+                warn!(
+                    alert = "watch_source_unchecked",
+                    market,
+                    source,
+                    "the log holds quotes from a source the watcher does not record, which it cannot check"
+                );
+                true
+            }
+            Some(resolved) if now.saturating_sub(resolved) > RESOLVED_FOR_MS => {
+                changed = true;
+                false
+            }
+            Some(_) => {
+                if first {
+                    info!(
+                        alert_resolved = "watch_source_unchecked",
+                        market, source, "no unchecked quote from the source"
+                    );
+                }
+                true
+            }
+        });
+        changed
+    }
 }
 
 /// The suspects whose progress `holds`, by market and source.
-fn spans(suspects: &[Suspect], holds: impl Fn(&Progress) -> bool) -> BTreeMap<Key, Span<'_>> {
+fn spans(suspects: &Suspects, holds: impl Fn(&Progress) -> bool) -> BTreeMap<Key, Span<'_>> {
     let mut spans: BTreeMap<Key, Span<'_>> = BTreeMap::new();
     for suspect in suspects.iter().filter(|suspect| holds(&suspect.progress)) {
         let key = (suspect.market, suspect.source.clone());

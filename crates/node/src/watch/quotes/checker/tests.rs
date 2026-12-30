@@ -23,14 +23,15 @@ use crate::clock::test_clock::TestClock;
 use crate::test_support::scratch_dir;
 use crate::vote::SourcesSection;
 use crate::vote::chain::{
-    Challenge, Committers, Opening, Rules as RuleSet, challengeOfCall, escrowCall, rulesOfCall, storeCall,
+    Challenge, Committers, Opening, Rules as RuleSet, challengeCountCall, challengeOfCall, escrowCall, rulesOfCall,
+    storeCall,
 };
 use crate::vote::tests::{BTC, TS, fixed, listing, mark_checked, node_config, prices, write_segment};
 use crate::watch::quotes::challenge::{
     QuoteName, allowanceCall, approveCall, balanceOfCall, bondOfCall, challengeCall, decidedCall, hasCheckpointAtCall,
     openChallengeCall, rulesVersionCall, subjectOfCall, usdcCall,
 };
-use crate::watch::quotes::check::Progress;
+use crate::watch::quotes::check::{Progress, Suspect};
 use crate::watch::quotes::judged::{CheckpointId, Judged, Judgment};
 use crate::watch::quotes::record::SeriesKey;
 
@@ -60,6 +61,8 @@ struct Fake {
     rules: Mutex<(u64, u16)>,
     /// The current rule set's version at the latest block, the poll's where none is named.
     latest_rules: Mutex<Option<u64>>,
+    /// The current rule set's window either side of a quote's time, in seconds.
+    window: Mutex<u32>,
     /// The store the vote names, the vault's when none.
     store: Mutex<Option<Address>>,
     /// Whether the current rule set fails to read.
@@ -77,8 +80,14 @@ struct Fake {
     /// The challenges that ended without deciding their quote: each one's subject and status, by id; and the ids given.
     ended: Mutex<BTreeMap<u64, (B256, u8)>>,
     ids: Mutex<u64>,
-    /// Whether no receipt reads.
+    /// Whether no receipt reads, and whether each challenge sent is mined and reverts.
     receipts_fail: Mutex<bool>,
+    reverts: Mutex<bool>,
+    /// The seqs whose next read of the store fails.
+    fails_once: Mutex<BTreeSet<u64>>,
+    /// The kept file read as each challenge goes out, where one is named.
+    peek: Mutex<Option<PathBuf>>,
+    peeked: Mutex<Vec<String>>,
     allowance: Mutex<U256>,
     /// Whether the chain refuses every challenge.
     refuses: Mutex<bool>,
@@ -95,6 +104,7 @@ impl Default for Fake {
         Self {
             rules: Mutex::new((1, 15)),
             latest_rules: Mutex::new(None),
+            window: Mutex::new(30),
             store: Mutex::new(None),
             rules_fail: Mutex::new(false),
             checkpoints: Mutex::new(BTreeMap::new()),
@@ -106,6 +116,10 @@ impl Default for Fake {
             ended: Mutex::new(BTreeMap::new()),
             ids: Mutex::new(0),
             receipts_fail: Mutex::new(false),
+            reverts: Mutex::new(false),
+            fails_once: Mutex::new(BTreeSet::new()),
+            peek: Mutex::new(None),
+            peeked: Mutex::new(Vec::new()),
             allowance: Mutex::new(U256::ZERO),
             refuses: Mutex::new(false),
             ignores: Mutex::new(false),
@@ -185,6 +199,7 @@ impl Fake {
     fn store_view(&self, at: BlockRef, data: &[u8]) -> anyhow::Result<Bytes> {
         let checkpoints = self.checkpoints.lock().unwrap();
         let out = if let Ok(call) = hasCheckpointAtCall::abi_decode(data) {
+            anyhow::ensure!(!self.fails_once.lock().unwrap().remove(&call.seq), "no quorum on the store's checkpoint");
             checkpoints.contains_key(&call.seq).abi_encode()
         } else if let Ok(call) = parentOfCall::abi_decode(data) {
             let parent = checkpoints.range(..call.seq).next_back().map(|(seq, _)| *seq);
@@ -218,7 +233,10 @@ impl AvailabilityChain for Fake {
             let latest = *self.latest_rules.lock().unwrap();
             U256::from(latest.filter(|_| at == LATEST).unwrap_or(version)).abi_encode()
         } else if rulesOfCall::abi_decode(&data).is_ok() {
-            RuleSet { window: 30, toleranceBps: [5, 10, 10, 10, 10, 10, 10, crypto] }.abi_encode()
+            let window = *self.window.lock().unwrap();
+            RuleSet { window, toleranceBps: [5, 10, 10, 10, 10, 10, 10, crypto] }.abi_encode()
+        } else if challengeCountCall::abi_decode(&data).is_ok() {
+            U256::from(*self.ids.lock().unwrap()).abi_encode()
         } else if storeCall::abi_decode(&data).is_ok() {
             self.store.lock().unwrap().unwrap_or_else(vault_store).abi_encode()
         } else if escrowCall::abi_decode(&data).is_ok() {
@@ -278,8 +296,14 @@ impl AvailabilityChain for Fake {
             (signed.tx().to.to().copied().expect("a call"), signed.tx().nonce(), signed.tx().input.clone());
         if let Ok(call) = approveCall::abi_decode(&input) {
             *self.allowance.lock().unwrap() = call.amount;
-        } else if let Ok(call) = challengeCall::abi_decode(&input)
+        } else if challengeCall::abi_decode(&input).is_ok()
+            && let Some(file) = self.peek.lock().unwrap().as_ref()
+        {
+            self.peeked.lock().unwrap().push(std::fs::read_to_string(file).unwrap_or_default());
+        }
+        if let Ok(call) = challengeCall::abi_decode(&input)
             && !*self.ignores.lock().unwrap()
+            && !*self.reverts.lock().unwrap()
         {
             let epoch = self.checkpoints.lock().unwrap()[&call.checkpointSeq].0;
             let mut ids = self.ids.lock().unwrap();
@@ -292,7 +316,7 @@ impl AvailabilityChain for Fake {
 
     async fn landed(&self, _: B256) -> anyhow::Result<Option<bool>> {
         anyhow::ensure!(!*self.receipts_fail.lock().unwrap(), "no provider gives the receipt");
-        Ok(Some(true))
+        Ok(Some(!*self.reverts.lock().unwrap()))
     }
 }
 
@@ -373,6 +397,11 @@ fn checker(dir: &Path, challenger: bool) -> Checker {
 
 /// `checker`, reading the published histories `sources` names.
 fn checker_reading(dir: &Path, challenger: bool, sources: &SourcesSection) -> Checker {
+    checker_with(dir, challenger, Sources::open(sources).unwrap())
+}
+
+/// `checker`, reading the published histories through `sources`.
+fn checker_with(dir: &Path, challenger: bool, sources: Sources) -> Checker {
     let mut record = Record::new(3_600_000);
     let key = SeriesKey { source: "coinbase".into(), market: BTC, contract: None };
     record.declare(key.clone());
@@ -385,7 +414,7 @@ fn checker_reading(dir: &Path, challenger: bool, sources: &SourcesSection) -> Ch
         copy: dir.join("copy"),
         venues: crate::vote::load_venues(&node_config(dir)).unwrap(),
         record: Arc::new(Mutex::new(record)),
-        sources: Sources::open(sources).unwrap(),
+        sources,
         clock: Arc::new(TestClock::at(TS + 40_000)),
         challenger: challenger.then_some(account),
         kept: KeptFile::in_dir(dir),

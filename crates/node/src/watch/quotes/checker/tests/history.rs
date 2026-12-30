@@ -1,15 +1,20 @@
-//! The published histories read in turn: reads that keep failing ahead of a suspect leave it its turn.
+//! The published histories read in turn, one a venue a poll: reads that keep failing ahead of a suspect leave it its
+//! turn, and a venue's longest read finishes at its production pace while another venue is read beside it.
 
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::extract::Query;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::routing::get;
 use serde_json::json;
 
 use super::*;
-use crate::vote::PublicSource;
+use crate::vote::{MassiveSource, PublicSource};
+
+/// The pages of Massive's quotes the stand-in serves, past the 14 four reads sharing its pace could each reach in 30 s.
+const PAGES: usize = 15;
 
 /// Coinbase's stand-in: its trades of a window that ends before `TS` plus 40 s fail to read, and those of a later one
 /// are one trade at 100, 20 s past `TS`.
@@ -27,6 +32,30 @@ async fn coinbase() -> String {
             }),
         )
         .route("/api/v3/brokerage/market/products/{product}/candles", get(|| async { Json(json!({"candles": []})) }));
+    serve(app).await
+}
+
+/// Massive's stand-in: EUR-USD's quotes, one a page in `PAGES` pages, each a mid of 1.0842 at `TS`.
+async fn massive() -> String {
+    let app = axum::Router::new().route(
+        "/v3/quotes/{ticker}",
+        get(|Query(query): Query<BTreeMap<String, String>>, headers: HeaderMap| async move {
+            let page: usize = query.get("cursor").map_or(1, |cursor| cursor.parse().unwrap());
+            let at = i64::try_from(i128::from(TS) * 1_000_000).unwrap();
+            let quote = json!({"bid_price": 1.0841, "ask_price": 1.0843, "participant_timestamp": at});
+            let host = headers["host"].to_str().unwrap().to_owned();
+            let next = format!("http://{host}/v3/quotes/C:EUR-USD?cursor={}", page + 1);
+            Json(match page < PAGES {
+                true => json!({"results": [quote], "next_url": next}),
+                false => json!({"results": [quote]}),
+            })
+        }),
+    );
+    serve(app).await
+}
+
+/// Serves `app` on a loopback port: its origin.
+async fn serve(app: axum::Router) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -34,7 +63,7 @@ async fn coinbase() -> String {
 }
 
 #[tokio::test]
-async fn a_suspect_due_its_history_is_read_within_two_polls_whatever_the_reads_ahead_of_it_do() {
+async fn a_suspect_due_its_history_is_read_within_a_poll_for_each_due_of_its_venue_whatever_their_reads_do() {
     let dir = data_dir("watch-quotes-history-turns");
     let sources = SourcesSection { coinbase: Some(PublicSource { base_url: coinbase().await }), ..Default::default() };
     let mut checker = checker_reading(&dir, false, &sources);
@@ -44,12 +73,53 @@ async fn a_suspect_due_its_history_is_read_within_two_polls_whatever_the_reads_a
     let window = (TS - 10_000, TS + 50_000);
     checker.suspects.push(Suspect { ts: TS as u64 + 20_000, window_from: window.0, window_to: window.1, ..unread(14) });
     let fake = Fake::holding(&[]);
-    for _ in 0..2 {
+    let history =
+        |checker: &Checker| checker.suspects.iter().find(|suspect| suspect.seq == 14).unwrap().progress.history.clone();
+    for _ in 0..4 {
         poll(&mut checker, &fake, &[]).await;
     }
-    let read = checker.suspects.iter().find(|suspect| suspect.seq == 14).expect("kept");
-    assert_eq!(read.progress.history, Some(("100".into(), "100".into())), "read in the second poll");
+    assert_eq!(history(&checker), None, "one read of the venue a poll, each of the four ahead of it once");
     let failing = checker.suspects.iter().filter(|suspect| suspect.seq < 14);
     assert!(failing.clone().all(|suspect| suspect.progress.history.is_none()), "the others fail to read");
     assert!(failing.into_iter().all(|suspect| suspect.progress.history_tried_ms.is_some()), "each tried in turn");
+    poll(&mut checker, &fake, &[]).await;
+    assert_eq!(history(&checker), Some(("100".into(), "100".into())), "read in the fifth poll");
+}
+
+#[tokio::test]
+async fn a_venues_long_read_finishes_at_its_pace_and_another_venue_is_read_beside_it() {
+    let dir = data_dir("watch-quotes-history-venues");
+    let key = dir.join("massive.key");
+    std::fs::write(&key, "massive-key\n").unwrap();
+    let sources = SourcesSection {
+        coinbase: Some(PublicSource { base_url: coinbase().await }),
+        massive: Some(MassiveSource { base_url: massive().await, api_key_file: key }),
+        ..Default::default()
+    };
+    let mut checker = checker_with(&dir, false, Sources::open_paced(&sources).unwrap());
+    // Two EUR-USD quotes of Massive, and a BTC quote of Coinbase, each due its history.
+    let eur = |seq| Suspect {
+        seq,
+        market: 10,
+        source: "massive".into(),
+        mid: "1.2".into(),
+        class: AssetClass::Fx,
+        tolerance_bps: 10,
+        record: ("1.08".into(), "1.09".into()),
+        progress: Progress::default(),
+        ..judged(3, false)
+    };
+    checker.suspects.extend([eur(30), eur(31)]);
+    let window = (TS - 10_000, TS + 50_000);
+    let btc =
+        Suspect { seq: 32, ts: TS as u64 + 20_000, window_from: window.0, window_to: window.1, ..judged(3, false) };
+    checker.suspects.push(Suspect { progress: Progress::default(), ..btc });
+    let started = Instant::now();
+    poll(&mut checker, &Fake::holding(&[]), &[]).await;
+    let took = started.elapsed();
+    let progress = |seq: u64| checker.suspects.iter().find(|suspect| suspect.seq == seq).unwrap().progress.clone();
+    assert_eq!(progress(30).history, Some(("1.0842".into(), "1.0842".into())), "all {PAGES} pages read");
+    assert!(took >= Duration::from_millis(600 * (PAGES as u64 - 1)), "at Massive's pace: {took:?}");
+    assert_eq!(progress(31).history_tried_ms, None, "Massive's second read waits for the next poll");
+    assert_eq!(progress(32).history, Some(("100".into(), "100".into())), "Coinbase read in the same poll");
 }

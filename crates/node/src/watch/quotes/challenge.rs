@@ -13,9 +13,11 @@ use anyhow::Context;
 
 use crate::checkpoints::store::{checkpointAtCall, parentOfCall, payableFromCall};
 use crate::custody::BlockRef;
-use crate::vote::chain::{CLOSED, RESOLVED, VoteChain, challengeOfCall, escrowCall, rulesOfCall, storeCall};
+use crate::vote::chain::{
+    CLOSED, OPEN, RESOLVED, VoteChain, challengeCountCall, challengeOfCall, escrowCall, rulesOfCall, storeCall,
+};
 use crate::vote::decide::Named;
-use crate::watch::availability::account::{Failed, call_counted};
+use crate::watch::availability::account::{Failed, Reverted, call_counted};
 use crate::watch::availability::chain::AvailabilityChain;
 use crate::watch::prove::account::Account;
 use crate::watch::quotes::check::Rules;
@@ -25,6 +27,8 @@ use crate::watch::quotes::judged::CheckpointId;
 const LAND_WAIT: Duration = Duration::from_secs(60);
 /// The escrow's kind of a price bond.
 const PRICE: u8 = 1;
+/// The most challenge ids after the count kept before a send that a read looks through for the challenge sent.
+const MAX_SEARCHED: u64 = 64;
 
 // The calls and views of `contracts/src/PriceVote.sol`, its escrow, the checkpoint store and USDC that the challenger
 // makes beyond the voter's.
@@ -70,17 +74,26 @@ pub(crate) enum Challenged {
     Ended(u64, &'static str),
 }
 
-/// What a challenge's attempt came to.
+/// What a challenge's preparation came to.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Prepared {
+    /// It may go out: the vote's count of challenges at the latest block, which a read after it looks past for it.
+    Ready { challenges: u64 },
+    /// The chain would refuse it: the challenger's USDC and the bond, for the page.
+    Refused { balance: U256, bond: U256 },
+    /// It may not go out, as the latest block no longer holds what the quote was judged by, as said.
+    Changed(String),
+}
+
+/// What a challenge sent came to.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Opened {
     /// The challenge landed.
     Landed,
     /// The challenge went out, and whether it landed is not known, as said.
     Sent(String),
-    /// The chain would refuse it: the challenger's USDC and the bond, for the page.
-    Refused { balance: U256, bond: U256 },
-    /// Nothing was sent, as the latest block no longer holds what the quote was judged by, as said.
-    Changed(String),
+    /// The challenge was mined and reverted, as said.
+    Reverted(String),
 }
 
 /// The store's checkpoints as one poll reads them at its agreed block, each read once.
@@ -185,7 +198,8 @@ pub(crate) async fn store(chain: &impl AvailabilityChain, at: BlockRef, vote: Ad
 }
 
 /// Whether the quote `named` is challenged in `epoch` on `vote`, at the agreed block `at`, and how the challenge of it
-/// with the id `known`, the one last seen open, ended once none is open.
+/// ended once none is open: the one of id `known`, last seen open, or with none known, one after the count `before`
+/// the watcher kept right before it sent its own, looked for among the `MAX_SEARCHED` ids after it.
 /// Error cases:
 /// - a read fails
 pub(crate) async fn challenged(
@@ -193,7 +207,7 @@ pub(crate) async fn challenged(
     at: BlockRef,
     vote: Address,
     (epoch, named): (u64, &Named),
-    known: Option<u64>,
+    (known, before): (Option<u64>, Option<u64>),
 ) -> anyhow::Result<Challenged> {
     let subject = view(chain, at, vote, subjectOfCall { epoch, quote: quote_name(named) }).await?;
     let open = view(chain, at, vote, openChallengeCall { subject }).await?;
@@ -203,29 +217,45 @@ pub(crate) async fn challenged(
     if view(chain, at, vote, decidedCall { subject }).await? {
         return Ok(Challenged::Decided);
     }
-    let Some(id) = known else { return Ok(Challenged::No) };
-    // An id a reorganisation freed may name another quote's challenge since: only one of this subject is the one seen.
-    let opening = view(chain, at, vote, challengeOfCall { id: U256::from(id) }).await?.opening;
-    Ok(match (opening.subject == subject, opening.status) {
-        (true, RESOLVED) => Challenged::Ended(id, "resolved without deciding the quote"),
-        (true, CLOSED) => Challenged::Ended(id, "closed, another dispute having struck its checkpoint"),
-        _ => Challenged::No,
-    })
+    let ids = match (known, before) {
+        (Some(id), _) => id..=id,
+        (None, Some(before)) => {
+            let count = view(chain, at, vote, challengeCountCall {}).await?;
+            let count = u64::try_from(count).context("a challenge count past u64")?;
+            before.saturating_add(1)..=count.min(before.saturating_add(MAX_SEARCHED))
+        }
+        (None, None) => return Ok(Challenged::No),
+    };
+    for id in ids {
+        // An id a reorganisation freed may name another quote's challenge since: only one of this subject is the one.
+        let opening = view(chain, at, vote, challengeOfCall { id: U256::from(id) }).await?.opening;
+        if opening.subject != subject {
+            continue;
+        }
+        match opening.status {
+            OPEN => return Ok(Challenged::Open(id)),
+            RESOLVED => return Ok(Challenged::Ended(id, "resolved without deciding the quote")),
+            CLOSED => return Ok(Challenged::Ended(id, "closed, another dispute having struck its checkpoint")),
+            _ => {}
+        }
+    }
+    Ok(Challenged::No)
 }
 
-/// Challenges the quote `named` in the checkpoint `checkpoint` from `account`, first approving the bond to `vote` when
-/// the allowance falls short, at the nonce voted at the agreed block `at` and the calls `sent` counts as gone out since,
-/// which counts each call this sends, landed or not. Right before it sends, the latest agreed block must still hold the
-/// rule set `rules`, the version the quote was judged under, and the checkpoint as named, or nothing is sent.
+/// Prepares the challenge of the quote `named` in the checkpoint `checkpoint` from `account`: approves the bond to
+/// `vote` when the allowance falls short, at the nonce voted at the agreed block `at` and the calls `sent` counts as
+/// gone out since, which counts the approval, landed or not; then reads, at the latest agreed block, that it still
+/// holds the rule set `rules`, the version the quote was judged under, and the checkpoint as named, and the vote's
+/// count of challenges, which the caller keeps before it sends.
 /// Error cases:
-/// - a read, the approval, or the challenge's send before it went out fails
-pub(crate) async fn open(
+/// - a read or the approval fails
+pub(crate) async fn prepare(
     chain: &impl VoteChain,
     (at, sent): (BlockRef, &mut u64),
     (vote, account): (Address, &Account),
     (checkpoint, rules): (CheckpointId, u64),
     named: &Named,
-) -> anyhow::Result<Opened> {
+) -> anyhow::Result<Prepared> {
     let escrow = view(chain, at, vote, escrowCall {}).await?;
     let usdc = view(chain, at, vote, usdcCall {}).await?;
     let bond = view(chain, at, escrow, bondOfCall { kind: PRICE }).await?;
@@ -238,28 +268,45 @@ pub(crate) async fn open(
             .context("approving the bond")?;
     }
     let call = challengeCall { checkpointSeq: checkpoint.seq, quote: quote_name(named) }.abi_encode();
-    if chain.estimate(account.address, vote, call.clone().into()).await?.is_none() {
+    if chain.estimate(account.address, vote, call.into()).await?.is_none() {
         let balance = view(chain, at, usdc, balanceOfCall { account: account.address }).await?;
-        return Ok(Opened::Refused { balance, bond });
+        return Ok(Prepared::Refused { balance, bond });
     }
     // The vote judges by the rule set current when the challenge lands. One that changes between this read and the
     // landing is not caught here, but every change passes the timelock's delay, so it is public days before it lands.
     let (latest, _) = chain.agreed().await?;
     let current = view(chain, latest, vote, rulesVersionCall {}).await?;
     if current != U256::from(rules) {
-        return Ok(Opened::Changed(format!(
+        return Ok(Prepared::Changed(format!(
             "the current rule set is {current}, and rule set {rules} judged the quote"
         )));
     }
     let stored = view(chain, latest, checkpoint_store(chain), checkpointAtCall { seq: checkpoint.seq }).await?;
     if (stored.root, stored.prefix) != (checkpoint.root, checkpoint.prefix) {
-        return Ok(Opened::Changed(format!(
+        return Ok(Prepared::Changed(format!(
             "the store's checkpoint at {} is no longer the one agreed",
             checkpoint.seq
         )));
     }
+    let challenges = view(chain, latest, vote, challengeCountCall {}).await?;
+    Ok(Prepared::Ready { challenges: u64::try_from(challenges).context("a challenge count past u64")? })
+}
+
+/// Sends the challenge of the quote `named` in the checkpoint at `checkpoint` from `account` to `vote`, at the nonce
+/// voted at `at` and the calls `sent` counts as gone out since, which counts this one once it went out.
+/// Error cases:
+/// - it fails before it went out
+pub(crate) async fn send_challenge(
+    chain: &impl AvailabilityChain,
+    (at, sent): (BlockRef, &mut u64),
+    (vote, account): (Address, &Account),
+    checkpoint: u64,
+    named: &Named,
+) -> anyhow::Result<Opened> {
+    let call = challengeCall { checkpointSeq: checkpoint, quote: quote_name(named) }.abi_encode();
     Ok(match send(chain, (at, sent), account, vote, call).await {
         Ok(()) => Opened::Landed,
+        Err(Failed::Sent(e)) if e.is::<Reverted>() => Opened::Reverted(format!("{e:#}")),
         Err(Failed::Sent(e)) => Opened::Sent(format!("{e:#}")),
         Err(Failed::Unsent(e)) => return Err(e.context("opening the challenge")),
     })

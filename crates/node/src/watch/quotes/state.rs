@@ -25,13 +25,17 @@ pub(crate) struct Kept {
 }
 
 /// A source the watcher does not record that a logged quote of a market named, and when it last did, by the watcher's
-/// clock: `watch_source_unchecked` is open for it.
+/// clock: `watch_source_unchecked` is open for it until it resolves, and the source is kept for a day after that, so
+/// the first poll after a start logs its resolution again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Unrecorded {
     pub market: MarketId,
     pub source: String,
     pub last_ms: Millis,
+    /// When its warning resolved, by the watcher's clock; none while it stands.
+    #[serde(default)]
+    pub resolved_ms: Option<Millis>,
 }
 
 /// The file in the data directory.
