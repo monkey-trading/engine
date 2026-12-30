@@ -14,7 +14,7 @@ import {StrikeReward} from "../src/StrikeReward.sol";
 import {LivenessTest} from "./helpers/LivenessTest.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {nextCheckpoint, signCheckpoint} from "./helpers/CheckpointSigning.sol";
-import {BOND_BURN_BPS} from "./helpers/BondBurnTerms.sol";
+import {BOND_BURN_BPS, OTHER_BOND_BURN_BPS} from "./helpers/BondBurnTerms.sol";
 
 /// `InputProof`: a checkpoint the vault holds, whose counters contradict a source's own records, counts fewer of a
 /// source's events than an earlier held checkpoint, or leaves out an event older than the allowed lag, is struck on
@@ -41,9 +41,15 @@ contract InputProofTest is LivenessTest {
 
     /// @dev The fixture, with the schedule's governance record naming the vote and the fault proof when `recorded`.
     function _deploy(bool recorded) internal {
+        _deploy(recorded, BOND_BURN_BPS);
+    }
+
+    /// @dev Deploys the fixture with an input proof that burns `bondBurnBps` basis points of each slashed self-bond.
+    /// When `recorded` is true, the schedule's governance record lists the vote and the fault proof.
+    function _deploy(bool recorded, uint16 bondBurnBps) internal {
         _deployLiveness();
         store = vault.checkpointStore();
-        proof = new InputProof(vault, LAG, BOND_BURN_BPS);
+        proof = new InputProof(vault, LAG, bondBurnBps);
         _govern(address(store), abi.encodeCall(CheckpointStore.addDisputeContract, (address(proof))));
         vote = new ParameterVote(schedule, 3 days, 1 hours);
         if (recorded) {
@@ -154,6 +160,28 @@ contract InputProofTest is LivenessTest {
         assertEq(monkey.balanceOf(payee), MIN_BOND / 2);
         vm.expectRevert(abi.encodeWithSelector(StrikeReward.AlreadyPaid.selector, uint64(1)));
         proof.settle(1);
+    }
+
+    /// @notice The strike burns the share that the input proof was deployed with. Here the share is a quarter, so a
+    /// contract that burned a fixed half would fail the test.
+    function test_aStrikeBurnsTheShareTheInputProofWasDeployedWith() public {
+        _deploy(true, OTHER_BOND_BURN_BPS);
+        InputProof.InputCounter[6] memory counters = _honest();
+        uint8 source = proof.STAKING();
+        ++counters[source].count;
+        uint64 seq = _post(40, counters);
+        proof.commit(proof.mismatchCommitment(seq, 1, counters, source, payee));
+        vm.roll(block.number + 1);
+        vm.expectEmit(address(proof));
+        emit BondBurn.BondBurned(alice, MIN_BOND / 4);
+        (,, uint256 taken) = proof.proveMismatch(seq, 1, counters, source, payee);
+        assertEq(taken, MIN_BOND, "the whole bond slashed");
+        assertEq(monkey.balanceOf(BondBurn.BURN_ADDRESS), MIN_BOND / 4, "a quarter burned");
+        assertEq(monkey.balanceOf(address(proof)), MIN_BOND * 3 / 4, "the rest held as the epoch's reward");
+        (,,, uint64 settlesAt,,) = proof.rewards(1);
+        vm.warp(settlesAt);
+        proof.settle(1);
+        assertEq(monkey.balanceOf(payee), MIN_BOND * 3 / 4, "the rest paid to the recipient");
     }
 
     function test_aHashOtherThanTheSourcesStrikesForEverySourceThatCounts() public {

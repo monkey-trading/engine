@@ -11,7 +11,7 @@ import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {LivenessTest} from "./helpers/LivenessTest.sol";
 import {checkpointDigestOf, nextCheckpoint} from "./helpers/CheckpointSigning.sol";
 import {RangeBuilder} from "./helpers/RangeBuilder.sol";
-import {BOND_BURN_BPS} from "./helpers/BondBurnTerms.sol";
+import {BOND_BURN_BPS, OTHER_BOND_BURN_BPS} from "./helpers/BondBurnTerms.sol";
 
 /// Availability challenges of a checkpoint whose turn assignment names a member that held office under its epoch. A
 /// range left unpublished past its deadline slashes the member's whole self-bond. The availability contract burns half
@@ -25,6 +25,7 @@ contract AvailabilityMemberTest is LivenessTest {
 
     address internal holdsDeployer = makeAddr("holds deployer");
     address internal availabilityDeployer = makeAddr("availability deployer");
+    address internal otherShareDeployer = makeAddr("other share availability deployer");
     address internal challenger = makeAddr("challenger");
     address internal publisher = makeAddr("publisher");
 
@@ -32,6 +33,9 @@ contract AvailabilityMemberTest is LivenessTest {
     CheckpointHolds internal holds;
     BondEscrow internal escrow;
     Availability internal availability;
+    /// @dev A second availability contract that the vault lists as a dispute contract. It burns a quarter of each slashed self-bond,
+    /// `OTHER_BOND_BURN_BPS`, instead of the launch value of half.
+    Availability internal quarterBurnAvailability;
 
     bytes[] internal entries;
     bytes32[] internal prefixes;
@@ -46,9 +50,13 @@ contract AvailabilityMemberTest is LivenessTest {
         escrow = new BondEscrow(usdc, address(vault), BOND, 25_000e6, 25_000e6, 2_000, 8, 30 days);
         vm.prank(availabilityDeployer);
         availability = new Availability(vault, escrow, DEADLINE, GAS_RATE, BOND_BURN_BPS);
+        vm.prank(otherShareDeployer);
+        quarterBurnAvailability = new Availability(vault, escrow, DEADLINE, GAS_RATE, OTHER_BOND_BURN_BPS);
         usdc.mint(challenger, 10 * BOND);
-        vm.prank(challenger);
+        vm.startPrank(challenger);
         usdc.approve(address(availability), type(uint256).max);
+        usdc.approve(address(quarterBurnAvailability), type(uint256).max);
+        vm.stopPrank();
         _startTurn();
         // Alice takes the turn: her first head binds her assignment under the vault's first epoch.
         _beat();
@@ -78,6 +86,24 @@ contract AvailabilityMemberTest is LivenessTest {
         assertEq(escrow.claimable(challenger), BOND, "and its bond returned");
         assertFalse(store.hasCheckpointAt(20));
         assertEq(vault.signerEpoch(), 3, "the next member promoted in the strike");
+    }
+
+    /// @notice The strike burns the share that the contract was deployed with. Here the share is a quarter, so a
+    /// contract that burned a fixed half would fail the test.
+    function test_aMissedDeadlineBurnsTheShareTheContractWasDeployedWith() public {
+        availability = quarterBurnAvailability;
+        _postCurrent(20);
+        uint256 id = _challenge();
+        vm.warp(block.timestamp + DEADLINE);
+        vm.expectEmit(address(availability));
+        emit BondBurn.BondBurned(alice, MIN_BOND / 4);
+        vm.expectEmit(address(availability));
+        emit Availability.ChallengeWon(id, 1, false, alice, MIN_BOND);
+        availability.strike(id);
+        assertEq(staking.lockedBond(alice), 0, "the whole bond");
+        assertEq(monkey.balanceOf(BondBurn.BURN_ADDRESS), MIN_BOND / 4, "a quarter burned");
+        assertEq(monkey.balanceOf(challenger), MIN_BOND * 3 / 4, "the rest paid to the challenger");
+        assertEq(monkey.balanceOf(address(availability)), 0, "nothing kept");
     }
 
     function test_aPublishedRangePaysTheNamedMemberBeyondThePublishersGas() public {
@@ -162,8 +188,9 @@ contract AvailabilityMemberTest is LivenessTest {
     // ── Helpers ──
 
     function _moreDisputes() internal override returns (address[] memory more) {
-        more = new address[](1);
+        more = new address[](2);
         more[0] = vm.computeCreateAddress(availabilityDeployer, vm.getNonce(availabilityDeployer));
+        more[1] = vm.computeCreateAddress(otherShareDeployer, vm.getNonce(otherShareDeployer));
     }
 
     function _vaultHolds() internal override returns (CheckpointHolds) {
