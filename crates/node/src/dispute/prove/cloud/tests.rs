@@ -383,3 +383,55 @@ async fn a_moved_limit_holds_until_it_passes() {
     tokio::time::sleep(Duration::from_secs(598)).await;
     assert!(waiting.is_finished(), "the moved limit passes");
 }
+
+/// An insertion that answers only after the boot timeout counts toward that timeout. The side gives the placement up
+/// and tries the next, under Warning `prover_fallback`, and leaves no instance once the sweep has run.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_insertion_slower_than_the_boot_timeout_gives_way_to_the_next_placement() {
+    let (_guard, mut alerts) = capture_alerts();
+    let Cloudy { stand_in, cloud, dir, .. } = cloudy_booting("cloud-prover-slow-insert", |_| Runner::Idle, "2s").await;
+    stand_in.delay_inserts(GPU, Duration::from_secs(10));
+    let late = cloud.prove(fixture_step(b"input"), PROGRAM, limit(8)).await.unwrap_err();
+    assert!(late.to_string().contains("past its limit"), "the idle CPU instance never reports: {late:#}");
+    // The stand-in records an insertion once it answers. The GPU type's never answered, since the side gave it up at
+    // the boot timeout, so only the CPU type's is recorded, within the proof's limit.
+    assert_eq!(stand_in.insertions(), [("zone-a".to_owned(), CPU.to_owned())], "the CPU type before the limit");
+    let raised = std::iter::from_fn(|| alerts.try_recv().ok()).any(|alert| alert["alert"] == "prover_fallback");
+    assert!(raised, "the fallback pages Warning");
+    // An insertion that the cloud carried out after the side gave up would create an instance that no proof owns.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    cloud.sweep_once(cloud.inner.api.as_ref().unwrap()).await.unwrap();
+    until_none_running(&stand_in).await;
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A read-back of an earlier instance's proof that stalls ends at the proof's limit, and starts no instance.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stalled_read_back_of_an_earlier_proof_ends_at_the_limit() {
+    let Cloudy { stand_in, cloud, dir, .. } = cloudy("cloud-prover-stalled-recovery", |_| Runner::Idle).await;
+    stand_in.put_object("proofs", &object_name("done"), b"engine-prover-earlier");
+    stand_in.put_object("proofs", &object_name("engine-prover-earlier/parts/meta.json"), b"{}");
+    stand_in.delay_part_reads(Duration::from_secs(30));
+    let started = Instant::now();
+    let late = cloud.prove(fixture_step(b"input"), PROGRAM, limit(2)).await.unwrap_err();
+    assert!(late.to_string().contains("past its limit"), "{late:#}");
+    assert!(started.elapsed() < Duration::from_secs(10), "ended at the limit, not when the read gave up");
+    assert!(stand_in.insertions().is_empty(), "no instance while the earlier proof is read");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A download of the parts that stalls after the instance reported ends at the proof's limit, and the instance is
+/// deleted all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stalled_download_of_the_parts_ends_at_the_limit() {
+    let Cloudy { stand_in, cloud, dir, .. } = cloudy("cloud-prover-stalled-parts", scripted).await;
+    stand_in.reject(GPU, 1);
+    stand_in.delay_part_reads(Duration::from_secs(60));
+    let started = Instant::now();
+    let late = cloud.prove(fixture_step(b"the step's input"), PROGRAM, limit(15)).await.unwrap_err();
+    assert!(late.to_string().contains("past its limit"), "{late:#}");
+    assert!(started.elapsed() < Duration::from_secs(30), "ended at the limit, not when the download gave up");
+    assert_eq!(stand_in.insertions().len(), 2, "the proof ran on the CPU type");
+    until_none_running(&stand_in).await;
+    std::fs::remove_dir_all(&dir).unwrap();
+}

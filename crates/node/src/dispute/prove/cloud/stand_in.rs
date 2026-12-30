@@ -4,9 +4,9 @@
 //! An instance that the stand-in creates runs its startup script with `bash`, as Container-Optimized OS would, with
 //! the script's metadata, storage and Docker pointing at the stand-in and the command the test names. A test can make
 //! the stand-in reject a machine type, as Compute Engine rejects one when a zone has no capacity left. It can also make
-//! insertions, deletions and reads of an instance fail, keep an idle instance's prover from starting, stop an
-//! instance, and issue tokens of a short lifetime. Like Compute Engine with the G2 and C3 machine types, it rejects a
-//! boot disk of no type.
+//! insertions, deletions and reads of an instance fail, slow insertions and the reads of a proof's parts, keep an idle
+//! instance's prover from starting, stop an instance, and issue tokens of a short lifetime. Like Compute Engine with
+//! the G2 and C3 machine types, it rejects a boot disk of no type.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -61,6 +61,10 @@ struct Stand {
     failing_deletes: usize,
     /// The lifetime, in seconds, of each token the endpoint issues.
     token_secs: u64,
+    /// The machine types whose insertions answer only after a wait, each with the wait.
+    slow_inserts: BTreeMap<String, std::time::Duration>,
+    /// How long a read of an object under a proof's `parts/` waits before it answers.
+    slow_part_reads: std::time::Duration,
     /// Every insertion asked for, as its zone and machine type.
     insertions: Vec<(String, String)>,
     /// How many instances the stand-in has created, which numbers each one's directory, so an instance of a name used
@@ -111,6 +115,8 @@ impl StandIn {
             failing_inserts: BTreeMap::new(),
             failing_deletes: 0,
             token_secs: 3_600,
+            slow_inserts: BTreeMap::new(),
+            slow_part_reads: std::time::Duration::ZERO,
             insertions: Vec::new(),
             created: 0,
             tokens: 0,
@@ -144,6 +150,17 @@ impl StandIn {
     /// Fails the next `times` deletions of an instance that exists with 503, deleting nothing.
     pub(crate) fn fail_deletes(&self, times: usize) {
         self.lock().failing_deletes = times;
+    }
+
+    /// Makes every insertion of `machine_type` wait `wait` before it answers. An insertion whose caller gives up first
+    /// creates nothing, as the wait ends with the caller's connection.
+    pub(crate) fn delay_inserts(&self, machine_type: &str, wait: std::time::Duration) {
+        self.lock().slow_inserts.insert(machine_type.to_owned(), wait);
+    }
+
+    /// Makes every read of an object under a proof's `parts/` wait `wait` before it answers.
+    pub(crate) fn delay_part_reads(&self, wait: std::time::Duration) {
+        self.lock().slow_part_reads = wait;
     }
 
     /// Issues each token from now on for `secs` seconds.
@@ -203,7 +220,16 @@ async fn answer(State(stand_in): State<StandIn>, method: Method, uri: Uri, body:
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     match (method, parts.as_slice()) {
         (Method::POST, ["token"]) => token(&stand_in, &body),
-        (Method::POST, ["compute", "v1", "projects", _, "zones", zone, "instances"]) => insert(&stand_in, zone, &body),
+        (Method::POST, ["compute", "v1", "projects", _, "zones", zone, "instances"]) => {
+            let machine_type = serde_json::from_slice::<Value>(&body)
+                .ok()
+                .and_then(|body| Some(body["machineType"].as_str()?.rsplit('/').next()?.to_owned()));
+            let wait = machine_type.and_then(|machine_type| stand_in.lock().slow_inserts.get(&machine_type).copied());
+            if let Some(wait) = wait {
+                tokio::time::sleep(wait).await;
+            }
+            insert(&stand_in, zone, &body)
+        }
         (Method::GET, ["compute", "v1", "projects", _, "aggregated", "instances"]) => list(&stand_in, &query),
         (Method::GET, ["compute", "v1", "projects", _, "zones", zone, "instances", name]) => {
             let mut stand = stand_in.lock();
@@ -241,10 +267,17 @@ async fn answer(State(stand_in): State<StandIn>, method: Method, uri: Uri, body:
             stand_in.lock().objects.insert((bucket.to_string(), name.clone()), body.to_vec());
             json_answer(json!({ "name": name }))
         }
-        (Method::GET, ["storage", "v1", "b", bucket, "o", name]) => match stand_in.object(bucket, &decode(name)) {
-            Some(bytes) => Response::new(Body::from(bytes)),
-            None => StatusCode::NOT_FOUND.into_response(),
-        },
+        (Method::GET, ["storage", "v1", "b", bucket, "o", name]) => {
+            let name = decode(name);
+            let wait = stand_in.lock().slow_part_reads;
+            if name.contains("/parts/") && !wait.is_zero() {
+                tokio::time::sleep(wait).await;
+            }
+            match stand_in.object(bucket, &name) {
+                Some(bytes) => Response::new(Body::from(bytes)),
+                None => StatusCode::NOT_FOUND.into_response(),
+            }
+        }
         (Method::GET, ["metadata", zone, name, "computeMetadata", "v1", "instance", rest @ ..]) => {
             metadata(&stand_in, zone, name, rest)
         }
