@@ -71,8 +71,9 @@ pub(super) struct Written {
 }
 
 impl Passes {
-    /// Returns the log at `log`, to be read `count` times, or once when `count` is 0. One read of the log first
-    /// counts its commands and the span of their timestamps. Panics when the log cannot be read or holds no command.
+    /// Returns the log at `log`, to be read `count` times, or once when `count` is 0. One read of the log first counts
+    /// its commands and the span of their timestamps. Panics when the log cannot be read. Also panics when the log
+    /// holds no command.
     pub fn of(log: &Path, count: u64) -> Self {
         let (mut commands, mut first, mut last) = (0u64, None, 0);
         SegmentedLog::open(log, |entry| {

@@ -4,30 +4,34 @@
 //! `ingest_rate_on_a_recorded_log` reads these variables:
 //!
 //! - `HISTORY_BENCH_LOG` is a log directory whose first command is seq 0.
-//! - `HISTORY_BENCH_COMMANDS` is how many of its commands to index, 20,000 by default.
+//! - `HISTORY_BENCH_COMMANDS` is the largest number of its commands to index, 20,000 by default. A shorter log ends
+//!   the read first. A value of 0 indexes the whole log when the log's first entry is a command. Otherwise, a value
+//!   of 0 indexes nothing.
 //! - `HISTORY_BENCH_BATCH` is the number of commands in each update, by default the history owner's
-//!   `INDEX_BATCH`.
+//!   `INDEX_BATCH`. A value of 0 panics.
 //!
 //! The benchmark collects retired versions after each update whose last seq is at least 1,024 past the seq at which
 //! it last collected. Before its first collection, it counts from seq 0. It makes at most 32 calls a collection. The
 //! history owner uses the same numbers outside tests: `CERTIFY_COMMANDS` is 1,024, and `MAX_COLLECTION_TURNS` is 32.
-//! The benchmark differs from the owner in these ways:
+//! With the default batches, the benchmark's first collection comes after 1,536 commands.
 //!
-//! - After a start, the owner also collects in the first turn that ends with a command in the index. With the
-//!   default batches, the benchmark's first collection comes after 1,536 commands.
-//! - The owner checks whether collection is due once a turn, after it has indexed all of the turn's commands. A turn
-//!   holds up to `history::QUEUE` inputs, so it can index several updates before the check. The benchmark checks
-//!   after every update.
-//! - A collection that still progresses after 32 calls waits in the benchmark until another 1,024 commands are
-//!   indexed. The owner instead leaves collection due and continues it in its next turn.
-//! - After a collection that moved the root, the owner publishes and signs a head. The benchmark does neither.
+//! The benchmark does not follow the rest of the owner's schedule. For example, the owner differs from it in these
+//! ways:
+//!
+//! - The owner checks whether collection is due once a turn, after it has indexed the turn's commands.
+//! - After a start, the owner collects in the first turn that ends with a command in the index.
+//! - The owner continues a collection that still progresses after 32 calls in its next turn. The benchmark waits
+//!   until another 1,024 commands are indexed.
+//! - The owner collects again when its input ends.
+//! - The owner tries to sign a head once 1,024 commands have been indexed since its last signed head. It also tries
+//!   after a collection that moved the root.
 //!
 //! The benchmark counts every update as `HISTORY_BENCH_BATCH` commands, even a last update that holds fewer. It prints
 //! the elapsed time and that count after each update that brings the count to at least 10,000 past the count at its
-//! last print. Before the first print, that count is 0. With the defaults, it prints after 10,240 commands. It prints
-//! again after the last update, with a count of 20,480, although it indexed 20,000 commands. It prints the head's root
-//! at the end. Two builds with the same stage and batch sizes must print the same root for one log, because those sizes
-//! set the store's versions and retirement receipts.
+//! last print. Before the first print, that count is 0. With the defaults and a log of at least 20,000 commands, it
+//! prints after 10,240 commands. It prints again after the last update, with a count of 20,480, although it indexed
+//! 20,000 commands. It prints the head's root at the end. Two builds with the same stage and batch sizes must print the
+//! same root for one log, because those sizes set the store's versions and retirement receipts.
 //!
 //! The benchmark derives no rows. It leaves out a rollover's financing rows, which the owner indexes beside the
 //! rollover's events. A log that spans a rollover is therefore indexed faster here than by the owner.
@@ -101,18 +105,21 @@ fn ingest_rate_on_a_recorded_log() {
 /// Measures indexing and collection against the index's size, on a recorded log that `HISTORY_BENCH_LOG` specifies.
 /// The benchmark is run by hand.
 ///
-/// When `HISTORY_SCALE_HEAD` is set, the benchmark resumes the store at `HISTORY_SCALE_STORE` at that head. The head
-/// is one this benchmark saved, or a history-head certificate. Otherwise, the benchmark creates a new store at that
-/// path. Creating the store fails when the file already exists. The benchmark then grows the store from the log's
-/// command after the store's last seq, in two phases. Each phase reports in steps. A reporting step ends after the
-/// first update that brings the step's commands to `HISTORY_SCALE_STEP` or more, 20,480 by default.
+/// `HISTORY_SCALE_STORE` is the path of the store. `HISTORY_SCALE_HEAD`, when set, is the path of a file that holds
+/// a head that this benchmark saved, or a history-head certificate. The benchmark then resumes the store at that
+/// head. Otherwise, the benchmark creates a new store at `HISTORY_SCALE_STORE`. Creating the store fails when the file
+/// already exists. The benchmark then grows the store from the log's command after the store's last seq, in two
+/// phases:
 ///
-/// - It indexes in updates of `HISTORY_SCALE_GROW_BATCH` commands, by default `INDEX_BATCH`, in whole reporting
-///   steps. After each step, it checks whether the last seq has reached `HISTORY_SCALE_UNTIL`, 0 by default. The
-///   check comes only after a whole step, so with the default the growth phase runs one step.
+/// - It indexes in updates of `HISTORY_SCALE_GROW_BATCH` commands, by default `INDEX_BATCH`, and reports in steps. A
+///   step ends after the first update that brings the step's commands to `HISTORY_SCALE_STEP` or more, 20,480 by
+///   default. After each step, the benchmark checks whether the last seq has reached `HISTORY_SCALE_UNTIL`, 0 by
+///   default. The check comes only after a whole step, so with the default the growth phase runs one step.
 /// - It then runs one probe for each update size in `HISTORY_SCALE_BATCHES`, by default 8, 32, 128 and 512. A probe
-///   indexes in updates of its size. It ends after the first update that brings its commands to
+///   indexes in updates of its size. It ends, and reports once, after the first update that brings its commands to
 ///   `HISTORY_SCALE_PROBE` or more, 10,240 by default.
+///
+/// An update size of 0 makes each command an update of its own.
 ///
 /// The run stops when the passes run out of commands, even inside a phase. It then indexes no partial update. It
 /// prints nothing and saves no head for an unfinished step or probe, and it runs no remaining probe.
@@ -125,28 +132,30 @@ fn ingest_rate_on_a_recorded_log() {
 ///
 /// These variables shape the run:
 ///
-/// - `HISTORY_SCALE_PASSES`, 1 by default, is how many times the benchmark reads the log. A value of 0 reads it once.
-///   Each pass's seqs and timestamps are moved past the previous pass's, so a short recording can feed a long run.
-/// - `HISTORY_SCALE_RETENTION_MS` sets a new store's retention, by default the dev config's. Expiry starts once
-///   the indexed commands' timestamps span that retention.
-/// - `HISTORY_SCALE_CACHE_INTERVAL_MS`, 300,000 milliseconds by default, sets the windows in which the benchmark
-///   pins the head, in the same way as a node's recovery caches. Each window is a whole multiple of the interval,
-///   counted from timestamp 0. After each update, the benchmark pins the head when the update's last timestamp falls
-///   in a later window than the newest pin's. A value of 0 panics at the second update, unless
-///   `HISTORY_SCALE_CACHE_RETAIN` is 0.
+/// - `HISTORY_SCALE_PASSES`, 1 by default, is the number of passes in the combined log, counted from seq 0. A value
+///   of 0 gives one pass. Each pass's seqs and timestamps are moved past the previous pass's, so a short recording
+///   can feed a long run. A resumed run starts at the pass that holds the store's next seq. It reads nothing when
+///   that pass is past the last one.
+/// - `HISTORY_SCALE_RETENTION_MS` sets a new store's retention, by default the dev config's. An event expires once
+///   the newest indexed timestamp is more than the retention past the event's.
+/// - `HISTORY_SCALE_CACHE_INTERVAL_MS`, 300,000 milliseconds by default, sets the windows in which the benchmark pins
+///   the head. The pins stand in for those of a node's recovery caches, but their schedule is the benchmark's own.
+///   Each window starts at a whole multiple of the interval, counted from timestamp 0. After each update, the
+///   benchmark pins the head when the update's last timestamp falls in a later window than the newest pin's. A value
+///   of 0 panics at the second update, unless `HISTORY_SCALE_CACHE_RETAIN` is 0.
 /// - `HISTORY_SCALE_CACHE_RETAIN`, 2 by default, is how many of the newest pins it holds. Collection retires only
 ///   versions older than the oldest pin. A value of 0 pins nothing.
-/// - `HISTORY_SCALE_FREE_SHARE` makes collection leave one in that many of the file's pages free for later
-///   writes. A value of 0 or less leaves no page free. Without the variable, the store's own share applies.
+/// - `HISTORY_SCALE_FREE_SHARE` asks collection to keep one in that many of the file's pages free for later writes.
+///   A value of 0 or less keeps no page in reserve. Each collection call reclaims a bounded number of pages, so free
+///   pages can remain either way. Without the variable, the store's own share applies.
 /// - `HISTORY_SCALE_ROLLOVER_ROWS`, 0 by default, is the number of financing rows to synthesise for a rollover,
 ///   because the log does not hold them. Row `n` belongs to account `n % 100_000` in market `n / 100_000 + 1`.
 ///   Fewer than 100,000 rows therefore belong to that many accounts, all in market 1.
-/// - `HISTORY_SCALE_ROLLOVER_EVERY_MS`, a day by default, is the length of a rollover period, measured on the
-///   commands' timestamps. Each period is a whole multiple of it, counted from timestamp 0, so a one-day period starts
-///   at midnight UTC. A value of 0 panics at the first command. The first period that a run reads sets the baseline,
-///   so it gets no rows. The rows go on the first
-///   command of each later period. Each step prints how many of its updates held rollover rows, and the time of the
-///   longest of those updates.
+/// - `HISTORY_SCALE_ROLLOVER_EVERY_MS`, a day by default, is the length of a rollover period, measured on the commands'
+///   timestamps. Each period starts at a whole multiple of it, counted from timestamp 0, so a one-day period starts at
+///   midnight UTC. A value of 0 panics at the first command. The first period that a run reads sets the baseline, so it
+///   gets no rows. The rows go on the first command of each later period. Each step prints how many of its updates held
+///   rollover rows, and the time of the longest of those updates.
 ///
 /// After each step and each probe, the benchmark prints:
 ///
@@ -161,8 +170,9 @@ fn ingest_rate_on_a_recorded_log() {
 /// - the longest collection call and the longest run of calls after one update, in milliseconds;
 /// - the number of rollover updates and the longest of their times, in milliseconds.
 ///
-/// It also saves the head beside the store. When `HISTORY_SCALE_BREAKDOWN` is set, it prints at the end each
-/// table's and index's pages and bytes, and the values and nodes by kind.
+/// It also saves the head beside the store, at the store's path with its extension replaced by `head.json`. When
+/// `HISTORY_SCALE_BREAKDOWN` is set, it prints at the end each table's and index's pages and bytes, and the values and
+/// nodes by kind.
 #[test]
 #[ignore = "indexing and collection against the index's size, by hand"]
 fn ingest_and_collection_at_scale() {

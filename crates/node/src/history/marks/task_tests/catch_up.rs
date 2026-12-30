@@ -13,9 +13,9 @@ use crate::history::marks::store::Store;
 use crate::history::marks::{Report, Resolution, Retentions};
 use crate::test_support::scratch_dir;
 
-/// The longest that the test waits for the catch-up to end after it has sent its samples, 600 seconds. The test treats
-/// a catch-up that has not ended by then as one that never ends, and fails. The sends before that wait have no limit
-/// of their own.
+/// The longest that the test waits for the catch-up to end after it has sent its first `2 * run::QUEUE` samples, 600
+/// seconds. The test treats a catch-up that has not ended by then as one that never ends, and fails. The sends before
+/// that wait have no limit of their own.
 const HANG: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// While the catch-up merges a day of one-second marks in four markets, the test sends more than `run::QUEUE` of the
