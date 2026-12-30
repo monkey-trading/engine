@@ -2302,6 +2302,12 @@ an index: load only the rule whose hint matches the current action.
   (`model/holds.py`); a watcher's costs against slashed-collateral rewards; the vote's corruption cost by buying and bribing
   (`model/vote.py`); and what a skew inside each tolerance takes on the cap study's flow (`model/skew.py`). Raw recordings
   and the node's log go to gitignored `data/raw/`. Its `README.md` gives the method, results, limits and how to re-run.
+- **papers/** — the protocol's formal papers, a whitepaper and a technical specification, written in LaTeX. Each
+  paper's source is `<name>/<name>.tex`. The `shared/` directory holds the layout both papers load, their bibliography
+  and their figures, which are drawn in TikZ. `scripts/build-papers.sh` builds the PDFs with a pinned Tectonic release.
+  It checks every TeX file that the build reads against `bundle.lock`. CI builds the papers twice and fails when the
+  two builds differ, and each release attaches the PDFs. `papers/README.md` says how to build them, how to add a
+  package and how to cite them.
 - **scripts/** — `check-file-loc.sh` holds each opted-in package's Rust files to a cap on code lines, and the
   guest's two packages opt in. The script's header comment says which lines count, and `check-file-loc-test.sh`
   tests the script;
@@ -2854,6 +2860,9 @@ an index: load only the rule whose hint matches the current action.
   on every attestation fixture, a v1 bundle's and a v2 bundle's with its ML-DSA key stripped or swapped
   included, and every `engine-wire` vector; `build-wasm-verifier.sh`, the browser
   verifier's reproducible npm package build (`--dev` for the scenario);
+  `build-papers.sh`, the protocol papers' reproducible build, which `papers/README.md` describes;
+  `check-papers-bundle.sh`, the build's check of the TeX files it read against `papers/bundle.lock`;
+  `build-papers-test.sh`, the test of both scripts' input checks, which needs no network;
   `dev-access-enforcement.sh` checks signed eligibility, a wallet's setup before its first deposit, the fresh-account budgets (a retry-later answer, a
   pending deposit past an empty share), the reuse of a screening decision (a first order waiting on the source, the next
   ones and a steady trader's asking nothing, counted at the source, a refusal reused, an expired decision fetched
@@ -2920,7 +2929,7 @@ an index: load only the rule whose hint matches the current action.
   an artifact with `ENGINE_PREBUILT=1` instead of each compiling it),
   the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test-rest` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, margin discount, tier limits, volume benefits, portfolio margin, position levels, option marks, marks backfill, binary options, multi-leg orders, guaranteed stops, knock-outs, pre-open window, market cap, senior notes, trailing stops, one-cancels-other orders, spreads, hybrid TLS key exchange, daily snapshots, member snapshot start, snapshot start, disk alerts, history retention, flow report, micro-steps and activation steps, and the watcher's late start), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
   score dev scenario (`dev-toxicity`), the venue load dev scenario (`dev-venue-load`), the node load dev scenario at 10,000 accounts (`dev-load`), the soak dev scenario at 10,000 accounts for nine minutes (`dev-soak`), the recovery dev scenario at 10,000 accounts and twenty-one minutes of flow (`dev-recovery-scale`), the house loss trigger dev scenario (`dev-loss-trigger`), the CME Group feed dev scenario, the US share feeds dev scenario (`dev-share-feeds`), the signed API answers dev scenario and the status notice dev scenario (`dev-signed-api`, both on its `engine-build` artifact), the public certificate dev scenario, the executable quotes dev
-  scenario, the production secrets dev scenario, the on-chain log heads dev scenario, the log watcher dev scenario (`dev-watch`, its late-start leg `dev-watch-late.sh` an engine-node lib test that `dev-scenario-tests` runs, its proof leg `dev-watch-proves.sh` one that `dev-daily-rotation` runs, and its input proofs' `dev-input-proofs.sh` another), the review-delta helper's test, the merge approval gate's test, the `changes` classifier's test (`ci-changes`), the SEV-SNP host scripts' fixture tests (`snp-host`), the prose check and its test (`prose`), the release's
+  scenario, the production secrets dev scenario, the on-chain log heads dev scenario, the log watcher dev scenario (`dev-watch`, its late-start leg `dev-watch-late.sh` an engine-node lib test that `dev-scenario-tests` runs, its proof leg `dev-watch-proves.sh` one that `dev-daily-rotation` runs, and its input proofs' `dev-input-proofs.sh` another), the review-delta helper's test, the merge approval gate's test, the `changes` classifier's test (`ci-changes`), the SEV-SNP host scripts' fixture tests (`snp-host`), the prose check and its test (`prose`), the protocol papers' build (`papers`), the release's
   dry run (`release-dry-run`, `release-build.yaml` called on a PR or merge group only) and actionlint over every
   workflow with pinned actionlint 1.7.12 and the runner's shellcheck, with `scripts/release-test.sh`
   (`release-checks`), both in the `release` area, the browser verifier
@@ -2945,8 +2954,8 @@ an index: load only the rule whose hint matches the current action.
   need together.
   A draft PR runs only the fast jobs that its areas select. The fast jobs are `fmt`, `file-loc`, `clippy`,
   `test-core`, `test-rest`, `test-production`, `reference-examples`, `reference-logs`, `reference-logs-frozen`,
-  `cargo-deny`, `contracts`, `prose` and the script tests (`release-checks`, `review-delta`, `merge-approval`,
-  `ci-changes` and `snp-host`). The long jobs skip on a draft. They are every `dev-*` scenario, `engine-build`,
+  `cargo-deny`, `contracts`, `prose`, `papers` and the script tests (`release-checks`, `review-delta`,
+  `merge-approval`, `ci-changes` and `snp-host`). The long jobs skip on a draft. They are every `dev-*` scenario, `engine-build`,
   `image`, `guest`, `wasm-verifier` and `release-dry-run`. The `if` of each long job requires the `changes` job's
   `draft` output not to be true. A PR also starts a run when it is marked ready, on the `ready_for_review` event,
   and that run runs every job that the PR's paths select. A merge group, a push to `main`, the nightly run and a
@@ -3053,9 +3062,10 @@ an index: load only the rule whose hint matches the current action.
   `release.yaml` runs on a `v*` tag and, as a dry run that publishes nothing, on `workflow_dispatch` with a
   `commit`: it calls `release-build.yaml`, whose `gate` refuses a tag but for `vMAJOR.MINOR.PATCH`, or `vMAJOR.MINOR.PATCH-rc.N`, a staging pre-release with staging's configurations and manifest only, on a commit of
   `main` with a passing push, nightly or manual `ci.yaml` run (`scripts/release-gate.sh`; a dry run warns instead),
-  builds the production image, the browser verifier and the replay dispute's guest twice each through the composite
-  actions `ci.yaml`'s own builds use (`.github/actions/build-image`, `build-wasm-verifier`, `build-guest`,
-  `compare-builds`). The `build-guest` action also builds the prover image, so the release's guest jobs and CI's guest
+  builds the production image, the browser verifier, the replay dispute's guest and the protocol papers twice each
+  through the composite actions `ci.yaml`'s own builds use (`.github/actions/build-image`, `build-wasm-verifier`,
+  `build-guest`, `build-papers`, `compare-builds`). The release attaches the papers' PDFs, with their SHA-256 in
+  `papers.SHA256SUMS`. The `build-guest` action also builds the prover image, so the release's guest jobs and CI's guest
   job build the image beside the guest. A release, and CI's runs on a push to `main`, nightly and by hand, compare the
   two builds' archives. CI's guest job also runs the built image with `scripts/check-prover-image.sh`.
   `release-build.yaml` writes the configurations and manifests into the `release` artifact with
@@ -3470,6 +3480,11 @@ Run from the repo root:
   `cargo run -p engine-verify --features test-fixtures --example verifier_fixtures`, and checks the
   package under Node against the `engine` CLI on each fixture and `engine-wire` vector; needs the
   `wasm32-unknown-unknown` target, wasm-bindgen-cli 0.2.129, and Node 18 or later)
+- Build the protocol papers: `scripts/build-papers.sh [--update-lock] <out-dir>`. It writes each paper's PDF and
+  `SHA256SUMS` into the new or empty `<out-dir>`, and `--update-lock` rewrites `papers/bundle.lock`. It needs Linux on
+  x86_64 or macOS on Apple silicon, with bash, curl, tar, git and either `sha256sum` or `shasum`. Its test,
+  `scripts/build-papers-test.sh`, checks that the build rejects a Tectonic archive with the wrong SHA-256 and any TeX
+  file that the lock lacks or that differs from it. The test runs stubs for curl and Tectonic, and needs no network.
 - Build the browser verifier's npm package: `scripts/build-wasm-verifier.sh <out-dir>` (Rust
   1.99.1 with the `wasm32-unknown-unknown` target and wasm-bindgen-cli 0.2.129, both pinned in the
   script; fails over 1.5 MB gzipped; see `crates/verify-wasm/README.md`)

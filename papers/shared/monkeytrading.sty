@@ -1,0 +1,23 @@
+% This package sets the layout and loads the packages that every protocol paper shares. A paper loads it with
+% `\usepackage{monkeytrading}`, and `scripts/build-papers.sh` puts this directory on Tectonic's search path.
+%
+% Every file the papers read from the TeX bundle is pinned in `papers/bundle.lock`. A package added here therefore
+% fails the build until the lock lists its files, as `papers/README.md` describes.
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{monkeytrading}[2026/12/30 The protocol papers' shared layout]
+
+\RequirePackage[a4paper,margin=25mm]{geometry}
+\RequirePackage{amsmath,amsthm}
+\RequirePackage{microtype}
+\RequirePackage{booktabs}
+\RequirePackage[numbers,sort&compress]{natbib}
+\RequirePackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\RequirePackage[hidelinks]{hyperref}
+
+% The figures share one style. Each component is a box, and each arrow should carry a label that says what passes
+% along it. The style draws the arrow and leaves the label to the figure.
+\tikzset{
+  component/.style={draw, rounded corners, align=center, minimum height=10mm, inner sep=2mm},
+  flow/.style={-{Stealth[length=2mm]}, semithick},
+}

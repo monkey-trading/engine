@@ -267,10 +267,12 @@ kernel only in an SEV-SNP launch. The check passes only when each variant behave
 
 ## Release
 
-A release has four parts:
+A release has six parts:
 
 - the image, built from a tagged commit of `main`;
 - the browser verifier, built from the same commit;
+- the replay dispute's guest and the prover image that holds it, built from the same commit;
+- the protocol papers, as PDFs built from the same commit;
 - the configurations that the trading server runs with;
 - a manifest that ties them together.
 
@@ -285,6 +287,8 @@ them as a GitHub release. Its files are these:
 | `engine-guest`, `engine-guest.program` | The replay dispute's guest, which `scripts/build-guest.sh` builds, and its program hash, which `engine-guest program` prints ([guest/README.md](../guest/README.md)) |
 | `engine-prover.tar`, `engine-prover.digest` | The prover image, which proves a step of a replay dispute with the guest, as an OCI archive that `scripts/build-prover-image.sh` builds, and the image's digest ([Proving a replay dispute's step](../docs/proving.md)) |
 | `engine-guest.SHA256SUMS` | The SHA-256 of the guest, its program hash, the prover image's archive and the image's digest |
+| `whitepaper.pdf`, `specification.pdf` | The protocol papers, which `scripts/build-papers.sh` builds ([papers/README.md](../papers/README.md)) |
+| `papers.SHA256SUMS` | The SHA-256 of the protocol papers |
 | `production.toml`, `staging.toml`, `staging-b.toml`, `staging-c.toml` | The configuration of each deployment and operator. Each is a file in [config/release/](../config/release), followed by `config/benchmark-publishers.toml` and `config/production-genesis.toml`. |
 | `release.toml` | The manifest that `engine verify-attestation` checks a production attestation against |
 | `release-staging.toml` | The manifest for staging's configurations, whose CPU floor is lower than production's |
@@ -360,10 +364,11 @@ is not supported.
    that is not on `main`, and a commit without a passing CI run of the kind that step 2 names. If it
    rejected the tag only because that CI run had not finished, wait for the run to pass. Then re-run
    the workflow run that the tag started.
-7. The workflow then builds the production image, the browser verifier, and the replay dispute's
-   guest with its prover image, twice each, on separate runners. It stops if any pair differs by a
-   byte. It writes the configurations and the manifest, and gives every file a GitHub artifact
-   attestation. It creates a draft release whose notes list the commits since the previous tag.
+7. The workflow then builds the production image, the browser verifier, the replay dispute's guest
+   with its prover image, and the protocol papers, twice each, on separate runners. It stops if any
+   pair differs by a byte. It writes the configurations and the manifest, and gives every file a
+   GitHub artifact attestation. It creates a draft release whose notes list the commits since the
+   previous tag.
 8. Review the draft, and publish it.
 
 CI runs the same dry run on every pull request that changes the release's workflows, or the script
@@ -380,9 +385,10 @@ these differences:
 - The workflow rejects a marker left in a staging configuration's own file in `config/release/`
   (`staging.toml`, `staging-b.toml`, `staging-c.toml`), and ignores the markers in `production.toml`
   and in `config/production-genesis.toml`, which every configuration appends.
-- The release holds the image, `measurement.json`, the browser verifier and their sums, each with an
-  attestation, the three staging configurations and `release-staging.toml`. It holds no
-  `production.toml` and no `release.toml`.
+- The release holds the image, `measurement.json`, the browser verifier, the guest with its prover
+  image, the protocol papers and their sums, each with an attestation. It also holds the three
+  staging configurations and `release-staging.toml`. It holds no `production.toml` and no
+  `release.toml`.
 - GitHub marks the draft as a pre-release, so it is never shown as the latest release.
 
 Staging runs a pre-release as it runs a release, and `gh attestation verify` checks its files as
@@ -400,10 +406,12 @@ gh attestation verify vmlinuz --repo monkey-trading/engine --deny-self-hosted-ru
 ```
 
 `<version>` is the release's number, such as `0.1.0`. The same command checks any other file of the
-release. `sha256sum -c SHA256SUMS`, `sha256sum -c engine-verify.SHA256SUMS` and
-`sha256sum -c engine-guest.SHA256SUMS` check the image, the browser verifier, and the guest with
-its prover image against their sums. A tag runs its own commit's release workflow, so also
-check, in a clone, that the tag's commit is on `main`:
+release. `sha256sum -c SHA256SUMS`, `sha256sum -c engine-verify.SHA256SUMS`,
+`sha256sum -c engine-guest.SHA256SUMS` and `sha256sum -c papers.SHA256SUMS` check the image, the
+browser verifier, the guest with its prover image, and the protocol papers against their sums.
+
+A tag runs its own commit's release workflow, so also check, in a clone, that the tag's commit is on
+`main`:
 
 ```shell
 git fetch origin main --tags
@@ -425,6 +433,10 @@ differ, reject the release.**
 
 A build of the browser verifier from the tag on another x86_64 Linux machine, with
 `scripts/build-wasm-verifier.sh`, must produce `engine-verify.SHA256SUMS`.
+
+In a checkout of the tag, `scripts/build-papers.sh <dir>` must write a `<dir>/SHA256SUMS` with the
+same lines as the release's `papers.SHA256SUMS`. `<dir>` is a new output directory, and
+`diff <dir>/SHA256SUMS papers.SHA256SUMS` prints nothing when the builds match.
 
 A build of the guest from the tag on such a machine, with `scripts/build-guest.sh`, must produce the
 same `engine-guest`. `engine-guest program` must then print the hash in `engine-guest.program`. In a
