@@ -271,6 +271,7 @@ impl Node {
                 .and_then(|durable| crate::archive::Bucket::for_config(&durable.cfg).expect("the archive's bucket")),
             operators: None,
             operator_hostname: None,
+            watchers: None,
             signing: Arc::new(Signing::new(key.clone(), CHAIN_ID, VAULT, api.heartbeat_interval, trusted)),
         };
         let serving = crate::tls::serve(listener, tls.acceptors, router(state), limits.clone(), api.clone());

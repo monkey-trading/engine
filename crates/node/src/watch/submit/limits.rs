@@ -62,7 +62,7 @@ struct Client {
     connections: Bucket,
 }
 
-/// The limits `[prove.client.listen]` sets.
+/// The limits `[listen]` sets for the evidence route.
 #[derive(Debug)]
 pub(super) struct Limits {
     requests: f64,

@@ -1,5 +1,6 @@
-//! Accepts a client's v2 answer or stream frame on `POST /v1/evidence` (`[prove.client.listen]`). A trader whose
-//! browser holds an answer that contradicts the published log can then have it proven.
+//! Accepts a client's v2 answer or stream frame on `POST /v1/evidence`. The route exists only when the config sets both
+//! `[listen]` and `[prove.client]`. A trader whose browser holds an answer that contradicts the published log can then
+//! have it proven.
 //!
 //! The watcher treats a submission as a line of the client's file (`watch::client`). It checks the signatures as it
 //! checks a line and answers 422 when they do not verify. It appends a verified record to the file, and the next poll
@@ -22,7 +23,7 @@ mod append;
 pub(super) mod limits;
 #[cfg(test)]
 mod proxy_tests;
-mod server;
+pub(in crate::watch) mod server;
 mod service;
 #[cfg(test)]
 mod tests;

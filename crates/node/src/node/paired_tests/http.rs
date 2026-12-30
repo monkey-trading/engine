@@ -69,6 +69,7 @@ impl Http {
             archive_objects: None,
             operators: None,
             operator_hostname: None,
+            watchers: None,
             signing: crate::test_support::signing(),
             protocol: ProtocolVersion::LATEST,
             access: None,

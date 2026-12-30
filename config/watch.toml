@@ -102,17 +102,22 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # [prove.client]
 # The file clients append to, one JSON line each, read at every poll.
 # answers = "data/watch-client-answers.jsonl"
-# Optional. Also accept answers and frames on `POST /v1/evidence` over HTTPS, so that a browser can submit them.
-# The certificate and key are PEM files from a public CA. `ops/runbooks/watcher.md` gives the limits, which each have
-# a default.
-# [prove.client.listen]
+
+# The watcher's HTTPS listener, which is optional. It serves the watcher's signed status at `GET /v1/status` to anyone.
+# With `[prove.client]`, it also accepts answers and frames at `POST /v1/evidence`, so that a browser can submit them.
+# The watcher signs its status every 30 seconds whether or not it serves it. It signs with its status key, which it
+# stores in `status-key.json` in `data_dir`. Each start logs the key's address and PQ key id, under which a deployment
+# lists the watcher. The certificate and key are PEM files from a public CA. `ops/runbooks/watcher.md` gives the
+# limits, which each have a default.
+# [listen]
 # address = "0.0.0.0:8443"
 # certificate = "data/route-cert.pem"
 # key = "data/route-key.pem"
-# The browser origins that may submit. The list is empty by default, and a page on any other origin is rejected.
+# The browser origins that may submit evidence. The list is empty by default, and a page on any other origin is
+# rejected. Any page may read the status.
 # allowed_origins = ["https://console.example.com"]
 # Set this behind a pass-through proxy that sends PROXY protocol version 2 headers. It lists the proxy's ranges.
-# [prove.client.listen.proxy_protocol]
+# [listen.proxy_protocol]
 # trusted = ["10.0.0.0/24"]
 
 # The deployment's `Availability` contract, whose published ranges the copy is held to. With `[challenger]`, the watcher

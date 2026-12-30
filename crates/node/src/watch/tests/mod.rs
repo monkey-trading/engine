@@ -19,6 +19,7 @@ mod operator_key;
 mod poll;
 mod prove;
 mod short;
+mod status;
 mod stored;
 mod stream_frames;
 mod submitted;

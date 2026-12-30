@@ -6,7 +6,8 @@
 //! frame with its ECDSA signature and, within its deadline on the page's monotonic clock, an ML-DSA
 //! chain point after it. Inputs are the bodies and header values exactly as received; a failed check
 //! throws its message as a string. A page that asks for v2 answers and frames, which name the history they come
-//! from, verifies them with `verifyResponseV2` and `FrameVerifier.newV2` (`v2`).
+//! from, verifies them with `verifyResponseV2` and `FrameVerifier.newV2` (`v2`). A status page verifies each
+//! watcher's signed status with `verifyWatcherStatus` and sorts it with `watcherHealth` (`watcher`).
 
 use anyhow::Context as _;
 use engine_verify::{Attestation, AttestationBundle, RelayedCollateral, ReleaseManifest};
@@ -330,6 +331,8 @@ fn pq_fields(key: &PqPublicKey) -> (String, String) {
 
 mod v2;
 pub use v2::{History, VerifiedResponseV2, verify_response_v2};
+mod watcher;
+pub use watcher::{verify_watcher_status, watcher_health};
 
 #[cfg(test)]
 mod tests;

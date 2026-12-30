@@ -63,7 +63,7 @@ mod stint;
 use stint::{StintAction, stint_action};
 mod tls;
 use tls::tls;
-pub(crate) use tls::{node_client, read_bounded};
+pub(crate) use tls::{node_client, peer_client, read_bounded};
 mod replica;
 pub(crate) use replica::{Expect, Follower, OutOfStep};
 
@@ -437,6 +437,12 @@ async fn catch_up_copy(
     let caught = catch_up::catch_up(archive, &operator.archive(), head, take).await?;
     info!(head = ?caught, "the copy caught up from the archive; the stream resumes from it");
     Ok(())
+}
+
+/// Returns an error that shows the operator's log no longer extends the empty copy, with `evidence`, for a test.
+#[cfg(test)]
+pub(crate) fn rollback_error(evidence: &str) -> anyhow::Error {
+    anyhow::Error::new(chain::Rollback { copy_head: None, evidence: evidence.to_owned() })
 }
 
 /// What shows the operator's log no longer extends the copy, anywhere in `error`'s causes.

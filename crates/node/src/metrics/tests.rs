@@ -303,6 +303,8 @@ fn ops_queries_read_only_this_nodes_metrics_and_the_engine_jobs_up() {
     let _ = metrics.storage.store_bytes.get_or_create(&crate::metrics::StoreLabel { store: "log" });
     let _ = metrics.storage.volume_growth_bytes_per_second.get_or_create(&volume);
     let _ = metrics.storage.volume_fill_seconds.get_or_create(&volume);
+    // And this one once the node has read each listed watcher.
+    let _ = metrics.watchers.get_or_create(&crate::metrics::WatcherStateLabel { state: "healthy" });
     let exported = metrics.encode();
     let ops = [
         ("dashboard", include_str!("../../../../ops/grafana/engine-node.json")),

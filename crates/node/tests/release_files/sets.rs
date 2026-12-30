@@ -43,11 +43,14 @@ pub(super) const DEPLOYMENT: [&str; 40] = [
     "archive.bucket",
     "archive.public_url",
 ];
-/// Values each deployment sets for itself when its config holds them: the enclave a later release's recovery caches
-/// pin, the operator's ML-DSA-65 key, which staging's members name once they have generated theirs, and the vault's
-/// `InputProof`, which the alpha's vault names none of and staging names once its contracts are replaced with one.
-pub(super) const DEPLOYMENT_IF_SET: [&str; 3] =
-    ["snapshots.trusted_signers", "operator.pq_public_key", "checkpoints.input_proof"];
+/// Values that each deployment sets for itself when its config holds them. There are four:
+/// - the enclave that a later release's recovery caches pin;
+/// - the operator's ML-DSA-65 key, which staging's members name once they have generated theirs;
+/// - the vault's `InputProof`, which the alpha's vault does not name, and which staging names once its contracts are
+///   replaced with one;
+/// - the watchers, which a deployment lists once its watchers run.
+pub(super) const DEPLOYMENT_IF_SET: [&str; 4] =
+    ["snapshots.trusted_signers", "operator.pq_public_key", "checkpoints.input_proof", "watchers"];
 /// What staging sets apart from production beyond `DEPLOYMENT`: its CPU floor, one below AMD's while the SEV-SNP
 /// host's firmware reports 0x1C, its rotation switch, on from its first release, with `[snapshots]`, which a
 /// rotation-set member leaves out, the host's proxy in front of its guests' APIs, and its trusted clock's debug log.

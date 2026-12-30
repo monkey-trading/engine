@@ -360,6 +360,7 @@ impl Node {
             archive_objects: None,
             operators: None,
             operator_hostname: None,
+            watchers: None,
             signing: crate::test_support::signing(),
         };
         assert_eq!(

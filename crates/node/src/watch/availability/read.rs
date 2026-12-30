@@ -16,7 +16,7 @@ use crate::watch::availability::CopyView;
 use crate::watch::availability::chain::AvailabilityChain;
 
 /// The polls a published range may fail to read back before `watch_published_unread` pages.
-const UNREAD_PAGE: u32 = 3;
+pub(super) const UNREAD_PAGE: u32 = 3;
 /// The most a poll spends reading published ranges back.
 const READ_BACK_BUDGET: std::time::Duration = std::time::Duration::from_secs(60);
 

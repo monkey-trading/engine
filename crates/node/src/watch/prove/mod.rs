@@ -130,6 +130,8 @@ pub(crate) struct Prover {
     /// the balance, as an earlier run may have left the episode open.
     balance_read: Option<Instant>,
     low: bool,
+    /// The balance that the last successful read found, and when, none before one.
+    balance: Option<(U256, Instant)>,
     /// The input proofs, with `input_proof` naming an `InputProof` (`inputs`).
     inputs: Option<inputs::Running>,
 }
@@ -240,6 +242,7 @@ impl Prover {
             settled: BTreeMap::new(),
             balance_read: None,
             low: true,
+            balance: None,
             inputs: None,
         })
     }
@@ -430,9 +433,11 @@ impl Prover {
         self.failing.insert(epoch, Instant::now() + RETRY_AFTER);
     }
 
-    /// Ends `epoch`'s `watch_proof_failed` episode, which this run or an earlier one may have opened.
+    /// Ends `epoch`'s `watch_proof_failed` episode, which this run or an earlier one may have opened. The searches for
+    /// postings whose signed form could not be read, which paged under `epoch`, end with it.
     fn resolve(&mut self, epoch: u64, why: &str) {
         self.failing.remove(&epoch);
+        self.unreadable.retain(|_, search| search.paged_under() != Some(epoch));
         info!(alert_resolved = "watch_proof_failed", epoch, "{why}");
     }
 

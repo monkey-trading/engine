@@ -30,6 +30,8 @@ struct Judging {
     hashes: Mutex<BTreeMap<u64, B256>>,
     times: Mutex<BTreeMap<u64, u64>>,
     stored: Mutex<BTreeMap<u64, StoredCheckpoint>>,
+    /// Whether every read fails, as when no majority of the providers answers.
+    unreadable: Mutex<bool>,
 }
 
 impl Judging {
@@ -87,6 +89,7 @@ impl WatchChain for Judging {
     }
 
     async fn view(&self, _: BlockRef, _: &'static str, _: Address, data: Bytes) -> anyhow::Result<Bytes> {
+        anyhow::ensure!(!*self.unreadable.lock().unwrap(), "no majority of the providers answered");
         if let Ok(call) = sourceOfCall::abi_decode(&data) {
             return Ok((if call.source == 0 { COUNTER } else { Address::ZERO }).abi_encode().into());
         }
@@ -165,6 +168,25 @@ async fn a_fault_found_before_its_block_is_final_ends_at_the_final_judgment_and_
     assert_eq!((ended["alert_resolved"].as_str(), ended["seq"].as_str()), ("watch_inputs_false", "10"));
     assert!(!inputs.pending(&posting), "judged once final, it settles");
     assert!(inputs.done.contains(&posting), "and is done with");
+}
+
+/// A judgment whose read of the input proof's sources fails judges nothing and fails the status's `input_proof` check,
+/// until a read succeeds.
+#[tokio::test]
+async fn a_failed_read_of_the_sources_fails_the_check_until_a_read_succeeds() {
+    let chain = Judging::default();
+    let held = checkpoint(10, (2, 7, 1), 10_000, (counter(2, 5), counter(0, 0)));
+    chain.counts(2, &[(2, 5)], &[]);
+    chain.holds(&held);
+    let mut inputs = judgment("watch-inputs-judged-unread");
+    inputs.take((held.seq, held.root), Capture::Held(Box::new(held.clone())), false);
+    assert_eq!(inputs.failing(), None);
+    *chain.unreadable.lock().unwrap() = true;
+    inputs.judge(&chain, &observed(), |_| false).await;
+    assert!(inputs.failing().is_some_and(|why| why.contains("sources could not be read")), "{:?}", inputs.failing());
+    *chain.unreadable.lock().unwrap() = false;
+    inputs.judge(&chain, &observed(), |_| false).await;
+    assert_eq!(inputs.failing(), None, "a read that succeeds clears it");
 }
 
 #[tokio::test]

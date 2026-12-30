@@ -468,6 +468,16 @@ pub(super) async fn serve_node(
             archive_objects: crate::archive::Bucket::for_config(cfg)?,
             operators: ticker::start_operators(&cfg.custody, &cfg.api, &mut tasks)?,
             operator_hostname,
+            watchers: crate::watchers::spawn(
+                crate::watchers::Feed::new(
+                    &cfg.watchers,
+                    (cfg.custody.chain_id, cfg.custody.vault.parse::<AccountId>().context("custody.vault")?.0),
+                    clock.clone(),
+                    released.clone(),
+                ),
+                metrics.clone(),
+                &mut tasks,
+            )?,
             signing: Arc::new(serving.signing(signing).with_history(history_rx)),
         });
         info!(listen = %listener.local_addr()?, "api up over TLS");

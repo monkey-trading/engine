@@ -12,6 +12,11 @@
 #      three providers and the alert routes. The watcher reads the deployment from the node's own configuration, as it
 #      reads a release's. It reads the operators' ML-DSA-65 key id from the vault, which must be the id of the node's
 #      attested key. It builds its copy from the archive and matches the vault's checkpoints with no alert;
+#   2c. three watchers' signed status (`scripts/dev-watch-status.sh`): watchers A, B and C each sign their status and
+#      serve it over HTTPS, and the node lists them in `[[watchers]]` beside a fourth entry under a pair nobody signs
+#      with. The node's `GET /v1/watchers` shows three healthy and one unverified. C is stopped and turns silent within
+#      two intervals of its last status. B's chain providers are stopped and B turns behind within two intervals,
+#      which raises `watchers_below_two` on the node. B's providers come back, and the alert resolves;
 #   3. a false checkpoint, mid-load: a v3 checkpoint extending the vault's latest with a false root, signed with the
 #      mock TEE's published test key, is posted to the vault's checkpoint store at a seq the copy has passed with no
 #      checkpoint entry; the watcher restarted in leg 2 raises Critical `watch_root_mismatch` naming the seq and the
@@ -41,12 +46,13 @@
 # and the false checkpoint's half is signed under the mock enclave's published seed
 # (`crates/node/examples/mock_pq_sign.rs`).
 #
-# Needs anvil, forge, cast, cargo, curl, jq, and python3, plus the contract dependencies (`forge soldeer install`
+# Needs anvil, forge, cast, cargo, curl, jq, openssl and python3, plus the contract dependencies (`forge soldeer install`
 # in contracts/) and the public Roughtime servers config/anvil.toml names. Set ENGINE_PREBUILT=1 to skip the cargo
 # build, and the access tools' (`dev-access-fixture.sh`), as CI's scenario lane does; WATCH_SKIP_LATE and
 # WATCH_SKIP_PROVES skip legs 5 and 6, which compile the node's lib tests. ANVIL_PORT, RPC_{A,B,C}_PORT,
 # API_PORT, METRICS_PORT, WATCH_METRICS_PORT, ACCESS_SOURCE_PORT and SHORT_METRICS_PORT override 20545, 20546-20548,
-# 20443, 20464, 20465, 20466 and 20467. SCENARIO_LOG_DIR keeps the logs.
+# 20443, 20464, 20465, 20466 and 20467. STATUS_{A,B,C}_PORT, STATUS_{B,C}_METRICS_PORT and STARVED_{A,B,C}_PORT override
+# leg 2c's 20468-20470, 20471-20472 and 20473-20475. SCENARIO_LOG_DIR keeps the logs.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -101,6 +107,7 @@ cleanup() {
   done
   [[ -n "$watch_pid" ]] && { kill "$watch_pid" 2>/dev/null || true; wait "$watch_pid" 2>/dev/null || true; }
   [[ -n "$short_pid" ]] && { kill "$short_pid" 2>/dev/null || true; wait "$short_pid" 2>/dev/null || true; }
+  declare -F status_cleanup >/dev/null && status_cleanup
   [[ -n "$node_pid" ]] && { kill "$node_pid" 2>/dev/null || true; wait "$node_pid" 2>/dev/null || true; }
   [[ -n "$anvil_pid" ]] && { kill "$anvil_pid" 2>/dev/null || true; wait "$anvil_pid" 2>/dev/null || true; }
   [[ -n "${access_fixture_pid:-}" ]] && { kill "$access_fixture_pid" 2>/dev/null || true; wait "$access_fixture_pid" 2>/dev/null || true; }
@@ -112,6 +119,9 @@ cleanup() {
     mkdir -p "$SCENARIO_LOG_DIR"
     cp "$work"/*.log "$SCENARIO_LOG_DIR/" 2>/dev/null || true
     cp "$work"/*.toml "$SCENARIO_LOG_DIR/" 2>/dev/null || true
+    for i in 1 2; do
+      cp "$work/status-$i/watch.log" "$SCENARIO_LOG_DIR/watch-status-$i.log" 2>/dev/null || true
+    done
   fi
   rm -rf "$work"
 }
@@ -125,8 +135,12 @@ fail() {
   exit 1
 }
 
+# The watchers' signed status: leg 2c's ports and steps.
+# shellcheck source=scripts/dev-watch-status.sh
+source "$root/scripts/dev-watch-status.sh"
+
 for port in "$anvil_port" "$rpc_a_port" "$rpc_b_port" "$rpc_c_port" "$api_port" "$metrics_port" "$watch_metrics_port" \
-  "$ACCESS_SOURCE_PORT"; do
+  "$ACCESS_SOURCE_PORT" "${status_ports[@]}" "${status_metrics[1]}" "${status_metrics[2]}" "${starved_ports[@]}"; do
   if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then fail "port $port is in use"; fi
 done
 
@@ -204,6 +218,31 @@ for port in "$rpc_a_port" "$rpc_b_port" "$rpc_c_port"; do
   done
 done
 
+# Writes the watcher's config `$1/watch.toml` from config/watch.toml, with its data in `$1/watch`, its custody providers
+# at the ports `$2` to `$4`, its metrics on port `$5` and `$6` as the operators' ML-DSA key id.
+watch_config() {
+  python3 - "$root/config/watch.toml" "$1" "$2" "$3" "$4" "$api_port" "$5" "$6" "$watch_poll_ms" >"$1/watch.toml" <<'PY_WATCH'
+import re
+import sys
+from pathlib import Path
+
+source, work, rpc_a, rpc_b, rpc_c, api, metrics, pq, poll_ms = sys.argv[1:]
+replacements = {
+    'poll_interval = "1s"': f'poll_interval = "{poll_ms}ms"',
+    "data/watch-alerts": work + "/watch-alerts",
+    "data/watch": work + "/watch",
+    "127.0.0.1:8545": "127.0.0.1:" + rpc_a,
+    "127.0.0.1:8546": "127.0.0.1:" + rpc_b,
+    "127.0.0.1:8547": "127.0.0.1:" + rpc_c,
+    "127.0.0.1:8080": "127.0.0.1:" + api,
+    "127.0.0.1:9465": "127.0.0.1:" + metrics,
+    "0x0000000000000000000000000000000000000000000000000000000000000000": pq,
+}
+pattern = "|".join(map(re.escape, replacements))
+print(re.sub(pattern, lambda match: replacements[match[0]], Path(source).read_text()), end="")
+PY_WATCH
+}
+
 step "Write the node's config: anvil.toml's rewrites plus [checkpoints] and [log_heads]"
 # Rewrite original config tokens once so destination ports cannot cascade into later matches. A checkpoint every
 # 50 commands, and segments of 100 commands, give the watcher many checkpoints and listed segments to backfill.
@@ -251,6 +290,10 @@ for edit in "127.0.0.1:$api_port" "$work/log" "segment_commands = 100" "checkpoi
   "per_ip = { per_second = 500, burst = 1000 }" "per_ip_connections = { per_second = 1000, burst = 2000 }"; do
   grep -qF "$edit" "$work/anvil.toml" || fail "config edit missing: $edit"
 done
+
+step "Make three watchers' status keys, and list the watchers in the node's config"
+status_keys "$work/anvil.toml"
+[[ "$(grep -c '^\[\[watchers\]\]' "$work/anvil.toml")" == 4 ]] || fail "the node's config lists no four watchers"
 
 step "Start the node"
 mine 3
@@ -428,27 +471,7 @@ echo "the vault holds a checkpoint at seq $(vault_latest_seq)"
 step "Write the watcher's config from config/watch.toml"
 pq_key_id="$(curl -sk "$api/v1/attestation" | jq -r .pq_public_key | base64 -d | xxd -p -c 100000 | sed 's/^/0x/' | xargs cast keccak)"
 [[ "$pq_key_id" =~ ^0x[0-9a-f]{64}$ ]] || fail "no ML-DSA key id from the node's attestation: $pq_key_id"
-python3 - "$root/config/watch.toml" "$work" "$rpc_a_port" "$rpc_b_port" "$rpc_c_port" "$api_port" "$watch_metrics_port" "$pq_key_id" \
-  "$watch_poll_ms" >"$work/watch.toml" <<'PY_WATCH'
-import re
-import sys
-from pathlib import Path
-
-source, work, rpc_a, rpc_b, rpc_c, api, metrics, pq, poll_ms = sys.argv[1:]
-replacements = {
-    'poll_interval = "1s"': f'poll_interval = "{poll_ms}ms"',
-    "data/watch-alerts": work + "/watch-alerts",
-    "data/watch": work + "/watch",
-    "127.0.0.1:8545": "127.0.0.1:" + rpc_a,
-    "127.0.0.1:8546": "127.0.0.1:" + rpc_b,
-    "127.0.0.1:8547": "127.0.0.1:" + rpc_c,
-    "127.0.0.1:8080": "127.0.0.1:" + api,
-    "127.0.0.1:9465": "127.0.0.1:" + metrics,
-    "0x0000000000000000000000000000000000000000000000000000000000000000": pq,
-}
-pattern = "|".join(map(re.escape, replacements))
-print(re.sub(pattern, lambda match: replacements[match[0]], Path(source).read_text()), end="")
-PY_WATCH
+status_config 0 "$pq_key_id"
 for edit in "127.0.0.1:$api_port" "$work/watch\"" "$pq_key_id" "127.0.0.1:$watch_metrics_port" \
   "poll_interval = \"${watch_poll_ms}ms\""; do
   grep -qF "$edit" "$work/watch.toml" || fail "watch config edit missing: $edit"
@@ -495,7 +518,11 @@ echo "PASS: leg 1 (follows): copy at seq $(copy_seq) of $(last_log_seq); $(grep 
 step "Leg 2 (restart from the archive): a watcher that keeps nothing rebuilds its copy from the node's archive"
 leg_counts="$(load_counts)"
 stop_watch
+# The watcher stores nothing but its status key, which the node lists it under.
+cp "$work/watch/status-key.json" "$work/status-key-a.json"
 rm -rf "$work/watch"
+mkdir -p "$work/watch"
+install -m 600 "$work/status-key-a.json" "$work/watch/status-key.json"
 before="$(log_lines)"
 start_watch
 opened=""
@@ -565,6 +592,8 @@ kill -TERM "$short_pid" 2>/dev/null || true
 wait "$short_pid" 2>/dev/null || true
 short_pid=""
 echo "PASS: leg 2b (the short config): the deployment read from its release, the key id from the vault, and the vault's checkpoints match"
+
+status_leg
 
 step "Leg 3 (a false checkpoint, mid-load): the signer's key posts a root the log does not reach; the watcher pages"
 # The vault's checkpoint store, which takes and keeps its checkpoints.

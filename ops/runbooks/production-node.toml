@@ -551,6 +551,19 @@ depth_1m = "30d"
 depth_1h = "365d"
 depth_1d = "700d"
 
+# The operator's watchers. Run each on a host apart from every trading server, and list two or more. The node reads
+# each watcher's signed status for GET /v1/watchers, the engine_watchers metric and watchers_below_two. Each
+# watcher's start logs its address and pq_key_id. See ops/runbooks/watcher.md, "List it for the trading server".
+[[watchers]]
+url = "https://watcher-a.example.com" # REPLACE
+address = "0x3333333333333333333333333333333333333333" # REPLACE
+pq_key_id = "0x4444444444444444444444444444444444444444444444444444444444444444" # REPLACE
+
+[[watchers]]
+url = "https://watcher-b.example.com" # REPLACE
+address = "0x5555555555555555555555555555555555555555" # REPLACE
+pq_key_id = "0x6666666666666666666666666666666666666666666666666666666666666666" # REPLACE
+
 # Plain HTTP, no per-account data. Listen on an address only the monitoring network reaches.
 [metrics]
 listen = "0.0.0.0:9464"

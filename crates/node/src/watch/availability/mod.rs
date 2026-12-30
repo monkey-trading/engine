@@ -174,6 +174,13 @@ pub(crate) struct Watch {
     /// The subjects that `watch_challenge_refused` paged, each with the bond that the rejected challenge specified as its
     /// maximum. A rejection at another bond pages again, so a challenger that cannot pay a raised bond is paged.
     refused: BTreeSet<(B256, U256)>,
+    /// Why the chain refused the challenge of the last poll that tried one, which no open or published range explains.
+    /// Each poll's challenge starts by clearing it, and a refusal that the poll meets again sets it again.
+    refusing: Option<String>,
+    /// Why the last poll's challenge failed, until a poll's challenge succeeds or finds nothing to challenge.
+    challenge_failed: Option<String>,
+    /// Why one of the last poll's reads failed, if one did. Each poll sets it again.
+    read_failed: Option<String>,
     /// The kept ranges not yet compared with the copy.
     unchecked: Vec<crate::availability::published::Published>,
     /// The ranges kept before the start, which bind the copy only once the vault is read to hold their postings, and
@@ -237,6 +244,9 @@ impl Watch {
             challenged: BTreeMap::new(),
             mismatched: BTreeMap::new(),
             refused: BTreeSet::new(),
+            refusing: None,
+            challenge_failed: None,
+            read_failed: None,
             unchecked: Vec::new(),
             unadmitted: kept,
             doomed: Vec::new(),
@@ -267,34 +277,68 @@ impl Watch {
         postings: &[Posting],
         copy: Option<&CopyView>,
     ) {
+        // The first of the poll's reads to fail is the one the status names. Each failure is logged.
+        let mut failed: Option<String> = None;
+        let mut note = |what: &str, e: anyhow::Error| {
+            warn!("{what}: {e:#}");
+            failed.get_or_insert_with(|| format!("{what}: {e:#}"));
+        };
         if let Err(e) = self.admit(chain, at).await {
-            warn!("the postings of the ranges kept before the start could not be read: {e:#}");
+            note("the postings of the ranges kept before the start could not be read", e);
         }
         if let Err(e) = self.read(chain, (at, time), copy).await {
-            warn!("the availability challenges could not be read: {e:#}");
+            note("the availability challenges could not be read", e);
         }
         let retired = self.retire(chain, (at, time)).await;
         self.standing = retired.is_ok();
         if let Err(e) = retired {
-            warn!("the postings of the kept ranges could not be read: {e:#}");
+            note("the postings of the kept ranges could not be read", e);
         }
         if let Some(copy) = copy {
             self.compare_kept(copy).await;
         }
+        if self.account.is_some()
+            && let Err(e) = self.follow_own(chain, (at, time), copy).await
+        {
+            note("the watcher's own challenge could not be read", e);
+        }
+        self.read_failed = failed;
         if self.account.is_none() {
             return;
         }
-        if let Err(e) = self.follow_own(chain, (at, time), copy).await {
-            warn!("the watcher's own challenge could not be read: {e:#}");
+        match self.challenge(chain, (at, time), postings, copy).await {
+            Ok(()) => self.challenge_failed = None,
+            Err(e) => {
+                warn!("the watcher's challenge failed: {e:#}");
+                self.challenge_failed = Some(format!("the watcher's challenge failed: {e:#}"));
+            }
         }
-        if let Err(e) = self.challenge(chain, (at, time), postings, copy).await {
-            warn!("the watcher's challenge failed: {e:#}");
-        }
+    }
+
+    /// Records `why` as the failure of the last poll's reads, for a test.
+    #[cfg(test)]
+    pub(in crate::watch) fn fail_read_for_test(&mut self, why: &str) {
+        self.read_failed = Some(why.to_owned());
     }
 
     /// Whether the last poll read every kept range's posting standing, as a range fills the copy only then.
     pub(in crate::watch) fn standing(&self) -> bool {
         self.standing
+    }
+
+    /// Returns why the watcher's availability check is failing, for its status, or none while it works. It fails in
+    /// each of these cases:
+    /// - one of the last poll's reads of the chain failed;
+    /// - the chain refuses the watcher's challenge, and no open or published range explains why;
+    /// - the last poll's challenge failed;
+    /// - a published range has not been read back for `UNREAD_PAGE` polls.
+    pub(in crate::watch) fn failing(&self) -> Option<String> {
+        let first = self.read_failed.as_ref().or(self.refusing.as_ref()).or(self.challenge_failed.as_ref());
+        if let Some(why) = first {
+            return Some(why.clone());
+        }
+        let (id, (_, failed, _)) = self.unread.iter().find(|(_, (_, failed, _))| *failed >= read::UNREAD_PAGE)?;
+        Some(format!("the range that challenge {id} published has not been read back for {failed} polls"))
     }
 
     /// The vault's checkpoint store.

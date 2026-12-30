@@ -234,6 +234,7 @@ maximum `limit`.
 | GET | `/v1/stats/series` | Time series behind the dashboards |
 | GET | `/v1/operator` | The current operator key, elections and daily turns |
 | GET | `/v1/operators` | The operator registry's candidates |
+| GET | `/v1/watchers` | The listed watchers, each with its state and its newest signed status |
 | POST | `/v1/standby/vouch` | Vouches for a rotation-set member's standby key |
 | POST | `/v1/admin` | The operator's signed administrative commands |
 | GET | `/v1/attestation` | The enclave's attestation |
@@ -2569,6 +2570,7 @@ include it, and the vault's exit pays it with the account's other claims.
 | GET | `/v1/stats/series` | Time series behind the dashboards |
 | GET | `/v1/operator` | The current operator key, elections and daily turns |
 | GET | `/v1/operators` | The operator registry's candidates |
+| GET | `/v1/watchers` | The listed watchers, each with its state and its newest signed status |
 
 The house is the engine's own account, which takes the other side of every trade.
 
@@ -2724,6 +2726,64 @@ open proposals of the parameter vote, and the finalised block at which the serve
 The server reads the registry every `api.operators_interval`, 60 seconds by default. The route
 answers 404 on a server that does not read a registry. It answers 503 before the first read, or once
 the last read is too old.
+
+### The watchers
+
+A watcher is a separate process that follows the log, replays it and checks each checkpoint that the
+vault accepts. Each watcher signs a status every 30 seconds with a key of its own, and serves it at
+`GET /v1/status` on its own HTTPS address.
+[Running a watcher](../ops/runbooks/watcher.md#publish-its-status) says what the status gives.
+
+A deployment lists its watchers in the trading server's `[[watchers]]` configuration. Each entry
+gives the watcher's URL and the pair of keys that it signs with, as an address and an ML-DSA-65 key
+id.
+
+The trading server reads each listed watcher's status three times every 30 seconds. It checks both
+signatures against the listed pair, and checks that the status names the server's own chain and
+vault. `GET /v1/watchers` returns what it read:
+
+| Field | Meaning |
+| --- | --- |
+| `read_at_ms` | When the server worked out each watcher's state, in milliseconds since the Unix epoch. |
+| `head_stamp_ms` | The timestamp that each watcher's copy is compared with. It is the timestamp of the last durable instruction in the server's log. A server without `[log_heads]` uses its own clock instead. |
+| `interval_ms` | How often each watcher signs a status, 30,000 milliseconds. |
+| `healthy` | How many listed watchers are healthy. |
+| `watchers` | Each listed watcher, in the order of the configuration. |
+
+Each watcher gives its `url`, `address` and `pq_key_id` as the configuration lists them. Its `state`
+is one of these four:
+
+| `state` | Meaning |
+| --- | --- |
+| `healthy` | The newest status passes its checks, was signed at most 60 seconds before `read_at_ms`, and passes every test of `behind`. |
+| `behind` | The newest status passes its checks and was signed at most 60 seconds before `read_at_ms`, but fails a test of `behind`. `reasons` lists each test that it fails. |
+| `silent` | No status that passes its checks was signed in the 60 seconds before `read_at_ms`. `reason` says why. |
+| `unverified` | The watcher's last answer carried a status that fails its checks. `reason` names the check. |
+
+A watcher is `behind` when any of these holds:
+
+- its copy of the log trails `head_stamp_ms` by more than 10 minutes, or holds no instruction;
+- one of its checks is failing;
+- no majority of its chain providers agreed at its last read;
+- it proves, and its account's balance is below its configured minimum, `prove.min_balance`;
+- it signed the status more than 60 seconds after `read_at_ms`, so its clock is ahead of the
+  server's.
+
+A watcher is `unverified` when its last answer fails any of these checks:
+
+- the answer carries both signature headers;
+- the body is a status, of the version that the server reads;
+- the status names the listed address, and an ML-DSA-65 key whose id is the listed `pq_key_id`;
+- both signatures verify under that pair;
+- the status names the server's own chain and vault.
+
+Each watcher also gives `status`, the newest status that verified, as the watcher signed it, and
+`received_at_ms`, when the server read that status. Both are `null` until a status verifies. The
+route answers 404 on a server whose configuration lists no watcher.
+
+A web page can read each listed watcher's status directly, without this route. The browser
+verifier's `verifyWatcherStatus` checks a status against the listed pair and the deployment, and its
+`watcherHealth` gives the watcher's state.
 
 ## Attestation and the log archive
 

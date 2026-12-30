@@ -60,6 +60,7 @@ async fn serve_history_signing(history: Reader, signing: Arc<crate::api::Signing
         archive_objects: None,
         operators: None,
         operator_hostname: None,
+        watchers: None,
         signing,
     })
     .await
