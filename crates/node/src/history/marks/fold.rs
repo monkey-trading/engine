@@ -50,7 +50,7 @@ impl MarkFold {
     /// merges the mark in the same way as the cache merges a sample. The open is unchanged, the high and low widen, and
     /// the close becomes the mark. The function then drops the buckets that fall outside each resolution's retention,
     /// counted back from the newest mark, in the same way as the cache prunes. Marks arrive in the order of their
-    /// timestamps.
+    /// commands' seqs, which also orders their timestamps.
     pub(crate) fn sample(&mut self, market: MarketId, ts: Millis, mark: Fixed) {
         let newest = self.newest.map_or(ts, |newest| newest.max(ts));
         self.newest = Some(newest);

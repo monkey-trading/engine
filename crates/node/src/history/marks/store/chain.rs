@@ -339,9 +339,11 @@ pub(crate) fn plan_prune(
 /// A surviving floor's link may be cleared only when it points to a bucket that this delete removed. A link that
 /// points to any other missing bucket shows a host deletion, which this write rejects and never heals.
 /// Error cases:
-/// - the delete fails, an expiring or floor row fails authentication, a link points to a bucket that is already
-///   missing, a floor link points to a bucket this prune did not delete, or the floor is not the version last
-///   written for it
+/// - the delete fails
+/// - an expiring or floor row fails authentication
+/// - a link points to a bucket that is already missing
+/// - a floor link points to a bucket this prune did not delete
+/// - the floor is not the version last written for it
 pub(crate) fn apply_prune(
     mac: &hmac::Hmac<sha2::Sha256>,
     tx: &Transaction,
@@ -406,8 +408,10 @@ pub(crate) fn apply_prune(
 /// insert can need re-linking. That row is re-linked to the insert itself, never over a bucket that vanished some
 /// other way. `prior` holds the pins that an insert's predecessor and successor are checked against.
 /// Error cases:
-/// - the transaction fails, a stored row fails authentication, a link points to a bucket this seed did not insert,
-///   or a row it builds on is not the version last written for it
+/// - the transaction fails
+/// - a stored row fails authentication
+/// - a link points to a bucket this seed did not insert
+/// - a row it builds on is not the version last written for it
 pub(crate) fn seed(
     mac: &hmac::Hmac<sha2::Sha256>,
     tx: &Transaction,

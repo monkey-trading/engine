@@ -36,7 +36,8 @@ use crate::history::marks::store::{ChainAnchors, SnapRow};
 /// row actually below it. The rows that a later delete removes are validated in the same pass. A hole that the file
 /// already carries is therefore rejected here, before any change.
 /// Error cases:
-/// - a stored row fails authentication, or a link points to a bucket that is already missing
+/// - a stored row fails authentication
+/// - a link points to a bucket that is already missing
 pub(crate) fn validate_chains(mac: &hmac::Hmac<sha2::Sha256>, tx: &Transaction) -> anyhow::Result<()> {
     check_links(&snapshot_all(mac, tx)?)
 }
@@ -68,8 +69,10 @@ fn check_links(snapshot: &Snapshot) -> anyhow::Result<()> {
 /// other way makes the reset fail, so the reset never heals a host deletion. Every pair is validated against its
 /// committed anchor before anything changes.
 /// Error cases:
-/// - the transaction fails, a stored row fails authentication, a link points to a bucket this delete did not remove,
-///   or a pair does not match its committed anchor
+/// - the transaction fails
+/// - a stored row fails authentication
+/// - a link points to a bucket this delete did not remove
+/// - a pair does not match its committed anchor
 pub(crate) fn reset_log_derived(
     mac: &hmac::Hmac<sha2::Sha256>,
     next: &hmac::Hmac<sha2::Sha256>,
@@ -130,7 +133,8 @@ type Snapshot = BTreeMap<(MarketId, Resolution), Vec<SnapRow>>;
 
 /// Reads the whole cache as a `Snapshot`.
 /// Error cases:
-/// - the transaction fails, or a stored row fails authentication
+/// - the transaction fails
+/// - a stored row fails authentication
 fn snapshot_all(mac: &hmac::Hmac<sha2::Sha256>, tx: &Transaction) -> anyhow::Result<Snapshot> {
     let mut pairs = Snapshot::new();
     let mut stmt = tx

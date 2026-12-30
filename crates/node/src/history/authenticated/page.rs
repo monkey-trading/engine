@@ -26,7 +26,8 @@ impl Index {
     /// Error cases:
     /// - the query is invalid
     /// - a proof of the state, a list's metadata, a rank or a chunk fails
-    /// - a payload is malformed, or does not belong to the account or kind
+    /// - a payload is malformed
+    /// - a payload does not belong to the account or kind
     pub fn page(&self, query: PageQuery) -> Result<Page> {
         query.validate()?;
         let list = ListId { account: query.account, kind: query.kind.as_deref().map(kind_id).transpose()? };
@@ -87,7 +88,8 @@ struct Search {
 impl Search {
     /// Returns the proved header at `rank`. No event's payload is read.
     /// Error cases:
-    /// - the rank is missing, or its header is inconsistent
+    /// - the rank is missing
+    /// - the rank's header is inconsistent
     fn at(&mut self, rank: u64) -> Result<Row> {
         row(&mut self.overlay, self.list, &self.meta, rank, &self.state)
     }
@@ -101,7 +103,8 @@ impl Search {
     /// must meet neither condition.
     /// Error cases:
     /// - a probed rank is invalid or missing
-    /// - a witness is on the wrong side of the target, or the two witnesses are out of order
+    /// - a witness is on the wrong side of the target
+    /// - the two witnesses are out of order
     fn bound(&mut self, target: Offset, skip_equal: bool) -> Result<u64> {
         let precedes = |cursor: Offset| cursor < target || (skip_equal && cursor == target);
         let (mut lo, mut hi) = (self.meta.lo, self.meta.hi);

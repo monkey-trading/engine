@@ -2,11 +2,11 @@
 //! derived rows beside them.
 //!
 //! A page read from the authenticated index pins one complete version of the index until its blocking read ends.
-//! A read that fails for a reason other than a transient error (`transient`) invalidates the generation and asks
-//! the owner for a repair.
+//! The query is checked first, and a rejected query changes nothing. A proved read that then fails for a reason
+//! other than a transient error (`transient`) invalidates the generation and asks the owner for a repair.
 //!
-//! This module does not change the index. The history owner in `runtime` makes every change, including the repair that
-//! this module asks for.
+//! This module does not change either index. The history owner in `runtime` makes every change to the authenticated
+//! index, including the repair that this module asks for. `store::Writer` writes the legacy index.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -95,7 +95,9 @@ impl Published {
     /// Returns the published version at `head`, after checking the index's fixed metadata there. A lease keeps that
     /// version alive for every reader that holds a clone of it.
     /// Error cases:
-    /// - the metadata check fails, the root cannot be leased, or the generation is invalid
+    /// - the metadata check fails
+    /// - the root cannot be leased
+    /// - the generation is invalid
     pub(super) fn new(store: Store, head: Head, generation: Arc<Generation>) -> anyhow::Result<Arc<Self>> {
         anyhow::ensure!(generation.valid(), "history generation requires repair");
         let lease = store.lease(&head.root)?;
@@ -175,10 +177,13 @@ impl Reader {
 
 impl AuthenticatedReader {
     /// Returns the page that `query` asks for, read on a blocking thread. The read holds both its admission permit
-    /// and the lease on the immutable version until it ends. A read that fails for a reason other than
-    /// `transient` invalidates the generation and requests a repair.
+    /// and the lease on the immutable version until it ends. The query is checked first, and a rejected query
+    /// changes nothing. A read that then fails for a reason other than `transient` invalidates the generation and
+    /// requests a repair.
     /// Error cases:
-    /// - required data cannot be proved or decoded, or the blocking worker panics
+    /// - the query is invalid
+    /// - required data cannot be proved or decoded
+    /// - the blocking worker panics
     async fn page(&self, query: PageQuery) -> anyhow::Result<Option<Page>> {
         if !*self.ready.borrow() {
             return Ok(None);

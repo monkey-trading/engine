@@ -40,8 +40,10 @@ impl Step {
 
 /// Returns the bars of `symbol` whose windows start in [`from`, `to`), oldest first.
 /// Error cases:
-/// - the symbol is not one safe path segment, a request fails, a page leaves the vendor's origin or passes the page
-///   limit, or a bar does not parse
+/// - the symbol is not one safe path segment
+/// - a request fails
+/// - a page leaves the vendor's origin or passes the page limit
+/// - a bar does not parse
 pub(super) async fn bars(
     vendor: &Vendor,
     (kind, symbol): (Kind, &str),
@@ -85,7 +87,8 @@ pub(super) async fn bars(
 
 /// Returns the bars that a page holds. A page with no `results` holds none.
 /// Error cases:
-/// - a bar lacks a field, or a time or price does not parse
+/// - a bar lacks a field
+/// - a time or price does not parse
 fn parse(page: &Value, kind: Kind) -> anyhow::Result<Vec<Candle>> {
     let Some(results) = page.get("results") else { return Ok(Vec::new()) };
     let rows = results.as_array().context("results is not an array")?;

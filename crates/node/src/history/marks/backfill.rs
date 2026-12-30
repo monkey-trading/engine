@@ -164,7 +164,8 @@ pub fn sources(feeds: &FeedsSection, cfg: &BackfillSection, keys: &Keys) -> BTre
 /// A fetch failure stops the seeding, with nothing recorded as complete. A later run inserts the missing rows over
 /// the ones already there.
 /// Error cases:
-/// - a page fetch fails, or the store rejects a seed or a flush
+/// - a page fetch fails
+/// - the store rejects a seed or a flush
 pub async fn seed_market(
     providers: &Providers,
     source: &Source,

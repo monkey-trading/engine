@@ -70,7 +70,8 @@ impl Staged {
     /// Marks the state complete and commits the last stage, returning its root and state. The caller calls this
     /// only after every expiry, payload chunk, list rank and queue change has succeeded.
     /// Error cases:
-    /// - the final durable update fails, or the complete state is invalid
+    /// - the final durable update fails
+    /// - the complete state is invalid
     pub fn finish(mut self) -> Result<(Root, State)> {
         self.state.complete = true;
         self.flush(&mut |_, _| Ok(()))?;

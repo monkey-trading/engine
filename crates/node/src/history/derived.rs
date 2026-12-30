@@ -435,8 +435,10 @@ impl Deriver {
 impl Replay {
     /// Applies the log's commands up to and including `command`, and returns the rows that `command` derives.
     /// Error cases:
-    /// - the log cannot be read, or ends before `command`
-    /// - a command does not apply, or its logged events differ from what the engine gives (`apply_logged`)
+    /// - the log cannot be read
+    /// - the log ends before `command`
+    /// - a command does not apply
+    /// - the command's logged events differ from what the engine gives (`apply_logged`)
     /// - the log holds another command at `command`'s seq
     /// - `stop` is set
     fn rows(&mut self, command: &CommandEntry, stop: &AtomicBool) -> anyhow::Result<DerivedOutput> {

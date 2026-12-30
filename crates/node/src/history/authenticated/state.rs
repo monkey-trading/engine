@@ -146,7 +146,8 @@ impl State {
     /// Returns the head of this complete state at `root`, the final durable root of its update. A pending state
     /// cannot become a head.
     /// Error cases:
-    /// - the state is invalid, or it is pending
+    /// - the state is invalid
+    /// - the state is pending
     pub fn head(self, root: Root) -> Result<Head> {
         self.validate()?;
         ensure!(self.complete, "pending history state cannot be published");
@@ -164,7 +165,8 @@ impl State {
     /// Checks the state's own fields. The check reads no list, queue, file or SQL row.
     /// Error cases:
     /// - the format is not `FORMAT`
-    /// - the retention is not positive, or the last command's timestamp is negative
+    /// - the retention is not positive
+    /// - the last command's timestamp is negative
     /// - `queue_lo` is above `queue_hi`
     /// - a state with no command is not the canonical empty state
     pub fn validate(&self) -> Result<()> {
@@ -216,7 +218,8 @@ pub(super) fn checked_state(store: &Store, head: &Head) -> Result<State> {
 
 /// Decodes the last command, which may be null but must be present on disk and in certificates.
 /// Error cases:
-/// - the field is missing, or the command's identity is malformed
+/// - the field is missing
+/// - the command's identity is malformed
 fn required_command<'de, D: Deserializer<'de>>(decoder: D) -> std::result::Result<Option<CommandId>, D::Error> {
     Option::<CommandId>::deserialize(decoder)
 }

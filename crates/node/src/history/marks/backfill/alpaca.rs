@@ -17,7 +17,9 @@ use crate::history::marks::backfill::vendor::{MAX_PAGES, Vendor, segment};
 
 /// Returns the bars of `symbol` whose windows start in [`from`, `to`), oldest first.
 /// Error cases:
-/// - the symbol is not one safe path segment, a request fails or passes the page limit, or a bar does not parse
+/// - the symbol is not one safe path segment
+/// - a request fails or passes the page limit
+/// - a bar does not parse
 pub(super) async fn bars(
     vendor: &Vendor,
     symbol: &str,
@@ -61,7 +63,10 @@ pub(super) async fn bars(
 /// Returns the bars that a page holds. For the single-symbol endpoint, `bars` is an array, or `null` when there are
 /// no bars.
 /// Error cases:
-/// - `bars` is neither, or a bar lacks a field, or its time or a price does not parse
+/// - `bars` is neither an array nor `null`
+/// - a bar lacks a field
+/// - a bar's time or a price does not parse
+/// - a bar's time is negative
 fn parse(page: &Value) -> anyhow::Result<Vec<Candle>> {
     let rows = match page.get("bars") {
         None | Some(Value::Null) => return Ok(Vec::new()),

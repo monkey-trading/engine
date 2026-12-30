@@ -66,7 +66,8 @@ pub(crate) struct CatchUp {
 /// first command. It then flushes live mark reports. It also backfills each listed market that maps to a provider,
 /// once in each process. A restart, or the markers on disk, skip the markets already completed.
 /// Error cases:
-/// - a cache write fails, or the listed markets cannot be queried
+/// - a cache write fails
+/// - the listed markets cannot be queried
 pub async fn run(
     store: Store,
     // This is a weak sender, because the task must never keep the sequencer's request channel open, or a shutdown
@@ -127,7 +128,8 @@ pub async fn run(
 /// those samples before the catch-up ends, because they extend the chains that the catch-up writes below them. The
 /// backlog then goes out one batch to a write, with the queue drained between writes.
 /// Error cases:
-/// - the catch-up fails or panics (see `Store::catch_up`), or a backlog write fails
+/// - the catch-up fails or panics (see `Store::catch_up`)
+/// - a backlog write fails
 async fn caught_up(mut store: Store, work: CatchUp, live: &mut Live) -> anyhow::Result<Store> {
     if work.prior.is_none() && work.folded.is_none() {
         return Ok(store);
@@ -168,7 +170,8 @@ async fn caught_up(mut store: Store, work: CatchUp, live: &mut Live) -> anyhow::
 /// into the buffer, so the sequencer's queue never fills and drops a sample. A copy that cannot be written is
 /// logged, and its end receives nothing. The snapshot then carries no marks anchors.
 /// Error cases:
-/// - the buffered samples cannot be written, or the copy's thread panics
+/// - the buffered samples cannot be written
+/// - the copy's thread panics
 async fn frozen(mut store: Store, live: &mut Live) -> anyhow::Result<Store> {
     write(&mut store, &mut live.buffered)?;
     live.flushed_at = Instant::now();
@@ -236,8 +239,9 @@ fn write(store: &mut Store, buffered: &mut Vec<MarkSample>) -> anyhow::Result<()
 /// currently asks for. A failed market is retried after `RETRY_AFTER`. Which market is chosen is unspecified. The
 /// listing order decides, one market for each tick.
 /// Error cases:
-/// - the listed markets cannot be queried, a completed backfill's marker cannot be written, or the cache rejects a
-///   write during the backfill
+/// - the listed markets cannot be queried
+/// - a completed backfill's marker cannot be written
+/// - the cache rejects a write during the backfill
 async fn backfill_due(
     store: &mut Store,
     providers: &Providers,

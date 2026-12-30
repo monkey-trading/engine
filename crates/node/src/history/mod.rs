@@ -94,7 +94,8 @@ impl PageQuery {
     /// Checks the query for the caller's mistakes. The check runs before any proof, so a bad query cannot cause a
     /// proof error that marks a healthy generation as damaged.
     /// Error cases:
-    /// - the page size is outside 1 to 200, or the kind filter is not a known event kind
+    /// - the page size is outside 1 to 200
+    /// - the kind filter is not a known event kind
     pub(crate) fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!((1..=200).contains(&self.limit), "history page limit must be 1..=200");
         anyhow::ensure!(self.kind.as_deref().is_none_or(|kind| KINDS.contains(&kind)), "unknown history event kind");

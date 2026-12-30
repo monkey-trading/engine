@@ -77,7 +77,8 @@ impl Actor {
     /// Collects retired versions in at most `MAX_COLLECTION_TURNS` calls, each of limited size. The collection runs
     /// only after a complete refresh of the retained references.
     /// Error cases:
-    /// - a required repair fails, or the new complete root cannot be published
+    /// - a required repair fails
+    /// - the new complete root cannot be published
     pub(super) fn maintain(&mut self) -> Result<()> {
         if let Err(error) = self.settle_pins() {
             warn!(alert = "snapshot_cleanup_failed", "deferring version and generation retirement: {error:#}");

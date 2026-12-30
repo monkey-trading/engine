@@ -66,7 +66,8 @@ impl Store {
     /// Opens the cache at `path`, and creates its directory, the file and the schema if they are missing. One
     /// transaction checks the schema and the integrity of the whole file.
     /// Error cases:
-    /// - the directory or the file cannot be created or opened, or the file is not a SQLite database
+    /// - the directory or the file cannot be created or opened
+    /// - the file is not a SQLite database
     /// - the file holds another version of the schema, or a schema this code did not create
     /// - SQLite's integrity check finds the file damaged
     /// - the file holds no run nonce, or one of another length
@@ -151,7 +152,8 @@ impl Store {
     /// from nothing, and the log and a configured backfill re-derive it. The node therefore neither serves rejections
     /// nor stops on a later write.
     /// Error cases:
-    /// - a stored row fails authentication, or a chain link does not resolve
+    /// - a stored row fails authentication
+    /// - a chain link does not resolve
     pub fn validate_chains(&mut self) -> anyhow::Result<()> {
         let tx =
             self.conn.transaction_with_behavior(TransactionBehavior::Immediate).context("starting a marks check")?;

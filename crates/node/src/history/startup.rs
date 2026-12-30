@@ -68,7 +68,8 @@ impl Plan {
     /// after the caller completes the on-chain checkpoint preflight and every other separate check that can reject
     /// the start.
     /// Error cases:
-    /// - allocating a verified generation fails, or the migration on the same prefix fails
+    /// - allocating a verified generation fails
+    /// - the migration on the same prefix fails
     /// - the retained pins or the catalog owner's activation fails
     pub(crate) fn activate(self, mut log: ReplayedLog, key: Arc<EnclaveKey>) -> Result<(ReplayedLog, super::History)> {
         let mut producer = self.snapshots.clone();
@@ -214,7 +215,8 @@ impl Plan {
 /// Builds a fresh generation from the log to replace a damaged one, and returns it. The allocation waits only for
 /// the lifetimes of real readers. Cancelling the rebuild never drops the readers' pins or discards evidence.
 /// Error cases:
-/// - the allocation fails, or the strict rebuild from the log fails
+/// - the allocation fails
+/// - the strict rebuild from the log fails
 /// - the rebuild is cancelled
 /// - the rebuilt state differs from `expected`
 fn rebuild_generation(

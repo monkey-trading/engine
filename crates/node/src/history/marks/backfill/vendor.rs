@@ -89,7 +89,9 @@ pub(super) struct Vendor {
 impl Vendor {
     /// Builds the client for `venue`'s `section`, sending `auth` on every request.
     /// Error cases:
-    /// - a key is not a valid header value, the TLS roots do not load, or the client cannot be built
+    /// - a key is not a valid header value
+    /// - the TLS roots do not load
+    /// - the client cannot be built
     fn new(venue: Venue, section: &VendorBackfill, auth: Vec<(HeaderName, ApiKey)>) -> anyhow::Result<Self> {
         let roots = webpki_root_certs::TLS_SERVER_ROOT_CERTS
             .iter()

@@ -51,9 +51,9 @@ pub(crate) use inspect::TestState;
 /// The number of commands indexed, 1,024, after which the owner signs a head and collects retired versions again.
 ///
 /// The interval counts from the last head that the owner certified and the last collection, both in the same
-/// process. The first turn that indexes a command after a start therefore signs a head and collects at once. The
-/// owner also signs heads at captured checkpoints, after a collection moves the root, at a drain, after a repair and
-/// at shutdown.
+/// process. The first turn after a start in which the index holds any command, even a turn that indexes nothing new,
+/// therefore signs a head and collects at once. The owner also signs heads at captured checkpoints, after a
+/// collection moves the root, at a drain, after a repair and at shutdown.
 ///
 /// Signing a head and collecting each cost several fsyncs, so they run at this interval rather than on every
 /// turn. The owner checks whether a signed head is due only once a turn, and a failed signing leaves it due. A
@@ -175,7 +175,8 @@ impl Runtime {
     /// Returns the history owner for `current`. The node calls this only after it has authorized writes to disk and
     /// restored the caches' pins.
     /// Error cases:
-    /// - a required proof of the head fails, or the first publication cannot be built
+    /// - a required proof of the head fails
+    /// - the first publication cannot be built
     pub(crate) fn new(current: Replacement, pins: Pins, config: Config, rebuild: Rebuild) -> Result<Self> {
         let Config { snapshots: cfg, domain, key, lifecycle, catalog_store } = config;
         let (ready, ready_rx) = watch::channel(false);
@@ -263,7 +264,8 @@ impl Runtime {
     /// Forwards every log entry to the owner, including the checkpoints that act as fences. A stop wakes the owner
     /// with an explicit input. The owner receives each command's derived rows from `deriver`.
     /// Error cases:
-    /// - the verified backfill fails, or the owner stops
+    /// - the verified backfill fails
+    /// - the owner stops
     pub(crate) async fn run(self, mut feed: Feed, deriver: Deriver) -> Result<()> {
         let Self { actor, input, received, mut repair, stopped, .. } = self;
         let guard = stop::Stop { input: input.clone(), stopped: stopped.clone() };
@@ -360,7 +362,8 @@ impl Actor {
     ///
     /// A repair signal only wakes the owner. The current generation's validity decides whether a repair is needed.
     /// Error cases:
-    /// - a full verified repair fails, or a command's update fails
+    /// - a full verified repair fails
+    /// - a command's update fails
     fn take(&mut self, input: Input, deriver: &mut Deriver) -> Result<()> {
         if !self.generation.valid() {
             self.repair()?;
@@ -432,7 +435,8 @@ impl Actor {
     /// Indexes the buffered commands in updates of at most `INDEX_BATCH` commands, and publishes the resulting
     /// complete version. The owner checks for a requested stop between updates.
     /// Error cases:
-    /// - indexing fails for a reason that a fresh generation cannot fix, or a repair fails
+    /// - indexing fails for a reason that a fresh generation cannot fix
+    /// - a repair fails
     fn index_commands(&mut self) -> Result<()> {
         #[cfg(test)]
         if self.index_held.load(Ordering::Acquire) {
@@ -463,7 +467,8 @@ impl Actor {
     /// Publishes the index's current complete version, which is immutable. A reader that holds a previous version
     /// keeps it.
     /// Error cases:
-    /// - the check of the fixed metadata fails, or the version cannot be leased
+    /// - the check of the fixed metadata fails
+    /// - the version cannot be leased
     fn publish(&mut self) -> Result<()> {
         let head = self.current.index.head();
         self.published.send_replace(Some(Published::new(

@@ -24,7 +24,8 @@ impl Index {
     /// Indexes `command`. The caller has already authenticated the prefix of the log that the command extends. No
     /// pending root is exposed to readers or can be sealed into a snapshot.
     /// Error cases:
-    /// - the command is out of order, or is a retry that differs from the indexed command
+    /// - the command is out of order
+    /// - the command is a retry that differs from the indexed command
     /// - a proof, a stage or the final sync fails
     /// - the writer requires a fresh generation
     #[cfg(test)]
@@ -49,7 +50,8 @@ impl Index {
     /// Commands that the head already covers are skipped. A retry of the head's own command must match it exactly.
     /// On any error, the published head is unchanged.
     /// Error cases:
-    /// - any command in the batch is out of order, or is a retry that differs from the indexed command
+    /// - any command in the batch is out of order
+    /// - any command in the batch is a retry that differs from the indexed command
     /// - a proof, a stage or the final sync fails
     /// - the writer requires a fresh generation
     pub(crate) fn ingest_taken(&mut self, commands: &[Taken]) -> Result<()> {
@@ -125,7 +127,8 @@ impl Index {
     /// Indexes `command` and calls `observe` after each private commit. Readers can still query the
     /// index at its old head while the commits run.
     /// Error cases:
-    /// - the update fails, or `observe` fails
+    /// - the update fails
+    /// - `observe` fails
     #[cfg(test)]
     pub(super) fn ingest_observed(
         &mut self,
@@ -137,7 +140,8 @@ impl Index {
 
     /// Indexes `commands` in one update, in the same way as `ingest_observed`.
     /// Error cases:
-    /// - the update fails, or `observe` fails
+    /// - the update fails
+    /// - `observe` fails
     #[cfg(test)]
     pub(super) fn ingest_batch_observed(
         &mut self,

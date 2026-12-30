@@ -70,8 +70,10 @@ impl Candles {
     /// cannot stall a caller's own deadline, such as the marks task's live-sample flush, for the request's whole
     /// length.
     /// Error cases:
-    /// - the request times out or fails, the status is not success, the body exceeds the byte limit, or a row does
-    ///   not parse
+    /// - the request times out or fails
+    /// - the status is not success
+    /// - the body exceeds the byte limit
+    /// - a row does not parse
     /// - `between` fails, which fails the fetch with its error
     pub async fn fetch_with(
         &self,
@@ -174,8 +176,11 @@ pub fn windows_between(oldest: Millis, newest: Millis, granularity_ms: Millis) -
 /// Converts the venue's JSON into candles. The JSON holds `[time, low, high, open, close, volume]` rows, newest
 /// first, with prices as numbers or strings. A malformed row is rejected rather than guessed at.
 /// Error cases:
-/// - the text is not a JSON array of six-element rows, an element is neither a number nor a string, a price does not
-///   parse or is outside the valid input range, or a time is negative
+/// - the text is not a JSON array of six-element rows
+/// - an element is neither a number nor a string
+/// - a price does not parse
+/// - a price is outside the valid input range
+/// - a time is negative
 pub fn parse_candles(text: &str) -> anyhow::Result<Vec<Candle>> {
     let rows: Vec<Value> = serde_json::from_str(text).context("the candles are not a JSON array")?;
     rows.iter().map(candle).collect()
@@ -199,16 +204,18 @@ fn candle(row: &Value) -> anyhow::Result<Candle> {
     })
 }
 
-/// Reads a price that a provider sends as a JSON number or string, exactly to the engine's precision.
+/// Reads a price that a provider sends as a JSON number or string. A string is read exactly to the engine's
+/// precision. A fractional number is converted through `f64` first, so digits past `f64`'s precision are lost.
 /// Error cases:
-/// - the value is neither, does not parse, or is outside the valid input range
+/// - the value is neither a number nor a string
+/// - the value does not parse
+/// - the value is outside the valid input range
 pub(super) fn price(value: &Value) -> anyhow::Result<Fixed> {
     let owned;
     let text: &str = match value {
         Value::String(text) => text,
         // `Number::to_string` renders small magnitudes in exponent notation, which the fixed-point parser rejects.
-        // Nine fractional digits is exactly the parser's precision, so a plain decimal conversion loses nothing that
-        // it could keep.
+        // Nine fractional digits is exactly the parser's precision. The conversion keeps only what the `f64` held.
         Value::Number(number) if number.as_f64().is_some_and(|f| f != f.trunc()) => {
             owned = format!("{:.9}", number.as_f64().expect("checked above"));
             &owned

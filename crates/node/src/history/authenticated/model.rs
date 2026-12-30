@@ -212,7 +212,8 @@ impl Payload {
     /// Checks that the chunk count is the one the authenticated length gives, which is the length divided by
     /// `PAYLOAD_CHUNK_BYTES` and rounded up.
     /// Error cases:
-    /// - the length is zero, or the chunk count differs
+    /// - the length is zero
+    /// - the chunk count differs
     pub fn validate(self) -> Result<()> {
         let size = PAYLOAD_CHUNK_BYTES as u64;
         let expected = self.length / size + u64::from(!self.length.is_multiple_of(size));
@@ -223,8 +224,10 @@ impl Payload {
     /// Returns the length that chunk `ordinal` must have. Every chunk is `PAYLOAD_CHUNK_BYTES` long except the last,
     /// which holds the rest. The arithmetic is checked and never wraps.
     /// Error cases:
-    /// - the payload is invalid, or `ordinal` is not below the chunk count
-    /// - the arithmetic overflows, or the length does not fit a `usize`
+    /// - the payload is invalid
+    /// - `ordinal` is not below the chunk count
+    /// - the arithmetic overflows
+    /// - the length does not fit a `usize`
     pub fn chunk_len(self, ordinal: u64) -> Result<usize> {
         self.validate()?;
         ensure!(ordinal < self.chunks, "history payload chunk outside descriptor");
@@ -251,10 +254,12 @@ impl Row {
     /// valid payload.
     /// Error cases:
     /// - the account differs from the list's
-    /// - the kind is unknown, or differs from the list's kind for a list of one kind
+    /// - the kind is unknown
+    /// - the kind differs from the list's kind for a list of one kind
     /// - the state records no indexed command
     /// - the cursor's seq or the timestamp is past the last indexed command
-    /// - the timestamp is negative, or is older than the horizon
+    /// - the timestamp is negative
+    /// - the timestamp is older than the horizon
     /// - the payload is invalid
     pub fn validate(&self, list: ListId, state: &State) -> Result<()> {
         ensure!(self.account == list.account, "history account mismatch");
@@ -297,7 +302,8 @@ impl Row {
 
 /// Returns the storage tag of `kind`, which is the kind's position in `KINDS`.
 /// Error cases:
-/// - the kind is not in `KINDS`, or its position does not fit a byte
+/// - the kind is not in `KINDS`
+/// - the kind's position does not fit a byte
 pub(super) fn kind_id(kind: &str) -> Result<u8> {
     let index = KINDS.iter().position(|known| *known == kind).context("unknown history kind")?;
     u8::try_from(index).context("history kind tag overflow")
@@ -306,7 +312,8 @@ pub(super) fn kind_id(kind: &str) -> Result<u8> {
 /// Returns the storage tag of `event`'s kind. The match reads only the event's variant, so no JSON value of the
 /// event, whose size has no limit, is built.
 /// Error cases:
-/// - the event is not an account-history kind, or its kind is missing from `KINDS`
+/// - the event is not an account-history kind
+/// - the event's kind is missing from `KINDS`
 pub(super) fn event_kind(event: &Event) -> Result<u8> {
     let kind = match event {
         Event::Deposited { .. } => "deposited",

@@ -18,7 +18,8 @@
 //! holds for the command (`Derived::checked`). A rebuild of an authenticated history generation writes the rows of
 //! its own replay (`keep`), which rewrites a damaged file.
 //!
-//! This module does not derive the rows. `derived` supplies them from the engine.
+//! This module does not derive the rows of the commands that the history indexes. `derived` supplies them from the
+//! engine. `RowsStore::derive_retained` replays the log itself only to fill a replica's store.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
@@ -145,7 +146,8 @@ impl RowsStore {
     /// Writes `rows`, the derived rows of the command at `seq` timestamped `ts`, over any file for `seq`. It then
     /// removes the files of commands timestamped more than the retention before `ts`.
     /// Error cases:
-    /// - the directory or the file cannot be written, or an old file cannot be removed
+    /// - the directory or the file cannot be written
+    /// - an old file cannot be removed
     pub(crate) fn record(&self, seq: u64, ts: Millis, rows: &DerivedOutput) -> anyhow::Result<()> {
         self.write(seq, ts, rows, true)
     }
@@ -244,7 +246,8 @@ impl RowsStore {
     /// crash may lose, because the replay that derived them runs again and `holds` finds the file missing or short.
     /// A file that the crash tore is rejected on read, in the same way as a file that the host changed.
     /// Error cases:
-    /// - a file cannot be written
+    /// - the directory or the file cannot be written
+    /// - an old file cannot be removed
     pub(crate) fn record_unsynced(&self, seq: u64, ts: Millis, rows: &DerivedOutput) -> anyhow::Result<()> {
         self.write(seq, ts, rows, false)
     }
@@ -305,7 +308,8 @@ impl RowsStore {
     /// Returns the rows of `command`, which the log holds, from this store when its files give the roots that
     /// `command` logs. Returns `None` when the command logs no rows or a file is missing.
     /// Error cases:
-    /// - a file cannot be read, or its rows are not the ones `command`'s events cover
+    /// - a file cannot be read
+    /// - the file's rows are not the ones `command`'s events cover
     pub(crate) fn derived(&self, command: &CommandEntry) -> anyhow::Result<Option<Derived>> {
         let (seq, events) = (command.sequenced.seq, command.events.as_deref().unwrap_or_default());
         let expected = covered(events)?;
@@ -354,7 +358,8 @@ impl RowsStore {
     /// Returns the rows stored for the command at `seq` timestamped `ts`, as the host left them. `expected` gives the
     /// number of rows of each kind. Returns `None` when a file is missing.
     /// Error cases:
-    /// - a file cannot be read, or does not hold its expected count of that command's rows
+    /// - a file cannot be read
+    /// - a file does not hold its expected count of that command's rows
     fn rows(
         &self,
         seq: u64,
@@ -369,7 +374,8 @@ impl RowsStore {
     /// Returns the `expected` rows of one kind stored for the command at `seq` timestamped `ts`. Returns `None` when
     /// there is no file. Reads nothing when no rows are expected.
     /// Error cases:
-    /// - the file cannot be read, or does not hold `expected` rows of that command
+    /// - the file cannot be read
+    /// - the file does not hold `expected` rows of that command
     fn read_file<T: Stored>(&self, seq: u64, ts: Millis, expected: usize) -> anyhow::Result<Option<Vec<T>>> {
         if expected == 0 {
             return Ok(Some(Vec::new()));
@@ -400,7 +406,8 @@ impl RowsStore {
     /// Removes the files of commands timestamped before `oldest`, the files that hold no timestamp, and the partial
     /// files that a crash left.
     /// Error cases:
-    /// - the directory cannot be listed, or a file cannot be read or removed
+    /// - the directory cannot be listed
+    /// - a file cannot be read or removed
     fn prune(&self, oldest: Millis) -> anyhow::Result<()> {
         for entry in fs::read_dir(&self.dir).with_context(|| format!("listing {}", self.dir.display()))? {
             let path = entry?.path();

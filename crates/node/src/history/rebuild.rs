@@ -41,7 +41,9 @@ impl Fingerprinter {
 
     /// Adds `entry` to the fingerprint. Every command, withdrawal and checkpoint is added, in the order of the log.
     /// Error cases:
-    /// - the entry cannot be encoded, its offset cannot be found, or the entry count overflows
+    /// - the entry cannot be encoded
+    /// - the entry's offset cannot be found
+    /// - the entry count overflows
     pub(crate) fn observe(&mut self, entry: &LogEntry) -> anyhow::Result<()> {
         let bytes = serde_json::to_vec(entry).context("encoding rebuild prefix entry")?;
         let offset = offset_of(self.last, entry)?;

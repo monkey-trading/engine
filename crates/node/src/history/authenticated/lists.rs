@@ -16,7 +16,8 @@ use crate::history::authenticated::state::State;
 /// validated.
 /// Error cases:
 /// - the proof or the decoding fails
-/// - the list holds no rank, or its generation has not been allocated
+/// - the list holds no rank
+/// - the list's generation has not been allocated
 pub(super) fn metadata(overlay: &mut Overlay, list: ListId, state: &State) -> Result<Option<Metadata>> {
     let meta: Option<Metadata> = overlay.read(&list.key())?;
     if let Some(meta) = &meta {
@@ -42,7 +43,8 @@ pub(super) fn row(overlay: &mut Overlay, list: ListId, meta: &Metadata, rank: u6
 /// generation is allocated for it first.
 /// Error cases:
 /// - a proof of an old value fails
-/// - the cursor does not increase, or the timestamp decreases
+/// - the cursor does not increase
+/// - the timestamp decreases
 /// - the new rank is already occupied
 /// - a counter overflows
 pub(super) fn append(overlay: &mut Overlay, list: ListId, value: &Row, state: &mut State) -> Result<Position> {
@@ -71,7 +73,8 @@ pub(super) fn append(overlay: &mut Overlay, list: ListId, value: &Row, state: &m
 /// deleted once its last rank is removed.
 /// Error cases:
 /// - the list's metadata is missing
-/// - the generation differs, or `position` is not the list's oldest rank
+/// - the generation differs
+/// - `position` is not the list's oldest rank
 /// - the header at that rank is not `expected`
 pub(super) fn pop(
     overlay: &mut Overlay,

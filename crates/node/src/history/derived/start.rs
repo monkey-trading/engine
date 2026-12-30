@@ -75,7 +75,8 @@ pub(crate) fn goes_on(at: Option<u64>, seq: u64, snapshots: Option<&Path>) -> bo
 /// Applies `logged`, a command that the log holds, to `engine`, and returns the events. The events that the engine
 /// gives must match those that the command logs.
 /// Error cases:
-/// - the command does not apply, or its logged events differ from the engine's
+/// - the command does not apply
+/// - the command's logged events differ from the engine's
 pub(crate) fn apply_logged(engine: &mut Engine, logged: &CommandEntry) -> anyhow::Result<Vec<Event>> {
     let at = logged.sequenced.seq;
     let events = engine.apply(&logged.sequenced).with_context(|| format!("re-deriving at seq {at}"))?;

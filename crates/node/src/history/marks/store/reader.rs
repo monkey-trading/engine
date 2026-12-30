@@ -80,8 +80,10 @@ impl Reader {
     /// blocking thread that holds one of `MAX_READS` permits. The thread holds the permit until the read ends, even if
     /// the request is dropped.
     /// Error cases:
-    /// - the cache cannot be opened or read, holds another schema, holds a row that does not parse, or its chain
-    ///   fails verification
+    /// - the cache cannot be opened or read
+    /// - the cache holds another schema
+    /// - the cache holds a row that does not parse
+    /// - the cache's chain fails verification
     pub async fn page(
         &self,
         market: MarketId,
@@ -119,8 +121,10 @@ impl std::error::Error for StaleAnchor {}
 
 /// Reads one page from the cache at `path`, after checking that the cache holds exactly `schema`.
 /// Error cases:
-/// - the cache cannot be opened or read, holds another schema, holds a row that does not parse, or its chain fails
-///   verification
+/// - the cache cannot be opened or read
+/// - the cache holds another schema
+/// - the cache holds a row that does not parse
+/// - the cache's chain fails verification
 pub(super) fn read_page(
     path: &Path,
     schema: &[SchemaRow],
@@ -160,8 +164,10 @@ pub(super) fn read_page_with(
 /// With `allow_stale` set, an anchor and a snapshot from different commits report the stale-anchor race, so that the
 /// caller can re-synchronize. Without it, a mismatch is a rollback.
 /// Error cases:
-/// - the cache cannot be opened or read, holds another schema, holds a row that does not parse, or its chain fails
-///   verification
+/// - the cache cannot be opened or read
+/// - the cache holds another schema
+/// - the cache holds a row that does not parse
+/// - the cache's chain fails verification
 /// - with `allow_stale` set, a raced commit reports the stale-anchor race
 pub(crate) fn read_page_once(
     path: &Path,

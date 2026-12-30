@@ -1,7 +1,8 @@
 //! This module plans the history's recovery without writing anything. Writes are allowed only after the
 //! authenticated log check and the custody preflight have passed.
 //!
-//! This module does not write anything or activate the index. `startup` activates it.
+//! This module does not activate the authenticated index. `startup` activates it. Only `HistoryPlan::finish`, which
+//! runs once writes are allowed, opens or repairs the legacy index.
 
 use std::io::Read;
 use std::path::PathBuf;
@@ -130,7 +131,8 @@ impl HistoryPlan {
     /// Finishes the plan with the replayed `log`, and returns the log and the history. The node calls this only
     /// after its own separate preflight has authorized every write to disk.
     /// Error cases:
-    /// - the legacy index's recovery fails, or activating the authenticated generation or catalog fails
+    /// - the legacy index's recovery fails
+    /// - activating the authenticated generation or catalog fails
     pub(crate) fn finish_with_log(
         mut self,
         log: crate::sequencer::ReplayedLog,
@@ -196,7 +198,8 @@ impl HistoryPlan {
 
     /// Opens or repairs the legacy index. The caller calls this only after it has authorized writes to disk.
     /// Error cases:
-    /// - SQLite cannot open the index, or the repair fails
+    /// - SQLite cannot open the index
+    /// - the repair fails
     pub fn finish(self) -> anyhow::Result<History> {
         ensure!(self.authenticated.is_none(), "paired history requires authorized log-bound activation");
         let section = HistorySection {
@@ -230,9 +233,12 @@ impl HistoryPlan {
 /// SQLite reads the file as zero pages for either reason, it can unlink recovery evidence, even during a
 /// read-only open.
 /// Error cases:
-/// - the file cannot be opened, or its 100-byte header cannot be read
-/// - the header does not start with SQLite's magic string, or names an invalid page size
-/// - the file is smaller than one page, or holds more pages than SQLite counts
+/// - the file cannot be opened
+/// - the file's 100-byte header cannot be read
+/// - the header does not start with SQLite's magic string
+/// - the header specifies an invalid page size
+/// - the file is smaller than one page
+/// - the file holds more pages than SQLite counts
 fn validate_geometry(path: &std::path::Path, len: u64) -> anyhow::Result<()> {
     let mut header = [0; 100];
     std::fs::File::open(path)?.read_exact(&mut header).context("reading history database header")?;

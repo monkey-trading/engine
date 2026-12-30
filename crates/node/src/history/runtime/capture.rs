@@ -22,7 +22,8 @@ impl Actor {
     ///
     /// When the owner already stands at the capture's checkpoint, it completes the capture at once.
     /// Error cases:
-    /// - another capture is in flight, or indexing the turn's commands fails
+    /// - another capture is in flight
+    /// - indexing the turn's commands fails
     pub(super) fn seal(&mut self, capture: Box<Capture>) -> Result<()> {
         ensure!(self.pending.is_none(), "more than one in-flight history capture");
         if let Err(error) = self.settle_pins() {

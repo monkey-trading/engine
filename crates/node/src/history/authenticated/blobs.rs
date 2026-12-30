@@ -19,7 +19,8 @@ use crate::history::authenticated::staging::{StageInfo, Staged};
 /// Writes `event`'s JSON as payload chunks of the event that `row` locates, and returns the payload's length and
 /// chunk count. The event serializes straight into the chunks, so no second copy of the whole event is held.
 /// Error cases:
-/// - the serialization fails, or a length or count overflows
+/// - the serialization fails
+/// - a length or count overflows
 /// - a chunk's key is already occupied
 /// - a proof or a private commit fails
 pub(super) fn write_event(
@@ -39,7 +40,8 @@ pub(super) fn write_event(
 /// Error cases:
 /// - a chunk is missing or has the wrong length
 /// - the payload's length does not fit memory or a `usize`
-/// - the event is invalid, or its account or kind differs from `row`'s
+/// - the event is invalid
+/// - the event's account or kind differs from `row`'s
 pub(super) fn read_event(store: &Store, root: &Root, row: &Row) -> Result<Event> {
     row.payload.validate()?;
     let length = usize::try_from(row.payload.length).context("history event exceeds local representation")?;
@@ -93,7 +95,8 @@ impl<F: FnMut(&Root, StageInfo) -> Result<()>> Write for ChunkWriter<'_, F> {
     /// holds at most one chunk in memory.
     /// Error cases:
     /// - the payload's length overflows
-    /// - a proof or a write fails, or an allocation fails
+    /// - a proof or a write fails
+    /// - an allocation fails
     fn write(&mut self, mut bytes: &[u8]) -> io::Result<usize> {
         let size = bytes.len();
         let extra = u64::try_from(size).map_err(io::Error::other)?;
@@ -132,8 +135,10 @@ impl<F: FnMut(&Root, StageInfo) -> Result<()>> ChunkWriter<'_, F> {
     /// Stages the buffered bytes as the next chunk, under a key no other event shares, and commits the stage when
     /// it is full.
     /// Error cases:
-    /// - the proof that the key is absent fails, or the key is occupied
-    /// - the chunk counter overflows, or the staged write fails
+    /// - the proof that the key is absent fails
+    /// - the key is occupied
+    /// - the chunk counter overflows
+    /// - the staged write fails
     fn emit(&mut self) -> Result<()> {
         let key = self.row.chunk_key(self.chunks);
         ensure!(self.stage.overlay.read_bytes(&key)?.is_none(), "new history payload chunk is occupied");

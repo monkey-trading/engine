@@ -123,8 +123,10 @@ impl<'tx> MergeStmts<'tx> {
 /// fails the write, which then changes nothing. The host may have altered the row's prices, its provenance, a value
 /// so that it does not parse, or its chain link.
 /// Error cases:
-/// - the transaction fails, a stored price does not parse, a chain link does not resolve, or a row it builds on is
-///   not the version last written for it
+/// - the transaction fails
+/// - a stored price does not parse
+/// - a chain link does not resolve
+/// - a row it builds on is not the version last written for it
 pub(crate) fn merge(
     mac: &hmac::Hmac<sha2::Sha256>,
     tx: &Transaction,
@@ -240,7 +242,9 @@ pub(crate) fn merge(
 /// Rows in `fresh`, inserted by the same transaction, are skipped, because they chained to the bucket as they went
 /// in.
 /// Error cases:
-/// - the transaction fails, the successor's row fails authentication, or it is not the version last written for it
+/// - the transaction fails
+/// - the successor's row fails authentication
+/// - the successor's row is not the version last written for it
 pub(crate) fn relink_successor(
     mac: &hmac::Hmac<sha2::Sha256>,
     tx: &Transaction,

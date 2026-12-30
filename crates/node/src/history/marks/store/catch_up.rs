@@ -39,7 +39,8 @@ impl Store {
     ///
     /// The cache's readers are ready once this function returns.
     /// Error cases:
-    /// - the prior cache cannot be read or discarded, or a merge or the clear fails
+    /// - the prior cache cannot be read or discarded
+    /// - a merge or the clear fails
     pub(crate) fn catch_up(&mut self, prior: Option<&Path>, mut folded: Option<MarkFold>) -> anyhow::Result<()> {
         if let Some(prior) = prior {
             let imported = self.import_prior(prior).context("importing the prior marks cache")?;

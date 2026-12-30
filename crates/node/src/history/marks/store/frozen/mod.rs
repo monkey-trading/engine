@@ -207,7 +207,9 @@ impl Store {
     /// therefore leaves nothing imported and the cache's nonce unchanged. The copy is opened read-only and never
     /// modified.
     /// Error cases:
-    /// - the copy cannot be read, holds another schema or another run nonce, or a row or pair fails the check
+    /// - the copy cannot be read
+    /// - the copy holds another schema or another run nonce
+    /// - a row or pair fails the check
     /// - the rows read are not the ones `frozen`'s root covers
     /// - the import cannot be written
     pub(crate) fn import_frozen(&mut self, copy: &Path, frozen: &Frozen) -> anyhow::Result<usize> {

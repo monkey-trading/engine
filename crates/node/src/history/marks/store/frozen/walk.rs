@@ -52,7 +52,8 @@ impl Walk {
     /// Starts the walk of `pair`'s chain at its first row, `row`, which must be the floor that `anchor` records.
     /// Returns the walk with the tag that the import binds the row to.
     /// Error cases:
-    /// - the row is not the anchored floor, or points to a row below it
+    /// - the row is not the anchored floor
+    /// - the row points to a row below it
     fn start(
         pair: (MarketId, Resolution),
         anchor: ChainAnchor,
@@ -72,7 +73,8 @@ impl Walk {
     /// the last row carries, unless the last row is pinned. Returns the walk with the tag that the import binds the
     /// row to, which is the last row's tag as imported.
     /// Error cases:
-    /// - the row's link points to another bucket, or binds another version of the row below it
+    /// - the row's link points to another bucket
+    /// - the row's link binds another version of the row below it
     fn step(self, row: SnapRow) -> anyhow::Result<(Self, Option<[u8; 16]>)> {
         let pair = self.pair;
         ensure!(row.prev == Some(self.last.bucket), "the {pair:?} chain is broken at {}", row.bucket);
@@ -104,7 +106,8 @@ impl Walk {
     /// Ends the walk of its pair at its last row. That row must be the head that the anchor records, and the walk
     /// must have met every pin.
     /// Error cases:
-    /// - the last row is not the anchored head, or a pinned row was not met
+    /// - the last row is not the anchored head
+    /// - a pinned row was not met
     fn end(self) -> anyhow::Result<()> {
         let pair = self.pair;
         ensure!(
@@ -119,7 +122,8 @@ impl Walk {
 /// Opens the frozen copy at `copy` read-only, after checking that it holds this build's schema, `schema`, and the
 /// run nonce that `frozen` records.
 /// Error cases:
-/// - the copy cannot be read, or holds another schema or another run nonce
+/// - the copy cannot be read
+/// - the copy holds another schema or another run nonce
 pub(super) fn open_copy(copy: &Path, schema: &[SchemaRow], frozen: &Frozen) -> anyhow::Result<Connection> {
     let from = read_only(copy)?;
     let version: i64 = from.pragma_query_value(None, "user_version", |row| row.get(0)).context("reading it")?;
@@ -134,9 +138,11 @@ pub(super) fn open_copy(copy: &Path, schema: &[SchemaRow], frozen: &Frozen) -> a
 /// must be the one that `frozen` anchors, as `Walk` checks, with no pair more or fewer. Returns the pairs walked and
 /// the root over every row read, computed by `Root`.
 /// Error cases:
-/// - a row does not read or is out of order, a tag fails `tags`, or a pair's chain is not the one `frozen` anchors
-/// - `frozen` contains a resolution this build does not keep or contains a pair twice, or a pair it anchors holds no
-///   row
+/// - a row does not read or is out of order
+/// - a tag fails `tags`
+/// - a pair's chain is not the one `frozen` anchors
+/// - `frozen` contains a resolution this build does not keep or contains a pair twice
+/// - a pair it anchors holds no row
 /// - `take` fails
 pub(super) fn walk(
     from: &Connection,
@@ -189,7 +195,8 @@ pub(super) fn walk(
 
 /// Returns each pair's anchor and pins from `frozen`.
 /// Error cases:
-/// - a pair has a resolution this build does not keep, or appears twice
+/// - a pair has a resolution this build does not keep
+/// - a pair appears twice
 fn anchored(frozen: &Frozen) -> anyhow::Result<BTreeMap<(MarketId, Resolution), (ChainAnchor, Pins)>> {
     let mut anchors = BTreeMap::new();
     for pair in &frozen.pairs {

@@ -68,8 +68,10 @@ pub(crate) fn listings(engine: &engine_core::Engine) -> BTreeMap<MarketId, Listi
 
 /// Returns the seed rows of the stretches that `lacking` lists, from `source`'s provider, with none past `now`.
 /// Error cases:
-/// - a request fails, a futures market has no listing to follow, a roll's gap cannot be measured, or the
-///   provider answers with no bar in the market's hours for a series of a market it has not seeded before
+/// - a request fails
+/// - a futures market has no listing to follow
+/// - a roll's gap cannot be measured
+/// - the provider answers with no bar in the market's hours for a series of a market it has not seeded before
 pub(super) async fn rows(
     providers: &Providers,
     (source, listing): (&Source, &Listing),
@@ -142,7 +144,9 @@ fn first_served(source: &Source, lacking: &[Lacking], seeds: Vec<Seed>) -> anyho
 
 /// Returns the minute bars of a share or a futures market over `window`, oldest first.
 /// Error cases:
-/// - a request fails, a futures market's listing is unknown, or a roll's gap cannot be measured
+/// - a request fails
+/// - a futures market's listing is unknown
+/// - a roll's gap cannot be measured
 async fn minutes(
     vendor: &Vendor,
     source: &Source,
@@ -160,7 +164,9 @@ async fn minutes(
 /// Returns a futures market's minute bars. Each contract's bars cover the time that the contract held the index, and
 /// they are shifted to the engine's index.
 /// Error cases:
-/// - the market's listing is unknown, a request fails, or a roll's gap cannot be measured
+/// - the market's listing is unknown
+/// - a request fails
+/// - a roll's gap cannot be measured
 async fn futures(
     vendor: &Vendor,
     listing: &Listing,
@@ -169,7 +175,8 @@ async fn futures(
 ) -> anyhow::Result<Vec<Candle>> {
     let roll = listing.roll.as_ref().context("the futures market's listing is unknown")?;
     // Read the contracts from the window's start to `now`, because a roll after the window moves the adjustment that
-    // applies to the window's bars. Only the window's own bars are fetched.
+    // applies to the window's bars. The history uses only the window's own bars. For every roll up to `now`, both
+    // contracts' bars are also fetched over `GAP_LOOKBACK_MS` before the roll, to measure its gap.
     let (segments, mut parts) = (roll::segments(roll, from, now.max(end)), Vec::new());
     for segment in &segments {
         let window = (segment.from.max(from), segment.to.min(end));

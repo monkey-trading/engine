@@ -56,7 +56,8 @@ impl Overlay {
 
     /// Returns the bytes at `key`, from the overlay's own write or else proved against the pinned old root.
     /// Error cases:
-    /// - the storage fails, or the proof of the value or of its absence fails
+    /// - the storage fails
+    /// - the proof of the value or of its absence fails
     pub fn read_bytes(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>> {
         if let Some(value) = self.writes.get(key) {
             return Ok(value.clone());

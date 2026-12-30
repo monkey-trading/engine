@@ -126,7 +126,8 @@ impl Writer {
     /// One transaction checks the schema and the integrity of the whole file, then reads the progress. An event
     /// leaves the index once it is timestamped more than `retention_ms` before the newest command the index holds.
     /// Error cases:
-    /// - the directory or the file cannot be created or opened, or the file is not a SQLite database
+    /// - the directory or the file cannot be created or opened
+    /// - the file is not a SQLite database
     /// - the file holds another version of the schema, or a schema this code did not create
     /// - SQLite's integrity check finds the file damaged
     /// - the command the index holds does not parse
@@ -271,7 +272,8 @@ impl Writer {
     /// Error cases:
     /// - the file holds a schema this code did not create
     /// - the transaction fails
-    /// - a seq is beyond SQLite's integer range, or an event or command cannot be encoded
+    /// - a seq is beyond SQLite's integer range
+    /// - an event or command cannot be encoded
     pub(super) fn write_derived(&mut self, commands: &[(&CommandEntry, Option<Rows>)]) -> anyhow::Result<Option<u64>> {
         let Some((last, _)) = commands.last() else {
             return Ok(None);
@@ -346,7 +348,8 @@ impl Reader {
     /// The page is read on a blocking thread that holds one of `MAX_READS` permits. The thread holds the permit
     /// until the read ends, even if the request is dropped.
     /// Error cases:
-    /// - the index cannot be opened or read, or holds a row that does not parse
+    /// - the index cannot be opened or read
+    /// - the index holds a row that does not parse
     pub async fn page(&self, query: PageQuery) -> anyhow::Result<Option<Page>> {
         if !*self.ready.borrow() {
             return Ok(None);
@@ -364,7 +367,9 @@ impl Reader {
 /// Reads the page that `query` asks for from the index at `path`. The read first checks that the index holds
 /// exactly `schema`.
 /// Error cases:
-/// - the index cannot be opened or read, holds another schema, or holds a row that does not parse
+/// - the index cannot be opened or read
+/// - the index holds another schema
+/// - the index holds a row that does not parse
 fn read_page(path: &Path, schema: &[SchemaRow], query: &PageQuery) -> anyhow::Result<Page> {
     let mut conn = open_reader(path)?;
     // The schema check and the page read see one snapshot of the file.
@@ -449,7 +454,8 @@ fn open_reader(path: &Path) -> anyhow::Result<Connection> {
 
 /// Returns a hardened read-only connection to the index at `path`.
 /// Error cases:
-/// - the file cannot be opened, or a protection cannot be set
+/// - the file cannot be opened
+/// - a protection cannot be set
 pub(super) fn read_only(path: &Path) -> anyhow::Result<Connection> {
     open_reader(path)
 }
@@ -488,7 +494,8 @@ pub(super) fn schema_of(conn: &Connection) -> anyhow::Result<Vec<SchemaRow>> {
 /// Checks that the database at `path` holds exactly the schema `expected`. No table, index, trigger or view that
 /// the host added can then run.
 /// Error cases:
-/// - the schema cannot be read, or differs from `expected`
+/// - the schema cannot be read
+/// - the schema differs from `expected`
 pub(super) fn check_schema(conn: &Connection, expected: &[SchemaRow], path: &Path) -> anyhow::Result<()> {
     ensure!(schema_of(conn)? == expected, "{} holds a schema this code did not create", path.display());
     Ok(())
@@ -504,7 +511,8 @@ fn bound(cursor: Option<Offset>, absent: i64) -> (i64, i64) {
 /// an index that no longer matches its table, would fail a later write or serve another row. One bad entry is
 /// enough to reject the file.
 /// Error cases:
-/// - the check cannot run, or finds the file damaged
+/// - the check cannot run
+/// - the check finds the file damaged
 pub(super) fn check_integrity(conn: &Connection, path: &Path) -> anyhow::Result<()> {
     let integrity: String =
         conn.query_row("PRAGMA integrity_check(1)", [], |row| row.get(0)).context("checking the history index")?;

@@ -275,8 +275,10 @@ impl Store {
     /// sample.
     /// Error cases:
     /// - the file holds a schema this code did not create
-    /// - the transaction fails, a stored price does not parse, a chain link does not resolve, or a row it builds on
-    ///   is not the version last written for it
+    /// - the transaction fails
+    /// - a stored price does not parse
+    /// - a chain link does not resolve
+    /// - a row it builds on is not the version last written for it
     pub fn observe(&mut self, samples: &[MarkSample]) -> anyhow::Result<()> {
         let Some(&newest) = samples.iter().map(|(_, ts, _)| ts).max() else { return Ok(()) };
         let touched = samples
@@ -405,8 +407,10 @@ impl Store {
 
     /// Deletes every log-derived bucket after validating the chains, as `reset.rs` describes.
     /// Error cases:
-    /// - the transaction fails, a stored row fails authentication, a chain link points to a bucket that nothing
-    ///   deleted, or a pair does not match its committed anchor
+    /// - the transaction fails
+    /// - a stored row fails authentication
+    /// - a chain link points to a bucket that nothing deleted
+    /// - a pair does not match its committed anchor
     fn try_reset_log_derived(&mut self) -> anyhow::Result<()> {
         let prior = self.prior_anchors();
         let tx =

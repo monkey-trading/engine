@@ -47,7 +47,9 @@ impl Index {
     /// Returns an empty index in `namespace`, a fresh namespace that the caller derives from the store's identity.
     /// The empty head is built in memory, so nothing read from disk is trusted to start the index.
     /// Error cases:
-    /// - the retention is invalid, the lease is not admitted, or the empty root's proof fails
+    /// - the retention is invalid
+    /// - the lease is not admitted
+    /// - the empty root's proof fails
     pub fn empty(store: Store, namespace: [u8; 32], retention_ms: Millis) -> Result<Self> {
         Self::resume(store, Head::empty(namespace, retention_ms)?)
     }
