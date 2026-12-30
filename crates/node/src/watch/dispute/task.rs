@@ -101,6 +101,12 @@ impl DisputeTask {
         self.polls.send_replace(Some(poll));
         Ok(())
     }
+
+    /// Takes back the poll last handed, as after a failed observation of the chain: its block and time no longer stand,
+    /// so the task plays nothing until the main loop hands it another.
+    pub(crate) fn withdraw(&self) {
+        self.polls.send_replace(None);
+    }
 }
 
 impl Drop for DisputeTask {
@@ -164,6 +170,24 @@ mod tests {
         .await
         .expect("the task stops");
         assert!(task.hand(poll(2)).is_err());
+    }
+
+    /// A poll taken back while the task follows, as after a failed observation of the chain, is not played once the
+    /// follow ends. The next poll handed is.
+    #[tokio::test]
+    async fn a_poll_taken_back_during_a_follow_is_not_played() {
+        let (started, following) = oneshot::channel();
+        let (release, gate) = oneshot::channel();
+        let (played, mut plays) = mpsc::unbounded_channel();
+        let task = DisputeTask::playing(Slow { first: Some((started, gate)), played });
+        task.hand(poll(1)).unwrap();
+        following.await.unwrap();
+        task.withdraw();
+        release.send(()).unwrap();
+        let none = tokio::time::timeout(Duration::from_millis(200), plays.recv()).await;
+        assert!(none.is_err(), "the poll taken back is not played: {none:?}");
+        task.hand(poll(2)).unwrap();
+        assert_eq!(plays.recv().await, Some(2), "the next poll handed is played");
     }
 
     /// Dropping the handle ends the task, and with it the player.

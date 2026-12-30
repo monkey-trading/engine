@@ -366,31 +366,6 @@ fn false_checkpoint_roots_are_passed_once_the_follower_starts_again() {
     assert_eq!((states.generation(), states.held().0), (generation + 1, held), "nothing stored again");
 }
 
-/// A base whose replay misses the root of the first checkpoint past it is the one that is false, as an altered daily
-/// snapshot would be: a follower that checks roots forgets it and follows from an older base, storing the honest state
-/// at that checkpoint.
-#[test]
-fn a_base_that_misses_its_first_checkpoint_gives_way_to_an_older_one() {
-    let (checkpoints, commands) = checkpoints();
-    let (first, root) = checkpoints[0].clone();
-    let at = first / 2;
-    let (engine, prefix, _) = LogClaims::new(&reference()).before(at).unwrap();
-    let mut encoded = serde_json::to_value(&engine).unwrap();
-    let next = encoded["next_order_id"].as_u64().expect("the engine's next order id");
-    encoded["next_order_id"] = serde_json::json!(next + 1_000_000);
-    let altered: Engine = serde_json::from_value(encoded).unwrap();
-    let states = Arc::new(States::new(usize::MAX));
-    states.store(at, &altered, (prefix.0, prefix.0), states.generation()).unwrap();
-
-    let mut follower = Follower::new(LogClaims::new(&reference()), states.clone()).checking_roots();
-    assert_eq!(follower.pass().unwrap(), commands);
-    let held = states.held().0;
-    assert!(!held.contains(&at), "the false base forgotten: {held:?}");
-    let state = states.before(first).unwrap();
-    assert_eq!(state.position, first, "the first checkpoint's state stored");
-    assert_eq!(format!("{:#x}", B256::from(state.engine().unwrap().state_root())), root, "at its honest root");
-}
-
 /// A state a replay of a history the store has since forgotten is not stored.
 #[test]
 fn a_state_of_a_forgotten_history_is_not_stored() {
@@ -474,3 +449,5 @@ fn altered(name: &str) -> PathBuf {
     std::fs::write(&path, lines.join("\n") + "\n").unwrap();
     path
 }
+
+mod bases;

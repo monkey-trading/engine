@@ -60,6 +60,18 @@ const POINT_STATES_APART: u64 = 4_096;
 /// entries carry.
 type Prefixes = ([u8; 32], [u8; 32]);
 
+/// The mark on a replay's error when a command the log holds did not apply to the base the replay started from, after
+/// the number of commands it holds. The base is false: a daily snapshot or a stored state the host's files gave. A
+/// replay that meets it refuses that base and starts again from an older one.
+#[derive(Debug)]
+struct FalseBase(u64);
+
+impl std::fmt::Display for FalseBase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the log's next command does not apply to the replay's base after {} commands", self.0)
+    }
+}
+
 /// The command a dispute narrowed to: its entry as the copy holds it, its input as the game takes it, and the events a
 /// replay computes for it.
 pub(crate) struct Disputed {
@@ -111,10 +123,12 @@ impl LogClaims {
 
     /// Returns the claims after each of `positions` commands, in ascending order, by one replay from the newest state
     /// before the first. After no command, a claim is an empty engine's root with the zero prefix. With stored states, a
-    /// set of positions another game asked for is computed once.
+    /// set of positions another game asked for is computed once, and a base whose next commands do not apply is
+    /// refused: the replay starts again from an older one.
     /// Error cases:
     /// - `positions` is not ascending, or the log does not hold as many commands as the last
-    /// - the log cannot be read, a command does not apply, or an entry's identity cannot be computed
+    /// - the log cannot be read, or an entry's identity cannot be computed
+    /// - a command does not apply to the empty engine, or, without stored states, to any base
     pub(crate) fn command_claims(&self, positions: &[u64]) -> anyhow::Result<Vec<CommandClaim>> {
         ensure!(positions.is_sorted(), "positions must ascend");
         let Some(states) = &self.states else { return self.replay_claims(positions).map(|(claims, _)| claims) };
@@ -124,9 +138,27 @@ impl LogClaims {
         if let Some((claims, _)) = slot.as_ref() {
             return Ok(claims.clone());
         }
-        let (claims, started) = self.replay_claims(positions)?;
+        let (claims, started) = loop {
+            let e = match self.replay_claims(positions) {
+                Ok(replayed) => break replayed,
+                Err(e) => e,
+            };
+            let Some(&FalseBase(base)) = e.downcast_ref() else { return Err(e) };
+            self.refuse(base, &e);
+            // The states this replay stored came from the false base.
+            positions.iter().for_each(|&position| states.forget(position));
+        };
         *slot = Some((claims.clone(), started));
         Ok(claims)
+    }
+
+    /// Refuses `base`, the position of a base a replay found false (`FalseBase`): the store forgets the state there and
+    /// refuses the daily snapshot there, so the next replay starts from an older base.
+    fn refuse(&self, base: u64, e: &anyhow::Error) {
+        warn!(base, "a replay dispute's replay starts again from an older base: {e:#}");
+        if let Some(states) = &self.states {
+            states.refuse(base);
+        }
     }
 
     /// Returns the claims after each of `positions` commands, in ascending order, by one replay, and the position the
@@ -163,8 +195,9 @@ impl LogClaims {
         Ok((claims, started))
     }
 
-    /// Forgets what a round's failed check proved wrong: the claims at `positions`, the states stored at them, and the
-    /// state the replay of them started from.
+    /// Forgets what a round's failed check proved wrong: the claims at `positions` and the states stored at them. It
+    /// refuses the base the replay of them started from, a stored state or a daily snapshot, so the next round starts
+    /// from an older one.
     pub(crate) fn forget_round(&self, positions: &[u64]) {
         let Some(states) = &self.states else { return };
         let slot = states.claims_at(positions);
@@ -173,8 +206,8 @@ impl LogClaims {
         for &position in positions {
             states.forget(position);
         }
-        if let Some(started) = started {
-            states.forget(started);
+        if let Some(started) = started.filter(|&started| started > 0) {
+            states.refuse(started);
         }
     }
 
@@ -195,14 +228,14 @@ impl LogClaims {
     }
 
     /// Forgets what a round's failed check inside the command at `seq` proved wrong: the state stored before the
-    /// command, and the state the replay to it started from.
+    /// command. It refuses the base the replay to it started from, as `forget_round` does.
     pub(crate) fn forget_command(&self, seq: u64) {
         let Some(states) = &self.states else { return };
         let ordered = states.command(seq);
         let started = ordered.lock().unwrap_or_else(PoisonError::into_inner).take();
         states.forget(seq);
-        if let Some(started) = started {
-            states.forget(started);
+        if let Some(started) = started.filter(|&started| started > 0) {
+            states.refuse(started);
         }
     }
 
@@ -243,9 +276,14 @@ impl LogClaims {
         }
         let generation = self.states.as_ref().map_or(0, |states| states.generation());
         let mut entry = None;
-        let (engine, (prefix, logged), started) = self.replay_with(seq, |command| {
-            entry = Some(command.clone());
-        })?;
+        let (engine, (prefix, logged), started) = loop {
+            let e = match self.replay_with(seq, |command| entry = Some(command.clone())) {
+                Ok(replayed) => break replayed,
+                Err(e) => e,
+            };
+            let Some(&FalseBase(base)) = e.downcast_ref() else { return Err(e) };
+            self.refuse(base, &e);
+        };
         let entry = entry.with_context(|| format!("the log holds no command at seq {seq}"))?;
         // Every round inside the command starts here, so later ones replay no command.
         if let (Some(states), Some(first)) = (&self.states, first.as_mut()) {
@@ -274,6 +312,7 @@ impl LogClaims {
     /// prefix over the events the entries carry. Returns the position the replay started from.
     /// Error cases:
     /// - the log holds fewer, or as `command_claims`
+    /// - with stored states, a command does not apply to a base after the first command, marked `FalseBase`
     fn replay(
         &self,
         (first, position): (u64, u64),
@@ -286,17 +325,19 @@ impl LogClaims {
         if position == applied {
             return Ok(started);
         }
-        self.read(applied, |entry| {
+        let mut unapplied = false;
+        let read = self.read(applied, |entry| {
             let LogEntry::Command(command) = entry else { return Ok(()) };
             if command.sequenced.seq < applied {
                 return Ok(());
             }
-            prefix = extend(&mut engine, &command, prefix)?;
+            prefix = extend(&mut engine, &command, prefix).inspect_err(|_| unapplied = true)?;
             logged = log::extend_command_prefix(logged, log::command_digest(&command)?);
             applied += 1;
             at(applied, &mut engine, (B256::from(prefix), B256::from(logged)));
             if applied == position { Err(Stop.into()) } else { Ok(()) }
-        })?;
+        });
+        self.mark_false_base(read, unapplied, started)?;
         ensure!(applied == position, "the log holds {applied} commands, fewer than {position}");
         Ok(started)
     }
@@ -309,8 +350,8 @@ impl LogClaims {
     fn replay_with(&self, seq: u64, mut next: impl FnMut(&CommandEntry)) -> anyhow::Result<(Engine, Prefixes, u64)> {
         let _replaying = self.states.as_ref().map(|states| states.replaying());
         let (mut engine, mut prefix, mut logged, applied) = self.base(seq);
-        let mut found = false;
-        self.read(applied, |entry| {
+        let (mut found, mut unapplied) = (false, false);
+        let read = self.read(applied, |entry| {
             let LogEntry::Command(command) = entry else { return Ok(()) };
             if command.sequenced.seq < applied {
                 return Ok(());
@@ -320,22 +361,33 @@ impl LogClaims {
                 found = true;
                 return Err(Stop.into());
             }
-            prefix = extend(&mut engine, &command, prefix)?;
+            prefix = extend(&mut engine, &command, prefix).inspect_err(|_| unapplied = true)?;
             logged = log::extend_command_prefix(logged, log::command_digest(&command)?);
             Ok(())
-        })?;
+        });
+        self.mark_false_base(read, unapplied, applied)?;
         ensure!(found, "the log holds no command at seq {seq}");
         Ok((engine, (prefix, logged), applied))
     }
 
+    /// Returns `read`, a replay's read of the log from the base after `base` commands, marked `FalseBase` where a command
+    /// did not apply (`unapplied`) to a base after the first command. Only a log with stored states marks it, as only
+    /// their store can refuse the base and so take an older one.
+    fn mark_false_base(&self, read: anyhow::Result<()>, unapplied: bool, base: u64) -> anyhow::Result<()> {
+        read.map_err(|e| if unapplied && base > 0 && self.states.is_some() { e.context(FalseBase(base)) } else { e })
+    }
+
     /// Returns the engine, the prefixes and the commands applied to stand at no later than `position` commands in. It is
     /// the newest start that can be read among the newest state stored there and the daily snapshots there, newest
-    /// first. With none, it is an empty engine before the first command.
+    /// first, leaving out a snapshot the store refuses. With none, it is an empty engine before the first command.
     pub(super) fn base(&self, position: u64) -> (Engine, [u8; 32], [u8; 32], u64) {
         let listed =
             self.snapshots.as_deref().and_then(|dir| crate::daily_snapshots::list(dir).ok()).unwrap_or_default();
         let mut state = self.states.as_ref().and_then(|states| states.before(position));
-        for (offset, path) in listed.iter().rev().filter(|(offset, _)| offset.seq < position) {
+        // A snapshot a replay found false stands after its last command, at the position the store refuses.
+        let refused =
+            |offset: &crate::log::Offset| self.states.as_ref().is_some_and(|states| states.refused(offset.seq + 1));
+        for (offset, path) in listed.iter().rev().filter(|(offset, _)| offset.seq < position && !refused(offset)) {
             // The state stands at or after every snapshot from here on, so it is tried first.
             if let Some(stored) = state.take_if(|stored| stored.position > offset.seq) {
                 match stored.engine() {

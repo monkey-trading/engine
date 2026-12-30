@@ -71,13 +71,18 @@ impl Sends for Signed<'_> {
 
 impl Watcher<'_, WatchReader> {
     /// Hands the watcher's disputes this poll: the postings the judge finds differ, which their task plays over the copy.
+    /// A poll whose observation of the chain failed takes back the last one handed.
     /// Error cases:
     /// - the disputes' task has stopped, as after a panic, which stops the watcher
     pub(in crate::watch) fn dispute(&mut self) -> anyhow::Result<()> {
         let Some(disputes) = self.disputes.as_ref() else { return Ok(()) };
         // Checked at every poll, a read of the chain or not, so a stopped task stops the watcher during an outage too.
         disputes.running()?;
-        let Some(observed) = self.observed else { return Ok(()) };
+        // A failed observation takes back the poll last handed, whose block and time no longer stand.
+        let Some(observed) = self.observed else {
+            disputes.withdraw();
+            return Ok(());
+        };
         let differs: Vec<(u64, B256)> = self
             .open
             .iter()

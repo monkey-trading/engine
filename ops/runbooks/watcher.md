@@ -1350,11 +1350,12 @@ further behind as the copy grows. A move can then come late.
 
 1. Check that `<data_dir>/copy` is readable and that its disk has room.
 2. Check `watch_follow_failed` and the copy's alerts, which say why the copy itself stopped.
-3. Do not restart a watcher that holds games. A restart replays the whole copy twice before the
+3. **Do not restart a watcher that holds games.** A restart replays the whole copy twice before the
    watcher moves again, and loses every game whose move falls due meanwhile, as
    [Replay disputes](#replay-disputes) describes. Restart it only once its games have ended.
 
-The alert resolves at the next read that succeeds.
+The alert resolves at the next read that succeeds. If it has not resolved within 30 minutes while
+the watcher holds games, tell the owner, with the message and the games' next deadlines.
 
 ### `watch_stopped`
 

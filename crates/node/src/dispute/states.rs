@@ -8,8 +8,8 @@
 //! command. Every round inside the command starts from it, and replays no command at all.
 //!
 //! Each state is the engine's encoding, compressed with zstd. The states together take at most `STATES_BYTES`. Past
-//! that, the state stored or read longest ago goes first, a spare as any other. The follower's states of old
-//! checkpoints therefore go before a running game's spares. A game reads its states every round, so a state a game
+//! that, the state stored or read longest ago goes first. Spare states are treated the same as any other state. The
+//! follower's states of old checkpoints therefore go before a running game's spares. A game reads its states every round, so a state a game
 //! plays from stays stored.
 //!
 //! The store also holds the claims each replay between commands computed, by the positions asked for. Games of one
@@ -19,15 +19,16 @@
 //!
 //! Games replay on blocking threads, and a game waits for the replay another game runs to the same claims or command.
 //! The store is therefore shared behind locks, not owned by one task. At most `REPLAYS_AT_ONCE` replays run at once,
-//! each holding an engine. Many games at once therefore take a bounded
-//! share of the server's cores and memory. A game also holds the engine its replay returns while it computes the claims
-//! inside its command, which the security model states.
+//! each holding an engine. Many games at once therefore take a bounded share of the server's cores and memory. A game
+//! also holds up to two engines while it computes the claims inside its command, the one its replay returns and a copy
+//! of it, which the security model states.
 //!
 //! The states come from the host's files: the log and the daily snapshots. Each round's check that the copy stands at
 //! the claim the game agrees bounds what a wrong state can do. A round whose check fails makes the store forget the
-//! claims and the state it used.
+//! claims and the state it used. A base whose replay cannot apply the log's next command is false too: the store
+//! refuses it, and the replay starts again from an older base.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{BufReader, BufWriter};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -101,6 +102,8 @@ pub(crate) struct States {
     /// The replays running, which a replay waits on while `REPLAYS_AT_ONCE` run.
     replaying: Mutex<usize>,
     freed: Condvar,
+    /// The positions of the bases a replay found false. A daily snapshot standing at one starts no replay.
+    refused: Mutex<BTreeSet<u64>>,
 }
 
 /// A replay's place among those running at once, given up when it drops.
@@ -154,6 +157,7 @@ impl States {
             commands: Mutex::default(),
             replaying: Mutex::default(),
             freed: Condvar::new(),
+            refused: Mutex::default(),
         }
     }
 
@@ -269,6 +273,19 @@ impl States {
         if let Some(gone) = held.by_position.remove(&position) {
             held.bytes -= gone.encoded.capacity();
         }
+    }
+
+    /// Refuses the base after `position` commands, which a replay found false: forgets the state stored there, and
+    /// refuses a daily snapshot there for every later replay. The refusal outlives `clear`: a snapshot refused wrongly
+    /// costs a replay no more than a start from an older base.
+    pub(crate) fn refuse(&self, position: u64) {
+        self.refused.lock().unwrap_or_else(PoisonError::into_inner).insert(position);
+        self.forget(position);
+    }
+
+    /// Whether a replay found the base after `position` commands false.
+    pub(crate) fn refused(&self, position: u64) -> bool {
+        self.refused.lock().unwrap_or_else(PoisonError::into_inner).contains(&position)
     }
 
     /// Returns the history the states belong to now. A replay reads it before it starts, and stores its states under it.

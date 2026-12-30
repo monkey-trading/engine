@@ -9,13 +9,21 @@
 //! At each checkpoint entry the follower computes its engine's state root, which also drops the engine's record of the
 //! keys that changed. A follower that checks roots, as the trading server's does over its own log, starts again from
 //! its base when the root is not the entry's. Its engine then holds a command the log no longer holds as it was. A
-//! follower that has just started from its base takes each root it does not reach as false. It warns once for each,
-//! and follows on past it, storing no state there. The base is the host's file too, a daily snapshot or a stored state.
-//! So a base whose replay misses the first checkpoint past it is taken as the one that is false: the follower forgets
-//! it and starts again from an older base.
+//! follower that has just started from its base takes each root it does not reach as false. It raises Critical
+//! `replay_states_log_changed` once for each, and follows on past it, storing no state there.
+//!
+//! The base is the host's file too. On the trading server it is a daily snapshot; on the watcher it is a state the
+//! follower stored before. A base is taken as the one that is false when the log's next command does not apply to it,
+//! or, on a follower that checks roots, when its replay misses the root of the first checkpoint entry past it. The
+//! follower refuses it, so games refuse it too, and starts again from an older base. A false base pages nothing, as
+//! the daily snapshots include those of a history the log was cut back from, which miss honestly.
+//!
+//! A log cut back under the follower pages nothing, as the node cuts its own log too: a member cuts a failed
+//! operator's provisional tail, and a promotion cuts its copy.
 //!
 //! A command whose apply succeeds but whose identity then cannot be computed leaves the engine past what the follower
-//! counts, so the next pass starts again from the base. A pass that stops because what owns the follower stopped keeps its engine and the stored states.
+//! counts, so the next pass starts again from the base. A pass that stops because what owns the follower stopped
+//! keeps its engine and the stored states.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -48,6 +56,10 @@ struct At {
     /// The position of the last checkpoint entry the follower stored a state at. A pass that reads that entry again
     /// encodes nothing.
     stored: u64,
+    /// The commands the base the engine started from holds.
+    base: u64,
+    /// Whether the follower has checked a checkpoint entry's root since the base, over this pass and those before it.
+    checked: bool,
 }
 
 /// How a pass ended.
@@ -58,7 +70,8 @@ enum Passed {
     Replaced,
     /// The root at a checkpoint entry is not the entry's.
     WrongRoot(u64),
-    /// The base, at the position named, does not reach the root of the first checkpoint entry past it.
+    /// The base, at the position named, does not reach the root of the first checkpoint entry past it, or the log's
+    /// next command does not apply to it.
     WrongBase(u64),
     /// What owns the follower stopped.
     Stopped,
@@ -121,23 +134,25 @@ impl Follower {
     ///
     /// The store forgets its states when the log no longer holds the last command applied as it was. It also forgets
     /// them when the follower checks roots and a root is not its entry's. Either way the pass starts again from the
-    /// follower's base, and that pass follows on past every false root. A base that misses the first checkpoint past it
-    /// gives way to an older one.
+    /// follower's base, and that pass follows on past every false root. A base that misses the first checkpoint past it,
+    /// or whose next command does not apply, gives way to an older one.
     /// Error cases:
     /// - the log cannot be read or a line does not parse, as while its last line is still being written
-    /// - the log does not hold the command before the base, a command is missing or does not apply, or a state does not
-    ///   encode; after a command whose identity cannot be computed once it applied, the next pass starts again from the
-    ///   base
+    /// - the log does not hold the command before the base, a command is missing, or a state does not encode
+    /// - a command does not apply to the empty engine, or once a root was checked since the base
+    /// - after a command whose identity cannot be computed once it applied, the next pass starts again from the base
     /// - the log changed again while the pass started again from the base
     pub(crate) fn pass(&mut self) -> anyhow::Result<u64> {
         let mut again = false;
         loop {
             match self.follow()? {
                 Passed::Followed | Passed::Stopped => return Ok(self.applied()),
-                // Each false base found takes an older one, down to the log's first command, so this ends.
+                // Each false base found takes an older one, down to the log's first command, so this ends. A false base
+                // pages nothing: the snapshots include those of a history the log was cut back from, which miss honestly.
                 Passed::WrongBase(at) => {
-                    warn!(at, "a replay dispute base misses the first checkpoint past it: following from an older one");
-                    self.states.forget(at);
+                    warn!(at, "a replay dispute base is false: following from an older one");
+                    // Games refuse it too.
+                    self.states.refuse(at);
                     self.below = Some(at);
                     self.at = None;
                     continue;
@@ -146,14 +161,8 @@ impl Follower {
                 Passed::Replaced | Passed::WrongRoot(_) if again => {
                     bail!("the log changed again while the replay dispute's states followed it from their base")
                 }
-                // On the trading server's own log, which only a start cuts back, either means the host changed the log.
-                Passed::Replaced if self.checks_roots => {
-                    error!(
-                        alert = "replay_states_log_changed",
-                        "the log was cut back or replaced under the replay dispute's states: they are stored again"
-                    );
-                    self.false_roots.clear();
-                }
+                // The node cuts its own log back too, as a member cuts a failed operator's provisional tail or a
+                // promotion cuts its copy, so a cut alone pages nothing. A root the log does not reach does.
                 Passed::Replaced => {
                     warn!("the log was cut back or replaced under the replay dispute's states: they are stored again");
                     // The false roots were the replaced log's.
@@ -185,11 +194,12 @@ impl Follower {
             None => {
                 // Past a false base at `below`, the newest base before it.
                 let (engine, prefix, logged, applied) = self.log.base(self.below.take().map_or(u64::MAX, |at| at - 1));
-                self.at.insert(At { engine, prefix, logged, applied, last: None, stored: applied })
+                let start =
+                    At { engine, prefix, logged, applied, last: None, stored: applied, base: applied, checked: false };
+                self.at.insert(start)
             }
         };
-        // Whether the pass has yet to check a root, and so whether a missed root is the base's when it is fresh.
-        let (mut unchecked, base) = (fresh, at.applied);
+        let base = at.base;
         if at.last.is_none()
             && let Some(before) = at.applied.checked_sub(1)
         {
@@ -221,9 +231,21 @@ impl Follower {
                     command.sequenced.seq
                 );
                 let digest = log::command_digest(&command)?;
-                // An apply that fails changes nothing, but once it succeeds the engine stands past the command.
-                let events =
-                    at.engine.apply(&command.sequenced).with_context(|| format!("seq {}", command.sequenced.seq))?;
+                // An apply that fails changes nothing, but once it succeeds the engine stands past the command. One that
+                // fails before any root was checked since a base is the base's: no history the log holds leads to it.
+                let events = match at.engine.apply(&command.sequenced) {
+                    Ok(events) => events,
+                    Err(e) if !at.checked && base > 0 => {
+                        warn!(
+                            base,
+                            seq = command.sequenced.seq,
+                            "the log's next command does not apply to the base: {e}"
+                        );
+                        wrong_base = true;
+                        return Err(log::Stop.into());
+                    }
+                    Err(e) => return Err(e).with_context(|| format!("seq {}", command.sequenced.seq)),
+                };
                 applying = true;
                 at.prefix = extended(&command, events, at.prefix)?;
                 applying = false;
@@ -235,7 +257,7 @@ impl Follower {
             LogEntry::Checkpoint(checkpoint) if checkpoint.seq + 1 == at.applied && at.applied > at.stored => {
                 // The root drops the engine's record of the keys that changed, which no other read drains.
                 let root = format!("{:#x}", B256::from(at.engine.state_root()));
-                let first = std::mem::replace(&mut unchecked, false);
+                let first = checks_roots && !std::mem::replace(&mut at.checked, true);
                 if checks_roots && root != checkpoint.root {
                     if false_roots.contains(&at.applied) {
                         at.stored = at.applied;
