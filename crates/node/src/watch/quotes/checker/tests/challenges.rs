@@ -191,8 +191,8 @@ async fn a_challenge_that_reverts_counts_nothing_and_holds_nothing_back() {
     assert_eq!((fake.challenged(), counted), (vec![3], 0), "sent, mined and reverted: no challenge was opened");
     assert_eq!(
         (progress.refused, progress.landed, progress.challenges_before),
-        (true, None, None),
-        "its refusal as it was, nothing waited for, and no challenge looked for"
+        (false, None, None),
+        "no refusal read at this poll, nothing waited for, and no challenge looked for"
     );
     poll(&mut checker, &fake, &[]).await;
     assert_eq!(fake.challenged(), [3, 3], "tried again at the next poll");
@@ -261,4 +261,41 @@ async fn a_challenge_lost_by_a_restart_is_looked_for_past_the_first_ids_and_none
     let progress = &checker.suspects[0].progress;
     assert_eq!((progress.challenge, progress.challenges_before), (Some(65), None));
     assert_eq!(progress.taken_since, Some(NOW));
+}
+
+#[tokio::test]
+async fn a_challenge_waiting_to_show_holds_back_one_in_another_checkpoint_until_it_shows() {
+    let dir = data_dir("watch-quotes-nonce-held");
+    let fake = Fake::holding(&[5, 8]);
+    *fake.ignores.lock().unwrap() = true;
+    let mut checker = checker(&dir, true);
+    checker.suspects.extend([judged(3, true), judged(7, true)]);
+    poll(&mut checker, &fake, &[5, 8]).await;
+    assert_eq!(fake.challenged(), [3], "one a poll");
+    poll(&mut checker, &fake, &[]).await;
+    assert_eq!(fake.challenged(), [3], "none while the first, at the nonce it took, has yet to show");
+    fake.open_of(&judged(3, true));
+    poll(&mut checker, &fake, &[]).await;
+    assert_eq!(fake.challenged(), [3, 7], "the second goes once the first shows");
+}
+
+#[tokio::test]
+async fn a_broadcast_the_providers_refuse_warns_with_their_reason_and_lets_its_count_go() {
+    let (_guard, mut alerts, _resolutions) = capture_alerts_and_resolutions();
+    let dir = data_dir("watch-quotes-broadcast-refused");
+    let fake = Fake::holding(&[5]);
+    *fake.refuses_broadcast.lock().unwrap() = Some("insufficient funds for gas * price + value".into());
+    let mut checker = checker(&dir, true);
+    checker.suspects.push(judged(3, true));
+    poll(&mut checker, &fake, &[5]).await;
+    let progress = &checker.suspects[0].progress;
+    assert_eq!((progress.refused, progress.challenges_before, progress.landed), (true, None, None));
+    let warned: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok())
+        .filter(|alert| alert["alert"] == "watch_quote_challenge_refused")
+        .collect();
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert!(warned[0]["message"].contains("insufficient funds for gas"), "{}", warned[0]["message"]);
+    *fake.refuses_broadcast.lock().unwrap() = None;
+    poll(&mut checker, &fake, &[]).await;
+    assert_eq!(fake.challenged(), [3], "sent once the providers take it");
 }

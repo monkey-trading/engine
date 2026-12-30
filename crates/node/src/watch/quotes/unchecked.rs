@@ -4,7 +4,7 @@
 //! day after that so the first sweep after a start logs the resolution again. Every other is counted under `OTHER`,
 //! one entry and one episode of `watch_source_unchecked`. The metric `watch_quotes_unchecked` names a quote of a source
 //! the watcher records by its market and source, one of a source with an entry of its own by that entry, and any other
-//! as `OTHER`, so its labels stay bounded too.
+//! as `OTHER`; an entry forgotten takes its label out of the metric, so its labels stay within the bound too.
 
 use std::collections::BTreeMap;
 
@@ -12,7 +12,7 @@ use engine_core::types::{MarketId, Millis};
 use tracing::{info, warn};
 
 use crate::metrics::SourceLabel;
-use crate::watch::quotes::state::{Unchecked, Unrecorded as Kept};
+use crate::watch::quotes::state::{Unchecked, Unrecorded as KeptSource};
 
 /// The most sources the watcher does not record that keep an entry of their own.
 pub(crate) const MAX_UNRECORDED: usize = 64;
@@ -50,7 +50,7 @@ enum Step {
 
 impl Unrecorded {
     /// The entries a kept file holds, `kept` and `other`: those past `MAX_UNRECORDED` folded into `OTHER`.
-    pub(crate) fn of(kept: &[Kept], other: Option<Unchecked>) -> Self {
+    pub(crate) fn of(kept: &[KeptSource], other: Option<Unchecked>) -> Self {
         let mut unrecorded = Self { other, ..Self::default() };
         for source in kept {
             let unchecked = Unchecked { last_ms: source.last_ms, resolved_ms: source.resolved_ms };
@@ -74,21 +74,25 @@ impl Unrecorded {
             return named(market, source);
         }
         self.other = Some(standing);
-        other()
+        other_label()
     }
 
     /// The label of a quote of `market` from `source` counted unchecked for another reason, `recorded` whether the
     /// watcher records its series.
     pub(crate) fn label(&self, (market, source): (MarketId, &str), recorded: bool) -> SourceLabel {
-        if recorded || self.named.contains_key(&(market, source.to_owned())) { named(market, source) } else { other() }
+        if recorded || self.named.contains_key(&(market, source.to_owned())) {
+            named(market, source)
+        } else {
+            other_label()
+        }
     }
 
     /// Warns of each entry a logged quote named in the last `UNRECORDED_QUIET_MS` by `now`, and resolves those quiet
     /// longer; logs again, at the first sweep after a start, the resolution of each resolved since; and forgets those
-    /// resolved a day before. Gives whether an entry changed.
-    pub(crate) fn sweep(&mut self, now: Millis) -> bool {
+    /// resolved a day before. Gives whether an entry changed, and the label of each forgotten, which the metric lets go.
+    pub(crate) fn sweep(&mut self, now: Millis) -> (bool, Vec<SourceLabel>) {
         let first = !std::mem::replace(&mut self.swept, true);
-        let mut changed = false;
+        let (mut changed, mut forgotten) = (false, Vec::new());
         self.named.retain(|(market, source), unchecked| match step(unchecked, now, first, &mut changed) {
             Step::Warn => {
                 warn!(alert = "watch_source_unchecked", market, source, "{NAMED_TEXT}");
@@ -99,7 +103,10 @@ impl Unrecorded {
                 true
             }
             Step::Keep => true,
-            Step::Forget => false,
+            Step::Forget => {
+                forgotten.push(named(*market, source));
+                false
+            }
         });
         if let Some(mut other) = self.other.take() {
             let keep = match step(&mut other, now, first, &mut changed) {
@@ -112,18 +119,21 @@ impl Unrecorded {
                     true
                 }
                 Step::Keep => true,
-                Step::Forget => false,
+                Step::Forget => {
+                    forgotten.push(other_label());
+                    false
+                }
             };
             if keep {
                 self.other = Some(other);
             }
         }
-        changed
+        (changed, forgotten)
     }
 
     /// The entries as the kept file holds them: those of their own, and `OTHER`'s.
-    pub(crate) fn kept(&self) -> (Vec<Kept>, Option<Unchecked>) {
-        let named = self.named.iter().map(|((market, source), unchecked)| Kept {
+    pub(crate) fn kept(&self) -> (Vec<KeptSource>, Option<Unchecked>) {
+        let named = self.named.iter().map(|((market, source), unchecked)| KeptSource {
             market: *market,
             source: source.clone(),
             last_ms: unchecked.last_ms,
@@ -169,6 +179,6 @@ fn named(market: MarketId, source: &str) -> SourceLabel {
 }
 
 /// The label every other quote is counted under.
-fn other() -> SourceLabel {
+fn other_label() -> SourceLabel {
     SourceLabel { market: OTHER.to_owned(), source: OTHER.to_owned() }
 }

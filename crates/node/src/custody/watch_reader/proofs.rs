@@ -19,6 +19,7 @@ use crate::custody::evm::{BlockRef, VaultReader};
 use crate::custody::rpc::VaultRpc;
 use crate::custody::rpc::transactions::Receipt;
 use crate::custody::watch_reader::WatchReader;
+use crate::watch::availability::chain::BroadcastRefused;
 
 /// The most logs of a filter one provider's answer is read for: a posting's or a head's transactions are a few, and a
 /// provider that answers more cannot hold the read up.
@@ -165,16 +166,26 @@ impl WatchReader<VaultRpc> {
         }
     }
 
-    /// Sends the signed transaction `raw` to every provider.
+    /// Sends the signed transaction `raw` to every provider. One a provider refuses as holding it already counts as
+    /// taken.
     /// Error cases:
-    /// - every provider refuses it
+    /// - no provider takes it: `BroadcastRefused`, naming each refusal, where one answered with a refusal, else an
+    ///   error naming the providers that did not answer
     pub(crate) async fn send_raw(&self, raw: &Bytes) -> anyhow::Result<()> {
         let answers = self.each(|reader| async move { reader.send_raw(raw).await }).await;
-        if answers.iter().any(Result::is_ok) {
-            return Ok(());
+        let (mut refusals, mut failures) = (Vec::new(), Vec::new());
+        for answer in answers {
+            match answer {
+                Ok(Ok(_)) => return Ok(()),
+                Ok(Err(reason)) if held_already(&reason) => return Ok(()),
+                Ok(Err(reason)) => refusals.push(reason),
+                Err(failure) => failures.push(failure),
+            }
         }
-        let failures: Vec<String> = answers.into_iter().filter_map(Result::err).collect();
-        bail!("every provider refused the transaction: {failures:?}")
+        if !refusals.is_empty() {
+            return Err(anyhow::Error::new(BroadcastRefused(refusals.join("; "))));
+        }
+        bail!("no provider answered the transaction's broadcast: {failures:?}")
     }
 
     /// The receipt of transaction `hash` a strict majority of the providers show alike, by its status and its logs'
@@ -216,6 +227,13 @@ impl WatchReader<VaultRpc> {
         }))
         .await
     }
+}
+
+/// Whether `reason`, a provider's refusal of a transaction, says it holds the transaction already, as a provider sent it
+/// again says.
+fn held_already(reason: &str) -> bool {
+    let reason = reason.to_ascii_lowercase();
+    ["already known", "known transaction", "alreadyknown"].iter().any(|known| reason.contains(known))
 }
 
 /// The value more than half of `providers` answered, of the `values` those that answered gave.
@@ -360,5 +378,14 @@ mod tests {
         assert!(none.is_empty() && conclusive, "a majority's none is");
         let (found, conclusive) = merged(vec![Ok(vec![one.clone()]), down(), down()]).unwrap();
         assert!(found == [one] && !conclusive, "one provider's input stands, though it shows no absence if it fails");
+    }
+
+    #[test]
+    fn a_refusal_saying_the_provider_holds_the_transaction_already_counts_as_taken() {
+        assert!(held_already("already known"));
+        assert!(held_already("ALREADY_EXISTS: AlreadyKnown"));
+        assert!(held_already("known transaction: 0xab"));
+        assert!(!held_already("nonce too low: next nonce 4, tx nonce 3"));
+        assert!(!held_already("insufficient funds for gas * price + value"));
     }
 }

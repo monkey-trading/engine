@@ -182,3 +182,20 @@ async fn a_refused_quote_waiting_behind_a_busy_checkpoint_is_no_longer_refused()
     assert!(fake.sent.lock().unwrap().is_empty(), "nothing sent while the checkpoint is busy");
     assert_eq!(resolved(&mut resolutions, "watch_quote_challenge_refused").len(), 1, "its warning ends");
 }
+
+#[tokio::test]
+async fn a_refusal_kept_from_an_earlier_run_ends_where_no_challenge_is_tried() {
+    let (_guard, mut alerts, mut resolutions) = capture_alerts_and_resolutions();
+    let dir = data_dir("watch-quotes-refusal-unchallenged");
+    let fake = Fake::holding(&[5]);
+    // The earlier run's challenger was refused; this run has none.
+    let mut checker = checker(&dir, false);
+    checker
+        .suspects
+        .push(Suspect { progress: Progress { refused: true, ..judged(3, true).progress }, ..judged(3, true) });
+    poll(&mut checker, &fake, &[5]).await;
+    poll(&mut checker, &fake, &[5]).await;
+    assert!(!checker.suspects[0].progress.refused, "no refusal read");
+    assert!(!raised(&mut alerts, "alert").contains(&"watch_quote_challenge_refused".to_owned()));
+    assert_eq!(resolved(&mut resolutions, "watch_quote_challenge_refused").len(), 1);
+}

@@ -67,7 +67,10 @@ pub(crate) struct Checker {
     /// The connections' quotes come into the record on the recording sequencer's task while the poll reads it here, so
     /// the two share it behind a lock, each holding it for one quote at a time.
     record: Arc<Mutex<Record>>,
-    sources: Sources,
+    /// The venues' published history, which each read reads on a task of its own.
+    sources: Arc<Sources>,
+    /// The read of published history in flight, of each `[quotes.sources]` section's venue.
+    reading: BTreeMap<&'static str, history::Reading>,
     clock: Arc<dyn Clock>,
     metrics: WatchQuoteMetrics,
     challenger: Option<Account>,
@@ -103,7 +106,8 @@ impl Checker {
             tail: Tail::default(),
             venues: parts.venues,
             record: parts.record,
-            sources: parts.sources,
+            sources: Arc::new(parts.sources),
+            reading: BTreeMap::new(),
             clock: parts.clock,
             metrics: WatchQuoteMetrics::default(),
             challenger: parts.challenger,
@@ -213,7 +217,12 @@ impl Checker {
         judged.prune(read.as_ref(), observed.1, holds);
         self.alerts.assert(&self.suspects);
         self.alerts.dropped(std::mem::take(&mut self.dropped));
-        self.dirty |= self.unrecorded.sweep(self.clock.now_ms());
+        let (changed, forgotten) = self.unrecorded.sweep(self.clock.now_ms());
+        self.dirty |= changed;
+        // A source forgotten takes its label with it, so the labels stay those the bound keeps.
+        for label in forgotten {
+            self.metrics.unchecked.remove(&label);
+        }
         self.save()
     }
 

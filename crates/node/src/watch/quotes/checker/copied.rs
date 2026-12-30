@@ -3,7 +3,8 @@
 //! challenge has taken is held to the copy at every poll: its command and class are read again whenever the copy's
 //! checked mark is not the one under which they last held, since a copy set aside and replaced, or checked again, has
 //! another, as has the first read after a start; and they are read again before the suspect is first paged and before
-//! every challenge. A suspect whose class the copy gives another is judged again under it.
+//! every challenge, and before any check ends it (`decided`). A suspect whose class the copy gives another is judged
+//! again under it.
 
 use std::collections::BTreeSet;
 
@@ -14,6 +15,7 @@ use crate::vote::copy::{Held, checked, held_at};
 use crate::vote::decide::held;
 use crate::watch::quotes::check::{self, Rebased, Rules, Suspect};
 use crate::watch::quotes::checker::Checker;
+use crate::watch::quotes::checker::settle::Fate;
 use crate::watch::quotes::checker::suspects::{Quoted, quoted};
 
 /// What the checked copy holds at a suspect's seq.
@@ -61,6 +63,20 @@ impl Checker {
         }
         self.held.insert(key, generation);
         Ok(Copied::Holds)
+    }
+
+    /// The fate of `suspect`, its own rule set `rules`, once a check under its class finds it should end as `how`, as
+    /// the class the current copy gives its market at its seq allows: ended where the copy gives that class, kept while
+    /// the class cannot be read, judged again under another, and let go as the copy says where it holds no such quote
+    /// or gives no class. No suspect ends on a check under a class the copy no longer gives it.
+    /// Error cases:
+    /// - the copy or its mark cannot be read
+    pub(super) fn decided(&mut self, suspect: &mut Suspect, rules: &Rules, how: String) -> anyhow::Result<Fate> {
+        Ok(match self.copied(suspect, false, rules)? {
+            Copied::Holds => Fate::End(how),
+            Copied::Gone(why) => Fate::End(why),
+            Copied::Waits | Copied::Reclassed => Fate::Keep,
+        })
     }
 
     /// Judges `suspect` again under `class`, which the checked copy gives its market at its seq, by `rules`.

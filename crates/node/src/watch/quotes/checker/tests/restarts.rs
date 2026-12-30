@@ -206,3 +206,53 @@ async fn the_sources_not_recorded_are_kept_and_labelled_within_a_bound_and_the_r
     assert_eq!(warned.len(), MAX_UNRECORDED + 1, "one episode each, and one for other");
     assert!(warned.contains(&(OTHER.to_owned(), OTHER.to_owned())));
 }
+
+#[tokio::test]
+async fn a_quote_both_checks_found_false_keeps_its_place_and_its_page_past_the_cap() {
+    let (_guard, mut alerts, mut resolutions) = capture_alerts_and_resolutions();
+    let dir = data_dir("watch-quotes-confirmed-kept");
+    let mut checker = checker(&dir, false);
+    // The false quote at 3, nearer the record than the unconfirmed suspects that fill the rest of its market and source.
+    checker.suspects.push(judged(3, true));
+    let unconfirmed = |seq| Suspect { seq, mid: "104".into(), progress: Progress::default(), ..judged(3, false) };
+    checker.suspects.extend((100..99 + MAX_PER_SOURCE as u64).map(unconfirmed));
+    // A new quote further out than the false one, nearer than the rest.
+    let quote = SourceQuote { source: "coinbase".into(), mid: fixed("103"), ts: TS, contract: None };
+    checker.queue([(Logged { seq: 300, stamp: TS, market: BTC, quote }, Some(AssetClass::Crypto))]);
+    poll_at(&mut checker, &Fake::holding(&[]), (TS as u64 + 40_000) / 1_000, &[]).await;
+    assert!(checker.suspects.iter().any(|suspect| suspect.seq == 3), "the false quote kept");
+    assert!(!checker.suspects.iter().any(|suspect| suspect.seq == 300), "the new one let go");
+    assert!(raised(&mut alerts, "alert").contains(&"watch_quote_false".to_owned()), "its page stands");
+    assert!(resolved(&mut resolutions, "watch_quote_false").is_empty());
+}
+
+#[test]
+fn a_quote_a_fraction_of_a_basis_point_further_outside_takes_a_nearer_ones_place() {
+    let mut suspects = Suspects::default();
+    // Against the record's 102, 102.155 lies 15.2 bps outside and 102.159 lies 15.6: both whole 15 bps.
+    let of = |seq, mid: &str| Suspect { seq, mid: mid.into(), progress: Progress::default(), ..judged(3, false) };
+    assert!((0..MAX_PER_SOURCE as u64).all(|seq| suspects.add(of(seq, "102.155")) == Added::New));
+    let Added::Displaced(nearer) = suspects.add(of(100, "102.159")) else { panic!("kept in a nearer one's place") };
+    assert_eq!(nearer.mid, "102.155");
+}
+
+#[tokio::test]
+async fn a_source_forgotten_a_day_after_its_warning_resolves_takes_its_label_out_of_the_metric() {
+    let dir = data_dir("watch-quotes-unrecorded-label");
+    let clock = Arc::new(TestClock::at(TS + 40_000));
+    let sources = Sources::open(&crate::vote::SourcesSection::default()).unwrap();
+    let mut checker = checker_clocked(&dir, false, sources, clock.clone());
+    let quote = SourceQuote { source: "venue-0".into(), mid: fixed("101"), ts: TS, contract: None };
+    checker.queue([(Logged { seq: 100, stamp: TS, market: BTC, quote }, Some(AssetClass::Crypto))]);
+    let fake = Fake::holding(&[]);
+    poll(&mut checker, &fake, &[]).await;
+    let venue = label(BTC, "venue-0");
+    assert_eq!(checker.metrics.unchecked.get(&venue).map(|counter| counter.get()), Some(1));
+    clock.advance(std::time::Duration::from_millis(600_001));
+    poll(&mut checker, &fake, &[]).await;
+    assert!(checker.metrics.unchecked.get(&venue).is_some(), "kept while resolved, for a day");
+    clock.advance(std::time::Duration::from_millis(86_400_001));
+    poll(&mut checker, &fake, &[]).await;
+    assert!(checker.metrics.unchecked.get(&venue).is_none(), "the label goes with the source");
+    assert!(KeptFile::in_dir(&dir).load().unwrap().unrecorded.is_empty());
+}

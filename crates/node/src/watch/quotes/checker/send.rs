@@ -3,16 +3,18 @@
 //! count of challenges there is kept in the suspect's progress. Once every suspect is back in the check, the kept file
 //! is saved and the challenge sent: a restart that loses what became of it finds it among the challenges after that
 //! count, a run of them a poll, sending nothing until the run has reached the vote's count (`Challenged::Searching`).
-//! One that went out is counted, landed or with its landing not known; one the chain mined and reverted, or refused
-//! before its broadcast, counts nothing, and its count is let go; one whose broadcast failed, which a provider may
-//! have taken all the same, keeps its count. A suspect whose challenge waits before it is prepared, its checkpoint busy,
-//! gone or uncovered, its challenge looked for, or the copy not read, is not refused: only a refusal the poll read
-//! keeps `watch_quote_challenge_refused` raised.
+//! One that went out is counted, landed or with its landing not known; one the chain mined and reverted, or the
+//! providers or the estimate refused, counts nothing, and its count is let go; one whose broadcast no provider answered,
+//! which a provider may have taken all the same, keeps its count. While any challenge the watcher sent is unresolved,
+//! waiting to show on chain or looked for, no other goes out, so no two share a nonce. Every refusal is withdrawn as the
+//! challenge steps start, and only one the poll reads, the estimate's or the providers', keeps
+//! `watch_quote_challenge_refused` raised.
 
 use tracing::{info, warn};
 
 use crate::metrics::MarketLabel;
 use crate::vote::chain::VoteChain;
+use crate::watch::quotes::alerts::Refusal;
 use crate::watch::quotes::challenge::{self, Challenged, Opened, Prepared};
 use crate::watch::quotes::check::Suspect;
 use crate::watch::quotes::checker::Checker;
@@ -21,8 +23,9 @@ use crate::watch::quotes::checker::settle::{Fate, Round, taken};
 use crate::watch::quotes::checker::suspects::{Quoted, quoted};
 
 impl Checker {
-    /// `suspect`'s challenge step: none while its checkpoint is busy, the poll has tried one already or it is not yet
-    /// paged, and only once the checked copy still holds it; a challenge prepared is sent after the step (`send`).
+    /// `suspect`'s challenge step: none while its checkpoint is busy, another challenge the watcher sent is unresolved,
+    /// the poll has tried one already or it is not yet paged, and only once the checked copy still holds it; a challenge
+    /// prepared is sent after the step (`send`).
     /// Error cases:
     /// - the chain or the copy cannot be read, or the approval fails
     pub(super) async fn challenge(
@@ -37,13 +40,13 @@ impl Checker {
         else {
             return Ok(Fate::Keep);
         };
-        let Some(covered) = progress.covered else { return Ok(waits(suspect)) };
+        let Some(covered) = progress.covered else { return Ok(Fate::Keep) };
         let seq = covered.seq;
         if round.busy.contains(&seq) {
-            return Ok(waits(suspect));
+            return Ok(Fate::Keep);
         }
         let Some(posting) = round.checkpoints.named(chain, suspect.seq, covered).await? else {
-            return Ok(waits(suspect));
+            return Ok(Fate::Keep);
         };
         let named = suspect.named();
         let ids = (suspect.progress.challenge, suspect.progress.challenges_before);
@@ -51,29 +54,38 @@ impl Checker {
             Challenged::Open(id) => {
                 taken(suspect, (seq, Some(id)), time);
                 round.busy.insert(seq);
+                round.settled(suspect);
                 return Ok(Fate::Keep);
             }
             Challenged::Decided => {
                 taken(suspect, (seq, None), time);
+                round.settled(suspect);
                 return Ok(Fate::Keep);
             }
             Challenged::Ended(id, _) => {
                 taken(suspect, (seq, Some(id)), time);
+                round.settled(suspect);
                 return Ok(Fate::Keep);
             }
-            // The challenge the watcher sent may be among the ids not yet looked through: none goes out meanwhile.
+            // The challenge the watcher sent may be among the ids not yet looked through, open in the checkpoint: none
+            // goes out meanwhile.
             Challenged::Searching(last) => {
                 suspect.progress.challenges_before = Some(last);
-                return Ok(waits(suspect));
+                round.busy.insert(seq);
+                return Ok(Fate::Keep);
             }
-            Challenged::No => {}
+            Challenged::No => {
+                // A search that has looked through every id the vote counts finds the challenge sent gone.
+                suspect.progress.challenges_before = None;
+                round.settled(suspect);
+            }
         }
-        if self.challenger.is_none() || std::mem::replace(&mut round.tried, true) {
+        if self.challenger.is_none() || !round.pending.is_empty() || std::mem::replace(&mut round.tried, true) {
             return Ok(Fate::Keep);
         }
         match self.copied(suspect, true, &round.rules)? {
             Copied::Holds => {}
-            Copied::Waits | Copied::Reclassed => return Ok(waits(suspect)),
+            Copied::Waits | Copied::Reclassed => return Ok(Fate::Keep),
             Copied::Gone(how) => return Ok(Fate::End(how)),
         }
         let Some(account) = &self.challenger else { return Ok(Fate::Keep) };
@@ -83,7 +95,7 @@ impl Checker {
                 suspect.progress.challenges_before = Some(challenges);
                 round.ready = Some((quoted(suspect), seq));
             }
-            Prepared::Refused { balance, bond } => self.alerts.refused(suspect, balance, bond),
+            Prepared::Refused { balance, bond } => self.alerts.refused(suspect, Refusal::Funds { balance, bond }),
             Prepared::Changed(why) => info!(
                 seq = suspect.seq,
                 market = suspect.market,
@@ -108,7 +120,7 @@ impl Checker {
     ) -> anyhow::Result<()> {
         self.save()?;
         let (at, time) = round.observed;
-        let Self { suspects, challenger, vote, metrics, dirty, .. } = self;
+        let Self { suspects, challenger, vote, metrics, dirty, alerts, .. } = self;
         let (Some(account), Some(suspect)) = (challenger.as_ref(), suspects.get_mut(&quote)) else { return Ok(()) };
         let named = suspect.named();
         let opened =
@@ -143,6 +155,18 @@ impl Checker {
                     "the watcher's challenge of the false quote reverted, so no challenge was opened: {why}"
                 );
             }
+            // A broadcast a provider refused went nowhere: the refusal is paged with its reason.
+            Ok(Opened::Refused(why)) => {
+                suspect.progress.challenges_before = None;
+                warn!(
+                    seq,
+                    market,
+                    source,
+                    checkpoint,
+                    "the providers refused the watcher's challenge of the false quote: {why}"
+                );
+                alerts.refused(suspect, Refusal::Broadcast(why));
+            }
             // A provider may have taken a broadcast it did not answer: the challenge is looked for before another.
             Ok(Opened::Unbroadcast(why)) => warn!(
                 seq,
@@ -162,11 +186,4 @@ impl Checker {
         }
         Ok(())
     }
-}
-
-/// `suspect`, whose challenge waits before it is prepared, kept with no refusal standing: only a refusal read at the
-/// poll keeps the warning raised.
-fn waits(suspect: &mut Suspect) -> Fate {
-    suspect.progress.refused = false;
-    Fate::Keep
 }

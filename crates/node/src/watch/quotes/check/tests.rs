@@ -129,16 +129,16 @@ async fn the_second_check_judges_a_suspect_on_the_published_history_by_its_toler
     let sources = Sources::open(&SourcesSection { coinbase: public(&url), ..SourcesSection::default() }).unwrap();
     let venues = crate::vote::load_venues(&node_config(&scratch_dir("watch-quotes-second"))).unwrap();
     let suspect = suspect_at;
-    assert!(matches!(second(&sources, &venues, &suspect("102000")).await.unwrap(), Second::Outside(_)));
-    assert!(matches!(second(&sources, &venues, &suspect("101600")).await.unwrap(), Second::Inside(_)));
+    // The read the check makes, then its judgement of what the read gives.
+    let checked = async |suspect: &Suspect| match history_of(&sources, &venues, suspect) {
+        Err(unjudged) => unjudged,
+        Ok(product) => second(suspect, sources.reference(&product, suspect.window()).await.unwrap()).unwrap(),
+    };
+    assert!(matches!(checked(&suspect("102000")).await, Second::Outside(_)));
+    assert!(matches!(checked(&suspect("101600")).await, Second::Inside(_)));
     let elsewhere = Suspect { market: 99, ..suspect("102000") };
-    assert_eq!(
-        second(&sources, &venues, &elsewhere).await.unwrap(),
-        Second::Unjudged("no product of the source for the market")
-    );
+    assert_eq!(checked(&elsewhere).await, Second::Unjudged("no product of the source for the market"));
     let unread = Suspect { source: "kraken".into(), ..suspect("102000") };
-    assert_eq!(
-        second(&sources, &venues, &unread).await.unwrap(),
-        Second::Unjudged("a venue whose history the watcher does not read")
-    );
+    assert_eq!(checked(&unread).await, Second::Unjudged("a venue whose history the watcher does not read"));
+    assert_eq!(second(&suspect("102000"), None).unwrap(), Second::Unjudged("no published price in the window"));
 }

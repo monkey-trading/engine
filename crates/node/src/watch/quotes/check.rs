@@ -13,13 +13,15 @@ use serde::{Deserialize, Serialize};
 use crate::config::VenuesSection;
 use crate::vote::chain::Answer;
 use crate::vote::decide::{Named, PUBLICATION_MARGIN_MS, judge};
-use crate::vote::sources::{Reference, Sources, Window, product_of};
+use crate::vote::sources::{Product, Reference, Sources, Window, product_of};
 use crate::watch::quotes::judged::CheckpointId;
 use crate::watch::quotes::record::{Record, SeriesKey};
 use crate::watch::quotes::tail::Logged;
 
 /// Basis points in one.
 const BPS: i128 = 10_000;
+/// The parts of the nearer end a distance outside the record is ranked in.
+const TRILLION: i128 = 1_000_000_000_000;
 
 /// A rule set of `PriceVote`: the seconds either side of a quote's time its window spans, and each asset class's
 /// tolerance in basis points, in the engine's `AssetClass` order.
@@ -253,29 +255,44 @@ fn rejudge(record: &Record, suspect: &mut Suspect, (window, tolerance_bps): (Win
     Rebased::Moved
 }
 
-/// How far outside the record's range, as the first check saw it, `suspect`'s quote lies, in whole basis points of the
-/// nearer end; none, as one that does not parse, counts as at the edge.
-pub(crate) fn outside_bps(suspect: &Suspect) -> i64 {
+/// How far outside the record's range, as the first check saw it, `suspect`'s quote lies, in trillionths of the nearer
+/// end, so quotes a fraction of a basis point apart rank apart; one that does not parse counts as at the edge, and one
+/// too far to scale as furthest.
+pub(crate) fn outside(suspect: &Suspect) -> i128 {
     let parse = |text: &str| text.parse::<Fixed>().ok();
-    match (parse(&suspect.mid), parse(&suspect.record.0), parse(&suspect.record.1)) {
-        (Some(mid), Some(lo), Some(hi)) => judge(mid, (lo, hi), 0).1,
-        _ => 0,
+    let (Some(mid), Some(lo), Some(hi)) = (parse(&suspect.mid), parse(&suspect.record.0), parse(&suspect.record.1))
+    else {
+        return 0;
+    };
+    let (gap, base) = match mid {
+        mid if mid < lo => (lo.raw().checked_sub(mid.raw()), lo.raw()),
+        mid if mid > hi => (mid.raw().checked_sub(hi.raw()), hi.raw()),
+        _ => return 0,
+    };
+    if base <= 0 {
+        return i128::MAX;
     }
+    gap.and_then(|gap| gap.checked_mul(TRILLION)).map_or(i128::MAX, |scaled| scaled / base)
 }
 
-/// The second check of `suspect` on the published history `sources` reads, for the product `venues` gives the source.
-/// Error cases:
-/// - the venue's history cannot be read now
-pub(crate) async fn second(sources: &Sources, venues: &VenuesSection, suspect: &Suspect) -> anyhow::Result<Second> {
+/// The product whose published history the second check of `suspect` reads, of those `venues` gives its source, or
+/// why none can judge it: no product of the source for the market, or a venue `sources` does not read.
+pub(crate) fn history_of(sources: &Sources, venues: &VenuesSection, suspect: &Suspect) -> Result<Product, Second> {
     let Some(product) = product_of(venues, &suspect.source, suspect.market, suspect.contract.as_deref()) else {
-        return Ok(Second::Unjudged("no product of the source for the market"));
+        return Err(Second::Unjudged("no product of the source for the market"));
     };
     if !sources.reads(product.venue) {
-        return Ok(Second::Unjudged("a venue whose history the watcher does not read"));
+        return Err(Second::Unjudged("a venue whose history the watcher does not read"));
     }
-    let Some(reference) = sources.reference(&product, suspect.window()).await? else {
-        return Ok(Second::Unjudged("no published price in the window"));
-    };
+    Ok(product)
+}
+
+/// The second check of `suspect` on `reference`, the published range its window holds, none when the window holds no
+/// published price.
+/// Error cases:
+/// - the suspect's mid does not parse
+pub(crate) fn second(suspect: &Suspect, reference: Option<Reference>) -> anyhow::Result<Second> {
+    let Some(reference) = reference else { return Ok(Second::Unjudged("no published price in the window")) };
     let mid: Fixed = suspect.mid.parse().map_err(|e| anyhow::anyhow!("a suspect's mid {}: {e}", suspect.mid))?;
     Ok(match judge(mid, (reference.lo, reference.hi), suspect.tolerance_bps) {
         (Answer::Outside, _) => Second::Outside(reference),

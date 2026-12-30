@@ -16,7 +16,9 @@
 //!    the node then stops and the watcher restarts over a copy of its log, so its judge agrees the checkpoint that
 //!    holds the quotes, in which alone the quote check challenges; it finds a forged quote outside the published
 //!    trades too, pages `watch_quote_false` for BTC-USD's Kraken quotes naming a forged seq, and challenges it, bonded,
-//!    on the price vote, naming the quote and a checkpoint over it; nothing but forged quotes is challenged;
+//!    on the price vote, naming the quote and a checkpoint over it; nothing but forged quotes is challenged, each in
+//!    turn until every one is challenged, let go or waits behind its checkpoint's open challenge, and the page resolves
+//!    unless one so waits;
 //! 5. the stakers each find the quote outside, the vote upholds it, the checkpoint's epoch is struck and the signer
 //!    retired, and the watcher's bond returns to its credit; and the node's log replays to its roots.
 
@@ -260,8 +262,16 @@ async fn dev_scenario_a_watcher_challenges_a_false_quote_and_stakers_uphold_it()
         }
     })
     .await;
-    pump(&mut watcher).await;
-    collect(&mut alerts, &mut seen);
+    // The watcher challenges one forged quote at a time, and one a checkpoint: it is pumped until every forged quote it
+    // keeps is challenged, let go, or waits behind the open challenge of its checkpoint.
+    wait_for("every forged quote to be challenged, let go or held behind its checkpoint's challenge", async {
+        while !forged_waiting(&data, &seqs, &open_checkpoints(&chain, vote).await).0.is_empty() {
+            pump(&mut watcher).await;
+            collect(&mut alerts, &mut seen);
+        }
+    })
+    .await;
+    let held = forged_waiting(&data, &seqs, &open_checkpoints(&chain, vote).await).1;
     let ids = challenges(&chain, vote).await;
     // A checkpoint holds one challenge at a time; forged quotes in two checkpoints may each take one.
     for id in &ids {
@@ -288,10 +298,16 @@ async fn dev_scenario_a_watcher_challenges_a_false_quote_and_stakers_uphold_it()
     let counted = metrics.challenges.get_or_create(&MarketLabel { market: 1 }).get();
     assert_eq!(counted, ids.len() as u64, "each counted");
     assert_eq!(chain.view(contracts.holds, super::holdsAtCall { seq: checkpoint }).await, U256::from(1), "the hold");
+    // The check pages at every poll while a quote is false and unchallenged, so one more poll pages only while a forged
+    // quote waits behind its checkpoint's open challenge, and otherwise the page has resolved.
+    pump(&mut watcher).await;
+    let paging = std::iter::from_fn(|| alerts.try_recv().ok())
+        .any(|alert| alert["alert"] == "watch_quote_false" && alert["market"] == "1");
+    assert_eq!(paging, !held.is_empty(), "paged only while a forged quote waits unchallenged: {held:?}");
     let resolved = std::iter::from_fn(|| resolutions.try_recv().ok()).any(|resolution| {
         (resolution["alert_resolved"].as_str(), resolution["market"].as_str()) == ("watch_quote_false", "1")
     });
-    assert!(resolved, "the page resolves once the quote is challenged");
+    assert!(resolved || !held.is_empty(), "the page resolves once every forged quote is challenged or let go");
     println!(
         "PASS: the node's quote of {} at seq {} lay outside the watcher's record and Kraken's published trades; the \
          watcher paged watch_quote_false and challenged it as challenge {id} in the checkpoint at {checkpoint}, which the \
@@ -365,6 +381,37 @@ fn kept(data: &std::path::Path, (file, list): (&str, &str), path: &[&str]) -> Ve
     let entries = kept[list].as_array().cloned().unwrap_or_default();
     let seq = |entry: &serde_json::Value| path.iter().fold(entry.clone(), |at, key| at[*key].clone()).as_u64();
     entries.iter().filter_map(seq).collect()
+}
+
+/// The forged quotes of `seqs` the quote check in `data` keeps that no challenge has taken: those still to be challenged
+/// or let go, then those paged false that wait behind the open challenge of their checkpoint, one of `open`.
+fn forged_waiting(data: &std::path::Path, seqs: &[u64], open: &[u64]) -> (Vec<u64>, Vec<u64>) {
+    let Ok(kept) = std::fs::read(data.join("quotes.json")) else { return (seqs.to_vec(), Vec::new()) };
+    let kept: serde_json::Value = serde_json::from_slice(&kept).expect("the kept file parses");
+    let (mut pending, mut held) = (Vec::new(), Vec::new());
+    for suspect in kept["suspects"].as_array().cloned().unwrap_or_default() {
+        let Some(seq) = suspect["seq"].as_u64().filter(|seq| seqs.contains(seq)) else { continue };
+        let progress = &suspect["progress"];
+        if !progress["taken_since"].is_null() || !progress["landed"].is_null() {
+            continue;
+        }
+        let covered = progress["covered"]["seq"].as_u64();
+        let waits = progress["paged"] == true && covered.is_some_and(|covered| open.contains(&covered));
+        if waits { held.push(seq) } else { pending.push(seq) }
+    }
+    (pending, held)
+}
+
+/// The checkpoints an open challenge of the price vote at `vote` names.
+async fn open_checkpoints(chain: &Chain, vote: Address) -> Vec<u64> {
+    let mut open = Vec::new();
+    for id in challenges(chain, vote).await {
+        let opening = challenge_of(chain, vote, id).await.opening;
+        if opening.status == crate::vote::chain::OPEN {
+            open.push(opening.checkpointSeq);
+        }
+    }
+    open
 }
 
 /// One poll of the watcher, its base check and its quote check.

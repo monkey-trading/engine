@@ -34,6 +34,15 @@ struct Span<'a> {
     latest: &'a Suspect,
 }
 
+/// Why the watcher's challenge of a false quote was refused, for its warning.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// The estimate shows the chain would refuse it: the challenger's USDC and the bond, in USDC base units.
+    Funds { balance: U256, bond: U256 },
+    /// The providers refused its broadcast, for the reasons given.
+    Broadcast(String),
+}
+
 /// The alerts the check holds open, and what it says in them.
 #[derive(Default)]
 pub(crate) struct Alerts {
@@ -46,8 +55,8 @@ pub(crate) struct Alerts {
     paged: BTreeSet<Key>,
     refused: BTreeSet<Key>,
     dropped: BTreeSet<Key>,
-    /// The challenger's USDC and the bond at each key's last refusal this run, in USDC base units.
-    refusals: BTreeMap<Key, (U256, U256)>,
+    /// What each key's last refusal this run said.
+    refusals: BTreeMap<Key, Refusal>,
     /// The polls in a row the rule set has not read.
     rules_unread: u32,
 }
@@ -93,11 +102,10 @@ impl Alerts {
         self.dropped = dropped;
     }
 
-    /// Marks `suspect` refused: the chain would refuse the watcher's challenge of it, its challenger holding `balance`
-    /// USDC base units for a bond of `bond`.
-    pub(crate) fn refused(&mut self, suspect: &mut Suspect, balance: U256, bond: U256) {
+    /// Marks `suspect` refused: the chain or the providers refuse the watcher's challenge of it, as `refusal` says.
+    pub(crate) fn refused(&mut self, suspect: &mut Suspect, refusal: Refusal) {
         suspect.progress.refused = true;
-        self.refusals.insert((suspect.market, suspect.source.clone()), (balance, bond));
+        self.refusals.insert((suspect.market, suspect.source.clone()), refusal);
     }
 
     /// Raises each alert `suspects` stand for, and resolves each the last poll raised that they no longer do.
@@ -224,24 +232,28 @@ fn false_text((market, source): (MarketId, &str), span: &Span<'_>) -> String {
     )
 }
 
-/// The warning that the chain refuses the watcher's challenges of the quotes `span` stands for from `source` for
-/// `market`, with the challenger's USDC and the bond at the last refusal, `funds`, once one is known.
-fn refused_text((market, source): (MarketId, &str), span: &Span<'_>, funds: Option<&(U256, U256)>) -> String {
-    let funds = funds
-        .map(|(balance, bond)| format!(": the challenger holds {balance} USDC base units for a bond of {bond}"))
-        .unwrap_or_default();
-    if span.count == 1 {
-        return format!(
-            "the chain refuses the watcher's challenge of the false quote from {source} for market {market} at seq \
-             {}{funds}, or the quote is challenged or decided already",
-            span.latest.seq
-        );
+/// The warning that the chain or the providers refuse the watcher's challenges of the quotes `span` stands for from
+/// `source` for `market`, with what the last refusal said, `refusal`, once one is known.
+fn refused_text((market, source): (MarketId, &str), span: &Span<'_>, refusal: Option<&Refusal>) -> String {
+    let (quotes, taken) = if span.count == 1 {
+        let quotes =
+            format!("challenge of the false quote from {source} for market {market} at seq {}", span.latest.seq);
+        (quotes, "the quote is")
+    } else {
+        let (count, first, last) = (span.count, span.first, span.latest.seq);
+        (
+            format!("challenges of {count} false quotes from {source} for market {market}, from seq {first} to {last}"),
+            "the quotes are",
+        )
+    };
+    match refusal {
+        Some(Refusal::Broadcast(why)) => format!("the providers refuse the broadcast of the watcher's {quotes}: {why}"),
+        Some(Refusal::Funds { balance, bond }) => format!(
+            "the chain refuses the watcher's {quotes}: the challenger holds {balance} USDC base units for a bond of \
+             {bond}, or {taken} challenged or decided already"
+        ),
+        None => format!("the chain refuses the watcher's {quotes}, or {taken} challenged or decided already"),
     }
-    format!(
-        "the chain refuses the watcher's challenges of {} false quotes from {source} for market {market}, from seq {} \
-         to {}{funds}, or the quotes are challenged or decided already",
-        span.count, span.first, span.latest.seq
-    )
 }
 
 /// The contract `suspect`'s quote is of, as the alerts name it.

@@ -65,7 +65,7 @@ async fn a_connection_records_each_book_by_its_venue_time_and_one_without_a_key_
     let (listener, url) = listen().await;
     let clock: Arc<dyn Clock> = Arc::new(TestClock::at(now_ms()));
     let (record, markets) = (record(), dev_config().genesis.markets);
-    let recorder = Recorder::open(venues(&url), markets, &Delivered::default(), record.clone(), clock.clone()).unwrap();
+    let recorder = Recorder::open(venues(&url), markets, &Keys::default(), record.clone(), clock.clone()).unwrap();
     assert_eq!(recorder.unopened().len(), 1);
     assert!(recorder.unopened()[0].starts_with("massive "), "{:?}", recorder.unopened());
     {
@@ -102,7 +102,7 @@ async fn a_quiet_venues_book_reaches_a_window_within_the_re_dating_span() {
     let (listener, url) = listen().await;
     let clock: Arc<dyn Clock> = Arc::new(crate::clock::SystemClock);
     let (record, markets) = (record(), dev_config().genesis.markets);
-    let recorder = Recorder::open(venues(&url), markets, &Delivered::default(), record.clone(), clock).unwrap();
+    let recorder = Recorder::open(venues(&url), markets, &Keys::default(), record.clone(), clock).unwrap();
     let (ws, _) = accept(&listener).await;
     let read = now_ms();
     let (book, sent) = (kraken_book("BTC/USD", "200", "201", read), AtomicBool::new(false));
@@ -132,7 +132,7 @@ async fn a_start_where_no_connection_can_open_is_refused() {
     keyed.connections.remove(0);
     let mut section = section(Path::new("unused"));
     assert!(opening(&section, &keyed).is_empty());
-    let refused = Recorder::open(keyed, Vec::new(), &Delivered::default(), record(), clock)
+    let refused = Recorder::open(keyed, Vec::new(), &Keys::default(), record(), clock)
         .err()
         .map(|e| format!("{e:#}"))
         .expect("refused");
@@ -150,13 +150,51 @@ fn key_files_become_the_delivered_secrets_the_connections_name() {
     std::fs::write(dir.join("massive"), "  s3cret-value\n").unwrap();
     let mut section = section(&dir.join("node.toml"));
     section.keys.insert("massive_key".into(), dir.join("massive"));
-    let delivered = config::delivered(&section).unwrap();
+    let keys = config::keys(&section).unwrap();
     let conn = venues("wss://ws.kraken.com/v2").connections.remove(1);
-    assert!(!delivered.withholds(&conn));
-    assert!(Delivered::default().withholds(&conn));
+    assert!(!keys.delivered.withholds(&conn));
+    assert!(Keys::default().delivered.withholds(&conn));
     section.keys.insert("Not A Name".into(), dir.join("massive"));
-    let refused = format!("{:#}", config::delivered(&section).err().expect("refused"));
+    let refused = format!("{:#}", config::keys(&section).err().expect("refused"));
     assert!(!refused.contains("s3cret"), "{refused}");
+}
+
+/// A connection that names environment variables for its keys opens only with key files under those variables' names:
+/// the watcher reads no key from its own environment, so a variable its environment holds opens nothing.
+#[test]
+fn a_key_a_connection_names_by_variable_comes_only_from_the_watchers_key_files() {
+    let dir = scratch_dir("recorder-variable-keys");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("massive"), "massive-key\n").unwrap();
+    std::fs::write(dir.join("id"), "alpaca-id").unwrap();
+    // `PATH` and `HOME` are set in any environment the tests run in, as a trading server's vendor keys may be.
+    let venues: VenuesSection = toml::from_str(
+        "timeout = '5s'\nreconnect_min = '40ms'\nreconnect_max = '200ms'\nstale_after = '3s'\n\
+         min_quote_spacing = '1s'\nping_interval = '1s'\nmax_delay = '3s'\n\
+         [[connections]]\nvenue = 'massive'\nurl = 'wss://socket.massive.com/forex'\napi_key_env = 'PATH'\n\
+         symbols = [{ market = 1, symbol = 'C:EURUSD' }]\n\
+         [[connections]]\nvenue = 'alpaca'\nurl = 'wss://stream.data.alpaca.markets/v2/sip'\n\
+         key_pair = { key_id_env = 'HOME', secret_key_env = 'PATH' }\nsymbols = [{ market = 1, symbol = 'AAPL' }]",
+    )
+    .unwrap();
+    let (tls, timeout) = (crate::feeds::venue::tls_config().unwrap(), Duration::from_secs(5));
+    let mut section = section(&dir.join("node.toml"));
+    assert!(opening(&section, &venues).is_empty(), "nothing opens on the environment's variables");
+    let keys = config::keys(&section).unwrap();
+    assert!(venues.connections.iter().all(|conn| credentials(conn, &keys, &tls, timeout).is_err()));
+    section.keys.insert("PATH".into(), dir.join("massive"));
+    assert_eq!(opening(&section, &venues), ["massive"], "the key pair lacks its key ID");
+    section.keys.insert("HOME".into(), dir.join("id"));
+    assert_eq!(opening(&section, &venues), ["massive", "alpaca"]);
+    let keys = config::keys(&section).unwrap();
+    match credentials(&venues.connections[0], &keys, &tls, timeout).unwrap() {
+        Credentials::ApiKey(key) => assert_eq!(key.expose(), "massive-key", "the key file's, not the environment's"),
+        _ => panic!("an API key"),
+    }
+    match credentials(&venues.connections[1], &keys, &tls, timeout).unwrap() {
+        Credentials::KeyPair { key_id, .. } => assert_eq!(key_id.expose(), "alpaca-id"),
+        _ => panic!("a key pair"),
+    }
 }
 
 fn section(node_config: &Path) -> QuotesSection {

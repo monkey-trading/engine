@@ -97,6 +97,11 @@ fn checker_reading(dir: &Path, challenger: bool, sources: &SourcesSection) -> Ch
 
 /// `checker`, reading the published histories through `sources`.
 fn checker_with(dir: &Path, challenger: bool, sources: Sources) -> Checker {
+    checker_clocked(dir, challenger, sources, Arc::new(TestClock::at(TS + 40_000)))
+}
+
+/// `checker_with`, telling the time by `clock`, which the test may move on.
+fn checker_clocked(dir: &Path, challenger: bool, sources: Sources, clock: Arc<TestClock>) -> Checker {
     let mut record = Record::new(3_600_000);
     let key = SeriesKey { source: "coinbase".into(), market: BTC, contract: None };
     record.declare(key.clone());
@@ -110,7 +115,7 @@ fn checker_with(dir: &Path, challenger: bool, sources: Sources) -> Checker {
         venues: crate::vote::load_venues(&node_config(dir)).unwrap(),
         record: Arc::new(Mutex::new(record)),
         sources,
-        clock: Arc::new(TestClock::at(TS + 40_000)),
+        clock,
         challenger: challenger.then_some(account),
         kept: KeptFile::in_dir(dir),
     })

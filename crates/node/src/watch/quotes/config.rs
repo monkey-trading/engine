@@ -32,8 +32,10 @@ pub struct QuotesSection {
     /// the markets its `[genesis]` names; it reads nothing else of the file.
     pub node_config: PathBuf,
     /// The files holding the watcher's own vendor keys, each under the name of the delivered secret the node config's
-    /// connection names (`api_key_secret`, or a key pair's `key_id_secret` and `secret_key_secret`). A connection whose
-    /// key is not given here is not opened, and its sources' quotes are reported unchecked.
+    /// connection names (`api_key_secret`, or a key pair's `key_id_secret` and `secret_key_secret`), or of the
+    /// environment variable it names (`api_key_env`, or a key pair's `key_id_env` and `secret_key_env`): the watcher
+    /// never reads a key from its own environment. A connection whose key is not given here is not opened, and its
+    /// sources' quotes are reported unchecked.
     #[serde(default)]
     pub keys: BTreeMap<String, PathBuf>,
     /// The venues' published history, read as `engine vote` reads it, for the second check of a quote the watcher's

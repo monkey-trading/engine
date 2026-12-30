@@ -45,6 +45,8 @@ pub(super) struct Fake {
     pub(super) ignores: Mutex<bool>,
     /// Whether every provider fails to answer a broadcast it takes all the same.
     pub(super) broadcast_fails: Mutex<bool>,
+    /// The reason every provider refuses a broadcast with, while one is named.
+    pub(super) refuses_broadcast: Mutex<Option<String>>,
     /// Each call sent: its target, its nonce and its input.
     pub(super) sent: Mutex<Vec<(Address, u64, Bytes)>>,
     /// The calls the agreed block counts, those sent before the poll.
@@ -76,6 +78,7 @@ impl Default for Fake {
             refuses: Mutex::new(false),
             ignores: Mutex::new(false),
             broadcast_fails: Mutex::new(false),
+            refuses_broadcast: Mutex::new(None),
             sent: Mutex::new(Vec::new()),
             mined: Mutex::new(0),
         }
@@ -244,6 +247,9 @@ impl AvailabilityChain for Fake {
     }
 
     async fn send(&self, raw: &Bytes) -> anyhow::Result<()> {
+        if let Some(reason) = self.refuses_broadcast.lock().unwrap().clone() {
+            return Err(anyhow::Error::new(crate::watch::availability::chain::BroadcastRefused(reason)));
+        }
         let TxEnvelope::Eip1559(signed) = TxEnvelope::decode_2718(&mut raw.as_ref())? else { anyhow::bail!("1559") };
         let (to, nonce, input) =
             (signed.tx().to.to().copied().expect("a call"), signed.tx().nonce(), signed.tx().input.clone());
