@@ -541,12 +541,13 @@ nothing and pauses nothing.
 
    - the member that holds the struck key;
    - every member that held an assignment of the current turn;
-   - every member whose standby key was vouched for under a struck epoch, directly or through other
-     standby keys.
+   - every member whose standby key has no root vouch and was vouched for only under struck epochs,
+     directly or through other standby keys.
 
-   When the struck epoch vouched for every member's standby key, no member is promotable. The
-   launch's first epoch did so. The call then reverts with `NoQualifiedPosition`, and you follow
-   step 5.
+   When every member's standby key rests only on the struck epoch, with no root vouch, no member is
+   promotable. The call then reverts with `NoQualifiedPosition`, and you follow step 5. The root
+   vouches that the timelock gives the members' keys prevent this in the first epoch, as
+   [Register your standby key](operator-candidate.md#register-your-standby-key) step 3 describes.
 
    When a member is promoted, it starts in process from its copy of the log. A strike retired a
    signing key, so the member cuts the copy back to the checkpoint that the promotion recorded, the
@@ -554,8 +555,8 @@ nothing and pauses nothing.
    custody cursor past it. Its first instruction records `ResumeAfterRollback`. Every market reopens
    through its pre-open window, and `GET /v1/notice` names the rollback.
 
-   Members whose standby key a struck epoch vouched for raise `standby_key_excluded`. Restart each
-   of them. The restart seals a new standby key. The member then asks for a vouch, and writes a new
+   Members whose standby key rests only on struck epochs, with no root vouch, raise
+   `standby_key_excluded`. Restart each of them. The restart seals a new standby key. The member then asks for a vouch, and writes a new
    registration for its candidate to send.
 
 5. **Recover through the timelock, with rotation off or no promotable member.** The timelock

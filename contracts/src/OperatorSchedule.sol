@@ -10,7 +10,7 @@ import {OperatorRegistry} from "./OperatorRegistry.sol";
 import {PromotionClock} from "./PromotionClock.sol";
 import {SeedReceiver} from "./SeedReceiver.sol";
 import {SeedSchedule} from "./SeedSchedule.sol";
-import {StandbyCheck, StandbyVouch} from "./StandbyCheck.sol";
+import {IStandbyVault, StandbyCheck, StandbyVouch} from "./StandbyCheck.sol";
 import {Vault} from "./Vault.sol";
 
 /// @title OperatorSchedule
@@ -162,8 +162,8 @@ contract OperatorSchedule is SeedSchedule, InputRecords {
 
     /// @notice A candidate's standby key pair, the address `key` and the ML-DSA-65 key whose PQ key id is
     /// `pqKeyId`, vouched for `release`, registered at `at`; `vouchedUnder` is the signer epoch that vouched for
-    /// it, directly or through the standby keys that vouched for it (`StandbyCheck.check`), kept beside the
-    /// key so `promotable` reads both at once.
+    /// its registration, directly or through the standby keys that vouched for it (`StandbyCheck.check`). The
+    /// vouches the key keeps, which decide whether it is promotable, are `StandbyCheck.vouchesOf`'s.
     struct Standby {
         address key;
         uint64 vouchedUnder;
@@ -418,7 +418,7 @@ contract OperatorSchedule is SeedSchedule, InputRecords {
         ) revert InvalidTakeWindow();
         takeWindow = takeWindow_;
         governanceRecord = new GovernanceRecord(registry_, logHeads_.vault());
-        standbyCheck = new StandbyCheck();
+        standbyCheck = new StandbyCheck(IStandbyVault(address(logHeads_.vault())));
         promotionClock = new PromotionClock();
         checkpoints = logHeads_.vault().checkpointStore();
     }
@@ -783,8 +783,8 @@ contract OperatorSchedule is SeedSchedule, InputRecords {
     }
 
     /// @notice Each candidate's standby key pair record, the address `key` and the ML-DSA-65 key whose PQ key id
-    /// is `pqKeyId`, vouched for `release`, registered at `at`, by the key of signer epoch `vouchedUnder` or through
-    /// keys it vouched for; zeros once a promotion has installed it.
+    /// is `pqKeyId`, vouched for `release`, registered at `at`, its registration vouched for by the key of signer
+    /// epoch `vouchedUnder` or through keys it vouched for; zeros once a promotion has installed it.
     function standbyOf(address candidate)
         external
         view
@@ -796,18 +796,17 @@ contract OperatorSchedule is SeedSchedule, InputRecords {
 
     /// @notice `candidate`'s standby key while a promotion may install it, zero otherwise: the
     /// candidate still runs the release the key was registered for, that release is still approved
-    /// for it, no promotion consumed the record, the key was never the vault's signer, and no strike
-    /// marked the signer epoch that vouched for it (`CheckpointStore.epochStruck`), so a struck key's vouches,
-    /// and the vouches of the keys it vouched for, install no signer.
+    /// for it, no promotion consumed the record, the key was never the vault's signer, and it keeps a root
+    /// vouch or a vouch whose signer epoch no strike marked (`StandbyCheck.excluded`), so a struck key's vouches,
+    /// and the vouches of the keys it vouched for, install no signer by themselves.
     function promotable(address candidate) public view returns (address key) {
         Standby storage record = standbys[candidate];
         key = record.key;
         if (key == address(0)) return key;
         bytes32 release = record.release;
-        if (
-            _releaseOf(candidate) != release || !_approved(candidate, release)
-                || checkpoints.standbyExcluded(key, record.vouchedUnder)
-        ) return address(0);
+        if (_releaseOf(candidate) != release || !_approved(candidate, release) || standbyCheck.excluded(key)) {
+            return address(0);
+        }
     }
 
     /// @notice Turn `turn`'s assignment at `position`, how many revisions it has and the latest, zeros when

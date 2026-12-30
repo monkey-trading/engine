@@ -2493,6 +2493,9 @@ runbook and the ones it links, is `release-staging.toml`'s, and in production `r
       - Each member's enclave seals a standby key, and pages `standby_unregistered` with its
         registration. Its candidate sends the registration, as
         [Register your standby key](operator-candidate.md#register-your-standby-key) describes.
+      - The timelock gives every member's standby key a root vouch in one batch, as step 3 of
+        [Register your standby key](operator-candidate.md#register-your-standby-key) describes. A
+        strike of the first epoch then still leaves the members promotable.
    9. Once the registry's epoch has ended, call its `closeEpoch()`. Closing the epoch adopts the
       three as a rotation set, which takes effect seven days later, the registry's notice with a
       finality margin of 0. Draw each turn from its draw deadline, as

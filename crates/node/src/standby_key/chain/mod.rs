@@ -16,6 +16,7 @@ use crate::liveness::chain::rotationStateCall;
 
 mod registration;
 pub(crate) mod strikes;
+pub(crate) mod vouches;
 mod vouching;
 pub(crate) use registration::{registered_release, registration_at, release_approved, release_owner};
 pub(crate) use strikes::excluded;
@@ -472,7 +473,7 @@ pub(crate) async fn carried_turn(
 /// `request` made at `block` under `operation`, its return decoded.
 /// Error cases:
 /// - the call fails, or its return does not decode
-async fn call<C: SolCall>(
+pub(crate) async fn call<C: SolCall>(
     block: &impl AgreedBlock,
     operation: &'static str,
     to: Address,

@@ -732,8 +732,9 @@ contract FaultProofStrikeTest is StrikeTest {
 
     /// @notice A strike's promotion completes within its reserve at the member limit, every member registered with the
     /// longest hostname and endpoint the registry takes and the one qualifying standby key the last the scan reaches,
-    /// every key before it refused at the dearest check, as a key the vault once installed: given the least gas that
-    /// passes the reserve check, the strike promotes that member.
+    /// every key before it refused at the dearest check: each key keeps `KEPT_VOUCHES` vouches, the last the only one
+    /// whose epoch no strike marked, and every key but that member's reads as one the vault once installed. Given the
+    /// least gas that passes the reserve check, the strike promotes that member.
     function test_aStrikesPromotionAtTheMemberLimitCompletesWithinItsReserve() public {
         _deployLiveness();
         store = vault.checkpointStore();
@@ -763,6 +764,7 @@ contract FaultProofStrikeTest is StrikeTest {
         schedule.promote();
         assertEq(vault.signerEpoch(), 2);
         LogHeads.HeadV2 memory head = _beat();
+        _keepEveryVouch(members);
         // Every key but the last member's the scan reaches reads as one the vault once installed, which it refuses
         // after every other check, so the scan reads every member in full before it finds the one it promotes.
         address late = _lastReached(members.length);
@@ -908,6 +910,7 @@ contract FaultProofStrikeTest is StrikeTest {
     /// @dev Cools every contract a strike and its promotion read, as a strike's own transaction finds them.
     function _coolStrike() internal {
         vm.cool(address(faultProof));
+        vm.cool(address(schedule.standbyCheck()));
         vm.cool(address(vault));
         vm.cool(address(store));
         vm.cool(address(schedule));

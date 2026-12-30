@@ -317,6 +317,9 @@ be elected or adopted into a rotation set.
    [Record the release's guest](deploy-and-rollback.md#record-the-releases-guest) describes. Without
    it, no checkpoint that the release signs can be proven in a replay dispute.
 
+   Add the root vouch of the candidate's standby key to the same batch when the key's address is
+   known, as step 3 of [Register your standby key](#register-your-standby-key) describes.
+
 10. Confirm that the candidate is eligible:
 
    ```shell
@@ -1419,11 +1422,44 @@ asks for a new vouch 10 minutes before the expiry.
    2. the `pq_key_id` that the file names;
    3. the release;
    4. the registration's time;
-   5. the signer epoch that vouched for the key.
+   5. the signer epoch that vouched for the key's registration.
 
    A strike is the vault's invalidation of a signer epoch's checkpoints, after a proof that the
-   epoch's signing key signed two conflicting records. A strike of the epoch that vouched for the key
-   makes the key unpromotable. The member then raises `standby_key_excluded`.
+   epoch's signing key signed two conflicting records. A key stays promotable while it keeps a root
+   vouch, or a vouch of an epoch that no strike has marked. A strike of every epoch that vouched for
+   a key with no root vouch makes it unpromotable. The member then raises `standby_key_excluded`.
+
+3. Have the timelock give the key a root vouch, which no strike marks. Use the pattern in
+   [Calling a contract through the timelock](reference.md#calling-a-contract-through-the-timelock)
+   with this target and data. The key's address is the `key` that `standby-registration.json`
+   names.
+
+   **Changes the live system.** The owner must approve this contract call.
+
+   ```shell
+   TARGET=$(cast call $SCHEDULE 'standbyCheck()(address)' --rpc-url $RPC)
+   DATA=$(cast calldata 'rootVouch(address)' <standby key>)
+   ```
+
+   The call may go in the batch of step 9 of [Stand for election](#stand-for-election), once the
+   key's address is known. Confirm the vouches that the key keeps:
+
+   ```shell
+   cast call $TARGET 'vouchesOf(address)(bool,uint64[])' <standby key> --rpc-url $RPC
+   ```
+
+   The command prints `true` for the root vouch, then the signer epochs that vouched for the key.
+
+   Without a root vouch, a strike of the epoch in force can leave no member promotable while every
+   member's key rests on that epoch alone. Withdrawals then stay paused until the timelock installs
+   the next signer. Each member's trading server raises `standby_keys_single_epoch` while that is
+   so.
+
+**Under each new signer epoch, the trading server has the key vouched for again.** It asks the new
+epoch's signing key for a vouch and sends `addVouch` to the schedule's standby check from the
+`[liveness]` caller account. The key keeps its earlier vouches, at most four, and its root vouch is
+never displaced. Keep the caller account funded: each such call takes about 1.7M gas, most of it the
+vouch's ML-DSA-65 check.
 
 **How to tell it is resolved.** `standby_unregistered` resolves once the key is promotable. A key
 that the schedule never took is kept across restarts, and sealing a new key removes the file.

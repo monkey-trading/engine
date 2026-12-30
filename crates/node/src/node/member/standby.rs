@@ -84,6 +84,14 @@ pub(crate) struct Standby {
     operator_keys: crate::standby::HeldKeys,
     /// The process's clock, which the member link and the standby certificate read.
     clock: Arc<dyn Clock>,
+    /// The liveness caller's account, with `[liveness]`, which sends the signer's vouches for the key (`revouch`).
+    sending: Option<Arc<Endpoint>>,
+    /// The signer epoch the last vouch for the key was sent under, and when (`revouch`).
+    revouched: Option<(u64, std::time::Instant)>,
+    /// Whether the member warned that it has no caller to send a vouch from.
+    unsent: bool,
+    /// The `standby_keys_single_epoch` episode.
+    single_epoch: revouch::SingleEpoch,
 }
 
 /// Whether a member runs the rule's standby side: rotation on, `[log_heads]`, EVM custody, sealing.
@@ -187,6 +195,12 @@ impl Standby {
             StandbyStart::Promoted { keys, promotion } => (keys, Some(promotion)),
         };
         let (keys, copy) = (Arc::new(keys), Copy::default());
+        let sending = match (&cfg.liveness, &cfg.checkpoints) {
+            (Some(liveness), Some(checkpoints)) => {
+                Some(Arc::new(Endpoint::new(checkpoints, liveness, cfg.custody.chain_id)?))
+            }
+            _ => None,
+        };
         let attestor = crate::node::keys::attestor_for(cfg.tee.provider, &crate::tee::clock::GuestClock::default())?;
         let tee = (cfg.tee.provider, cfg.tee.processor.clone(), cfg.tee.kds_base.clone());
         let quote = attestation::quote((keys.clone(), candidate, domain), tee, Arc::from(attestor), collateral);
@@ -215,6 +229,10 @@ impl Standby {
             sends,
             operator_keys,
             clock,
+            sending,
+            revouched: None,
+            unsent: false,
+            single_epoch: revouch::SingleEpoch::default(),
         };
         let samples = standby.samples.subscribe();
         standby.spawn(cfg, samples)?;
@@ -372,7 +390,9 @@ impl Standby {
     /// promotable and no written registration's vouch is still good: from `operator`'s API first,
     /// then from each member of the turn in effect's set on its handover endpoint. Quotes the vouch's request
     /// with `attestor` at `reached`, trusted time's lower bound, serving it on the member link only while the
-    /// link serves no attestation: the task beside the link quotes the one it serves (`attestation`).
+    /// link serves no attestation: the task beside the link quotes the one it serves (`attestation`). Once the key
+    /// is promotable, it sends the signer's vouch under each new signer epoch (`revouch`). First it watches the set's
+    /// keys for `standby_keys_single_epoch`.
     /// Error cases:
     /// - none: a failed read or vouch is retried at the next call
     pub(crate) async fn register(
@@ -382,6 +402,7 @@ impl Standby {
         reached: Millis,
         operator: Option<&Followed>,
     ) {
+        self.watch_single_epoch().await;
         let read: BoxFuture<'_, anyhow::Result<Option<AccountId>>> = Box::pin(async {
             let block = self.chain.latest().await?;
             promotable(&block, &self.domain, self.candidate).await
@@ -396,7 +417,7 @@ impl Standby {
                 }
                 // The operator takes this member's statuses on both halves of the key once it verifies the
                 // key's attestation, which the member link answers with from the task beside it.
-                return;
+                return self.revouch(quoting, attestor, reached, operator).await;
             }
             Ok(_) if self.excluded().await => return,
             Ok(_) => {}
@@ -465,4 +486,5 @@ pub(in crate::node::member) use keep::unauthenticated_tail;
 mod orphans;
 mod registration;
 pub(crate) mod renewal;
+mod revouch;
 mod vouching;

@@ -165,6 +165,31 @@ abstract contract LivenessTest is ScheduleTest {
         _nextSlot(5, 240);
     }
 
+    /// @dev Has each of `members`' standby keys keep `KEPT_VOUCHES` vouches, its registration's under epoch 1 and three
+    /// more, and has the store read every epoch but the last as struck, so each exclusion check reads them all.
+    function _keepEveryVouch(address[] memory members) internal {
+        uint64[3] memory later = [uint64(100), 101, 102];
+        for (uint256 e; e < 3; ++e) {
+            vm.mockCall(address(vault), abi.encodeWithSignature("signerEpoch()"), abi.encode(later[e]));
+            for (uint256 i = 0; i < members.length; ++i) {
+                (address key,,,,) = schedule.standbyOf(members[i]);
+                if (key == address(0) || schedule.promotable(members[i]) != key) continue;
+                uint64 expiry = uint64(block.timestamp + 1 days);
+                Vouch memory vouch =
+                    _vouch(_signerKey(), members[i], key, registry.candidateOf(members[i]).release, 2, expiry);
+                schedule.standbyCheck().addVouch(members[i], 2, expiry, vouch.signature, vouch.pqSignature);
+            }
+        }
+        vm.clearMockedCalls();
+        for (uint64 epoch = 1; epoch <= 101; epoch = epoch == 1 ? 100 : epoch + 1) {
+            vm.mockCall(
+                address(vault.checkpointStore()),
+                abi.encodeWithSignature("epochStruck(uint64)", epoch),
+                abi.encode(true)
+            );
+        }
+    }
+
     /// @dev The private key of the vault's current signer.
     function _signerKey() internal view returns (uint256) {
         return privateKeyOf[vault.checkpointSigner()];

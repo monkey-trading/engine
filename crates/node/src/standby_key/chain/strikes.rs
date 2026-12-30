@@ -8,18 +8,16 @@ use engine_core::types::AccountId;
 
 use super::{AgreedBlock, StandbyChain, StandbyDomain, call, checkpointEpochAtCall, struckEpochCall};
 
-// As the schedule and the store declare them from strikes on: a schedule from before returns four words, and a store
-// from before has no `standbyExcluded`.
+// As the schedule declares it from strikes on: a schedule from before returns four words.
 sol! {
     function standbyOf(address candidate)
         external view returns (address key, bytes32 pqKeyId, bytes32 release, uint64 at, uint64 vouchedUnder);
-    function standbyExcluded(address key, uint64 vouchedUnder) external view returns (bool);
 }
 
-/// Whether the schedule holds `key` as `candidate`'s standby key but never promotes it, because a struck signer epoch
-/// vouched for it, directly or through keys it vouched for, or the key was once the vault's signer
-/// (`CheckpointStore.standbyExcluded`), at the latest agreed block. The schedule never registers the key again. False
-/// on contracts deployed before strikes, which record no vouching epoch.
+/// Whether the schedule holds `key` as `candidate`'s standby key but never promotes it, at the latest agreed block:
+/// the key was once the vault's signer, or a strike marked the epoch of every vouch it keeps and it has no root vouch
+/// (`StandbyCheck.excluded`). The schedule never registers the key again, and its check takes no further vouch for it.
+/// False on contracts deployed before kept vouches, whose check answers no `excluded`.
 /// Error cases:
 /// - a read fails for another reason than such contracts
 pub(crate) async fn excluded(
@@ -35,10 +33,9 @@ pub(crate) async fn excluded(
     if record.key != Address::from(key.0) {
         return Ok(false);
     }
-    let store = crate::checkpoints::store::address(AccountId(domain.vault.0.0));
-    let call = standbyExcludedCall { key: record.key, vouchedUnder: record.vouchedUnder };
-    match block.call("standby_excluded", store, call.abi_encode().into()).await {
-        Ok(out) => Ok(standbyExcludedCall::abi_decode_returns(&out)?),
+    let check = super::vouches::check_address(&block, domain).await?;
+    match super::vouches::check_excludes(&block, check, record.key).await {
+        Ok(excluded) => Ok(excluded),
         Err(e) if format!("{e:#}").contains("revert") => Ok(false),
         Err(e) => Err(e),
     }
