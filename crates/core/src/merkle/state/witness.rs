@@ -99,7 +99,8 @@ impl Engine {
     }
 
     /// The writes a root takes for `touched`, with the remaining-state leaf, from `V119` the custody state leaf, and
-    /// the notes' market leaf.
+    /// the notes' market leaf. In protocol version `V123` and later, they include each part with a leaf of its own that
+    /// the witness gives.
     fn witness_writes(&self, touched: &Touched) -> Vec<(B256, Option<B256>)> {
         let mut updates: Vec<LeafUpdate> = self.leaf_updates(touched);
         updates.push(LeafUpdate::hashed(globals_key(), Some(json_hash(&self.globals()))));
@@ -107,6 +108,7 @@ impl Engine {
             updates.push(LeafUpdate::hashed(custody_state_key(), Some(hash)));
         }
         updates.extend(self.notes_market_update());
+        updates.extend(self.lodged_updates(&self.lodged_held).0);
         updates.into_iter().map(|update| (update.key, update.value_hash)).collect()
     }
 

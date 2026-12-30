@@ -3,6 +3,7 @@
 //! move, none once it has run. The bounds test reads the shape the leaf takes once they have all moved.
 
 mod books;
+mod lodged;
 
 use std::collections::BTreeMap;
 
@@ -11,13 +12,15 @@ use serde::{Serialize, Serializer};
 use crate::election::{Election, InstalledOperator, OperatorElection, SeatedCandidate};
 use crate::engine::Engine;
 use crate::governance::{Governance, GovernanceConfig, MarketBaseline, ParamsBaseline, PendingChange, Restriction};
-use crate::merkle::Relaid;
+use crate::lodged::Lodged;
+use crate::merkle::{Lodging, Relaid};
 use crate::operator_faults::{FaultProofConfig, OperatorFaults};
 use crate::protocol::ProtocolVersion;
 use crate::turns::{DailyTurns, RotationSet, TakenTurn, TurnAssignment};
 use crate::types::{AccountId, MarketId, Millis};
 
 pub(super) use books::{BinaryBookRest, OperatorBoundsRest, StakingRest};
+pub(super) use lodged::{CeilingRest, Keyed, ParamsRest};
 
 /// A part of the remaining state: whole before `V114`, its rest from it.
 pub(super) struct Part<'a, Whole, Rest> {
@@ -77,16 +80,18 @@ pub(super) struct GovernanceRest<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "bounds", schemars(skip))]
     pending: Vec<&'a PendingChange>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    restrictions: &'a BTreeMap<u64, Restriction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "bounds", schemars(skip))]
+    restrictions: Option<&'a Lodged<BTreeMap<u64, Restriction>>>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     turns_drawn: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     turns_from: Option<Millis>,
     #[serde(skip_serializing_if = "Option::is_none")]
     params_baseline: &'a Option<ParamsBaseline>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    market_baselines: &'a BTreeMap<MarketId, MarketBaseline>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "bounds", schemars(skip))]
+    market_baselines: Option<&'a Lodged<BTreeMap<MarketId, MarketBaseline>>>,
 }
 
 /// The fault proof record but for the penalised members moved.
@@ -220,19 +225,19 @@ impl Engine {
         let rest = GovernanceRest {
             config: &whole.config,
             pending: self.unmoved(whole.pending.iter(), |change| Relaid::Pending(change.proposal)).collect(),
-            restrictions: &whole.restrictions,
+            restrictions: self.unlodged(&whole.restrictions, Lodging::Restrictions, BTreeMap::is_empty),
             turns_drawn: whole.turns_drawn,
             turns_from: whole.turns_from,
             params_baseline: &whole.params_baseline,
-            market_baselines: &whole.market_baselines,
+            market_baselines: self.unlodged(&whole.market_baselines, Lodging::MarketBaselines, BTreeMap::is_empty),
         };
         let empty = rest.config.is_none()
             && rest.pending.is_empty()
-            && rest.restrictions.is_empty()
+            && rest.restrictions.is_none()
             && !rest.turns_drawn
             && rest.turns_from.is_none()
             && rest.params_baseline.is_none()
-            && rest.market_baselines.is_empty();
+            && rest.market_baselines.is_none();
         Part { form: Form::Rest(rest), empty }
     }
 }

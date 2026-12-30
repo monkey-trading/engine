@@ -6,7 +6,7 @@ use crate::awards::MAX_ADVISORY_CHARS;
 use crate::benchmark::MAX_BENCHMARK_RATES;
 use crate::binary::MIN_SET_INTERVAL_MS;
 use crate::binary::{MAX_LISTED, MAX_UNDERLYINGS};
-use crate::bounds::walk::Bound::{self, Command, Entries, Items, Leaves, Total};
+use crate::bounds::walk::Bound::{self, Command, Entries, Items, Leaves};
 use crate::bounds::walk::Table;
 use crate::bounds::{
     MAX_BENCHMARK_NAME_BYTES, MAX_BENCHMARK_NAMES, MAX_BINARY_EXPIRIES, MAX_CLOSED_DATES, MAX_CONTRACT_CODE_BYTES,
@@ -84,18 +84,20 @@ const fn key(bytes: usize) -> usize {
 }
 
 /// The option surfaces, by underlying and expiry: one for each expiry a listed series has, so at most the series the
-/// option bounds let be listed, which take no close-spread ceiling (`Engine::check_option_listing`).
-const OPTION_SURFACES: &[Bound] = &[
-    Entries { most: MAX_SERIES_LIMIT as usize, key: KEY_U32 },
-    Total { most: MAX_SERIES_LIMIT as usize, key: KEY_U64 },
-];
+/// option bounds let be listed, which take no close-spread ceiling (`Engine::check_option_listing`). In protocol
+/// version `V123` and later, each underlying's surfaces are a leaf of their own (`merkle::Lodging`). One underlying may
+/// hold them all.
+const OPTION_SURFACES: &[Bound] = &[Leaves { key: KEY_U32 }, Entries { most: MAX_SERIES_LIMIT as usize, key: KEY_U64 }];
 
-/// An underlying's settlement windows: by expiry time, at most the strikes listed in all, and by kind.
-const BINARY_WINDOWS: &[Bound] = &[
-    Entries { most: MAX_UNDERLYINGS, key: KEY_U32 },
-    Total { most: MAX_LISTED, key: KEY_U64 },
-    Entries { most: 2, key: 8 },
-];
+/// The underlyings that the remaining-state leaf lists for their option surfaces. Each is the underlying of a listed
+/// series, so there are at most as many as the markets listed.
+const OPTION_UNDERLYINGS: &[Bound] = &[Entries { most: MAX_LISTED_MARKETS, key: KEY_U32 }];
+
+/// An underlying's settlement windows: by expiry time, at most the strikes listed in all, and by kind. In protocol
+/// version `V123` and later, each underlying's windows are a leaf of their own (`merkle::Lodging`). One underlying may
+/// hold them all.
+const BINARY_WINDOWS: &[Bound] =
+    &[Leaves { key: KEY_U32 }, Entries { most: MAX_LISTED, key: KEY_U64 }, Entries { most: 2, key: 8 }];
 
 /// An underlying's listing horizons, by expiry kind.
 const BINARY_HORIZONS: &[Bound] = &[Entries { most: MAX_UNDERLYINGS, key: KEY_U32 }, Entries { most: 2, key: 8 }];
@@ -194,20 +196,13 @@ const TABLE: &[((&str, &str), &[Bound])] = &[
     // The benchmarks: at most `MAX_BENCHMARK_NAMES` names in all.
     (("Engine", "benchmarks"), &[Entries { most: MAX_BENCHMARK_NAMES, key: key(MAX_BENCHMARK_NAME_BYTES) }]),
     (("Globals", "benchmarks"), &[Entries { most: MAX_BENCHMARK_NAMES, key: key(MAX_BENCHMARK_NAME_BYTES) }]),
+    // In protocol version `V123` and later, each benchmark's rates are a leaf of their own (`merkle::Lodging`). One
+    // benchmark may hold them all, and the remaining-state leaf lists each benchmark.
     (
         ("Engine", "benchmark_history"),
-        &[
-            Entries { most: MAX_BENCHMARK_NAMES, key: key(MAX_BENCHMARK_NAME_BYTES) },
-            Total { most: MAX_BENCHMARK_RATES, key: KEY_DATE },
-        ],
+        &[Leaves { key: key(MAX_BENCHMARK_NAME_BYTES) }, Entries { most: MAX_BENCHMARK_RATES, key: KEY_DATE }],
     ),
-    (
-        ("Globals", "benchmark_history"),
-        &[
-            Entries { most: MAX_BENCHMARK_NAMES, key: key(MAX_BENCHMARK_NAME_BYTES) },
-            Total { most: MAX_BENCHMARK_RATES, key: KEY_DATE },
-        ],
-    ),
+    (("Globals", "benchmark_history"), &[Entries { most: MAX_BENCHMARK_NAMES, key: key(MAX_BENCHMARK_NAME_BYTES) }]),
     (("BenchmarkRate", "benchmark"), &[Bound::Bytes(MAX_BENCHMARK_NAME_BYTES)]),
     (("FinancingSpec", "benchmark"), &[Bound::Bytes(MAX_BENCHMARK_NAME_BYTES)]),
     // A listing.
@@ -247,8 +242,13 @@ const TABLE: &[((&str, &str), &[Bound])] = &[
     (("SetCounts", "market_ids"), &[Items(MAX_LISTED_MARKETS + MAX_LISTED + MAX_SERIES_LIMIT as usize)]),
     (("TrailPeaks", "highs"), &[Entries { most: MAX_PEAKS_PER_SIDE, key: KEY_U64 }]),
     (("TrailPeaks", "lows"), &[Entries { most: MAX_PEAKS_PER_SIDE, key: KEY_U64 }]),
-    // The parameters.
+    // A benchmark's part with a leaf of its own, by the benchmark's name.
+    (("Lodging", "history"), &[Bound::Bytes(MAX_BENCHMARK_NAME_BYTES)]),
+    // The parameters, and the remaining-state leaf's view of them in protocol version `V123` and later.
     (("ProtocolParams", "stress_levels"), &[Items(MAX_STRESS_LEVELS)]),
+    (("ParamsRest", "stress_levels"), &[Items(MAX_STRESS_LEVELS)]),
+    (("ParamsRest", "profit_fee_curve"), &[Items(MAX_CURVE_POINTS)]),
+    (("ParamsRest", "volume_tiers"), &[Items(MAX_VOLUME_TIERS)]),
     (("ProtocolParams", "profit_fee_curve"), &[Items(MAX_CURVE_POINTS)]),
     (("ProtocolParams", "volume_tiers"), &[Items(MAX_VOLUME_TIERS)]),
     (("ToxicityParams", "tiers"), &[Items(MAX_TOXICITY_TIERS)]),
@@ -284,10 +284,8 @@ const TABLE: &[((&str, &str), &[Bound])] = &[
     (("Engine", "close_spread_ceilings"), &[Entries { most: MAX_LISTED_MARKETS, key: KEY_U32 }]),
     (("Globals", "close_spread_ceilings"), &[Entries { most: MAX_LISTED_MARKETS, key: KEY_U32 }]),
     (("Governance", "restrictions"), &[Entries { most: MAX_RESTRICTIONS, key: KEY_U64 }]),
-    (("GovernanceRest", "restrictions"), &[Entries { most: MAX_RESTRICTIONS, key: KEY_U64 }]),
     // A baseline for each market a restriction names.
     (("Governance", "market_baselines"), &[Entries { most: MAX_RESTRICTIONS, key: KEY_U32 }]),
-    (("GovernanceRest", "market_baselines"), &[Entries { most: MAX_RESTRICTIONS, key: KEY_U32 }]),
     (("ParamsBaseline", "floor_shares"), &[Entries { most: MAX_GRID_GROUPS, key: key(MAX_GROUP_NAME_BYTES) }]),
     (("Limit", "floor_shares"), &[Entries { most: MAX_GRID_GROUPS, key: key(MAX_GROUP_NAME_BYTES) }]),
     (("Limit", "margin_tiers"), &[Items(MAX_MARGIN_BANDS)]),
@@ -313,7 +311,7 @@ const TABLE: &[((&str, &str), &[Bound])] = &[
     (("Command", "command_bytes"), &[Bound::Bytes(2 + 2 * MAX_PROPOSAL_BYTES)]),
     (("BinaryUnderlying", "hour_factor_bps"), &[Items(MAX_HOUR_FACTORS)]),
     (("Engine", "options"), OPTION_SURFACES),
-    (("Globals", "options"), OPTION_SURFACES),
+    (("Globals", "options"), OPTION_UNDERLYINGS),
     (("HouseLoss", "slots"), &[Items(MAX_SLOTS)]),
     (("HouseLoss", "unpriced_dividends"), &[Entries { most: MAX_LISTED_MARKETS, key: KEY_U32 }]),
     (("StressState", "move_window"), &[Items(MAX_MOVE_BUCKETS)]),
@@ -322,10 +320,10 @@ const TABLE: &[((&str, &str), &[Bound])] = &[
     // From `V114` at most `MAX_UNDERLYINGS` underlyings hold binary state: those the parameters name and those of the
     // series listed, which list only for the parameters' (`Engine::check_binary_underlyings`).
     (("BinaryBook", "windows"), BINARY_WINDOWS),
-    (("BinaryBookRest", "windows"), BINARY_WINDOWS),
+    (("BinaryBookRest", "windows"), &[Entries { most: MAX_UNDERLYINGS, key: KEY_U32 }]),
     (("BinaryBook", "listed_until"), BINARY_HORIZONS),
     (("BinaryBookRest", "listed_until"), BINARY_HORIZONS),
-    (("BinaryBook", "levels"), &[Entries { most: MAX_UNDERLYINGS, key: KEY_U32 }]),
+    (("BinaryBook", "levels"), &[Leaves { key: KEY_U32 }]),
     (("BinaryBookRest", "levels"), &[Entries { most: MAX_UNDERLYINGS, key: KEY_U32 }]),
     (("BinaryBook", "week_steps"), &[Entries { most: MAX_UNDERLYINGS, key: KEY_U32 }]),
     (("BinaryBookRest", "week_steps"), &[Entries { most: MAX_UNDERLYINGS, key: KEY_U32 }]),

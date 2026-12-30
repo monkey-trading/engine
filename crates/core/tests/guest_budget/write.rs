@@ -67,6 +67,17 @@ fn first_unit(whole: &mut Engine, input: &CommandInput, ts: Millis, extra: [Vec<
     let (witness, _) = Builder::new(whole)
         .prove(&init(), input, lists, keep)
         .unwrap_or_else(|e| panic!("seq {seq}: the witness: {e}"));
+    let encoded = witness.encode();
+    // The witness's encoding holds its header, the engine's state and its markets, each after its length as a
+    // little-endian `u64`. The part of the tree comes after them and runs to the end.
+    let length = |at: usize| u64::from_le_bytes(encoded[at..at + 8].try_into().expect("a length")) as usize;
+    let header = length(0);
+    let (engine, markets) = (length(8 + header), length(16 + header + length(8 + header)));
+    println!(
+        "GUEST witness state_bytes={engine} markets_bytes={markets} part_bytes={} lodged_left={}",
+        encoded.len() - 24 - header - engine - markets,
+        witness.lodged_left().len()
+    );
     let bytes = GuestInput::new(Binding::default(), &witness, input).encode();
     let statement = run(&bytes).unwrap_or_else(|e| panic!("seq {seq}: the guest refuses its input: {e}"));
     (bytes, statement)

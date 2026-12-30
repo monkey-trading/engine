@@ -731,4 +731,16 @@ pub enum ProtocolVersion {
     /// listed before it takes a quote from any source until a relisting names them; only a listing notice or a vote
     /// changes them, never back to none, and a relisting drops the quotes held from a source it leaves out.
     V122,
+    /// The largest parts of the remaining state have leaves of their own (`merkle::lodged`). A micro-step's witness gives
+    /// each part only to a step that reads it. The parts are:
+    ///
+    /// - the parameters' binary terms and offset grid;
+    /// - the pending parameter notice and the launch offset grid;
+    /// - the listing that a waiting ceiling adoption binds;
+    /// - the restrictions that apply and their markets' baselines;
+    /// - each underlying's option surfaces, binary settlement windows and binary volatility level;
+    /// - each benchmark's dated rates.
+    ///
+    /// The activation moves the parts one a unit. Nothing that a command does or emits changes.
+    V123,
 }

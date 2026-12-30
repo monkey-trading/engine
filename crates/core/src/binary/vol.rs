@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::VolLevel;
 use crate::engine::Engine;
+use crate::lodged::Lodged;
 use crate::protocol::ProtocolVersion;
 use crate::types::MarketId;
 
@@ -28,8 +29,9 @@ impl Engine {
             return Err(format!("a binary volatility level needs protocol {:?}", ProtocolVersion::V107));
         }
         let terms = self.binary_model(change.underlying).ok_or("no binaries are named or listed on this underlying")?;
-        let level = VolLevel::set(self.binaries.levels.get(&change.underlying), terms, change.level_bps, self.now)?;
-        self.binaries.levels.insert(change.underlying, level);
+        let held = self.binaries.levels.get(&change.underlying).map(|level| &**level);
+        let level = VolLevel::set(held, terms, change.level_bps, self.now)?;
+        self.binaries.levels.insert(change.underlying, Lodged::new(level));
         self.mark_binaries(change.underlying);
         Ok(())
     }

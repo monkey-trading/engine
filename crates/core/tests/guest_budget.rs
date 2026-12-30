@@ -5,14 +5,19 @@
 //! - `fixed/`: the worst fixed part. Every witness carries every committed market's market and markout-spread leaves
 //!   and the remaining-state leaf, so a state with the most markets listed at every size cap, a pending listing notice
 //!   and binary strikes up to the engine's cap prices the part of a step that no unit can avoid. The input is a
-//!   `Tick`'s first unit, which reads next to nothing else.
+//!   `Tick`'s first unit, which reads next to nothing else. Each part of the remaining state that has a leaf of its own
+//!   in protocol version `V123` and later is filled to its caps (`filled`).
 //! - `families/`: the same state with two genuine families, each an owner and its sub-accounts, every account holding
 //!   positions in every market and bets, its volume tier's order slots taken by levels on up to half and resting orders
 //!   on the rest, and a unit whose two lists name one family each, on top of the fixed part. The guest does not bound
 //!   a posted list's length, so the dispute game's bound on it sets the worst pair of lists, which this input stands
 //!   for until it is set.
+//! - `scales/`: the fixed part with the parts filled to a quarter, a half, all and twice their caps, each under
+//!   `V123` and under `V122`, in which the remaining-state leaf holds the parts. The script runs these inputs for their
+//!   cycles and proves none of them.
 //! - `active/<case>/`: the first unit and the unit that reads the most entries of each kind, of an order, a crash that
-//!   closes an account out and a rollover, on the same state, for an account that holds a position in every market.
+//!   closes an account out and a rollover, for an account that holds a position in every market. They run on the state
+//!   before the fill, since their units read the parts and the fill writes values that no command sets.
 //! - `kinds/<case>/`: the first unit of each kind of micro-step, and the unit of each kind that reads the most entries,
 //!   of commands that reach the costly phases, on the launch book of `GUEST_BUDGET_ACCOUNTS` accounts (100,000 by
 //!   default).
@@ -23,10 +28,14 @@
 
 mod common;
 
+use engine_core::protocol::ProtocolVersion;
+
 #[path = "guest_budget/active.rs"]
 mod active;
 #[path = "guest_budget/families.rs"]
 mod families;
+#[path = "guest_budget/filled.rs"]
+mod filled;
 #[path = "guest_budget/kinds.rs"]
 mod kinds;
 #[path = "guest_budget/state.rs"]
@@ -34,14 +43,26 @@ mod state;
 #[path = "guest_budget/write.rs"]
 mod write;
 
-/// The fixed part's input, then the same state's two families', a family a list, on top of the state.
+/// Writes the fixed part's input and the same state's input with two families, one family a list. Both states hold
+/// every part that has a leaf of its own filled to its caps. It then writes the fixed part at each multiple of the caps'
+/// entries, and the active units on the state before the fill.
 #[test]
 #[ignore = "writes the guest's budget inputs: run through scripts/guest-budget.sh"]
 fn the_worst_fixed_part_and_a_pair_of_families() {
     let mut state = state::build();
-    write::tick_input(&mut state.h, "fixed", "tick", Default::default());
     let [first, second] = families::add(&mut state);
+    let built = common::witness::copy(&state.h.engine);
+    state.h.engine = filled::filled(&built, 100, ProtocolVersion::LATEST);
+    write::tick_input(&mut state.h, "fixed", "tick", Default::default());
     write::tick_input(&mut state.h, "families", "tick", [first.list(), second.list()]);
+    for per_cent in [25, 50, 100, 200] {
+        for version in [ProtocolVersion::LATEST, ProtocolVersion::V122] {
+            state.h.engine = filled::filled(&built, per_cent, version);
+            let name = format!("{}-{per_cent}", format!("{version:?}").to_lowercase());
+            write::tick_input(&mut state.h, "scales", &name, Default::default());
+        }
+    }
+    state.h.engine = built;
     active::write_all(&mut state, &first);
 }
 

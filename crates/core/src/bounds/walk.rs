@@ -14,9 +14,6 @@ pub(super) enum Bound {
     Items(usize),
     /// A map of at most `most` entries, each key at most `key` bytes as written.
     Entries { most: usize, key: usize },
-    /// A map nested in a map, of at most `most` entries across all of the outer map's values together, each key at
-    /// most `key` bytes as written.
-    Total { most: usize, key: usize },
     /// A map or set whose every entry is a leaf of its own, each key at most `key` bytes as written; any number of
     /// them, none counted in the encoding that holds them.
     Leaves { key: usize },
@@ -235,14 +232,6 @@ impl Walker<'_> {
         let Some(value) = values.first() else { return size };
         let entry_path = format!("{path}/*");
         match bounds.first() {
-            // Inner maps sharing one total: each outer entry's key and empty map, and the total's entries once.
-            Some(Bound::Entries { most, key }) if matches!(bounds.get(1), Some(Bound::Total { .. })) => {
-                let Some(Bound::Total { most: total, key: inner_key }) = bounds.get(1) else { unreachable!() };
-                let inner = node_values(value)
-                    .first()
-                    .map_or(0, |inner| self.size(inner, &format!("{entry_path}/*"), owner, &bounds[2..]));
-                size + *most as u64 * (*key as u64 + 4) + *total as u64 * (*inner_key as u64 + inner + 2)
-            }
             Some(Bound::Entries { most, key }) => {
                 let value = self.size(value, &entry_path, owner, &bounds[1..]);
                 size + *most as u64 * (*key as u64 + value + 2)
@@ -287,15 +276,6 @@ impl Walker<'_> {
     fn gap(&mut self, path: &str, what: &str) {
         self.found.gaps.insert(format!("{path} {what}"));
     }
-}
-
-/// The schemas of a map node's values: its additional properties' and each pattern's.
-fn node_values(node: &Value) -> Vec<&Value> {
-    node.get("additionalProperties")
-        .filter(|value| value.is_object())
-        .into_iter()
-        .chain(node.get("patternProperties").and_then(Value::as_object).into_iter().flat_map(|map| map.values()))
-        .collect()
 }
 
 /// The variant an internally tagged enum's branch names: its one field whose shape is a constant string.

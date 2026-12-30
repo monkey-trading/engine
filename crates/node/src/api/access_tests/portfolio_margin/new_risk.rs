@@ -35,7 +35,7 @@ fn genesis() -> Genesis {
         max_floor_share_bps: 10_000,
         members: vec![member(BTC, "1"), member(ETH, "1.25")],
     };
-    genesis.params.portfolio_grid = PortfolioGrid { groups: vec![crypto] };
+    genesis.params.portfolio_grid = PortfolioGrid { groups: vec![crypto] }.into();
     for market in genesis.markets.iter_mut().filter(|market| [BTC, ETH].contains(&market.id)) {
         market.margin_tiers = vec![Tier { up_to: None, bps: 250 }];
     }

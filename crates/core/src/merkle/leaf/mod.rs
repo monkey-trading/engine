@@ -230,7 +230,7 @@ pub fn position_hash(position: &Position) -> B256 {
 }
 
 /// The key of the leaf holding the engine's remaining state.
-pub(crate) fn globals_key() -> B256 {
+pub fn globals_key() -> B256 {
     keccak(&[&[GLOBALS]])
 }
 

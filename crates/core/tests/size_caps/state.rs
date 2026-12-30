@@ -123,6 +123,6 @@ fn noticed(h: &mut Harness, binaries: BinaryParams, at: Millis) -> Vec<Event> {
         ParamsNotice { binaries: Some(Box::new(binaries.clone())), effective_at: at, ..ParamsNotice::default() };
     h.operator_admin(AdminCommand::AnnounceParams(notice));
     h.advance_to(at);
-    let named = ProtocolParams { binaries: Some(binaries), ..h.engine.params().unwrap().clone() };
+    let named = ProtocolParams { binaries: Some(binaries).into(), ..h.engine.params().unwrap().clone() };
     h.operate(AdminCommand::SetParams(named))
 }

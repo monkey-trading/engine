@@ -6,7 +6,9 @@
 //! sub-accounts derived from the factory, each with every leaf keyed by it given or proven absent, and its orders,
 //! markouts and bets complete against its count leaf (`merkle::counts`); every committed market's leaves; the
 //! remaining-state leaf, whose committed sizes stand for the members of each set the witness leaves out
-//! (`merkle::SetCounts`); every holder of each corporate action whose holders the unit reads as a group, against the
+//! (`merkle::SetCounts`); in protocol version `V123` and later, each of the largest parts of the remaining state that
+//! the unit reads, each in a leaf of its own (`merkle::Lodging`), the others left out so that a read of one ends the
+//! step (`Missing::Lodged`); every holder of each corporate action whose holders the unit reads as a group, against the
 //! count the action's leaf holds, and each holding a walk of them reaches (`corporate::holdings`); the weight a MONKEY
 //! period close's allocation unit takes, proven against the accumulator its continuation holds (`weight`); the parts
 //! of the trees of the accounts a command's fills touched that the unit reads, proven against the roots its
@@ -62,7 +64,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::engine::{Markout, SequenceError};
 use crate::machine::{Claim, CommandInput, Continuation, Horizon, Standing, StepError, UnitReport};
-use crate::merkle::{ExitTerms, SetCounts};
+use crate::merkle::{ExitTerms, Lodging, SetCounts};
 use crate::types::{AccountId, MarketId};
 
 /// The engine's keyed collections, by their fields in its encoding, whose members `Witness::members` lists.
@@ -122,7 +124,7 @@ pub struct Witness {
 /// What a witness gives beside the engine's encoding. It gives the committed size of each set, which stands for the
 /// members that the witness leaves out. It gives the pending markouts at their indices and the markets whose
 /// trailing-stop peaks it gives. It also gives the weight that a period close's allocation unit reads, the parts of the
-/// touched accounts' trees the unit reads, and the exit terms.
+/// touched accounts' trees the unit reads, the exit terms, and the parts with leaves of their own that it leaves out.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Given {
@@ -137,6 +139,10 @@ pub(crate) struct Given {
     /// (`terms`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) terms: Option<ExitTerms>,
+    /// In protocol version `V123` and later, the parts with leaves of their own that the witness leaves out
+    /// (`merkle::Lodging`).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) lodged_left: BTreeSet<Lodging>,
 }
 
 /// What a witness encodes before the engine and the part.
@@ -270,6 +276,11 @@ impl Witness {
         &self.part
     }
 
+    /// Returns the parts with leaves of their own that the witness leaves out (`merkle::Lodging`).
+    pub fn lodged_left(&self) -> &BTreeSet<Lodging> {
+        &self.given.lodged_left
+    }
+
     /// The witness with the entry at `path` in its engine's encoding left out: a map's entry by its key, or a set's
     /// value, below the engine's fields, as `["accounts", "0x…", "orders", "7"]`; or with the market `["markets", id]`
     /// or the pending markout `["markouts", index]` left out. For the tests that drop each member of a set a unit reads.
@@ -302,6 +313,18 @@ impl Witness {
             witness.engine = serde_json::to_vec(&engine).expect("a value encodes");
             witness
         })
+    }
+
+    /// Returns the witness with its engine's encoding changed by `change` and its set of parts left out replaced by
+    /// `left`, or `None` when the encoding does not decode as JSON. The tests that forge a part use it.
+    #[doc(hidden)]
+    pub fn forged(&self, change: impl FnOnce(&mut serde_json::Value), left: BTreeSet<Lodging>) -> Option<Witness> {
+        let mut engine: serde_json::Value = serde_json::from_slice(&self.engine).ok()?;
+        change(&mut engine);
+        let mut witness = self.clone();
+        witness.engine = serde_json::to_vec(&engine).expect("a value encodes");
+        witness.given.lodged_left = left;
+        Some(witness)
     }
 
     /// The witness with the market `id` it gives changed by `change`, its leaf's fields and JSON written from the market

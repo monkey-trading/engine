@@ -20,6 +20,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
+use crate::lodged::Lodged;
 use crate::types::{MarketId, Millis};
 
 pub(crate) use bounds::spend_options_notice;
@@ -165,10 +166,11 @@ pub struct SurfaceChange {
     pub curvature: Fixed,
 }
 
-/// The surfaces in force, by underlying and expiry.
+/// The surfaces in force, by underlying and expiry. In protocol version `V123` and later, each underlying's surfaces
+/// have a leaf of their own (`merkle::Lodging`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
-pub struct Surfaces(BTreeMap<MarketId, BTreeMap<Millis, OptionSurface>>);
+pub struct Surfaces(BTreeMap<MarketId, Lodged<BTreeMap<Millis, OptionSurface>>>);
 
 impl Surfaces {
     /// Whether none is set, as before `V104`; left out of the state's encoding then.
@@ -183,6 +185,17 @@ impl Surfaces {
 
     pub(crate) fn set(&mut self, underlying: MarketId, expiry_ms: Millis, surface: OptionSurface) {
         self.0.entry(underlying).or_default().insert(expiry_ms, surface);
+    }
+
+    /// Returns each underlying's surfaces. Each underlying's surfaces have a leaf of their own.
+    pub(crate) fn lodged(&self) -> &BTreeMap<MarketId, Lodged<BTreeMap<Millis, OptionSurface>>> {
+        &self.0
+    }
+
+    /// Returns each underlying's surfaces for change, so that a micro-step's witness can leave some out or note their
+    /// reads.
+    pub(crate) fn lodged_mut(&mut self) -> &mut BTreeMap<MarketId, Lodged<BTreeMap<Millis, OptionSurface>>> {
+        &mut self.0
     }
 
     /// Drops `underlying`'s surfaces whose expiry is at or before `now`, which nothing reads again.

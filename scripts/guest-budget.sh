@@ -5,7 +5,11 @@
 #   1. builds the guest and its host tool (`scripts/build-guest.sh`, `scripts/build-guest-host.sh`);
 #   2. writes the inputs with engine-core's ignored `guest_budget` tests, in release:
 #      - `fixed/`, the worst fixed part, a `Tick`'s first unit on a state with 256 markets at every size cap, a pending
-#        notice on each, and binary strikes up to the engine's cap, which every witness carries;
+#        notice on each, and binary strikes up to the engine's cap, which every witness carries. Each part of the
+#        remaining state that has a leaf of its own is filled to its caps;
+#      - `scales/`, the same unit with those parts at a quarter, a half, all and twice the entries their caps allow,
+#        under the latest version and under `V122`, whose remaining-state leaf holds them. These inputs are executed and
+#        never proved;
 #      - `families/`, the same state and two families of an owner and ten sub-accounts, each account holding every
 #        market and bets, and its tier's 250 order slots taken by levels on up to half and resting orders on the rest,
 #        in a unit whose two lists name one family each;
@@ -114,7 +118,8 @@ if [[ "$prove" != 0 ]]; then
   mapfile -t chosen < <(jq -rs --argjson top "$top" '
     map(select(.cycles)) as $ran
     | ($ran | map(select(.kind == "fixed" or .kind == "families")) | map(.input))
-      + ($ran | map(select(.kind != "fixed" and .kind != "families")) | sort_by(-.cycles) | .[:$top] | map(.input))
+      + ($ran | map(select(.kind != "fixed" and .kind != "families" and .kind != "scales")) | sort_by(-.cycles)
+        | .[:$top] | map(.input))
     | .[]' "$results")
   echo "==> 3b. ${#chosen[@]} inputs proved, one at a time"
   for name in "${chosen[@]}"; do

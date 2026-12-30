@@ -3,7 +3,8 @@
 //!
 //! Left out, since only a mirrored custody or staking contract, or days of sequenced time, can fill them: the waiting
 //! elections, rotation sets, turns, haircuts and time in office of `V114`'s leaves, the pending votes, and benchmark
-//! histories beyond one rate a name.
+//! histories beyond one rate a name. The fixed part's inputs fill the parts of the remaining state that have leaves of
+//! their own in the engine's encoding instead (`filled`).
 
 use chrono::{Datelike, TimeZone, Weekday};
 use chrono_tz::America::New_York;
@@ -75,7 +76,7 @@ pub fn build() -> State {
     // notice may only move the shocks of. A member not yet listed counts for nothing until it is.
     let current = h.engine.params().expect("parameters").clone();
     let equities = &ids[ids.len().min(underlyings - 2)..];
-    h.operator_admin(AdminCommand::SetParams(ProtocolParams { portfolio_grid: grid(equities), ..current }));
+    h.operator_admin(AdminCommand::SetParams(ProtocolParams { portfolio_grid: grid(equities).into(), ..current }));
     h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::LATEST });
     // The orders an account may rest at the top volume tier, which its owner's volume reaches (`families`).
     let tiers = h.engine.params().expect("parameters").volume_tiers.clone();
@@ -122,7 +123,7 @@ pub fn build() -> State {
         h.operator_admin(AdminCommand::UpsertMarket(spec));
     }
     let current = h.engine.params().expect("parameters").clone();
-    h.operator_admin(AdminCommand::SetParams(ProtocolParams { binaries: Some(binaries), ..current }));
+    h.operator_admin(AdminCommand::SetParams(ProtocolParams { binaries: Some(binaries).into(), ..current }));
 
     // Every underlying's volatility level lists its ladders, each set a step after the one before.
     let closed = quote_all(&mut h, &markets);

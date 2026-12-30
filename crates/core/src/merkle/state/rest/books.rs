@@ -6,15 +6,17 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use super::{Form, Part};
-use crate::binary::{BinaryBook, BinaryUnderlying, ExpiryKind, FrozenModel, SettlementWindow, VolLevel};
+use crate::binary::{BinaryBook, BinaryUnderlying, ExpiryKind, FrozenModel, UnderlyingWindows, VolLevel};
 use crate::corporate::{CappedDividend, CorporateBounds};
 use crate::emissions::TokenUnits;
 use crate::engine::Engine;
 use crate::holding_fee::CurvePoint;
 use crate::house_loss::LossTrigger;
 use crate::listing_bounds::{LaunchBands, ListingNotice};
+use crate::lodged::Lodged;
 use crate::market::MarketSpec;
-use crate::merkle::Relaid;
+use crate::merkle::state::rest::lodged::Keyed;
+use crate::merkle::{Lodging, Relaid};
 use crate::operator_bounds::{LaunchRates, OperatorBounds, ParamsNotice, PendingRotation};
 use crate::portfolio::PortfolioGrid;
 use crate::protocol::ProtocolVersion;
@@ -64,15 +66,15 @@ struct OfficeRest<'a> {
 pub(in crate::merkle::state) struct BinaryBookRest<'a> {
     #[serde(skip_serializing_if = "is_zero_id")]
     next_offset: u32,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    levels: &'a BTreeMap<MarketId, VolLevel>,
+    #[serde(skip_serializing_if = "Keyed::is_empty")]
+    levels: Keyed<'a, MarketId, VolLevel>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     #[cfg_attr(feature = "bounds", schemars(skip))]
     models: BTreeMap<u32, &'a FrozenModel>,
     #[serde(skip_serializing_if = "is_zero_id")]
     next_model: u32,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    windows: &'a BTreeMap<MarketId, BTreeMap<Millis, BTreeMap<ExpiryKind, SettlementWindow>>>,
+    #[serde(skip_serializing_if = "Keyed::is_empty")]
+    windows: Keyed<'a, MarketId, UnderlyingWindows>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     week_steps: &'a BTreeMap<MarketId, crate::Fixed>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -98,7 +100,8 @@ pub(in crate::merkle::state) struct OperatorBoundsRest<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     launch: &'a Option<LaunchRates>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    notice: &'a Option<ParamsNotice>,
+    #[cfg_attr(feature = "bounds", schemars(skip))]
+    notice: Option<&'a Lodged<Option<ParamsNotice>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     rotation: &'a Option<PendingRotation>,
     #[serde(skip_serializing_if = "crate::merkle::state::is_zero")]
@@ -129,7 +132,8 @@ pub(in crate::merkle::state) struct OperatorBoundsRest<'a> {
     #[serde(skip_serializing_if = "<[CappedDividend]>::is_empty")]
     capped_dividends: &'a [CappedDividend],
     #[serde(skip_serializing_if = "Option::is_none")]
-    launch_grid: &'a Option<PortfolioGrid>,
+    #[cfg_attr(feature = "bounds", schemars(skip))]
+    launch_grid: Option<&'a Lodged<Option<PortfolioGrid>>>,
 }
 
 fn is_zero_id(id: &u32) -> bool {
@@ -184,12 +188,12 @@ impl Engine {
         });
         let rest = BinaryBookRest {
             next_offset: whole.next_offset,
-            levels: &whole.levels,
+            levels: self.keyed(&whole.levels, |market| Lodging::Level(*market)),
             models: (self.unmoved(whole.models.iter(), |(id, _)| Relaid::Model(**id)))
                 .map(|(id, model)| (*id, model))
                 .collect(),
             next_model: whole.next_model,
-            windows: &whole.windows,
+            windows: self.keyed(&whole.windows, |market| Lodging::Windows(*market)),
             week_steps: &whole.week_steps,
             listed_until: &whole.listed_until,
             launch,
@@ -213,7 +217,7 @@ impl Engine {
         }
         let rest = OperatorBoundsRest {
             launch: &whole.launch,
-            notice: &whole.notice,
+            notice: self.unlodged(&whole.notice, Lodging::ParamsNotice, Option::is_none),
             rotation: &whole.rotation,
             rotations: whole.rotations,
             global_floor_set_at: whole.global_floor_set_at,
@@ -227,7 +231,7 @@ impl Engine {
             launch_corporate_bounds: &whole.launch_corporate_bounds,
             last_rollover: whole.last_rollover,
             capped_dividends: &whole.capped_dividends,
-            launch_grid: &whole.launch_grid,
+            launch_grid: self.unlodged(&whole.launch_grid, Lodging::LaunchGrid, Option::is_none),
         };
         let empty = rest.launch.is_none()
             && rest.notice.is_none()

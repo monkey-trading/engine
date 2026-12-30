@@ -72,7 +72,7 @@ fn units_that_read_every_market_decode_no_binary_s_spec() {
     let notice = ParamsNotice { binaries: Some(Box::new(binaries.clone())), effective_at: at, ..Default::default() };
     h.operator_admin(AdminCommand::AnnounceParams(notice));
     h.advance_to(at);
-    let named = ProtocolParams { binaries: Some(binaries), ..h.engine.params().expect("parameters").clone() };
+    let named = ProtocolParams { binaries: Some(binaries).into(), ..h.engine.params().expect("parameters").clone() };
     h.operator_admin(AdminCommand::SetParams(named));
     h.price(BTC, "100000");
     let events = h.operate(AdminCommand::SetBinaryVol(VolChange { underlying: BTC, level_bps: 4_500 }));

@@ -8,6 +8,7 @@ use crate::Fixed;
 use crate::corporate::{CorporateBounds, is_launch};
 use crate::fixed::Rounding;
 use crate::holding_fee::{CurvePoint, validate_curve};
+use crate::lodged::Lodged;
 use crate::market::MarketSpec;
 use crate::portfolio::PortfolioGrid;
 use crate::protocol::ProtocolVersion;
@@ -85,9 +86,10 @@ pub struct ProtocolParams {
     pub corporate_bounds: CorporateBounds,
     /// From `V81`, the offset groups close-outs read the portfolio requirement under (`portfolio`).
     /// Parameters set before `V81` may name them for its activation to take up. Left out of the
-    /// encoding while empty, so parameters that name none keep their roots, and their rules.
-    #[serde(default, skip_serializing_if = "PortfolioGrid::is_empty")]
-    pub portfolio_grid: PortfolioGrid,
+    /// encoding while empty, so parameters that name none keep their roots, and their rules. In protocol version `V123`
+    /// and later, the grid has a leaf of its own (`merkle::Lodging`).
+    #[serde(default, skip_serializing_if = "grid_is_empty")]
+    pub portfolio_grid: Lodged<PortfolioGrid>,
     /// From `V97`, the share of the house's total exposure cap (`Engine::total_cap`) the worst-case shortfall of
     /// every market's guaranteed stops together may reach, in bps (`guaranteed_stop`), at most the headroom
     /// below the utilisation stress level 1 starts at. Zero means none: no guaranteed stop is accepted. Left
@@ -103,8 +105,9 @@ pub struct ProtocolParams {
     /// From `V107`, the terms binary options are listed and priced under (`binary`): a ladder is listed only while
     /// they exist, and they change after launch only by a seven-day notice or a vote, a cap lowered at any time.
     /// Parameters set before `V107` may name them for its activation to take up. Left out of the encoding while unset.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub binaries: Option<crate::binary::BinaryParams>,
+    /// In protocol version `V123` and later, the terms have a leaf of their own (`merkle::Lodging`).
+    #[serde(default, skip_serializing_if = "Lodged::is_none")]
+    pub binaries: Lodged<Option<crate::binary::BinaryParams>>,
     /// From `V112`, how long a market's pre-open window runs after a rollback and before an open of its session
     /// (`pre_open`): with none, no market enters one. Parameters set before `V112` may name them for its
     /// activation to take up. Left out of the encoding while unset.
@@ -462,8 +465,13 @@ fn default_max_resting_orders() -> usize {
 }
 
 /// Whether `cap` is the default, which the encoding leaves out.
-fn is_default_max_resting_orders(cap: &usize) -> bool {
+pub(crate) fn is_default_max_resting_orders(cap: &usize) -> bool {
     *cap == DEFAULT_MAX_RESTING_ORDERS
+}
+
+/// Returns whether `grid` contains no group. The encoding leaves an empty grid out.
+fn grid_is_empty(grid: &Lodged<PortfolioGrid>) -> bool {
+    grid.is_empty()
 }
 
 mod rollover;

@@ -55,6 +55,7 @@ pub(super) struct Checked {
 /// - peaks left out of a market whose encoding holds some, or of a market where a given account trails
 /// - waiting elections out of their epochs' order, which their leaves, keyed by epoch, do not bind; or two records in
 ///   leaves of their own under one key, of which only one would be bound while both counted
+/// - a part left out that is not in a leaf of its own, has no holder, or is also given (`Engine::leave_out_lodged`)
 pub(super) fn sparse_engine(
     encoding: &[u8],
     markets: &Arc<[u8]>,
@@ -141,6 +142,8 @@ pub(super) fn sparse_engine(
         return Err(WitnessError::Undecided(trail_peaks_key(market)));
     }
     fill_sets(&mut engine, given)?;
+    // The witness may leave out parts that have leaves of their own. Any read of a part left out ends the step.
+    engine.lodged_held = engine.leave_out_lodged(&given.lodged_left).map_err(WitnessError::Malformed)?;
     engine.rebuild_resting();
     engine.clear_touched();
     Ok((engine, given_markets.leaves))

@@ -215,8 +215,11 @@ fn ready_with_windows() -> (Harness, Client) {
         ..ParamsNotice::default()
     }));
     h.advance_to(at);
-    let named =
-        ProtocolParams { binaries: Some(params()), pre_open: Some(windows), ..h.engine.params().unwrap().clone() };
+    let named = ProtocolParams {
+        binaries: Some(params()).into(),
+        pre_open: Some(windows),
+        ..h.engine.params().unwrap().clone()
+    };
     h.operator_admin(AdminCommand::SetParams(named));
     h.price(BTC, "100000");
     set_level(&mut h, LEVEL);

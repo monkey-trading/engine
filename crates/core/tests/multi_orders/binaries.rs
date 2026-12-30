@@ -53,7 +53,8 @@ pub(super) fn name_binaries(h: &mut Harness) {
     let notice = ParamsNotice { binaries: Some(Box::new(params())), effective_at: at, ..ParamsNotice::default() };
     h.operator_admin(AdminCommand::AnnounceParams(notice));
     h.advance_to(at);
-    let named = ProtocolParams { binaries: Some(params()), ..h.engine.params().expect("parameters are set").clone() };
+    let named =
+        ProtocolParams { binaries: Some(params()).into(), ..h.engine.params().expect("parameters are set").clone() };
     h.operator_admin(AdminCommand::SetParams(named));
     h.price(BTC, "100000");
     let listed = h.operate(AdminCommand::SetBinaryVol(VolChange { underlying: BTC, level_bps: LEVEL }));

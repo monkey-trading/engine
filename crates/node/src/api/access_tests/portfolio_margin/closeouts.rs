@@ -52,7 +52,7 @@ fn grid() -> PortfolioGrid {
 /// The dev genesis with the grid in its parameters and XAG-USD listed as XAU-USD's twin.
 fn genesis() -> Genesis {
     let mut genesis = dev_config().genesis;
-    genesis.params.portfolio_grid = grid();
+    genesis.params.portfolio_grid = grid().into();
     let mut silver = genesis.markets.iter().find(|market| market.id == XAU).cloned().unwrap();
     (silver.id, silver.symbol) = (XAG, "XAG-USD".into());
     genesis.markets.push(silver);
@@ -226,7 +226,7 @@ async fn dev_scenario_close_outs_read_the_portfolio_requirement() {
     // 7. The operator announces a higher residual shock for BTC-USD and ETH-USD, in force seven days on:
     // a set-params before its time is refused and one after applies. A lower shock, one past its bound
     // and a changed loading are refused at the announcement.
-    let launch = genesis.params.portfolio_grid.clone();
+    let launch = (*genesis.params.portfolio_grid).clone();
     let mut raised = launch.clone();
     for member in &mut raised.groups[0].members {
         member.residual_shock_bps = 30;
@@ -253,7 +253,7 @@ async fn dev_scenario_close_outs_read_the_portfolio_requirement() {
     let house = node.get("/v1/house/state").await;
     assert_eq!(house["params_notice"]["portfolio_grid"], serde_json::to_value(&raised).unwrap(), "{house}");
     let mut params = node.state.query(|engine| engine.params().cloned()).await.unwrap().unwrap();
-    params.portfolio_grid = raised.clone();
+    params.portfolio_grid = raised.clone().into();
     operator.refuses(&node, AdminCommand::SetParams(params.clone()), &format!("takes effect from {due}")).await;
     wait_until(&node, due).await;
     operator.applies(&node, AdminCommand::SetParams(params)).await;

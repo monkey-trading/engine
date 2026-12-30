@@ -37,7 +37,7 @@ pub fn pairs(floor_share_bps: i64) -> PortfolioGrid {
 
 /// The parameters the harness genesis sets, at the launch volume tier table, naming `grid`.
 pub fn params_with(grid: PortfolioGrid) -> ProtocolParams {
-    ProtocolParams { volume_tiers: launch_volume_tiers(), portfolio_grid: grid, ..v54_params() }
+    ProtocolParams { volume_tiers: launch_volume_tiers(), portfolio_grid: grid.into(), ..v54_params() }
 }
 
 /// A log that activates `version` before a genesis whose parameters name `grid`, with oil on Globex hours
@@ -53,7 +53,7 @@ pub fn genesis_with_grid(
 
 /// The parameters in force with `grid`.
 pub fn with_grid(h: &Harness, grid: PortfolioGrid) -> ProtocolParams {
-    ProtocolParams { portfolio_grid: grid, ..h.engine.params().expect("genesis sets parameters").clone() }
+    ProtocolParams { portfolio_grid: grid.into(), ..h.engine.params().expect("genesis sets parameters").clone() }
 }
 
 /// A notice naming `grid` from `effective_at`.
@@ -77,5 +77,5 @@ pub fn grid_notice(grid: PortfolioGrid, effective_at: Millis) -> AdminCommand {
 
 /// The grid in force.
 pub fn grid_in_force(h: &Harness) -> PortfolioGrid {
-    h.engine.params().expect("genesis sets parameters").portfolio_grid.clone()
+    (*h.engine.params().expect("genesis sets parameters").portfolio_grid).clone()
 }

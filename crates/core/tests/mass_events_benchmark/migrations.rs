@@ -28,8 +28,9 @@ const NAMED: NamedCounts = NamedCounts { adders: 1, openers: 0, closeouts: 0 };
 /// Each version whose activation walks a population, after the version before it: `V20`'s the credited references it
 /// checks starting deposit finality, the accounts of `V22`, `V54`, `V55` and `V59`, `V42`'s session keys, `V90`'s
 /// stakes, one for each account, `V98`'s sub-accounts, the markets of `V13`, `V21`, `V46`, `V52`, `V60`, `V76`, `V79`,
-/// `V97` and `V103`, and the receipts, markouts and bound listings of the rest, which the book holds none of.
-const ACTIVATIONS: [(ProtocolVersion, ProtocolVersion); 25] = {
+/// `V97` and `V103`, `V123`'s parts of the remaining state, one a unit after its migration, and the receipts, markouts
+/// and bound listings of the rest, which the book holds none of.
+const ACTIVATIONS: [(ProtocolVersion, ProtocolVersion); 26] = {
     use ProtocolVersion as V;
     [
         (V::V10, V::V11),
@@ -57,6 +58,7 @@ const ACTIVATIONS: [(ProtocolVersion, ProtocolVersion); 25] = {
         (V::V97, V::V98),
         (V::V102, V::V103),
         (V::V112, V::V113),
+        (V::V122, V::V123),
     ]
 };
 

@@ -8,6 +8,7 @@ use alloy_primitives::B256;
 
 use crate::engine::Engine;
 use crate::machine::{Claim, CommandInput, Continuation, ReadMode, UnitReads};
+use crate::merkle::Lodging;
 use crate::merkle::{
     corporate_holding_key, exit_terms_key, globals_key, market_key, markout_spread_key, trail_peaks_key,
 };
@@ -84,6 +85,7 @@ impl<'a> Builder<'a> {
             weight: GivenWeight::next(engine, continuation),
             filled: GivenFilled::new(engine, continuation, &keep.accounts),
             terms: engine.custody_indexes.as_ref().and(tree.exit_terms_proof(version)).map(|proof| proof.terms),
+            lodged_left: engine.lodged_left_out(&keep),
         };
         let encoding = engine.witness_encoding(&keep);
         let markets: std::sync::Arc<[u8]> = crate::witness::markets::encode(engine, &keep.peaks).into();
@@ -117,8 +119,14 @@ impl<'a> Builder<'a> {
 
     /// Proves the unit `continuation` runs next from the witness of `lists` and `keep`, widening the witness until the
     /// step takes it: the part to each key the step finds off its paths, and the list to each account whose count leaf
-    /// the unit changes. Returns the witness the step took with what it gave. It catches no panic: an honest witness
-    /// gives every bet, peak and markout its unit reads (`honest_lists`), so the step never ends on one it left out.
+    /// the unit changes. Returns the witness the step took with what it gave. It catches no panic. An honest witness
+    /// gives every bet, peak, markout and part that its unit reads (`honest_lists`), so the step never ends on one it
+    /// left out. The parts with leaves of their own that `keep` gives are those that the unit read on the whole engine.
+    ///
+    /// A step rebuilds its derived indexes before its unit runs, and that rebuild reads no part. Every read inside the
+    /// unit sets its part's flag, inside `Engine::untracked` too. The unit's record on the whole engine therefore lists
+    /// every part that the step reads, as the tests that prove every unit of every reference log from its witness show.
+    /// A read that the record missed would end the honest step with no claim, which costs liveness, not soundness.
     /// Error cases:
     /// - the step refuses the witness for anything but a key off its part's paths or an account it reads unlisted, as
     ///   for a point read or a set its lists leave out, an activation's unit or a custody change in protocol versions
@@ -326,6 +334,7 @@ fn point(keep: &mut Keep, collection: &str, key: &str) {
         "withdrawal_approvals" => keep.withdrawal_approvals.extend(serde_json::from_str::<B256>(key).ok()),
         "awards" => keep.awards.extend(number()),
         "note_queue" => keep.note_queue.extend(number()),
+        "lodged" => keep.lodged.extend(serde_json::from_str::<Lodging>(key).ok()),
         // A market's state, its trailing-stop peaks among it, is read through the market's entry.
         "markets" => keep.peaks.extend(number().and_then(|id| u32::try_from(id).ok())),
         "custody_pending" => keep.custody_pending.extend(text()),

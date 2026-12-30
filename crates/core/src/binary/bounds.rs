@@ -87,7 +87,7 @@ impl Engine {
     /// each underlying and expiry kind the parameters name later, which stay its baseline if it is removed and
     /// named again.
     pub(crate) fn record_launch_binaries(&mut self) {
-        let Some(named) = self.params.as_ref().and_then(|params| params.binaries.clone()) else { return };
+        let Some(named) = self.params.as_ref().and_then(|params| (*params.binaries).clone()) else { return };
         if self.protocol_version < ProtocolVersion::V107 {
             return;
         }
@@ -115,7 +115,7 @@ impl Engine {
     /// For an activation to `version`: records the launch parameters if `V107` is crossed over parameters naming them.
     pub(crate) fn start_binaries(&mut self, version: ProtocolVersion) {
         if self.protocol_version < ProtocolVersion::V107 && version >= ProtocolVersion::V107 {
-            self.binaries.launch = self.params.as_ref().and_then(|params| params.binaries.clone());
+            self.binaries.launch = self.params.as_ref().and_then(|params| (*params.binaries).clone());
         }
     }
 

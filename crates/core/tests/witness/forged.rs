@@ -364,7 +364,7 @@ fn a_witness_that_repeats_a_binary_underlyings_launch_terms_is_refused() {
         ParamsNotice { binaries: Some(Box::new(binaries.clone())), effective_at: due, ..ParamsNotice::default() };
     assert_eq!(h.operate(AdminCommand::AnnounceParams(notice)).last(), Some(&Event::AdminApplied));
     h.advance_to(due);
-    let params = ProtocolParams { binaries: Some(binaries), ..h.engine.params().unwrap().clone() };
+    let params = ProtocolParams { binaries: Some(binaries).into(), ..h.engine.params().unwrap().clone() };
     assert_eq!(h.operate(AdminCommand::SetParams(params)).last(), Some(&Event::AdminApplied));
     let (honest, outcome, input) = next_tick(&mut h, [Vec::new(), Vec::new()]);
     let (header, engine, markets, part) = sections(&honest);

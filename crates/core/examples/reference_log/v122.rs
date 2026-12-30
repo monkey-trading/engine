@@ -63,7 +63,7 @@ pub(crate) fn session(h: &mut Harness) {
 
 /// Mirrors `proposal` passing with `command`, at the vote contract's next event with the set that voted and its weights,
 /// at the block after the staking mirror's frontier, which the vote moves. The command then waits out its notice.
-fn scheduled(h: &mut Harness, proposal: u64, command: &AdminCommand) {
+pub(crate) fn scheduled(h: &mut Harness, proposal: u64, command: &AdminCommand) {
     let staking = h.engine.staking().expect("the session staked");
     let frontier = staking.mirrored_through.unwrap_or(0).max(staking.completed_through.map_or(0, |c| c.block));
     let counter = h.engine.input_counters().and_then(|counters| counters.get(InputSource::Vote)).expect("counted");

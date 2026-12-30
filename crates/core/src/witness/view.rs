@@ -16,6 +16,7 @@ use crate::corporate::holders_of;
 use crate::custody_indexes::coverage::{CoverageTotals, Unheld};
 use crate::custody_indexes::{BuildCursor, CustodyIndexes, TermsFrontier};
 use crate::engine::Engine;
+use crate::merkle::Lodging;
 use crate::notes::SeniorNotes;
 use crate::types::{AccountId, MarketId};
 
@@ -56,6 +57,9 @@ pub struct Keep {
     pub custody_unheld: BTreeSet<u64>,
     pub custody_legacy: BTreeSet<B256>,
     pub custody_tickets: BTreeSet<u64>,
+    /// The parts with leaves of their own that the witness gives. The witness leaves out every other part whose holder
+    /// the state holds.
+    pub lodged: BTreeSet<Lodging>,
 }
 
 /// A keyed collection's entries whose keys `keep` holds, encoded as the map.
@@ -181,8 +185,16 @@ impl CustodyIndexes {
 }
 
 impl Engine {
+    /// Returns the parts with leaves of their own that a witness giving `keep` leaves out. These are the parts whose
+    /// holder the state holds and that `keep` does not list.
+    pub(crate) fn lodged_left_out(&self, keep: &Keep) -> BTreeSet<Lodging> {
+        let held = self.lodged_parts().into_iter().filter(|(part, value)| value.is_some() && self.is_lodged(part));
+        held.map(|(part, _)| part).filter(|part| !keep.lodged.contains(part)).collect()
+    }
+
     /// The witness's encoding of this engine: the entries `keep` names. Its markets are given apart (`markets`), and
-    /// the queue's markouts at their indices (`Witness`).
+    /// the queue's markouts at their indices (`Witness`). The encoding also takes out each part with a leaf of its own
+    /// that the witness leaves out (`lodged_left_out`).
     pub(crate) fn witness_encoding(&self, keep: &Keep) -> Vec<u8> {
         // Every field is named, so a field added to `Engine` fails to compile until a witness carries it.
         let Engine {
@@ -254,6 +266,7 @@ impl Engine {
             relayout,
             counts_walk,
             input_counters,
+            lodging,
             access_policy,
             eligibility,
             held_deposits,
@@ -277,6 +290,8 @@ impl Engine {
             restore_states: _,
             emission_weights: _,
             trace_units: _,
+            lodged_held: _,
+            lodged_probes: _,
         } = self;
         let given: BTreeMap<AccountId, Account> = keep
             .accounts
@@ -382,6 +397,7 @@ impl Engine {
         put("relayout", serde_json::to_value(relayout));
         put("counts_walk", serde_json::to_value(counts_walk));
         put("input_counters", serde_json::to_value(input_counters));
+        put("lodging", serde_json::to_value(lodging));
         put("access_policy", serde_json::to_value(access_policy));
         put("eligibility", serde_json::to_value(Picked { map: eligibility, keep: &keep.accounts }));
         put("held_deposits", serde_json::to_value(Picked { map: held_deposits, keep: &keep.held_deposits }));
@@ -390,6 +406,35 @@ impl Engine {
             "custody_indexes",
             serde_json::to_value(custody_indexes.as_ref().map(|custody| custody.witness_view(keep))),
         );
+        for part in self.lodged_left_out(keep) {
+            take_out(&mut out, &part);
+        }
         serde_json::to_vec(&out).expect("engine state serialises")
+    }
+}
+
+/// Takes `part`'s value out of an engine's encoding. Decoding the encoding then gives the value's default there. For a
+/// part of an underlying or a benchmark, it gives no entry.
+fn take_out(engine: &mut serde_json::Map<String, serde_json::Value>, part: &Lodging) {
+    let (path, key): (&[&str], String) = match part {
+        Lodging::ParamsBinaries => (&["params"], "binaries".into()),
+        Lodging::ParamsGrid => (&["params"], "portfolio_grid".into()),
+        Lodging::ParamsNotice => (&["operator_bounds"], "notice".into()),
+        Lodging::LaunchGrid => (&["operator_bounds"], "launch_grid".into()),
+        Lodging::CeilingListing => (&["pending_ceiling"], "listing".into()),
+        Lodging::Restrictions => (&["governance"], "restrictions".into()),
+        Lodging::MarketBaselines => (&["governance"], "market_baselines".into()),
+        Lodging::Surfaces(market) => (&["options"], market.to_string()),
+        Lodging::Windows(market) => (&["binaries", "windows"], market.to_string()),
+        Lodging::Level(market) => (&["binaries", "levels"], market.to_string()),
+        Lodging::History(name) => (&["benchmark_history"], name.clone()),
+    };
+    let (first, rest) = path.split_first().expect("each path names a field");
+    let mut holder = engine.get_mut(*first);
+    for step in rest {
+        holder = holder.and_then(|node| node.get_mut(*step));
+    }
+    if let Some(serde_json::Value::Object(holder)) = holder {
+        holder.remove(&key);
     }
 }

@@ -157,7 +157,7 @@ fn the_grid_moves_only_by_a_notice_whose_time_has_come() {
     h.advance_to(due);
     assert!(applied(&h.operate(set)));
     assert_eq!(grid_in_force(&h), raised);
-    assert_eq!(h.engine.operator_bounds().notice, None, "the applied grid spent the notice");
+    assert_eq!(h.engine.operator_bounds().notice, None.into(), "the applied grid spent the notice");
 }
 
 #[test]
@@ -177,13 +177,13 @@ fn a_notice_moves_only_the_shocks_and_floor_shares_up_within_their_bounds() {
         let refusal = refused(&h.operate(grid_notice(moved, due))).to_owned();
         assert!(refusal.contains(reason), "{reason}: {refusal}");
     }
-    assert_eq!(h.engine.operator_bounds().launch_grid, Some(pairs(5_000)));
+    assert_eq!(h.engine.operator_bounds().launch_grid, Some(pairs(5_000)).into());
 }
 
 #[test]
 fn a_log_whose_launch_grid_is_empty_keeps_none() {
     let mut h = genesis_with_grid(V81, PortfolioGrid::default(), 750, 0);
-    assert_eq!(h.engine.operator_bounds().launch_grid, Some(PortfolioGrid::default()));
+    assert_eq!(h.engine.operator_bounds().launch_grid, Some(PortfolioGrid::default()).into());
     assert!(h.engine.portfolio_rules().is_none());
     let refusal = refused(&h.operate(grid_notice(pairs(5_000), h.ts + NOTICE_MS))).to_owned();
     assert!(refusal.contains("groups are fixed at its launch grid"), "{refusal}");
@@ -195,11 +195,11 @@ fn a_log_whose_launch_grid_is_empty_keeps_none() {
 fn a_grid_named_before_v81_is_taken_up_by_its_activation() {
     let mut h = genesis_with_grid(BEFORE, pairs(5_000), 750, 0);
     assert!(h.engine.portfolio_rules().is_none(), "before V81 the grid decides nothing");
-    assert_eq!(h.engine.operator_bounds().launch_grid, None);
+    assert_eq!(h.engine.operator_bounds().launch_grid, None.into());
     assert_eq!(h.engine.markets()[&GOLD].weekend, None, "gold has no weekend margin");
     h.admin(AdminCommand::ActivateProtocol { version: V81 });
     assert_eq!(h.engine.portfolio_rules(), Some(&pairs(5_000)));
-    assert_eq!(h.engine.operator_bounds().launch_grid, Some(pairs(5_000)));
+    assert_eq!(h.engine.operator_bounds().launch_grid, Some(pairs(5_000)).into());
     // The activation gives gold, with no weekend margin, no weekend gap, and keeps oil's.
     assert_eq!(h.engine.markets()[&GOLD].weekend, None);
     assert!(h.engine.markets()[&OIL].weekend.is_some_and(|gap| !gap.is_frontier()));

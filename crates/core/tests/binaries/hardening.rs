@@ -193,7 +193,7 @@ fn a_series_listed_before_a_change_of_the_parameters_keeps_the_model_it_was_list
     h.advance_to(at);
     h.price(BTC, "100000");
     h.operator_admin(AdminCommand::SetParams(ProtocolParams {
-        binaries: Some(wide),
+        binaries: Some(wide).into(),
         ..h.engine.params().unwrap().clone()
     }));
     set_level(&mut h, LEVEL);
@@ -269,7 +269,7 @@ fn an_id_a_market_held_before_the_version_is_left_to_it() {
         ..ParamsNotice::default()
     }));
     h.advance_to(at);
-    let named = ProtocolParams { binaries: Some(params()), ..h.engine.params().unwrap().clone() };
+    let named = ProtocolParams { binaries: Some(params()).into(), ..h.engine.params().unwrap().clone() };
     h.operator_admin(AdminCommand::SetParams(named));
     h.price(BTC, "100000");
     set_level(&mut h, LEVEL);
@@ -297,7 +297,7 @@ fn an_underlying_added_after_launch_is_held_to_twice_the_ceiling_it_was_added_wi
         }));
         if events.contains(&Event::AdminApplied) {
             h.advance_to(at);
-            let named = ProtocolParams { binaries: Some(binaries), ..h.engine.params().unwrap().clone() };
+            let named = ProtocolParams { binaries: Some(binaries).into(), ..h.engine.params().unwrap().clone() };
             h.operator_admin(AdminCommand::SetParams(named));
         }
         events
@@ -326,7 +326,7 @@ fn move_bounds(floor: Option<i64>, ceiling: Option<i64>) -> Harness {
     h.advance_to(at);
     h.price(BTC, "100000");
     h.operator_admin(AdminCommand::SetParams(ProtocolParams {
-        binaries: Some(config),
+        binaries: Some(config).into(),
         ..h.engine.params().unwrap().clone()
     }));
     h

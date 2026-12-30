@@ -154,8 +154,8 @@ impl Engine {
         root
     }
 
-    /// The leaf writes a root takes from `touched`, with the leaf of the remaining state and, from
-    /// `V38`, the exit terms.
+    /// The leaf writes a root takes from `touched`, with the leaf of the remaining state and, from `V38`, the exit
+    /// terms. In protocol version `V123` and later, they include the parts with leaves of their own.
     fn inputs(&mut self, touched: &Touched) -> CommitInputs {
         let protocol = self.protocol_version;
         let terms = (protocol >= ProtocolVersion::V38).then(|| TermsInput {
@@ -169,6 +169,10 @@ impl Engine {
             updates.push(LeafUpdate::hashed(custody_state_key(), Some(hash)));
         }
         updates.extend(self.notes_market_update());
+        // Every root writes each part with a leaf of its own, in the same way as it writes the remaining state.
+        let (lodged, held) = self.lodged_updates(&self.lodged_held);
+        updates.extend(lodged);
+        self.lodged_held = held;
         // A seq has been applied: `V9` takes effect through a sequenced `ActivateProtocol`.
         let seq = self.last_seq.expect("a state root under V9 follows a command");
         CommitInputs { updates, seq, protocol, terms }

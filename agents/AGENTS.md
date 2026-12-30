@@ -258,6 +258,8 @@ an index: load only the rule whose hint matches the current action.
   the last moved in its own collection (`merkle/relayout.rs`, `RelayoutCursor`); a restriction or relisting merging a
   market's margin bands past 16 refused (`Engine::check_restricted_bands`);
   `tests/size_caps.rs` and `tests/size_caps/`),
+  the largest parts of the remaining state in leaves of their own (`merkle/lodged.rs`, `lodged.rs`,
+  `merkle/state/rest/lodged.rs`, `merkle/lodging.rs`, `tests/binaries/lodged.rs`),
   from `V78` the operator's status notice (`notice.rs`: one 1 to 280 character plain-text message, no markup or link, set and cleared by the operator's signed `SetNotice` and `ClearNotice` whether or not votes govern, held in state with the time it was set, `tests/notice.rs`),
   from `V113` the listing cap (`market::MAX_LISTED_MARKETS`, 256, in `admin/listing.rs`: a listing of a new market that
   would take the listed markets that are not binary strikes past it is refused, through `UpsertMarket` as through a
@@ -480,9 +482,11 @@ an index: load only the rule whose hint matches the current action.
   `tests/guest.rs` runs every unit of every reference log from `V116` through the guest's input to the whole replay's
   claim, and `examples/guest_inputs.rs` writes each kind's input of a reference log for CI's guest job; `tests/guest_budget.rs`
   (ignored; `tests/guest_budget/`) writes the inputs of the guest's per-step budget, a state with the most markets at every size
-  cap and the most binary strikes, two families on it, and each kind's first unit and the unit of each kind that reads
-  the most entries on the launch book (`Selection::Sampled`, which passes over the units a step refuses); the guest does
-  not bound a posted list's length, which the dispute game's bound sets. `impl Engine` is split by area (`engine/mod.rs`
+  cap and the most binary strikes and each part with a leaf of its own at its caps, two families on it, that state's
+  fixed part again at a quarter, a half, all and twice those parts' caps (`scales/`), and each kind's first unit and the
+  unit of each kind that reads the most entries on the launch book (`Selection::Sampled`, which passes over the units a
+  step refuses); the guest does not bound a posted list's length, which the dispute game's bound sets. `impl Engine` is
+  split by area (`engine/mod.rs`
   for state and dispatch with house NAV and exposure caps in `engine/house.rs`, per-market state in
   `engine/market.rs`, `marks.rs`, `execution/`,
   `markouts.rs`, `closeout/` with, from any version, the derived close-out index in `closeout_index/` (a check site
@@ -2367,7 +2371,9 @@ an index: load only the rule whose hint matches the current action.
   program hash and the checkpoint's release, another release's program and another release refused, the program's
   refusal also with `GUEST_PROVE=0`, needing no proof; `guest-budget.sh`,
   the guest's per-step budget on the SEV-SNP host: engine-core's ignored `guest_budget` tests write the worst fixed part's,
-  two families' and each kind's inputs, each run in SP1's executor for its cycles and proved for its time and memory,
+  two families', the fixed part's at four multiples of the caps (`scales/`) and each kind's inputs, each run in SP1's
+  executor for its cycles, the fixed and families inputs and the `GUEST_BUDGET_PROVE_TOP` (8) `active` and `kinds`
+  units with the most cycles proved for their time and memory,
   against 250 million cycles and the design target of 125 million (`GUEST_BUDGET_PROVE=0`, `GUEST_BUDGET_ACCOUNTS`,
   `GUEST_BUDGET_SCALE`);
   `dev-custody-indexes.sh`, the committed custody indexes from `V119` in two legs: a dev node on deterministic time holding
@@ -3248,7 +3254,8 @@ Run from the repo root:
   xxd
 - The guest's per-step budget (`guest/README.md`): `scripts/guest-budget.sh [out dir]` on the SEV-SNP host builds the guest, writes the
   inputs with `cargo test --release -p engine-core --test guest_budget -- --ignored --nocapture` (`GUEST_BUDGET_DIR`,
-  `GUEST_BUDGET_ACCOUNTS`, `GUEST_BUDGET_SCALE`), executes and proves each, and prints a table against the budget
+  `GUEST_BUDGET_ACCOUNTS`, `GUEST_BUDGET_SCALE`), and executes each. It proves the fixed and families inputs and the
+  `GUEST_BUDGET_PROVE_TOP` (8) `active` and `kinds` units with the most cycles, and prints a table against the budget
 - Committed custody indexes dev scenario: `./scripts/dev-custody-indexes.sh`. A dev node activates the custody indexes
   over 5,000 receipts above the frontier, and its custody commands read only their own receipts and prove from their
   witnesses. An Anvil node then activates them over its deposits, and its API's exit proof is checked against

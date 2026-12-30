@@ -166,7 +166,7 @@ fn score_tiers_move_only_after_a_notice_within_half_their_launch_values() {
     h.advance(1);
     h.operator_admin(with_tiers(&h, raised.clone()));
     assert_eq!(h.engine.params().unwrap().toxicity.score_tiers, raised);
-    assert_eq!(h.engine.operator_bounds().notice, None);
+    assert_eq!(h.engine.operator_bounds().notice, None.into());
     // Back to launch needs a notice of its own.
     assert_eq!(
         rejected(&h.operate(with_tiers(&h, launch_score_tiers()))),

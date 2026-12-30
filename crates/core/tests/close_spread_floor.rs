@@ -240,7 +240,7 @@ fn v58_measures_a_bound_listing_a_pending_adoption_replaces_by_the_pending_one()
     h.cmd(Command::Tick);
     h.admin(adopt(SOL, 16, h.ts + NOTICE_MS, Some(proposal())));
     h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::V58 });
-    let pending = h.engine.pending_ceiling().and_then(|pending| pending.listing.clone());
+    let pending = h.engine.pending_ceiling().and_then(|pending| (*pending.listing).clone());
     assert_eq!(pending, Some(floored(proposal(), "1")));
 }
 

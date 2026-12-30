@@ -269,7 +269,8 @@ fn a_new_grid_or_grouped_ceiling_reassesses_every_unkeyed_account() {
         members: vec![member(BTC, Fixed::ONE), member(WTI, Fixed::ONE)],
     };
     let grid = crate::portfolio::PortfolioGrid { groups: vec![group] };
-    engine.params = Some(crate::params::ProtocolParams { portfolio_grid: grid, ..crate::params::tests::params() });
+    engine.params =
+        Some(crate::params::ProtocolParams { portfolio_grid: grid.into(), ..crate::params::tests::params() });
     for (id, price) in [(BTC, 50_000), (WTI, 70)] {
         let spec: MarketSpec = serde_json::from_value(listing(id, "M", None, 0)).unwrap();
         let mut market = MarketState::new(spec);

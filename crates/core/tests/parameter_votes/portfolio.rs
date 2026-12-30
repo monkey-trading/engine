@@ -16,7 +16,7 @@ fn crypto(share: i64) -> PortfolioGrid {
 /// `governed_under(V81)`, the parameters naming `crypto(5000)` before the activation takes it up.
 fn governed_grid() -> Harness {
     let mut h = Harness::v21();
-    let params = ProtocolParams { portfolio_grid: crypto(5_000), ..h.engine.params().expect("set").clone() };
+    let params = ProtocolParams { portfolio_grid: crypto(5_000).into(), ..h.engine.params().expect("set").clone() };
     h.operator_admin(AdminCommand::SetParams(params));
     governed_from(h, ProtocolVersion::V81, TTL)
 }
@@ -30,7 +30,7 @@ fn shares(h: &Harness) -> (i64, i64) {
 #[test]
 fn a_fast_path_floor_share_applies_at_once_and_lapses_at_its_lifetime() {
     let mut h = governed_grid();
-    assert_eq!(h.engine.operator_bounds().launch_grid, Some(crypto(5_000)));
+    assert_eq!(h.engine.operator_bounds().launch_grid, Some(crypto(5_000)).into());
     let logged = h.ts;
     let raise = with_params(&h, |params| params.portfolio_grid.groups[0].floor_share_bps = 7_000);
     let events = pass(&mut h, 1, true, raise);

@@ -22,7 +22,7 @@ use crate::sequencer::{SequencerConfig, genesis_commands};
 /// alerts does not want. A test of binary options takes `dev_config_with_binaries`.
 pub fn dev_config() -> NodeConfig {
     let mut cfg = dev_config_without_discounts();
-    cfg.genesis.params.binaries = None;
+    cfg.genesis.params.binaries = None.into();
     cfg
 }
 
