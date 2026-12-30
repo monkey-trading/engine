@@ -115,8 +115,9 @@ impl<'tx> MergeStmts<'tx> {
     }
 }
 
-/// Merges `mark` into the `(market, resolution, bucket)` row. The open is unchanged, the high and low widen to include
-/// the mark, the close becomes the mark, and the bucket becomes log-derived.
+/// Merges `mark` into the `(market, resolution, bucket)` row, which then becomes log-derived. For a log-derived row,
+/// the open is unchanged, the high and low widen to include the mark, and the close becomes the mark. A fresh row or a
+/// provider-seeded row takes the mark as all four prices.
 ///
 /// A fresh bucket receives a chain link that points to the bucket below it. It also repairs the link of the row above
 /// it, where that link was the floor's NULL or crossed the gap that the bucket fills. A row that the host altered

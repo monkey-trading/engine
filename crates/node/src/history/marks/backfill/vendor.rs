@@ -154,7 +154,8 @@ impl Vendor {
     /// Error cases:
     /// - the request fails or times out
     /// - the status is not success; a 429 means that the plan's limit was passed
-    /// - the body exceeds the limit or is not JSON
+    /// - the body exceeds the limit
+    /// - the body is not JSON
     /// - `between` fails
     pub(super) async fn get(
         &self,
@@ -200,7 +201,8 @@ pub(super) async fn serviced<T>(
 
 /// Reads `response`'s body under `MAX_RESPONSE_BYTES`.
 /// Error cases:
-/// - the body exceeds the limit or a read fails
+/// - the body exceeds the limit
+/// - a read fails
 async fn read_body(response: reqwest::Response, span: &str) -> anyhow::Result<Vec<u8>> {
     let (mut body, mut chunks) = (Vec::new(), response.bytes_stream());
     while let Some(chunk) = chunks.next().await {

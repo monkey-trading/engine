@@ -58,7 +58,8 @@ impl Store {
     /// at the path therefore cannot choose the key. Startup and a rebuild call this function after they discard what
     /// was there.
     /// Error cases:
-    /// - the path already holds a cache or any schema, or as for `open_checked`
+    /// - the path already holds a cache or any schema
+    /// - as for `open_checked`
     pub fn create(path: &Path, retentions: Retentions, mac_key: [u8; 32]) -> anyhow::Result<Self> {
         Self::open_checked(path, retentions, mac_key, true)
     }
@@ -68,9 +69,11 @@ impl Store {
     /// Error cases:
     /// - the directory or the file cannot be created or opened
     /// - the file is not a SQLite database
-    /// - the file holds another version of the schema, or a schema this code did not create
+    /// - the file holds another version of the schema
+    /// - the file holds a schema that this code did not create
     /// - SQLite's integrity check finds the file damaged
-    /// - the file holds no run nonce, or one of another length
+    /// - the file holds no run nonce
+    /// - the file's run nonce has another length
     /// - `fresh` is set and the file already holds any schema
     fn open_checked(path: &Path, retentions: Retentions, mac_key: [u8; 32], fresh: bool) -> anyhow::Result<Self> {
         if let Some(dir) = path.parent() {
@@ -164,7 +167,8 @@ impl Store {
 
 /// Returns the run nonce of the file that `conn` holds.
 /// Error cases:
-/// - the file holds no run nonce, or one of another length
+/// - the file holds no run nonce
+/// - the file's run nonce has another length
 pub(super) fn read_epoch(conn: &Connection) -> anyhow::Result<Epoch> {
     conn.query_row("SELECT nonce FROM epoch WHERE id = 0", [], |row| row.get(0)).context("reading the run nonce")
 }

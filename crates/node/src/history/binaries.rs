@@ -55,8 +55,9 @@ const TAG: usize = 16;
 /// The domain tag used to derive the file's key from the enclave's marks key.
 const KEY_DOMAIN: &[u8] = b"engine.history.binaries.v1";
 
-/// The question that a strike asks, which is whether the underlying's index at expiry is at or above the strike.
-/// The answer is yes when the index is at or above the strike.
+/// The question that a strike asks, which is whether the underlying's index settles at or above the strike. The
+/// engine settles an expiry at the time-weighted mean of the index over its settlement window, and the answer is yes
+/// when that mean is at or above the strike. When an expiry is void, every holder is refunded.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Question {
     pub market: MarketId,

@@ -237,7 +237,9 @@ pub(crate) fn depths(cfg: &BackfillSection, venue: Venue) -> Vec<(Resolution, Du
 /// Returns one resolution's Coinbase seed rows for `market` over the ranges that it lacks, paged and paced. The
 /// function calls `between` as the fetch makes progress.
 /// Error cases:
-/// - a page fetch fails, the ranges need more pages than the limit allows, or `between` fails
+/// - a page fetch fails
+/// - the ranges need more pages than the limit allows
+/// - `between` fails
 async fn fetch_rows(
     providers: &Providers,
     source: &Source,

@@ -31,15 +31,18 @@ impl Store {
     /// Imports a member's earlier history into this cache, which holds nothing yet. The steps are:
     ///
     /// - import the cache at `prior`, which the member's earlier turn left;
-    /// - validate the imported chains, and clear them if they fail because the host altered them, in the same way as
-    ///   a startup rebuilds the cache;
+    /// - validate the imported chains, and clear them if they fail validation, in the same way as a startup rebuilds
+    ///   a cache that the host altered;
     /// - discard the file at `prior`;
     /// - seed the provider history staged in `folded`;
     /// - merge the buckets that the member's replica `folded` while it followed, `MERGE_CHUNK` at a time.
     ///
     /// The cache's readers are ready once this function returns.
     /// Error cases:
-    /// - the prior cache cannot be read or discarded
+    /// - the prior cache cannot be read
+    /// - the prior cache cannot be discarded
+    /// - the staged history cannot be seeded
+    /// - a staged market's backfill marker cannot be written
     /// - a merge or the clear fails
     pub(crate) fn catch_up(&mut self, prior: Option<&Path>, mut folded: Option<MarkFold>) -> anyhow::Result<()> {
         if let Some(prior) = prior {

@@ -61,7 +61,8 @@ impl Index {
     /// Runs the staged update for `commands`. After each private commit, it calls `observe`, which lets a test
     /// inspect the commit or inject a failure.
     /// Error cases:
-    /// - the same failures as `ingest_taken`, or a failure that `observe` returns
+    /// - as for `ingest_taken`
+    /// - `observe` returns a failure
     fn ingest_with(
         &mut self,
         commands: &[Taken],
@@ -203,7 +204,8 @@ fn stage_commands(
 /// Returns the queue item at `ordinal` and its event's header. Both lists hold that header at the item's ranks.
 /// The item and both list references are proved before expiry trusts them to decide anything.
 /// Error cases:
-/// - the queue item is missing or invalid, or its two lists share a generation
+/// - the queue item is missing or invalid
+/// - the queue item's two lists share a generation
 /// - a list's metadata, generation or rank is missing or does not match
 /// - the two lists hold different headers
 fn queued(overlay: &mut Overlay, old: &State, ordinal: u64) -> Result<(Queued, Row)> {

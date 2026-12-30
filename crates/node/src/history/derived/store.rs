@@ -180,7 +180,9 @@ impl RowsStore {
     /// Error cases:
     /// - the log cannot be read, including from where the engine starts (`log::NotLocal` before the first segment
     ///   on this host)
-    /// - a command does not apply, logs no events, or logs events that differ from the engine's
+    /// - a command does not apply
+    /// - a command logs no events
+    /// - a command logs events that differ from the engine's
     /// - a command's rows are not those that its events cover
     #[cfg(test)]
     pub(crate) fn derive_through(&self, dir: &Path, through: u64, stop: &AtomicBool) -> anyhow::Result<Option<u64>> {
@@ -271,7 +273,8 @@ impl RowsStore {
     /// Writes `rows`, the command at `seq`'s rows of one kind, over any file of that kind for `seq`. Writes nothing
     /// when there are no rows.
     /// Error cases:
-    /// - the partial file cannot be created, written or synced, or cannot be renamed over the file
+    /// - the partial file cannot be created, written or synced
+    /// - the partial file cannot be renamed over the file
     fn write_file<T: Stored>(&self, seq: u64, ts: Millis, rows: &[T], sync: bool) -> anyhow::Result<()> {
         if rows.is_empty() {
             return Ok(());
@@ -323,7 +326,8 @@ impl RowsStore {
     /// Returns the rows of the command at `seq`, which the log in `dir` holds durably, in the same way as `derived`
     /// finds them. One read at a time reads the log and a file. The last rows found are stored for the next read.
     /// Error cases:
-    /// - the log cannot be read at `seq`, or as for `derived`
+    /// - the log cannot be read at `seq`
+    /// - as for `derived`
     pub(crate) fn derived_at(
         &self,
         dir: &Path,

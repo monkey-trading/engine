@@ -38,7 +38,8 @@ pub(super) fn write_event(
 /// Returns the event that `row` locates, read at `root`. Every expected chunk is proved under that one root before
 /// the complete event is parsed.
 /// Error cases:
-/// - a chunk is missing or has the wrong length
+/// - a chunk is missing
+/// - a chunk has the wrong length
 /// - the payload's length does not fit memory or a `usize`
 /// - the event is invalid
 /// - the event's account or kind differs from `row`'s
@@ -63,7 +64,8 @@ pub(super) fn read_event(store: &Store, root: &Root, row: &Row) -> Result<Event>
 /// before it removes the event's list and queue headers. The stage commits whenever it is full.
 /// Error cases:
 /// - the payload is invalid
-/// - a chunk is missing or has the wrong length
+/// - a chunk is missing
+/// - a chunk has the wrong length
 /// - a proof or a stage's commit fails
 pub(super) fn delete_event(
     stage: &mut Staged,

@@ -93,8 +93,9 @@ pub(crate) fn retag(
 /// - A row with nothing above it is the head, which the committed head anchor already checked.
 ///
 /// Error cases:
-/// - the row is not the pinned version, or not the one the authentic row above it recorded, or the row above it
-///   fails authentication
+/// - the row is not the pinned version
+/// - the row is not the one that the authentic row above it recorded
+/// - the row above it fails authentication
 pub(crate) fn ensure_current(
     mac: &hmac::Hmac<sha2::Sha256>,
     tx: &Transaction,

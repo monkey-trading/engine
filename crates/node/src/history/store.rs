@@ -128,7 +128,8 @@ impl Writer {
     /// Error cases:
     /// - the directory or the file cannot be created or opened
     /// - the file is not a SQLite database
-    /// - the file holds another version of the schema, or a schema this code did not create
+    /// - the file holds another version of the schema
+    /// - the file holds a schema that this code did not create
     /// - SQLite's integrity check finds the file damaged
     /// - the command the index holds does not parse
     pub(super) fn open(path: &Path, retention_ms: Millis) -> anyhow::Result<(Self, Option<Progress>)> {

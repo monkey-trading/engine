@@ -192,7 +192,8 @@ impl Derived {
     /// Returns the derived rows in the same way as `of`, for rows read from where the host can change them. Each
     /// aggregate's and settlement's tree over its rows must give the root that its event logs.
     /// Error cases:
-    /// - as for `of`, or a tree's root is not its event's root
+    /// - as for `of`
+    /// - a tree's root is not its event's root
     pub(crate) fn checked(seq: u64, events: &[Event], rows: DerivedOutput) -> anyhow::Result<Option<Self>> {
         let Some(derived) = Self::of(seq, events, rows)? else { return Ok(None) };
         for (aggregate, tree) in derived.aggregates.iter().zip(derived.trees()) {

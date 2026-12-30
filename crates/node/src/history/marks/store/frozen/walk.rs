@@ -138,10 +138,12 @@ pub(super) fn open_copy(copy: &Path, schema: &[SchemaRow], frozen: &Frozen) -> a
 /// must be the one that `frozen` anchors, as `Walk` checks, with no pair more or fewer. Returns the pairs walked and
 /// the root over every row read, computed by `Root`.
 /// Error cases:
-/// - a row does not read or is out of order
+/// - a row does not read
+/// - a row is out of order
 /// - a tag fails `tags`
 /// - a pair's chain is not the one `frozen` anchors
-/// - `frozen` contains a resolution this build does not keep or contains a pair twice
+/// - `frozen` contains a resolution this build does not keep
+/// - `frozen` contains a pair twice
 /// - a pair it anchors holds no row
 /// - `take` fails
 pub(super) fn walk(

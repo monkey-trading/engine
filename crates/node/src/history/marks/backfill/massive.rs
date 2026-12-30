@@ -42,7 +42,8 @@ impl Step {
 /// Error cases:
 /// - the symbol is not one safe path segment
 /// - a request fails
-/// - a page leaves the vendor's origin or passes the page limit
+/// - a page leaves the vendor's origin
+/// - the series needs more than `MAX_PAGES` pages
 /// - a bar does not parse
 pub(super) async fn bars(
     vendor: &Vendor,

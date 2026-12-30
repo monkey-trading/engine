@@ -356,7 +356,8 @@ impl Store {
     /// time from which a write has pruned back, whichever is later. A seed that was read before a flush expired its
     /// buckets therefore does not recreate them.
     /// Error cases:
-    /// - as for `observe`, or a stored row fails authentication
+    /// - as for `observe`
+    /// - a stored row fails authentication
     pub fn seed(&mut self, rows: &[Seed], newest: Millis) -> anyhow::Result<usize> {
         let newest = newest.max(self.newest_seen);
         let prior = self.prior_anchors();

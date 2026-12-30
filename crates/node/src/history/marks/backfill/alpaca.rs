@@ -18,7 +18,8 @@ use crate::history::marks::backfill::vendor::{MAX_PAGES, Vendor, segment};
 /// Returns the bars of `symbol` whose windows start in [`from`, `to`), oldest first.
 /// Error cases:
 /// - the symbol is not one safe path segment
-/// - a request fails or passes the page limit
+/// - a request fails
+/// - the series needs more than `MAX_PAGES` pages
 /// - a bar does not parse
 pub(super) async fn bars(
     vendor: &Vendor,

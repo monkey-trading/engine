@@ -60,7 +60,8 @@ impl Index {
     /// The index writes its tree nodes in the compact form. It writes each value of up to one chunk whole in its
     /// leaf.
     /// Error cases:
-    /// - the state is unavailable or does not match the head
+    /// - the state is unavailable
+    /// - the state does not match the head
     /// - the head's root is a pending root
     /// - a proof or the lease fails
     pub fn resume(store: Store, certified_head: Head) -> Result<Self> {
