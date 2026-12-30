@@ -1,8 +1,8 @@
 //! In protocol version `V119` and later, every unit of a custody command proves from its witness. Each reaches the
 //! claim that the whole engine reaches. The commands are credits, screened and not, a reversal, a replacement and a
 //! frontier's advance. They also include a reorganisation's moves, and a credit that repays the write-offs kept against
-//! its deposit. Each ends with the exit terms' refresh, and the exit terms' totals move with the pending and held
-//! deposits.
+//! its deposit. They also include pending deposits with their screening retries, and credits that adopt legacy credits.
+//! Each ends with the exit terms' refresh, and the exit terms' totals move with the pending and held deposits.
 //!
 //! A witness that leaves out a custody entry it gives is rejected, or reaches the same claim. A witness without the
 //! exit terms, or with other totals, is rejected. A frontier's advance that passes the trace horizon returns to its
@@ -14,9 +14,9 @@ use std::path::PathBuf;
 
 use alloy_primitives::B256;
 use engine_core::Fixed;
-use engine_core::access::receipt_access_deposit;
-use engine_core::command::{Command, Sequenced};
-use engine_core::deposits::{DepositReceipt, DepositUpdate};
+use engine_core::access::{AccessEvidence, SourceFailure, receipt_access_deposit};
+use engine_core::command::{AdminCommand, Command, Sequenced};
+use engine_core::deposits::{DepositBeneficiary, DepositReceipt, DepositReject, DepositUpdate, LegacyDeposit};
 use engine_core::eip712::deposit_screening_hash;
 use engine_core::event::Event;
 use engine_core::guest::{Binding, Inputs, Selection};
@@ -26,13 +26,13 @@ use engine_core::protocol::ProtocolVersion;
 use engine_core::types::Side;
 use engine_core::witness::WitnessError;
 
-use crate::common::BTC;
-use crate::common::close_spread::trade;
+use crate::common::close_spread::{ceilings, install_expect, trade};
 use crate::common::events::fills;
 use crate::common::witness::{Proved, Unit, copy, prove_command, prove_log, quiet_missing};
+use crate::common::{BTC, Harness, acct, f};
 use crate::frontier::finalised_through;
 use crate::reorg::{credit, credited_deposits, moved, moves, receipt, rejected, reorganise, replace, revision};
-use crate::{FRONTIER_BLOCK, Harness, populated};
+use crate::{FRONTIER_BLOCK, credit_command, deposit, populated};
 
 #[test]
 fn every_unit_of_credits_a_reversal_a_replacement_and_a_frontier_advance_proves_from_its_witness() {
@@ -67,20 +67,53 @@ fn every_unit_of_a_move_that_crosses_each_recorded_principal_proves_from_its_wit
 }
 
 #[test]
+fn every_unit_of_pending_deposits_and_their_retries_proves_from_its_witness() {
+    let h = pending_deposits_and_their_retries();
+    let mut kinds = BTreeSet::new();
+    let proved = prove_log(&h.log, |unit| _ = kinds.insert(kind(&unit.input.sequenced().cmd)));
+    assert_proved(&proved);
+    for kind in ["access_custody_deposit", "retry", "custody_finalised"] {
+        assert!(kinds.contains(kind), "no {kind} unit proved from its witness: {kinds:?}");
+    }
+}
+
+#[test]
+fn every_unit_of_credits_that_adopt_legacy_credits_proves_from_its_witness() {
+    let h = legacy_credits_adopted_after_the_activation();
+    let mut credits = BTreeSet::new();
+    let proved = prove_log(&h.log, |unit| {
+        let sequenced = unit.input.sequenced();
+        if kind(&sequenced.cmd) == "credit" {
+            assert!(unit.engine.protocol_version() >= ProtocolVersion::V119, "a credit after the activation");
+            credits.insert(sequenced.seq);
+        }
+    });
+    // The unit that starts the custody indexes runs under `V118`, where a step rejects a custody change.
+    assert_eq!(proved.custody, 1, "only the unit that starts the custody indexes is rejected: {proved:?}");
+    assert!(proved.sparse > 100 && proved.terms > 0, "{proved:?}");
+    assert_eq!(credits.len(), 5, "each credit proved from its witness: {credits:?}");
+}
+
+#[test]
 fn a_custody_witness_missing_any_member_it_gives_is_refused_or_reaches_the_same_claim() {
     quiet_missing();
-    let (mut dropped, mut refused) = (0, 0);
-    for h in [credits_and_a_frontier_advance(), a_repayment_and_a_reorganisation(), a_crossing_move()] {
+    let mut omitted = BTreeMap::new();
+    for (_, h) in sessions() {
         prove_log(&h.log, |unit| {
             if unit.outcome.report.phase != Phase::Dispatch || kind(&unit.input.sequenced().cmd) == "other" {
                 return;
             }
-            let (tried, kept) = omissions(unit);
-            dropped += tried;
-            refused += kept;
+            omissions(unit, &mut omitted);
         });
     }
-    assert!(dropped > 200 && refused * 10 > dropped * 9, "{refused} of {dropped} omissions refused");
+    let (dropped, refused) =
+        omitted.values().fold((0, 0), |(dropped, refused), (tried, kept)| (dropped + tried, refused + kept));
+    assert!(dropped > 200 && refused * 10 > dropped * 9, "{refused} of {dropped} omissions refused: {omitted:?}");
+    // The sessions leave out a pending deposit and a legacy credit from the units that give them.
+    for collection in ["pending_deposits", "legacy_deposits"] {
+        let tried = omitted.get(collection).map_or(0, |(tried, _)| *tried);
+        assert!(tried > 0, "no witness left out an entry of {collection}: {omitted:?}");
+    }
 }
 
 #[test]
@@ -178,12 +211,7 @@ fn a_frontier_advance_the_horizon_refuses_returns_to_its_start_from_its_witness(
 #[ignore = "writes guest inputs for SP1's executor"]
 fn writes_each_custody_kinds_guest_inputs() {
     let out = PathBuf::from(std::env::var("CUSTODY_GUEST_INPUTS").expect("CUSTODY_GUEST_INPUTS names a directory"));
-    let sessions = [
-        ("credits", credits_and_a_frontier_advance()),
-        ("moves", a_repayment_and_a_reorganisation()),
-        ("crossing", a_crossing_move()),
-    ];
-    for (name, h) in sessions {
+    for (name, h) in sessions() {
         let mut units: BTreeMap<(&str, u64), Vec<Stepped>> = BTreeMap::new();
         prove_log(&h.log, |unit| {
             let kind = kind(&unit.input.sequenced().cmd);
@@ -224,9 +252,10 @@ fn writes_each_custody_kinds_guest_inputs() {
 /// A dispatch unit, by its place in its command, with the reads it made.
 type Stepped = (u64, usize);
 
-/// Returns how many custody members of `unit`'s witness it left out, one at a time, and how many of those witnesses the
-/// step rejected. A witness the step does not reject must reach the same claim.
-fn omissions(unit: &Unit<'_>) -> (u64, u64) {
+/// Leaves each custody member of `unit`'s witness out, one at a time. Adds to `omitted`, by collection, how many members
+/// it left out and how many of those witnesses the step rejected. A witness the step does not reject must reach the
+/// same claim.
+fn omissions(unit: &Unit<'_>, omitted: &mut BTreeMap<String, (u64, u64)>) {
     let custody = [
         "custody_indexes",
         "deposits",
@@ -236,20 +265,20 @@ fn omissions(unit: &Unit<'_>) -> (u64, u64) {
         "held_deposits",
         "reversed_deposits",
     ];
-    let (mut tried, mut refused) = (0, 0);
     for path in unit.witness.members() {
         if !custody.contains(&path[0].as_str()) {
             continue;
         }
+        let collection = path[0].clone();
         let path: Vec<&str> = path.iter().map(String::as_str).collect();
         let Some(pruned) = unit.witness.without(&path) else { continue };
-        tried += 1;
+        let (tried, refused) = omitted.entry(collection).or_default();
+        *tried += 1;
         match catch_unwind(AssertUnwindSafe(|| pruned.step(unit.input))) {
             Ok(Ok(outcome)) => assert_eq!(outcome.claim, unit.outcome.claim, "without {path:?}"),
-            Ok(Err(_)) | Err(_) => refused += 1,
+            Ok(Err(_)) | Err(_) => *refused += 1,
         }
     }
-    (tried, refused)
 }
 
 /// Holds a custody session's proof to every unit from its witness, some of which moved the exit terms.
@@ -310,6 +339,104 @@ fn a_crossing_move() -> Harness {
     h
 }
 
+/// Three receipts credited with their payer while screening is unavailable, each left pending. A retry that finds the
+/// source still unavailable leaves the first pending, and a clear retry credits it. The frontier then advances over the
+/// second while it is pending, and a clear retry credits it finalised. The third stays pending.
+fn pending_deposits_and_their_retries() -> Harness {
+    let (mut h, client) = populated(ProtocolVersion::LATEST, 4);
+    let unavailable = AccessEvidence::Failed { reason: SourceFailure::Unavailable };
+    let pending: Vec<_> = (6..9).map(|id| deposit(id, FRONTIER_BLOCK + id, &client)).collect();
+    for receipt in &pending {
+        let payer = Some(client.account);
+        let evidence = unavailable.clone();
+        let events = h.cmd(Command::AccessCustodyDeposit { receipt: receipt.clone(), payer, evidence });
+        assert!(events.iter().any(|event| matches!(event, Event::DepositPending { .. })), "{events:?}");
+    }
+    let retry = |h: &mut Harness, receipt: &DepositReceipt, evidence: Option<AccessEvidence>| {
+        let evidence = evidence.unwrap_or_else(|| {
+            let deposit = receipt_access_deposit(receipt, Some(client.account));
+            crate::common::close_spread::evidence(h, deposit_screening_hash(&deposit), deposit.account, deposit.payer)
+        });
+        h.cmd(Command::RetryDepositScreening { chain_ref: receipt.reference(), evidence })
+    };
+    let waits = retry(&mut h, &pending[0], Some(unavailable));
+    assert!(matches!(waits.as_slice(), [Event::DepositPending { .. }]), "{waits:?}");
+    let credited = retry(&mut h, &pending[0], None);
+    assert!(credited.iter().any(|event| matches!(event, Event::CustodyDepositChanged { uncredited: None, .. })));
+    let checkpoint = finalised_through(&mut h, FRONTIER_BLOCK + 7);
+    let events = h.cmd(Command::CustodyFinalised(checkpoint));
+    assert!(events.is_empty(), "{events:?}");
+    assert!(h.engine.pending_deposits().contains_key(&pending[1].reference()), "pending across the frontier");
+    let credited = retry(&mut h, &pending[1], None);
+    assert!(credited.iter().any(|event| matches!(event, Event::CustodyDepositChanged { uncredited: None, .. })));
+    assert_eq!(h.engine.pending_deposits().keys().collect::<Vec<_>>(), [&pending[2].reference()]);
+    h
+}
+
+/// A log under `V17` takes three deposits. Custody finality's activation under `V118` takes them as legacy credits,
+/// and `V119`'s activation counts them by transaction. A credit of each receipt then adopts its legacy credit. A
+/// receipt of the shared transaction that no legacy credit identifies is rejected while the other credit waits. It is
+/// credited once that credit is adopted.
+fn legacy_credits_adopted_after_the_activation() -> Harness {
+    let mut h = Harness::v17();
+    let account = acct(1);
+    let shared = [legacy(0xa1, 0, 0, account), legacy(0xa1, 1, 1, account)];
+    let lone = legacy(0xa2, 0, 2, account);
+    let legacy_deposits = [&shared[0], &shared[1], &lone]
+        .into_iter()
+        .map(|receipt| {
+            let chain_ref = format!("{}:{}", receipt.tx_hash, receipt.log_index);
+            h.cmd(Command::Deposit { account, amount: receipt.amount, chain_ref: chain_ref.clone() });
+            LegacyDeposit { chain_ref, beneficiary: receipt.beneficiary, amount: receipt.amount }
+        })
+        .collect();
+    // Every market needs a close-spread ceiling before a version from `V40` activates.
+    install_expect(&mut h, ceilings());
+    h.admin(AdminCommand::ActivateCustodyFinality { version: ProtocolVersion::V118, legacy_deposits });
+    h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::LATEST });
+    let stray = legacy(0xa1, 5, 3, account);
+    let credits = [
+        (&shared[0], None),
+        (&stray, Some(DepositReject::ConflictingReceipt)),
+        (&shared[1], None),
+        (&stray, None),
+        (&lone, None),
+    ];
+    for (receipt, refusal) in credits {
+        let events = h.cmd(credit_command(receipt));
+        assert_eq!(rejected(&events), refusal, "{events:?}");
+    }
+    assert_eq!(h.engine.unresolved_legacy_deposit(), None, "every legacy credit adopted");
+    h
+}
+
+/// A deposit of 100 USDC for `account` at vault id `id`, from the transaction whose hash is `tx` repeated, at
+/// `log_index`, in a block past every other receipt's.
+fn legacy(tx: u8, log_index: u64, id: u64, account: engine_core::types::AccountId) -> DepositReceipt {
+    DepositReceipt {
+        block: 30_000 + id,
+        block_hash: B256::repeat_byte(0x31),
+        tx_hash: B256::repeat_byte(tx),
+        log_index,
+        transaction_deposit_index: log_index,
+        deposit_id: id,
+        beneficiary: DepositBeneficiary::Trader { account },
+        amount: f("100"),
+        event: None,
+    }
+}
+
+/// Every custody session, by name.
+fn sessions() -> [(&'static str, Harness); 5] {
+    [
+        ("credits", credits_and_a_frontier_advance()),
+        ("moves", a_repayment_and_a_reorganisation()),
+        ("crossing", a_crossing_move()),
+        ("pending", pending_deposits_and_their_retries()),
+        ("legacy", legacy_credits_adopted_after_the_activation()),
+    ]
+}
+
 /// The unfinalised receipt at vault id `id`.
 fn receipt_at(h: &Harness, id: u64) -> DepositReceipt {
     let records = h.engine.unfinalised_deposit_records(0, u64::MAX);
@@ -321,6 +448,7 @@ fn kind(command: &Command) -> &'static str {
     match command {
         Command::AccessCustodyDeposit { .. } => "access_custody_deposit",
         Command::AccessCustodyReplacement { .. } => "access_custody_replacement",
+        Command::RetryDepositScreening { .. } => "retry",
         Command::CustodyFinalised(_) => "custody_finalised",
         Command::CustodyReorganisation { .. } => "custody_reorganisation",
         Command::CustodyDeposit(update) => match **update {

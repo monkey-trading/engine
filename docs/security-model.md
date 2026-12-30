@@ -3100,7 +3100,8 @@ that reach a small horizon, including each step back to a restore point.
 
 Under protocol version V119 and later, the tests run every step of custody instructions. These are
 credits, a reversal, a replacement, a frontier's advance, a reorganisation and a repayment of a
-write-off.
+write-off. They also include pending deposits with their screening retries, and credits that adopt
+legacy credits.
 
 Every step of every reference log of protocol version V116 and later also runs through the guest's
 own input, natively. In each one, the statement must reach the claim that the whole log reaches.
@@ -3110,8 +3111,8 @@ that hold no account, and with whole families. Others forge one part of an hones
 such as a leaf, a balance, a committed size, the exit terms or an entry that no leaf covers. The step
 must reject each forgery with the error that names it.
 
-A witness that leaves out a receipt, a pending or held deposit or an entry of the custody indexes
-that it gives must be rejected, or reach the same claim.
+Other witnesses leave out a receipt, a pending or held deposit, a legacy credit or an entry of the
+custody indexes that the honest witness gives. The step must reject each, or reach the same claim.
 
 ### Known limits
 
