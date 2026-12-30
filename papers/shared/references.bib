@@ -22,3 +22,316 @@
   doi = {10.6028/NIST.FIPS.204},
   url = {https://doi.org/10.6028/NIST.FIPS.204},
 }
+
+% Academic work and standards.
+
+@inproceedings{merkle-1987,
+  author = {Ralph C. Merkle},
+  title = {A Digital Signature Based on a Conventional Encryption Function},
+  booktitle = {Advances in Cryptology -- {CRYPTO} '87},
+  series = {Lecture Notes in Computer Science},
+  volume = {293},
+  pages = {369--378},
+  publisher = {Springer},
+  year = {1988},
+}
+
+@inproceedings{dahlberg-2016,
+  author = {Rasmus Dahlberg and Tobias Pulls and Roel Peeters},
+  title = {Efficient Sparse {Merkle} Trees: Caching Strategies and Secure (Non-)Membership Proofs},
+  booktitle = {Secure IT Systems, NordSec 2016},
+  series = {Lecture Notes in Computer Science},
+  volume = {10014},
+  publisher = {Springer},
+  year = {2016},
+}
+
+@inproceedings{kalodner-2018,
+  author = {Harry Kalodner and Steven Goldfeder and Xiaoqi Chen and S. Matthew Weinberg and Edward W. Felten},
+  title = {Arbitrum: Scalable, private smart contracts},
+  booktitle = {27th {USENIX} Security Symposium},
+  pages = {1353--1370},
+  year = {2018},
+}
+
+@misc{teutsch-2017,
+  author = {Jason Teutsch and Christian Reitwie{\ss}ner},
+  title = {A scalable verification solution for blockchains},
+  year = {2017},
+  howpublished = {arXiv:1908.04756},
+  url = {https://arxiv.org/abs/1908.04756},
+}
+
+@techreport{fips-203,
+  author = {{National Institute of Standards and Technology}},
+  title = {Module-Lattice-Based Key-Encapsulation Mechanism Standard},
+  institution = {National Institute of Standards and Technology},
+  type = {Federal Information Processing Standards Publication},
+  number = {203},
+  year = {2024},
+  month = aug,
+  doi = {10.6028/NIST.FIPS.203},
+  url = {https://doi.org/10.6028/NIST.FIPS.203},
+}
+
+@misc{xwing-2024,
+  author = {Manuel Barbosa and Deirdre Connolly and Jo{\~a}o Diogo Duarte and Aaron Kaiser and Peter Schwabe and Karoline Varner and Bas Westerbaan},
+  title = {{X-Wing}: The Hybrid {KEM} You've Been Looking For},
+  year = {2024},
+  howpublished = {Cryptology ePrint Archive, Paper 2024/039},
+  url = {https://eprint.iacr.org/2024/039},
+}
+
+@techreport{rfc-9180,
+  author = {Richard Barnes and Karthikeyan Bhargavan and Benjamin Lipp and Christopher A. Wood},
+  title = {Hybrid Public Key Encryption},
+  institution = {Internet Engineering Task Force},
+  type = {RFC},
+  number = {9180},
+  year = {2022},
+  doi = {10.17487/RFC9180},
+}
+
+@techreport{rfc-6962,
+  author = {Ben Laurie and Adam Langley and Emilia Kasper},
+  title = {Certificate Transparency},
+  institution = {Internet Engineering Task Force},
+  type = {RFC},
+  number = {6962},
+  year = {2013},
+  doi = {10.17487/RFC6962},
+}
+
+@misc{roughtime,
+  author = {Aanchal Malhotra and Adam Langley and Watson Ladd and Marcus Dansarie},
+  title = {Roughtime},
+  howpublished = {Internet-Draft draft-ietf-ntp-roughtime, Internet Engineering Task Force},
+  url = {https://datatracker.ietf.org/doc/draft-ietf-ntp-roughtime/},
+}
+
+@misc{eip-712,
+  author = {Remco Bloemen and Leonid Logvinov and Jacob Evans},
+  title = {{EIP}-712: Typed structured data hashing and signing},
+  year = {2017},
+  howpublished = {Ethereum Improvement Proposals},
+  url = {https://eips.ethereum.org/EIPS/eip-712},
+}
+
+@misc{eip-4788,
+  author = {Alex Stokes and Ansgar Dietrichs and Danny Ryan and Martin Holst Swende and {lightclient}},
+  title = {{EIP}-4788: Beacon block root in the {EVM}},
+  year = {2022},
+  howpublished = {Ethereum Improvement Proposals},
+  url = {https://eips.ethereum.org/EIPS/eip-4788},
+}
+
+@misc{sp1,
+  author = {{Succinct Labs}},
+  title = {{SP1}: a zero-knowledge virtual machine for {RISC-V} programs, version 6.10},
+  howpublished = {Software},
+  url = {https://github.com/succinctlabs/sp1},
+}
+
+% The repository's own sources. Each entry names a file in the repository at
+% https://github.com/monkey-trading/engine, read at the commit that the paper's build records.
+
+@misc{src-genesis,
+  title = {Production genesis: the launch markets and parameters},
+  howpublished = {\texttt{config/production-genesis.toml}},
+  year = {2026},
+}
+
+@misc{src-deployment,
+  title = {Production deployment inputs},
+  howpublished = {\texttt{ops/runbooks/production-deployment.toml}},
+  year = {2026},
+}
+
+@misc{src-node-template,
+  title = {Production trading server configuration},
+  howpublished = {\texttt{ops/runbooks/production-node.toml}},
+  year = {2026},
+}
+
+@misc{src-security-model,
+  title = {Security model},
+  howpublished = {\texttt{docs/security-model.md}},
+  year = {2026},
+}
+
+@misc{src-trading-rules,
+  title = {Trading rules},
+  howpublished = {\texttt{docs/trading-rules.md}},
+  year = {2026},
+}
+
+@misc{src-enclave,
+  title = {The enclave guest},
+  howpublished = {\texttt{docs/enclave.md}},
+  year = {2026},
+}
+
+@misc{src-proving,
+  title = {Proving a replay dispute's step},
+  howpublished = {\texttt{docs/proving.md}},
+  year = {2026},
+}
+
+@misc{src-api,
+  title = {{API} reference},
+  howpublished = {\texttt{docs/api.md}},
+  year = {2026},
+}
+
+@misc{src-security-policy,
+  title = {Security policy},
+  howpublished = {\texttt{SECURITY.md}},
+  year = {2026},
+}
+
+@misc{src-threat-model,
+  title = {Threat model: the defence for each attack and the known gaps},
+  howpublished = {monkeytrading engine issue tracker, issue 2363},
+  year = {2026},
+  url = {https://github.com/monkey-trading/engine/issues/2363},
+  year = {2026},
+}
+
+@misc{src-contracts,
+  title = {Custody contracts and their gas snapshots},
+  howpublished = {\texttt{contracts/src/} and \texttt{contracts/snapshots/}},
+  year = {2026},
+}
+
+@misc{src-engine,
+  title = {The deterministic engine},
+  howpublished = {\texttt{crates/core/src/}},
+  year = {2026},
+}
+
+@misc{src-node,
+  title = {The trading server},
+  howpublished = {\texttt{crates/node/src/}},
+  year = {2026},
+}
+
+@misc{study-benchmark-cap,
+  title = {Study: the cap on signed benchmark rates},
+  howpublished = {\texttt{research/benchmark-cap/README.md}},
+  year = {2026},
+}
+
+@misc{study-cap-calibration,
+  title = {Study: house exposure caps, stress triggers and retained capital},
+  howpublished = {\texttt{research/cap-calibration/README.md}},
+  year = {2026},
+}
+
+@misc{study-close-spread,
+  title = {Study: close-spread ceilings},
+  howpublished = {\texttt{research/close-spread-calibration/README.md}},
+  year = {2026},
+}
+
+@misc{study-guaranteed-stops,
+  title = {Study: guaranteed stops},
+  howpublished = {\texttt{research/guaranteed-stops/README.md}},
+  year = {2026},
+}
+
+@misc{study-launch-caps,
+  title = {Study: launch exposure caps and margin discounts},
+  howpublished = {\texttt{research/launch-caps/README.md}},
+  year = {2026},
+}
+
+@misc{study-loss-rate,
+  title = {Study: the house loss-rate trigger},
+  howpublished = {\texttt{research/loss-rate-trigger/README.md}},
+  year = {2026},
+}
+
+@misc{study-notes,
+  title = {Study: the senior notes' coupon},
+  howpublished = {\texttt{research/notes-coupon/README.md}},
+  year = {2026},
+}
+
+@misc{study-options,
+  title = {Study: options and binary options},
+  howpublished = {\texttt{research/options-calibration/README.md}},
+  year = {2026},
+}
+
+@misc{study-portfolio-margin,
+  title = {Study: portfolio margin},
+  howpublished = {\texttt{research/portfolio-margin/README.md}},
+  year = {2026},
+}
+
+@misc{study-rogue-operator,
+  title = {Study: what a rogue operator can extract},
+  howpublished = {\texttt{research/rogue-operator/README.md}},
+  year = {2026},
+}
+
+@misc{study-spreads,
+  title = {Study: spreads, the profit fee, toxicity and volume tiers},
+  howpublished = {\texttt{research/spread-calibration/README.md}},
+  year = {2026},
+}
+
+@misc{study-watchers,
+  title = {Study: paid watchers, bonds and tolerances},
+  howpublished = {\texttt{research/watcher-calibration/README.md}},
+  year = {2026},
+}
+
+@misc{study-zkvm,
+  title = {Study: proving a replay step in a {zkVM}},
+  howpublished = {\texttt{research/zkvm-replay/README.md}},
+  year = {2026},
+}
+
+% Measurement runs recorded outside a committed results file. Each note names where the run's figures are recorded.
+
+@misc{run-launch-book,
+  title = {Launch-book latency runs at 100,000 accounts on 34 markets},
+  howpublished = {Harness \texttt{crates/core/tests/launch\_book\_benchmark.rs}},
+  note = {Figures recorded with pull requests 919 and 940},
+  year = {2026},
+}
+
+@misc{run-mass-events,
+  title = {Mass-event latency runs at 100,000 accounts},
+  howpublished = {Harness \texttt{crates/core/tests/mass\_events\_benchmark.rs}},
+  note = {Figures recorded with pull requests 938 and 984},
+  year = {2026},
+}
+
+@misc{run-snp-guest,
+  title = {Benchmarks, load test and soak inside an {SEV-SNP} guest on an {EPYC 8224P}},
+  note = {Figures recorded on issue 910, 2 to 3 December 2026},
+  year = {2026},
+}
+
+@misc{run-load,
+  title = {Node load scenario at full scale on a development machine},
+  howpublished = {Harness \texttt{crates/node/src/load\_scenario/}},
+  note = {Figures recorded with pull request 1035},
+  year = {2026},
+}
+
+@misc{run-recovery,
+  title = {Recovery scenario runs},
+  howpublished = {Harness \texttt{crates/node/src/sequencer/recovery\_scale/}},
+  note = {Figures recorded with pull requests 1057, 1135, 1153 and 1166, and on issue 904},
+  year = {2026},
+}
+
+@misc{run-guest-budget,
+  title = {The guest's per-step budget runs},
+  howpublished = {\texttt{guest/budget/} and \texttt{scripts/guest-budget.sh}},
+  note = {Figures recorded with pull requests 2246, 2248, 2266, 2328 and 2360},
+  year = {2026},
+}

@@ -1,0 +1,19 @@
+% This figure shows the life of one order, from the client's signed request to a withdrawal that the vault pays. Time
+% runs down the page, and each column is one participant.
+\begin{tikzpicture}[every node/.style={font=\small}, msg/.style={-{Stealth[length=2mm]}, semithick}]
+  \foreach \x/\name in {0/Client, 3.6/Trading server, 7.2/Public log, 10.8/Vault} {
+    \node[component, minimum width=24mm] at (\x, 0) {\name};
+    \draw[densely dotted] (\x, -0.6) -- (\x, -10.0);
+  }
+  \draw[msg] (0, -1.0) -- node[above] {signed order} (3.6, -1.0);
+  \node[align=left, anchor=west] at (3.7, -1.7) {admission checks;\\sequence number and timestamp;\\engine fills at index $\pm$ spread};
+  \draw[msg] (3.6, -3.2) -- node[above] {command, events, seal} (7.2, -3.2);
+  \node[align=left, anchor=west] at (3.7, -3.8) {batch synced to disk};
+  \draw[msg] (3.6, -4.4) -- node[above] {signed reply} (0, -4.4);
+  \draw[msg] (3.6, -5.4) -- node[above] {post-quantum seal} (7.2, -5.4);
+  \draw[msg] (3.6, -6.4) -- node[above, pos=0.7] {log head, checkpoint} (10.8, -6.4);
+  \node[align=left, anchor=east] at (10.7, -7.1) {60-minute challenge window};
+  \draw[msg] (0, -8.0) -- node[above] {withdrawal request} (3.6, -8.0);
+  \draw[msg] (3.6, -8.8) -- node[above] {authorization} (0, -8.8);
+  \draw[msg] (0, -9.6) -- node[above, pos=0.75] {withdraw with approval proof} (10.8, -9.6);
+\end{tikzpicture}

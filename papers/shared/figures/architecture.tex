@@ -1,0 +1,21 @@
+% This figure shows the system's components and what passes between them. The trading server runs the engine inside
+% an enclave. It reads prices, accepts clients' signed requests, publishes its log, and posts checkpoints and log
+% heads to contracts on Arbitrum One. Watchers replay the log and prove faults to the dispute contracts.
+\begin{tikzpicture}[node distance=10mm and 16mm, every node/.style={font=\small}]
+  \node[component, minimum width=40mm, minimum height=24mm] (server) {};
+  \node[anchor=north, inner sep=2mm] at (server.north) {Trading server in an enclave};
+  \node[component, minimum width=32mm] at ([yshift=-3mm]server.center) (engine) {Sequencer and engine};
+  \node[component, left=of server] (clients) {Clients};
+  \node[component, above=of server] (prices) {Price sources};
+  \node[component, right=of server] (log) {Public log\\and archive};
+  \node[component, below=of server, yshift=-2mm, minimum width=40mm] (vault) {Vault and checkpoint store\\on Arbitrum One};
+  \node[component, below=of log] (watchers) {Watchers};
+  \node[component] at (watchers |- vault) (disputes) {Dispute contracts};
+  \draw[flow] (clients) -- node[above] {signed requests} (server);
+  \draw[flow] (prices) -- node[right] {quotes} (server);
+  \draw[flow] (server) -- node[above] {records} (log);
+  \draw[flow] (server) -- node[right] {checkpoints, heads} (vault);
+  \draw[flow] (log) -- node[right] {replay} (watchers);
+  \draw[flow] (watchers) -- node[right] {proofs} (disputes);
+  \draw[flow] (disputes) -- node[above] {strike} (vault);
+\end{tikzpicture}

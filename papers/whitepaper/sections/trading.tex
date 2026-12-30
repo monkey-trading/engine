@@ -1,0 +1,219 @@
+\section{The trading mechanism}
+\label{sec:trading}
+
+This section gives the rules a trader meets and their launch values. Every value is a parameter of the production
+genesis~\citep{src-genesis}, and the rules are the engine's~\citep{src-engine}. The trading rules
+document~\citep{src-trading-rules} states the same rules for traders. Section~\ref{sec:calibrations} names the study
+behind each value.
+
+\subsection{Markets}
+
+The launch lists 34 markets, shown in Table~\ref{tab:markets}. Each market also lists a bull and a bear knock-out
+(Section~\ref{sec:products}), so the launch lists 102 markets in all. The engine accepts at most 256 listed markets,
+not counting binary option strikes. Every account is held in US dollars. A market quoted in another currency, such as
+USD-JPY and the Japan 225 index, converts its profit and loss at the engine's own USD-JPY index.
+
+\begin{table}[ht]
+  \centering
+  \footnotesize
+  \begin{tabular}{@{}lrlrrr@{}}
+    \toprule
+    Class & Markets & Price sources & Minimum & First margin band & Leverage \\
+    \midrule
+    Crypto & 3 & two exchanges & 2 & 1\% (SOL 10\%) & 100$\times$ (SOL 10$\times$) \\
+    Foreign exchange & 4 & one vendor & 1 & 0.5\% & 200$\times$ \\
+    Indices & 4 & one vendor, futures & 1 & 0.5\% & 200$\times$ \\
+    Commodities & 3 & one vendor, futures & 1 & 1\% & 100$\times$ \\
+    US shares & 20 & one consolidated feed & 1 & 10\% & 10$\times$ \\
+    \bottomrule
+  \end{tabular}
+  \caption{The launch markets by asset class. ``Minimum'' is the number of fresh sources a market needs to have a
+    price. Leverage is the most a trader at volume tier 0 can take on a position within the first margin
+    band~\citep{src-genesis}.}
+  \label{tab:markets}
+\end{table}
+
+Each market trades during its own sessions. Crypto markets never close. Foreign exchange trades from Sunday 17:00 to
+Friday 17:00 New York time. The index and commodity markets follow their futures exchange's electronic sessions, and
+US shares trade from 09:30 to 16:00 New York time, with the exchanges' holidays and early closes. Index and commodity
+prices come from front futures contracts. The index of such a market is the front contract's price plus the sum of
+the price gaps at every roll, so a roll does not move the market's price.
+
+\subsection{The index and the mark}
+
+\begin{definition}[Index]
+Let $Q$ be the set of a market's quote mids that are well formed and no older than 1,000~ms at the command's
+timestamp. The market has a price only if $|Q|$ is at least the market's minimum number of sources and
+$(\max Q - \min Q) / \mathrm{median}(Q)$ does not exceed its divergence limit. The index is then $\mathrm{median}(Q)$,
+where the median of an even count is the mean of the two middle values.
+\end{definition}
+
+The divergence limit is 25~basis points (bps) for crypto, 5~bps for foreign exchange and 10~bps for the other classes.
+A basis point is a hundredth of a percent. The two crypto exchanges therefore give the mean of their mids. A market
+with one source always has a divergence of zero, so its divergence limit never binds. A market also has no price
+outside its sessions, while its currency's market has no price, and during a pre-open window. A pre-open window lasts
+5 minutes before each session opens, and 30 minutes after the trading server resumes from a log cut back to a
+checkpoint. In a pre-open window, orders wait and nothing fills.
+
+The mark is the last index at which the market had a price. Positions are valued at their markets' marks.
+
+\subsection{Spreads}
+
+Every fill pays a spread, on the part that opens or grows a position and on the part that closes one. The spread has
+three parts: a minimum spread that depends on the stress level, a toxicity add-on for the account
+(Section~\ref{sec:fees}), and a size spread.
+
+\paragraph{Size spread.} Each market has three size bands over the position's notional value in US dollars. Each slice
+of notional pays its band's rate, in tenths of a basis point. Bitcoin, for example, pays 2~bps up to \$2~million,
+4~bps up to \$10~million and 8~bps above. EUR-USD pays 0.4~bps up to \$10~million. The first band ends at a share of
+its bound that grows with the account's volume tier: 25\%, 50\%, 100\% and 250\% for tiers 0 to 3, never past the
+second bound.
+
+\paragraph{Stress levels.} Each market is at stress level 0, 1 or 2. Level 1 multiplies the size spread by 2 and adds
+2~bps. Level 2 multiplies it by 4 and adds 10~bps. A market rises to a level when any of its triggers fires:
+
+\begin{itemize}
+  \item the sources' divergence reaches 60.01\% of the limit for level 1, or 95\% for level 2;
+  \item the price moves at least 75~bps within 60 seconds for level 1, or 200~bps for level 2;
+  \item the house's net exposure in the market reaches 80\% of its cap for level 1, or 95\% for level 2;
+  \item for level 2 alone, the house has lost money to its clients over the trailing 24 hours.
+\end{itemize}
+
+A level rises at once and falls only after 5 minutes at that level. The house-loss trigger measures the change in the
+house's NAV less the capital moved in, over 24 hours in 15-minute slots, and fires above a loss of
+zero~\citep{study-loss-rate}.
+
+\paragraph{Close-spread ceilings.} The spread that closing a position can pay is capped per market: 30~bps for Bitcoin,
+35~bps for Ether and Solana, 17~bps for foreign exchange, 18 to 19~bps for indices, 23~bps for commodities, and 23 to
+27~bps for shares. A trader therefore knows the worst spread at which a position can be closed, even at stress
+level 2.
+
+\subsection{Margin and close-outs}
+
+Each market has margin bands over the position's notional, in the same way as its size bands. Bitcoin and Ether charge
+1\% up to \$2~million, 2\% up to \$10~million and 5\% above. US shares charge 10\% up to \$500,000, 20\% up to
+\$2~million and 50\% above.
+
+\begin{definition}[Requirements]
+An account's equity is its cash plus the profit or loss of its positions, valued at mark prices. Its portfolio
+requirement is the sum of its positions' banded margins, less any portfolio credit
+(Section~\ref{sec:portfolio}). Its initial requirement is the portfolio requirement with each band reduced by the
+account's tier discount. Its close-out level is half of the portfolio requirement at the markets' own bands.
+\end{definition}
+
+An order that adds risk, and a withdrawal, must leave equity at or above the initial requirement. When equity falls
+below the close-out level, the engine closes one position, or one offset group, at a time. If closing some position
+or group would restore equity to the close-out level, the engine closes the one that does so with the least notional.
+Otherwise it closes the one that improves equity less the close-out level most for each dollar closed. A close-out
+fills at the index with the stress spread, capped by the close-spread ceiling. A position in a market with no price
+waits until the market can trade. A loss beyond an account's cash is written off against the house once the account
+holds no position.
+
+\subsection{Portfolio margin}
+\label{sec:portfolio}
+
+Three offset groups let a hedged book post less margin: foreign exchange (EUR-USD, GBP-USD and AUD-USD), metals (gold
+and silver), and US indices (US500, US100 and US30). Each member has a loading and a residual shock.
+
+\begin{definition}[Portfolio credit]
+In a group, weight each position's notional by its member's loading. The matched exposure is the smaller of the long
+and the short weighted sides, plus the same share of the larger side. The group's credit is the matched exposure's
+share of the bands, less its worst loss at the residual shocks and its cost of closing at the ceilings. The credit is
+at most $(1-\varphi)$ of that share and never negative, where $\varphi$ is the group's floor share.
+\end{definition}
+
+The floor shares are 70\% for foreign exchange and US indices, and 80\% for metals~\citep{study-portfolio-margin}. A
+group gives no credit while a member the account holds cannot trade. The groups, members and loadings are fixed at
+launch. A notice or a vote can only raise a shock or a floor share, within bounds.
+
+\subsection{Fees, financing and toxicity}
+\label{sec:fees}
+
+\paragraph{Profit fee.} No fee is charged on a losing trade. A winning trade pays a share of its realized profit. The
+share falls with how long the position was held. It is 100\% up to 10 seconds, and falls along a curve, linear
+between eleven points, to 10\% at 15 minutes and after~\citep{study-spreads}. At tiers 2 and 3, a fee discount lowers the base share to 9\% and 8\%.
+Adding to a position moves its opening time to the size-weighted average, counting units already held as no more than
+15 minutes old.
+
+\paragraph{Financing.} At a daily rollover at 22:00 London time, a long position pays a benchmark rate plus a markup,
+and a short position receives the benchmark less the markup. The markups are 5\% a year for crypto, 1\% for foreign
+exchange and 2.5\% for the other classes. A signed publisher supplies the benchmark rates, and the engine rejects a
+rate that moves more than 300~bps in a day from the last applied rate~\citep{study-benchmark-cap}.
+
+\paragraph{Toxicity.} An account whose fills consistently anticipate the price pays a toxicity add-on.
+
+\begin{definition}[Toxicity score]
+For each fill, the markout is the index's move 5 seconds later, signed for the fill's side and divided by the market's
+markout spread. The markout spread is the root mean square of 5-second index changes over the trailing hour, never
+below the market's floor. Each fill's weight is its notional, capped at four times the account's decayed mean fill.
+With $E$ the decayed sum of weighted markouts and $W_2$ the decayed sum of squared weights, each halving every 7 days,
+the score is $E / \sqrt{W_2}$.
+\end{definition}
+
+From 20 decayed fills, a score of 4 adds 2~bps to the account's spread, and a score of 8 adds 5~bps. A round trip at
+one index does not count, and close-outs are neither scored nor charged.
+
+\subsection{Volume tiers}
+
+An account's volume over 30 UTC days sets its tier, shown in Table~\ref{tab:tiers}. Opening volume counts once the
+position has been held for 60 seconds, and a closing fill counts after 5 seconds unless the position is reopened at
+the same index.
+
+\begin{table}[ht]
+  \centering
+  \small
+  \begin{tabular}{@{}lrrrr@{}}
+    \toprule
+    & Tier 0 & Tier 1 & Tier 2 & Tier 3 \\
+    \midrule
+    Volume over 30 days & --- & \$1M & \$25M & \$250M \\
+    Over at least (days) & --- & 2 & 5 & 10 \\
+    First size band (share of bound) & 25\% & 50\% & 100\% & 250\% \\
+    Margin discount & 0 & 5\% & 10\% & 15\% \\
+    Fee and financing discount & 0 & 0 & 10\% & 20\% \\
+    Emissions boost & 0 & 10\% & 25\% & 50\% \\
+    Working orders & 25 & 50 & 100 & 250 \\
+    Requests a second & 2 & 5 & 10 & 20 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Volume tiers and their benefits at launch~\citep{src-genesis, study-launch-caps}.}
+  \label{tab:tiers}
+\end{table}
+
+\subsection{House exposure caps}
+
+Each market caps the house's net exposure at the larger of a share of NAV and a dollar floor. The floors are
+\$31.6~million for Bitcoin, \$17.8~million for Ether, US500 and US100, \$10~million for the other
+foreign exchange, index and commodity markets, \$5.62~million for Solana and \$3.16~million for each share. The
+house's gross exposure is capped at the larger of 200\% of NAV and \$61~million. A fill that would raise the house's
+net exposure past either cap is rejected~\citep{study-launch-caps}.
+
+\subsection{Products and order types}
+\label{sec:products}
+
+\begin{itemize}
+  \item \textbf{Orders.} Market orders, which carry a slippage limit, and limit and stop orders, which trigger when the
+    index reaches their price. One request can cancel every working order, or close every position in the named
+    markets.
+  \item \textbf{Take profit and stop loss.} Levels on a position, at least the market's close-spread ceiling away
+    from its closing price. A stop loss may trail the best price by a fixed distance.
+  \item \textbf{Guaranteed stops.} A stop that fills at its level even through a gap. Its premium is paid only when it
+    fires, and the house's total worst-case shortfall is capped.
+  \item \textbf{Knock-outs.} A bull or bear market whose position carries a guaranteed stop fixed for its life, so its
+    loss is bounded in advance.
+  \item \textbf{One-cancels-other and multi-leg orders.} Two working orders linked so that one's fill cancels the
+    other, and two to ten market orders in distinct markets that fill together or not at all.
+  \item \textbf{Binary options.} Daily and weekly yes-or-no contracts on Bitcoin and Ether, settled at the
+    time-weighted mean index over a 30-minute window. Their parameters are proposed and await
+    confirmation~\citep{study-options}.
+  \item \textbf{Session keys and sub-accounts.} A browser key that may trade for 24 hours at most, and up to ten
+    sub-accounts per wallet that share their owner's tier.
+\end{itemize}
+
+\subsection{Emissions and staking}
+
+MONKEY is emitted in 10-minute periods of 100,000 MONKEY each, halving every 26,280 periods, about 182.5 days. Each
+period's budget is shared among accounts in proportion to their realized losses, net of the house's write-offs and
+multiplied by the tier's emissions boost~\citep{src-deployment, src-engine}. Each day, the house's distributable excess is shared among stakers by stake. The excess is the
+lesser of the house's NAV and its cash net of unfinalized deposits, less a liquidity floor of \$30.5~million. While rotation is on, a
+fifth of it goes to the operators in office. Section~\ref{sec:economics} will analyse these flows.

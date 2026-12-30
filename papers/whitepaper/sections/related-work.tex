@@ -1,0 +1,20 @@
+\section{Related work}
+\label{sec:related-work}
+
+\begin{outlined}
+This chapter is an outline. It will place the design among four bodies of work, naming infrastructure and academic
+work but no trading venue that the design was modelled on.
+\begin{enumerate}
+  \item \textbf{Trusted execution.} What do SEV-SNP~\citep{amd-sev-snp-abi} and similar enclaves guarantee, what attacks
+    on them are known, and how does this design limit what a broken enclave can take?
+  \item \textbf{Optimistic rollups and dispute games.} How do the challenge window, the bisection to one step and the
+    bonds compare with interactive verification~\citep{teutsch-2017} and with Arbitrum's own
+    design~\citep{kalodner-2018}?
+  \item \textbf{Zero-knowledge virtual machines.} Why prove one disputed step in a zkVM~\citep{sp1} rather than prove
+    every command, and what would proving every command cost at the measured rates?
+  \item \textbf{On-chain derivatives venues in general.} How does a house counterparty with a verifiable log compare
+    with order books and automated market makers on chain, in latency, capital efficiency and trust?
+  \item \textbf{Transparency logs.} How do the posted log heads and the archive relate to certificate
+    transparency~\citep{rfc-6962}?
+\end{enumerate}
+\end{outlined}

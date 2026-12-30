@@ -1,0 +1,15 @@
+% This figure shows a checkpoint's life on the vault at the launch values. A checkpoint pays nothing during its
+% 60-minute challenge window. It is settled once the window passes with no hold, and until it is a day old its payments
+% share the cap of 10% of the vault's USDC in any 24 hours.
+\begin{tikzpicture}[every node/.style={font=\small}]
+  \draw[semithick, -{Stealth[length=2mm]}] (0, 0) -- (12.4, 0) node[right] {time};
+  \foreach \x/\label in {0/posted, 3/{+60 min}, 11/{+1 day}} {
+    \draw (\x, 0.15) -- (\x, -0.15) node[below] {\label};
+  }
+  \fill[black!12] (0, 0.3) rectangle (3, 0.9);
+  \node at (1.5, 0.6) {challenge window};
+  \fill[black!6] (3, 0.3) rectangle (11, 0.9);
+  \node at (7, 0.6) {settled and young: payments share the cap};
+  \node[anchor=west] at (11.1, 0.6) {uncapped};
+  \node[align=center] at (1.5, 1.6) {a hold or a strike\\stops it here};
+\end{tikzpicture}

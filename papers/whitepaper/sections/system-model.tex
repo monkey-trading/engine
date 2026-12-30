@@ -1,0 +1,137 @@
+\section{System model and trust assumptions}
+\label{sec:system-model}
+
+This section names the participants, the machines and chains they use, and the assumptions under which the guarantees
+of Section~\ref{sec:introduction} hold. Section~\ref{sec:security} refers to each assumption by its label.
+
+\subsection{Participants}
+
+Table~\ref{tab:participants} lists the participants and what each one does. The values in it are the launch values of
+the deployment inputs~\citep{src-deployment}.
+
+\begin{table}[ht]
+  \centering
+  \small
+  \begin{tabular}{@{}p{0.2\linewidth}p{0.74\linewidth}@{}}
+    \toprule
+    Participant & Role \\
+    \midrule
+    Trader & Holds an account, identified by an Ethereum address, and trades CFDs against the house. Every request is an
+      EIP-712 signature~\citep{eip-712} by the account or by a short-lived session key that the account registered. \\
+    The house & Takes the other side of every trade. There is no order book. Anyone may add USDC to the house's capital,
+      and gains no claim on it by doing so. \\
+    Staker & Stakes MONKEY, the protocol's token, in the staking contract. Stakers share the house's net asset value
+      (NAV) above a liquidity floor of \$30.5 million, paid in USDC each day, and vote in elections and price
+      disputes. An unstake waits a cooldown of 28 days. \\
+    Candidate and operator & A candidate registers a self-bond of at least 0.1\% of MONKEY's maximum supply and an
+      admin key pair. Elections every 14 days adopt a rotation set of up to 25 candidates, whose members take daily
+      turns as the operator. At launch, rotation is off and the deployer is the only operator. \\
+    Timelock and guardian & One multisig proposes changes to the contracts through a timelock with a 3-day delay. The
+      same multisig, acting as guardian without the delay, can pause withdrawals for at most 7 days and can retire the
+      enclave's signing key. \\
+    Watcher & Runs outside the enclave, holds no operator key, replays the public log and compares each posted root and
+      log head with its replay. A watcher can prove a conflict, challenge a withheld range of the log, and take part
+      in disputes. \\
+    Price voter & A staker who decides a challenge to a logged price in a commit-and-reveal vote. \\
+    Price source & Two crypto exchanges for the three crypto markets, one market-data vendor for the foreign-exchange
+      and futures markets, and one consolidated US equities feed for the US shares~\citep{src-genesis}. \\
+    Screening source & Gives signed eligibility decisions before an account's first deposit is credited or its first
+      order accepted. \\
+    \bottomrule
+  \end{tabular}
+  \caption{The participants and their roles at launch.}
+  \label{tab:participants}
+\end{table}
+
+\subsection{Machines and chains}
+
+\paragraph{The enclave.} The trading server runs as a confidential virtual machine on an AMD EPYC processor with
+SEV-SNP. The launch release accepts one processor family, the EPYC 8004 series (Siena), at or above a stated firmware
+level~\citep{src-security-model}. The guest launches with Secure TSC, so the host cannot scale the processor's
+timestamp counter after launch. The processor signs an attestation report, which binds a hash of the enclave's
+signing address, its configuration, its TLS key and its ML-DSA-65 key~\citep{amd-sev-snp-abi}. A release manifest
+lists the measurement and the processor models that a verifier accepts.
+
+\paragraph{The host.} The host is the machine and operating system that runs the enclave. It controls the enclave's
+clock, its disks and its network. It cannot read or alter the enclave's memory, under assumption~\ref{as:hardware}.
+Every input the host supplies is checked. Time comes from a strict majority of three Roughtime servers~\citep{roughtime}.
+The log on disk is checked against its seals, its checkpoints and the heads posted on chain. TLS connections end
+inside the enclave~\citep{src-enclave}.
+
+\paragraph{The chains.} The vault, the checkpoint store, the operator registry, the turn schedule and the dispute
+contracts run on Arbitrum One~\citep{kalodner-2018}. Ethereum mainnet is used only as the source of the random seeds
+that draw each day's operator, from its beacon chain's RANDAO, proven through EIP-4788~\citep{eip-4788}. The trading
+server reads the chain through at least three RPC providers, and counts a read only when a strict majority of them
+agree on it~\citep{src-security-model}.
+
+\subsection{Trust assumptions}
+
+Each guarantee in this paper holds under some subset of the following assumptions.
+
+\begin{assumption}[Hardware]\label{as:hardware}
+SEV-SNP protects the integrity and confidentiality of the guest's memory from the host, and AMD's attestation keys
+cannot be forged.
+\end{assumption}
+
+\begin{assumption}[Cryptography]\label{as:crypto}
+Keccak-256 and SHA-256 are collision resistant. ECDSA over secp256k1, ECDSA over P-384 and ML-DSA-65 are unforgeable.
+Where a statement carries both an ECDSA and an ML-DSA-65 signature, forging it requires breaking both.
+\end{assumption}
+
+\begin{assumption}[Chain]\label{as:chain}
+Arbitrum One includes a valid transaction within the 60-minute challenge window, and its block timestamps stay within
+the bounds its sequencer enforces.
+\end{assumption}
+
+\begin{assumption}[One honest watcher]\label{as:watcher}
+At least one honest watcher holds a copy of the log, reads the chain through a strict majority of honest RPC providers,
+and has the gas and bond to act within the challenge window.
+\end{assumption}
+
+\begin{assumption}[Price sources]\label{as:prices}
+The price sources report true prices. A market with two sources tolerates one stalled source within its divergence
+limit. A market with one source has no cross-check.
+\end{assumption}
+
+\begin{assumption}[Time]\label{as:time}
+A strict majority of the three Roughtime servers answers honestly.
+\end{assumption}
+
+\begin{assumption}[Governance]\label{as:governance}
+The multisig behind the timelock and the guardian acts within its powers. At launch, one entity runs every operator,
+controls the multisig and holds the stake that decides votes.
+\end{assumption}
+
+\begin{assumption}[Collateral]\label{as:usdc}
+The issuer of USDC does not freeze the vault's balance.
+\end{assumption}
+
+\subsection{What each party must trust}
+
+Table~\ref{tab:trust} sets out, for each party, what the design lets it check for itself and what it must still
+trust. A trader, for example, need not trust the operator to compute a fill correctly, because the fill can be
+replayed. The trader must trust the hardware for the confidentiality of its orders, because an operator who could read
+them could trade ahead of them.
+
+\begin{table}[ht]
+  \centering
+  \small
+  \begin{tabular}{@{}p{0.14\linewidth}p{0.4\linewidth}p{0.4\linewidth}@{}}
+    \toprule
+    Party & Need not trust & Must trust \\
+    \midrule
+    Trader & The operator's computation of fills, margin and close-outs; the operator's report of its balance; the
+      operator's presence, since the exit needs none &
+      \ref{as:hardware} for the confidentiality of orders and fair ordering; \ref{as:watcher} for funds above the cap;
+      \ref{as:prices} for the prices themselves; \ref{as:usdc} \\
+    Staker & The operator's report of NAV and of each distribution, which the checkpoint root proves &
+      \ref{as:watcher}; \ref{as:governance} while one entity decides votes \\
+    Watcher & The operator, the host and any single RPC provider &
+      \ref{as:crypto}; \ref{as:chain} to include a proof in time \\
+    Operator & Other operators, whose turns the schedule bounds &
+      \ref{as:hardware} for its own keys; \ref{as:time} \\
+    \bottomrule
+  \end{tabular}
+  \caption{What each party can check and what it must trust.}
+  \label{tab:trust}
+\end{table}

@@ -1,0 +1,78 @@
+\section{Economics}
+\label{sec:economics}
+
+\begin{outlined}
+This chapter is an outline. It will be written once the appeal of burned bonds and the answering of availability
+challenges from any copy of the log are built, since both change who bears the cost of an honest fault. It must argue,
+from the studies' numbers, that cheating does not pay for any participant. It must answer the questions below.
+\end{outlined}
+
+\subsection{House solvency}
+
+\begin{outlined}
+\begin{enumerate}
+  \item What loss can the house take in a day at the launch caps, at each tier, on current and on target flow? The cap
+    study and the launch-caps study model this~\citep{study-cap-calibration, study-launch-caps}.
+  \item How do the per-market and total exposure caps, the stress levels and the house-loss trigger bound that loss
+    together, and how often does each fire on honest flow~\citep{study-loss-rate}?
+  \item Why is the staking liquidity floor \$30.5~million when the cap study sized retained capital at \$107~million?
+    The chapter must reconcile the two, or state the risk the lower floor accepts.
+  \item What do guaranteed stops, knock-outs and binary options add to the house's worst day, given their own
+    caps~\citep{study-guaranteed-stops, study-options}?
+  \item How large must the senior notes' coverage be before they change the junior equity's risk, and why are they
+    closed at launch~\citep{study-notes}?
+\end{enumerate}
+\end{outlined}
+
+\subsection{Where stakers' USDC comes from}
+
+\begin{outlined}
+\begin{enumerate}
+  \item What are the house's revenue sources: spreads, the profit fee, financing markups and the toxicity add-on? What
+    is each worth a day on modelled flow~\citep{study-spreads}?
+  \item What share of revenue reaches stakers after the liquidity floor, the bug bounty queue and the operators' fifth?
+  \item How variable is a day's distribution, and how often is it zero?
+\end{enumerate}
+\end{outlined}
+
+\subsection{MONKEY's emissions and staking}
+
+\begin{outlined}
+\begin{enumerate}
+  \item Emissions reward realized losses. Why does this not reward losing on purpose? The chapter must show that the
+    spread, the fee and the financing cost of a deliberate loss exceed the MONKEY it earns, at plausible prices.
+  \item How do the tier boosts change that comparison for a wash trader at each tier?
+  \item What does a staker earn, and what does it risk through the 10\% price-vote slash and the 28-day cooldown?
+\end{enumerate}
+\end{outlined}
+
+\subsection{The operators' incentives}
+
+\begin{outlined}
+\begin{enumerate}
+  \item What is an operator's honest income, its fifth of distributions by time in office, against what it could extract
+    by delay, reordering, censorship or unpricing? On its target client flow, the loss-rate trigger study puts the
+    attacks at \$289{,}000 a day against an honest share of \$386{,}000 under the launch
+    rules~\citep{study-rogue-operator, study-loss-rate}. The chapter must restate this at the launch floor and caps.
+  \item What does an operator lose when caught: its self-bond, its turn, its epoch and its future income? How does the
+    proposed burning of half of each slashed bond change the cost of a fault it proves against itself?
+  \item The first operator has no self-bond. What then deters a fault before rotation is turned on?
+\end{enumerate}
+\end{outlined}
+
+\subsection{Watchers, voters and appeals}
+
+\begin{outlined}
+\begin{enumerate}
+  \item What does a watcher earn, and what does it spend on infrastructure, gas and bonds? Is the reward from a slashed
+    self-bond enough to keep at least one honest watcher running~\citep{study-watchers}?
+  \item What does it cost to corrupt a price vote, by buying stake or by bribing voters, against the vault's value? The
+    watcher study assumes the owner holds 51\% of the stake and votes on every challenge. It then puts the cost above
+    the launch vault only once \$292~million is staked, if bribed stakers count MONKEY's fall~\citep{study-watchers}.
+    The chapter must also treat a vote without the owner, where a turnout below the 20\% quorum keeps a false
+    checkpoint for nothing.
+  \item How does an appeal of a burned bond by stakers change a voter's and a member's incentives, given that the strike
+    always stands?
+  \item What can a griefer hold, and for how long, with the bonds and the doubling at their final values?
+\end{enumerate}
+\end{outlined}

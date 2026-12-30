@@ -15,6 +15,16 @@
 \usetikzlibrary{arrows.meta,positioning}
 \RequirePackage[hidelinks]{hyperref}
 
+% These environments set definitions, and the numbered trust assumptions that the security chapter refers back to.
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}
+\newtheorem{assumption}{Assumption}
+\renewcommand{\theassumption}{A\arabic{assumption}}
+
+% The `outlined` environment marks a part of a paper as an outline still to be written. The text is set in italics and indented, and it may
+% break across pages.
+\newenvironment{outlined}{\begin{quote}\itshape}{\end{quote}}
+
 % The figures share one style. Each component is a box, and each arrow should carry a label that says what passes
 % along it. The style draws the arrow and leaves the label to the figure.
 \tikzset{
