@@ -4,14 +4,15 @@ use chrono::{TimeZone, Utc};
 
 use super::*;
 use crate::binary::VolChange;
+use crate::close_spread::CloseSpreadCeiling;
 use crate::command::{AdminCommand, Command};
-use crate::common::close_spread::trade;
+use crate::common::close_spread::{ceilings, trade};
 use crate::common::knock_out::{BEAR, BULL, FUT, FUT_BULL, ROLL_AFTER_MS, funded};
 use crate::common::levels::{guaranteed, open_with};
 use crate::common::session_keys::funded_at;
 use crate::common::spreads::tenths;
 use crate::common::witness::prove_log;
-use crate::common::{BTC, Harness, f, market, quote};
+use crate::common::{BTC, CHAIN_ID, Harness, VAULT, f, market, params, quote};
 use crate::engine::MarketState;
 use crate::event::Event;
 use crate::machine::Phase;
@@ -176,6 +177,44 @@ fn units_that_read_every_market_decode_no_option_series_spec() {
         _ => BTreeSet::new(),
     });
     assert_ne!(h.engine.markets[&100].mark, marked, "the price marks the series");
+}
+
+#[test]
+fn set_parameters_decode_only_the_first_market_whose_divergence_limit_is_zero() {
+    // Parameters with no divergence trigger accept markets whose `max_divergence_bps` is zero. Two such markets are
+    // listed before the activation, because a listing after it needs a close-spread adoption first.
+    let mut h = Harness::v8(crate::auth::ClientAuth::Eip712 { chain_id: CHAIN_ID, vault: VAULT });
+    let zero_limit = [60, 61];
+    let btc = ceilings().into_iter().find(|ceiling| ceiling.market == BTC).expect("BTC has a ceiling");
+    let ceiling = |market| CloseSpreadCeiling { market, ..btc };
+    let registry = ceilings().into_iter().chain(zero_limit.map(ceiling)).collect();
+    h.cmd(Command::Admin(AdminCommand::SetCloseSpreadCeilings { ceilings: registry }));
+    let mut parameters = params();
+    let triggers = parameters.stress_levels.iter_mut().filter_map(|level| level.trigger.as_mut());
+    triggers.for_each(|trigger| trigger.divergence_bps = None);
+    h.operator_admin(AdminCommand::SetParams(parameters));
+    for id in zero_limit {
+        let mut spec = market(id, &format!("ZERO-{id}"), AssetClass::Crypto, Schedule::AlwaysOpen, 1_000);
+        spec.price_rules.max_divergence_bps = 0;
+        h.operator_admin(AdminCommand::UpsertMarket(spec));
+    }
+    h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::LATEST });
+    // A positive divergence share is rejected, and the reason names the first such market.
+    let mut shared = h.engine.params().expect("parameters").clone();
+    let trigger = shared.stress_levels.iter_mut().find_map(|level| level.trigger.as_mut()).expect("a trigger");
+    trigger.divergence_share_bps = Some(1);
+    let reason = "a divergence share above zero can never fire in ZERO-60, whose bound is zero".to_owned();
+    assert_eq!(h.operate(AdminCommand::SetParams(shared)).last(), Some(&Event::AdminRejected { reason }));
+    let from = h.log.len() as u64;
+    let run = |h: &mut Harness| {
+        let params = h.engine.params().expect("parameters").clone();
+        assert_eq!(h.operate(AdminCommand::SetParams(params)).last(), Some(&Event::AdminApplied));
+    };
+    let first: BTreeSet<MarketId> = [zero_limit[0]].into();
+    every_unit_decodes_within(&mut h, run, |seq, phase| match phase {
+        Phase::Dispatch if seq == from => first.clone(),
+        _ => BTreeSet::new(),
+    });
 }
 
 #[test]
