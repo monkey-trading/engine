@@ -12,7 +12,10 @@ use anyhow::{Context, ensure};
 use engine_core::eip712::B256;
 use serde::Deserialize;
 
-use crate::config::{CustodyProvider, CustodySection, LoggingSection, MetricsSection, OutboxSection, WebhookRoute};
+use crate::config::{
+    CloudCredentials, CustodyProvider, CustodySection, LoggingSection, MetricsSection, OutboxSection, ProverSection,
+    WebhookRoute,
+};
 use crate::ct_watch::endpoint_url;
 
 /// The watcher's whole config file.
@@ -260,6 +263,7 @@ impl WatchConfig {
     ///   credentials
     /// - a production build is given `danger_accept_invalid_certs`
     /// - a webhook route names no environment variable
+    /// - the dispute's cloud prover takes its key from a delivered secret
     /// - `[prove]` names a zero fault proof contract or recipient, or a zero minimum balance
     /// - `[prove.client.listen]` fails `ListenSection::validate`, its `stored_per_minute` is more than a poll reads, or
     ///   a production run is given a proxy range that holds loopback or is wider than a proxy's
@@ -303,6 +307,12 @@ impl WatchConfig {
             ensure!(
                 route.url_env.is_some() && route.url_secret.is_none(),
                 "an alerts route takes url_env: the watcher has no delivered secrets"
+            );
+        }
+        if let Some(ProverSection::Cloud(cloud)) = self.dispute.as_ref().and_then(|dispute| dispute.prover.as_ref()) {
+            ensure!(
+                matches!(cloud.credentials, CloudCredentials::File(_)),
+                "dispute.prover.credentials must name a file, since the watcher has no delivered secrets"
             );
         }
         ensure!(self.input_proof.is_none_or(|contract| !contract.is_zero()), "input_proof is the zero address");

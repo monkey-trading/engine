@@ -179,3 +179,26 @@ fn a_run_without_a_mock_trusts_no_proxy_range_that_holds_loopback_or_is_wider_th
     assert!(range("10.0.0.0/24").refuse_unsafe_in(section).is_ok());
     assert!(format!("{:#}", range("127.0.0.0/8").refuse_unsafe_in(section).unwrap_err()).contains(section));
 }
+
+/// The dispute's cloud prover takes its key from a file. A delivered secret is rejected, since the watcher has none.
+#[test]
+fn the_cloud_provers_key_comes_from_a_file() {
+    let load = |credentials: &str| {
+        let dispute = format!(
+            "\n[dispute]\ncontract = \"0x00000000000000000000000000000000000000f2\"\n\
+             key_file = \"data/watch-dispute.key\"\n\
+             [dispute.prover]\nbackend = \"cloud\"\nproject = \"p\"\nbucket = \"b\"\n\
+             credentials = {credentials}\ninstance_service_account = \"i@p.iam.gserviceaccount.com\"\n\
+             work_dir = \"w\"\nname_prefix = \"watcher-dev\"\n[[dispute.prover.images]]\n\
+             program = \"0x9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a\"\n\
+             image = \"r/prover@sha256:aa\"\n\
+             [[dispute.prover.placements]]\nzone = \"z\"\nmachine_type = \"c3-standard-88\"\nhourly_usd = 4.6\n"
+        );
+        let (path, text) = edited("\npq_key_id = ", "\npq_key_id = ");
+        std::fs::write(&path, format!("{text}{dispute}")).unwrap();
+        WatchConfig::load(&path, true)
+    };
+    load("{ file = \"data/prover-key.json\" }").expect("a key from a file loads");
+    let refused = format!("{:#}", load("{ secret = \"gcp_prover\" }").unwrap_err());
+    assert!(refused.contains("must name a file"), "refused as {refused}");
+}

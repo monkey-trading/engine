@@ -155,7 +155,7 @@ async fn a_start_over_a_vault_that_stores_no_key_ids_stops_and_asks_for_the_id()
     let mut cfg = config(&scratch_dir("watch-key-unrecorded-data"));
     cfg.follow.pq_key_id = None;
     let older = Vault { address: Address::from(DOMAIN.vault.0), key_id: None, reads: RefCell::default() };
-    let started = crate::watch::Watcher::open(&cfg, older).await;
+    let started = crate::watch::Watcher::open(&cfg, older, Default::default()).await;
     let refused = started.err().expect("the start stops rather than retrying");
     assert!(refused.is::<KeyUnrecorded>(), "refused as {refused:#}");
     assert!(format!("{refused:#}").contains("pq_key_id"), "the error says what to give: {refused:#}");

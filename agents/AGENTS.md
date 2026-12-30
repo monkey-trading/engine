@@ -1610,6 +1610,9 @@ an index: load only the rule whose hint matches the current action.
   The `prove/` module proves a replay game's last step, and its module documentation holds the proof's rules.
   `claims.rs` and `play::Side::step` build the step's guest input and statement. `prove/release.rs` holds the release's
   prover, `prove/queue.rs` its queue, `prove/local.rs` its local backend and `config/prover.rs` its configuration.
+  `prove/cloud/` is the cloud backend. It starts a Compute Engine instance from the release's prover image for each
+  proof, and deletes it once the proof is done. Its module documentation holds its rules. `cloud/startup.sh` is the
+  instance's startup script. `cloud/stand_in.rs` is the loopback stand-in for the cloud's APIs that its tests use.
   `prove/parts.rs` reads a proof's parts, and `prove/session.rs` feeds them to `Sp1StepVerifier`. A development build
   may use a stand-in prover instead.
   `sequencer/alerts/` tests benchmark retirement, scalar fallback, and webhook recovery;

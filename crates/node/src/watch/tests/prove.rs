@@ -374,7 +374,10 @@ async fn a_start_refuses_a_challenger_that_shares_the_proofs_account() {
         responder: None,
     });
     let chain = Proving::new(observed(None), false);
-    let opened = tokio::time::timeout(std::time::Duration::from_secs(10), crate::watch::Watcher::open(&cfg, chain));
+    let opened = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        crate::watch::Watcher::open(&cfg, chain, Default::default()),
+    );
     let refused = match opened.await.expect("refused before the start reads the chain") {
         Ok(_) => panic!("a start whose challenger shares the proofs' account"),
         Err(e) => format!("{e:#}"),

@@ -20,7 +20,7 @@ use anyhow::{Context, bail, ensure};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
 
-use crate::config::{NodeConfig, TeeProvider};
+use crate::config::{CloudCredentials, NodeConfig, ProverSection, TeeProvider};
 
 /// The longest secret name.
 const MAX_NAME_BYTES: usize = 64;
@@ -86,6 +86,8 @@ pub(crate) enum SecretUse {
     SeedRelay,
     /// The log archive's bucket keys: the node runs, and uploads to the archive stay off.
     Archive,
+    /// The replay dispute's cloud prover key. Without it, the node runs and its prover proves nothing.
+    Prover,
 }
 
 /// A field that names a secret.
@@ -347,6 +349,13 @@ impl NodeConfig {
         for (key, name) in self.archive.iter().flat_map(|archive| archive.secret_fields()) {
             named.push(NamedSecret { name: name.clone(), field: format!("archive.{key}"), usage: SecretUse::Archive });
         }
+        if let Some(ProverSection::Cloud(cloud)) =
+            self.replay_dispute.as_ref().and_then(|section| section.prover.as_ref())
+            && let CloudCredentials::Secret(name) = &cloud.credentials
+        {
+            let field = "replay_dispute.prover.credentials.secret".to_owned();
+            named.push(NamedSecret { name: name.clone(), field, usage: SecretUse::Prover });
+        }
         Ok(named)
     }
 
@@ -378,7 +387,8 @@ impl NodeConfig {
 
     /// Checks the fields that name secrets, for the node a config with `[standby]` may be started as.
     /// Error cases:
-    /// - see `check_secrets`, with a standby's vendor and archive keys exempt when the config has `[standby]`
+    /// - see `check_secrets`, with a standby's vendor, archive and cloud prover keys exempt when the config has
+    ///   `[standby]`
     pub(super) fn validate_secrets(&self) -> anyhow::Result<()> {
         self.check_secrets(self.standby.is_some())
     }
@@ -391,10 +401,10 @@ impl NodeConfig {
         self.check_secrets(false)
     }
 
-    /// Checks the fields that name secrets. A standby runs no feeds and no archive uploader, so it
-    /// never reads a vendor's key or the bucket's, and `as_standby` leaves those fields out of the
-    /// check that something can deliver them; the standby's other secrets it reads, so they keep their
-    /// listener or their written value.
+    /// Checks the fields that name secrets. A standby runs no feeds, no archive uploader and no replay
+    /// dispute defence. It therefore never reads a vendor's key, the bucket's or the cloud prover's,
+    /// and `as_standby` leaves those fields out of the check that something can deliver them. A standby
+    /// reads its other secrets, so they keep their listener or their written value.
     /// Error cases:
     /// - a URL's `{name}` is malformed
     /// - an alert route names neither or both of a variable and a secret
@@ -417,7 +427,8 @@ impl NodeConfig {
             !listens || self.tee.provider == TeeProvider::Mock || self.tee.processor.is_some(),
             "[tee.sealing.secrets] with real attestation needs tee.processor, to fetch its quotes' collateral"
         );
-        let exempt = |usage| as_standby && matches!(usage, SecretUse::VendorKey | SecretUse::Archive);
+        let exempt =
+            |usage| as_standby && matches!(usage, SecretUse::VendorKey | SecretUse::Archive | SecretUse::Prover);
         if let Some(first) = named.iter().find(|field| !exempt(field.usage))
             && !listens
         {

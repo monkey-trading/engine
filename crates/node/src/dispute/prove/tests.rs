@@ -177,11 +177,12 @@ fn a_side_proves_with_the_releases_prover_or_the_stand_in_never_both() {
     )
     .unwrap();
     let key = std::path::Path::new("/nonexistent/prover.key");
-    let both = super::Prover::configured(Some(key), Some(&section)).unwrap_err();
+    let both = super::Prover::configured(Some(key), Some(&section), Default::default()).unwrap_err();
     assert!(both.to_string().contains("not both"), "{both:#}");
-    let local = super::Prover::configured(None, Some(&section)).unwrap().expect("the release's prover");
+    let local =
+        super::Prover::configured(None, Some(&section), Default::default()).unwrap().expect("the release's prover");
     assert!(matches!(local.kind, super::Kind::Release(_)));
-    assert!(super::Prover::configured(None, None).unwrap().is_none());
+    assert!(super::Prover::configured(None, None, Default::default()).unwrap().is_none());
 }
 
 /// A session opens by the end of the proof window, which the lists' deadline or the opening of proving sets, and not by
