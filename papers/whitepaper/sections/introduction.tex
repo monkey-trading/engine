@@ -57,12 +57,14 @@ refers back to by name. Each guarantee names the assumptions it rests on.
     guardian (assumption~\ref{as:governance}). The vault accepts holds and strikes only from the contracts on its list
     of dispute contracts, and the replay dispute game is not yet on that list. The window and the day are counted in
     Arbitrum's block time (assumption~\ref{as:chain}).
-  \item \textbf{Equivocation costs a bonded member its bond.} Two conflicting artefacts signed under one key and epoch
-    strike that epoch. When both artefacts carry both halves of the hybrid signature, the prover receives the whole
-    self-bond of the member whose turn it was~\citep{src-security-model}. A member that commits a proof against itself
-    before it equivocates recovers its own self-bond. The launch's only operator has no
-    self-bond, so this guarantee holds once rotation is on with bonded members (assumptions~\ref{as:crypto}
-    and~\ref{as:watcher}).
+  \item \textbf{Equivocation that names a bonded member costs it at least half its bond.} Two conflicting artefacts
+    signed under one key and epoch strike that epoch. When both artefacts carry both halves of the hybrid signature and
+    name one member, that member's self-bond is slashed. Half of it, an interim share, is burned, and the prover
+    receives the other half~\citep{src-security-model, src-deployment}. Each epoch slashes at most one member, the one
+    that its first paying proof names. When the epoch's key has passed from one member to another, artefacts that name
+    both members' turns strike the epoch but slash no self-bond. A member that commits a proof against itself before it
+    equivocates recovers only the unburned half. The launch's only operator has no self-bond, so this guarantee holds
+    once rotation is on with bonded members (assumptions~\ref{as:crypto} and~\ref{as:watcher}).
   \item \textbf{Clients can leave without the operator.} Anyone can start the vault's exit 14 days after the posting of
     the latest checkpoint whose challenge window has passed. Claims then prove against the latest settled root for 30
     days. The vault first sets aside the refunds it owes and the principal of the deposits that screening holds
@@ -101,7 +103,7 @@ cheating does not pay, and Section~\ref{sec:related-work} places the design amon
 
 \subsection{Scope of this draft}
 
-This draft describes the engine at protocol version V122. Protocol versions exist because the engine's rules change
+This draft describes the engine at protocol version V123. Protocol versions exist because the engine's rules change
 over time, and an old log must still replay under the rules it was written under. The chapters on economics, related
 work and the conclusion are outlines, and so is the part of the security chapter on the dispute game. Each outline
 lists the questions its chapter must answer.

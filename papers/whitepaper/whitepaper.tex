@@ -5,7 +5,7 @@
 
 \title{monkeytrading: a verifiable market for contracts for difference}
 \author{William Stanley Jevons}
-\date{Draft 8, December 2026}
+\date{Draft, December 2026}
 
 \begin{document}
 \maketitle
@@ -19,13 +19,13 @@ instruction it processes, together with its effects, and signs a Merkle root of 
 Clients' USDC sits in a vault contract on Arbitrum One. The vault pays a withdrawal only against a checkpoint that has
 passed a 60-minute challenge window. Payments against checkpoints younger than a day can take at most 10\% of what the
 vault would hold without them, over a rolling day. Watchers replay the public log. A watcher who finds two conflicting
-signed statements proves the fault on chain. The watcher is paid from the bond of the operator whose turn it was, when
-that operator has posted one. An operator that commits a proof against itself first recovers its own bond. Once rotation
-is turned on, operators take daily turns among a staked set. Anyone can start an exit 14 days after the posting of the
-last checkpoint that passed its challenge window. This paper describes the system model and its trust assumptions, the
-architecture, and the trading mechanism with its launch values. It catalogues the attacks the design defends against,
-with their residual risks and the limits that apply at launch. It reports the latency, recovery, proving and gas
-measurements recorded so far, and the studies that set each parameter.
+signed statements proves the fault on chain. When the proof names an operator that has posted a bond, the watcher is
+paid half of it. The other half, an interim share, is burned. An operator that proves its own fault first still loses
+the burned half. Once rotation is turned on, operators take daily turns among a staked set. Anyone can start an exit 14
+days after the posting of the last checkpoint that passed its challenge window. This paper describes the system model
+and its trust assumptions, the architecture, and the trading mechanism with its launch values. It catalogues the attacks
+the design defends against, with their residual risks and the limits that apply at launch. It reports the latency,
+recovery, proving and gas measurements recorded so far, and the studies that set each parameter.
 \end{abstract}
 
 \input{sections/introduction}

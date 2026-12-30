@@ -203,10 +203,11 @@ keeps a list of dispute contracts, and accepts a hold or a strike only from a co
   \item \textbf{FaultProof} accepts two artefacts of one signing epoch at one sequence number that name different
     roots, prefixes or seal links. An artefact is a signed checkpoint, a log head, a command seal, or a version 2 signed
     API answer or stream frame. The proof strikes the epoch. When both artefacts carry both signature halves and name
-    one member, the prover receives that member's whole self-bond.
+    one member, that member's self-bond is slashed. Half of it, an interim share, is burned, and the prover receives the
+    other half.
   \item \textbf{Availability} accepts a bonded challenge of one range of a checkpoint's prefix points. The operator
     must publish the range's commands on chain within 2 hours. A missed deadline strikes the epoch and slashes the
-    member's self-bond to the challenger.
+    member's self-bond. Half of it, an interim share, is burned, and the challenger receives the other half.
   \item \textbf{PriceVote} accepts a bonded challenge of one logged quote. Stakers commit and then reveal a verdict,
     for 12 hours each. An upheld challenge strikes the epoch, and losing voters are slashed 10\% of their counted
     weight.
@@ -220,6 +221,11 @@ keeps a list of dispute contracts, and accepts a hold or a strike only from a co
 A strike invalidates the epoch's unsettled checkpoints and every later one. When the struck epoch's key is the vault's
 current key, or the strike invalidated any checkpoint, the vault also retires its current signing key. It then pauses
 payments until a later epoch's checkpoint settles. The schedule then promotes the next member.
+
+Every dispute contract burns the same share of each self-bond it slashes, and pays the rest. The share is half at
+launch, an interim value until the watcher calibration study sets it. It cannot change once a contract is
+deployed~\citep{src-deployment, src-contracts}. MONKEY has no burn function. The burned half is therefore sent to an
+address whose key no one holds.
 
 Challenge bonds sit in an escrow. The base bonds are 5,000~USDC for availability and 25,000~USDC for prices and replays,
 all interim values. A lost or inconclusive challenge sets its kind's bond to twice the bond it was posted at, up to 8
