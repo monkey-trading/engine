@@ -1,5 +1,8 @@
 //! This module lists the kinds of account history, which are the `type` values of the events that identify an
 //! account.
+//!
+//! This module does not store events. The authenticated index stores each kind's events under the tag that the kind's
+//! position in this list gives.
 
 /// The `type` of every event that identifies an account, which is what the `kind` filter accepts. A kind's position
 /// in the list is its storage tag in the authenticated index. New kinds are therefore only ever appended.

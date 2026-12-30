@@ -8,6 +8,8 @@
 //! The freeze walks its copy under the key that wrote it, to find the root that the snapshot carries. A start walks
 //! the copy it imports to check the rows against that root. For a snapshot that carries no root, the start walks the
 //! copy under its own key instead.
+//!
+//! This module does not import or remove a copy. `frozen` does that.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

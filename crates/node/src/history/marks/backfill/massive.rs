@@ -1,6 +1,8 @@
 //! This module reads Massive's aggregates (bars) REST API. It reads custom bars for forex, such as `C:EURUSD`, and
 //! for stocks. It reads the futures aggregates endpoint for a contract, such as `ESZ6`. Forex and stock bars carry `t`
 //! in milliseconds, and futures bars carry `window_start` in nanoseconds.
+//!
+//! This module does not decide which bars a market requests. `plan` decides that.
 
 use anyhow::{Context, bail, ensure};
 use engine_core::types::Millis;

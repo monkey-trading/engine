@@ -4,6 +4,9 @@
 //! A page read from the authenticated index pins one complete version of the index until its blocking read ends.
 //! A read that fails for a reason other than a transient error (`transient`) invalidates the generation and asks
 //! the owner for a repair.
+//!
+//! This module does not change the index. The history owner in `runtime` makes every change, including the repair that
+//! this module asks for.
 
 use std::path::PathBuf;
 use std::sync::Arc;

@@ -27,6 +27,9 @@
 //! rows from that store. Failing that, it replays the log in an engine of its own (`Deriver`). The replay starts
 //! from the newest daily snapshot before the command that the node holds, or from genesis. A stop ends the replay,
 //! and the replay pages a Warning.
+//!
+//! This module does not store the rows on disk or choose where a replay starts. `derived::store` stores them, and
+//! `derived::start` chooses the start.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;

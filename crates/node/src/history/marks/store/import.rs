@@ -1,6 +1,8 @@
 //! This module imports a previous run's cache into the seed file. It imports the rows whose tags verify under that
 //! file's run key, re-tagged under this run's key. It also imports the backfill markers of markets that lost no
 //! rows. The provider-seeded rows and the markers are what the log cannot rebuild.
+//!
+//! This module does not import a daily snapshot's frozen copy. `frozen` imports that.
 
 use std::path::Path;
 

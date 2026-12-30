@@ -3,6 +3,8 @@
 //!
 //! Each chunk is at most `PAYLOAD_CHUNK_BYTES` long and is proved on every read. A read returns an event only
 //! after it has rebuilt and checked the complete payload, so a partial event never reaches the API.
+//!
+//! This module does not decide which events the index holds. `ingest` appends and expires them.
 
 use std::io::{self, Write};
 

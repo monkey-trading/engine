@@ -1,5 +1,7 @@
 //! This module stops the history owner. The owner stops on request or when its task is dropped. A drain ends the
 //! owner's input.
+//!
+//! This module does not index the commands left at a stop. The next start indexes them from the log.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

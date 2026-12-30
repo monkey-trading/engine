@@ -1,6 +1,8 @@
 //! This module reads Alpaca's historical stock bars on the consolidated (SIP) feed, from
 //! `GET /v2/stocks/{symbol}/bars`. The bars are unadjusted, oldest first and paged by `next_page_token`. Each bar's
 //! `t` is an RFC 3339 time.
+//!
+//! This module does not send the requests itself. `vendor`'s shared client sends them, paced and authenticated.
 
 use anyhow::{Context, bail, ensure};
 use chrono::{DateTime, SecondsFormat, Utc};

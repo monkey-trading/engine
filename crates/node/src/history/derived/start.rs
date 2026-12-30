@@ -11,6 +11,8 @@
 //! A snapshot's file comes from the host and may be of any format. Each command's logged events must therefore be
 //! the events that the replay gives. Those events include each rollover's `financing_applied` and its root over the
 //! rows, against which a read checks the rows.
+//!
+//! This module does not store the rows that the replay derives. `derived::store` stores them.
 
 use std::path::Path;
 

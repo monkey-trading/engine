@@ -10,11 +10,14 @@
 //! actually below it. No earlier pin therefore outlives the reset.
 //!
 //! Each call takes one verified snapshot of the whole cache, which costs time linear in the cache's size. The
-//! snapshot is taken whole because the validation must come before the delete. The cache's retentions limit its
-//! size. The call then iterates over the snapshot once, for both the links and the delete.
+//! snapshot is taken whole because the validation must come before the delete. Each resolution's retention limits
+//! its size, but the 1d buckets have no retention by default and grow by one bucket for each market each day. The
+//! call then iterates over the snapshot once, for both the links and the delete.
 //!
 //! Startup's validation and the reset each read the file afresh. Nothing carries a snapshot between them, because the
 //! host can rewrite the file in between.
+//!
+//! This module does not write the deleted buckets again. Recovery's replay of the log writes them again.
 
 use std::collections::{BTreeMap, BTreeSet};
 

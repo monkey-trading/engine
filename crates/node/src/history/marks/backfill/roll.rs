@@ -11,6 +11,8 @@
 //!
 //! The first contract holds the index from its own roll time, so nothing before that time is read. A listing that
 //! wants deeper history lists the earlier contracts, as the production genesis does.
+//!
+//! This module does not fetch bars. It works on the bars that the backfill has already fetched for each contract.
 
 use engine_core::Fixed;
 use engine_core::types::Millis;

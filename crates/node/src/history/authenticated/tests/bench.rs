@@ -90,10 +90,12 @@ fn ingest_rate_on_a_recorded_log() {
 /// certificate. The benchmark then runs in two phases:
 ///
 /// - Until `HISTORY_SCALE_UNTIL`, it indexes in updates of `HISTORY_SCALE_GROW_BATCH` commands, by default
-///   `INDEX_BATCH`. Every 1,024 commands, it collects retired versions in up to `HISTORY_SCALE_COLLECTION_CALLS`
-///   calls, 32 by default, which is the owner's number.
+///   `INDEX_BATCH`.
 /// - It then indexes `HISTORY_SCALE_PROBE` commands, 10,240 by default, in updates of each size in
 ///   `HISTORY_SCALE_BATCHES`, by default 8, 32, 128 and 512.
+///
+/// In both phases, every 1,024 commands, it collects retired versions in up to `HISTORY_SCALE_COLLECTION_CALLS`
+/// calls, 32 by default, which is the owner's number.
 ///
 /// These variables shape the run:
 ///
@@ -101,8 +103,8 @@ fn ingest_rate_on_a_recorded_log() {
 ///   moved past the last pass's, so a short recording can feed a long run.
 /// - `HISTORY_SCALE_RETENTION_MS` sets a new store's retention, by default the dev config's. Expiry starts once
 ///   that much of the sequencer's time is indexed.
-/// - `HISTORY_SCALE_CACHE_INTERVAL_MS`, 300,000 by default, is how often the benchmark pins the head, in the
-///   sequencer's time, in the same way as a node's recovery caches.
+/// - `HISTORY_SCALE_CACHE_INTERVAL_MS`, 300,000 milliseconds by default, is how often the benchmark pins the head,
+///   in the sequencer's time, in the same way as a node's recovery caches.
 /// - `HISTORY_SCALE_CACHE_RETAIN`, 2 by default, is how many of the newest pins it holds. Collection retires only
 ///   versions older than the oldest pin. A value of 0 pins nothing.
 /// - `HISTORY_SCALE_FREE_SHARE` makes collection leave one in that many of the file's pages free for later
@@ -115,7 +117,8 @@ fn ingest_rate_on_a_recorded_log() {
 /// Every `HISTORY_SCALE_STEP` commands, 20,480 by default, and after each probe, the benchmark prints:
 ///
 /// - the store's size, the commands a second, and the time a command takes to index and to collect;
-/// - what collection retired, and the time to prove the head that a capture's signed head takes;
+/// - what collection retired, and the mean time in milliseconds of the head proof that a capture's signed head
+///   needs;
 /// - what the updates wrote for each command, as nodes and their bytes and as values and their bytes;
 /// - the events the index holds, its free pages, and its bytes for each event held.
 ///

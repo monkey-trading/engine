@@ -2,6 +2,8 @@
 //!
 //! A startup plan holds only data that was read without writing and then verified. Nothing is written until the
 //! node's external preflight has ended.
+//!
+//! This module does not plan the recovery. `preflight` plans it without writing anything.
 
 use std::path::PathBuf;
 use std::sync::Arc;

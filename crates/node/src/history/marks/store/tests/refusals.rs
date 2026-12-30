@@ -189,7 +189,8 @@ async fn a_backfill_refuses_to_relink_a_restored_floor_row() {
             |row| row.get(0),
         )
         .unwrap();
-    // A backfill seeds A and B below C. C re-links over them, and the floor and head anchors move down.
+    // A backfill seeds A and B below C. C re-links over them and the floor anchor moves down to A. The head stays at
+    // D.
     store
         .seed(
             &[

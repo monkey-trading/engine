@@ -7,6 +7,8 @@
 //!
 //! A bar outside the market's trading hours is dropped. A series with no bar is left out. A series with no bar fails
 //! the market only when it is the deepest series.
+//!
+//! This module does not fetch bars. `massive` and `alpaca` fetch them.
 
 use std::collections::BTreeMap;
 

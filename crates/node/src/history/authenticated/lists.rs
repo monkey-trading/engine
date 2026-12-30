@@ -3,6 +3,8 @@
 //! Every read goes through an overlay, so each value is proved against the old root or is a write the current
 //! stage made. A list is created with a fresh list generation when its metadata is proved absent. New events
 //! are appended at `hi`. Expiry removes events from `lo`, which holds the list's oldest event.
+//!
+//! This module does not store an event's payload. `blobs` stores each event's JSON in payload chunks.
 
 use anyhow::{Context, Result, ensure};
 

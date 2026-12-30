@@ -9,6 +9,8 @@
 //! pair before it touches the pair. It re-links rows only over what the transaction itself deleted or inserted. A
 //! chain that does not match its committed anchor shows host tampering. So does a predecessor link that the
 //! writer did not move. Reads must keep seeing such tampering, so the writer never heals it.
+//!
+//! This module does not merge log marks into buckets. `merge` does that on the live write path.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -396,9 +398,9 @@ pub(crate) fn apply_prune(
     Ok(())
 }
 
-/// Seeds `rows`, provider candles converted into buckets, and leaves every row already present unchanged. Seeded
-/// history never overwrites log-derived marks or an earlier seed. Returns how many rows were added, with the buckets
-/// that the seed rewrote.
+/// Seeds `rows`, provider candles converted into buckets, and adds only the buckets that the cache does not already
+/// hold. Seeded history never overwrites the prices of log-derived marks or of an earlier seed. Returns how many rows
+/// were added, with the existing buckets whose links the seed rewrote.
 ///
 /// Inserts run oldest first, and each insert links to the bucket actually below it. Only the existing row above an
 /// insert can need re-linking. That row is re-linked to the insert itself, never over a bucket that vanished some

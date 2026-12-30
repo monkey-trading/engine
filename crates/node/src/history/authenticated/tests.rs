@@ -53,7 +53,7 @@ fn fixture(name: &str, retention_ms: Millis) -> (Index, PathBuf) {
     (Index::empty(store, NAMESPACE, retention_ms).expect("empty index"), path)
 }
 
-/// Returns a command at `seq` stamped `ts` with `events`, as the index receives it once its input is verified.
+/// Returns a command at `seq` timestamped `ts` with `events`, as the index receives it once its input is verified.
 fn command(seq: u64, ts: Millis, events: Option<Vec<Event>>) -> CommandEntry {
     CommandEntry { seal: None, sequenced: Sequenced { seq, ts, cmd: Command::Tick }, events }
 }

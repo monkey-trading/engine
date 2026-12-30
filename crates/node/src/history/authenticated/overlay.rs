@@ -3,6 +3,8 @@
 //! An overlay answers a read from the stage's own writes, or else from a value proved against the old root. It
 //! holds nothing else, so every value a stage builds on is either proved or written by the stage itself. The
 //! stage limits how much an overlay holds (`staging`).
+//!
+//! This module does not commit the changes. `staging` commits them to the stage's pending root.
 
 use std::collections::BTreeMap;
 

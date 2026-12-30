@@ -4,6 +4,8 @@
 //! The read-only pass fingerprints every typed entry it replays. The rebuild's writing pass computes the same
 //! fingerprint, and the generation is exposed only when the two agree. The catalog's descriptors separately bind
 //! the raw bytes of the segments, including the prefix of the active file.
+//!
+//! This module does not replay the log. Recovery's read-only pass and the rebuild's writing pass replay it.
 
 use anyhow::{Context, ensure};
 use serde::Serialize;

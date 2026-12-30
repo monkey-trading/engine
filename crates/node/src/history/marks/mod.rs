@@ -24,6 +24,8 @@
 //! record. Each market and resolution pair has a chain head committed in memory at recovery re-derivation, which
 //! anchors the index. A host that deletes, reorders or rolls back the cache while the node runs is therefore rejected
 //! at serve time. The read over the broken span fails before anything is signed.
+//!
+//! This module does not sign the history that the node serves. The API signs each answer at `/v1/markets/{id}/marks`.
 
 mod backfill;
 pub(crate) mod fold;
@@ -49,7 +51,7 @@ use crate::config::{MarksSection, default_marks_retention_1h, default_marks_rete
 
 /// One mark that a command left. It holds the market, the sequencer's timestamp, and the market's index mark once the
 /// command applied. The sequencer's timestamp is the time, in milliseconds since the epoch, that the sequencer
-/// stamped on the command.
+/// timestamped on the command.
 pub(crate) type MarkSample = (MarketId, Millis, Fixed);
 
 /// A message that the sequencer sends to the marks task, in the order in which the commands behind it become durable.

@@ -15,6 +15,8 @@
 //! is not shifted by the adjustments that the log records. Once the log has recorded a roll, that history can sit
 //! above or below the log's prices by the difference between the two measurements. Nothing that the engine trades on
 //! reads seeded buckets, and each bucket states where it came from, as `roll.rs` describes.
+//!
+//! This module does not read the providers' wire formats. `candles`, `massive` and `alpaca` read them.
 
 use std::collections::BTreeMap;
 use std::time::Duration;

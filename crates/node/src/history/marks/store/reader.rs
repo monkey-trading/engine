@@ -2,6 +2,8 @@
 //!
 //! Before a row is served, the reader verifies its tag and its chain link against the committed chain anchors. A host
 //! that deletes, reorders or rolls back the cache is therefore rejected while the node runs, at the time it serves.
+//!
+//! This module does not sign the pages. The API signs each answer it serves.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};

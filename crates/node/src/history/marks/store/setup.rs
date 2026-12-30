@@ -1,5 +1,7 @@
 //! This module opens the marks cache. It creates or checks the schema, discards a file that fails the check, and
 //! establishes the committed anchors that a reopened file carries.
+//!
+//! This module does not import a previous run's rows. `import` does that.
 
 use std::fs;
 use std::path::{Path, PathBuf};

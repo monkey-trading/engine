@@ -1,5 +1,7 @@
 //! This module plans what a backfill requests, which is the stretches of each resolution's depth that the cache does
 //! not hold.
+//!
+//! This module does not fetch anything. `marks::backfill` fetches the stretches that this module plans.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -41,9 +43,9 @@ pub struct Lacking {
 /// Returns the ranges that `resolution` lacks of the `depth` before `now`, given what the cache `held` of it. There
 /// are two possible ranges:
 ///
-/// - the stretch from the newest bucket held to `now`, once a whole bucket past the newest has gone by;
-/// - the stretch from `depth` before `now` up to the oldest bucket held, unless that start is within a bucket of the
-///   oldest.
+/// - the stretch from the bucket after the newest held to `now`, once that bucket has wholly gone by;
+/// - the stretch from `depth` before `now` to the bucket before the oldest held, unless that start is within a bucket
+///   of the oldest.
 ///
 /// A cache that holds nothing within the depth lacks the whole depth. `first` is whether the market has no
 /// provider-seeded bucket at any resolution. When `first` is set, an answer with no bars for a gap is also rejected.

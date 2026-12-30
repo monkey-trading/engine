@@ -16,6 +16,8 @@
 //! the OHLC prices, the provenance, the bucket the row links to below it, the row's tag and the tag it binds.
 //!
 //! A row that is changed, added, removed or moved to another key gives another root.
+//!
+//! This module does not read the copy. `walk` reads it and adds each row to the root.
 
 use alloy_trie::{HashBuilder, Nibbles};
 use anyhow::ensure;

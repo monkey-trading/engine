@@ -17,6 +17,8 @@
 //! The host holds the files. A reader therefore accepts a file's rows only once they give the roots that the log
 //! holds for the command (`Derived::checked`). A rebuild of an authenticated history generation writes the rows of
 //! its own replay (`keep`), which rewrites a damaged file.
+//!
+//! This module does not derive the rows. `derived` supplies them from the engine.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
@@ -140,15 +142,15 @@ impl RowsStore {
         self.gate.clone().acquire_owned().await.expect("the store's gate is never closed")
     }
 
-    /// Writes `rows`, the derived rows of the command at `seq` stamped `ts`, over any file for `seq`. It then
-    /// removes the files of commands stamped more than the retention before `ts`.
+    /// Writes `rows`, the derived rows of the command at `seq` timestamped `ts`, over any file for `seq`. It then
+    /// removes the files of commands timestamped more than the retention before `ts`.
     /// Error cases:
     /// - the directory or the file cannot be written, or an old file cannot be removed
     pub(crate) fn record(&self, seq: u64, ts: Millis, rows: &DerivedOutput) -> anyhow::Result<()> {
         self.write(seq, ts, rows, true)
     }
 
-    /// Writes the rows that a replay derived for the command at `seq` stamped `ts`. The history's rebuilds and a
+    /// Writes the rows that a replay derived for the command at `seq` timestamped `ts`. The history's rebuilds and a
     /// replica's replay write rows this way. A file that already holds the rows is left alone. A failure raises a
     /// Warning and leaves the rows to the next replay.
     pub(crate) fn keep(&self, seq: u64, ts: Millis, rows: &DerivedOutput) {
@@ -168,7 +170,7 @@ impl RowsStore {
     ///
     /// The result is the rows that a whole replay of the log would have left in the store. A replica that applied
     /// only the commands after `through` needs them. The store holds a command's rows for its retention. The engine
-    /// therefore starts at the newest daily snapshot stamped more than the retention before `through`'s command, or
+    /// therefore starts at the newest daily snapshot timestamped more than the retention before `through`'s command, or
     /// else at genesis. It reads only the log after its start.
     ///
     /// Returns how many commands' rows it stored. Returns `None` for a log that starts past genesis, which no empty
@@ -191,7 +193,7 @@ impl RowsStore {
     }
 
     /// Derives rows in the same way as `derive_through`, except where the engine starts. When `now` is given, the
-    /// engine starts at the newest daily snapshot stamped more than the retention before `now`, rather than before
+    /// engine starts at the newest daily snapshot timestamped more than the retention before `now`, rather than before
     /// `through`'s command. `now` is the timestamp of the log's newest command.
     ///
     /// The rows of the commands before that snapshot are past the retention. A copy of the log that the local window
@@ -289,8 +291,8 @@ impl RowsStore {
         fs::rename(&partial, &path).with_context(|| format!("replacing {}", path.display()))
     }
 
-    /// Returns whether the store holds `rows` for the command at `seq` stamped `ts`, exactly as `record` would write
-    /// them. A missing, damaged or different file does not count as holding them.
+    /// Returns whether the store holds `rows` for the command at `seq` timestamped `ts`, exactly as `record` would
+    /// write them. A missing, damaged or different file does not count as holding them.
     pub(crate) fn holds(&self, seq: u64, ts: Millis, rows: &DerivedOutput) -> bool {
         let counts = (rows.financing.len(), rows.binary_payouts.len());
         self.rows(seq, ts, counts).is_ok_and(|found| found.is_some_and(|found| found == *rows))
@@ -345,7 +347,7 @@ impl RowsStore {
         Ok(None)
     }
 
-    /// Returns the rows stored for the command at `seq` stamped `ts`, as the host left them. `expected` gives the
+    /// Returns the rows stored for the command at `seq` timestamped `ts`, as the host left them. `expected` gives the
     /// number of rows of each kind. Returns `None` when a file is missing.
     /// Error cases:
     /// - a file cannot be read, or does not hold its expected count of that command's rows
@@ -360,7 +362,7 @@ impl RowsStore {
         Ok(Some(DerivedOutput { financing, binary_payouts }))
     }
 
-    /// Returns the `expected` rows of one kind stored for the command at `seq` stamped `ts`. Returns `None` when
+    /// Returns the `expected` rows of one kind stored for the command at `seq` timestamped `ts`. Returns `None` when
     /// there is no file. Reads nothing when no rows are expected.
     /// Error cases:
     /// - the file cannot be read, or does not hold `expected` rows of that command
@@ -391,7 +393,7 @@ impl RowsStore {
         self.dir.join(format!("{seq}.{}", T::EXTENSION))
     }
 
-    /// Removes the files of commands stamped before `oldest`, the files that hold no timestamp, and the partial
+    /// Removes the files of commands timestamped before `oldest`, the files that hold no timestamp, and the partial
     /// files that a crash left.
     /// Error cases:
     /// - the directory cannot be listed, or a file cannot be read or removed

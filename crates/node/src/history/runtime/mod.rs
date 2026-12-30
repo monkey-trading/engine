@@ -2,12 +2,17 @@
 //!
 //! A supervisor runs the owner. The owner applies history updates, checkpoint sealing and verified repair one at a
 //! time, so none of them overlaps another. Each pass of the owner's loop is a turn. In a turn, the owner receives up
-//! to `QUEUE` inputs and then indexes the commands among them in one batch.
+//! to `history::QUEUE` inputs, 1,024. It then indexes the turn's commands in updates of at most `INDEX_BATCH`
+//! commands. When a waiting capture's checkpoint arrives during the turn, the owner indexes the commands before it
+//! at once.
 //!
 //! A capture holds what the sequencer collects at a checkpoint for a recovery cache, such as the engine's encoded
 //! state. The owner completes each capture into a recovery cache, paired with the history indexed at the capture's
-//! checkpoint. While the owner's input runs ahead of it, the owner instead pairs the capture with the history
-//! indexed by the end of the turn that took the capture. A capture therefore never waits for a backlog.
+//! checkpoint. A turn that receives a full `history::QUEUE` of inputs shows that the owner's input runs ahead of it.
+//! The owner then pairs a waiting capture with the history indexed by the end of that turn instead. A capture
+//! therefore never waits for a backlog.
+//!
+//! This module does not prove or store history. `history::authenticated` does that.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -47,7 +52,8 @@ pub(crate) use inspect::TestState;
 /// and shutdown sign. It is also the number of commands indexed between two collections of retired versions.
 ///
 /// Signing a head and collecting each cost several fsyncs, so they run at this interval rather than on every
-/// turn. A crash re-indexes at most this many commands from the log.
+/// turn. The owner checks whether a signed head is due only once a turn, and a failed signing leaves it due. A
+/// crash can therefore re-index more than this many commands from the log.
 const CERTIFY_COMMANDS: u64 = 1024;
 
 /// The number of collection calls in one turn of the owner, 32. Each call consumes up to `MAX_UPDATES` whole
@@ -128,9 +134,10 @@ struct Actor {
     pending: Option<Box<Capture>>,
     /// Whether a `snapshot_write_failed` episode may be open. The sealing endpoint shares this value.
     write_alert: WriteAlert,
-    /// The commands taken this turn with their derived rows, not yet indexed. One batch update indexes them.
+    /// The commands received this turn with their derived rows, not yet indexed. `index_commands` indexes them in
+    /// updates of at most `INDEX_BATCH` commands.
     commands: Vec<Taken>,
-    /// How many log entries this owner has taken. The sealing endpoint shares the count, so a test can watch the
+    /// How many log entries this owner has received. The sealing endpoint shares the count, so a test can watch the
     /// owner's progress without joining its queue.
     #[cfg(test)]
     taken: Arc<std::sync::atomic::AtomicU64>,
@@ -139,8 +146,8 @@ struct Actor {
     #[cfg(test)]
     index_held: Arc<AtomicBool>,
     retained_catalog: BTreeMap<Offset, Arc<crate::log::catalog::LazyCatalogView>>,
-    /// The last entry read, not counting journal entries. A capture completes only when its checkpoint is this
-    /// entry.
+    /// The last entry read, not counting journal entries. `complete_capture` completes a capture only when the
+    /// capture's checkpoint is this entry. `complete_behind` completes a waiting capture before its checkpoint.
     last_entry: Option<Offset>,
     /// The last entry read, including journal entries. A test reads it to see how far the owner has read the log.
     #[cfg(test)]

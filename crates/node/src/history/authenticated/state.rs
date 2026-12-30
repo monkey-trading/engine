@@ -8,6 +8,8 @@
 //!
 //! A state is either complete or pending. A complete state is written only when an update has finished all its
 //! work. A pending state is written by the stages before that, and it never becomes a head.
+//!
+//! This module does not write the state leaf. `staging` writes it with every stage.
 
 use anyhow::{Context, Result, ensure};
 use engine_core::types::Millis;
@@ -184,7 +186,7 @@ impl State {
     }
 
     /// Returns the horizon, the oldest timestamp that the index stores. The horizon is the last command's timestamp
-    /// less the retention, and an event stamped exactly at the horizon stays in the index. With no command, the
+    /// less the retention, and an event timestamped exactly at the horizon stays in the index. With no command, the
     /// horizon is `i64::MIN`.
     pub fn horizon(&self) -> Millis {
         self.last_command.map_or(i64::MIN, |last| last.ts.saturating_sub(self.retention_ms))

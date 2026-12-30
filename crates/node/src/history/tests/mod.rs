@@ -184,7 +184,7 @@ async fn events_older_than_the_retention_leave_the_index() {
     writer.write(&[command(1, 0, deposit_a()), command(2, 500, deposit_a())]).unwrap();
     assert_eq!(cursors(&every_page(&reader, A, None, 10).await), ["2:0", "1:0"]);
     assert_eq!(page(&reader, A, None, None, None, 10).await.retained_from_ms, Some(-500));
-    // The horizon is 1_500 - 1_000. The event stamped 0 leaves, and the event stamped exactly 500 stays.
+    // The horizon is 1_500 - 1_000. The event timestamped 0 leaves, and the event timestamped exactly 500 stays.
     writer.write(&[command(3, 1_500, deposit_a())]).unwrap();
     assert_eq!(cursors(&every_page(&reader, A, None, 10).await), ["3:0", "2:0"]);
     // Every page states where the history begins, including the page of an account with no events held.
@@ -340,7 +340,7 @@ fn lose_log_tail(dir: &Path) {
     fs::write(dir.join(last), b"").unwrap();
 }
 
-/// Writes a log of `count` commands in `dir`, and returns its entries. Seq `n` is stamped `n` seconds in, and each
+/// Writes a log of `count` commands in `dir`, and returns its entries. Seq `n` is timestamped `n` seconds in, and each
 /// command deposits to `A`.
 fn deposit_log(dir: &Path, count: u64) -> Vec<LogEntry> {
     let events = || Some(vec![Event::Deposited { account: A, amount: Fixed::from_int(1) }]);
@@ -362,7 +362,7 @@ fn deposit_log(dir: &Path, count: u64) -> Vec<LogEntry> {
 }
 
 /// Appends `count` commands to the log in `dir`, or starts a log there. Each command deposits `amount` to `A`. Each
-/// is stamped half a second after the time `deposit_log` gives its seq, so none matches a command that
+/// is timestamped half a second after the time `deposit_log` gives its seq, so none matches a command that
 /// `deposit_log` wrote.
 fn append_deposits(dir: &Path, amount: i64, count: u64) {
     let mut next = 0;
@@ -402,7 +402,7 @@ fn at(seq: u64, index: u32) -> Offset {
     Offset { seq, index }
 }
 
-/// Returns a command message at `seq`, stamped `ts`, that produced `events`.
+/// Returns a command message at `seq`, timestamped `ts`, that produced `events`.
 fn command(seq: u64, ts: Millis, events: Vec<Event>) -> Arc<StreamMsg> {
     let sequenced = Sequenced { seq, ts, cmd: Command::Tick };
     Arc::new(StreamMsg::new(
@@ -430,7 +430,7 @@ fn sample_log() -> Vec<Arc<StreamMsg>> {
     ]
 }
 
-/// Returns a reader of an index that took `sample_log`.
+/// Returns a reader of an index that has received `sample_log`.
 fn sample_index(name: &str) -> Reader {
     let path = file(&index_dir(name));
     Writer::open(&path, ms(RETENTION)).unwrap().0.write(&sample_log()).unwrap();

@@ -17,8 +17,8 @@ use crate::test_support::{Alert, capture_alerts};
 /// A change made while the node is down, to the log in the first directory or to the index in the second.
 type Change = fn(&Path, &Path);
 
-/// Runs this scenario through the sequencer. A power loss preserves every command the index took, but empties the log
-/// segment that the node never synced, so the index is ahead of the log.
+/// Runs this scenario through the sequencer. A power loss preserves every command the index received, but empties the
+/// log segment that the node never synced, so the index is ahead of the log.
 ///
 /// The restarted node may not yet have reached that seq again, or may already have sequenced another command
 /// there. Either way, the index is discarded with a Warning, and pages wait for the rebuild. The rebuilt index
@@ -239,8 +239,8 @@ async fn assert_rebuilt(log: &Path, index: &Path, retention: Duration, cause: &s
 }
 
 /// Opens the index in `index` against the log that `node` writes in `dir`, and lets readers in once the index has
-/// taken `tip`. The function does not follow the log. The caller spawns `history.run(feed, deriver)` to catch up,
-/// so the test can check what readers see before the index has taken anything.
+/// received `tip`. The function does not follow the log. The caller spawns `history.run(feed, deriver)` to catch up,
+/// so the test can check what readers see before the index has received anything.
 fn open_unstarted(node: &TestSequencer, dir: &Path, index: &Path, tip: Option<u64>) -> (History, Reader, Offset, Feed) {
     let cfg = HistorySection { dir: index.to_owned(), retention: RETENTION, marks: None };
     let mut history = open_history(&cfg, dir).unwrap();

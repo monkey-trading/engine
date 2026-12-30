@@ -4,6 +4,8 @@
 //! The task is supervised like every other task. An error stops the node, because the cache shares the history
 //! directory's disk. Samples that a slow disk drops are re-derived at the next full recovery without `[snapshots]`.
 //! Dropped samples never affect a root.
+//!
+//! This module does not store the buckets. `marks::store` writes them to the cache file.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -36,7 +38,7 @@ const BACKFILL_EVERY: Duration = if cfg!(test) { Duration::from_millis(200) } el
 const RETRY_AFTER: Duration = Duration::from_secs(300);
 
 /// The state of the live samples that the task owns. It holds the queue's receiver, the write buffer, and the daily
-/// snapshots' freezes taken from the queue and not yet written. A backfill holds the task for minutes. The backfill
+/// snapshots' freezes read from the queue and not yet written. A backfill holds the task for minutes. The backfill
 /// therefore receives `&mut Live` and drains the queue between page fetches, so the queue cannot fill and drop
 /// samples while the backfill works.
 pub(crate) struct Live {

@@ -5,6 +5,9 @@
 //! edge of a page. The page then reads consecutive ranks, newest first, and one rank more than the page holds.
 //! That extra event, the lookahead, shows whether an older page follows. Every event's complete payload is
 //! rebuilt, including the lookahead's.
+//!
+//! This module does not choose which version of the index a page reads. `history::reader` pins one complete version for
+//! each read.
 
 use anyhow::{Result, ensure};
 
@@ -90,10 +93,12 @@ impl Search {
     }
 
     /// Returns the first rank whose cursor is at or after `target`. With `skip_equal`, it returns the first rank
-    /// whose cursor is after `target`.
+    /// whose cursor is after `target`. When no cursor qualifies, it returns the list's end, `meta.hi`, which holds no
+    /// row.
     ///
-    /// The ranks on either side of the result are read as witnesses. The rank before the result must be before the
-    /// target, or equal to it when `skip_equal` is set. The rank at the result must meet neither condition.
+    /// The ranks on either side of the result are read as witnesses, where those ranks exist in the list. The rank
+    /// before the result must be before the target, or equal to it when `skip_equal` is set. The rank at the result
+    /// must meet neither condition.
     /// Error cases:
     /// - a probed rank is invalid or missing
     /// - a witness is on the wrong side of the target, or the two witnesses are out of order

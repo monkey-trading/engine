@@ -9,6 +9,8 @@
 //!
 //! The host can rewrite the file. Every connection therefore runs SQLite in defensive mode, with triggers and views
 //! off. Every write and every read, inside its own transaction, rejects a schema that this code did not create.
+//!
+//! This module does not store the authenticated index. `authenticated` stores that, when snapshots are enabled.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -122,7 +124,7 @@ impl Writer {
     /// created if they are missing.
     ///
     /// One transaction checks the schema and the integrity of the whole file, then reads the progress. An event
-    /// leaves the index once it is stamped more than `retention_ms` before the newest command the index holds.
+    /// leaves the index once it is timestamped more than `retention_ms` before the newest command the index holds.
     /// Error cases:
     /// - the directory or the file cannot be created or opened, or the file is not a SQLite database
     /// - the file holds another version of the schema, or a schema this code did not create

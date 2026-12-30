@@ -11,7 +11,8 @@
 //!   rows.
 //!
 //! The freeze finds the root by reading the copy back under the key that wrote it, through `walk` and `root`. The
-//! snapshot carries both under its signature. `Store::freeze_keeping` retains the copies of the newest `KEPT` listed
+//! snapshot carries the `Frozen` value, with its anchors and root, under its signature. The copy itself stays beside
+//! the cache. `Store::freeze_keeping` retains the copies of the newest `KEPT` listed
 //! snapshots and the copy of the snapshot being written, and removes the others.
 //!
 //! # Importing a copy
@@ -23,6 +24,9 @@
 //!
 //! A snapshot whose anchors have no `root` field is accepted only under the key that wrote its copy, with every
 //! row's tag checked.
+//!
+//! This module does not write the daily snapshot. `daily_snapshots` writes it, with the `Frozen` value that this module
+//! returns.
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};

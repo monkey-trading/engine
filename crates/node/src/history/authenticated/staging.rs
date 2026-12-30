@@ -4,6 +4,8 @@
 //! stage collects verified changes in an overlay until the overlay reaches `STAGED_KEYS` keys or `STAGED_BYTES`
 //! bytes. The stage then commits the changes to a private, pending root and starts a new overlay. The last stage
 //! marks the state complete and commits the root that becomes the new head.
+//!
+//! This module does not decide what an update changes. `ingest` builds each update.
 
 use anyhow::Result;
 
@@ -17,7 +19,7 @@ use crate::history::authenticated::state::{STATE_KEY, State};
 ///
 /// The value exceeds the keys that one update of the history owner's `INDEX_BATCH` commands writes at ten times
 /// launch flow, counting appends and expiry. Such an update is therefore one stage. Each stage is a SQLite
-/// transaction, whose commit syncs the database file.
+/// transaction, whose commit runs SQLite's own sync of the database file.
 pub(super) const STAGED_KEYS: usize = 4096;
 
 /// The value bytes at which a stage commits, 32 payload chunks, whatever its number of keys. The count includes
@@ -90,8 +92,9 @@ impl Staged {
         let info = ();
         let fresh = Overlay::new(&self.store, &self.root);
         let updates = std::mem::replace(&mut self.overlay, fresh).finish();
-        // A pending stage is never a head, so its commit is not synced. The complete stage's synced update makes
-        // every earlier stage durable with it. A crash before then resumes from the head the stages started at.
+        // A pending stage is never a head, so its commit skips the store's sync of the file and its directory. The
+        // complete stage's synced update makes every earlier stage durable with it. A crash before then resumes from
+        // the head the stages started at.
         let root = if self.state.complete {
             self.store.update(&self.root, updates)?
         } else {

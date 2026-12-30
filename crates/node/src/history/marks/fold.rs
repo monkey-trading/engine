@@ -8,6 +8,9 @@
 //! for weeks therefore holds what the cache would. The cache holds about 100 bytes for each market and second at the 1s
 //! resolution, which comes to about 17 MB for each market over the default 48 hours. Each coarser resolution holds
 //! about the same for each of its buckets. No raw sample is stored.
+//!
+//! This module does not write the cache. `marks::store::catch_up` merges the folded buckets once the member's node
+//! starts.
 
 use std::collections::BTreeMap;
 

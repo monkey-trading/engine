@@ -1,4 +1,6 @@
 //! This module signs history heads, maintains the pins that retained references need, and collects retired versions.
+//!
+//! This module does not index commands. `history::authenticated` indexes them.
 
 use anyhow::Result;
 use tracing::warn;

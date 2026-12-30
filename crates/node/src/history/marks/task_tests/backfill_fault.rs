@@ -16,7 +16,7 @@ use crate::test_support::scratch_dir;
 
 #[tokio::test]
 async fn a_cache_write_failure_during_a_backfill_stops_the_task() {
-    // A candles stand-in that answers with no candles. The seed still opens its transaction.
+    // A stand-in for the candles endpoint answers with no candles. The seed still opens its transaction.
     let app = axum::Router::new()
         .route("/products/BTC-USD/candles", axum::routing::get(|| async move { axum::Json(serde_json::json!([])) }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

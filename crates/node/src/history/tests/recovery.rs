@@ -89,7 +89,7 @@ fn omit_index_entries(path: &Path, index_name: &str) {
     fs::write(path, bytes).unwrap();
 }
 
-/// Pages wait until the index has taken every command that the log held when the index started. A rebuild over a
+/// Pages wait until the index has received every command that the log held when the index started. A rebuild over a
 /// logged history, and a restart behind the log, answer `None` until then. A restart with nothing left to index
 /// serves at once.
 #[tokio::test]
@@ -154,7 +154,7 @@ fn the_writer_lets_readers_in_once_it_writes_the_tip() {
 }
 
 /// `catch_up_to` lets readers in at once only when the index already holds the tip. It waits when the index has not
-/// yet taken the tip.
+/// yet received the tip.
 #[tokio::test]
 async fn readers_wait_for_a_tip_the_index_has_not_taken() {
     let (dir, index) = (scratch_dir("history-tip"), index_dir("tip"));

@@ -4,6 +4,8 @@
 //! it, where that link was the floor's NULL or crossed the gap that the bucket fills. A row that the host altered
 //! fails the write, which then changes nothing. The host may have altered the row's prices, its provenance, a value
 //! so that it does not parse, or its chain link.
+//!
+//! This module does not seed provider history or prune old buckets. `chain` does both.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;

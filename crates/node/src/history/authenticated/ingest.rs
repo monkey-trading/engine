@@ -3,6 +3,8 @@
 //! An update indexes a batch of consecutive commands. For each command, it first expires the events older than the
 //! horizon, then appends the command's account events. All of this work runs in private stages, each proved and
 //! limited in size. The update publishes one new head only when every command in the batch has been indexed.
+//!
+//! This module does not commit the stages itself. `staging` splits the update into stages and commits each one.
 
 use anyhow::{Context, Result, ensure};
 
@@ -214,7 +216,7 @@ fn queued(overlay: &mut Overlay, old: &State, ordinal: u64) -> Result<(Queued, R
     Ok((item, rows.swap_remove(0)))
 }
 
-/// Deletes every event stamped before the horizon, with every chunk of its payload. An event stamped exactly at
+/// Deletes every event timestamped before the horizon, with every chunk of its payload. An event timestamped exactly at
 /// the horizon stays in the index.
 /// Error cases:
 /// - the queue, its order, a list or a payload is inconsistent

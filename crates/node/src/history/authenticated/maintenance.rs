@@ -1,5 +1,7 @@
 //! This module runs the store's maintenance on the authenticated index. Maintenance collects retired versions,
 //! which changes the head's root but never its command prefix or any other progress.
+//!
+//! This module does not decide when maintenance runs. The history owner in `history::runtime` decides that.
 
 use anyhow::{Result, ensure};
 

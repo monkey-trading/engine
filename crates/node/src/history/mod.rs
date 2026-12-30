@@ -37,6 +37,8 @@
 //! that same command. A host able to forge the log can rewrite the index anyway. Each event served states its
 //! place in the log, where anyone can check it. The authenticated index limits both risks, the forged log and the
 //! rewritten index.
+//!
+//! This module does not hold the history of each market's mark. `marks` holds that cache.
 
 mod preflight;
 pub(crate) use preflight::HistoryPlan;

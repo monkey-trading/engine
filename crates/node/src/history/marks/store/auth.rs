@@ -13,6 +13,9 @@
 //! - the coverage that a backfill recorded;
 //! - the HMAC that binds every stored row to the enclave key that wrote it;
 //! - the chained-index head that anchors each market and resolution chain at recovery re-derivation.
+//!
+//! This module does not read or write rows. `merge`, `chain` and `reader` check and write the tags that this module
+//! defines.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;

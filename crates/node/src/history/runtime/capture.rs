@@ -3,6 +3,8 @@
 //!
 //! A capture is normally completed when the owner reaches its checkpoint. When the owner is behind its input, the
 //! capture is completed before its checkpoint instead.
+//!
+//! This module does not collect what a capture holds. The sequencer collects it at the checkpoint.
 
 use std::fmt::Display;
 
@@ -26,7 +28,7 @@ impl Actor {
         if let Err(error) = self.settle_pins() {
             warn!(alert = "snapshot_cleanup_failed", "skipping another optional capture: {error:#}");
         } else if self.last_entry == Some(capture.snapshot.offset) {
-            // This is shutdown's capture of the checkpoint that this owner has just taken. The index stands exactly
+            // This is shutdown's capture of the checkpoint that this owner has just received. The index stands exactly
             // at that checkpoint once the turn's commands are indexed.
             self.index_commands()?;
             let checkpoint = self.at_checkpoint.clone();
@@ -71,8 +73,8 @@ impl Actor {
         let offset = capture.snapshot.offset;
         // A rename followed by a failed directory sync must not release this version's data.
         self.retained_catalog.insert(offset, capture.catalog_pin.clone());
-        // `stored` resolves only the failures raised before this take. A failure raised later, such as one from the
-        // shutdown wait, stays open for the next stored capture.
+        // `stored` resolves only the failures raised before this call to `take`. A failure raised later, such as one
+        // from the shutdown wait, stays open for the next stored capture.
         let taken = self.write_alert.take();
         let mut history = HistorySeal {
             id: self.current.id,

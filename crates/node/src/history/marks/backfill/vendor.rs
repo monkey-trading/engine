@@ -1,6 +1,8 @@
 //! This module holds the vendors' REST clients. Massive's aggregates and Alpaca's bars share one bounded, paced and
 //! authenticated GET. Each client holds the key that its feed connection uses, and sends the key in a header, never
 //! in a URL. A client follows a vendor's `next_url` only on the vendor's own origin.
+//!
+//! This module does not parse the vendors' bars. `massive` and `alpaca` parse them.
 
 use std::time::Duration;
 

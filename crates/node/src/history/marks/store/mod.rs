@@ -2,7 +2,7 @@
 //!
 //! The `marks` table holds one row for each market, resolution and bucket. Each row stores the bucket's OHLC prices,
 //! its provenance, and a link that points to the bucket below it in the chained index that `chain` describes. A
-//! sample taken again therefore rewrites the same row. A host that deletes rows, or rolls rows back, breaks the
+//! sample received again therefore rewrites the same row. A host that deletes rows, or rolls rows back, breaks the
 //! chain, and the next read that iterates over the chain detects the break.
 //!
 //! The `backfilled` table records which markets a provider backfill has completed, so that a restart does not fetch
@@ -13,6 +13,8 @@
 //! create.
 //!
 //! Nothing in the cache is authoritative. The log and the provider are, and either one can rebuild the cache.
+//!
+//! This module does not decide what the cache records. The marks task in `marks::run` feeds it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -344,8 +346,9 @@ impl Store {
         Ok(())
     }
 
-    /// Seeds `rows`, provider candles converted into buckets, and leaves every row already present unchanged. Seeded
-    /// history never overwrites log-derived marks or an earlier seed. Returns how many rows were added.
+    /// Seeds `rows`, provider candles converted into buckets, and adds only the buckets that the cache does not
+    /// already hold. Seeded history never overwrites the prices of log-derived marks or of an earlier seed, though
+    /// the row above each added bucket is re-linked to it. Returns how many rows were added.
     ///
     /// The seed drops buckets older than the retention policy allows. It counts back from `newest`, or from the latest
     /// time from which a write has pruned back, whichever is later. A seed that was read before a flush expired its

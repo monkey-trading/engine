@@ -4,6 +4,8 @@
 //! thread, the cache that the member's earlier turn left. It next merges the marks that the member's replica folded
 //! while it followed. `run` drives this work. Until the work ends, the cache's readers answer that the cache is not
 //! ready.
+//!
+//! This module does not fold the replica's marks. `marks::fold` folds them while the member follows.
 
 use std::path::Path;
 use std::sync::atomic::Ordering;

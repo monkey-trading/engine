@@ -11,6 +11,9 @@
 //!
 //! An update commits its work in stages (`staging`), each to a private root. A private root can hold partial
 //! work, so it never becomes a head. Only the root that a complete update ends at becomes the new head.
+//!
+//! This module does not decide when the index indexes commands, signs heads or collects retired versions. The history
+//! owner in `history::runtime` decides that.
 
 mod state;
 pub use state::Head;

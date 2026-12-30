@@ -21,6 +21,8 @@
 //! line after it, and rewrites the file to the lines that verify. The rest is read from the log again
 //! (`Deriver::observe_terms` reads the log from the last verified command). The host can still roll the file back
 //! to an earlier prefix of itself, which only loses the tail in the same way.
+//!
+//! This module does not settle strikes. The engine settles them and drops their markets.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
@@ -62,7 +64,7 @@ pub struct Question {
     pub kind: ExpiryKind,
     pub strike: Fixed,
     pub expiry_ms: Millis,
-    /// The place of the strike's `binary_listed` event in the log. `None` for a strike taken from a snapshot's state.
+    /// The place of the strike's `binary_listed` event in the log. `None` for a strike read from a snapshot's state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listed: Option<Offset>,
 }

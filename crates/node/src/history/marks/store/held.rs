@@ -1,5 +1,7 @@
 //! This module reports what a cache holds of a market. A backfill reads that report to fetch only what the cache
 //! lacks.
+//!
+//! This module does not decide what to fetch. `marks::backfill::gaps` plans that from this report.
 
 use std::path::Path;
 

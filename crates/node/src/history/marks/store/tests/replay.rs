@@ -181,8 +181,8 @@ async fn a_prune_refuses_to_re_floor_a_restored_pinned_row() {
     assert!(format!("{err:#}").contains("not the version committed for it"), "{err:#}");
 }
 
-/// The same case with no pin. The restored row is an earlier version of a bucket that grew as the head, and only the
-/// row above it knows.
+/// Tests the case of `a_prune_refuses_to_re_floor_a_restored_pinned_row` with no pin. The restored row is an earlier
+/// version of a bucket that grew as the head, and only the row above it knows.
 #[tokio::test]
 async fn a_prune_refuses_to_re_floor_an_earlier_version_of_a_grown_bucket() {
     let (path, mut store) = fresh_store_at("marks-replay-prune-grown", hour_retentions());

@@ -1,5 +1,7 @@
 //! This module plans the history's recovery without writing anything. Writes are allowed only after the
 //! authenticated log check and the custody preflight have passed.
+//!
+//! This module does not write anything or activate the index. `startup` activates it.
 
 use std::io::Read;
 use std::path::PathBuf;

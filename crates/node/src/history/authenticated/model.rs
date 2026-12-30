@@ -9,7 +9,7 @@
 //! list. Rank keys include the generation, which is unique across the tree. A list that empties and is created
 //! again therefore never reuses the keys of its earlier ranks.
 //!
-//! The expiry queue holds one item (`Queued`) for every event, in the order the index took them. Expiry removes
+//! The expiry queue holds one item (`Queued`) for every event, in the order the index received them. Expiry removes
 //! events from the front of the queue.
 //!
 //! An event's payload is its JSON, stored in chunks of `PAYLOAD_CHUNK_BYTES`. A chunk's key includes the account,
@@ -17,6 +17,8 @@
 //!
 //! A header is stored as its fields in order, each of a fixed width and big-endian (`Stored`). Each header is a
 //! few dozen bytes.
+//!
+//! This module does not read or write the tree. `lists`, `blobs` and `page` read and write these values.
 
 use anyhow::{Context, Result, bail, ensure};
 use engine_core::event::Event;

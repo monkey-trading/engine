@@ -1,5 +1,7 @@
 //! This module reads Coinbase's public candles, which need no key. It holds the REST client, its page windows and the
 //! parser of its wire rows.
+//!
+//! This module does not decide which stretches to fetch. `gaps` plans them.
 
 use std::time::Duration;
 
