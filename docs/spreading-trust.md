@@ -95,15 +95,15 @@ The system is shared when these conditions hold:
   emissions to widen the stake over time, as traders earn MONKEY and stake it.
 
 At this stage a price challenge is upheld when the revealed weight reaches 20% of all staked MONKEY.
-More than half of that weight must also say that the price was outside its tolerance. Stakers that the launch
-operator does not control can meet both conditions without its vote, and against it. While
-parameter votes govern, the launch operator also cannot pass one without the vote of a member that
-it does not control.
+More than half of that weight must also say that the price was outside its tolerance. Stakers that
+the launch operator does not control can meet both conditions without its vote, and against it.
+While parameter votes govern, the launch operator also cannot pass one without the vote of a member
+that it does not control.
 
-While the launch operator holds the multisig, it can still act through the timelock after its
-delay. It can delist a candidate and turn rotation off. While one of its own members holds the turn,
-it can install a signing key that the member registered, and that key can sign any state root. It
-can also name a dispute contract of its choice, which can take any staker's staked MONKEY.
+While the launch operator holds the multisig, it can still act through the timelock after its delay.
+It can delist a candidate and turn rotation off. While one of its own members holds the turn, it can
+install a signing key that the member registered, and that key can sign any state root. It can also
+name a dispute contract of its choice, which can take any staker's staked MONKEY.
 
 Once the drawn turns have ended, the multisig can also install an operator of its choice. That
 operator's instructions then change the parameters in place of votes, within the same limits and
