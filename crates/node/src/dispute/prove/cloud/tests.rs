@@ -6,7 +6,7 @@ use tokio::time::Instant;
 use super::stand_in::{Runner, StandIn};
 use super::*;
 use crate::dispute::prove::parts::tests::fixture_dir;
-use crate::test_support::capture_alerts;
+use crate::test_support::{capture_alerts, capture_alerts_and_resolutions};
 
 /// The program hash of the prover image the tests name.
 const PROGRAM: B256 = B256::repeat_byte(0x9a);
@@ -382,4 +382,34 @@ async fn a_moved_limit_holds_until_it_passes() {
     assert!(!waiting.is_finished(), "the moved limit holds");
     tokio::time::sleep(Duration::from_secs(598)).await;
     assert!(waiting.is_finished(), "the moved limit passes");
+}
+
+/// When every placement fails and the proof's limit passes with no attempt running, as when its game has stopped
+/// asking, the proof's `prover_unplaced` and `prover_fallback` still resolve. Only one task waits for the limit,
+/// however many attempts fail.
+#[tokio::test]
+async fn placement_alerts_resolve_when_the_limit_passes_between_attempts() {
+    let (_guard, mut alerts, mut resolved) = capture_alerts_and_resolutions();
+    let Cloudy { stand_in, cloud, dir, .. } = cloudy("cloud-prover-expires", |_| Runner::Idle).await;
+    stand_in.reject(GPU, 2);
+    stand_in.reject(CPU, 2);
+    let (_moves, limit) = tokio::sync::watch::channel(Instant::now() + Duration::from_secs(2));
+    for _ in 0..2 {
+        let failed = cloud.prove(fixture_step(b"input"), PROGRAM, limit.clone()).await.unwrap_err();
+        assert!(failed.to_string().contains("no cloud prover instance starts"), "{failed:#}");
+    }
+    let names = |alerts: &mut tokio::sync::mpsc::UnboundedReceiver<crate::test_support::Alert>, key: &str| {
+        std::iter::from_fn(|| alerts.try_recv().ok()).map(|alert| alert[key].clone()).collect::<Vec<_>>()
+    };
+    let paged = names(&mut alerts, "alert");
+    assert!(paged.contains(&"prover_unplaced".into()) && paged.contains(&"prover_fallback".into()), "{paged:?}");
+    let early = names(&mut resolved, "alert_resolved");
+    assert!(!early.contains(&"prover_unplaced".into()), "nothing resolves before the limit: {early:?}");
+    assert_eq!(lock(&cloud.inner.expiring).len(), 1, "one task waits for the proof");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let late = names(&mut resolved, "alert_resolved");
+    let count = |name: &str| late.iter().filter(|got| *got == name).count();
+    assert_eq!((count("prover_unplaced"), count("prover_fallback")), (1, 1), "{late:?}");
+    assert!(lock(&cloud.inner.expiring).is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
 }
