@@ -4032,6 +4032,9 @@ Known limits:
 - After a move to another vault, the old vault's dispute contracts can no longer reserve or slash,
   and anyone may release what they reserved. A slash that they had not finished is lost. A dispute
   open at a move slashes nothing.
+- The timelock can name a dispute contract of its choice, and nothing removes one. Such a contract
+  can reserve any staker's stake and pending unstake that no other vote holds, and slash it to a
+  recipient of its choice.
 - Reservations are exclusive. Stake that one vote reserved does not count again for another vote
   until it is released. How much of a voter's weight a vote reserves is the vote contract's rule,
   not the staking contract's.

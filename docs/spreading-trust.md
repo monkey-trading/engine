@@ -44,8 +44,9 @@ posting of the latest checkpoint whose challenge window has passed, anyone can s
 exit. Each account can then claim, within 30 days, what the latest settled checkpoint proves it is
 owed.
 
-If the vault's USDC falls short, each trader's claim is paid the same fraction of its amount.
-Distribution claims are paid only from what is left once the traders' claims are paid in full.
+If the USDC left after the exit's refunds falls short, each trader's claim is paid the same fraction
+of its amount. Distribution claims are paid only from what is left once the traders' claims are paid
+in full.
 
 The exit protects a trader when checkpoints stop. Checkpoints keep posting while withdrawals are
 paused, so a pause does not bring the exit due.
@@ -89,14 +90,13 @@ The system is shared when these conditions hold:
   organisations with their own keys, servers and stake.
 - At least two independent watchers are running. A watcher that is down looks the same as one that
   is quiet. This stage therefore also needs a way for a watcher to show that it is checking.
-- Stakers that the launch operator does not control hold more stake than it does, and at least 20%
-  of all staked MONKEY. Members that it does not control also hold more than a third of the rotation
-  set's weight. The aim is for MONKEY
-  emissions to widen the stake over time, as traders earn MONKEY and stake it.
+- Stakers that the launch operator does not control hold more than half of all staked MONKEY.
+  Members that it does not control also hold more than a third of the rotation set's weight. The aim
+  is for MONKEY emissions to widen the stake over time, as traders earn MONKEY and stake it.
 
-At this stage a price challenge is upheld when the revealed weight reaches 20% of all staked MONKEY.
-More than half of that weight must also say that the price was outside its tolerance. Stakers that
-the launch operator does not control can meet both conditions without its vote, and against it.
+A price challenge is upheld when the revealed weight reaches 20% of all staked MONKEY. More than
+half of that weight must also say that the price was outside its tolerance. At this stage, stakers
+that the launch operator does not control can meet both conditions without its vote, and against it.
 While parameter votes govern, the launch operator also cannot pass one without the vote of a member
 that it does not control.
 
@@ -105,14 +105,15 @@ It can delist a candidate and turn rotation off. While one of its own members ho
 install a signing key that the member registered, and that key can sign any state root. It can also
 name a dispute contract of its choice, which can take any staker's staked MONKEY.
 
-Once the drawn turns have ended, the multisig can also install an operator of its choice. That
-operator's instructions then change the parameters in place of votes, within the same limits and
-notices.
+Once the drawn turns have ended, the multisig can also install an operator of its choice. The vault
+then accepts any signing key that the multisig installs. The installed operator's instructions
+change the parameters in place of votes, within the limits and notices that the [security
+model](security-model.md#trading-rules-and-the-operators-bounds) describes.
 
 A watcher that an operator does not control can prove two conflicting histories that one operator
 signed, or input counters that the contracts contradict. A checkpoint whose state root alone is
-false can be struck only once the vault names the replay dispute game. A turn by another member
-also changes who is in control of the trading server.
+false can be struck only once the vault names the replay dispute game. A turn by a member that the
+launch operator does not control also changes who is in control of the trading server.
 
 ### Open
 
