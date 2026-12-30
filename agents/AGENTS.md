@@ -2459,6 +2459,11 @@ an index: load only the rule whose hint matches the current action.
   `check-reference-logs.sh`, which fails a branch that changes a committed reference log;
   `check-merge-approved.sh`, the merge queue's approval gate, with `check-merge-approved-test.sh`
   running it against a stubbed GitHub API;
+  `check-comment-only.py` (Python 3.11 or later), the comment-only checker. It proves, file by file, that a change
+  alters only comments, by a test for each kind of file that its module docstring describes. It does not prove a
+  file whose code, tool-read comments, release markers or mode changed. It also does not prove a file that a Rust
+  source includes or names as a path, or one that a job compares as text. It notes what a changed comment feeds, such as `clap`'s help text or a contract's metadata
+  hash. `check-comment-only-test.py` tests it.
   `ci-areas.py` (Python 3.11 or later), `ci.yaml`'s classifier: the areas a change's files run by
   `.github/ci-areas.toml` and the crate graph `cargo metadata` gives, the crates `clippy` and `test-rest` build, and
   with `lanes` the paths that run each crate's lane; `ci-areas-test.py`, its unit tests on small workspaces and tables
@@ -2919,8 +2924,12 @@ an index: load only the rule whose hint matches the current action.
   builds and boots the dev image; the second builds and the two compare jobs run on pushes to
   `main`, nightly, and on manual runs. The first job, `changes`, runs `scripts/ci-areas-test.py`, then sorts the
   changed files with `scripts/ci-areas.py` by the table `.github/ci-areas.toml` into areas, one or more per job, and
-  each job runs only when its area is true. A PR's files are its diff against its base, and a merge group's its diff
-  against `main`, which holds every entry ahead of it, so a group runs what its entries need together, as a PR does.
+  each job runs only when its area is true. Before it sorts them, `scripts/check-comment-only.py` proves which files
+  change only comments. Each proven file runs the short set of areas that the table's `[comment-only]` section gives
+  its kind of file, in place of its usual areas. It also runs the lane of each crate whose inputs list it. The
+  section's comment says what each kind runs. A PR's files are its diff against its base. A merge group's files are
+  its diff against `main`. That diff includes every queue entry ahead of the group, so a group runs what its entries
+  need together.
   A draft PR runs only the fast jobs that its areas select. The fast jobs are `fmt`, `file-loc`, `clippy`,
   `test-core`, `test-rest`, `test-production`, `reference-examples`, `reference-logs`, `reference-logs-frozen`,
   `cargo-deny`, `contracts`, `prose` and the script tests (`release-checks`, `review-delta`, `merge-approval`,
@@ -3789,8 +3798,12 @@ Run from the repo root:
   a scratch git repository; needs only `git`, `sed`, and `diff`)
 - Merge approval gate tests: `scripts/check-merge-approved-test.sh` (stubs the GitHub API; needs
   only `jq`)
+- Comment-only checker: `python3 -I scripts/check-comment-only.py <base>` checks every file changed since `<base>`
+  and exits 1 when one changes more than comments; its tests: `python3 -I scripts/check-comment-only-test.py`
+  (needs Python 3.11 or later, bash and git)
 - CI areas: `python3 -I scripts/ci-areas-test.py` (needs Python 3.11 or later, cargo and git), what a change runs:
-  `python3 -I scripts/ci-areas.py classify <file of paths> [<base Cargo.lock> <head Cargo.lock>]`, and the paths that
+  `python3 -I scripts/ci-areas.py classify <file of paths> [<base Cargo.lock> <head Cargo.lock>]
+  [--comment-only <proven paths>]`, and the paths that
   run each crate's lane: `python3 -I scripts/ci-areas.py lanes`; the `changes` step's end-to-end test:
   `scripts/ci-changes-test.sh` (stubs `git`; needs `yq`, `jq`, cargo and Python 3.11 or later)
 

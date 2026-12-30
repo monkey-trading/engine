@@ -59,6 +59,27 @@ engine_node = "engine-node"
 # Members whose tests run in jobs of their own.
 exclude = ["engine-core"]
 
+# What a path runs when `scripts/check-comment-only.py` proves that it changes only comments, by its kind of file, in
+# place of its usual areas. Such a path runs no scenarios, because its code is the same.
+#
+# - A Rust file in a member sets `member-area`, so `fmt` and `file-loc` check it. Its member is linted, because
+#   clippy checks the lists inside doc comments. It also runs the prose check.
+# - A Solidity file still runs the contracts' tests. A comment in the file enters the metadata of each contract's
+#   bytecode, so a comment change changes that contract's code hash. The tests compare the pinned code hashes with
+#   the build.
+# - A Python, shell or TOML file runs nothing more.
+#
+# A file that a member's `build-inputs` or `test-inputs` list also runs that member's lane, because a test may read
+# the file as text and assert on its comments. A path outside every member that no rule matches keeps every job. Such
+# paths include a workflow, this table and the classifier. A path whose rule sets `@all` also keeps every job. A Rust
+# file outside every member keeps its usual areas.
+[comment-only]
+".rs" = ["prose"]
+".sol" = ["contracts"]
+".py" = []
+".sh" = []
+".toml" = []
+
 [groups]
 # The scenarios that run the node from `engine-build`'s artifact.
 prebuilt = [

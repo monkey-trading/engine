@@ -18,7 +18,8 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin"
 # Records the range `diff` was asked for and lists $FILES as the diff, or fails as a missing base would; names `fork`
 # as the merge base; and shows $BASE_LOCK as the lockfile at `fork`, failing when it is unset, and $HEAD_LOCK at any
-# other commit.
+# other commit. For the comment-only checker, the stub shows any other file at a commit as
+# `$SHOW_DIR/<commit>:<path>` when that fixture file exists.
 cat > "$tmp/bin/git" <<'EOF'
 #!/usr/bin/env bash
 case "$1" in
@@ -31,7 +32,7 @@ case "$1" in
     case "$2" in
       fork:Cargo.lock) [[ -n "${BASE_LOCK:-}" ]] || exit 128; cat "$BASE_LOCK" ;;
       *:Cargo.lock) cat "$HEAD_LOCK" ;;
-      *) exit 128 ;;
+      *) [[ -n "${SHOW_DIR:-}" && -f "$SHOW_DIR/$2" ]] || exit 128; cat "$SHOW_DIR/$2" ;;
     esac ;;
   *) exit 128 ;;
 esac
@@ -112,6 +113,28 @@ case_ pull_request "$every" crates/node/tests/fixtures/README.md
 case_ pull_request "contracts prose" contracts/README.md
 case_ pull_request "prose ci_changes" scripts/check-prose.py
 case_ pull_request "prose" scripts/check-prose-test.sh
+# A file that the comment-only checker proves changes only comments runs its kind's short areas. A Rust file runs the
+# formatting check, the line-cap check, clippy on its crate and the prose check. A Solidity file runs the contracts'
+# tests. A change to one character of code runs the file's usual jobs.
+export SHOW_DIR="$tmp/show"
+delay=crates/node/src/feeds/venue/delay.rs minter=contracts/src/MonkeyMinter.sol
+mkdir -p "$SHOW_DIR/fork:${delay%/*}" "$SHOW_DIR/head:${delay%/*}" "$SHOW_DIR/fork:${minter%/*}" "$SHOW_DIR/head:${minter%/*}"
+cp "$root/$delay" "$SHOW_DIR/fork:$delay"
+cp "$root/$minter" "$SHOW_DIR/fork:$minter"
+sed 's|^//! How far behind|//! The way to measure how far behind|' "$root/$delay" > "$SHOW_DIR/head:$delay"
+sed 's|^/// @title MonkeyMinter|/// @title The MonkeyMinter|' "$root/$minter" > "$SHOW_DIR/head:$minter"
+# Each edit must change its fixture, or the case would compare a file with itself.
+for edited in "$delay" "$minter"; do
+  if cmp -s "$SHOW_DIR/fork:$edited" "$SHOW_DIR/head:$edited"; then
+    echo "FAIL the fixture's comment edit leaves $edited unchanged"; failed=1
+  fi
+done
+case_ pull_request "rust_sources prose clippy" "$delay"
+packages pull_request "engine-node" "" "$delay"
+case_ pull_request "contracts" "$minter"
+sed 's|max_delay|max_delay_ms|' "$root/$delay" > "$SHOW_DIR/head:$delay"
+packages pull_request "engine-node" "engine-node" "$delay"
+unset SHOW_DIR
 case_ pull_request "$node_code $feeds scenario_tests recovery_scale" crates/node/src/feeds/tests/toxicity.rs
 for hybrid_tls in crates/node/src/standby/tls/archive_tests.rs crates/node/src/tls/provider/tests.rs \
   crates/node/src/tls/tests/key_exchange.rs crates/node/src/feeds/venue/transport/tests.rs; do
@@ -498,9 +521,11 @@ range push ""
 # area table, and an `if` on an area the `changes` job outputs, which are those the classifier prints; and the classify
 # step runs under `bash`, which the runner starts with `pipefail`, as `run` does.
 wf="$root/.github/workflows/ci.yaml"
-workflow_case "clippy lints the short-turns build whenever engine-core's or engine-node's lane runs" \
-  "$(yq '.jobs.clippy.steps[] | select(.name == "Clippy the short-turns build") | .if' "$wf")" \
-  "needs.changes.outputs.engine_core == 'true' || needs.changes.outputs.engine_node == 'true'"
+for build in short-turns short-horizon; do
+  workflow_case "clippy lints the $build build whenever it lints engine-core or engine-node" \
+    "$(yq ".jobs.clippy.steps[] | select(.name == \"Clippy the $build build\") | .if" "$wf")" \
+    "contains(format(' {0} ', needs.changes.outputs.clippy_packages), ' engine-core ') || contains(format(' {0} ', needs.changes.outputs.clippy_packages), ' engine-node ')"
+done
 workflow_case "the classify step runs under bash" "$(yq '.jobs.changes.steps[] | select(.id == "classify") | .shell' "$wf")" \
   "bash"
 outputs=$(yq '.jobs.changes.outputs | keys | .[]' "$wf" | grep -vx draft | sort | xargs)
