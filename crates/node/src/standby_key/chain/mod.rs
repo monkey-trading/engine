@@ -473,7 +473,7 @@ pub(crate) async fn carried_turn(
 /// `request` made at `block` under `operation`, its return decoded.
 /// Error cases:
 /// - the call fails, or its return does not decode
-pub(crate) async fn call<C: SolCall>(
+async fn call<C: SolCall>(
     block: &impl AgreedBlock,
     operation: &'static str,
     to: Address,

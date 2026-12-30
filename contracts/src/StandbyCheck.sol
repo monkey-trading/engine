@@ -86,35 +86,36 @@ interface IStandbyKeyStore {
 /// timelock alone repoints. Only then does the check store the key's blob in the key store that verifier reads
 /// (`PqKeyStore.deploy`), so a promotion only installs the pair, and require the store's code hashes to be the
 /// vouched ones: a refused vouch spends nothing on the expansion.
-/// @notice Each standby key keeps the vouches it rests on, at most `KEPT_VOUCHES` of them (`vouchesOf`). A vouch by
-/// the vault's signer keeps that signer's epoch. A vouch by a promotable standby key keeps the epochs that key rests on
-/// and no strike has struck, but not its root vouch. A key gains vouches at its registration and by `addVouch`, which
-/// anyone may send with a vouch for a key the schedule lists as promotable. The vault's timelock may give a key a root
-/// vouch (`rootVouch`), kept as epoch 0, which no strike marks and no later vouch displaces.
-/// @notice The schedule promotes no key that was the vault's signer, or whose every kept vouch rests on an epoch a
-/// strike struck (`CheckpointStore.epochStruck`, `excluded`). So a struck key's vouches, and the vouches of the keys it
-/// vouched for, install no signer unless another epoch or the timelock vouched for the same key.
-/// @dev The schedule deploys it and asks it alone. It keeps each key's vouches, and reads the schedule's registry, vault
-/// and standby records back from the schedule that deployed it. Not upgradeable.
+/// @notice The check stores the vouches that each standby key rests on, at most `KEPT_VOUCHES` of them (`vouchesOf`).
+/// A vouch by the vault's signer stores that signer's epoch. A vouch by a promotable standby key stores the epochs that
+/// key holds and no strike has marked. It does not pass on that key's root vouch. A key gains vouches at its
+/// registration, and by `addVouch`, which anyone may send with a vouch for a key the schedule lists as promotable. The
+/// vault's timelock may also give a key a root vouch (`rootVouch`). It is stored as epoch 0, which no strike marks.
+/// @notice The schedule promotes no key that was the vault's signer (`excluded`). Nor does it promote a key without a
+/// root vouch whose every stored epoch a strike marked (`CheckpointStore.epochStruck`). A struck key's vouches, and the
+/// vouches of the keys it vouched for, therefore install no signer unless another epoch or the timelock vouched for the
+/// same key.
+/// @dev The schedule deploys it and asks it alone. It stores each key's vouches, and reads the schedule's registry,
+/// vault and standby records back from the schedule that deployed it. Not upgradeable.
 contract StandbyCheck {
-    /// @notice The most vouches a standby key keeps (`vouchesOf`).
+    /// @notice The most vouches the check stores for a standby key (`vouchesOf`).
     uint256 public constant KEPT_VOUCHES = 4;
     /// @dev The field of a key's root vouch, epoch 0 plus one.
     uint64 private constant ROOT_FIELD = 1;
 
     /// @notice The schedule that deployed this check, which the digest names.
     IStandbySchedule public immutable schedule;
-    /// @notice The vault the schedule's log heads follow: its strikes and signers decide a key's exclusion, and its
-    /// timelock gives root vouches.
+    /// @notice The vault that the schedule's log heads follow. Its strikes and signers decide whether a key is excluded,
+    /// and its timelock gives root vouches.
     IStandbyVault public immutable vault;
     /// @dev The vault's checkpoint store, which records the struck epochs.
     IStandbyStore private immutable store;
 
-    /// @dev Each standby key's kept vouches: `KEPT_VOUCHES` 64-bit fields of one word, each zero when empty or the
-    /// signer epoch the vouch rests on plus one, so the root vouch, epoch 0, is one.
+    /// @dev Each standby key's vouches, in `KEPT_VOUCHES` 64-bit fields of one word. An empty field is zero. Any other
+    /// field is the vouch's signer epoch plus one, so the root vouch, epoch 0, is one.
     mapping(address key => uint256 fields) private kept;
 
-    /// @notice `voucher` vouched for `candidate`'s standby key `key` (`addVouch`), and the key keeps the epochs that
+    /// @notice `voucher` vouched for `candidate`'s standby key `key` (`addVouch`). The key now holds the epochs that the
     /// vouch rests on.
     event StandbyVouched(address indexed candidate, address indexed key, address voucher);
     /// @notice The vault's timelock gave standby key `key` a root vouch (`rootVouch`).
@@ -141,8 +142,8 @@ contract StandbyCheck {
     error NotPromotable(address candidate);
     /// @notice Only the vault's timelock gives a root vouch.
     error OnlyTimelock();
-    /// @notice The vouch rests on no epoch a key can keep: its voucher is a standby key whose every kept epoch is
-    /// struck, which its root vouch alone keeps promotable.
+    /// @notice The vouch rests on no epoch that a key can store. Its voucher is a standby key that only its root vouch
+    /// keeps promotable, since a strike marked every epoch it holds.
     error NoVouchKept(address voucher);
 
     /// @param vault_ The vault the deploying schedule's log heads follow.
@@ -162,9 +163,9 @@ contract StandbyCheck {
     /// @notice Checks `vouch`'s candidate's registration of the pair of `vouch`'s key and `pqPublicKey`, a 1,952-byte
     /// ML-DSA-65 public key, whose blob halves the registration names the code hashes of in `vouch`, and returns the
     /// key's PQ key id, the candidate's release, the voucher and the signer epoch that vouched for the key: the
-    /// voucher's own while it is the vault's signer, else the epoch the schedule records for the voucher's key. The key
-    /// keeps the vouches this one rests on (`vouchesOf`). Only the schedule calls it (`OnlySchedule`). The candidate
-    /// is registered with the schedule's
+    /// voucher's own while it is the vault's signer, else the epoch the schedule records for the voucher's key.
+    /// @notice The check stores the epochs that the vouch rests on (`vouchesOf`). Only the schedule calls it
+    /// (`OnlySchedule`). The candidate is registered with the schedule's
     /// registry (`NotRegistered` otherwise), the key is not zero, was never registered and never the vault's signer
     /// (`InvalidStandbyKey`), the vouch's expiry has not passed (`VouchExpired`), and the timelock approved the
     /// candidate's release for it (`ReleaseNotApproved`). Both halves of a vouching pair sign the vouch digest naming
@@ -189,13 +190,13 @@ contract StandbyCheck {
         _storeBlob(custody.pqVerifier(), pqPublicKey, vouch);
     }
 
-    /// @notice Adds a vouch for `candidate`'s standby key, which the schedule must list as promotable
-    /// (`NotPromotable` otherwise), so the key keeps the epochs that vouch rests on: the vault's signer's epoch, or the
-    /// epochs a promotable standby key rests on that no strike has struck, but not its root vouch. Anyone may send it.
-    /// The vouch is the one a registration of the key would carry, with its nonce and its expiry, which has not passed
-    /// (`VouchExpired`). Both halves of a vouching pair sign its digest, which names the release and the PQ key id the
-    /// schedule records for the key, and the code hashes the key store records for its blob, under the voucher rules of
-    /// `check` (`InvalidVouch`, `InvalidPqVouch`).
+    /// @notice Adds a vouch for `candidate`'s standby key, which the schedule must list as promotable (`NotPromotable`
+    /// otherwise). Anyone may send it. The key then holds the epochs that the vouch rests on, as `check` stores a
+    /// registration's.
+    /// @notice The vouch is the one a registration of the key would carry, with its nonce and an expiry that has not
+    /// passed (`VouchExpired`). Its digest names the release and the PQ key id that the schedule records for the key,
+    /// and the code hashes that the key store records for its blob. Both halves of a vouching pair sign it, under the
+    /// voucher rules of `check` (`InvalidVouch`, `InvalidPqVouch`).
     function addVouch(
         address candidate,
         uint64 nonce,
@@ -208,8 +209,8 @@ contract StandbyCheck {
         emit StandbyVouched(candidate, vouch.key, voucher);
     }
 
-    /// @dev The vouch `addVouch` checks for `candidate`'s promotable standby key, with `nonce` and `expiry`, and the vault
-    /// the schedule's registry follows.
+    /// @dev The vouch that `addVouch` checks for `candidate`'s promotable standby key, with `nonce` and `expiry`, and
+    /// the vault that the schedule's registry follows.
     function _revouched(address candidate, uint64 nonce, uint64 expiry)
         private
         view
@@ -224,11 +225,11 @@ contract StandbyCheck {
         vouch = StandbyVouch(candidate, key, pqKeyId, codeHash0, codeHash1, release, nonce, expiry);
     }
 
-    /// @notice Gives standby key `key` a root vouch, kept as epoch 0, which no strike marks and no later vouch displaces:
-    /// the key stays promotable whatever is struck, until it is the vault's signer. Only the vault's timelock calls it
-    /// (`OnlyTimelock`), which can install a signer itself. The key may be one the schedule has yet to register, so the
-    /// batch that approves a member's release can carry it; its registration still needs a vouch that binds its
-    /// ML-DSA-65 key. The zero address is refused (`InvalidStandbyKey`).
+    /// @notice Gives standby key `key` a root vouch, stored as epoch 0. No strike marks it, and no later vouch takes its
+    /// place. The key then stays promotable whatever is struck, until it becomes the vault's signer.
+    /// @notice Only the vault's timelock calls it (`OnlyTimelock`), and the timelock can install a signer itself. The
+    /// key may be one the schedule has yet to register, so the batch that approves a member's release can carry it. Its
+    /// registration still needs a vouch that binds its ML-DSA-65 key. The zero address is refused (`InvalidStandbyKey`).
     function rootVouch(address key) external {
         if (msg.sender != vault.governance()) revert OnlyTimelock();
         if (key == address(0)) revert InvalidStandbyKey(key);
@@ -236,8 +237,8 @@ contract StandbyCheck {
         emit StandbyRootVouched(key);
     }
 
-    /// @notice Whether the schedule never promotes standby key `key`: the vault installed it as a signer once, or it has
-    /// no root vouch and a strike struck the epoch of every vouch it keeps.
+    /// @notice Whether the schedule never promotes standby key `key`. That holds when the vault installed the key as a
+    /// signer once, or when the key has no root vouch and a strike marked the epoch of every vouch it holds.
     function excluded(address key) external view returns (bool) {
         uint256 fields = kept[key];
         for (uint256 i = 0; i < KEPT_VOUCHES; ++i) {
@@ -247,8 +248,8 @@ contract StandbyCheck {
         return true;
     }
 
-    /// @notice The vouches standby key `key` keeps: whether it has a root vouch, and the signer epochs of the others, in
-    /// no particular order, struck ones included.
+    /// @notice The vouches that standby key `key` holds. `root` says whether it has a root vouch, and `epochs` lists the
+    /// signer epochs of the others, struck ones included, in no particular order.
     function vouchesOf(address key) external view returns (bool root, uint64[] memory epochs) {
         uint256 fields = kept[key];
         uint64[] memory found = new uint64[](KEPT_VOUCHES);
@@ -264,9 +265,9 @@ contract StandbyCheck {
         }
     }
 
-    /// @dev The voucher whose pair signs `vouch`'s digest with both halves: `signature` recovers it, and `pqSignature`
-    /// verifies under its ML-DSA-65 key through `custody`'s verifier (`check`). With it, the epoch `check` returns,
-    /// and whether the voucher is the vault's signer.
+    /// @dev The voucher whose pair signs `vouch`'s digest with both halves, with the epoch that `check` returns and
+    /// whether the voucher is the vault's signer. `signature` recovers the voucher, and `pqSignature` verifies under its
+    /// ML-DSA-65 key through `custody`'s verifier (`check`).
     function _voucher(
         IStandbyVault custody,
         StandbyVouch memory vouch,
@@ -280,8 +281,8 @@ contract StandbyCheck {
         if (!PqCheck.accepts(custody.pqVerifier(), pqKeyId, digest, pqSignature)) revert InvalidPqVouch(voucher);
     }
 
-    /// @dev The voucher of `vouch` and the epoch `check` returns (`_voucher`), once `vouch`'s key keeps the vouches it
-    /// rests on (`_keepVouch`).
+    /// @dev The voucher of `vouch` and the epoch that `check` returns (`_voucher`), once `vouch`'s key holds the vouches
+    /// that it rests on (`_keepVouch`).
     function _vouchKept(
         IStandbyVault custody,
         StandbyVouch memory vouch,
@@ -293,9 +294,9 @@ contract StandbyCheck {
         _keepVouch(vouch.key, voucher, epoch, signer);
     }
 
-    /// @dev Keeps for `key` the vouches a vouch by `voucher` rests on: `epoch`, the vault's signer's, when `signer`,
-    /// else each epoch `voucher`'s own standby key keeps that no strike has struck, its root vouch left out. Reverts
-    /// `NoVouchKept` when the vouch rests on no such epoch.
+    /// @dev Stores for `key` the epochs that a vouch by `voucher` rests on. When `signer`, that is `epoch`, the vault's
+    /// signer's. Otherwise it is each epoch that `voucher`'s own standby key holds and no strike has marked, without
+    /// its root vouch. Reverts `NoVouchKept` when such a vouch rests on no epoch.
     function _keepVouch(address key, address voucher, uint64 epoch, bool signer) private {
         uint256 fields = kept[key];
         if (signer) {
@@ -314,9 +315,12 @@ contract StandbyCheck {
         kept[key] = fields;
     }
 
-    /// @dev `fields` with `field` kept: unchanged if it holds `field` already, else in an empty place, else in place of
-    /// a struck epoch's, else in place of the lowest epoch's when `field` is higher or is the root vouch's. The root
-    /// vouch's place is never taken.
+    /// @dev `fields` with `field` stored. `fields` is unchanged when it holds `field` already. Otherwise `field` takes
+    /// the first of these places:
+    /// 1. an empty place;
+    /// 2. a struck epoch's place;
+    /// 3. the lowest epoch's place, when `field` is higher or is the root vouch's.
+    /// The root vouch's place is never taken, and a full set of higher epochs leaves `fields` unchanged.
     function _keep(uint256 fields, uint64 field) private view returns (uint256) {
         (uint256 place, uint256 rank) = (KEPT_VOUCHES, type(uint256).max);
         for (uint256 i = 0; i < KEPT_VOUCHES; ++i) {
@@ -335,9 +339,9 @@ contract StandbyCheck {
     /// @dev Stores `pqPublicKey`'s blob in `verifier`'s key store, and reverts `BlobMismatch` unless the store records
     /// `vouch`'s code hashes for `vouch`'s PQ key id.
     function _storeBlob(PqVerifier verifier, bytes calldata pqPublicKey, StandbyVouch memory vouch) private {
-        IStandbyKeyStore store = IStandbyKeyStore(address(verifier.keyStore()));
-        store.deploy(pqPublicKey);
-        (,, bytes32 codeHash0, bytes32 codeHash1) = store.blobs(vouch.pqKeyId);
+        IStandbyKeyStore keyStore = IStandbyKeyStore(address(verifier.keyStore()));
+        keyStore.deploy(pqPublicKey);
+        (,, bytes32 codeHash0, bytes32 codeHash1) = keyStore.blobs(vouch.pqKeyId);
         if (codeHash0 != vouch.codeHash0 || codeHash1 != vouch.codeHash1) revert BlobMismatch(vouch.pqKeyId);
     }
 

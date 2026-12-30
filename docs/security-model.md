@@ -6366,29 +6366,36 @@ epoch's key therefore stops accepting client requests.
 `keyHolder` counts none of the epoch's heads, so it names the member that held the key when the
 epoch began.
 
-Each standby key keeps the vouches that it rests on, at most four. A vouch by the vault's signing
-key keeps the vault's current epoch. A vouch by another standby key keeps the epochs that the
-vouching key keeps and that no strike has marked. It does not pass on the vouching key's root vouch.
-The vault's timelock may give a registered standby key a root vouch, which no strike marks. The
-timelock can already install a signing key with `setSigner`, so a root vouch gives it no new power.
+The schedule's standby check stores the vouches that each standby key rests on, at most four. A
+vouch by the vault's signing key stores the vault's current epoch. A vouch by another standby key
+stores the epochs that the vouching key holds and that no strike has marked. It does not pass on the
+vouching key's root vouch.
 
-A standby key is promotable while it keeps a root vouch, or a vouch of an epoch that no strike has
+The vault's timelock may give a standby key a root vouch, before or after its registration. No
+strike marks a root vouch. The timelock can already install a signing key with `setSigner`, so a
+root vouch gives it no new power.
+
+A standby key is promotable while it holds a root vouch, or a vouch of an epoch that no strike has
 marked. A key that was once the vault's signing key is never promotable. The current epoch counts as
 struck once a strike retires its key.
 
 Each member's trading server has its standby key vouched for again under each new signer epoch. It
-asks the new epoch's signing key for a vouch, and sends the vouch to the schedule from its liveness
-caller's account. Anyone may send such a vouch, since it only adds an epoch that a current voucher
-signed for that key. The key keeps its earlier vouches. A strike of the epoch in force therefore
-leaves a member promotable when an earlier epoch also vouched for the member's key.
+asks the new epoch's signing key for a vouch, and sends the vouch to the schedule's standby check
+from its liveness caller's account. Anyone may send such a vouch, since it only adds an epoch that a
+current voucher signed for that key. The key keeps its earlier vouches.
+
+After a strike, a key stays promotable only with a root vouch, or with a vouch of another epoch that
+no strike has marked. A key vouched for under the current epoch and an earlier one therefore
+survives a strike of either. A vouch under the current epoch never helps against a strike of that
+epoch.
 
 The launch's first epoch has no earlier epoch. The deployment's timelock batch therefore gives every
 member's standby key a root vouch, and so does the batch that approves a later member. A strike of
 the first epoch then leaves those members promotable, and the vault promotes one of them at once.
 
-Every member's trading server watches the set in effect. It raises the alert
-`standby_keys_single_epoch` while no promotable key in that set rests on a root vouch or on an
-epoch other than the one in force.
+Every member's trading server watches the current set, and raises the alert
+`standby_keys_single_epoch` while no promotable key in that set rests on more than the current
+epoch. A root vouch counts, and so does another epoch that no strike has marked.
 
 When every member's standby key rests only on a struck epoch, no member is promotable. In that case,
 withdrawals stay paused until the timelock's `setSigner` installs the next enclave, after the
@@ -6525,10 +6532,14 @@ Known limits:
   vault's at that sequence number. Anyone can then submit the strike.
 - A strike leaves no member promotable when every member's standby key rests only on the struck
   epoch, with no root vouch. Recovery then waits for the timelock's delay, with withdrawals paused
-  meanwhile. The root vouches that the timelock's batches give cover the first epoch. Each member's
-  vouch under each new epoch covers the later ones.
-- That case remains before a new member's root vouch lands, and before a key's vouch under a new
-  epoch lands. The alert `standby_keys_single_epoch` names it.
+  meanwhile. The root vouches that the timelock's batches give cover the first epoch.
+- A key rests on the current epoch alone while it has no root vouch and no earlier epoch vouched
+  for it. Each new standby key does so until its root vouch lands:
+  - a new member's key;
+  - every member's key after a move to a new release;
+  - a key sealed after a promotion or an exclusion.
+- A strike of the current epoch while every key rests on it alone promotes no member. The alert
+  `standby_keys_single_epoch` names that state.
 - A strike leaves the vault no checkpoint when no checkpoint that it held was settled, as in the
   first hour after launch. The next signing key's trading server then rejects the struck log.
 - Recovery from such a strike needs a release with new genesis times and a new log, under the

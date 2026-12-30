@@ -86,8 +86,8 @@ pub(crate) struct Standby {
     clock: Arc<dyn Clock>,
     /// The liveness caller's account, with `[liveness]`, which sends the signer's vouches for the key (`revouch`).
     sending: Option<Arc<Endpoint>>,
-    /// The signer epoch the last vouch for the key was sent under, and when (`revouch`).
-    revouched: Option<(u64, std::time::Instant)>,
+    /// The attempts to have the key vouched for under the current signer epoch (`revouch`).
+    revouching: revouch::Revouching,
     /// Whether the member warned that it has no caller to send a vouch from.
     unsent: bool,
     /// The `standby_keys_single_epoch` episode.
@@ -230,7 +230,7 @@ impl Standby {
             operator_keys,
             clock,
             sending,
-            revouched: None,
+            revouching: revouch::Revouching::default(),
             unsent: false,
             single_epoch: revouch::SingleEpoch::default(),
         };

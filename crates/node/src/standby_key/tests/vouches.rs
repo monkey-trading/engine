@@ -1,14 +1,14 @@
-//! The vouches a standby key keeps, as the member reads them: whether it needs the signer's vouch under the epoch in
-//! force, and whether the set's keys rest on something besides that epoch.
+//! These tests cover the member's reads of a standby key's vouches. They check when the key needs the signer's vouch
+//! under the current epoch, and whether the set's keys rest on more than that epoch.
 
 use super::*;
 use crate::standby_key::chain::vouches::{Due, add_vouch_calldata, addVouchCall, rest_beyond_epoch, revouch_due};
 use crate::standby_key::vouch::StandbyRegistration;
 
-/// A key that keeps no vouch of the epoch in force needs the signer's, at the schedule's check, and needs none once it
-/// keeps one.
+/// A key with no vouch of the current epoch needs the signer's, at the schedule's check. It needs none once it holds
+/// one, while the vault has no signer, or on a check deployed before kept vouches.
 #[tokio::test]
-async fn a_key_needs_the_signers_vouch_until_it_keeps_one_of_the_epoch_in_force() {
+async fn a_key_needs_the_signers_vouch_until_it_holds_one_of_the_current_epoch() {
     let chain = FakeChain::new();
     let key = AccountId([0x5e; 20]);
     let due = || async { revouch_due(&chain.latest().await.unwrap(), &DOMAIN, key).await.unwrap() };
@@ -16,23 +16,32 @@ async fn a_key_needs_the_signers_vouch_until_it_keeps_one_of_the_epoch_in_force(
     chain.set(|chain| chain.epoch = 2);
     let signer = chain.0.lock().unwrap().signer;
     assert_eq!(due().await, Some(Due { epoch: 2, signer, check: CHECK }));
+    chain.set(|chain| chain.signer = Address::ZERO);
+    assert_eq!(due().await, None, "no signer to vouch");
+    chain.set(|chain| chain.signer = signer);
+    chain.set(|chain| chain.legacy_check = true);
+    assert_eq!(due().await, None, "a check from before kept vouches");
+    chain.set(|chain| chain.legacy_check = false);
     chain.set(|chain| _ = chain.vouches.insert(address(key), (false, vec![1, 2])));
     assert_eq!(due().await, None, "re-vouched under epoch 2");
 }
 
-/// A key rests beyond the epoch in force on a root vouch or on another epoch no strike marked, not on a struck one.
+/// A key rests on more than the current epoch with a root vouch or another unstruck epoch, never with a struck one.
+/// A check deployed before kept vouches gives nothing to count.
 #[tokio::test]
-async fn a_key_rests_beyond_the_epoch_in_force_on_a_root_vouch_or_another_unstruck_epoch() {
+async fn a_key_rests_beyond_the_current_epoch_on_a_root_vouch_or_another_unstruck_epoch() {
     let chain = FakeChain::new();
     let (one, two) = (AccountId([0x5e; 20]), AccountId([0x5f; 20]));
     let beyond = || async { rest_beyond_epoch(&chain.latest().await.unwrap(), &DOMAIN, &[one, two]).await.unwrap() };
-    assert_eq!(beyond().await, (1, 0), "both rest on epoch 1, the epoch in force, alone");
+    assert_eq!(beyond().await, Some((1, 0)), "both rest on epoch 1, the current one, alone");
     chain.set(|chain| chain.epoch = 2);
-    assert_eq!(beyond().await, (2, 2), "epoch 1 is not struck");
+    assert_eq!(beyond().await, Some((2, 2)), "epoch 1 is not struck");
     chain.set(|chain| _ = chain.struck.insert(1));
-    assert_eq!(beyond().await, (2, 0), "epoch 1 is struck");
+    assert_eq!(beyond().await, Some((2, 0)), "epoch 1 is struck");
     chain.set(|chain| _ = chain.vouches.insert(address(two), (true, vec![1])));
-    assert_eq!(beyond().await, (2, 1), "a root vouch");
+    assert_eq!(beyond().await, Some((2, 1)), "a root vouch");
+    chain.set(|chain| chain.legacy_check = true);
+    assert_eq!(beyond().await, None, "a check from before kept vouches");
 }
 
 /// The member's vouch goes to the check as `addVouch(candidate, nonce, expiry, signature, pqSignature)`.

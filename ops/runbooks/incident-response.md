@@ -556,8 +556,10 @@ nothing and pauses nothing.
    through its pre-open window, and `GET /v1/notice` names the rollback.
 
    Members whose standby key rests only on struck epochs, with no root vouch, raise
-   `standby_key_excluded`. Restart each of them. The restart seals a new standby key. The member then asks for a vouch, and writes a new
-   registration for its candidate to send.
+   `standby_key_excluded`. Restart each of them. The restart seals a new standby key. The member
+   then asks for a vouch, and writes a new registration for its candidate to send. Have the timelock
+   root-vouch each new key, as
+   [Register your standby key](operator-candidate.md#register-your-standby-key) step 3 describes.
 
 5. **Recover through the timelock, with rotation off or no promotable member.** The timelock
    installs the next enclave. Follow [New keys](key-recovery.md#new-keys), and skip its first step,

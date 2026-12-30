@@ -123,7 +123,7 @@ impl Renewal {
             clock: Arc::new(crate::clock::SystemClock),
             // Nor does it send a vouch for the key, which the operator's member side does once it follows.
             sending: None,
-            revouched: None,
+            revouching: Default::default(),
             unsent: true,
             single_epoch: Default::default(),
         };

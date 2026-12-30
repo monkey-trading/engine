@@ -116,6 +116,11 @@ new one.
      one, as [Register your standby key](operator-candidate.md#register-your-standby-key) describes.
      Until that lands, admit its new enclave for its next take, as
      [Admit your enclave for a take](operator-candidate.md#admit-your-enclave-for-a-take) describes.
+
+     Have the timelock root-vouch every member's new key in one batch, as step 3 of that procedure
+     describes. Until the batch lands, every new key rests on the current epoch alone, so a strike of
+     that epoch would leave no member promotable. Each member's trading server raises
+     `standby_keys_single_epoch` meanwhile.
   3. Move to the new `engine admin`, benchmark worker and `engine ct-watch`. Keep the previous
      release's binaries.
 

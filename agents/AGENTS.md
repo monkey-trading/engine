@@ -1298,10 +1298,10 @@ an index: load only the rule whose hint matches the current action.
   `Promotion::struck`, no part of the promotion's identity) cuts the copy back to that checkpoint, keeping the
   rollback first and removing the custody cursors past it (`promoted/fixed.rs`); a member whose standby key keeps no
   root vouch and only struck epochs' vouches pages Warning `standby_key_excluded` and asks no vouch for it
-  (`standby/excluded.rs`); from #2369 a member whose promotable key keeps no vouch of the signer epoch in force asks
-  that signer for one and sends it to the schedule's `StandbyCheck.addVouch` from its liveness caller's account, and
-  every member pages Warning `standby_keys_single_epoch` while no promotable key of the set in effect rests on a root
-  vouch or another unstruck epoch (`node/member/standby/revouch.rs`, `standby_key/chain/vouches.rs`).
+  (`standby/excluded.rs`); a member whose promotable key holds no vouch of the current signer epoch asks that signer
+  for one and sends it to the schedule's `StandbyCheck.addVouch` from its liveness caller's account, and every member
+  pages Warning `standby_keys_single_epoch` while no promotable key of the current set rests on more than the current
+  epoch (`node/member/standby/revouch.rs`, `standby_key/chain/vouches.rs`).
   A down successor (#596): handovers bind the turn's assignment at the latest agreed block
   (`handover/assigned.rs`; a skip's member records the skip beside the keys it seals for it, `assigned/skip_taken.rs`,
   by which its restart keeps its own provisional tail), which the holder checks before its stop and before the keys go and the
@@ -1925,14 +1925,10 @@ an index: load only the rule whose hint matches the current action.
   it (`LogHeads.promotionAnchors`), `keyHolder` names no one from a struck epoch's heads or latches, starting its walk
   at the turn the epoch began in, and no standby
   key is promotable once a strike marked every epoch it rests on (`StandbyCheck.excluded`, which `promotable` asks);
-  from #2369 `StandbyCheck` keeps each key's vouches, at most four (`KEPT_VOUCHES`, `vouchesOf`): a signer's vouch
-  keeps its epoch, a promotable standby key's vouch keeps that key's unstruck epochs but not its root vouch (none
-  kept refuses it, `NoVouchKept`), anyone may add a vouch for a promotable key (`addVouch`), and the vault's timelock
-  may give any key a root vouch, epoch 0, which no strike marks and no later vouch displaces (`rootVouch`); a key is
-  excluded once it was a signer, or it has no root vouch and every kept epoch is struck (`test/StandbyVouches.t.sol`);
-  `standbyOf`'s fifth value is the registration's vouching epoch; a promotion's scan reads each member's release as
-  one word (`OperatorRegistry.releaseOf`), so a strike's `PROMOTION_GAS` covers it at the member limit, each key read
-  at the dearest exclusion, four kept vouches.
+  `StandbyCheck` stores each key's vouches (`vouchesOf`), from its registration, from `addVouch`, which anyone may send
+  for a promotable key, and from the vault's timelock's `rootVouch` (`test/StandbyVouches.t.sol`); `standbyOf`'s fifth
+  value is the registration's vouching epoch; a promotion's scan reads each member's release as one word
+  (`OperatorRegistry.releaseOf`), so a strike's `PROMOTION_GAS` covers it at the member limit.
   `src/FaultProof.sol` (from #597) takes two `engine.log-head.v2` heads of one signer epoch, turn,
   position and release that name different links at one seq, checks both heads' ECDSA halves, each over the
   head's bound digest, then the assignment's revision each names (`OperatorSchedule.revisionOf`, one read
