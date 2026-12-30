@@ -76,6 +76,9 @@ pub(super) struct Chain {
     /// The tag the custody watcher's staking mirror and the vault's readers take as final: the head,
     /// or on a chain started with `start_with_trailing_finality`, Anvil's finalized block.
     pub(super) release_tag: FinalityTag,
+    /// The tag at which a posting node's checkpoint worker takes a checkpoint as final. It is the head unless a scenario
+    /// sets it, as the input scenario sets the release tag.
+    pub(super) poster_finality: FinalityTag,
     /// The source vault, carry file and start time of a node whose fresh log carries another's state.
     pub(super) carry: Option<(Address, std::path::PathBuf, engine_core::types::Millis)>,
     /// Whether a node over this chain names the operator's ML-DSA-65 key, so its log runs the latest version, on which
@@ -224,6 +227,7 @@ impl Chain {
             dispute_fault_proof: fault_proof,
             input_proof,
             release_tag,
+            poster_finality: FinalityTag::Latest,
             carry: None,
             hybrid_operator: false,
             availability,
