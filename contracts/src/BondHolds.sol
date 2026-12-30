@@ -17,6 +17,11 @@ import {BondBurn, IBurnableToken} from "./BondBurn.sol";
 /// that does so. It returns the held MONKEY to the member when MONKEY stakers uphold the member's appeal, and burns it
 /// otherwise. The vault's dispute contracts are set when the vault deploys, and only the vault's timelock can add one
 /// later.
+/// @notice The list can name more than one `BondAppeal` contract, for example when the timelock adds a replacement.
+/// An appeal's vote can end after the appeal period, and another appeal contract could then burn the hold as
+/// unappealed. The appeal contract that opens a hold's appeal therefore records its address on the hold
+/// (`appealHold`). From then on, only that contract can release the hold. An appealed hold stays held for good if that
+/// contract can never resolve the appeal.
 abstract contract BondHoldStore {
     /// @notice A held share of MONKEY. It records the member it was slashed from, the time it was held, whether it
     /// has been released, the signer epoch the slash struck, and the amount. It takes two storage slots.
@@ -31,11 +36,15 @@ abstract contract BondHoldStore {
     /// @notice The number of holds this contract has made. Hold ids run from 1 to this count.
     uint256 public holdCount;
     mapping(uint256 holdId => Hold) internal heldShares;
+    /// @dev The dispute contract that opened each hold's appeal. It is the zero address while no contract has.
+    mapping(uint256 holdId => address appealContract) internal appealContractOf;
 
     /// @notice `amount` of the self-bond slashed from `member`, under signer epoch `epoch`, is held as hold `holdId`.
     event BondHeld(uint256 indexed holdId, address indexed member, uint64 indexed epoch, uint256 amount);
     /// @notice Hold `holdId` was released. Its `amount` went to `to`, or was burned when `to` is the zero address.
     event HoldReleased(uint256 indexed holdId, address to, uint256 amount);
+    /// @notice Dispute contract `appealContract` opened hold `holdId`'s appeal. Only that contract can release the hold.
+    event HoldAppealed(uint256 indexed holdId, address indexed appealContract);
 
     /// @notice No hold has id `holdId`.
     error UnknownHold(uint256 holdId);
@@ -43,6 +52,9 @@ abstract contract BondHoldStore {
     error AlreadyReleased(uint256 holdId);
     /// @notice `caller` is not a dispute contract that the vault lists.
     error NotDisputeContract(address caller);
+    /// @notice Dispute contract `appealContract` opened hold `holdId`'s appeal. No other contract can appeal or release
+    /// the hold.
+    error AppealedElsewhere(uint256 holdId, address appealContract);
 
     /// @dev Returns whether the vault lists `caller` as a dispute contract. Only such a contract may release this
     /// contract's holds.
@@ -79,20 +91,53 @@ abstract contract BondHolds is BondHoldStore {
         return heldShares[holdId];
     }
 
-    /// @notice Releases hold `holdId` to `to`, or burns it when `to` is the zero address. Only a dispute contract that
-    /// the vault lists may call it, and only once for each hold.
-    /// @dev Reverts `NotDisputeContract` for any other caller, `UnknownHold` for a hold that does not exist, and
-    /// `AlreadyReleased` for a hold released before.
+    /// @notice Returns the dispute contract that opened hold `holdId`'s appeal. Returns the zero address while no
+    /// contract has.
+    function appealedBy(uint256 holdId) external view returns (address) {
+        return appealContractOf[holdId];
+    }
+
+    /// @notice Records the caller as the dispute contract that hears hold `holdId`'s appeal. From then on, only the
+    /// caller can release the hold. These conditions apply to the call:
+    /// - the vault lists the caller as a dispute contract;
+    /// - the hold exists and has not been released;
+    /// - no other contract has opened the hold's appeal.
+    /// @dev Reverts `NotDisputeContract`, `UnknownHold`, `AlreadyReleased` or `AppealedElsewhere` when a condition
+    /// fails, in that order.
+    function appealHold(uint256 holdId) external {
+        _heldFor(holdId);
+        appealContractOf[holdId] = msg.sender;
+        emit HoldAppealed(holdId, msg.sender);
+    }
+
+    /// @notice Releases hold `holdId` to `to`, or burns it when `to` is the zero address. These conditions apply to the
+    /// call:
+    /// - the vault lists the caller as a dispute contract;
+    /// - the hold exists and has not been released;
+    /// - no other contract has opened the hold's appeal.
+    /// @dev Reverts `NotDisputeContract`, `UnknownHold`, `AlreadyReleased` or `AppealedElsewhere` when a condition
+    /// fails, in that order.
     function releaseHold(uint256 holdId, address to) external {
-        if (!_isDisputeContract(msg.sender)) revert NotDisputeContract(msg.sender);
-        Hold storage h = heldShares[holdId];
-        if (h.member == address(0)) revert UnknownHold(holdId);
-        if (h.released) revert AlreadyReleased(holdId);
+        Hold storage h = _heldFor(holdId);
         h.released = true;
         uint256 amount = h.amount;
         emit HoldReleased(holdId, to, amount);
         IERC20 token = _holdToken();
         if (to == address(0)) IBurnableToken(address(token)).burn(amount);
         else token.safeTransfer(to, amount);
+    }
+
+    /// @dev Returns hold `holdId` for the caller to appeal or release. Reverts `NotDisputeContract` unless the vault
+    /// lists the caller. Reverts `UnknownHold` for a hold that does not exist, and `AlreadyReleased` for a released
+    /// one. Reverts `AppealedElsewhere` when another contract has opened the hold's appeal.
+    function _heldFor(uint256 holdId) private view returns (Hold storage h) {
+        if (!_isDisputeContract(msg.sender)) revert NotDisputeContract(msg.sender);
+        h = heldShares[holdId];
+        if (h.member == address(0)) revert UnknownHold(holdId);
+        if (h.released) revert AlreadyReleased(holdId);
+        address appealContract = appealContractOf[holdId];
+        if (appealContract != address(0) && appealContract != msg.sender) {
+            revert AppealedElsewhere(holdId, appealContract);
+        }
     }
 }

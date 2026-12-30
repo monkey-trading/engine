@@ -242,13 +242,15 @@ contract BondAppeal {
 
     /// @notice Appeals hold `holdId` of dispute contract `source` on `grounds`, as the member whose self-bond it holds.
     /// The caller posts the escrow's current price bond, at most `maxBond`. This contract takes the bond from the
-    /// caller in USDC.
+    /// caller in USDC. This contract records its address on the hold through `BondHolds.appealHold`. No other appeal
+    /// contract that the vault lists can then appeal the hold or burn it.
     /// @dev Reverts `InvalidGrounds` for no grounds, and `NotDisputeContract` for a source the vault does not list.
     /// Reverts `UnknownHold` for a hold that does not exist, `HoldReleased` for a released hold, and `NotMember` for a
     /// caller that is not the hold's member. Reverts `AppealTooSoon` in the second the hold was made, since that second
     /// may still be the hold's block. Reverts `AppealClosed` once the appeal period has passed, and `AlreadyAppealed`
     /// for a second appeal. Reverts `NoRegistry` while the vault has no registry, and `BondAboveMax` when the price
-    /// bond is above `maxBond`. Reverts `InexactTransfer` when this contract receives an amount other than the bond.
+    /// bond is above `maxBond`. The source reverts `AppealedElsewhere` when another contract opened the hold's appeal.
+    /// Reverts `InexactTransfer` when this contract receives an amount other than the bond.
     function appeal(address source, uint256 holdId, Grounds grounds, uint256 maxBond) external returns (uint256 id) {
         if (grounds == Grounds.None) revert InvalidGrounds();
         BondHolds.Hold memory h = _openHold(source, holdId);
@@ -265,6 +267,7 @@ contract BondAppeal {
         if (bond > maxBond) revert BondAboveMax(bond, maxBond);
         id = ++appealCount;
         appealOf[source][holdId] = id;
+        BondHolds(source).appealHold(holdId);
         Appeal storage a = appeals[id];
         Staking staking = registry.staking();
         uint64 snapshot = uint64(_blockNumber() - 1);
@@ -378,7 +381,8 @@ contract BondAppeal {
     /// @notice Burns hold `holdId` of dispute contract `source` once its appeal period has passed with no appeal.
     /// Anyone may call it.
     /// @dev Reverts `NotDisputeContract`, `UnknownHold` and `HoldReleased` as `appeal` does, `AlreadyAppealed` for an
-    /// appealed hold, and `AppealOpen` before the appeal period has passed.
+    /// appealed hold, and `AppealOpen` before the appeal period has passed. The source reverts `AppealedElsewhere` for
+    /// a hold whose appeal another contract opened.
     function burnUnappealed(address source, uint256 holdId) external {
         BondHolds.Hold memory h = _openHold(source, holdId);
         uint256 earlier = appealOf[source][holdId];

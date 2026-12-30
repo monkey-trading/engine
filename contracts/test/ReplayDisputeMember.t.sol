@@ -145,8 +145,9 @@ contract ReplayDisputeMemberTest is LivenessTest {
         assertEq(game.extension().holdOf(1).member, address(0));
     }
 
-    /// @notice The member appeals the game's held share through the appeal contract, and a staker upholds the appeal:
-    /// the game returns the held quarter to the member.
+    /// @notice The member appeals the game's held share through the appeal contract, which the game records on the
+    /// hold in the storage it shares with its extension. Another dispute contract the vault lists can then no longer
+    /// release the hold. A staker upholds the appeal, and the game returns the held quarter to the member.
     function test_anUpheldAppealReturnsTheGamesHeldShare() public {
         address voter = makeAddr("voter");
         _stake(voter, 1_000_000e18);
@@ -162,6 +163,10 @@ contract ReplayDisputeMemberTest is LivenessTest {
         ARB.setBlockNumber(ARB.arbBlockNumber() + 1);
         vm.prank(alice);
         uint256 appeal = appeals.appeal(address(game), 1, BondAppeal.Grounds.ReleaseBug, bond);
+        assertEq(ext.appealedBy(1), address(appeals), "the game records the appeal contract");
+        vm.expectRevert(abi.encodeWithSelector(BondHoldStore.AppealedElsewhere.selector, 1, address(appeals)));
+        vm.prank(address(faultProof));
+        ext.releaseHold(1, address(0));
         bytes32 salt = keccak256("salt");
         bytes32 commitment = appeals.commitmentOf(appeal, voter, BondAppeal.Answer.Uphold, salt);
         vm.prank(voter);

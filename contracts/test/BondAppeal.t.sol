@@ -29,6 +29,7 @@ contract BondAppealTest is LivenessTest {
     address internal holdsDeployer = makeAddr("holds deployer");
     address internal voteDeployer = makeAddr("price vote deployer");
     address internal appealDeployer = makeAddr("appeal deployer");
+    address internal replacementDeployer = makeAddr("replacement appeal deployer");
     address internal challenger = makeAddr("challenger");
     address internal voter = makeAddr("voter");
     address internal minor = makeAddr("minor voter");
@@ -37,6 +38,8 @@ contract BondAppealTest is LivenessTest {
     BondEscrow internal escrow;
     PriceVote internal priceVote;
     BondAppeal internal appeals;
+    /// @dev A second appeal contract over the same price vote, which the timelock adds as a replacement.
+    BondAppeal internal replacement;
     MockUSDC internal usdc;
 
     function setUp() public {
@@ -60,12 +63,16 @@ contract BondAppealTest is LivenessTest {
         );
         vm.prank(appealDeployer);
         appeals = new BondAppeal(vault, priceVote, APPEAL_PERIOD);
+        vm.prank(replacementDeployer);
+        replacement = new BondAppeal(vault, priceVote, APPEAL_PERIOD);
         usdc.mint(challenger, 10 * PRICE_BOND);
         vm.prank(challenger);
         usdc.approve(address(priceVote), type(uint256).max);
         usdc.mint(alice, 10 * PRICE_BOND);
-        vm.prank(alice);
+        vm.startPrank(alice);
         usdc.approve(address(appeals), type(uint256).max);
+        usdc.approve(address(replacement), type(uint256).max);
+        vm.stopPrank();
         _stake(voter, 1_000_000e18);
         _stake(minor, 100_000e18);
         _startTurn();
@@ -111,11 +118,65 @@ contract BondAppealTest is LivenessTest {
         assertEq(monkey.totalSupply(), supply, "nothing burned yet");
     }
 
-    function test_onlyADisputeContractTheVaultNamesReleasesAHold() public {
+    function test_onlyADisputeContractTheVaultNamesReleasesOrAppealsAHold() public {
         _strike();
         vm.expectRevert(abi.encodeWithSelector(BondHoldStore.NotDisputeContract.selector, alice));
         vm.prank(alice);
         priceVote.releaseHold(1, alice);
+        vm.expectRevert(abi.encodeWithSelector(BondHoldStore.NotDisputeContract.selector, alice));
+        vm.prank(alice);
+        priceVote.appealHold(1);
+        vm.expectRevert(abi.encodeWithSelector(BondHoldStore.UnknownHold.selector, 2));
+        vm.prank(address(replacement));
+        priceVote.appealHold(2);
+        assertEq(priceVote.appealedBy(1), address(0), "no appeal open");
+    }
+
+    // ── Two appeal contracts ──
+
+    /// Alice appeals in the first appeal contract an hour before the appeal period ends, so the vote runs past it.
+    /// The first contract records itself on the hold. While it decides the appeal, the replacement can neither appeal
+    /// the hold nor burn it as unappealed. The first contract then resolves the appeal and returns the held half.
+    function test_aReplacementAppealContractCannotTakeAHoldTheFirstIsDeciding() public {
+        _strike();
+        uint256 closesAt = block.timestamp + APPEAL_PERIOD;
+        vm.warp(closesAt - 1 hours);
+        ARB.setBlockNumber(ARB.arbBlockNumber() + 1);
+        vm.prank(alice);
+        uint256 id = appeals.appeal(address(priceVote), 1, BondAppeal.Grounds.VendorError, PRICE_BOND);
+        assertEq(priceVote.appealedBy(1), address(appeals), "the first contract hears the appeal");
+        bytes memory elsewhere = abi.encodeWithSelector(BondHoldStore.AppealedElsewhere.selector, 1, address(appeals));
+        vm.expectRevert(elsewhere);
+        vm.prank(alice);
+        replacement.appeal(address(priceVote), 1, BondAppeal.Grounds.ReleaseBug, PRICE_BOND);
+        _commit(id, voter, BondAppeal.Answer.Uphold);
+        // The commit period ends with the appeal period, and the vote's reveal period runs an hour past it.
+        vm.warp(closesAt);
+        vm.expectRevert(elsewhere);
+        replacement.burnUnappealed(address(priceVote), 1);
+        _reveal(id, voter, BondAppeal.Answer.Uphold);
+        vm.warp(block.timestamp + PERIOD);
+        uint256 before = monkey.balanceOf(alice);
+        appeals.resolve(id);
+        assertEq(monkey.balanceOf(alice) - before, MIN_BOND / 2, "the held half back");
+        appeals.claimBond(id);
+        appeals.settle(id, voter);
+        assertEq(usdc.balanceOf(address(replacement)), 0, "the replacement took no bond");
+    }
+
+    /// A hold that no contract has appealed is burned by whichever appeal contract is called once the period ends.
+    /// The first contract then finds it released.
+    function test_aHoldNoContractAppealedIsBurnedByEitherOnceThePeriodEnds() public {
+        _strike();
+        vm.warp(block.timestamp + APPEAL_PERIOD);
+        uint256 supply = monkey.totalSupply();
+        replacement.burnUnappealed(address(priceVote), 1);
+        assertEq(supply - monkey.totalSupply(), MIN_BOND / 2, "the held half burned");
+        vm.expectRevert(abi.encodeWithSelector(BondAppeal.HoldReleased.selector, address(priceVote), 1));
+        appeals.burnUnappealed(address(priceVote), 1);
+        vm.expectRevert(abi.encodeWithSelector(BondHoldStore.AlreadyReleased.selector, 1));
+        vm.prank(address(appeals));
+        priceVote.appealHold(1);
     }
 
     // ── Appeals ──
@@ -639,9 +700,10 @@ contract BondAppealTest is LivenessTest {
     }
 
     function _moreDisputes() internal override returns (address[] memory more) {
-        more = new address[](2);
+        more = new address[](3);
         more[0] = vm.computeCreateAddress(voteDeployer, vm.getNonce(voteDeployer));
         more[1] = vm.computeCreateAddress(appealDeployer, vm.getNonce(appealDeployer));
+        more[2] = vm.computeCreateAddress(replacementDeployer, vm.getNonce(replacementDeployer));
     }
 
     function _vaultHolds() internal override returns (CheckpointHolds) {
