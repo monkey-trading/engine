@@ -3,7 +3,8 @@
 //! committed custody indexes over them one receipt a unit. A credit, a reversal and a replacement then read only their
 //! own receipts, by the read tracker's record; a frontier advance and a reorganisation apply; `engine replay
 //! --micro-steps` replays every command, the activation's units among them, to the events, digests and roots the log
-//! holds; and a restart and a whole replay reach the same root.
+//! holds; `engine replay --micro-steps --witness` proves every unit after the activation from its witness; and a
+//! restart and a whole replay reach the same root.
 
 use std::collections::BTreeMap;
 
@@ -134,7 +135,18 @@ async fn dev_scenario_custody_commands_read_only_their_own_receipts() {
     assert!(built.units > 2 * RECEIPTS, "the activation builds the indexes one receipt a unit");
     println!("    the reorganisation, seq {reorganisation}: {} units", stepped[&reorganisation].units);
 
-    println!("==> 6. a restart and a whole replay reach the same root");
+    println!("==> 6. engine replay --micro-steps --witness proves every unit after the activation from its witness");
+    let (mut proved, mut refused) = (0, 0);
+    micro_steps::witness::replay(&node.dir, |witnessed| {
+        if witnessed.seq > activation {
+            (proved, refused) = (proved + witnessed.proved, refused + witnessed.custody + witnessed.activation);
+        }
+    })
+    .expect("every unit replays from its witness");
+    println!("    after the activation: {proved} units from witnesses, {refused} refused");
+    assert!(proved > 0 && refused == 0, "{proved} units proved and {refused} refused after the activation");
+
+    println!("==> 7. a restart and a whole replay reach the same root");
     let restarted = super::levels_scenario::restart(&mut node, &genesis).await;
     let mut whole = replay(&node.entries()).expect("the log replays").engine;
     assert_eq!(whole.state_root(), restarted);

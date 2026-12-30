@@ -10,9 +10,9 @@ use crate::machine::{Read, ReadMode};
 use crate::merkle::{
     account_key, award_key, corporate_action_key, corporate_holding_key, corporate_reference_key, credited_ref_key,
     custody_index_key, deposit_key, deposit_transaction_key, distribution_key, eligibility_key, emission_ledger_key,
-    entitlement_key, held_deposit_key, legacy_deposit_key, note_holding_key, note_redemption_key, pending_deposit_key,
-    period_result_key, request_nonce_key, reversed_deposits_key, session_key_key, staked_key, staking_reference_key,
-    sub_account_key, toxicity_score_key, volume_key, withdrawal_queue_key,
+    entitlement_key, held_deposit_key, held_record_key, legacy_deposit_key, note_holding_key, note_redemption_key,
+    pending_deposit_key, period_result_key, request_nonce_key, reversed_deposits_key, session_key_key, staked_key,
+    staking_reference_key, sub_account_key, toxicity_score_key, volume_key, withdrawal_queue_key,
 };
 use crate::types::AccountId;
 use crate::witness::WitnessError;
@@ -50,6 +50,8 @@ const COUNTED: [&str; 17] = [
 /// - a read of every member of a set given whole that the witness gives only some of
 /// - a read of a group whose members the witness does not give as many of as the group's leaf counts, which a walk's
 ///   step through the group is not
+/// - a read of custody state other than by key that the witness cannot give whole (`custody_whole`)
+/// - a held read and a queued read whose leaf the witness gives as the other kind (`keyed`)
 pub(super) fn check(engine: &Engine, reads: &[Read], checked: &Checked, part: &Part) -> Result<(), WitnessError> {
     for read in reads {
         let unclassed =
@@ -64,7 +66,10 @@ pub(super) fn check(engine: &Engine, reads: &[Read], checked: &Checked, part: &P
             }
             ReadMode::Len => {}
             ReadMode::Iteration if kind.classes().contains(&Class::CountedGroup) => group(read, checked)?,
-            ReadMode::Iteration => whole(engine, kind, read.collection)?,
+            ReadMode::Iteration => {
+                whole(engine, kind, read.collection)?;
+                custody_whole(engine, kind, read)?;
+            }
             ReadMode::Key | ReadMode::First | ReadMode::Last => {
                 if let Some(key) = &read.key {
                     keyed(kind, read.collection, key, checked, part)?;
@@ -88,6 +93,41 @@ fn whole(engine: &Engine, kind: LeafKind, collection: &str) -> Result<(), Witnes
     };
     if given_whole && missing > 0 {
         return Err(WitnessError::Incomplete(collection.to_owned()));
+    }
+    Ok(())
+}
+
+/// Checks a read of custody state other than by key against what the witness gives.
+///
+/// The step rejects the activation build, the one unit that walks the receipts or the legacy credits. Every other read
+/// of them other than by key therefore reads every entry, and the witness must give every entry. A walk's step through
+/// the pending or held deposits identifies the entry it reached, or reached no entry. A read of every pending or held
+/// deposit identifies no entry and covers each one given, so the witness must then give them all. The custody indexes
+/// commit no count of their entries. The step therefore rejects a read of a custody index that covers an entry and
+/// identifies none. No custody command makes such a read. The read tracker records a read that covers no entry in the
+/// same way as a walk's step that reached no entry. A read of every pending or held deposit, or of every entry of a
+/// custody index, therefore passes when it covers no entry.
+/// Error cases:
+/// - a read of the receipts or legacy credits while the witness leaves one out
+/// - a read of every pending or held deposit that covers an entry, while the witness leaves one out
+/// - a read of every entry of a custody index that covers an entry the witness gives
+fn custody_whole(engine: &Engine, kind: LeafKind, read: &Read) -> Result<(), WitnessError> {
+    let every = read.key.is_none() && read.entries > 0;
+    let missing = match kind {
+        LeafKind::Receipt => engine.deposits.missing(),
+        LeafKind::LegacyPrincipal => engine.legacy_deposits.missing(),
+        LeafKind::PendingDeposit if every => engine.pending_deposits.missing(),
+        LeafKind::HeldDeposit if every => engine.held_deposits.missing(),
+        LeafKind::AboveFrontier
+        | LeafKind::ReceiptsAtId
+        | LeafKind::PendingReceipt
+        | LeafKind::MissingRun
+        | LeafKind::UnheldPrincipal
+        | LeafKind::WithdrawalTicket => usize::from(every),
+        _ => 0,
+    };
+    if missing > 0 {
+        return Err(WitnessError::Incomplete(read.collection.to_owned()));
     }
     Ok(())
 }
@@ -128,7 +168,22 @@ fn keyed(kind: LeafKind, collection: &str, key: &str, checked: &Checked, part: &
         }
     }
     let leaf = leaf_key(collection, key).ok_or_else(|| malformed(collection))?;
-    decided(part, &checked.leaves, leaf).map(drop)
+    let present = decided(part, &checked.leaves, leaf)?;
+    // A held read and a queued read whose leaf the witness gives as the other kind are rejected. A held read is also
+    // decided by the held deposit's record leaf.
+    let own = match collection {
+        "held_deposits" => {
+            let reference: String = parse(key).ok_or_else(|| malformed(collection))?;
+            decided(part, &checked.leaves, held_record_key(&reference))?;
+            checked.held.contains(&leaf)
+        }
+        "withdrawal_queue" => checked.queued.contains(&leaf),
+        _ => true,
+    };
+    if present && !own {
+        return Err(WitnessError::Omitted(leaf));
+    }
+    Ok(())
 }
 
 /// The key of the leaf a read of `collection` at `key`, a key's JSON as a read names it, is of.
@@ -202,6 +257,8 @@ mod tests {
             closure: BTreeSet::new(),
             weights: [0; 2],
             holders_left_out: BTreeSet::from(["partial".to_owned()]),
+            held: BTreeSet::new(),
+            queued: BTreeSet::new(),
         };
         let group = |id: &str| read(Some(serde_json::to_string(id).expect("an id encodes")), 2);
         assert!(matches!(super::group(&group("partial"), &checked), Err(WitnessError::Incomplete(_))));
@@ -210,5 +267,93 @@ mod tests {
         assert!(super::group(&read(Some(holding), 1), &checked).is_ok(), "a walk's step names its holding");
         assert!(super::group(&read(None, 0), &checked).is_ok(), "a walk that reached no holding");
         assert!(matches!(super::group(&read(None, 3), &checked), Err(WitnessError::Malformed(_))));
+    }
+
+    #[test]
+    fn a_held_or_queued_read_needs_the_entry_of_its_own_kind() {
+        let reference = "held".to_owned();
+        let (held_leaf, queued_leaf) = (held_deposit_key(&reference), withdrawal_queue_key(65));
+        let value = B256::repeat_byte(1);
+        let part = |leaf| Part::Leaf { key: leaf, value };
+        // The witness gives the leaf at `leaf`, as a held deposit's entry when `held` and else as a queued one's.
+        let given = |leaf: B256, held: bool| Checked {
+            hashes: part(leaf).hashes(),
+            leaves: BTreeMap::from([(leaf, value)]),
+            closure: BTreeSet::new(),
+            weights: [0; 2],
+            holders_left_out: BTreeSet::new(),
+            held: if held { BTreeSet::from([leaf]) } else { BTreeSet::new() },
+            queued: if held { BTreeSet::new() } else { BTreeSet::from([leaf]) },
+        };
+        let keyed = |collection, key: String| Read { collection, mode: ReadMode::Key, key: Some(key), entries: 1 };
+        let held = keyed("held_deposits", serde_json::to_string(&reference).expect("a reference encodes"));
+        let queued = keyed("withdrawal_queue", "65".to_owned());
+        let (held, queued) = (std::slice::from_ref(&held), std::slice::from_ref(&queued));
+        let engine = Engine::new();
+        assert_eq!(check(&engine, held, &given(held_leaf, true), &part(held_leaf)), Ok(()));
+        let refused = check(&engine, held, &given(held_leaf, false), &part(held_leaf));
+        assert_eq!(refused, Err(WitnessError::Omitted(held_leaf)));
+        assert_eq!(check(&engine, queued, &given(queued_leaf, false), &part(queued_leaf)), Ok(()));
+        let refused = check(&engine, queued, &given(queued_leaf, true), &part(queued_leaf));
+        assert_eq!(refused, Err(WitnessError::Omitted(queued_leaf)));
+    }
+
+    #[test]
+    fn a_held_read_needs_the_deposit_its_record_leaf_holds() {
+        let reference = "held".to_owned();
+        let record = held_record_key(&reference);
+        let part = Part::Leaf { key: record, value: B256::repeat_byte(1) };
+        let checked = Checked {
+            hashes: part.hashes(),
+            leaves: BTreeMap::new(),
+            closure: BTreeSet::new(),
+            weights: [0; 2],
+            holders_left_out: BTreeSet::new(),
+            held: BTreeSet::new(),
+            queued: BTreeSet::new(),
+        };
+        let key = serde_json::to_string(&reference).expect("a reference encodes");
+        let read = Read { collection: "held_deposits", mode: ReadMode::Key, key: Some(key), entries: 1 };
+        let refused = check(&Engine::new(), std::slice::from_ref(&read), &checked, &part);
+        assert_eq!(refused, Err(WitnessError::Omitted(record)));
+    }
+
+    #[test]
+    fn a_custody_read_of_every_entry_needs_every_entry() {
+        let mut engine = Engine::new();
+        let iteration = |collection, key: Option<&str>, entries| Read {
+            collection,
+            mode: ReadMode::Iteration,
+            key: key.map(str::to_owned),
+            entries,
+        };
+        let incomplete = |collection: &str| Err(WitnessError::Incomplete(collection.to_owned()));
+        let kind = |collection| collection_kind(collection).expect("a classed collection");
+        let scan = iteration("deposits", None, 2);
+        assert_eq!(custody_whole(&engine, kind("deposits"), &scan), Ok(()));
+        engine.deposits.set_missing(1);
+        engine.legacy_deposits.set_missing(1);
+        engine.pending_deposits.set_missing(1);
+        // Every read of the receipts or legacy credits other than by key reads them all. A walk's step does too.
+        assert_eq!(custody_whole(&engine, kind("deposits"), &scan), incomplete("deposits"));
+        let walked = iteration("deposits", Some("\"r\""), 1);
+        assert_eq!(custody_whole(&engine, kind("deposits"), &walked), incomplete("deposits"));
+        let legacy = iteration("legacy_deposits", None, 0);
+        assert_eq!(custody_whole(&engine, kind("legacy_deposits"), &legacy), incomplete("legacy_deposits"));
+        // A walk's step through the pending deposits identifies its entry, or covers none. A read of every one covers
+        // each entry given.
+        for step in [iteration("pending_deposits", Some("\"r\""), 1), iteration("pending_deposits", None, 0)] {
+            assert_eq!(custody_whole(&engine, kind("pending_deposits"), &step), Ok(()));
+        }
+        let every = iteration("pending_deposits", None, 2);
+        assert_eq!(custody_whole(&engine, kind("pending_deposits"), &every), incomplete("pending_deposits"));
+        // A custody index commits no count. A seek's step passes, and a read that covers an entry but identifies none
+        // fails.
+        assert_eq!(
+            custody_whole(&engine, kind("custody_above"), &iteration("custody_above", Some("\"r\""), 1)),
+            Ok(())
+        );
+        let index = iteration("custody_above", None, 1);
+        assert_eq!(custody_whole(&engine, kind("custody_above"), &index), incomplete("custody_above"));
     }
 }

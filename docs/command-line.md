@@ -153,9 +153,10 @@ run as a walk, a pass over the state that spans many units. A markout is the mea
 index moves after a fill. One walk counts each account's orders, markouts and bets, and the other
 moves stored collections into a new layout.
 
-A unit run from a witness is rejected when it is part of either walk. It is also rejected when it
-changes the custody state, the engine's record of the vault's deposits. The replay counts the
-rejected units, and prints how many there were.
+A unit run from a witness is rejected when it is part of either walk. The custody state is the
+engine's record of the vault's deposits. Under protocol versions up to V118, a unit that changes the
+custody state or the finalised frontier is also rejected, and so is the unit that starts the custody
+indexes. The replay counts the rejected units, and prints how many there were.
 
 ## `engine carry`
 

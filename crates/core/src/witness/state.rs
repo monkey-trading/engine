@@ -11,10 +11,10 @@ use crate::engine::{Engine, Markout};
 use crate::merkle::state::Unwritten;
 use crate::merkle::{
     Relaid, account_key, binary_holding_key, counts_key, custody_state_key, distribution_key, eligibility_key,
-    emission_ledger_key, entitlement_key, exit_terms_key, globals_key, levels_bound, levels_key, market_key,
-    markout_spread_key, note_holding_key, open_time_key, period_result_key, position_key, request_nonce_key,
-    reversed_deposits_key, session_key_key, staked_key, sub_account_key, toxicity_score_key, trail_peaks_key,
-    volume_key,
+    emission_ledger_key, entitlement_key, exit_terms_key, globals_key, held_deposit_key, levels_bound, levels_key,
+    market_key, markout_spread_key, note_holding_key, open_time_key, period_result_key, position_key,
+    request_nonce_key, reversed_deposits_key, session_key_key, staked_key, sub_account_key, toxicity_score_key,
+    trail_peaks_key, volume_key, withdrawal_queue_key,
 };
 use crate::notes::NOTES_MARKET;
 use crate::protocol::ProtocolVersion;
@@ -34,6 +34,10 @@ pub(super) struct Checked {
     pub(super) closure: BTreeSet<AccountId>,
     pub(super) weights: [u64; 2],
     pub(super) holders_left_out: BTreeSet<String>,
+    /// The leaf keys of the held deposits and of the queued withdrawals that the witness gives. A held read and a
+    /// queued read whose leaf the witness gives as the other kind are refused (`reads::keyed`).
+    pub(super) held: BTreeSet<B256>,
+    pub(super) queued: BTreeSet<B256>,
 }
 
 /// The engine a witness gives, with its markets' leaves by key: its encoding with the markets it gives apart
@@ -227,7 +231,8 @@ pub(super) fn check(
     if engine.protocol_version >= ProtocolVersion::V119 {
         need(custody_state_key())?;
     }
-    // The exit terms are carried forward as the part holds them (`Engine::witness_changes`).
+    // In protocol versions up to `V118` the step carries the exit terms forward as the part holds them. In `V119` and
+    // later it writes them after a unit that changes them (`witness::terms`).
     part.get(&exit_terms_key()).map_err(|OffPath(key)| WitnessError::Undecided(key))?;
     let addresses = |list: &[Listed]| {
         list.iter()
@@ -261,7 +266,9 @@ pub(super) fn check(
     if let Some(stray) = given_addresses(engine).into_iter().find(|account| !closure.contains(account)) {
         return Err(WitnessError::Unlisted(stray));
     }
-    Ok(Checked { hashes, leaves, closure, weights, holders_left_out: engine.holders_left_out() })
+    let held = (*engine.held_deposits).keys().map(|reference| held_deposit_key(reference)).collect();
+    let queued = (*engine.withdrawal_queue).keys().map(|seq| withdrawal_queue_key(*seq)).collect();
+    Ok(Checked { hashes, leaves, closure, weights, holders_left_out: engine.holders_left_out(), held, queued })
 }
 
 /// Whether the part holds a leaf at `key`, which the engine must then hold.

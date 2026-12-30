@@ -20,7 +20,7 @@ fn pending_record_key(reference: &str) -> B256 {
 }
 
 /// The key of the record leaf of the held deposit at `reference`.
-fn held_record_key(reference: &str) -> B256 {
+pub(crate) fn held_record_key(reference: &str) -> B256 {
     keccak(&[&[HELD_RECORD], reference.as_bytes()])
 }
 
