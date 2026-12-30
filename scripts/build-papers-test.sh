@@ -36,7 +36,7 @@ expect() {
   fi
 }
 
-# A bundle cache with two files under the digest `d1`, and its lock.
+# The first cases use a bundle cache with two files under the digest `d1`, and a lock written from it.
 digest=d1
 data="$tmp/cache/data"
 mkdir -p "$data/$digest"
@@ -65,7 +65,8 @@ expect "a missing cache fails" 1 "read no file" "$check" "$tmp/none" "$digest" "
 mkdir -p "$tmp/empty/$digest"
 expect "an empty cache fails" 1 "read no file" "$check" "$tmp/empty" "$digest" "$lock"
 
-# A copy of the build's scripts in a tree of its own, so that its target/ and papers/ are the test's.
+# The last cases copy the build's scripts into a tree of their own, so that the build's target/ and papers/ are the
+# test's.
 tree="$tmp/tree"
 mkdir -p "$tree/scripts" "$tree/image" "$tree/papers/shared" "$tree/papers/whitepaper" "$tree/papers/specification"
 cp "$root/scripts/build-papers.sh" "$root/scripts/check-papers-bundle.sh" "$tree/scripts/"
@@ -77,7 +78,7 @@ pinned_sha=$(sed -n "/$(uname -s)-$(uname -m))/,/;;/p" "$root/scripts/build-pape
 [[ -n "$pinned_digest" && -n "$pinned_sha" ]] || { echo "FAIL the build script's pins could not be read"; exit 1; }
 export SOURCE_DATE_EPOCH=0
 
-# A stub curl that writes an archive of the wrong content wherever `-o` points.
+# This stub curl writes an archive of the wrong content wherever `-o` points.
 mkdir -p "$tmp/bin"
 cat > "$tmp/bin/curl" <<'EOF'
 #!/usr/bin/env bash
@@ -89,8 +90,8 @@ expect "an archive with the wrong SHA-256 fails" 1 "Tectonic's SHA-256 is" \
 if [[ ! -e "$tree/target/papers/tectonic/tectonic" ]]; then pass "the rejected archive is not unpacked"; else
   fail "the rejected archive is not unpacked"; fi
 
-# A stub Tectonic, installed as if downloaded. It stores `a.sty` under the pinned digest in its cache. When STUB_EXTRA
-# is set, it also stores `extra.sty` there. It writes the PDF that its input names.
+# This stub Tectonic is installed as if downloaded. It stores `a.sty` under the pinned digest in its cache. When
+# STUB_EXTRA is set, it also stores `extra.sty` there. It writes the PDF that its input names.
 mkdir -p "$tree/target/papers/tectonic"
 cat > "$tree/target/papers/tectonic/tectonic" <<'EOF'
 #!/usr/bin/env bash

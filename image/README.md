@@ -364,9 +364,9 @@ is not supported.
    that is not on `main`, and a commit without a passing CI run of the kind that step 2 names. If it
    rejected the tag only because that CI run had not finished, wait for the run to pass. Then re-run
    the workflow run that the tag started.
-7. The workflow then builds the production image, the browser verifier, and the replay dispute's
-   guest with its prover image, twice each, on separate runners. It stops if any pair differs by a
-   byte. It writes the configurations and the manifest, and gives every file a GitHub artifact
+7. The workflow then builds the production image, the browser verifier, the replay dispute's guest
+   with its prover image, and the protocol papers, twice each, on separate runners. It stops if any
+   pair differs by a byte. It writes the configurations and the manifest, and gives every file a GitHub artifact
    attestation. It creates a draft release whose notes list the commits since the previous tag.
 8. Review the draft, and publish it.
 
@@ -384,8 +384,9 @@ these differences:
 - The workflow rejects a marker left in a staging configuration's own file in `config/release/`
   (`staging.toml`, `staging-b.toml`, `staging-c.toml`), and ignores the markers in `production.toml`
   and in `config/production-genesis.toml`, which every configuration appends.
-- The release holds the image, `measurement.json`, the browser verifier and their sums, each with an
-  attestation, the three staging configurations and `release-staging.toml`. It holds no
+- The release holds the image, `measurement.json`, the browser verifier, the guest with its prover
+  image, the protocol papers and their sums, each with an attestation. It also holds the three
+  staging configurations and `release-staging.toml`. It holds no
   `production.toml` and no `release.toml`.
 - GitHub marks the draft as a pre-release, so it is never shown as the latest release.
 

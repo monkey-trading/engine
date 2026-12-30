@@ -32,7 +32,7 @@ set -euo pipefail
 
 tectonic_version=0.17.0
 bundle_url=https://data1b.fullyjustified.net/tlextras-2022.0r0.tar
-# The bundle's `SHA256SUM` file, which Tectonic reads to name its cache directory for the bundle.
+# The digest in the bundle's `SHA256SUM` file. Tectonic names its cache directory for the bundle after this digest.
 bundle_digest=6ffe055852f8faf66c0acbe1a7fb27f87b869a90bad1204f3bf4d9683f597c7c
 papers=(whitepaper specification)
 
