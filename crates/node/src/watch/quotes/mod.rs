@@ -11,7 +11,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use alloy::primitives::B256;
+use alloy::primitives::{Address, B256};
 use anyhow::Context;
 use engine_core::types::Millis;
 use tracing::info;
@@ -155,7 +155,9 @@ impl Watch {
         let record = Arc::new(Mutex::new(Record::new(retention)));
         let recorder = Recorder::start(section, (venues.clone(), markets), record.clone(), clock.clone())?;
         let sources = Sources::open(&section.sources).context("quotes.sources")?;
-        let (kept, nonces) = (KeptFile::in_dir(&cfg.data_dir), Nonces::open(&cfg.data_dir)?);
+        let vault: Address = cfg.custody.vault.parse().context("custody.vault")?;
+        let (kept, nonces) =
+            (KeptFile::in_dir(&cfg.data_dir), Nonces::open(&cfg.data_dir, (cfg.custody.chain_id, vault))?);
         info!(
             price_vote = %section.price_vote,
             challenger = ?challenger.as_ref().map(|account| account.address),

@@ -235,10 +235,15 @@ async fn a_challenge_whose_broadcast_failed_keeps_its_count_and_is_found_rather_
     assert_eq!(fake.challenged(), [3], "a provider took it, though none answered");
     let progress = &checker.suspects[0].progress;
     assert_eq!((progress.challenges_before, progress.landed), (Some(0), None), "its count kept");
+    let counted = |checker: &Checker| checker.metrics.challenges.get_or_create(&MarketLabel { market: BTC }).get();
+    assert_eq!(counted(&checker), 0, "not counted while it may not have gone out");
     *fake.broadcast_fails.lock().unwrap() = false;
     poll(&mut checker, &fake, &[]).await;
     assert_eq!(fake.challenged(), [3], "found open, not sent again");
     assert_eq!(checker.suspects[0].progress.challenge, Some(1));
+    assert_eq!(counted(&checker), 1, "counted once its receipt shows it landed");
+    poll(&mut checker, &fake, &[]).await;
+    assert_eq!(counted(&checker), 1, "and once only");
 }
 
 #[tokio::test]
@@ -274,14 +279,15 @@ async fn a_challenge_whose_nonce_the_agreed_block_has_not_passed_holds_back_ever
     checker.suspects.extend([judged(3, true), judged(7, true)]);
     poll(&mut checker, &fake, &[5, 8]).await;
     assert_eq!(fake.challenged(), [3], "one a poll");
-    let kept: Vec<u64> = Nonces::open(&dir).unwrap().kept().iter().map(|sent| sent.nonce).collect();
+    let kept: Vec<u64> =
+        Nonces::open(&dir, (31_337, VAULT)).unwrap().kept().iter().map(|kept| kept.sent.nonce).collect();
     assert_eq!(kept, [0], "its nonce kept across a restart");
     poll(&mut checker, &fake, &[]).await;
     assert_eq!(fake.challenged(), [3], "none while the first, at the nonce it took, may still hold it");
     *fake.unmined.lock().unwrap() = false;
     poll(&mut checker, &fake, &[]).await;
     assert_eq!(fake.challenged(), [3, 7], "the second goes once the agreed block passes the first's nonce");
-    assert!(checker.nonces.kept().len() == 1 && checker.nonces.kept()[0].nonce == 1, "the first's let go");
+    assert!(checker.nonces.kept().len() == 1 && checker.nonces.kept()[0].sent.nonce == 1, "the first's let go");
 }
 
 #[tokio::test]

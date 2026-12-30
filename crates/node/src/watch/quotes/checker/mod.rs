@@ -5,14 +5,16 @@
 //! The current rule set comes from `PriceVote`, which must judge the vault's own checkpoints, and a poll that cannot
 //! read it checks and challenges nothing; what the check keeps between runs is in `quotes.json` (`state`), saved once
 //! the first check has found the poll's suspects and before anything is read of the chain, and the challenger's
-//! transactions that may hold a nonce in `nonces.json` (`nonces`).
+//! transactions that may hold a nonce in `nonces.json` (`nonces`), seen to at each poll (`held`).
 
 mod copied;
+mod held;
 mod history;
 mod send;
 mod settle;
 mod suspects;
-use crate::watch::quotes::checker::suspects::{Added, Quoted};
+use crate::watch::quotes::checker::suspects::Added;
+pub(crate) use crate::watch::quotes::checker::suspects::Quoted;
 pub(crate) use crate::watch::quotes::checker::suspects::{MAX_PER_SOURCE, MAX_SUSPECTS, Suspects};
 
 use std::collections::{BTreeMap, BTreeSet};

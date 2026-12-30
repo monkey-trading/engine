@@ -282,7 +282,8 @@ async fn a_check_that_would_let_a_suspect_go_while_the_copy_is_unchecked_is_kept
     *fake.rules.lock().unwrap() = (2, 50);
     poll(&mut checker, &fake, &[]).await;
     let ends = "under rule set 2 the quote lies within the watcher's record";
-    assert_eq!(checker.suspects[0].progress.ends.as_deref(), Some(ends), "kept while the copy cannot say its class");
+    let deferred = checker.suspects[0].progress.ends.clone();
+    assert_eq!(deferred, Some(Deferred { rules: 2, how: ends.into() }), "kept while the copy cannot say its class");
     assert_eq!(checker.suspects[0].progress.history_tried_ms, None, "its history not asked for");
     drop(checker);
     // The copy is checked again, with the same class: the next run ends the suspect before any history puts it outside.
@@ -292,4 +293,32 @@ async fn a_check_that_would_let_a_suspect_go_while_the_copy_is_unchecked_is_kept
     poll(&mut again, &fake, &[]).await;
     assert!(again.suspects.is_empty(), "let go as the check under rule set 2 found");
     assert!(!raised(&mut alerts, "alert").contains(&"watch_quote_false".to_owned()), "never paged");
+}
+
+#[tokio::test]
+async fn a_check_kept_while_the_copy_is_unchecked_is_dropped_once_the_rule_set_moves_and_the_quote_judged_again() {
+    let (_guard, mut alerts, _resolutions) = capture_alerts_and_resolutions();
+    let dir = data_dir("watch-quotes-history-deferred-moved");
+    let (_open, held) = tokio::sync::watch::channel(true);
+    let sources = SourcesSection {
+        coinbase: Some(PublicSource { base_url: coinbase_at("100", held).await }),
+        ..Default::default()
+    };
+    let mut checker = checker_reading(&dir, false, &sources);
+    checker.suspects.push(judged(3, false));
+    // Under rule set 2, at 50 bps, the record puts the quote within, while the copy is unchecked.
+    std::fs::remove_file(dir.join("copy").join(crate::standby::backfill::CHECKED)).unwrap();
+    let fake = Fake::holding(&[]);
+    *fake.rules.lock().unwrap() = (2, 50);
+    poll(&mut checker, &fake, &[]).await;
+    assert_eq!(checker.suspects[0].progress.ends.as_ref().map(|deferred| deferred.rules), Some(2));
+    // Rule set 3 narrows crypto back to 15 bps before the copy is checked again, with the same class.
+    *fake.rules.lock().unwrap() = (3, 15);
+    mark_checked(&dir.join("copy"));
+    poll_read(&mut checker, &fake).await;
+    poll(&mut checker, &fake, &[]).await;
+    let suspect = &checker.suspects[0];
+    assert_eq!((suspect.rules_version, &suspect.progress.ends), (3, &None), "judged again under rule set 3");
+    assert!(suspect.progress.paged, "false under rule set 3: {:?}", suspect.progress);
+    assert!(raised(&mut alerts, "alert").contains(&"watch_quote_false".to_owned()));
 }

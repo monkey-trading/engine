@@ -7,7 +7,9 @@
 //! source while one of its quotes is false, both checks finding it outside, and no challenge has taken it. Warning
 //! `watch_quote_challenge_refused` is raised for each market and source while the chain would refuse the watcher's
 //! challenge of one of its false quotes. Warning `watch_quote_rules_unread` is raised while the price vote's rule set
-//! has not read for `RULES_UNREAD_POLLS` polls in a row. Warning `watch_quotes_dropped` is raised for each market and
+//! has not read for `RULES_UNREAD_POLLS` polls in a row. Warning `watch_quote_challenger_held` is raised for the
+//! challenger's account while a transaction it signed has held back every new challenge for `LANDING_FOR`, its nonce
+//! not yet passed by the chain (`checker::held`). Warning `watch_quotes_dropped` is raised for each market and
 //! source at every poll that lets quotes of it outside the record go unchecked past the suspects' caps. Warning
 //! `watch_source_unchecked`, for each market and source the log names that the watcher does not record, is the sweep's
 //! of the sources not recorded (`unchecked`).
@@ -57,14 +59,17 @@ pub(crate) struct Alerts {
     dropped: BTreeSet<Key>,
     /// What each key's last refusal this run said.
     refusals: BTreeMap<Key, Refusal>,
+    /// Whether `watch_quote_challenger_held` stood at the last poll that read the challenger's nonce, taken to at a
+    /// start, so the first such poll that finds no hold resolves an episode an earlier run left open.
+    held: bool,
     /// The polls in a row the rule set has not read.
     rules_unread: u32,
 }
 
 impl Alerts {
     /// Takes, at the first poll alone, every alert that may stand from an earlier run: those the kept suspects stand
-    /// for, and one of each kind for every market and source of `declared`, those the record declares, so the poll
-    /// resolves each it does not find.
+    /// for, one of each kind for every market and source of `declared`, those the record declares, and the
+    /// challenger's hold, so the poll resolves each it does not find.
     pub(crate) fn start(&mut self, suspects: &Suspects, declared: BTreeSet<Key>) {
         if !std::mem::replace(&mut self.started, true) {
             let kept =
@@ -72,6 +77,7 @@ impl Alerts {
             self.paged = kept(|progress| progress.paged).collect();
             self.refused = kept(|progress| progress.refused).collect();
             self.dropped = declared;
+            self.held = true;
         }
     }
 
@@ -139,6 +145,28 @@ impl Alerts {
         }
         self.refusals.retain(|key, _| refused.contains(key));
         (self.paged, self.refused) = (paged, refused);
+    }
+
+    /// Raises `watch_quote_challenger_held` for `account` while `held` names the nonce of a transaction it signed that
+    /// has held back every new challenge, and for how long in seconds; resolves it once a poll finds none held so long.
+    pub(crate) fn challenger_held(&mut self, account: Address, held: Option<(u64, u64)>) {
+        match held {
+            Some((nonce, seconds)) => {
+                self.held = true;
+                warn!(
+                    alert = "watch_quote_challenger_held",
+                    %account,
+                    "the challenger's transaction at nonce {nonce} has held back every new challenge for {seconds} s: \
+                     the chain has not passed its nonce, and no challenge goes out until it does"
+                );
+            }
+            None if std::mem::take(&mut self.held) => info!(
+                alert_resolved = "watch_quote_challenger_held",
+                %account,
+                "no transaction the challenger signed holds back its challenges"
+            ),
+            None => {}
+        }
     }
 
     /// Notes a poll whose read of the current rule set of `vote` failed with `error`, and warns once

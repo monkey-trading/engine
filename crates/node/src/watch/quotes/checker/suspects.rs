@@ -19,7 +19,7 @@ pub(crate) const MAX_PER_SOURCE: usize = 64;
 pub(crate) const MAX_SUSPECTS: usize = 10_000;
 
 /// A suspect's quote by its seq, market, source, mid, time and contract, as a challenge names it.
-pub(super) type Quoted = (u64, MarketId, String, String, u64, Option<String>);
+pub(crate) type Quoted = (u64, MarketId, String, String, u64, Option<String>);
 
 /// How a suspect ranks for its place: whether its published history confirmed it outside, then how far outside the
 /// record it lies (`check::outside`).
@@ -100,6 +100,11 @@ impl Suspects {
     /// Every suspect, by its quote's seq first.
     pub(crate) fn iter(&self) -> btree_map::Values<'_, Quoted, Suspect> {
         self.by_quote.values()
+    }
+
+    /// The suspect of the quote `key`.
+    pub(super) fn get(&self, key: &Quoted) -> Option<&Suspect> {
+        self.by_quote.get(key)
     }
 
     /// The suspect of the quote `key`, whose mid, record and history a change through it must leave as they are, since
