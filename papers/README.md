@@ -36,6 +36,7 @@ file fails the check, the build empties the cache and builds once more.
 | `specification/` | The technical specification's source |
 | `shared/` | The shared layout in `monkeytrading.sty`, the bibliography in `references.bib`, and the figures in `figures/` |
 | `bundle.lock` | The SHA-256 of every TeX file that the build reads |
+| `results/` | The measurement runs that the papers cite, each saying how it was produced |
 
 Each paper's source `papers/<name>/<name>.tex` builds into `<name>.pdf`. The build puts `shared/` on
 Tectonic's search path. A paper therefore loads `\usepackage{monkeytrading}`, includes a figure with

@@ -1,34 +1,42 @@
-% This file is the protocol's whitepaper. `scripts/build-papers.sh` builds it into whitepaper.pdf.
+% This file is the protocol's whitepaper. `scripts/build-papers.sh` builds it into whitepaper.pdf. Each chapter is a
+% file under sections/, and the figures are under papers/shared/figures/.
 \documentclass[11pt]{article}
 \usepackage{monkeytrading}
 
 \title{monkeytrading: a verifiable market for contracts for difference}
 \author{William Stanley Jevons}
-\date{Draft}
+\date{Draft, December 2026}
 
 \begin{document}
 \maketitle
 
 \begin{abstract}
-This whitepaper will describe monkeytrading, an engine that trades contracts for difference against a house. The
-engine runs in an enclave and publishes every instruction it processes, so that anyone can check the house's state
-against its rules. This draft holds only the placeholder that tests the papers' build.
+A retail broker that takes the other side of its clients' trades sets the prices they trade at, decides when their
+positions are closed out, and holds their funds. Its clients cannot check any of these decisions. monkeytrading is a
+market for contracts for difference in which the house is still the counterparty, but every decision is reproducible by
+anyone. A deterministic engine runs the market's rules inside an AMD SEV-SNP enclave. The enclave publishes every
+instruction it processes, together with its effects, and signs a Merkle root of the whole state at each checkpoint.
+Clients' USDC sits in a vault contract on Arbitrum One. The vault pays a withdrawal only against a checkpoint that has
+passed a 60-minute challenge window. Payments against checkpoints younger than a day can take at most 10\% of what the
+vault would hold without them, over a rolling day. Watchers replay the public log. A watcher who finds two conflicting
+signed statements proves the fault on chain. When the proof names an operator that has posted a bond, the watcher is
+paid half of it. The other half, an interim share, is burned. An operator that proves its own fault first still loses
+the burned half. Once rotation is turned on, operators take daily turns among a staked set. Anyone can start an exit 14
+days after the posting of the last checkpoint that passed its challenge window. This paper describes the system model
+and its trust assumptions, the architecture, and the trading mechanism with its launch values. It catalogues the attacks
+the design defends against, with their residual risks and the limits that apply at launch. It reports the latency,
+recovery, proving and gas measurements recorded so far, and the studies that set each parameter.
 \end{abstract}
 
-\section{Overview}
-
-The trading server runs inside an enclave, a virtual machine whose memory the host machine can neither read nor
-alter. The enclave runs on an AMD processor with Secure Encrypted Virtualization and Secure Nested Paging, which
-signs a report that identifies the code the enclave runs~\citep{amd-sev-snp-abi}. Figure~\ref{fig:overview} shows
-the parts of the system and what passes between them.
-
-\begin{figure}[ht]
-  \centering
-  \input{figures/overview}
-  \caption{The trading server publishes every instruction it processes, and posts signed checkpoints of its state
-    to the vault.}
-  \label{fig:overview}
-\end{figure}
+\input{sections/introduction}
+\input{sections/system-model}
+\input{sections/architecture}
+\input{sections/trading}
+\input{sections/economics}
+\input{sections/security}
+\input{sections/evaluation}
+\input{sections/related-work}
+\input{sections/conclusion}
 
 \bibliographystyle{plainnat}
 \bibliography{references}

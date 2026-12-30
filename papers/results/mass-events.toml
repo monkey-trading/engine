@@ -1,0 +1,88 @@
+# Latency of the commands that act on every holder of a market, or on every account, on the launch book of 100,000
+# accounts that `crates/core/tests/common/launch_book/` builds. Each case runs once, on a book of its own, at the
+# latest protocol version of its commit.
+#
+# Each `[[run]]` table records the machine, the build profile, the commit and the command that produced it. A field the
+# run's record does not give is "not recorded". The figures are copied from each run's printed output, without
+# rounding. Times are in milliseconds unless a key's suffix gives another unit. The bar for one command is 500 ms.
+
+[[run]]
+name = "ci-1"
+machine = "GitHub-hosted ubuntu-24.04 runner"
+profile = "dev"
+commit = "f0964fc0cc"
+ci_run = 44183766261
+date = "2026-11-17"
+command = "cargo test -p engine-core --test mass_events_benchmark --locked -- --ignored --nocapture --test-threads=1 mass_"
+crash_closing_out_20_percent_ms = 945
+crash_closing_out_50_percent_ms = 1015
+crash_btc_usd_holders = 72433
+weekend_gap_start_nobody_below_margin_ms = 302
+weekend_gap_start_20_percent_below_margin_ms = 358
+stress_change_0_to_2_all_markets_ms = 279
+split_2_for_1_capture_ms = 22
+split_2_for_1_ex_open_ms = 737
+cash_dividend_capture_ms = 21
+cash_dividend_ex_open_ms = 123
+emission_period_close_ms = 132
+staking_epoch_close_10000_stakers_ms = 47
+activation_to_latest_version_ms = 458
+# Through the sequencer, with one price every 2 ms in a market that no account holds. The command is
+# cargo test -p engine-node --lib --locked sequencer::wait_bench::mass -- --ignored --nocapture --test-threads=1.
+sequencer_weekend_gap_start_longest_price_wait_s = 1.42
+sequencer_crash_longest_price_wait_s = 1.52
+
+[[run]]
+name = "ci-2"
+machine = "GitHub-hosted ubuntu-24.04 runner, about 1.5 times slower than run ci-1"
+profile = "dev"
+commit = "796de7a6ad"
+ci_run = 44196142578
+date = "2026-11-17"
+command = "cargo test -p engine-core --test mass_events_benchmark --locked -- --ignored --nocapture --test-threads=1 mass_"
+crash_closing_out_20_percent_ms = 1496
+crash_closing_out_50_percent_ms = 1628
+weekend_gap_start_nobody_below_margin_ms = 524
+weekend_gap_start_20_percent_below_margin_ms = 602
+stress_change_0_to_2_all_markets_ms = 411
+split_2_for_1_capture_ms = 27
+split_2_for_1_ex_open_ms = 947
+cash_dividend_capture_ms = 26
+cash_dividend_ex_open_ms = 197
+emission_period_close_ms = 244
+staking_epoch_close_10000_stakers_ms = 74
+activation_to_latest_version_ms = 593
+sequencer_weekend_gap_start_longest_price_wait_s = 2.18
+sequencer_crash_longest_price_wait_s = 2.43
+
+# The daily rollover, before and after its financing charges left the price path. Before, the rollover logged one
+# event per position. After, it logs one event per rollover with a Merkle root over the charges.
+[[run]]
+name = "ci-rollover-before"
+machine = "GitHub-hosted ubuntu-24.04 runner"
+profile = "not recorded"
+commit = "ccf5ccdf"
+date = "not recorded; reported on 2026-11-18"
+command = "cargo test -p engine-node --lib sequencer::wait_bench::rollover -- --ignored --nocapture --test-threads=1"
+positions = 440561
+rollover_apply_ms = 249
+rollover_log_entry_ms = 434
+rollover_log_entry_mb = 48
+rollover_on_sequencer_thread_ms = 686
+weekend_gap_start_20_percent_longest_price_wait_ms = 1617
+
+[[run]]
+name = "ci-rollover-after"
+machine = "GitHub-hosted ubuntu-24.04 runner"
+profile = "not recorded"
+commit = "not recorded"
+date = "not recorded; reported on 2026-11-18"
+command = "cargo test -p engine-node --lib sequencer::wait_bench::rollover -- --ignored --nocapture --test-threads=1"
+rollover_apply_with_root_ms = 299
+rollover_log_entry_bytes = 1430
+rollover_log_entry_us = 142
+rollover_holds_thread_ms = 338
+price_wait_behind_rollover_max_ms = 353
+emission_period_close_holds_thread_ms = 280
+price_wait_behind_period_close_ms = 278
+weekend_gap_start_20_percent_longest_price_wait_ms = 502

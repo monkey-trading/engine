@@ -1,0 +1,264 @@
+\section{Architecture}
+\label{sec:architecture}
+
+Figure~\ref{fig:architecture} shows the system's components. The trading server runs inside the enclave. Its
+sequencer orders clients' requests and price updates into commands, and its engine applies each command to the state.
+The server publishes the commands in a log, and posts checkpoints of the state and heads of the log to contracts on
+Arbitrum One. Watchers replay the log and prove faults to dispute contracts, which can strike a checkpoint before the
+vault pays against it.
+
+\begin{figure}[ht]
+  \centering
+  \resizebox{\linewidth}{!}{\input{figures/architecture}}
+  \caption{The components of the system and what passes between them.}
+  \label{fig:architecture}
+\end{figure}
+
+\subsection{The deterministic engine}
+\label{sec:engine}
+
+The engine is a state machine written in Rust. It performs no input or output, reads no clock and draws no random
+numbers~\citep{src-engine}. Time enters only as each command's timestamp, which the sequencer assigns. The engine uses
+no floating-point arithmetic. Money and prices are fixed-point numbers, stored as 128-bit integers scaled by $10^9$.
+Each product and quotient is the exact result rounded once. A basic product or quotient truncates toward zero, and
+a calculation that names a direction rounds that way. Every spread charge and margin requirement rounds against the
+trader. The accounting of a position's profit and loss rounds in the house's favour, so no sequence of fills realises
+more than its exact profit. An overflow halts the engine rather than wrapping.
+
+\begin{definition}[State and command]
+The state $S$ is every account, position, order, market and parameter the engine holds. A command $c$ is one
+instruction with a sequence number and a timestamp. The engine is a function $\mathrm{apply}(S, c) = (S', E)$ that
+returns the next state $S'$ and the events $E$ that the command produced.
+\end{definition}
+
+Because $\mathrm{apply}$ is a pure function, a log of commands determines every state that follows from a known
+starting state. The engine's rules change over time, and an old log must still replay under the rules it was written
+under. Each rule change is therefore a new protocol version, activated by a command recorded in the log. The
+repository keeps one reference log for each version and replays every one in continuous integration.
+
+\paragraph{The state root.} The engine commits to its state with a binary sparse Merkle tree~\citep{merkle-1987,
+dahlberg-2016} over Keccak-256. Each entry's key is the hash of its kind and identifier. Leaves and inner nodes carry
+distinct prefixes, and an empty subtree hashes to zero. The root, a 32-byte value, is a fingerprint of the whole
+state. A proof from the root to an account's leaf lets a contract check that account's balance and positions.
+
+\paragraph{Resumable units.} For disputes, each command runs as a fixed sequence of resumable units. A unit reads a
+part of the state of limited size, and its input and output can be stated as a pair of roots and a continuation. Every
+command fits within $2^{32}$ units. Section~\ref{sec:disputes} describes how a dispute uses units.
+
+\subsection{Sequencing and the public log}
+\label{sec:log}
+
+The sequencer gives each command a sequence number, \texttt{seq}, counted from 0, and a timestamp, \texttt{ts}, in
+milliseconds. Timestamps come from the enclave's disciplined clock and never move backwards~\citep{src-api}. A request
+that fails an admission check, such as a bad signature, never reaches the log. A request that reaches the log uses its
+nonce, even when the engine then rejects it.
+
+\paragraph{Durability.} The server writes each batch of commands to disk and waits for the write to complete before
+any reply, stream message or withdrawal authorisation leaves. If a write is held for more than 5 seconds, the server
+stops taking requests~\citep{src-security-model}.
+
+\paragraph{The command prefix.} The server keeps a cumulative digest of the log, the command prefix. Each command's
+canonical encoding, its events and its seal extend the prefix with SHA-256. A prefix point is recorded every 1,000
+commands or 1 MiB, and at every checkpoint. Each checkpoint signs a root over its prefix points, so a dispute about
+availability can name one range of the log.
+
+\paragraph{Seals.} Each command carries a seal, an ECDSA signature by the enclave over the command, its timestamp and
+its events, chained back to the last checkpoint. The seal also signs the sequence number and the signing key's epoch.
+A post-quantum seal is an ML-DSA-65 signature over the chain, the vault, the signing key, the sequence number, the
+seal link and the prefix. It therefore covers every command before it. While commands arrive, the server writes one
+a second or more after the last, and at least every 5 seconds. It also writes one before every
+checkpoint~\citep{src-security-model}.
+
+\paragraph{Publication.} The host stores the log in segments of up to 10,000 commands. A public object-storage bucket
+holds it in compressed ranges of 10,000 sequence numbers, which every copy of the log builds to the same bytes. The
+bucket accepts each object once and never overwrites it. A range is uploaded once the vault has finalised a checkpoint
+past it. The tail of the log up to each checkpoint is uploaded before that checkpoint is final. A reader can therefore
+replay the log through any checkpoint from the bucket alone.
+
+\paragraph{Log heads.} A log head is a pair (\texttt{seq}, prefix), signed with both ECDSA and ML-DSA-65. The server
+posts a head to the \texttt{LogHeads} contract every hour, or twice per heartbeat interval while an operator's turn is
+in effect. The contract keeps the highest head of each signing epoch, and each post names the head it extends. A
+restarted server rejects a log that lacks the posted head, and a head that overtakes the server stops it from
+sequencing. A host that cuts the log back can therefore drop at most about one posting interval of commands before
+the cut is noticed~\citep{src-security-model}.
+
+\paragraph{Signed answers.} The enclave signs every API response that a client relies on with its hybrid signature.
+The signature covers the request, the response and a challenge that the client chose. A response to a request sent
+without a challenge can be replayed as the answer to another such request. Some responses are unsigned: the
+attestation and its vendor collateral, the public archive, the health check, and rejections before a request reaches
+the API, such as the rate limiter's. Every response is also unsigned while the enclave's clock is outside its trusted
+limit~\citep{src-security-model}.
+
+On a stream connection that a client opens with \texttt{signed=1} and a challenge, the enclave numbers and chains
+every frame, and signs each frame with ECDSA. An ML-DSA-65 signature at each chain point covers every frame since the
+last point. A chain point comes at least every heartbeat, which is at most 5 seconds. A client that asks for version 2,
+with the header \texttt{X-Engine-Version: 2} or the stream's \texttt{version=2} option, gets answers and frames that
+name the history they come from. Only version 2 answers and frames can serve as evidence of a fault~\citep{src-api}.
+
+\subsection{Checkpoints and the vault}
+\label{sec:checkpoints}
+
+A checkpoint is the enclave's signed statement that the log up to a sequence number produces a given state root.
+
+\begin{definition}[Checkpoint]
+A checkpoint is a statement that the enclave signs together with the chain identifier and the vault's address. Its
+signing domain is \texttt{engine.checkpoint.v3}, and it holds these fields:
+\begin{itemize}
+  \item the sequence number $\mathit{seq}$ of the last command it covers, and the state root after that command;
+  \item its parent, the previous checkpoint's sequence number and root;
+  \item the command prefix at $\mathit{seq}$, the root over its prefix points, and the link of the last command seal;
+  \item the timestamp of the last command;
+  \item a digest of the counters of on-chain events that the engine consumed;
+  \item the signing key's epoch, the operator's turn and position, and the release and key generation that signed.
+\end{itemize}
+\end{definition}
+
+The checkpoint store accepts a checkpoint only if it extends the latest one exactly, is signed in the current epoch,
+and covers at most 1,048,576 commands~\citep{src-deployment}. Its timestamp must not be more than 900 seconds ahead
+of the block's time, and must not be earlier than its parent's. It must also not be more than 900 seconds behind the
+block's time, unless the checkpoint covers exactly the maximum of 1,048,576 commands~\citep{src-contracts}. The
+server tries to post a checkpoint every 1,000 commands. It defers the attempt while an earlier checkpoint waits for
+finality, so one checkpoint at a time is on its way to the vault.
+
+\begin{definition}[Settled]
+A checkpoint is settled once its challenge window, 60 minutes at launch, has passed and no dispute contract holds it or
+an earlier checkpoint.
+\end{definition}
+
+Figure~\ref{fig:checkpoint} shows a checkpoint's life. The vault pays a withdrawal only against a settled checkpoint. A
+checkpoint is young for one day after it is posted. Payments against young checkpoints share one cap. The cap is 10\% of
+the sum of two amounts: the vault's USDC now, and what those payments took over a rolling period. That is, they take at
+most 10\% of what the vault would hold without them. The period is the current hour and the 24 before it, so each
+payment counts for 24 to 25 hours~\citep{src-contracts}. The window and the cap are fixed when the vault is deployed.
+
+\begin{figure}[ht]
+  \centering
+  \input{figures/checkpoint-timeline}
+  \caption{A checkpoint's life at the launch values.}
+  \label{fig:checkpoint}
+\end{figure}
+
+\paragraph{Withdrawals.} A withdrawal request joins a first-in, first-out queue. The engine tracks the vault's physical
+payout capacity apart from each account's balance, since trading moves balances but never adds USDC. When that capacity
+is short, the head of the queue is approved in parts of at least 10 USDC. The last part of a request may be smaller. A
+withdrawal pays only when it carries an authorisation by the current signing key for the current epoch. The
+authorisation is signed with both ECDSA and ML-DSA-65, and must be presented within 24 hours. It must also carry an
+unused nonce, a proof that its approval is in a settled checkpoint's root, and fit within the young-checkpoint
+cap~\citep{src-security-model}.
+
+\paragraph{Deposits.} The vault accepts deposits of 10 to $10^9$ USDC, for the depositor's account, for a named account
+or for the house. It rejects deposits once no checkpoint has been posted for one day.
+
+\paragraph{The exit.} Anyone can start the exit 14 days after the posting of the latest checkpoint whose challenge
+window has passed. The exit freezes the latest settled checkpoint. For 30 days, each account registers a claim proven
+against that root. The exit verifier values the account's equity at the root's mark prices, adds back unfinalised
+deposits only where the vault's own deposit records match, and includes unpaid approvals and distributions. The vault
+first sets aside two amounts. One is the refunds of the deposits that the root does not record, or records as pending,
+which go to the deposits' payers. The other is the principal of the deposits that screening holds permanently, such as
+those from sanctioned addresses, which the exit never pays. Client claims, for equity, unpaid approvals and queued
+withdrawal requests, are paid from what remains, in full when it covers them and pro rata otherwise. Unpaid
+distributions are paid the same way, pro rata among themselves, from what is left after them. The timelock may release
+the rest, which is house capital and any claim that did not register~\citep{src-deployment, src-contracts}.
+
+\paragraph{Hybrid signatures on chain.} Each signing epoch's key is a pair, the enclave's address and the Keccak-256
+hash of its ML-DSA-65 public key. The vault checks the ECDSA signature first and then the ML-DSA-65 signature, through
+a verifier contract given 2,000,000 gas. No epoch accepts ECDSA alone.
+
+\subsection{Operator rotation}
+\label{sec:rotation}
+
+One enclave key signs at a time. Operator rotation decides whose enclave holds the key, and moves the key between
+enclaves without letting the host see it.
+
+\paragraph{Elections and daily turns.} Candidates register in the operator registry with a self-bond and an admin key
+pair, signed with both halves. Every 14 days, an election adopts a rotation set, which takes effect 7 days and a 1-day
+finality margin later. Each day's turn begins at 22:30 UTC. From one day before that boundary, anyone can draw the
+turn's member from the set, weighted by votes. The draw's seed is the RANDAO mix of an Ethereum beacon block, proven
+against an EIP-4788 root and relayed to Arbitrum~\citep{eip-4788}. When no seed arrives in time, the seed falls back to
+the last seed hashed with the turn and an Arbitrum block hash.
+
+\paragraph{Handover.} At a turn's boundary, the incoming member's enclave proves itself to the outgoing one by
+attestation and by a signature from its registered standby key. The outgoing enclave then sends the signing keys,
+encrypted with HPKE~\citep{rfc-9180} under the X-Wing key-encapsulation mechanism~\citep{xwing-2024}, which combines
+X25519 with ML-KEM-768~\citep{fips-203}. With the keys travels the tail of the log past the incoming member's copy,
+at most 512 MiB, bound by its range and its SHA-256.
+
+\paragraph{Liveness.} During a turn, the operator posts log heads twice per heartbeat interval. The launch interval is
+140 seconds, with a tolerance of 40 seconds. After three heartbeat slots with no head, anyone may promote the next
+member's registered standby key, which opens a new signing epoch with no timelock. Detection takes 7 to 9.3 minutes,
+and at most 10~\citep{src-deployment, src-security-model}. A turn whose member takes no head within a window of two
+slots is skipped to the next member. In a turn of two or more members, the operator signs heads and checkpoints only
+at a sequence number that another member has confirmed. A withdrawal is authorised only for an approval at or below a
+head that another member has verified.
+
+\subsection{Watchers and disputes}
+\label{sec:watchers}
+
+A watcher is a process that anyone can run. It follows the operator's signed stream and the archive into a copy of
+the log, replays it, and compares every checkpoint and log head posted on chain with its replay. On a mismatch, it
+raises an alert and, if configured, proves the fault. The dispute contracts each prove one kind of fault. The vault
+keeps a list of dispute contracts, and accepts a hold or a strike only from a contract on that list.
+
+\begin{itemize}
+  \item \textbf{FaultProof} accepts two artefacts of one signing epoch at one sequence number that name different
+    roots, prefixes or seal links. An artefact is a signed checkpoint, a log head, a command seal, or a version 2 signed
+    API answer or stream frame. The proof strikes the epoch. When both artefacts carry both signature halves and name
+    one member, that member's self-bond is slashed. Half of it, an interim share, is burned, and the prover receives the
+    other half.
+  \item \textbf{Availability} accepts a bonded challenge of one range of a checkpoint's prefix points. The operator
+    must publish the range's commands on chain within 2 hours. A missed deadline strikes the epoch and slashes the
+    member's self-bond. Half of it, an interim share, is burned, and the challenger receives the other half.
+  \item \textbf{PriceVote} accepts a bonded challenge of one logged quote. Stakers commit and then reveal a verdict,
+    for 12 hours each. An upheld challenge strikes the epoch, and losing voters are slashed 10\% of their counted
+    weight.
+  \item \textbf{InputProof} strikes a checkpoint whose input counters contradict a source contract's own records,
+    fall below an earlier checkpoint's, or omit an event older than the allowed lag. The lag is 12 hours, an interim
+    value.
+  \item \textbf{CheckpointHolds} lets a dispute contract hold a checkpoint inside its window. The hold also covers
+    every later checkpoint.
+\end{itemize}
+
+A strike invalidates the epoch's unsettled checkpoints and every later one. When the struck epoch's key is the vault's
+current key, or the strike invalidated any checkpoint, the vault also retires its current signing key. It then pauses
+payments until a later epoch's checkpoint settles. The schedule then promotes the next member.
+
+Every dispute contract burns the same share of each self-bond it slashes, and pays the rest. The share is half at
+launch, an interim value until the watcher calibration study sets it. It cannot change once a contract is
+deployed~\citep{src-deployment, src-contracts}. MONKEY has no burn function. The burned half is therefore sent to an
+address whose key no one holds.
+
+Challenge bonds sit in an escrow. The base bonds are 5,000~USDC for availability and 25,000~USDC for prices and replays,
+all interim values. A lost or inconclusive challenge sets its kind's bond to twice the bond it was posted at, up to 8
+times the base. When the current bond is already higher, it stays as it is. Challenges posted together therefore raise
+it only once. The bond halves after each 30 days without such a challenge~\citep{src-deployment, src-contracts}.
+
+The replay dispute game would let any watcher stop a false root over the true history. The game bisects a disputed
+interval down to one unit of one command, and proves that unit's execution in a zero-knowledge virtual machine.
+Section~\ref{sec:disputes} outlines it.
+
+\subsection{The life of an order}
+\label{sec:order-life}
+
+Figure~\ref{fig:order-life} follows one order from the client's request to a withdrawal.
+
+\begin{figure}[ht]
+  \centering
+  \resizebox{\linewidth}{!}{\input{figures/order-lifecycle}}
+  \caption{The life of one order, from a signed request to a withdrawal the vault pays.}
+  \label{fig:order-life}
+\end{figure}
+
+\begin{enumerate}
+  \item The client signs the order with EIP-712, under a domain that names the chain and the vault, with a nonce and
+    an expiry at most 5 minutes ahead. It sends the order over TLS that ends inside the enclave.
+  \item The server checks the signature, the nonce, the expiry, the account's rate limit and its screening. The
+    sequencer then gives the order a sequence number and a timestamp.
+  \item The engine prices the order at the market's index, plus or minus the spread. It rejects the order if the price
+    is worse than the client's slippage limit. Otherwise it applies the fill and emits its events.
+  \item The server seals the command, extends the prefix, writes the batch to disk, and only then replies.
+  \item Within at most 5 seconds, a post-quantum seal covers the command.
+  \item The client requests a withdrawal, and the engine approves it from the queue. A log head and a checkpoint that
+    cover the approval follow.
+  \item The vault accepts that checkpoint, and the chain finalises it. The enclave then signs the
+    authorisation. The vault pays it once the checkpoint settles, against the checkpoint's root.
+\end{enumerate}
