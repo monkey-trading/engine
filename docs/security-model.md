@@ -4435,6 +4435,12 @@ Known limits:
 - Only the appeal contract that opened a hold's appeal can ever release that hold. If that contract
   can never resolve the appeal, the held half stays in the slashing contract for good. No other
   appeal contract can return it or burn it.
+- A move to a new vault ends the appeals of the old vault's holds. After the move, the operator
+  registry follows the new vault, and the staking contract accepts no commitment to an appeal on
+  the old vault. The appeal contract rejects a new appeal, so the member keeps its bond, and a hold
+  that no one appealed is burned once its 7 days pass.
+- An appeal open at a move to a new vault counts only the commitments made before the move. Unless
+  they reach the quorum, the appeal ends without quorum, and the member loses its bond.
 
 ### Bug bounty awards
 

@@ -205,6 +205,9 @@ contract BondAppeal {
     error AlreadyAppealed(address source, uint256 holdId, uint256 id);
     error AppealOpen(address source, uint256 holdId, uint256 closesAt);
     error NoRegistry();
+    /// @notice The registry follows vault `followed`, not this contract's vault. `Staking` accepts reservations only from
+    /// the dispute contracts of the vault that the registry follows, so no staker could vote on an appeal here.
+    error VaultNotFollowed(address followed);
     error BondAboveMax(uint256 bond, uint256 maxBond);
     error CommitClosed(uint256 id);
     error AlreadyCommitted(uint256 id, address voter);
@@ -248,7 +251,8 @@ contract BondAppeal {
     /// Reverts `UnknownHold` for a hold that does not exist, `HoldReleased` for a released hold, and `NotMember` for a
     /// caller that is not the hold's member. Reverts `AppealTooSoon` in the second the hold was made, since that second
     /// may still be the hold's block. Reverts `AppealClosed` once the appeal period has passed, and `AlreadyAppealed`
-    /// for a second appeal. Reverts `NoRegistry` while the vault has no registry, and `BondAboveMax` when the price
+    /// for a second appeal. Reverts `NoRegistry` while the vault has no registry. Reverts `VaultNotFollowed` while the
+    /// registry follows another vault, for example after a move to a new vault. Reverts `BondAboveMax` when the price
     /// bond is above `maxBond`. The source reverts `AppealedElsewhere` when another contract opened the hold's appeal.
     /// Reverts `InexactTransfer` when this contract receives an amount other than the bond.
     function appeal(address source, uint256 holdId, Grounds grounds, uint256 maxBond) external returns (uint256 id) {
@@ -261,8 +265,7 @@ contract BondAppeal {
         if (block.timestamp >= closesAt) revert AppealClosed(source, holdId, closesAt);
         uint256 earlier = appealOf[source][holdId];
         if (earlier != 0) revert AlreadyAppealed(source, holdId, earlier);
-        OperatorRegistry registry = vault.registry();
-        if (address(registry) == address(0)) revert NoRegistry();
+        OperatorRegistry registry = _registry();
         uint256 bond = escrow.bondOf(BondEscrow.Kind.Price);
         if (bond > maxBond) revert BondAboveMax(bond, maxBond);
         id = ++appealCount;
@@ -540,6 +543,16 @@ contract BondAppeal {
     function _requireResolved(uint256 id, Appeal storage a) private view {
         Status status = a.status;
         if (status == Status.None || status == Status.Open) revert NotResolved(id);
+    }
+
+    /// @dev Returns the vault's registry. Reverts `NoRegistry` while the vault has none. Reverts `VaultNotFollowed` while
+    /// the registry follows another vault. While it does, `Staking` rejects every commitment to an appeal here. The
+    /// appeal would then end without quorum, and the appealing member would lose its bond.
+    function _registry() private view returns (OperatorRegistry registry) {
+        registry = vault.registry();
+        if (address(registry) == address(0)) revert NoRegistry();
+        address followed = address(registry.vault());
+        if (followed != address(vault)) revert VaultNotFollowed(followed);
     }
 
     /// @dev Returns hold `holdId` of `source` once the vault lists `source`, the hold exists and it is not released.

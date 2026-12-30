@@ -666,7 +666,8 @@ nothing and pauses nothing.
    - `<grounds>` is `1` for a vendor's error or `2` for a release's bug.
 
    The appeal reverts with `AppealTooSoon` in the hold's own second, and with `AppealClosed` after
-   7 days. Stakers then vote, as [Appeals](watcher.md#appeals) describes. Once the vote has ended
+   7 days. It also reverts with `VaultNotFollowed` after a move to a new vault, once the operator
+   registry follows the new vault. Stakers then vote, as [Appeals](watcher.md#appeals) describes. Once the vote has ended
    and the appeal is resolved as upheld, read the appeal's id and claim the bond back. Anyone may
    send the claim, and the bond always goes to the member:
 

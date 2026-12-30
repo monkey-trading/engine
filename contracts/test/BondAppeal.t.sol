@@ -504,6 +504,43 @@ contract BondAppealTest is LivenessTest {
         appeals.appeal(address(priceVote), 1, BondAppeal.Grounds.VendorError, PRICE_BOND);
     }
 
+    /// After a move to a new vault, the registry follows the new vault, and `Staking` accepts no reservation from this
+    /// vault's dispute contracts. An appeal opened before the move then accepts no new commitment. The commitments made
+    /// before the move still reveal and decide it, and a losing voter's settlement slashes nothing. An appeal after the
+    /// move is rejected.
+    function test_anAppealIsRejectedWhileTheRegistryFollowsAnotherVault() public {
+        _strike();
+        address launch = makeAddr("launch vault");
+        uint256 snapshot = vm.snapshotState();
+        uint256 id = _appeal();
+        _commit(id, voter, BondAppeal.Answer.Uphold);
+        _commit(id, minor, BondAppeal.Answer.Reject);
+        vm.mockCall(address(registry), abi.encodeWithSignature("vault()"), abi.encode(launch));
+        bytes32 commitment = appeals.commitmentOf(id, bob, BondAppeal.Answer.Reject, bytes32(0));
+        vm.expectRevert(abi.encodeWithSelector(Staking.NotDisputeContract.selector, address(appeals)));
+        vm.prank(bob);
+        appeals.commit(id, commitment);
+        vm.warp(block.timestamp + PERIOD);
+        _reveal(id, voter, BondAppeal.Answer.Uphold);
+        _reveal(id, minor, BondAppeal.Answer.Reject);
+        vm.warp(block.timestamp + PERIOD);
+        uint256 held = monkey.balanceOf(alice);
+        appeals.resolve(id);
+        assertEq(uint8(appeals.appealDetails(id).status), uint8(BondAppeal.Status.Upheld), "decided before the move");
+        assertEq(monkey.balanceOf(alice) - held, MIN_BOND / 2, "the held half back");
+        appeals.settle(id, minor);
+        assertEq(appeals.voteOf(id, minor).slashed, 0, "the losing voter's slash is rejected");
+        assertEq(staking.reservations(address(appeals), minor), 0, "and its reservation released");
+        vm.revertToState(snapshot);
+        vm.warp(block.timestamp + 1);
+        ARB.setBlockNumber(ARB.arbBlockNumber() + 1);
+        vm.mockCall(address(registry), abi.encodeWithSignature("vault()"), abi.encode(launch));
+        vm.expectRevert(abi.encodeWithSelector(BondAppeal.VaultNotFollowed.selector, launch));
+        vm.prank(alice);
+        appeals.appeal(address(priceVote), 1, BondAppeal.Grounds.VendorError, PRICE_BOND);
+        assertEq(appeals.appealOf(address(priceVote), 1), 0, "no appeal opened");
+    }
+
     function test_theVoteRejectsCallsOutOfTurn() public {
         _strike();
         uint256 id = _appeal();
