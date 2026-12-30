@@ -240,9 +240,17 @@ impl BinaryTerms {
         inner.file = None;
     }
 
-    /// Appends `entry` to the file. A failure raises a Warning and leaves the terms in memory only. The next start
-    /// reads the log again for them only when no later line reaches the file first. A later line binds the tag of
-    /// the last line written, so the file still verifies, and its seq moves `through` past the lost entry.
+    /// Appends `entry` to the file. A failure raises a Warning, and the entry is then held in memory only.
+    ///
+    /// The next start reads the log again for the commands after the latest seq in the lines that verify. That read
+    /// recovers a lost entry in either of these cases:
+    /// - No later line with a seq reaches the file.
+    /// - The failed write left part of its line in the file. The next line written joins that fragment, and the
+    ///   joined line fails its tag. The next start drops that line and every line after it.
+    ///
+    /// Otherwise the entry is lost from the file. The first later line written whole binds the tag of the last line
+    /// that was written whole. The file therefore still verifies. A later line with a seq moves `through` to that
+    /// seq, which is at or after the lost entry's. The next start then does not read the lost entry's command again.
     fn append(&self, inner: &mut Inner, entry: &Line) {
         if inner.file.is_none() {
             if let Some(dir) = self.path.parent() {
