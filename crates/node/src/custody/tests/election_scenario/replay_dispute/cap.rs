@@ -64,7 +64,7 @@ async fn dev_scenario_checkpoints_keep_to_the_cap_through_posting_outages() {
     posted_after(&chain, &mut node, None).await;
 
     println!("==> 4. the relayer cannot pay while the node sequences more than three caps of commands");
-    let anchor = outage(&chain).await;
+    let anchor = outage(&chain, &node).await;
     tick(&mut node, 3 * CAP + 16).await;
     let tip = node.query(|engine| engine.last_seq()).await.expect("commands");
     assert_eq!(chain.view(chain.vault, latestSeqCall {}).await, anchor, "the vault keeps its latest checkpoint");
@@ -110,12 +110,13 @@ async fn dev_scenario_checkpoints_keep_to_the_cap_through_posting_outages() {
     println!(
         "==> 6. a second outage outlasts the stamp tolerance of a checkpoint covering fewer commands than the cap"
     );
-    let anchor = outage(&chain).await;
+    let anchor = outage(&chain, &node).await;
     tick(&mut node, 2 * CAP + 16).await;
     let signed = checkpoints_after(&node, anchor);
     let (main, fallback) = chains(&signed, anchor);
     let stale = main[0];
-    assert!(interval(stale) < CAP, "the first checkpoint past the vault's latest covers fewer than the cap");
+    let intervals: Vec<(u64, u64)> = signed.iter().map(|cp| (cp.seq, interval(cp))).collect();
+    assert!(interval(stale) < CAP, "the first checkpoint past the vault's latest covers fewer: {intervals:?}");
     assert!(fallback.len() >= 2, "two fallback links: {:?}", seqs(&fallback));
     let stamp = stale.v3.as_ref().expect("a v3 checkpoint").stamp;
     let past = stamp / 1000 + DEV_STAMP_TOLERANCE + 2;
@@ -152,7 +153,7 @@ async fn dev_scenario_checkpoints_keep_to_the_cap_through_posting_outages() {
     println!("==> 7. checkpoints signed with the node's key over the vault's latest, at the cap and one past it");
     // The relayer is emptied first, so the node posts nothing while the two checkpoints are built over the vault's
     // latest and checked.
-    let latest = outage(&chain).await;
+    let latest = outage(&chain, &node).await;
     let now = u64::try_from(node.clock.now_ms()).expect("a time after 1970");
     let stamp = now.max(chain.latest_timestamp().await * 1000);
     let words = |seq: u64| (seq, false_word(b"over the cap", seq), false_word(b"prefix", seq));
@@ -171,10 +172,22 @@ async fn dev_scenario_checkpoints_keep_to_the_cap_through_posting_outages() {
     );
 }
 
-/// Empties the node's relayer, so no checkpoint posts, and returns the vault's latest checkpoint's seq.
-async fn outage(chain: &Chain) -> u64 {
+/// Empties the node's relayer, so no checkpoint posts, and returns the vault's latest checkpoint's seq. It returns only
+/// once the poster has reported that checkpoint to the node's sequencer, ahead of any command submitted after it.
+/// Until the sequencer takes that report, it holds back every paced checkpoint. The outage's ticks could then reach the
+/// cap before it signs one past the vault's latest, and that first checkpoint would cover exactly the cap.
+async fn outage(chain: &Chain, node: &Node) -> u64 {
     chain.rpc("anvil_setBalance", json!([format!("{:#x}", chain.accounts[9]), "0x0"])).await;
-    chain.view(chain.vault, latestSeqCall {}).await
+    let latest = chain.view(chain.vault, latestSeqCall {}).await;
+    // The status relay hands each report to the sequencer before it updates the watch.
+    let mut posted = node.posted.clone();
+    wait_for(&format!("the node to see the vault hold checkpoint {latest}"), async {
+        while posted.borrow_and_update().is_none_or(|posted| posted < latest) {
+            posted.changed().await.expect("the poster's reports");
+        }
+    })
+    .await;
+    latest
 }
 
 /// Pays the node's relayer again.
