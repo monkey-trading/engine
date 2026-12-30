@@ -6,9 +6,10 @@ This page states what each component of monkeytrading guarantees, and then its k
 a report counts as a new finding. A report that rests only on a limit stated here is not a new
 finding.
 
-At launch, one organisation fills every role that the system is built to share. [Spreading trust beyond
-the launch operator](spreading-trust.md) says what that means for a trader, and describes the
-conditions that mark the direction that the project intends to take.
+At launch, one organisation fills every role that the system is built to share. The page
+[Spreading trust beyond the launch operator](spreading-trust.md) says what that means for a trader.
+It also describes the stages, each marked by conditions rather than dates, by which the project
+intends to share those roles.
 
 - **Trading:**
   - [Signed requests and answers](#signed-requests-and-answers)
@@ -3403,8 +3404,8 @@ nothing, since the voters decide.
 **Known limits:**
 
 - One honest watcher must notice a false quote and challenge it within the checkpoint's window.
-- The stake that votes decides, and a quorum must take part. At launch, the owner's stake share
-  decides these votes.
+- The stake that votes decides, and a quorum must take part. At launch, the launch operator's
+  stake share decides these votes.
 - Commit and reveal hide each answer until the reveal. They do not stop a staker from selling its
   vote, or a contract from paying for a revealed one.
 - A skew inside the tolerance passes every vote. A signer writing its own quotes can move every
