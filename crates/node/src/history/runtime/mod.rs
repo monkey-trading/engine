@@ -1,6 +1,18 @@
-//! One supervised blocking owner serializes history, checkpoint sealing and verified repair. A capture
-//! is paired with the history indexed at its checkpoint, or, while the owner's input runs ahead of it,
-//! with the history indexed by the end of the turn that took it, so it never waits for a backlog.
+//! This module runs the history owner, the one blocking task that changes the authenticated index.
+//!
+//! A supervisor runs the owner. The owner applies history updates, checkpoint sealing and verified repair one at a
+//! time, so none of them overlaps another. Each pass of the owner's loop is a turn. In a turn, the owner receives up
+//! to `history::QUEUE` inputs, 1,024. It then indexes the turn's commands in updates of at most `INDEX_BATCH`
+//! commands. When a waiting capture's checkpoint arrives during the turn, the owner indexes the commands before it
+//! at once.
+//!
+//! A capture holds what the sequencer collects at a checkpoint for a recovery cache, such as the engine's encoded
+//! state. The owner completes each capture into a recovery cache, paired with the history indexed at the capture's
+//! checkpoint. A turn that receives a full `history::QUEUE` of inputs shows that the owner's input runs ahead of it.
+//! The owner then pairs a waiting capture with the history indexed by the end of that turn instead. A capture
+//! therefore never waits for a backlog.
+//!
+//! This module does not prove or store history. `history::authenticated` does that.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -36,19 +48,26 @@ mod stop;
 #[cfg(test)]
 pub(crate) use inspect::TestState;
 
-/// Commands indexed between signed heads outside captured checkpoints and shutdown, and between
-/// collections of retired versions. Both cost several fsyncs, so they run at this cadence rather
-/// than on every turn; a crash re-indexes at most this many commands from the log.
+/// The number of commands indexed, 1,024, after which the owner signs a head and collects retired versions again.
+///
+/// The interval counts from the last head that the owner certified and the last collection, both in the same
+/// process. The first turn after a start in which the index holds any command, even a turn that indexes nothing new,
+/// therefore signs a head and collects at once. The owner also signs heads at captured checkpoints, after a
+/// collection moves the root, at a drain, after a repair and at shutdown.
+///
+/// Signing a head and collecting each cost several fsyncs, so they run at this interval rather than on every
+/// turn. The owner checks whether a signed head is due only once a turn, and a failed signing leaves it due. A
+/// crash can therefore re-index more than this many commands from the log.
 const CERTIFY_COMMANDS: u64 = 1024;
 
-/// Collection calls per history turn. Each call consumes up to `MAX_UPDATES` whole receipts; a
-/// collection still progressing after this many continues on the next turn. Tests use two, so a
-/// small backlog spans turns.
+/// The number of collection calls in one turn of the owner, 32. Each call consumes up to `MAX_UPDATES` whole
+/// receipts. A collection still progressing after this many calls continues on the next turn. Tests use two, so
+/// that a small backlog spans turns.
 const MAX_COLLECTION_TURNS: usize = if cfg!(test) { 2 } else { 32 };
 
-/// Commands per history update. Each update ends in one synced commit, so an owner behind the log
-/// catches up faster in larger ones; a requested stop waits for at most one update, so this bounds
-/// how long shutdown waits for history once its grace has run out.
+/// The number of commands in one history update, 512. Each update ends in one synced commit, so an owner behind
+/// the log catches up faster with larger updates. A requested stop waits for at most one update. This value
+/// therefore limits how long shutdown waits for history once its grace period has run out.
 pub(crate) const INDEX_BATCH: usize = 512;
 
 pub(crate) enum Input {
@@ -58,21 +77,23 @@ pub(crate) enum Input {
     Stop,
     #[cfg(test)]
     Inspect(oneshot::Sender<TestState>),
-    /// Holds the owner where it takes this input until the sender sends or is dropped, for tests that
-    /// let its input run ahead of it.
+    /// An input at which the owner waits until the sender sends or is dropped. Tests use it to let the owner's input
+    /// run ahead of it.
     #[cfg(test)]
     Pause(std::sync::mpsc::Receiver<()>),
 }
 
-/// Asks the history owner to stop at its next turn boundary rather than mid-transaction; commands it
-/// has not indexed are indexed from the log after the next start.
+/// A handle that asks the history owner to stop at its next check, never in the middle of a transaction. The owner
+/// checks between two inputs and between two updates, so it can stop part way through a turn. The commands that the
+/// owner has not indexed are indexed from the log after the next start.
 #[derive(Clone)]
 pub(crate) struct Stopper {
     input: mpsc::Sender<Input>,
     stopped: Arc<AtomicBool>,
 }
 
-/// A fully rebuilt unpublished generation; factory implementations derive it from verified logs.
+/// A generation of the index, fully built and not yet published. The rebuild function derives it from the
+/// verified log.
 pub(crate) struct Replacement {
     pub id: StoreId,
     pub store: Store,
@@ -89,7 +110,8 @@ pub(crate) struct Config {
     pub catalog_store: StoreId,
 }
 
-/// The node owns the forwarder; its blocking child owns every history mutation and certificate.
+/// The history owner and the task that forwards its input. The node owns the forwarder. The forwarder's blocking
+/// child, the `Actor`, owns every change to the history and every certificate.
 pub(crate) struct Runtime {
     actor: Actor,
     reader: Reader,
@@ -111,45 +133,52 @@ struct Actor {
     domain: CheckpointDomain,
     key: Arc<EnclaveKey>,
     pins: Pins,
-    /// The sequencer's next capture, handed over before the checkpoint it captures is published.
+    /// The sequencer's next capture. The sequencer hands it over before it publishes the checkpoint at which the
+    /// capture is taken.
     seals: mpsc::Receiver<Box<Capture>>,
     pending: Option<Box<Capture>>,
-    /// Shared with the sealing endpoint: whether a `snapshot_write_failed` episode may be open.
+    /// Whether a `snapshot_write_failed` episode may be open. The sealing endpoint shares this value.
     write_alert: WriteAlert,
-    /// Commands taken this turn with their derived rows, not yet indexed; one batch update indexes them.
+    /// The commands received this turn with their derived rows, not yet indexed. `index_commands` indexes them in
+    /// updates of at most `INDEX_BATCH` commands.
     commands: Vec<Taken>,
-    /// Shared with the sealing endpoint: how many physical entries this owner has taken, so a test
-    /// can watch progress without joining the owner's queue.
+    /// How many log entries this owner has received. The sealing endpoint shares the count, so a test can watch the
+    /// owner's progress without joining its queue.
     #[cfg(test)]
     taken: Arc<std::sync::atomic::AtomicU64>,
-    /// Shared with the sealing endpoint: while set, the owner takes its input but indexes none of it,
-    /// so a test holds the index behind the log.
+    /// While set, the owner receives its input but indexes none of it, so a test can hold the index behind the log.
+    /// The sealing endpoint shares this flag.
     #[cfg(test)]
     index_held: Arc<AtomicBool>,
     retained_catalog: BTreeMap<Offset, Arc<crate::log::catalog::LazyCatalogView>>,
-    /// The last entry taken but for journal entries, which a capture's checkpoint must be.
+    /// The last entry read, not counting journal entries. `complete_capture` completes a capture only when the
+    /// capture's checkpoint is this entry. `complete_behind` completes a waiting capture before its checkpoint.
     last_entry: Option<Offset>,
-    /// The last entry taken, journal entries included: how far a test sees the owner has read the log.
+    /// The last entry read, including journal entries. A test reads it to see how far the owner has read the log.
     #[cfg(test)]
     read_to: Option<Offset>,
-    /// The checkpoint at `last_entry`, when the last entry taken is one.
+    /// The checkpoint at `last_entry`, when the last entry read is a checkpoint.
     at_checkpoint: Option<crate::log::Checkpoint>,
     rebuild: Rebuild,
     stopped: Arc<AtomicBool>,
     lifecycle: Arc<Lifecycle>,
     last_certified: Option<crate::authenticated::Root>,
-    /// The last command of the newest signed head.
+    /// The seq of the last command in the newest head that this process signed, or whose capture it stored. It is
+    /// `None` after a start, whatever heads an earlier run signed.
     certified_seq: Option<u64>,
-    /// The last command indexed when retired versions were last collected.
+    /// The seq of the last command indexed when a collection last went idle or stopped moving the root, in this
+    /// process. It is `None` after a start.
     collected_seq: Option<u64>,
     #[cfg(test)]
     inspections: Vec<oneshot::Sender<TestState>>,
 }
 
 impl Runtime {
-    /// Activates only after the node has authorized persisted mutations and restored cache pins.
+    /// Returns the history owner for `current`. The node calls this only after it has authorized writes to disk and
+    /// restored the caches' pins.
     /// Error cases:
-    /// - required head proofs or publication construction fails
+    /// - a required proof of the head fails
+    /// - the first publication cannot be built
     pub(crate) fn new(current: Replacement, pins: Pins, config: Config, rebuild: Rebuild) -> Result<Self> {
         let Config { snapshots: cfg, domain, key, lifecycle, catalog_store } = config;
         let (ready, ready_rx) = watch::channel(false);
@@ -209,7 +238,8 @@ impl Runtime {
         })
     }
 
-    /// Waits for the actual startup command tip; same-sequence physical fences remain in the feed.
+    /// Records `tip`, the last command in the log at startup, and holds readers until the index has indexed it. The
+    /// entries at that seq that act as fences stay in the feed.
     pub(crate) fn catch_up_to(&mut self, tip: Option<u64>) {
         self.actor.ready_at =
             tip.filter(|tip| self.actor.current.index.head().last_seq().is_none_or(|held| held < *tip));
@@ -233,15 +263,17 @@ impl Runtime {
         *self.actor.ready.borrow()
     }
 
-    /// Forwards every physical entry, including checkpoint fences, with an explicit stop wakeup; the
-    /// owner takes each command's derived rows from `deriver`.
+    /// Forwards every log entry to the owner, including the checkpoints that act as fences. A stop wakes the owner
+    /// with an explicit input. The owner receives each command's derived rows from `deriver`.
     /// Error cases:
-    /// - verified backfill fails or the supervised storage owner stops
+    /// - the verified backfill fails
+    /// - the owner stops
     pub(crate) async fn run(self, mut feed: Feed, deriver: Deriver) -> Result<()> {
         let Self { actor, input, received, mut repair, stopped, .. } = self;
         let guard = stop::Stop { input: input.clone(), stopped: stopped.clone() };
         let deriver = deriver.stopped_by(stopped.clone());
-        // A test's collector sees the blocking owner's alerts; production logs to the global subscriber.
+        // In a test, the test's collector sees the blocking owner's alerts. In production, the owner logs to the
+        // global subscriber.
         #[cfg(test)]
         let collector = tracing::dispatcher::get_default(Clone::clone);
         let mut written = spawn_blocking(move || {
@@ -284,9 +316,11 @@ impl Runtime {
 }
 
 impl Actor {
-    /// Serializes mutations and releases optional captures before returning from shutdown.
+    /// Runs the owner's loop, which applies every change in turn. Before it returns at shutdown, it releases any
+    /// optional capture still pending.
     /// Error cases:
-    /// - a history mutation, proof, required repair or complete-head publication check fails
+    /// - a change to the history, a proof or a required repair fails
+    /// - the check before publishing a complete head fails
     fn run(mut self, mut input: mpsc::Receiver<Input>, mut deriver: Deriver) -> Result<()> {
         while !self.stopped.load(Ordering::Acquire) {
             let Some(first) = input.blocking_recv() else { break };
@@ -302,8 +336,8 @@ impl Actor {
             }
             self.index_commands()?;
             if taken == super::QUEUE {
-                // A full turn: the input runs ahead of the owner, so a capture waiting for its checkpoint
-                // takes the history indexed so far rather than wait for the backlog.
+                // A full turn shows that the input runs ahead of the owner. A capture waiting for its checkpoint
+                // is therefore paired with the history indexed so far, rather than waiting for the backlog.
                 self.complete_behind();
             }
             if self.certification_due() {
@@ -316,8 +350,8 @@ impl Actor {
             self.reply_inspections();
         }
         self.pending.take();
-        // A requested stop leaves the turn's commands to the next start, which indexes them from the
-        // log after discarding anything unsigned.
+        // A requested stop leaves the turn's commands to the next start. That start discards anything unsigned,
+        // then indexes the commands from the log.
         if !self.stopped.load(Ordering::Acquire) {
             self.index_commands()?;
         }
@@ -325,11 +359,13 @@ impl Actor {
         Ok(())
     }
 
-    /// Takes a capture waiting in its slot before `input`, which a checkpoint the capture names follows
-    /// (`Slot::submit`). Repair signals are wakeups; current generation validity decides whether repair is
-    /// needed.
+    /// Handles `input`, after first handling any capture waiting in its slot. The capture comes first because the
+    /// checkpoint it is taken at follows it in the input (`Slot::submit`).
+    ///
+    /// A repair signal only wakes the owner. The current generation's validity decides whether a repair is needed.
     /// Error cases:
-    /// - full verified repair or an exact command update fails
+    /// - a full verified repair fails
+    /// - a command's update fails
     fn take(&mut self, input: Input, deriver: &mut Deriver) -> Result<()> {
         if !self.generation.valid() {
             self.repair()?;
@@ -358,10 +394,11 @@ impl Actor {
         Ok(())
     }
 
-    /// Buffers commands, with their derived rows, for the turn's batch update; a captured checkpoint
-    /// first indexes every command up to it, so its history head is exactly the checkpoint's command.
+    /// Buffers a command, with its derived rows, for the turn's batch update. When the entry reaches a pending
+    /// capture's checkpoint, every command up to it is indexed first. The capture's history head is then exactly
+    /// the checkpoint's command.
     /// Error cases:
-    /// - verified history ingestion, publication, or feed ordering fails
+    /// - indexing, publication or the feed's order fails
     /// - a command's derived rows cannot be found (`Deriver::rows`)
     fn entry(&mut self, message: Arc<StreamMsg>, deriver: &mut Deriver) -> Result<()> {
         #[cfg(test)]
@@ -371,8 +408,8 @@ impl Actor {
             self.read_to = Some(message.offset);
         }
         if matches!(message.body, StreamBody::Pq(_) | StreamBody::Mac(_) | StreamBody::Signer(_)) {
-            // A journal entry indexes nothing and moves no capture's fence: the MAC that ends a batch stands after the
-            // checkpoint a shutdown's capture pairs with.
+            // A journal entry indexes nothing and moves no capture's fence. The MAC entry that ends a batch comes after
+            // the checkpoint that a shutdown's capture pairs with.
             return Ok(());
         }
         if let StreamBody::Command(command) = &message.body {
@@ -382,7 +419,7 @@ impl Actor {
         }
         let at = message.offset;
         if self.pending.as_ref().is_some_and(|capture| capture.snapshot.offset <= at) {
-            // A repair while indexing drops the capture, so take it only afterwards.
+            // A repair during indexing drops the pending capture, so the capture is taken only afterwards.
             self.index_commands()?;
         }
         self.at_checkpoint = match &message.body {
@@ -397,10 +434,11 @@ impl Actor {
         Ok(())
     }
 
-    /// Indexes the buffered commands in updates of at most `INDEX_BATCH`, checking for a requested
-    /// stop between them, and publishes the resulting complete version.
+    /// Indexes the buffered commands in updates of at most `INDEX_BATCH` commands, and publishes the resulting
+    /// complete version. The owner checks for a requested stop between updates.
     /// Error cases:
-    /// - verified ingestion fails for a reason a fresh generation cannot fix, or repair fails
+    /// - indexing fails for a reason that a fresh generation cannot fix
+    /// - a repair fails
     fn index_commands(&mut self) -> Result<()> {
         #[cfg(test)]
         if self.index_held.load(Ordering::Acquire) {
@@ -428,9 +466,11 @@ impl Actor {
         Ok(())
     }
 
-    /// Publishes one immutable complete version; readers keep their previous versions independently.
+    /// Publishes the index's current complete version, which is immutable. A reader that holds a previous version
+    /// keeps it.
     /// Error cases:
-    /// - fixed metadata or version leasing fails
+    /// - the check of the fixed metadata fails
+    /// - the version cannot be leased
     fn publish(&mut self) -> Result<()> {
         let head = self.current.index.head();
         self.published.send_replace(Some(Published::new(
@@ -445,16 +485,19 @@ impl Actor {
         Ok(())
     }
 
-    /// Withholds successful future pages before any replacement is built from the public log.
+    /// Marks the generation damaged and withholds pages from then on, before any replacement is built from the
+    /// public log.
     fn damaged(&self, error: &anyhow::Error) {
         self.generation.invalidate();
         self.ready.send_replace(false);
         warn!(alert = "history_index_damaged", "withholding pages until verified repair: {error:#}");
     }
 
-    /// Replaces no row or authority in the damaged generation; old readers retain its actual owner.
+    /// Builds a fresh generation from the log and publishes it in place of the damaged one. The repair changes no
+    /// row in the damaged generation and takes no authority from it. Old readers keep the damaged generation's
+    /// store alive.
     /// Error cases:
-    /// - fresh log-derived rebuilding, verification, or publication fails
+    /// - building the fresh generation from the log, verifying it or publishing it fails
     fn repair(&mut self) -> Result<()> {
         self.ready.send_replace(false);
         self.pending.take();

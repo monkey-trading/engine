@@ -1,4 +1,13 @@
-//! Proven exclusive bounds, consecutive dense ranks and complete payload/lookahead reconstruction.
+//! This module reads one page of an account's history from the authenticated index.
+//!
+//! A page's `before` and `after` cursors are exclusive limits. A binary search over the list's ranks finds where
+//! each limit falls, and the ranks on both sides of it are proved. The host therefore cannot hide an event at the
+//! edge of a page. The page then reads consecutive ranks, newest first, and one rank more than the page holds.
+//! That extra event, the lookahead, shows whether an older page follows. Every event's complete payload is
+//! rebuilt, including the lookahead's.
+//!
+//! This module does not choose which version of the index a page reads. `history::reader` pins one complete version for
+//! each read.
 
 use anyhow::{Result, ensure};
 
@@ -12,9 +21,13 @@ use crate::history::{Page, PageQuery};
 use crate::log::Offset;
 
 impl Index {
-    /// Reads one exact existing-API page under one COMPLETE pinned root.
+    /// Returns the page that `query` asks for, in the API's existing form. The whole page is read under one
+    /// complete root, which a lease pins for the read.
     /// Error cases:
-    /// - invalid query, state/metadata/rank/chunk proof failure, malformed payload or scope mismatch
+    /// - the query is invalid
+    /// - a proof of the state, a list's metadata, a rank or a chunk fails
+    /// - a payload is malformed
+    /// - a payload does not belong to the account or kind
     pub fn page(&self, query: PageQuery) -> Result<Page> {
         query.validate()?;
         let list = ListId { account: query.account, kind: query.kind.as_deref().map(kind_id).transpose()? };
@@ -46,7 +59,8 @@ impl Index {
             ensure!(query.before.is_none_or(|before| value.cursor < before), "history rank crosses before bound");
             values.push(value);
         }
-        // Lookahead payload must also be complete; a missing piece cannot become false next=None.
+        // The lookahead's payload must also be complete. A missing chunk therefore cannot turn into a false
+        // `next` of `None`.
         let mut events = values
             .into_iter()
             .map(|value| {
@@ -72,16 +86,25 @@ struct Search {
 }
 
 impl Search {
-    /// Proves one fixed-size header without reading unrelated event bodies.
+    /// Returns the proved header at `rank`. No event's payload is read.
     /// Error cases:
-    /// - missing or inconsistent required rank
+    /// - the rank is missing
+    /// - the rank's header is inconsistent
     fn at(&mut self, rank: u64) -> Result<Row> {
         row(&mut self.overlay, self.list, &self.meta, rank, &self.state)
     }
 
-    /// Finds the first cursor >= target, or > target when skipping equality, with adjacent witnesses.
+    /// Returns the first rank whose cursor is at or after `target`. With `skip_equal`, it returns the first rank
+    /// whose cursor is after `target`. When no cursor qualifies, it returns the list's end, `meta.hi`, which holds no
+    /// row.
+    ///
+    /// The ranks on either side of the result are read as witnesses, where those ranks exist in the list. The rank
+    /// before the result must be before the target, or equal to it when `skip_equal` is set. The rank at the result
+    /// must meet neither condition.
     /// Error cases:
-    /// - invalid probe, missing rank or inconsistent boundary witnesses
+    /// - a probed rank is invalid or missing
+    /// - a witness is on the wrong side of the target
+    /// - the two witnesses are out of order
     fn bound(&mut self, target: Offset, skip_equal: bool) -> Result<u64> {
         let precedes = |cursor: Offset| cursor < target || (skip_equal && cursor == target);
         let (mut lo, mut hi) = (self.meta.lo, self.meta.hi);
