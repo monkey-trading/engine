@@ -116,11 +116,18 @@ elf="$work/guest/engine-guest"
 program="$("$host" program "$elf")"
 echo "    the guest's program hash: $program"
 
+# The scenario's largest process is the rustc that compiles engine-node's tests. On a GitHub runner, at the dev
+# profile's opt-level 2 and with the runner's four build jobs, it held 11.4 GiB of the scope's 12.3 GiB, and the kernel
+# killed it. Inside the scope, the node's builds take two jobs, so rustc optimises two parts of the crate at a time.
+# They also take opt-level 1, which needs less memory for each part.
+node_build=()
+if [[ -n "${GUEST_SCOPE_MIB:-}" ]]; then node_build=(env CARGO_BUILD_JOBS=2 CARGO_PROFILE_DEV_OPT_LEVEL=1); fi
+
 echo "==> 2. a dev node's log, its checkpoints binding its release"
 test=api::access_tests::guest_scenario::dev_scenario_a_dev_nodes_log_whose_checkpoints_bind_its_release
 # The output goes to the log as it comes, so a step that stops part way shows where.
-GUEST_SCENARIO_DIR="$work/node" cargo test -p engine-node --lib --locked "$test" -- --exact --nocapture 2>&1 |
-  tee "$work/node.out"
+GUEST_SCENARIO_DIR="$work/node" ${node_build[@]+"${node_build[@]}"} cargo test -p engine-node --lib --locked "$test" \
+  -- --exact --nocapture 2>&1 | tee "$work/node.out"
 # A renamed or moved test would otherwise pass by running nothing.
 if ! grep -q '^test result: ok. 1 passed' "$work/node.out"; then
   echo "the dev node's scenario test did not run" >&2
@@ -130,7 +137,8 @@ echo "    resources: $(resources)"
 release="$(cat "$work/node/release")"
 
 echo "==> 3. each kind's input, run in SP1's executor to its native statement"
-cargo run -p engine-node --locked -- guest-inputs --log "$work/node/log" --each-kind --out "$work/inputs"
+${node_build[@]+"${node_build[@]}"} cargo run -p engine-node --locked -- guest-inputs --log "$work/node/log" --each-kind \
+  --out "$work/inputs"
 "$host" execute "$elf" "$work"/inputs/*.input
 echo "    resources: $(resources)"
 # The program check runs before any proof is read, so it needs none.
@@ -166,7 +174,8 @@ export SP1_WORKER_NUM_CORE_WORKERS SP1_WORKER_CORE_BUFFER_SIZE SP1_WORKER_NUM_SP
 steps=()
 while read -r step; do steps+=(--at "$step"); done < "$work/node/steps"
 [[ ${#steps[@]} == 6 ]] || { echo "the dev node named ${#steps[@]} arguments, not three steps" >&2; exit 1; }
-cargo run -p engine-node --locked -- guest-inputs --log "$work/node/log" "${steps[@]}" --out "$work/named"
+${node_build[@]+"${node_build[@]}"} cargo run -p engine-node --locked -- guest-inputs --log "$work/node/log" \
+  "${steps[@]}" --out "$work/named"
 inputs=("$work"/named/*.input)
 [[ ${#inputs[@]} == 3 ]] || { echo "guest-inputs wrote ${#inputs[@]} inputs for three steps" >&2; exit 1; }
 proved=()
