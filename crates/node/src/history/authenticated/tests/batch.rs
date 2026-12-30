@@ -1,5 +1,6 @@
-//! These tests check that indexing commands in batches reaches the same command progress, queue bounds and pages as
-//! indexing them one at a time, with fewer durable commits.
+//! These tests check that indexing commands in batches reaches the same head fields and pages as indexing them one at a
+//! time, with fewer durable commits. Where a test compares the two, it compares `last_command`, `command_prefix`,
+//! `queue_lo`, `queue_hi`, `next_generation` and the pages.
 
 use super::*;
 
@@ -8,10 +9,9 @@ use crate::history::authenticated::state::{STATE_KEY, State};
 use crate::history::runtime::INDEX_BATCH;
 use crate::test_support::every_event;
 
-/// The same commands, split into batches at every boundary, reach the same command progress, queue bounds, next
-/// generation and pages as indexing them one at a time. Events expire both across batches and within one. The test
-/// does not compare the roots, because their versions and the store's retirement receipts depend on the store's
-/// commits.
+/// The same commands, split into batches at every boundary, reach the same head fields and pages as indexing them one
+/// at a time. Events expire both across batches and within one. The test does not compare the roots, because their
+/// versions and the store's retirement receipts depend on the store's commits.
 #[test]
 fn every_batch_split_reaches_the_per_command_head_and_pages() {
     let commands = vec![
@@ -49,9 +49,8 @@ fn every_batch_split_reaches_the_per_command_head_and_pages() {
 
 /// Within one update, a later command expires old events and appends its own, starting from the state that the update's
 /// earlier private stages committed. In this test, the first command's events take more than a stage, and the second
-/// command expires them all. The update still reaches the same command progress, queue bounds, next generation and
-/// pages as indexing one command at a time. The test does not compare the roots, because they depend on the store's
-/// commits.
+/// command expires them all. The update still reaches the same head fields and pages as indexing one command at a time.
+/// The test does not compare the roots, because they depend on the store's commits.
 #[test]
 fn a_later_command_expires_what_earlier_stages_of_its_update_wrote() {
     let accounts = [A, B];
@@ -102,11 +101,13 @@ fn a_batch_without_account_events_is_one_durable_commit() {
     assert_eq!(index.head().last_command.map(|c| c.seq), Some(500));
 }
 
-/// `INDEX_BATCH` is the largest number of commands that the history owner indexes in one update. In this test, three in
-/// every five commands of an update of `INDEX_BATCH` commands hold an account event, each for a different account. The
-/// update also expires every event of the update before it, which is about as many events as it appends. Such an update
-/// fits in one stage, so it commits no private stage before its complete one. For comparison, the log that
-/// `sequencer::recovery_scale` writes at ten times the order flow expected at launch has 0.57 account events a command.
+/// The history owner indexes the commands it buffers in updates of at most `INDEX_BATCH` commands. A repair's rebuild
+/// indexes in larger updates, of up to the rebuild's `REBUILD_BATCH` commands, so this test covers only the owner's
+/// live updates. In this test, three in every five commands of an update of `INDEX_BATCH` commands hold an account
+/// event, each for a different account. The update also expires every event of the update before it, which is about
+/// as many events as it appends. Such an update fits in one stage, so it commits no private stage before its complete
+/// one. For comparison, the log that `sequencer::recovery_scale` writes at ten times the order flow expected at launch
+/// has 0.57 account events a command.
 #[test]
 fn an_owners_update_of_three_events_in_five_commands_is_one_stage() {
     let (mut index, _) = fixture("batch-one-stage", 1_000);
