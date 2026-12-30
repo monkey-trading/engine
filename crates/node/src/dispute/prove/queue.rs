@@ -12,10 +12,13 @@
 //!
 //! # Deadlines
 //!
-//! A proof that several games share is ordered by the earliest proof window that is still open. Its time limit is the
-//! latest window, so that a proof one game no longer waits for still serves the others. The backend reads the limit
-//! through a watch channel, so a game that asks later moves the limit of a proof already being made. A proof is
-//! forgotten once no game can use it, after the end of its latest window and one session.
+//! A proof that several games share is ordered by the earliest proof window that is still open when the backend takes
+//! its next proof. The queue reads that time as the chain's time at the latest ask plus the monotonic time since, so a
+//! window that closed after the last ask orders nothing. A proof whose windows have all closed goes after every proof
+//! with a window still open. It is still made, since a session opened before its window closed can take it. A proof's
+//! time limit is the latest window, so that a proof one game no longer waits for still serves the others. The backend
+//! reads the limit through a watch channel, so a game that asks later moves the limit of a proof already being made. A
+//! proof is forgotten once no game can use it, after the end of its latest window and one session.
 //!
 //! # Failures
 //!
@@ -99,24 +102,25 @@ pub(crate) struct Queue {
     runs: Runs,
 }
 
-/// The queue's proofs, by the statement's hash, and the order the waiting ones run in.
+/// The queue's proofs, by the statement's hash, and the order the waiting ones arrived in.
 #[derive(Default)]
 struct Jobs {
     jobs: BTreeMap<B256, Job>,
-    /// The waiting proofs, by their earliest open deadline, then the order they arrived in.
-    waiting: BTreeSet<(u64, u64, B256)>,
+    /// The waiting proofs, by the order they arrived in.
+    waiting: BTreeSet<(u64, B256)>,
     running: usize,
     arrived: u64,
+    /// The latest chain's time that an ask gave, and the monotonic time of the latest ask.
+    clock: Option<(u64, Instant)>,
 }
 
 /// One proof, and where it stands. Every time is in the chain's Unix seconds.
 struct Job {
     step: Arc<Step>,
     program: B256,
-    /// The earliest proof window still open among the games that ask, which orders the proof.
-    first_deadline: u64,
-    /// The latest proof window among the games that ask, which limits the proof's time.
-    last_deadline: u64,
+    /// When the proof window of each game that asks closes. The earliest one still open orders the proof, and the
+    /// latest limits the proof's time.
+    deadlines: BTreeSet<u64>,
     keep_until: u64,
     /// The monotonic time after which the proof gives up, at the latest window, which each ask moves.
     limit: tokio::sync::watch::Sender<Instant>,
@@ -188,8 +192,8 @@ impl Queue {
         Ok(run)
     }
 
-    /// Starts the waiting proofs with the earliest deadlines while fewer than `at_once` run, each in a task of its own.
-    /// The proofs are taken under the lock and spawned after it is released. A task dropped at once, as while a
+    /// Starts the waiting proofs with the earliest open deadlines while fewer than `at_once` run, each in a task of its
+    /// own. The proofs are taken under the lock and spawned after it is released. A task dropped at once, as while a
     /// runtime shuts down, reports its end through the lock. Outside a runtime, nothing starts, and the next ask starts
     /// the proofs.
     fn start(self: &Arc<Self>) {
@@ -198,7 +202,7 @@ impl Queue {
             let mut jobs = self.jobs.lock().expect("the queue's lock");
             let mut starting = Vec::new();
             while jobs.running < self.at_once {
-                let Some((_, _, hash)) = jobs.waiting.pop_first() else { break };
+                let Some(hash) = jobs.take_next() else { break };
                 let job = jobs.jobs.get_mut(&hash).expect("a waiting proof is a job");
                 job.state = State::Proving;
                 starting.push((hash, Arc::clone(&job.step), job.program, job.limit.subscribe()));
@@ -231,13 +235,14 @@ impl Jobs {
     /// Records the ask that `ask` names, and asks for the proof if no game has, as `Queue::proof` describes.
     fn ask(&mut self, ask: Ask<'_>, now: u64) {
         let Ask { hash, step, program, deadline, keep_until } = ask;
+        let latest = self.clock.map_or(now, |(seen, _)| seen.max(now));
+        self.clock = Some((latest, Instant::now()));
         let Some(job) = self.jobs.get_mut(&hash) else {
-            let state = self.wait(hash, deadline);
+            let state = self.wait(hash);
             let job = Job {
                 step: Arc::clone(step),
                 program,
-                first_deadline: deadline,
-                last_deadline: deadline,
+                deadlines: BTreeSet::from([deadline]),
                 keep_until,
                 limit: tokio::sync::watch::Sender::new(limit_at(deadline, now)),
                 failure: None,
@@ -247,24 +252,30 @@ impl Jobs {
             return;
         };
         job.keep_until = job.keep_until.max(keep_until);
-        job.last_deadline = job.last_deadline.max(deadline);
+        job.deadlines.insert(deadline);
+        let last = *job.deadlines.last().expect("a job holds its first deadline");
         // The chain's time and the monotonic clock can drift apart, so each ask reads the limit from the chain afresh.
-        job.limit.send_replace(limit_at(job.last_deadline, now));
-        // A window that has closed orders the proof no more, as its game no longer asks.
-        let first = if job.first_deadline <= now { deadline } else { job.first_deadline.min(deadline) };
-        if first != job.first_deadline {
-            if let State::Waiting { arrived } = job.state {
-                self.waiting.remove(&(job.first_deadline, arrived, hash));
-                self.waiting.insert((first, arrived, hash));
-            }
-            job.first_deadline = first;
-        }
+        job.limit.send_replace(limit_at(last, now));
         let retry = matches!(job.state, State::Failed { at } if at.elapsed() >= RETRY);
         if retry {
-            let first = job.first_deadline;
-            let state = self.wait(hash, first);
+            let state = self.wait(hash);
             self.jobs.get_mut(&hash).expect("the job asked for").state = state;
         }
+    }
+
+    /// Takes the waiting proof to start next, and returns its statement's hash. That is the proof whose earliest open
+    /// deadline is earliest, then the proof that arrived first. A proof whose deadlines have all closed goes after every
+    /// proof with one still open, by its latest deadline. The chain's time is read as the latest that an ask gave,
+    /// plus the monotonic time since the latest ask.
+    fn take_next(&mut self) -> Option<B256> {
+        let now = self.clock.map_or(0, |(seen, at)| seen.saturating_add(at.elapsed().as_secs()));
+        let order = |job: &Job| match job.deadlines.range(now.saturating_add(1)..).next() {
+            Some(&open) => (false, open),
+            None => (true, *job.deadlines.last().expect("a job holds its first deadline")),
+        };
+        let next = self.waiting.iter().min_by_key(|&&(arrived, hash)| (order(&self.jobs[&hash]), arrived)).copied()?;
+        self.waiting.remove(&next);
+        Some(next.1)
     }
 
     /// Returns where the proof of the statement hashing to `hash` stands. A proof that failed reads as failed until an
@@ -279,12 +290,12 @@ impl Jobs {
         }
     }
 
-    /// Puts the proof of the statement hashing to `hash`, whose earliest open window closes at `deadline`, in line
-    /// behind those that arrived before it with no later deadline, and returns its waiting state.
-    fn wait(&mut self, hash: B256, deadline: u64) -> State {
+    /// Puts the proof of the statement hashing to `hash` among the waiting proofs, after those that arrived before it,
+    /// and returns its waiting state.
+    fn wait(&mut self, hash: B256) -> State {
         let arrived = self.arrived;
         self.arrived += 1;
-        self.waiting.insert((deadline, arrived, hash));
+        self.waiting.insert((arrived, hash));
         State::Waiting { arrived }
     }
 
@@ -298,8 +309,8 @@ impl Jobs {
             .map(|(hash, _)| *hash)
             .collect();
         for hash in stale {
-            if let Some(Job { first_deadline, state: State::Waiting { arrived }, .. }) = self.jobs.remove(&hash) {
-                self.waiting.remove(&(first_deadline, arrived, hash));
+            if let Some(Job { state: State::Waiting { arrived }, .. }) = self.jobs.remove(&hash) {
+                self.waiting.remove(&(arrived, hash));
             }
             runs.lock().expect("the runs' lock").retain(|(of, _, _), _| *of != hash);
         }
