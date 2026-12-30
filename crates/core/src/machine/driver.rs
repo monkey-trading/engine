@@ -9,8 +9,8 @@ use crate::event::{Event, Events};
 use crate::machine::horizon::{Foresight, Standing, Verdict};
 use crate::machine::work::Task;
 use crate::machine::{
-    Claim, CommandInput, Continuation, Cursor, EVENT_BYTES_PER_UNIT, Flow, Mode, Phase, Program, Run, StepError, Unit,
-    UnitReads, UnitReport,
+    Claim, CommandInput, Continuation, Cursor, EVENT_BYTES_PER_UNIT, Flow, Mode, Phase, Program, Read, ReadMode, Run,
+    StepError, Unit, UnitReads, UnitReport,
 };
 use crate::protocol::ProtocolVersion;
 use crate::types::MAX_STAMP_MS;
@@ -101,11 +101,19 @@ impl Engine {
         self.start_reads();
         // A step from HALT is the identity: it counts no unit.
         let identity = continuation.halted.is_some();
+        let note_value = self.untracked(|engine| engine.note_value_inputs());
         let mut report = self.unit(&mut continuation, input, Mode::Prove, standing).map(|unit| match unit {
             Unit::Ran(report) => report,
             Unit::Due(_) => unreachable!("a proving unit takes the return itself"),
         });
-        let reads = self.take_reads();
+        let mut reads = self.take_reads();
+        // A unit that moves what a note's value reads while there are claims has the notes' market leaf marked at a
+        // note's value, which reads every market, as the root after it is taken.
+        let after = note_value.as_ref().and_then(|_| self.note_value_inputs());
+        if after.as_ref().is_some_and(|after| after.reads_nav() && Some(after) != note_value.as_ref()) {
+            let entries = self.markets.len() as u64;
+            reads.reads.push(Read { collection: "markets", mode: ReadMode::Iteration, key: None, entries });
+        }
         let ran = report
             .as_ref()
             .is_ok_and(|report| !identity && !report.drain && !matches!(report.phase, Phase::Input | Phase::Finish));

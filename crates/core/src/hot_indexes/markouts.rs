@@ -3,10 +3,12 @@
 //! other indexes. Under a micro-step's witness the queue holds only the markouts the witness gives, each at its place,
 //! and the index holds those (`witness`).
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
+use crate::account::EntryKind;
 use crate::engine::{Engine, Markout};
 use crate::hot_indexes::HotIndexes;
+use crate::tracked::{Missing, TrackedQueue, missing};
 use crate::types::AccountId;
 
 impl HotIndexes {
@@ -27,25 +29,47 @@ impl HotIndexes {
 }
 
 /// The queue indices of each account's markouts in `queue`, whose front is at index `base`.
-pub(crate) fn markouts_by_account(queue: &VecDeque<Markout>, base: u64) -> BTreeMap<AccountId, BTreeSet<u64>> {
+pub(crate) fn markouts_by_account(queue: &TrackedQueue<Markout>, base: u64) -> BTreeMap<AccountId, BTreeSet<u64>> {
     let mut by_account: BTreeMap<AccountId, BTreeSet<u64>> = BTreeMap::new();
-    for (position, markout) in queue.iter().enumerate().filter(|(_, markout)| !markout.elided) {
+    for (position, markout) in queue.held() {
         by_account.entry(markout.account).or_default().insert(base + position as u64);
     }
     by_account
 }
 
 impl Engine {
-    /// The queue indices of `account`'s pending markouts, oldest first: from the index once it is built, and
-    /// otherwise from the queue.
+    /// Ends the step if a micro-step's witness left out any of `account`'s pending markouts, which a read of the
+    /// account's markouts would miss (`witness::entries`). A witness builder's trial records each such read.
+    pub(crate) fn require_markouts(&self, account: AccountId) {
+        if self.markouts_left.contains_key(&account) {
+            missing(Missing::AccountEntry { account, kind: EntryKind::Markout, key: None });
+        }
+        if let Some(probe) = self.hot_indexes.as_ref().and_then(|indexes| indexes.probe.as_ref()) {
+            probe.record(Some(account), EntryKind::Markout, None);
+        }
+    }
+
+    /// How many pending markouts `account` holds, with those a witness left out, as its count leaf counts them.
+    pub(crate) fn markout_count(&self, account: AccountId) -> usize {
+        let left = self.markouts_left.get(&account).map_or(0, |left| *left as usize);
+        self.held_markouts(account).count() + left
+    }
+
+    /// The queue indices of `account`'s pending markouts, oldest first.
     pub(crate) fn markouts_of(&self, account: AccountId) -> impl Iterator<Item = u64> + '_ {
+        self.require_markouts(account);
+        self.held_markouts(account)
+    }
+
+    /// The queue indices of `account`'s pending markouts the queue holds, oldest first: from the index once it is
+    /// built, and otherwise from the queue.
+    fn held_markouts(&self, account: AccountId) -> impl Iterator<Item = u64> + '_ {
         let indexed = self.hot_indexes.as_ref().map(|indexes| indexes.markouts_by_account.get(&account));
         let scanned = indexed.is_none().then(|| {
             let base = self.markout_base;
-            (*self.markouts)
-                .iter()
-                .enumerate()
-                .filter(move |(_, markout)| !markout.elided && markout.account == account)
+            self.markouts
+                .held()
+                .filter(move |(_, markout)| markout.account == account)
                 .map(move |(position, _)| base + position as u64)
         });
         indexed.flatten().into_iter().flatten().copied().chain(scanned.into_iter().flatten())
@@ -54,11 +78,12 @@ impl Engine {
     /// Whether the markout at queue index `at` is one of `account`'s: from the index once it is built, and otherwise
     /// from the queue.
     pub(crate) fn holds_markout(&self, account: AccountId, at: u64) -> bool {
+        self.require_markouts(account);
         if let Some(indexes) = self.hot_indexes.as_ref() {
             return indexes.markouts_by_account.get(&account).is_some_and(|held| held.contains(&at));
         }
         let position = at.checked_sub(self.markout_base).and_then(|at| usize::try_from(at).ok());
-        position.and_then(|position| (*self.markouts).get(position)).is_some_and(|m| !m.elided && m.account == account)
+        position.and_then(|position| self.markouts.held_at(position)).is_some_and(|m| m.account == account)
     }
 
     /// Rebuilds each account's markouts from the queue, after a change that moved their indices.

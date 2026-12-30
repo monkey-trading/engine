@@ -361,7 +361,7 @@ impl Engine {
             .accounts
             .iter()
             .flat_map(|(account, acct)| {
-                let trails = acct.levels.iter().filter(|(market, _)| only.is_none_or(|only| **market == only));
+                let trails = acct.levels.given().filter(|(market, _)| only.is_none_or(|only| **market == only));
                 trails.filter_map(|(market, levels)| levels.trail.map(|trail| (*account, *market, trail)))
             })
             .collect();

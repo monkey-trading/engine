@@ -15,6 +15,7 @@ impl<K: Ord + Serialize, V> TrackedMap<K, V> {
     pub fn next_after(&self, cursor: Option<&K>) -> Option<(&K, &V)> {
         let next = self.map.range((cursor.map_or(Bound::Unbounded, Bound::Excluded), Bound::Unbounded)).next();
         self.reads.record(ReadMode::Iteration, || next.and_then(|(key, _)| key_of(key)), usize::from(next.is_some()));
+        self.refuse_left_out_after_cursor(cursor, next.map(|(key, _)| key));
         next
     }
 
@@ -24,8 +25,9 @@ impl<K: Ord + Serialize, V> TrackedMap<K, V> {
     where
         K: Borrow<T>,
     {
-        let next = self.map.range(range).next();
+        let next = self.map.range::<T, _>((range.start_bound(), range.end_bound())).next();
         self.reads.record(ReadMode::Iteration, || next.and_then(|(key, _)| key_of(key)), usize::from(next.is_some()));
+        self.refuse_left_out_before(next.map(|(key, _)| key), range);
         next
     }
 }

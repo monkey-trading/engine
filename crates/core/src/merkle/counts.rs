@@ -66,7 +66,7 @@ impl Engine {
         let count = |n: usize| u32::try_from(n).expect("an account's entries are counted in a u32");
         AccountCounts {
             orders: count(acct.orders.len()),
-            markouts: count(self.markouts_of(account).count()),
+            markouts: count(self.markout_count(account)),
             bets: count(acct.binaries.len()),
         }
     }

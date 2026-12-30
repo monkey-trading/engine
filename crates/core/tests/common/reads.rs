@@ -67,7 +67,6 @@ pub fn unclassed_reads() -> Vec<String> {
 /// From now on this thread, runs each command `Harness::cmd` and `Book::apply` apply within `measured` unit by unit,
 /// each unit also from its witness (`witness::prove_command`).
 pub fn prove_units() {
-    witness::quiet_missing();
     PROVING.set(Some(Proved::default()));
 }
 

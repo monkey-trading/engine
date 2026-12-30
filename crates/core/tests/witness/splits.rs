@@ -34,6 +34,7 @@ fn a_witness_split_inside_a_market_s_quotes_gives_the_honest_claim_or_none() {
             return;
         }
         let (header, engine, markets, part) = sections(unit.witness);
+        // A witness that leaves BTC out has no BTC to split.
         let Some(split) = split_at_inner_quotes(&markets, BTC) else { return };
         let witness = joined(&header, &engine, &split, &part);
         // A step ends at a read that the witness does not decide, which the guest cannot prove.

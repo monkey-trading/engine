@@ -15,7 +15,8 @@ pub enum Class {
     Whole,
     /// Keyed by an address: derived from each address the lists name, closed over its family, given or proven absent.
     AccountKeyed,
-    /// Keyed by a market id: the leaf of every committed market id, given or proven absent.
+    /// Keyed by a market id: the leaf of each market the unit reads, given, or proven absent at an id the remaining
+    /// state does not name; a read of any other market the remaining state names ends the step.
     MarketKeyed,
     /// Looked up at a key the command names or derives, proven present or absent.
     PointLookup,
@@ -379,6 +380,7 @@ pub fn collection_kind(collection: &str) -> Option<LeafKind> {
         "held_deposits" => HeldDeposit,
         "pending_deposits" => PendingDeposit,
         "markouts" => Markout,
+        "markups" | "launch_bands" | "proposed_listings" => MarketBounds,
         "note_holdings" => NoteHolding,
         "note_queue" => NoteRedemption,
         "custody_pending" => PendingReceipt,

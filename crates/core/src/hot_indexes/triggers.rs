@@ -83,6 +83,7 @@ impl Triggers {
 impl HotIndexes {
     /// The triggered subset in the same time priority as the authoritative resting book.
     pub(crate) fn triggered(&self, market: MarketId, mid: Fixed) -> Vec<(OrderId, AccountId)> {
+        self.refuse_orders_left_out();
         let Some(book) = self.triggers.get(&market) else { return Vec::new() };
         let mut orders: Vec<_> = book
             .below
@@ -137,6 +138,7 @@ impl HotIndexes {
 
     /// The first account after `after`, or the first, that rests an order in `market`.
     pub(crate) fn next_resting_owner(&self, market: MarketId, after: Option<AccountId>) -> Option<AccountId> {
+        self.refuse_orders_left_out();
         let owners = &self.triggers.get(&market)?.owners;
         let from = after.map_or(Bound::Unbounded, Bound::Excluded);
         owners.range((from, Bound::Unbounded)).next().map(|(account, _)| *account)
@@ -144,8 +146,21 @@ impl HotIndexes {
 
     /// The market orders waiting in `market` for its reopening, in order id order.
     pub(crate) fn waiting(&self, market: MarketId) -> Vec<(OrderId, AccountId)> {
+        self.refuse_orders_left_out();
         let Some(book) = self.triggers.get(&market) else { return Vec::new() };
         book.waiting.iter().map(|(id, account)| (*id, *account)).collect()
+    }
+
+    /// Ends the step if a micro-step's witness left out an account's orders: a book then holds only some of the
+    /// orders the accounts given rest, and the honest lists name the account of each order a walk reaches only for the
+    /// books of accounts given whole. A witness builder's trial records each such read.
+    fn refuse_orders_left_out(&self) {
+        if self.orders_left_out {
+            crate::tracked::missing(crate::tracked::Missing::Orders);
+        }
+        if let Some(probe) = &self.probe {
+            probe.record(None, crate::account::EntryKind::Order, None);
+        }
     }
 
     /// Each market's trigger book that holds an order, as text: a market no order ever rested in may or

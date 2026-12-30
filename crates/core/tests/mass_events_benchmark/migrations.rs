@@ -62,14 +62,16 @@ const ACTIVATIONS: [(ProtocolVersion, ProtocolVersion); 26] = {
     ]
 };
 
-/// The most entries one unit of an activation reads beyond the listed markets, which its checks read whole.
+/// The most entries one unit of an activation reads beyond the listed markets and their bounds. A unit that checks
+/// the listed markets reads each one whole. It may also read each market's bounds, which are a leaf of their own and
+/// so a read of their own.
 const READ_BEYOND_MARKETS: u64 = 8;
 
 /// Activates each of `ACTIVATIONS` on the book set back to the version before it, whole and unit by unit, printing
 /// `MASS activation_steps` with its units, largest read and times, and holding each walk to a unit for each member of
-/// what it walks (`assert_walks`, and `V20`'s walk of the credited references) and no unit to more reads than the
-/// markets and a few entries besides. The engine copies are decoded from the book's encoding, so each starts from the
-/// same state.
+/// what it walks (`assert_walks`, and `V20`'s walk of the credited references). No unit may read more than the
+/// markets, their bounds and a few entries besides. The engine copies are decoded from the book's encoding, so each
+/// starts from the same state.
 #[test]
 #[ignore = "100k-account benchmark: run in an isolated CPU window"]
 fn mass_activation_steps() {
@@ -109,7 +111,8 @@ fn mass_activation_steps() {
         let starts_finality = before < ProtocolVersion::V20 && version >= ProtocolVersion::V20;
         let credited = if starts_finality { Some(collections.credited_refs.0) } else { None };
         assert_eq!(by_step.get(&MigrationStep::LegacyCredits).copied(), credited, "{version:?}'s credited references");
-        assert!(units.largest_read <= markets + READ_BEYOND_MARKETS, "{version:?} reads {}", units.largest_read);
+        let bound = 2 * markets + READ_BEYOND_MARKETS;
+        assert!(units.largest_read <= bound, "{version:?} reads {}, over {bound}", units.largest_read);
         println!(
             "MASS activation_steps version={version:?} accounts={accounts} units={} largest_read={} \
              whole_us={whole_us} units_us={units_us}",
