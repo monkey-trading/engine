@@ -30,8 +30,8 @@ At launch, the launch operator:
   or off;
 - holds the guardian role, which is the same multisig. The guardian is the vault's emergency role.
   It can pause withdrawals and distribution claims for seven days, and pause them again as soon as
-  a pause ends. It can also retire the signing key, which stops withdrawals and checkpoints until
-  the timelock installs another. Both act with no delay;
+  a pause ends. It can also retire the signing key, which stops withdrawals, checkpoints and claims
+  until the timelock installs another. Both act with no delay;
 - runs the project's watchers, on infrastructure that is separate from the operators'. A watcher is
   a separate process that replays the published log and checks every checkpoint against it.
 
@@ -41,7 +41,10 @@ First, the checks in [Verifying the trading server](verifying.md) work as they d
 time. Every trader can replay the log and check each signed answer. If 14 days pass after the
 posting of the latest checkpoint whose challenge window has passed, anyone can start the vault's
 exit. Each account can then claim, within 30 days, what the latest settled checkpoint proves it is
-owed. If the vault's USDC falls short, each claim is paid the same fraction of its amount.
+owed.
+
+If the vault's USDC falls short, each trader's claim is paid the same fraction of its amount.
+Distribution claims are paid only from what is left once the traders' claims are paid in full.
 
 The exit protects a trader when checkpoints stop. Checkpoints keep posting while withdrawals are
 paused, so a pause does not bring the exit due.
@@ -52,7 +55,8 @@ operationally independent, because they have their own servers and keys. They ar
 control.
 
 Third, an operator can delay or refuse requests for as long as it stays named. It stays named by
-each day's draw, by a skip, or, when nobody draws the next turn, as the member before it. No proof
+each day's draw, by a skip or a promotion, or, when nobody draws the next turn, as the member before
+it. No proof
 covers censorship or delay. With one organisation behind every operator, a change of turn does not
 change who is in control.
 
@@ -88,24 +92,26 @@ The system is shared when these conditions hold:
   does not control hold more than a third of the rotation set's weight. The aim is for MONKEY
   emissions to widen the stake over time, as traders earn MONKEY and stake it.
 
-At this stage the launch operator alone no longer decides a price challenge when other stakers vote.
-It also cannot pass a parameter vote without another member.
+At this stage a price challenge goes against the launch operator's vote when the stakers that it
+does not control reveal more weight than it does. While parameter votes govern, the launch operator
+also cannot pass one without another member.
 
 While the launch operator holds the multisig, it can still act through the timelock after its
-delay. It can delist a candidate, turn rotation off, and install a signing key that its own
-candidate registered.
+delay. It can delist a candidate and turn rotation off. Once the drawn turns have ended, it can
+install an operator of its choice. That operator's instructions then change the parameters in place
+of votes, and the multisig can install a signing key that signs any state root.
 
 A watcher that an operator does not control can prove two conflicting histories that one operator
 signed, or input counters that the contracts contradict. A checkpoint whose state root alone is
-false can be challenged only once the vault names the replay dispute game. A turn by another member
+false can be struck only once the vault names the replay dispute game. A turn by another member
 also changes who is in control of the trading server.
 
 ### Open
 
 The system is open when these conditions hold:
 
-- The guardian multisig's threshold cannot be met without signers who are independent of the
-  launch operator.
+- The threshold of the multisig that proposes through the timelock and acts as guardian cannot be
+  met without signers who are independent of the launch operator.
 - The guardian can only pause. Retiring a signing key is left to the strikes of the dispute
   contracts, and to the timelock replacing the key after its delay.
 
@@ -114,8 +120,9 @@ therefore needs a new vault.
 
 At this stage the launch operator cannot pause alone. A guardian pause lasts seven days, and the
 guardian cannot extend a pause while it runs. It can pause again once a pause ends. The timelock,
-after its delay, can hold withdrawals paused until it lifts the pause. A strike of the dispute
-contracts also pauses withdrawals until a checkpoint of a later epoch settles.
+after its delay, can hold withdrawals paused until it lifts the pause. A strike that refuses a
+checkpoint, or strikes the signing key in force, also pauses withdrawals and claims until a
+checkpoint of a later epoch settles.
 
 ## How anyone can take part
 
