@@ -116,12 +116,16 @@ elf="$work/guest/engine-guest"
 program="$("$host" program "$elf")"
 echo "    the guest's program hash: $program"
 
-# The scenario's largest process is the rustc that compiles engine-node's tests. On a GitHub runner, at the dev
-# profile's opt-level 2 and with the runner's four build jobs, it held 11.4 GiB of the scope's 12.3 GiB, and the kernel
-# killed it. Inside the scope, the node's builds take two jobs, so rustc optimises two parts of the crate at a time.
-# They also take opt-level 1, which needs less memory for each part.
+# The scenario's largest process is the rustc that compiles engine-node's tests. On a GitHub runner its memory grew
+# to about 12 GiB while it checked the crate, before it generated any code. That build was incremental, and an
+# incremental build keeps the crate's dependency graph in memory. The CI jobs that restore a build cache build without
+# it, as the cache's action turns it off. Inside the scope, the node's builds therefore run without incremental
+# compilation. They also take two jobs and opt-level 1, which held code generation, the build's next largest phase, to
+# about 6 GiB.
 node_build=()
-if [[ -n "${GUEST_SCOPE_MIB:-}" ]]; then node_build=(env CARGO_BUILD_JOBS=2 CARGO_PROFILE_DEV_OPT_LEVEL=1); fi
+if [[ -n "${GUEST_SCOPE_MIB:-}" ]]; then
+  node_build=(env CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=2 CARGO_PROFILE_DEV_OPT_LEVEL=1)
+fi
 
 echo "==> 2. a dev node's log, its checkpoints binding its release"
 test=api::access_tests::guest_scenario::dev_scenario_a_dev_nodes_log_whose_checkpoints_bind_its_release
