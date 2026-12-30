@@ -24,10 +24,7 @@ impl Index {
     /// Indexes `command`. The caller has already authenticated the prefix of the log that the command extends. No
     /// pending root is exposed to readers or can be sealed into a snapshot.
     /// Error cases:
-    /// - the command is out of order
-    /// - the command is a retry that differs from the indexed command
-    /// - a proof, a stage or the final sync fails
-    /// - the writer requires a fresh generation
+    /// - as for `ingest_taken`
     #[cfg(test)]
     pub fn ingest(&mut self, command: crate::log::CommandEntry) -> Result<()> {
         self.ingest_batch(std::slice::from_ref(&command))
@@ -47,13 +44,20 @@ impl Index {
     /// stage. Without batching, each command would cost a synced commit. Each command's derived rows are stored
     /// after its logged events.
     ///
-    /// Commands that the head already covers are skipped. A retry of the head's own command must match it exactly.
-    /// On any error, the published head is unchanged.
+    /// Each command is compared with the last command accepted before it, which is the head's last command or an
+    /// earlier command in `commands`. A command whose seq is below that command's seq is skipped. A command at the
+    /// same seq must match that command exactly, and is then skipped. On any error, the published head is unchanged.
     /// Error cases:
-    /// - any command in the batch is out of order
-    /// - any command in the batch is a retry that differs from the indexed command
-    /// - a proof, a stage or the final sync fails
     /// - the writer requires a fresh generation
+    /// - the storage, the proof or the check of the head's state fails
+    /// - a command is out of order, which includes a gap in the seqs, a timestamp that decreases and a first command
+    ///   of an empty index that is not at seq 0
+    /// - a command at the seq of the last accepted command differs from it
+    /// - a command's timestamp is negative
+    /// - a command's identity cannot be computed (`CommandId::of`)
+    /// - staging the update fails, as for `stage_commands`
+    /// - the lease on the new root is not admitted
+    /// - the new state is invalid or unproved
     pub(crate) fn ingest_taken(&mut self, commands: &[Taken]) -> Result<()> {
         self.ingest_with(commands, &mut |_, _, _| Ok(()))
     }
@@ -158,9 +162,14 @@ impl Index {
 /// Indexes `commands` in stages of limited size, then writes the one complete state, and returns its root and
 /// state. Each command expires and appends against the state that the commands before it left.
 /// Error cases:
+/// - the lease on the starting root is not admitted
+/// - expiring the events older than the horizon fails, as for `expire`
+/// - an event's kind has no storage tag (`event_kind`)
 /// - an identity or counter does not fit its type
-/// - an event's serialization fails
-/// - a proof, a private stage or the final sync fails
+/// - writing an event's payload fails, as for `write_event`
+/// - appending an event's header fails, as for `append`
+/// - the new queue ordinal is already occupied
+/// - the storage, a proof, a private stage or the final sync fails
 fn stage_commands(
     index: &Index,
     commands: &[(&Taken, CommandId)],
@@ -204,10 +213,13 @@ fn stage_commands(
 /// Returns the queue item at `ordinal` and its event's header. Both lists hold that header at the item's ranks.
 /// The item and both list references are proved before expiry trusts them to decide anything.
 /// Error cases:
+/// - `ordinal` is outside the old state's queue range
+/// - the storage or a proof fails
 /// - the queue item is missing or invalid
 /// - the queue item's two lists share a generation
-/// - a list's metadata or rank is missing
+/// - a list's metadata is missing or invalid
 /// - a list's generation does not match the queue item's
+/// - a list's rank is outside the list, missing or invalid, as `row` checks
 /// - the two lists hold different headers
 fn queued(overlay: &mut Overlay, old: &State, ordinal: u64) -> Result<(Queued, Row)> {
     ensure!(old.queue_lo <= ordinal && ordinal < old.queue_hi, "queue ordinal outside old interval");
@@ -228,7 +240,7 @@ fn queued(overlay: &mut Overlay, old: &State, ordinal: u64) -> Result<(Queued, R
 /// Error cases:
 /// - the queue, its order, a list or a payload is inconsistent
 /// - a counter overflows
-/// - a proof or a private commit fails
+/// - the storage, a proof or a private commit fails
 fn expire(stage: &mut Staged, old: &State, observe: &mut impl FnMut(&Root, StageInfo) -> Result<()>) -> Result<()> {
     let horizon = stage.state.horizon();
     let mut previous: Option<Row> = None;

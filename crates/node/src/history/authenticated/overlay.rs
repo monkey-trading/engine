@@ -4,7 +4,8 @@
 //! holds nothing else, so every value a stage builds on is either proved or written by the stage itself. The
 //! stage limits how much an overlay holds (`staging`).
 //!
-//! This module does not commit the changes. `staging` commits them to the stage's pending root.
+//! This module does not commit the changes. `staging` commits them. Each stage but an update's last commits to a
+//! pending root, and the last stage commits the update's complete root.
 
 use std::collections::BTreeMap;
 
@@ -27,8 +28,8 @@ pub(super) struct Overlay {
 }
 
 impl Overlay {
-    /// Returns an empty overlay for one private update against `root`, the old root that every read proves
-    /// against.
+    /// Returns an empty overlay at `root`, the old root. A read of a key that the overlay has not written is proved
+    /// against `root`.
     pub fn new(store: &Store, root: &Root) -> Self {
         Self {
             store: store.clone(),
@@ -70,14 +71,14 @@ impl Overlay {
     /// Stages `value`, a header or state of limited size, at `key`. The old value, or its absence, is proved
     /// first.
     /// Error cases:
-    /// - the proof of the old value fails
+    /// - the storage, or the proof of the old value, fails
     pub fn put<T: Stored>(&mut self, key: Vec<u8>, value: &T) -> Result<()> {
         self.put_bytes(key, value.encode())
     }
 
     /// Stages `value`, raw payload bytes, at `key`. The old value, or its absence, is proved first.
     /// Error cases:
-    /// - the proof of the old value fails
+    /// - the storage, or the proof of the old value, fails
     pub fn put_bytes(&mut self, key: Vec<u8>, value: Vec<u8>) -> Result<()> {
         self.prove_old(&key)?;
         self.held = self.held.saturating_add(value.len());
@@ -87,6 +88,7 @@ impl Overlay {
 
     /// Stages the deletion of `key`. The old value, or its absence, is proved first.
     /// Error cases:
+    /// - the storage fails
     /// - the proof of the value or of its absence fails
     pub fn delete(&mut self, key: Vec<u8>) -> Result<()> {
         self.prove_old(&key)?;

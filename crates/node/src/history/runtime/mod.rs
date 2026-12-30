@@ -7,10 +7,11 @@
 //! at once.
 //!
 //! A capture holds what the sequencer collects at a checkpoint for a recovery cache, such as the engine's encoded
-//! state. The owner completes each capture into a recovery cache, paired with the history indexed at the capture's
+//! state. The owner completes a capture into a recovery cache, paired with the history indexed at the capture's
 //! checkpoint. A turn that receives a full `history::QUEUE` of inputs shows that the owner's input runs ahead of it.
 //! The owner then pairs a waiting capture with the history indexed by the end of that turn instead. A capture
-//! therefore never waits for a backlog.
+//! therefore never waits for a backlog. A capture can also be dropped instead of completed, as `Actor::seal`
+//! describes.
 //!
 //! This module does not prove or store history. `history::authenticated` does that.
 
@@ -60,14 +61,14 @@ pub(crate) use inspect::TestState;
 /// crash can therefore re-index more than this many commands from the log.
 const CERTIFY_COMMANDS: u64 = 1024;
 
-/// The number of collection calls in one turn of the owner, 32. Each call consumes up to `MAX_UPDATES` whole
-/// receipts. A collection still progressing after this many calls continues on the next turn. Tests use two, so
+/// The largest number of collection calls in one run of `maintain`, 32. Each call consumes up to `MAX_UPDATES`
+/// whole receipts. A collection still progressing after this many calls continues in a later run. Tests use two, so
 /// that a small backlog spans turns.
 const MAX_COLLECTION_TURNS: usize = if cfg!(test) { 2 } else { 32 };
 
-/// The number of commands in one history update, 512. Each update ends in one synced commit, so an owner behind
-/// the log catches up faster with larger updates. A requested stop waits for at most one update. This value
-/// therefore limits how long shutdown waits for history once its grace period has run out.
+/// The largest number of commands in one update of a turn's commands, 512. Each update ends in one synced commit, so
+/// an owner behind the log catches up faster with larger updates. The owner checks for a requested stop before it
+/// takes each batch of these commands.
 pub(crate) const INDEX_BATCH: usize = 512;
 
 pub(crate) enum Input {
@@ -84,16 +85,17 @@ pub(crate) enum Input {
 }
 
 /// A handle that asks the history owner to stop at its next check, never in the middle of a transaction. The owner
-/// checks between two inputs and between two updates, so it can stop part way through a turn. The commands that the
-/// owner has not indexed are indexed from the log after the next start.
+/// checks between two inputs and between two updates, so it can stop part way through a turn. A repair's rebuild
+/// also checks, and a stop there makes the repair fail with an error. The commands that the owner has not indexed are
+/// indexed from the log after the next start.
 #[derive(Clone)]
 pub(crate) struct Stopper {
     input: mpsc::Sender<Input>,
     stopped: Arc<AtomicBool>,
 }
 
-/// A generation of the index, fully built and not yet published. The rebuild function derives it from the
-/// verified log.
+/// A complete generation of the index, with its store and the store's id. The node's start resumes one from the
+/// store at a head, or builds one from the log. A repair's rebuild function builds one from the verified log.
 pub(crate) struct Replacement {
     pub id: StoreId,
     pub store: Store,
@@ -239,7 +241,8 @@ impl Runtime {
     }
 
     /// Records `tip`, the last command in the log at startup, and holds readers until the index has indexed it. The
-    /// entries at that seq that act as fences stay in the feed.
+    /// entries at that seq that act as fences stay in the feed. When `tip` is `None`, or the index already holds it,
+    /// readers are let in at once.
     pub(crate) fn catch_up_to(&mut self, tip: Option<u64>) {
         self.actor.ready_at =
             tip.filter(|tip| self.actor.current.index.head().last_seq().is_none_or(|held| held < *tip));
@@ -267,7 +270,9 @@ impl Runtime {
     /// with an explicit input. The owner receives each command's derived rows from `deriver`.
     /// Error cases:
     /// - the verified backfill fails
-    /// - the owner stops
+    /// - the owner fails, which includes a repair that a requested stop cancels
+    /// - the owner panics
+    /// - the owner ends without a requested stop
     pub(crate) async fn run(self, mut feed: Feed, deriver: Deriver) -> Result<()> {
         let Self { actor, input, received, mut repair, stopped, .. } = self;
         let guard = stop::Stop { input: input.clone(), stopped: stopped.clone() };
@@ -319,8 +324,9 @@ impl Actor {
     /// Runs the owner's loop, which applies every change in turn. Before it returns at shutdown, it releases any
     /// optional capture still pending.
     /// Error cases:
-    /// - a change to the history, a proof or a required repair fails
-    /// - the check before publishing a complete head fails
+    /// - a verified repair fails
+    /// - indexing commands fails, as for `index_commands`
+    /// - a command's derived rows cannot be found (`Deriver::rows`)
     fn run(mut self, mut input: mpsc::Receiver<Input>, mut deriver: Deriver) -> Result<()> {
         while !self.stopped.load(Ordering::Acquire) {
             let Some(first) = input.blocking_recv() else { break };
@@ -364,8 +370,9 @@ impl Actor {
     ///
     /// A repair signal only wakes the owner. The current generation's validity decides whether a repair is needed.
     /// Error cases:
-    /// - a full verified repair fails
-    /// - a command's update fails
+    /// - a verified repair fails
+    /// - indexing commands fails, as for `index_commands`
+    /// - a command's derived rows cannot be found (`Deriver::rows`)
     fn take(&mut self, input: Input, deriver: &mut Deriver) -> Result<()> {
         if !self.generation.valid() {
             self.repair()?;
@@ -394,11 +401,11 @@ impl Actor {
         Ok(())
     }
 
-    /// Buffers a command, with its derived rows, for the turn's batch update. When the entry reaches a pending
-    /// capture's checkpoint, every command up to it is indexed first. The capture's history head is then exactly
-    /// the checkpoint's command.
+    /// Buffers a command, with its derived rows, for the turn's updates. When the entry reaches a pending capture's
+    /// checkpoint, the buffered commands are indexed before the capture is completed. Unless a stop interrupts that
+    /// indexing, the capture's history head is then the checkpoint's command.
     /// Error cases:
-    /// - indexing, publication or the feed's order fails
+    /// - indexing the buffered commands fails, as for `index_commands`, which includes commands out of order
     /// - a command's derived rows cannot be found (`Deriver::rows`)
     fn entry(&mut self, message: Arc<StreamMsg>, deriver: &mut Deriver) -> Result<()> {
         #[cfg(test)]
@@ -435,10 +442,11 @@ impl Actor {
     }
 
     /// Indexes the buffered commands in updates of at most `INDEX_BATCH` commands, and publishes the resulting
-    /// complete version. The owner checks for a requested stop between updates.
+    /// complete version. Before it takes each batch, the owner checks for a requested stop.
     /// Error cases:
     /// - indexing fails for a reason that a fresh generation cannot fix
     /// - a repair fails
+    /// - indexing a batch fails again after a repair
     fn index_commands(&mut self) -> Result<()> {
         #[cfg(test)]
         if self.index_held.load(Ordering::Acquire) {
@@ -469,7 +477,8 @@ impl Actor {
     /// Publishes the index's current complete version, which is immutable. A reader that holds a previous version
     /// keeps it.
     /// Error cases:
-    /// - the check of the fixed metadata fails
+    /// - the generation is marked damaged
+    /// - the storage, or the check of the fixed metadata, fails
     /// - the version cannot be leased
     fn publish(&mut self) -> Result<()> {
         let head = self.current.index.head();
@@ -495,9 +504,12 @@ impl Actor {
 
     /// Builds a fresh generation from the log and publishes it in place of the damaged one. The repair changes no
     /// row in the damaged generation and takes no authority from it. Old readers keep the damaged generation's
-    /// store alive.
+    /// store alive. The repair drops a waiting capture, with no alert.
     /// Error cases:
-    /// - building the fresh generation from the log, verifying it or publishing it fails
+    /// - building the fresh generation from the log fails, including when a requested stop cancels the rebuild
+    /// - the fresh generation's command prefix or progress differs from the damaged generation's head
+    /// - the pin on the fresh head's version cannot be taken
+    /// - publishing the fresh generation fails
     fn repair(&mut self) -> Result<()> {
         self.ready.send_replace(false);
         self.pending.take();

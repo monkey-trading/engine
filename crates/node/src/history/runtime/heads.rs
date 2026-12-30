@@ -1,5 +1,16 @@
 //! This module signs history heads, maintains the pins that retained references need, and collects retired versions.
 //!
+//! A signed head records a complete version of the index on disk. A later start can resume the index at a signed
+//! head, and index from the log the commands after that head.
+//!
+//! Signed heads and recovery caches refer to versions of the index. The owner holds a pin on each version that such
+//! a reference names. A pin is a lease in the store, so collection cannot retire the pinned version. A refresh of the
+//! pins reads every reference again. Collection runs only after a refresh that succeeds.
+//!
+//! The owner signs a head and collects at the interval that `CERTIFY_COMMANDS` sets. The documentation of
+//! `CERTIFY_COMMANDS` also lists the other times at which the owner signs a head. Each run of `maintain` makes at most
+//! `MAX_COLLECTION_TURNS` collection calls. A collection that is still progressing continues in a later run.
+//!
 //! This module does not index commands. `history::authenticated` indexes them.
 
 use anyhow::Result;
@@ -78,10 +89,10 @@ impl Actor {
     }
 
     /// Collects retired versions in at most `MAX_COLLECTION_TURNS` calls, each of limited size. The collection runs
-    /// only after a complete refresh of the retained references.
+    /// only after a complete refresh of the retained references. A failed collection, or a failed publication of the
+    /// new root, marks the generation damaged and starts a repair.
     /// Error cases:
-    /// - a required repair fails
-    /// - the new complete root cannot be published
+    /// - the repair fails, which includes a failed publication of the rebuilt generation
     pub(super) fn maintain(&mut self) -> Result<()> {
         if let Err(error) = self.settle_pins() {
             warn!(alert = "snapshot_cleanup_failed", "deferring version and generation retirement: {error:#}");

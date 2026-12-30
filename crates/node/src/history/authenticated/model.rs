@@ -1,9 +1,11 @@
 //! This module defines the values the authenticated index stores and the keys it stores them under.
 //!
-//! The index stores lists for each account. One list holds the account's events of every kind, and each kind of event
-//! the account has also has a list of its own. Each event therefore sits in two lists. A list is dense, which means its
-//! events sit at consecutive ranks from `lo` up to, but not including, `hi`, with no gap. Each rank stores a header
-//! (`Row`) that locates one event, not the event itself.
+//! The index stores lists of each account's events. The account's all-kind list holds the account's events of every
+//! kind. The account also has a list for each kind of event that it has, which holds the account's events of that
+//! kind. Each event therefore sits in two lists.
+//!
+//! A list is dense, which means its events sit at consecutive ranks from `lo` up to, but not including, `hi`, with no
+//! gap. Each rank stores a header (`Row`) that locates one event, not the event itself.
 //!
 //! A list generation is a number that the index allocates from `State::next_generation` each time it creates a
 //! list. Rank keys include the generation, which is unique across the tree. A list that empties and is created
@@ -18,7 +20,8 @@
 //! A header is stored as its fields in order, each of a fixed width and big-endian (`Stored`). Each header is a
 //! few dozen bytes.
 //!
-//! This module does not read or write the tree. `lists`, `blobs` and `page` read and write these values.
+//! This module does not read or write the tree. `lists`, `blobs` and `ingest` read and write these values, and
+//! `page` reads them.
 
 use anyhow::{Context, Result, bail, ensure};
 use engine_core::event::Event;

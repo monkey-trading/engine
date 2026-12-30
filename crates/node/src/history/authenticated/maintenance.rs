@@ -15,7 +15,8 @@ impl Index {
     /// marks the writer as requiring a rebuild.
     /// Error cases:
     /// - the writer already requires a rebuild
-    /// - a proof, the garbage collection or its sync fails
+    /// - the storage, a proof, the garbage collection or its sync fails
+    /// - the lease on the new root is not admitted
     /// - the state leaf at the new root differs from the old head's
     pub fn maintenance(&mut self, budget: usize) -> Result<GcReport> {
         ensure!(!self.requires_rebuild, "history writer requires a fresh verified generation");

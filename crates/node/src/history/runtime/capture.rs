@@ -1,5 +1,5 @@
-//! This module completes each checkpoint capture into a paired recovery cache, and raises the alert when that
-//! fails.
+//! This module completes a checkpoint capture into a paired recovery cache, and raises an alert when completing the
+//! capture fails.
 //!
 //! A capture is normally completed when the owner reaches its checkpoint. When the owner is behind its input, the
 //! capture is completed before its checkpoint instead.
@@ -15,16 +15,19 @@ use crate::history::runtime::Actor;
 use crate::snapshot::sealing::{Capture, HistorySeal};
 
 impl Actor {
-    /// Receives `capture` from the sequencer. The owner holds the capture until one of these comes first:
+    /// Receives `capture` from the sequencer. A failed refresh of the retained references skips the capture, with
+    /// Warning `snapshot_cleanup_failed`. Otherwise the result depends on where the owner stands:
+    ///
+    /// - When the owner already stands at the capture's checkpoint, the owner completes the capture at once.
+    /// - When the owner has already passed the checkpoint, the capture fails, with `snapshot_write_failed`.
+    /// - Otherwise the owner holds the capture.
+    ///
+    /// The owner holds a capture until one of these comes first:
     ///
     /// - the owner reaches the capture's checkpoint;
-    /// - a full turn shows the input running ahead of the owner (`complete_behind`).
-    ///
-    /// When the owner already stands at the capture's checkpoint, it completes the capture at once. Two other cases
-    /// drop the capture:
-    ///
-    /// - a failed refresh of the retained references skips it, with Warning `snapshot_cleanup_failed`;
-    /// - a capture whose checkpoint the owner has already passed fails, with `snapshot_write_failed`.
+    /// - a full turn shows the input running ahead of the owner (`complete_behind`);
+    /// - a repair drops the capture, with no alert;
+    /// - the owner's loop ends, which drops the capture with no alert.
     ///
     /// Error cases:
     /// - another capture is in flight
@@ -34,8 +37,8 @@ impl Actor {
         if let Err(error) = self.settle_pins() {
             warn!(alert = "snapshot_cleanup_failed", "skipping another optional capture: {error:#}");
         } else if self.last_entry == Some(capture.snapshot.offset) {
-            // This is shutdown's capture of the checkpoint that this owner has just received. The index stands exactly
-            // at that checkpoint once the turn's commands are indexed.
+            // This is shutdown's capture of the checkpoint that this owner has just received. Once the turn's commands
+            // are indexed, the index stands at that checkpoint, unless a stop interrupts the indexing.
             self.index_commands()?;
             let checkpoint = self.at_checkpoint.clone();
             self.complete_capture(capture, checkpoint.as_ref());
@@ -74,7 +77,8 @@ impl Actor {
     }
 
     /// Publishes the paired cache for `capture` with the history indexed so far, at or before its checkpoint. The
-    /// checkpoint is durable in the log, because the sequencer syncs the log before it hands a capture over.
+    /// checkpoint is durable in the log, because the sequencer syncs the log before it hands a capture over. When
+    /// completing the capture fails, the owner raises `snapshot_write_failed`.
     fn store_capture(&mut self, capture: Box<Capture>) {
         let offset = capture.snapshot.offset;
         // A rename followed by a failed directory sync must not release this version's data.

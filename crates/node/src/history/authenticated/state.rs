@@ -94,7 +94,8 @@ impl CommandId {
 
 impl Head {
     /// Returns where the feed resumes after the last indexed command. The offset is that command's seq at index 1,
-    /// so the checkpoint and release entries at the same seq are still delivered as fences.
+    /// so the checkpoint and release entries at the same seq are still delivered as fences. For the empty head, the
+    /// offset is the start of seq 0.
     pub fn resume_at(&self) -> Offset {
         self.last_seq().map_or(Offset::start_of(0), |seq| Offset { seq, index: 1 })
     }
@@ -128,8 +129,8 @@ impl Head {
         self.last_command.map(|command| command.ts)
     }
 
-    /// Returns the state leaf that the tree must store at this head. The state is always complete, and it does not
-    /// depend on the root.
+    /// Returns the state that the tree's state leaf must equal at this head. The tree of the empty head stores no
+    /// state leaf. The state is always complete, and it does not depend on the root.
     pub(super) fn state(&self) -> State {
         State {
             format: FORMAT,
@@ -189,9 +190,9 @@ impl State {
         Ok(())
     }
 
-    /// Returns the horizon, the oldest timestamp that the index stores. The horizon is the last command's timestamp
-    /// less the retention, and an event timestamped exactly at the horizon stays in the index. With no command, the
-    /// horizon is `i64::MIN`.
+    /// Returns the horizon, the oldest timestamp of an event that the index can keep. The horizon is the last
+    /// command's timestamp less the retention. An event timestamped exactly at the horizon stays in the index. With no
+    /// command, the horizon is `i64::MIN`.
     pub fn horizon(&self) -> Millis {
         self.last_command.map_or(i64::MIN, |last| last.ts.saturating_sub(self.retention_ms))
     }
@@ -200,6 +201,8 @@ impl State {
 /// Proves the state leaf at `head`, a complete head that the caller has authenticated, and returns the state.
 /// An absent leaf is accepted only for the empty head.
 /// Error cases:
+/// - the head's own fields are invalid, as `State::validate` checks
+/// - the storage fails
 /// - the state is missing, unproved or malformed
 /// - the state is pending
 /// - a field differs from the head

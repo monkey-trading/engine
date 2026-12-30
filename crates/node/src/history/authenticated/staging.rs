@@ -47,19 +47,20 @@ pub(super) struct Staged {
 
 impl Staged {
     /// Returns a stage that starts at `root` with `state` marked pending. The `Index` holds a lease on the complete
-    /// old root, and the stage holds a lease on its current private root.
+    /// old root. The stage holds its own lease on its current root, which is `root` until the stage's first commit.
     /// Error cases:
-    /// - the lease on the private root is not admitted
+    /// - the lease on `root` is not admitted
     pub fn new(store: &Store, root: &Root, mut state: State) -> Result<Self> {
         state.complete = false;
         let pin = store.lease(root)?;
         Ok(Self { store: store.clone(), root: root.clone(), state, overlay: Overlay::session(store, &pin), _pin: pin })
     }
 
-    /// Commits the stage when its overlay has reached `STAGED_KEYS` keys or `STAGED_BYTES` bytes. The caller
-    /// finishes one small header operation before each call, so each stage's work stays finite.
+    /// Commits the stage when its overlay has reached `STAGED_KEYS` keys or `STAGED_BYTES` bytes. Callers call this
+    /// after each payload chunk that they write or delete, and after each event's list and queue changes. A stage can
+    /// therefore pass its limits by the work done between two calls.
     /// Error cases:
-    /// - an update proof, the private commit, the lease or the observer fails
+    /// - the commit fails, as for `flush`
     pub fn flush_if_full(&mut self, observe: &mut impl FnMut(&Root, StageInfo) -> Result<()>) -> Result<()> {
         if self.overlay.len() >= STAGED_KEYS || self.overlay.held_bytes() >= STAGED_BYTES {
             self.flush(observe)?;
@@ -81,7 +82,8 @@ impl Staged {
     /// Commits the overlay with the current state written into it, so every stage records its state. A pending
     /// stage's root is never returned as a head.
     /// Error cases:
-    /// - the state's encoding or proof fails
+    /// - the state is invalid
+    /// - the storage, or the proof of the old state, fails
     /// - the `Store` update, its sync or the lease fails
     /// - the test observer fails
     fn flush(&mut self, observe: &mut impl FnMut(&Root, StageInfo) -> Result<()>) -> Result<()> {

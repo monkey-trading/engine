@@ -29,8 +29,9 @@ impl Drop for Stop {
 }
 
 impl Stopper {
-    /// Stops the owner at its next check, which falls between two inputs or two updates. `History::run` then returns
-    /// without an error.
+    /// Stops the owner at its next check, which falls between two inputs or two updates, or in a repair's rebuild.
+    /// After a stop between inputs or updates, `History::run` returns without an error. A stop in a repair's rebuild
+    /// makes the repair fail, and `History::run` then returns the repair's error.
     pub(crate) fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
         let _ = self.input.try_send(Input::Stop);

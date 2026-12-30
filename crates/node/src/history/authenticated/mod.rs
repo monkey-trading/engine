@@ -2,7 +2,8 @@
 //! enabled.
 //!
 //! The index lives in one namespace of a `Store`. A `Store` is a Jellyfish Merkle tree stored on the host's disk.
-//! Every value the index reads is proved against a root, so a value the host changes fails its proof.
+//! Every value that the index reads from the store is proved against a root, so a value that the host changes fails
+//! its proof.
 //!
 //! A head (`Head`) identifies one complete version of the index. It records the tree's root, the last command
 //! indexed and the command prefix through that command. The command prefix is a running digest of every
@@ -12,8 +13,8 @@
 //! An update commits its work in stages (`staging`), each to a private root. A private root can hold partial
 //! work, so it never becomes a head. Only the root that a complete update ends at becomes the new head.
 //!
-//! This module does not decide when the index indexes commands, signs heads or collects retired versions. The history
-//! owner in `history::runtime` decides that.
+//! This module does not decide when commands are indexed, when retired versions are collected or when a head is
+//! signed. The history owner in `history::runtime` decides that.
 
 mod state;
 pub use state::Head;
@@ -32,10 +33,12 @@ use engine_core::types::Millis;
 use crate::authenticated::{Lease, Store};
 use crate::history::authenticated::state::checked_state;
 
-/// The authenticated index as its single owner holds it. The owner applies every change in turn.
+/// The authenticated index at one complete head, with a lease that pins the head's version in the store. The pin is
+/// safe against cancellation.
 ///
-/// `Index` holds the newest complete head, which is the only version that readers see. It also holds a lease that
-/// pins that head's version in the store. The pin is safe against cancellation.
+/// The history owner applies every change to its `Index` in turn. Readers see a head only once the owner publishes
+/// it. Each reader resumes an `Index` of its own at a published head, and keeps that head while the owner's index
+/// advances.
 pub struct Index {
     store: Store,
     head: Head,
@@ -48,6 +51,7 @@ impl Index {
     /// The empty head is built in memory, so nothing read from disk is trusted to start the index.
     /// Error cases:
     /// - the retention is invalid
+    /// - the storage fails
     /// - the lease is not admitted
     /// - the empty root's proof fails
     pub fn empty(store: Store, namespace: [u8; 32], retention_ms: Millis) -> Result<Self> {
@@ -55,11 +59,12 @@ impl Index {
     }
 
     /// Resumes the index at `certified_head`, a complete head that the caller has certified. Resuming proves the
-    /// state leaf, whose fields the head must match.
+    /// state leaf, whose fields the head must match. An absent state leaf is accepted only for the empty head.
     ///
     /// The index writes its tree nodes in the compact form. It writes each value of up to one chunk whole in its
     /// leaf.
     /// Error cases:
+    /// - the storage fails
     /// - the state is unavailable
     /// - the state does not match the head
     /// - the head's root is a pending root
@@ -71,8 +76,8 @@ impl Index {
         Ok(Self { store, head: certified_head, _visible_pin: pin, requires_rebuild: false })
     }
 
-    /// Returns a copy of the last complete head, which is durable and the one readers see. A failed private stage
-    /// leaves this head unchanged.
+    /// Returns a copy of the index's last complete head, which is durable. Readers see this head once the history
+    /// owner publishes it. A failed private stage leaves this head unchanged.
     pub fn head(&self) -> Head {
         self.head.clone()
     }

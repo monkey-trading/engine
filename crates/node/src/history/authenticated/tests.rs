@@ -38,13 +38,14 @@ const NAMESPACE: [u8; 32] = [0x37; 32];
 /// a stage commits at `STAGED_KEYS` keys.
 const PAST_A_STAGE: usize = STAGED_KEYS / 2;
 
-/// Reopens the packed `Store` at `path` read-only. Opening it does not build a root from what is on disk.
+/// Reopens the packed `Store` at `path` read-only. Opening it does not build a root from what is on disk. The function
+/// panics when the store cannot be opened.
 fn open_store(path: &Path) -> Store {
     Store::open_existing(path).expect("open actual packed authenticated store")
 }
 
-/// Returns an empty index in a new store of the test's own, and the store's path. No namespace or mutable global
-/// state is shared with other tests.
+/// Returns an empty index in a new store of the test's own, and the store's path. No namespace or mutable global state
+/// is shared with other tests. The function panics when the directory, the store or the empty index cannot be created.
 fn fixture(name: &str, retention_ms: Millis) -> (Index, PathBuf) {
     let dir = scratch_dir(&format!("history-auth-{name}"));
     fs::create_dir_all(&dir).expect("private test directory");
@@ -63,13 +64,14 @@ fn deposit(account: AccountId, n: i64) -> Event {
     Event::Deposited { account, amount: Fixed::from_int(n) }
 }
 
-/// Returns a query for `account` at the API's largest page size. Each test adds its own cursors and kind filter.
+/// Returns a query for `account` at the API's largest page size. A test can add cursors or a kind filter.
 fn query(account: AccountId) -> PageQuery {
     PageQuery { account, kind: None, before: None, after: None, limit: 200 }
 }
 
-/// Returns the page that `query` should give, worked out from the original commands without the index. The
-/// cursors carry each event's original index in its command.
+/// Returns the page that `query` should give, worked out from the original commands without the index. The cursors
+/// carry each event's original index in its command. The function panics when an event cannot be serialized or has no
+/// `type`, or when an event's index in its command does not fit a `u32`.
 fn expected(commands: &[CommandEntry], query: &PageQuery, retention_ms: Millis) -> Page {
     let horizon = commands.last().map_or(i64::MIN, |last| last.sequenced.ts.saturating_sub(retention_ms));
     let mut events: Vec<HistoryEvent> = commands
@@ -99,7 +101,8 @@ fn expected(commands: &[CommandEntry], query: &PageQuery, retention_ms: Millis) 
     Page { events, next, retained_from_ms }
 }
 
-/// Returns a list's metadata, proved and decoded through the real `Store`.
+/// Returns a list's metadata, proved and decoded through the real `Store`. The function panics when the read or its
+/// proof fails, when the list is absent, or when the metadata does not decode.
 fn meta(index: &Index, account: AccountId, kind: Option<u8>) -> Metadata {
     let bytes = index
         .store
@@ -109,14 +112,15 @@ fn meta(index: &Index, account: AccountId, kind: Option<u8>) -> Metadata {
     Metadata::decode(&bytes).expect("fixture metadata")
 }
 
-/// Returns the header at `position`, proved and decoded through the real `Store`.
+/// Returns the header at `position`, proved and decoded through the real `Store`. The function panics when the read or
+/// its proof fails, when the rank is absent, or when the header does not decode.
 fn stored_row(index: &Index, position: Position) -> Row {
     let bytes = index.store.read(&index.head.root, &position.key()).expect("proved rank").expect("fixture rank");
     Row::decode(&bytes).expect("fixture row")
 }
 
 /// Returns `value` encoded as an event's payload is stored. A test uses it to inject a semantic fault without
-/// forging proof bytes.
+/// forging proof bytes. The function panics when `value` cannot be serialized.
 fn encoded<T: Serialize>(value: &T) -> Option<Vec<u8>> {
     Some(serde_json::to_vec(value).expect("encode fixture mutation"))
 }
@@ -126,8 +130,9 @@ fn stored<T: Stored>(value: &T) -> Option<Vec<u8>> {
     Some(value.encode())
 }
 
-/// Commits `changes` to a new root and moves the index's head to it. The root is valid in the tree but
-/// inconsistent in meaning, so a test exercises the index's semantic checks rather than its proofs.
+/// Commits `changes` to a new root and moves the index's head to it. The root is valid in the tree but inconsistent in
+/// meaning, so a test exercises the index's semantic checks rather than its proofs. The function panics when the commit
+/// or the lease on the new root fails.
 fn rewrite(index: &mut Index, changes: Vec<(Vec<u8>, Option<Vec<u8>>)>) {
     let root = index.store.update(&index.head.root, changes).expect("construct fixture fault root");
     index._visible_pin = index.store.lease(&root).expect("pin fixture fault root");
@@ -135,7 +140,8 @@ fn rewrite(index: &mut Index, changes: Vec<(Vec<u8>, Option<Vec<u8>>)>) {
 }
 
 /// Returns an index that holds six deposits of one account, each in a command of its own. Each rank is therefore known
-/// to a test that injects a fault.
+/// to a test that injects a fault. The function panics when the fixture cannot be created or a command cannot be
+/// indexed.
 fn ranked_fixture(name: &str) -> (Index, PathBuf) {
     let (mut index, path) = fixture(name, 1_000);
     for seq in 0..6 {
@@ -150,7 +156,8 @@ fn ranked_fixture(name: &str) -> (Index, PathBuf) {
 /// payload whole, after a 0 byte (`stored_whole`).
 ///
 /// The function writes through a separate connection, as the host could. The connection only injects faults, and
-/// the index never trusts it.
+/// the index never trusts it. The function panics when the connection or the SQL statement fails, or when no stored
+/// value matches `original`.
 fn tamper_payload(path: &Path, original: &[u8], replacement: Option<&[u8]>) {
     let conn = rusqlite::Connection::open(path).expect("host connection to private fixture");
     let original = stored_whole(original);
@@ -170,21 +177,24 @@ fn stored_whole(value: &[u8]) -> Vec<u8> {
     [&[0u8][..], value].concat()
 }
 
-/// Opens the store at `path` and enables writes, standing in for the preflight that authorizes writes.
+/// Opens the store at `path` and enables writes, standing in for the preflight that authorizes writes. The function
+/// panics when the store cannot be opened or its writes cannot be enabled.
 fn open_writer(path: &Path) -> Store {
     let store = open_store(path);
     store.enable_writes().expect("authorize fixture writes after preflight");
     store
 }
 
-/// Returns the command prefix of `commands`, computed without the index by the log's own functions.
+/// Returns the command prefix of `commands`, computed without the index by the log's own functions. The function panics
+/// when a command's digest cannot be computed.
 fn prefix(commands: &[CommandEntry]) -> [u8; 32] {
     commands.iter().fold([0; 32], |previous, command| {
         extend_command_prefix(previous, command_digest(command).expect("fixture command identity"))
     })
 }
 
-/// Returns the event that `row` locates, read under the index's trusted head root.
+/// Returns the event that `row` locates, read under the index's trusted head root. The function panics when
+/// `read_event` fails.
 fn stored_event(index: &Index, row: &Row) -> Event {
     read_event(&index.store, &index.head.root, row).expect("proved complete fixture event")
 }

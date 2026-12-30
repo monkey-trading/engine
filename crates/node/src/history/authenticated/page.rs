@@ -22,11 +22,19 @@ use crate::log::Offset;
 
 impl Index {
     /// Returns the page that `query` asks for, in the API's existing form. The whole page is read under one
-    /// complete root, which a lease pins for the read.
+    /// complete root, which a lease pins for the read. When the index holds no list for the account and kind, the
+    /// page is empty.
     /// Error cases:
     /// - the query is invalid
+    /// - the query's kind is unknown
+    /// - the lease on the head's root is not admitted
+    /// - the storage fails
     /// - a proof of the state, a list's metadata, a rank or a chunk fails
-    /// - a payload is malformed
+    /// - the state, a list's metadata or a rank's header is invalid
+    /// - the ranks read are out of order
+    /// - a rank read crosses one of the query's cursors
+    /// - a search's witnesses fail their checks, as for `Search::bound`
+    /// - a payload is malformed, as `read_event` checks
     /// - a payload does not belong to the account or kind
     pub fn page(&self, query: PageQuery) -> Result<Page> {
         query.validate()?;
@@ -88,8 +96,11 @@ struct Search {
 impl Search {
     /// Returns the proved header at `rank`. No event's payload is read.
     /// Error cases:
+    /// - the rank is outside the list
+    /// - the storage or the rank's proof fails
     /// - the rank is missing
-    /// - the rank's header is inconsistent
+    /// - the rank's header is malformed
+    /// - the rank's header is invalid for the list, as `Row::validate` checks
     fn at(&mut self, rank: u64) -> Result<Row> {
         row(&mut self.overlay, self.list, &self.meta, rank, &self.state)
     }
@@ -102,7 +113,7 @@ impl Search {
     /// before the result must be before the target, or equal to it when `skip_equal` is set. The rank at the result
     /// must meet neither condition.
     /// Error cases:
-    /// - a probed rank is invalid or missing
+    /// - a probed rank cannot be read, as for `at`
     /// - a witness is on the wrong side of the target
     /// - the two witnesses are out of order
     fn bound(&mut self, target: Offset, skip_equal: bool) -> Result<u64> {

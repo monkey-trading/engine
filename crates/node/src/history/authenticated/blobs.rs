@@ -22,7 +22,7 @@ use crate::history::authenticated::staging::{StageInfo, Staged};
 /// - the serialization fails
 /// - a length or count overflows
 /// - a chunk's key is already occupied
-/// - a proof or a private commit fails
+/// - the storage, a proof or a private commit fails
 pub(super) fn write_event(
     stage: &mut Staged,
     row: &Row,
@@ -38,10 +38,13 @@ pub(super) fn write_event(
 /// Returns the event that `row` locates, read at `root`. Every expected chunk is proved under that one root before
 /// the complete event is parsed.
 /// Error cases:
+/// - the payload is invalid
+/// - the payload's length does not fit memory or a `usize`
+/// - the storage or a chunk's proof fails
 /// - a chunk is missing
 /// - a chunk has the wrong length
-/// - the payload's length does not fit memory or a `usize`
 /// - the event is invalid
+/// - the event is not an account-history kind
 /// - the event's account or kind differs from `row`'s
 pub(super) fn read_event(store: &Store, root: &Root, row: &Row) -> Result<Event> {
     row.payload.validate()?;
@@ -66,7 +69,7 @@ pub(super) fn read_event(store: &Store, root: &Root, row: &Row) -> Result<Event>
 /// - the payload is invalid
 /// - a chunk is missing
 /// - a chunk has the wrong length
-/// - a proof or a stage's commit fails
+/// - the storage, a proof or a stage's commit fails
 pub(super) fn delete_event(
     stage: &mut Staged,
     row: &Row,
@@ -97,7 +100,7 @@ impl<F: FnMut(&Root, StageInfo) -> Result<()>> Write for ChunkWriter<'_, F> {
     /// holds at most one chunk in memory.
     /// Error cases:
     /// - the payload's length overflows
-    /// - a proof or a write fails
+    /// - staging a full chunk fails, as for `emit`
     /// - an allocation fails
     fn write(&mut self, mut bytes: &[u8]) -> io::Result<usize> {
         let size = bytes.len();
@@ -123,7 +126,7 @@ impl<F: FnMut(&Root, StageInfo) -> Result<()>> Write for ChunkWriter<'_, F> {
 impl<F: FnMut(&Root, StageInfo) -> Result<()>> ChunkWriter<'_, F> {
     /// Writes the last chunk, if any bytes remain, and returns the payload's length and chunk count.
     /// Error cases:
-    /// - the final chunk's proof or commit fails
+    /// - staging the final chunk fails, as for `emit`
     /// - the resulting length and count are invalid
     fn finish(mut self) -> Result<Payload> {
         if !self.buffer.is_empty() {
@@ -137,10 +140,11 @@ impl<F: FnMut(&Root, StageInfo) -> Result<()>> ChunkWriter<'_, F> {
     /// Stages the buffered bytes as the next chunk, under a key no other event shares, and commits the stage when
     /// it is full.
     /// Error cases:
-    /// - the proof that the key is absent fails
+    /// - the storage, or the proof that the key is absent, fails
     /// - the key is occupied
     /// - the chunk counter overflows
     /// - the staged write fails
+    /// - the stage's commit fails, as for `Staged::flush_if_full`
     fn emit(&mut self) -> Result<()> {
         let key = self.row.chunk_key(self.chunks);
         ensure!(self.stage.overlay.read_bytes(&key)?.is_none(), "new history payload chunk is occupied");
