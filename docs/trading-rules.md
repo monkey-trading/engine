@@ -32,10 +32,14 @@ Each market's listing names the venues it takes quotes from, and the engine reje
 any other.
 
 A market can be traded only while at least its minimum number of venues have quoted within that
-second. Their quotes must also agree to within the market's divergence limit. The crypto markets
-require two venues. The foreign exchange and futures markets below are priced from Massive alone, and
-the US shares from Alpaca alone. When either condition fails, the market has no price, and no order
-in it can be executed.
+second. Their quotes must also agree to within the market's divergence limit. The three crypto
+markets require two venues. The other 31 markets require one venue. The foreign exchange and futures
+markets below are priced from Massive alone, and the US shares from Alpaca alone. When either
+condition fails, the market has no price, and no order in it can be executed.
+
+A divergence limit compares a market's venues with each other. A market with one venue has nothing
+to compare, so its divergence limit has no effect while it has one venue. The table lists those
+limits as the market's configuration holds them.
 
 | Markets | Venues | Trading hours | Divergence limit |
 | --- | --- | --- | --- |
