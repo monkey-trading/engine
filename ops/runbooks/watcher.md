@@ -744,7 +744,13 @@ section, the watcher also challenges the quote on `PriceVote`.
 
 Before the watcher pages or challenges a quote, it reads the quote again from its checked copy of
 the log, as a voter does. It reads each false quote again whenever its copy is checked afresh,
-with or without a challenger. The watcher lets the quote go when the copy no longer holds it.
+with or without a challenger, and after each start. The watcher lets the quote go when the copy no
+longer holds it.
+
+The watcher also reads the market's asset class at the quote's `seq` from the same copy, as a voter
+does. If the class differs from the one the quote was judged under, the watcher judges the quote
+again under the new class's tolerance. Until both checks find it false again, it no longer counts
+towards `watch_quote_false`. If no listing gives the market a class, the watcher lets the quote go.
 
 A vote judges a challenge by the rule set that applies when the challenge opens. If the rule set
 changes before the watcher challenges a quote, the watcher judges the quote again under the new
@@ -774,9 +780,9 @@ The second check makes a false challenge less likely, but it cannot make a chall
   checkpoint again at the latest block. If either has changed since the quote was judged, it sends
   nothing, and judges the quote again at the next poll.
 - The watcher sends at most one challenge in each poll. Before it sends one, it writes down how many
-  challenges the vote holds. The watcher may restart before it records whether its challenge
-  landed. It then looks for the challenge among those that the vote opened after that count, and
-  sends no second one.
+  challenges the vote holds. The watcher may restart, or fail to broadcast, before it records
+  whether its challenge landed. It then looks for the challenge among those that the vote opened
+  after that count, 64 a poll, and sends no second one until it has looked through them all.
 - A challenge whose landing cannot be read is counted as sent. The watcher then waits ten minutes
   for it to show on chain before it challenges another quote in the same checkpoint. Quotes in other
   checkpoints are still challenged.
@@ -798,9 +804,12 @@ The second check makes a false challenge less likely, but it cannot make a chall
   file also records whether each quote was paged or challenged. After a restart, the watcher checks
   each kept quote again and challenges no quote a second time. It pages the false quotes again,
   which the alert routing counts as the same episode.
-- The watcher keeps at most 64 such quotes for each market and source, and 10,000 in all. It counts
-  a quote past either limit as unchecked, and logs how many it let go. One upheld challenge strikes
-  the checkpoint, so a few quotes for each market and source are enough.
+- The watcher keeps at most 64 such quotes for each market and source, and 10,000 in all. Past a
+  limit, a quote further outside the record takes the place of the kept quote nearest it, unless a
+  challenge stands for that quote. The quote that gives up its place, or a new quote no further out,
+  counts as unchecked, and the watcher pages `watch_quotes_dropped`.
+- Among the quotes whose history has not been tried yet, the one furthest outside the record is read
+  first.
 - At its first poll after a start, the watcher resolves the quote alerts of every market and source
   that has no false quote. It also resolves again each `watch_source_unchecked` that it resolved in
   the last day. A resolution that the earlier run logged and the alert routing never received is
@@ -808,7 +817,9 @@ The second check makes a false challenge less likely, but it cannot make a chall
 
 **What the watcher cannot check.**
 
-- A quote from a source that the watcher does not record raises `watch_source_unchecked`.
+- A quote from a source that the watcher does not record raises `watch_source_unchecked`. The
+  watcher names at most 64 such sources, each for a market that a listing or its record names. It
+  counts the rest under one `other` market and source, in the alert and in the metric.
 - A quote whose window holds no book in the watcher's record is counted as unchecked, and raises
   nothing. The quotes of a connection that was down are counted in this way, and so are the quotes
   older than the record.
@@ -1494,10 +1505,40 @@ Set `RPC` as [`watch_quote_false`](#watch_quote_false) describes.
 **How to tell it is resolved.** The watcher logs `the price vote's current rule set reads`, and the
 alert resolves.
 
+### `watch_quotes_dropped`
+
+Warning. In the last poll the watcher let go quotes from one source for one market that lie outside
+its record. It already kept as many such quotes as it may. The `market` and `source`
+fields name them, and the message gives how many. A false quote among those let go is neither paged
+nor challenged. The watcher keeps the quotes furthest outside its record, so a quote far off is let
+go only when the kept ones are as far off.
+
+Many quotes outside the record at once mean one of two things. Either the watcher's own record of
+the source has gone wrong, or the log holds many quotes the source did not show.
+
+1. Check the watcher's own connection to the source. Look in the watcher's log for
+   `venue_feed_down`, `venue_symbol_silent` or `venue_stale` naming the source. If one is open,
+   follow [The feed alerts are the watcher's own](#quote-checks), and fix the watcher's key or plan.
+2. If the connection is healthy, read how far the quotes lie from the record:
+
+   ```shell
+   curl -s http://<metrics listen>/metrics | grep 'engine_watch_quote_largest_difference_bps{market="<market>"}'
+   ```
+
+   `<metrics listen>` is the watcher's `[metrics].listen`. A distance far past the tolerance on a
+   healthy connection means the log holds quotes the source did not show.
+3. In that case, tell the operator and the owner at once. Each `watch_quote_false` that follows
+   names quotes that both checks found false. Challenge them by hand if the watcher has no
+   challenger, as [`watch_quote_false`](#watch_quote_false) describes.
+
+**How to tell it is resolved.** The alert resolves at the first poll that lets go no quote from the
+source for the market.
+
 ### `watch_source_unchecked`
 
 Warning. The log holds quotes from a source that the watcher does not record, so the watcher cannot
-check them. The `market` and `source` fields name the market and the source.
+check them. The `market` and `source` fields name the market and the source. Past the 64 sources
+that the watcher names, and for a market that no listing or record names, both fields are `other`.
 
 1. Check that the watcher's `quotes.node_config` is the current release's published config. Download
    the current release's files, and compare:

@@ -1464,22 +1464,27 @@ an index: load only the rule whose hint matches the current action.
   agreements and the postings it holds but has not agreed (`unagreed`, `Verdict::Missing` included, never covering)
   kept in `judged.json`, written within the judge's poll before `state.json`, for at most a day, one past its window
   dropped once no kept suspect it holds remains (`quotes/judged.rs`, `judge.rs`); the suspects keyed by the quote's
-  name and capped at 64 a market and source and 10,000 in all, the rest counted unchecked (`checker/suspects.rs`),
+  name and capped at 64 a market and source and 10,000 in all, a suspect further outside the record displacing the
+  nearest one no challenge stands for, the rest counted unchecked and paged as Warning `watch_quotes_dropped`
+  (`checker/suspects.rs`), the never-tried furthest outside read first,
   each one's course in `quotes.json`, written only on a change, and a suspect let go once any checkpoint the store
-  holds over it settles; a rule set that moves a suspect's window or tolerance withdrawing its page until both checks
-  find it false again; one outside both, once the checked copy is read again at its seq (and again whenever the copy
+  holds over it settles; a rule set that moves a suspect's window or tolerance, or a checked copy that gives its
+  market another asset class at its seq (`Tail::class_of`, the checker owning the tail), withdrawing its page until
+  both checks find it false again; one outside both, once the checked copy is read again at its seq (and again whenever the copy
   is checked afresh, `checker/copied.rs`), is false, and the false suspects of each market and source page one
   Critical `watch_quote_false` at every poll until each is challenged or let go, a start resolving every declared
   market and source's quote alerts not open and each unrecorded source resolved in the last day; with
   `[quotes.challenger]`, an account of its own that the voter also refuses, each is challenged on `PriceVote` in its
   covering checkpoint, the bond approved to the vote, the rule set and the checkpoint read again at the latest block
   before the send and nothing sent where either changed, the vote's challenge count saved before the broadcast so a
-  restart that lost the challenge finds it among the next 64 ids (`checker/send.rs`), at most one challenge's
+  restart or an unbroadcast send that lost the challenge looks for it 64 ids a poll from a saved cursor, sending
+  nothing until it reaches the vote's count (`checker/send.rs`), at most one challenge's
   transactions a poll and none while another challenge of the checkpoint is open, a send whose landing is not read
   counted and waited for ten minutes, a mined revert (`account::Reverted`) counting nothing, followed while open once
   the chain shows it, ended by a vote that resolves or closes it (its id kept), and challenged again only if a
   reorganisation undoes it; Warning `watch_quote_challenge_refused` by market and source while the chain would refuse
-  it (`challenge.rs`, `alerts.rs`); a source it does not record pages Warning `watch_source_unchecked`; its dev scenario is `scripts/dev-watch-quotes.sh`
+  it (`challenge.rs`, `alerts.rs`); a source it does not record pages Warning `watch_source_unchecked`, at most 64 named pairs of listed or recorded
+  markets and the rest under one `other` key, in the alert, `quotes.json` and the metric (`quotes/unchecked.rs`); its dev scenario is `scripts/dev-watch-quotes.sh`
   (`custody/tests/election_scenario/price_vote/watched.rs`, run in the daily rotation job); `ops/runbooks/watcher.md`,
   and its replay pace on the launch book in `sequencer/recovery_scale/watch_bench.rs`.
   `engine vote` (`vote/`, #1696) is a staker's voter in `PriceVote`'s challenges, a process of its own on the watcher's
