@@ -522,21 +522,26 @@ workflow_case "marking a pull request ready starts a run" "$(yq '.on.pull_reques
 # shellcheck disable=SC2016 # the workflow's own expression, not the shell's.
 workflow_case "the changes job outputs the draft step's answer" "$(yq '.jobs.changes.outputs.draft' "$wf")" \
   '${{ steps.draft.outputs.draft }}'
-# These cases run the draft step as the workflow runs it. The stub `gh` records each request in $GH_LOG. It then
-# answers $GH_ANSWER, or fails when $GH_ANSWER is empty. The stub `sleep` returns at once, and the stub `timeout` runs
-# its command with no time limit.
+# These cases run the draft step as the workflow runs it. The stub `gh` records each request in $GH_LOG. It answers
+# the request with the next word of $GH_ANSWER, and fails it when that word is `fail`. Once the words run out, it
+# answers with the last word again. It fails every request when $GH_ANSWER is empty. The stub `sleep` returns at once,
+# and the stub `timeout` runs its command with no time limit.
 mkdir "$tmp/gh"
 cat > "$tmp/gh/gh" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >> "$GH_LOG"
-[[ -n "${GH_ANSWER:-}" ]] || exit 1
-echo "$GH_ANSWER"
+read -ra answers <<< "${GH_ANSWER:-}"
+(( ${#answers[@]} )) || exit 1
+request=$(wc -l < "$GH_LOG")
+answer=${answers[request <= ${#answers[@]} ? request - 1 : ${#answers[@]} - 1]}
+[[ "$answer" != fail ]] || exit 1
+echo "$answer"
 EOF
 printf '#!/usr/bin/env bash\nshift\nexec "$@"\n' > "$tmp/gh/timeout"
 printf '#!/usr/bin/env bash\n' > "$tmp/gh/sleep"
 chmod +x "$tmp/gh/gh" "$tmp/gh/timeout" "$tmp/gh/sleep"
 draft_script="$(yq '.jobs.changes.steps[] | select(.id == "draft") | .run' "$wf")"
-# draft_case <name> <event> <gh's answer, or nothing for a failed request> <expected draft> <expected requests>
+# draft_case <name> <event> <gh's answers in order, or nothing for failed requests> <expected draft> <expected requests>
 draft_case() {
   local got=""
   : > "$tmp/output"; : > "$tmp/gh.log"
@@ -552,6 +557,9 @@ workflow_case "the draft step reads the pull request's current state" "$(cat "$t
 draft_case "a push to a ready pull request, or marking it ready, reads it as ready" pull_request false false 1
 draft_case "a pull request whose state three requests cannot read runs every job" pull_request "" false 3
 draft_case "an answer that is neither true nor false runs every job" pull_request null false 1
+draft_case "a draft whose first request fails reads it as a draft on the second" pull_request "fail true" true 2
+draft_case "a ready pull request whose first request fails reads it as ready on the second" pull_request "fail false" \
+  false 2
 for event in merge_group push schedule workflow_dispatch; do
   draft_case "a $event run is no draft and reads no pull request" "$event" true false 0
 done
@@ -588,7 +596,8 @@ workflow_case "ci-passed lets each job that skips on a draft skip there" \
 # `gh` answers whether the pull request is a draft when ci-passed runs, and $GH_LOG counts its requests.
 areas=$(cd "$root" && python3 -I scripts/ci-areas.py all \
   | jq -Rn '[inputs | capture("^(?<key>[^=]+)=(?<value>.*)$")] | from_entries')
-# passed_case <name> <event> <draft> <gh's answer, or nothing for a failed request> <expected exit> <skipped job>...
+# passed_case <name> <event> <draft> <gh's answers in order, or nothing for failed requests> <expected exit>
+#   <skipped job>...
 passed_case() {
   local name=$1 event=$2 draft=$3 answer=$4 want=$5 needs got=0; shift 5
   needs=$(yq -o=json '.jobs."ci-passed".needs' "$wf" | jq --argjson outputs "$areas" --arg draft "$draft" '
@@ -613,6 +622,10 @@ compares="wasm-verifier-compare guest-compare image-compare"
     "1 after 1 requests" $compares $long
   passed_case "a draft's ci-passed fails when three requests cannot read the pull request" pull_request true "" \
     "1 after 3 requests" $compares $long
+  passed_case "a draft's ci-passed passes when its second request reads it as a draft" pull_request true "fail true" \
+    "0 after 2 requests" $compares $long
+  passed_case "a rerun's ci-passed fails when its second request reads the pull request as ready" pull_request true \
+    "fail false" "1 after 2 requests" $compares $long
   passed_case "a ready pull request's ci-passed fails when a long job skips that its area runs" pull_request false \
     true "1 after 0 requests" $compares dev-load
   passed_case "a merge group's ci-passed passes when every job a merge group runs succeeds" merge_group false true \
