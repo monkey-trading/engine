@@ -11,7 +11,7 @@ use anyhow::{Context, anyhow, bail};
 use crate::custody::BlockRef;
 use crate::watch::WatchConfig;
 use crate::watch::availability::chain::{AvailabilityChain, BroadcastRefused};
-use crate::watch::prove::account::{Account, Gas};
+use crate::watch::prove::account::{Account, Gas, Sent};
 
 /// How often a sent transaction's receipt is asked for.
 const RECEIPT_EVERY: Duration = Duration::from_millis(500);
@@ -23,7 +23,7 @@ const MAX_LIMIT: u64 = 32_000_000;
 #[derive(Debug)]
 pub(crate) struct Reverted(pub B256);
 
-/// A transaction whose broadcast no provider took or refused, as none answered, the context of a `Failed::Unsent`: a
+/// A transaction whose broadcast no provider took and not every provider refused, the context of a `Failed::Unsent`: a
 /// provider that did not answer may have taken it, so a caller that must not send it twice tells it from a refusal
 /// (`BroadcastRefused`, which goes as it is).
 #[derive(Debug)]
@@ -83,18 +83,42 @@ pub(crate) async fn call_from(
 pub(crate) async fn call_counted(
     account: &Account,
     chain: &impl AvailabilityChain,
-    (at, earlier): (BlockRef, u64),
+    at: (BlockRef, u64),
     to: Address,
     input: Bytes,
     wait: Duration,
 ) -> Result<(), Failed> {
-    let Some(gas) = chain.estimate(account.address, to, input.clone()).await.map_err(Failed::Unsent)? else {
-        return Err(Failed::Unsent(anyhow!("the chain would refuse the call to {to}")));
+    let sent = sign_call(account, chain, at, to, input).await.map_err(Failed::Unsent)?;
+    broadcast(chain, &sent, wait).await
+}
+
+/// The call `input` to `to` from `account`, signed and not yet sent: at the nonce voted at the agreed block `at` and
+/// `earlier` more, the chain's fees and a quarter over the providers' estimate of its gas. A caller that keeps what it
+/// signs before it goes out sends it with `broadcast`.
+/// Error cases:
+/// - the estimate shows the chain would refuse it, or the estimate, the nonce or the fees cannot be read
+pub(crate) async fn sign_call(
+    account: &Account,
+    chain: &impl AvailabilityChain,
+    (at, earlier): (BlockRef, u64),
+    to: Address,
+    input: Bytes,
+) -> anyhow::Result<Sent> {
+    let Some(gas) = chain.estimate(account.address, to, input.clone()).await? else {
+        bail!("the chain would refuse the call to {to}");
     };
-    let nonce = chain.nonce(at, account.address).await.map_err(Failed::Unsent)? + earlier;
-    let (price, priority) = chain.fees().await.map_err(Failed::Unsent)?;
+    let nonce = chain.nonce(at, account.address).await? + earlier;
+    let (price, priority) = chain.fees().await?;
     let limit = gas.saturating_add(gas / 4).min(MAX_LIMIT);
-    let sent = account.sign(nonce, Gas::at(price, priority, limit), to, input);
+    Ok(account.sign(nonce, Gas::at(price, priority, limit), to, input))
+}
+
+/// Sends `sent`, signed by `sign_call`, to every provider and waits up to `wait` for it to land.
+/// Error cases:
+/// - before it went out, `Failed::Unsent`: every provider refused it (`BroadcastRefused`), or none took it while not
+///   every provider refused it (`Unbroadcast`); after, `Failed::Sent`: it reverted, its receipt cannot be read, or it
+///   does not land
+pub(crate) async fn broadcast(chain: &impl AvailabilityChain, sent: &Sent, wait: Duration) -> Result<(), Failed> {
     chain.send(&sent.raw).await.map_err(|e| match e.is::<BroadcastRefused>() {
         true => Failed::Unsent(e),
         false => Failed::Unsent(e.context(Unbroadcast(sent.hash))),

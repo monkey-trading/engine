@@ -2,9 +2,10 @@
 //! watcher does not record keeps an entry of its own, by market, for at most `MAX_UNRECORDED` of them and only while a
 //! listing or the record names the market: when a logged quote last named it, and when its warning resolved, kept a
 //! day after that so the first sweep after a start logs the resolution again. Every other is counted under `OTHER`,
-//! one entry and one episode of `watch_source_unchecked`. The metric `watch_quotes_unchecked` names a quote of a source
+//! one entry and one episode of `watch_source_unchecked`. The metric `watch_quote_unchecked` names a quote of a source
 //! the watcher records by its market and source, one of a source with an entry of its own by that entry, and any other
-//! as `OTHER`; an entry forgotten takes its label out of the metric, so its labels stay within the bound too.
+//! as `OTHER`; an entry forgotten takes its label out of the metric, so its labels stay within the bound too, unless a
+//! series the watcher records has its market and source, whose quotes count on under it.
 
 use std::collections::BTreeMap;
 
@@ -89,8 +90,10 @@ impl Unrecorded {
 
     /// Warns of each entry a logged quote named in the last `UNRECORDED_QUIET_MS` by `now`, and resolves those quiet
     /// longer; logs again, at the first sweep after a start, the resolution of each resolved since; and forgets those
-    /// resolved a day before. Gives whether an entry changed, and the label of each forgotten, which the metric lets go.
-    pub(crate) fn sweep(&mut self, now: Millis) -> (bool, Vec<SourceLabel>) {
+    /// resolved a day before. Gives whether an entry changed, and the label of each forgotten, which the metric lets
+    /// go, but for one whose market and source a series the watcher records shares, as `recorded` says, which counts on
+    /// under the same label.
+    pub(crate) fn sweep(&mut self, now: Millis, recorded: impl Fn(MarketId, &str) -> bool) -> (bool, Vec<SourceLabel>) {
         let first = !std::mem::replace(&mut self.swept, true);
         let (mut changed, mut forgotten) = (false, Vec::new());
         self.named.retain(|(market, source), unchecked| match step(unchecked, now, first, &mut changed) {
@@ -104,7 +107,9 @@ impl Unrecorded {
             }
             Step::Keep => true,
             Step::Forget => {
-                forgotten.push(named(*market, source));
+                if !recorded(*market, source) {
+                    forgotten.push(named(*market, source));
+                }
                 false
             }
         });

@@ -169,23 +169,9 @@ impl WatchReader<VaultRpc> {
     /// Sends the signed transaction `raw` to every provider. One a provider refuses as holding it already counts as
     /// taken.
     /// Error cases:
-    /// - no provider takes it: `BroadcastRefused`, naming each refusal, where one answered with a refusal, else an
-    ///   error naming the providers that did not answer
+    /// - no provider takes it (`broadcast`)
     pub(crate) async fn send_raw(&self, raw: &Bytes) -> anyhow::Result<()> {
-        let answers = self.each(|reader| async move { reader.send_raw(raw).await }).await;
-        let (mut refusals, mut failures) = (Vec::new(), Vec::new());
-        for answer in answers {
-            match answer {
-                Ok(Ok(_)) => return Ok(()),
-                Ok(Err(reason)) if held_already(&reason) => return Ok(()),
-                Ok(Err(reason)) => refusals.push(reason),
-                Err(failure) => failures.push(failure),
-            }
-        }
-        if !refusals.is_empty() {
-            return Err(anyhow::Error::new(BroadcastRefused(refusals.join("; "))));
-        }
-        bail!("no provider answered the transaction's broadcast: {failures:?}")
+        broadcast(self.each(|reader| async move { reader.send_raw(raw).await }).await)
     }
 
     /// The receipt of transaction `hash` a strict majority of the providers show alike, by its status and its logs'
@@ -227,6 +213,27 @@ impl WatchReader<VaultRpc> {
         }))
         .await
     }
+}
+
+/// What the providers' `answers` to a transaction's broadcast come to: taken once one took it or holds it already.
+/// Error cases:
+/// - no provider takes it: `BroadcastRefused`, naming each refusal, only where every provider answered with a refusal,
+///   since a provider that did not answer may hold it; else an error naming the refusals and the providers that did
+///   not answer
+fn broadcast(answers: Vec<Result<Result<B256, String>, String>>) -> anyhow::Result<()> {
+    let (mut refusals, mut failures) = (Vec::new(), Vec::new());
+    for answer in answers {
+        match answer {
+            Ok(Ok(_)) => return Ok(()),
+            Ok(Err(reason)) if held_already(&reason) => return Ok(()),
+            Ok(Err(reason)) => refusals.push(reason),
+            Err(failure) => failures.push(failure),
+        }
+    }
+    if failures.is_empty() && !refusals.is_empty() {
+        return Err(anyhow::Error::new(BroadcastRefused(refusals.join("; "))));
+    }
+    bail!("no provider took the transaction's broadcast, refused by {refusals:?} and unanswered by {failures:?}")
 }
 
 /// Whether `reason`, a provider's refusal of a transaction, says it holds the transaction already, as a provider sent it
@@ -378,6 +385,20 @@ mod tests {
         assert!(none.is_empty() && conclusive, "a majority's none is");
         let (found, conclusive) = merged(vec![Ok(vec![one.clone()]), down(), down()]).unwrap();
         assert!(found == [one] && !conclusive, "one provider's input stands, though it shows no absence if it fails");
+    }
+
+    #[test]
+    fn a_broadcast_is_refused_only_once_every_provider_refused_it() {
+        let refused = || Ok::<_, String>(Err::<B256, _>("insufficient funds for gas * price + value".to_owned()));
+        let down = || Err::<Result<B256, String>, _>("down".to_owned());
+        let refusal = broadcast(vec![refused(), refused()]).unwrap_err();
+        assert!(refusal.is::<BroadcastRefused>(), "{refusal:#}");
+        let mixed = broadcast(vec![refused(), down(), refused()]).unwrap_err();
+        assert!(!mixed.is::<BroadcastRefused>(), "a provider that did not answer may hold it: {mixed:#}");
+        assert!(format!("{mixed:#}").contains("insufficient funds"), "{mixed:#}");
+        assert!(!broadcast(vec![down(), down()]).unwrap_err().is::<BroadcastRefused>());
+        assert!(broadcast(vec![refused(), down(), Ok(Ok(B256::ZERO))]).is_ok(), "one took it");
+        assert!(broadcast(vec![Ok(Err("already known".to_owned())), down()]).is_ok(), "one holds it");
     }
 
     #[test]

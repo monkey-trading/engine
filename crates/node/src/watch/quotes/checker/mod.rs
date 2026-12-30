@@ -1,8 +1,11 @@
 //! The quote check's work at each poll, apart from the connections that fill its record: the read of the copy finds
 //! its quotes and the classes its listings give (`tail`), each quote waits until its window has closed (`waiting`),
 //! the first check compares it with the record, and each quote outside is followed until it settles (`settle`), in a
-//! checkpoint the watcher's judge agreed (`judged`); a quote it cannot check is counted within bounds (`unchecked`). The current rule set comes from `PriceVote`, which must judge the vault's own checkpoints, and a poll that
-//! cannot read it checks and challenges nothing; what the check keeps between runs is in `quotes.json` (`state`).
+//! checkpoint the watcher's judge agreed (`judged`); a quote it cannot check is counted within bounds (`unchecked`).
+//! The current rule set comes from `PriceVote`, which must judge the vault's own checkpoints, and a poll that cannot
+//! read it checks and challenges nothing; what the check keeps between runs is in `quotes.json` (`state`), saved once
+//! the first check has found the poll's suspects and before anything is read of the chain, and the challenger's
+//! transactions that may hold a nonce in `nonces.json` (`nonces`).
 
 mod copied;
 mod history;
@@ -12,7 +15,7 @@ mod suspects;
 use crate::watch::quotes::checker::suspects::{Added, Quoted};
 pub(crate) use crate::watch::quotes::checker::suspects::{MAX_PER_SOURCE, MAX_SUSPECTS, Suspects};
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -36,6 +39,7 @@ use crate::watch::quotes::challenge;
 use crate::watch::quotes::challenge::Posting;
 use crate::watch::quotes::check::{self, First, Rules};
 use crate::watch::quotes::judged::Judged;
+use crate::watch::quotes::nonces::Nonces;
 use crate::watch::quotes::record::Record;
 use crate::watch::quotes::state::{Kept, KeptFile};
 use crate::watch::quotes::tail::{Logged, Tail};
@@ -55,6 +59,7 @@ pub(crate) struct Parts {
     pub clock: Arc<dyn Clock>,
     pub challenger: Option<Account>,
     pub kept: KeptFile,
+    pub nonces: Nonces,
 }
 
 /// The check's state.
@@ -74,6 +79,8 @@ pub(crate) struct Checker {
     clock: Arc<dyn Clock>,
     metrics: WatchQuoteMetrics,
     challenger: Option<Account>,
+    /// The challenger's transactions that may still hold a nonce, while any of which it sends nothing new.
+    nonces: Nonces,
     /// The checkpoint store `PriceVote` judges, once a read showed it is the vault's.
     store: Option<Address>,
     waiting: Waiting,
@@ -111,6 +118,7 @@ impl Checker {
             clock: parts.clock,
             metrics: WatchQuoteMetrics::default(),
             challenger: parts.challenger,
+            nonces: parts.nonces,
             store: None,
             waiting: Waiting::default(),
             suspects: Suspects::of(saved.suspects),
@@ -182,9 +190,10 @@ impl Checker {
     }
 
     /// One poll's work at the agreed block `observed`, its time in seconds, over the checkpoints the watcher's judge
-    /// found, `judged`: the current rule set read, and only when it reads, each quote whose window has closed checked
-    /// against the record and each suspect followed on; then the checkpoints the store shows past their window let go,
-    /// the alerts raised, and the sources the watcher does not record warned of.
+    /// found, `judged`: every refusal withdrawn, so only one this poll reads stands; the current rule set read, and
+    /// only when it reads, each quote whose window has closed checked against the record, the suspects it found saved,
+    /// and each suspect followed on; then the checkpoints the store shows past their window let go, the alerts raised,
+    /// and the sources the watcher does not record warned of.
     /// Error cases:
     /// - the price vote judges another checkpoint store's checkpoints than the vault's
     /// - the kept file cannot be written
@@ -194,17 +203,21 @@ impl Checker {
         observed: (BlockRef, u64),
         judged: &mut Judged,
     ) -> anyhow::Result<()> {
-        let declared = self
+        let declared: BTreeSet<Key> = self
             .record
             .lock()
             .expect("the record's lock")
             .declared()
             .map(|key| (key.market, key.source.clone()))
             .collect();
-        self.alerts.start(&self.suspects, declared);
+        self.alerts.start(&self.suspects, declared.clone());
+        self.dirty |= self.suspects.withdraw_refusals();
         let read = match self.read_rules(chain, observed.0).await? {
             Some(rules) => {
                 self.check_closed(&rules, observed.1);
+                // A suspect only this poll found is in no kept file and behind the copy's read, so a run stopped while
+                // the chain is read must not lose it.
+                self.save()?;
                 self.settle(chain, observed, (&rules, judged)).await?
             }
             None => None,
@@ -217,7 +230,8 @@ impl Checker {
         judged.prune(read.as_ref(), observed.1, holds);
         self.alerts.assert(&self.suspects);
         self.alerts.dropped(std::mem::take(&mut self.dropped));
-        let (changed, forgotten) = self.unrecorded.sweep(self.clock.now_ms());
+        let recorded = |market, source: &str| declared.contains(&(market, source.to_owned()));
+        let (changed, forgotten) = self.unrecorded.sweep(self.clock.now_ms(), recorded);
         self.dirty |= changed;
         // A source forgotten takes its label with it, so the labels stay those the bound keeps.
         for label in forgotten {

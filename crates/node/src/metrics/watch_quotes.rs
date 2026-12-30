@@ -46,12 +46,12 @@ impl WatchQuoteMetrics {
     /// Registers each metric.
     pub(super) fn register(&self, r: &mut Registry) {
         r.register(
-            "watch_quotes_checked",
+            "watch_quote_checked",
             "Venue quotes the log holds that the watcher compared with its own record of their source, by market",
             self.checked.clone(),
         );
         r.register(
-            "watch_quotes_unchecked",
+            "watch_quote_unchecked",
             "Venue quotes the log holds that the watcher could not compare, by market and source, those of sources \
              it neither records nor names one by one under other: a source it does not record, no book of it in the \
              quote's window, no listing that gives the market an asset class, a time the engine refuses, or a quote \

@@ -3,8 +3,8 @@
 //! challenge has taken is held to the copy at every poll: its command and class are read again whenever the copy's
 //! checked mark is not the one under which they last held, since a copy set aside and replaced, or checked again, has
 //! another, as has the first read after a start; and they are read again before the suspect is first paged and before
-//! every challenge, and before any check ends it (`decided`). A suspect whose class the copy gives another is judged
-//! again under it.
+//! every challenge, and before any check ends it (`decided`), which waits, kept, while the copy cannot say. A suspect
+//! whose class the copy gives another is judged again under it.
 
 use std::collections::BTreeSet;
 
@@ -66,16 +66,28 @@ impl Checker {
     }
 
     /// The fate of `suspect`, its own rule set `rules`, once a check under its class finds it should end as `how`, as
-    /// the class the current copy gives its market at its seq allows: ended where the copy gives that class, kept while
-    /// the class cannot be read, judged again under another, and let go as the copy says where it holds no such quote
-    /// or gives no class. No suspect ends on a check under a class the copy no longer gives it.
+    /// the class the current copy gives its market at its seq allows: ended where the copy gives that class, judged
+    /// again under another, and let go as the copy says where it holds no such quote or gives no class. While the class
+    /// cannot be read, the check is kept in its progress (`Progress::ends`), and the suspect goes no further until it
+    /// is decided. No suspect ends on a check under a class the copy no longer gives it.
     /// Error cases:
-    /// - the copy or its mark cannot be read
+    /// - the copy or its mark cannot be read, which keeps the check too
     pub(super) fn decided(&mut self, suspect: &mut Suspect, rules: &Rules, how: String) -> anyhow::Result<Fate> {
-        Ok(match self.copied(suspect, false, rules)? {
+        let copied = match self.copied(suspect, false, rules) {
+            Ok(copied) => copied,
+            Err(e) => {
+                suspect.progress.ends = Some(how);
+                return Err(e);
+            }
+        };
+        Ok(match copied {
             Copied::Holds => Fate::End(how),
             Copied::Gone(why) => Fate::End(why),
-            Copied::Waits | Copied::Reclassed => Fate::Keep,
+            Copied::Waits => {
+                suspect.progress.ends = Some(how);
+                Fate::Keep
+            }
+            Copied::Reclassed => Fate::Keep,
         })
     }
 

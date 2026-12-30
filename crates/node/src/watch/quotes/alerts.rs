@@ -39,7 +39,7 @@ struct Span<'a> {
 pub(crate) enum Refusal {
     /// The estimate shows the chain would refuse it: the challenger's USDC and the bond, in USDC base units.
     Funds { balance: U256, bond: U256 },
-    /// The providers refused its broadcast, for the reasons given.
+    /// Every provider refused its broadcast, or its bond's approval's, for the reasons given.
     Broadcast(String),
 }
 

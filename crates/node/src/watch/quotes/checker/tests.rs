@@ -118,6 +118,7 @@ fn checker_clocked(dir: &Path, challenger: bool, sources: Sources, clock: Arc<Te
         clock,
         challenger: challenger.then_some(account),
         kept: KeptFile::in_dir(dir),
+        nonces: Nonces::open(dir).unwrap(),
     })
     .unwrap()
 }

@@ -1,8 +1,9 @@
 //! The published histories read in turn, one a venue at a time on tasks of their own: reads that keep failing ahead of
 //! a suspect leave it its turn, one far outside the record is read ahead of a flood of quotes near its edge and takes
 //! the place of one of them past the cap, a venue's longest read finishes at its production pace while another venue is
-//! read beside it, a read longer than a poll goes on across polls, and a history that would let a suspect go under a
-//! class the copy no longer gives it waits for that class.
+//! read beside it, a read longer than a poll goes on across polls, a history that would let a suspect go under a class
+//! the copy no longer gives it waits for that class, and a check that would let one go while the copy is unchecked is
+//! kept and taken before any history.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -260,4 +261,35 @@ async fn a_history_that_would_let_a_suspect_go_under_a_class_the_copy_no_longer_
     poll(&mut checker, &fake, &[]).await;
     let progress = &checker.suspects[0].progress;
     assert!(progress.history.is_some() && progress.paged, "false under the share's tolerance: {progress:?}");
+}
+
+#[tokio::test]
+async fn a_check_that_would_let_a_suspect_go_while_the_copy_is_unchecked_is_kept_and_taken_before_its_history() {
+    let (_guard, mut alerts, _resolutions) = capture_alerts_and_resolutions();
+    let dir = data_dir("watch-quotes-history-deferred");
+    let (_open, held) = tokio::sync::watch::channel(true);
+    // The published trades at 100 put the quote at 102.5 outside even rule set 2's tolerance.
+    let sources = SourcesSection {
+        coinbase: Some(PublicSource { base_url: coinbase_at("100", held).await }),
+        ..Default::default()
+    };
+    let mut checker = checker_reading(&dir, false, &sources);
+    checker.suspects.push(judged(3, false));
+    // Rule set 2 widens crypto's tolerance to 50 bps, which the record puts the quote within, while the copy is
+    // unchecked.
+    std::fs::remove_file(dir.join("copy").join(crate::standby::backfill::CHECKED)).unwrap();
+    let fake = Fake::holding(&[]);
+    *fake.rules.lock().unwrap() = (2, 50);
+    poll(&mut checker, &fake, &[]).await;
+    let ends = "under rule set 2 the quote lies within the watcher's record";
+    assert_eq!(checker.suspects[0].progress.ends.as_deref(), Some(ends), "kept while the copy cannot say its class");
+    assert_eq!(checker.suspects[0].progress.history_tried_ms, None, "its history not asked for");
+    drop(checker);
+    // The copy is checked again, with the same class: the next run ends the suspect before any history puts it outside.
+    mark_checked(&dir.join("copy"));
+    let mut again = checker_reading(&dir, false, &sources);
+    poll_read(&mut again, &fake).await;
+    poll(&mut again, &fake, &[]).await;
+    assert!(again.suspects.is_empty(), "let go as the check under rule set 2 found");
+    assert!(!raised(&mut alerts, "alert").contains(&"watch_quote_false".to_owned()), "never paged");
 }

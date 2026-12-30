@@ -31,8 +31,8 @@ const SEND_MARGIN: Duration = Duration::from_millis(100);
 
 impl VenueFeed {
     /// Sequences the newest quote for each symbol, unless the engine would refuse it: its market
-    /// unlisted or its contract not taken, which a feed that sends every symbol (`Held::send_held`)
-    /// sends all the same, or stamped or sent while its market is closed. A book
+    /// unlisted or its contract not taken, or stamped or sent while its market is closed, either of
+    /// which a feed that sends every symbol (`Held::send_held`) sends all the same. A book
     /// update sequences its symbol's quote at once, whatever its stamp: the engine stores one
     /// stamped ahead of its sequenced time as stamped at it. Each symbol has a budget of `BURST`
     /// quotes that refills one per `timing.interval`, so venue messages an injected host floods in
@@ -83,9 +83,10 @@ impl VenueFeed {
                 // Held and out-of-session quotes are dropped, not sequenced for the engine to
                 // refuse; an out-of-session one is logged. The engine needs the market open from
                 // the venue stamp to the sequencer's stamp, which may come up to an interval
-                // after this one, when the budget holds a symbol's next quote.
+                // after this one, when the budget holds a symbol's next quote. A feed that sends
+                // every symbol sends both, as its engine's listing and hours say nothing of them.
                 let held = !self.sends(symbol);
-                let in_session = self.in_session(market, quote.ts, now);
+                let in_session = self.send_held || self.in_session(market, quote.ts, now);
                 if !held && !in_session {
                     let (venue, feed) = (self.conn.venue.name(), self.conn.url.as_str());
                     debug!(venue, feed, symbol, market, "quote from outside one open session held back");

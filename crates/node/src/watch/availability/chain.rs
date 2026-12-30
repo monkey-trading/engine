@@ -6,8 +6,8 @@ use alloy::primitives::{Address, B256, Bytes};
 
 use crate::custody::BlockRef;
 
-/// A transaction no provider took and at least one answered with a refusal, as each refusing provider gave it: unlike a
-/// broadcast no provider answered, it went nowhere.
+/// A transaction every provider answered with a refusal of, as each gave it: unlike a broadcast a provider left
+/// unanswered, which it may hold, it went nowhere.
 #[derive(Debug)]
 pub(crate) struct BroadcastRefused(pub String);
 
@@ -71,8 +71,8 @@ pub(crate) trait AvailabilityChain: Sync {
 
     /// Sends the signed transaction `raw` to every provider. One a provider holds already counts as taken.
     /// Error cases:
-    /// - no provider takes it: `BroadcastRefused`, naming each refusal, where one answered with a refusal, else an
-    ///   error of providers that did not answer
+    /// - no provider takes it: `BroadcastRefused`, naming each refusal, where every provider answered with one, else
+    ///   an error naming the refusals and the providers that did not answer
     fn send(&self, raw: &Bytes) -> impl Future<Output = anyhow::Result<()>> + Send;
 
     /// Whether transaction `hash` took effect, from the receipt a strict majority of the providers show alike; none

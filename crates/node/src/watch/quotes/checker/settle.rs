@@ -4,9 +4,11 @@
 //! poll until a challenge takes it, paged once both checks put it outside, and let go once the copy holds another
 //! command at its seq (`copied`); and challenged in its covering checkpoint, once the copy is read again and the latest
 //! block still holds its rule set and checkpoint (`send`), until the chain shows it challenged, decided or its
-//! challenge ended for an hour, or something else lets it go. A poll sends at most one challenge's transactions; while
-//! a challenge of a checkpoint is open the other suspects it covers wait, since one challenge upheld strikes the
-//! checkpoint's epoch whole.
+//! challenge ended for an hour, or something else lets it go. A check that finds a suspect should end, while the copy
+//! cannot yet say its class, is kept and tried again first at every poll until the copy can (`Progress::ends`). A poll
+//! sends at most one challenge's transactions, and none while a transaction the challenger signed may still hold its
+//! nonce (`nonces`); while a challenge of a checkpoint is open the other suspects it covers wait, since one challenge
+//! upheld strikes the checkpoint's epoch whole.
 
 use std::collections::BTreeSet;
 
@@ -21,7 +23,7 @@ use crate::watch::quotes::challenge::{self, Challenged, Checkpoints, Posting};
 use crate::watch::quotes::check::{self, Progress, Rebased, Rules, Suspect};
 use crate::watch::quotes::checker::Checker;
 use crate::watch::quotes::checker::copied::Copied;
-use crate::watch::quotes::checker::suspects::{Quoted, quoted};
+use crate::watch::quotes::checker::suspects::Quoted;
 use crate::watch::quotes::judged::Judged;
 
 /// How long a suspect stays once a read showed it challenged, decided or its challenge ended, in seconds of the agreed
@@ -53,18 +55,8 @@ pub(super) struct Round {
     pub ready: Option<(Quoted, u64)>,
     /// The current rule set, every suspect's own once its step has moved it onto it.
     pub rules: Rules,
-    /// The suspects whose challenge the watcher sent is unresolved, waiting to show on chain or looked for, while any
-    /// of which no challenge goes out, so none takes a nonce an unresolved one may hold.
-    pub pending: BTreeSet<Quoted>,
-}
-
-impl Round {
-    /// Takes `suspect` out of the pending once its challenge is resolved.
-    pub fn settled(&mut self, suspect: &Suspect) {
-        if !unresolved(suspect) {
-            self.pending.remove(&quoted(suspect));
-        }
-    }
+    /// Whether a transaction the challenger signed may still hold its nonce, so nothing new goes out.
+    pub held: bool,
 }
 
 impl Checker {
@@ -83,9 +75,8 @@ impl Checker {
     ) -> anyhow::Result<Option<Checkpoints>> {
         let Some(store) = self.store else { return Ok(None) };
         let checkpoints = Checkpoints::at(observed.0, observed.1, store);
-        let (busy, pending) = (BTreeSet::new(), BTreeSet::new());
-        let (tried, sent, ready, rules_held) = (false, 0, None, rules.clone());
-        let mut round = Round { observed, checkpoints, busy, tried, sent, ready, rules: rules_held, pending };
+        let (busy, tried, sent, ready, rules_held) = (BTreeSet::new(), false, 0, None, rules.clone());
+        let mut round = Round { observed, checkpoints, busy, tried, sent, ready, rules: rules_held, held: false };
         // Each suspect keeps its place. Only one whose step kept it goes on to its challenge; one whose step failed waits
         // for the next poll.
         let suspects = self.suspects.take();
@@ -114,13 +105,7 @@ impl Checker {
             }
         }
         stepped.sort_by_key(|(place, _)| *place);
-        // A refusal stands only as this poll's challenge steps read it, and an unresolved challenge holds back every other.
-        for (_, suspect) in kept.iter_mut().chain(stepped.iter_mut()) {
-            suspect.progress.refused = false;
-            if unresolved(suspect) {
-                round.pending.insert(quoted(suspect));
-            }
-        }
+        round.held = self.held(chain, observed.0).await;
         for (place, mut suspect) in stepped {
             let fate = self.challenge(chain, &mut round, &mut suspect).await;
             kept.extend(settled(suspect, fate).map(|suspect| (place, suspect)));
@@ -147,6 +132,10 @@ impl Checker {
         round: &mut Round,
         suspect: &mut Suspect,
     ) -> anyhow::Result<Option<Fate>> {
+        // A check that found it should end stands until the copy gives the class it was made under, or another.
+        if let Some(how) = suspect.progress.ends.take() {
+            return Ok(Some(self.decided(suspect, rules, how)?));
+        }
         // A challenge that stands is judged by the rule set it recorded, so only one that is gone is judged again.
         if (suspect.progress.taken_since.is_some() || suspect.progress.landed.is_some())
             && let Some(fate) = self.follow_taken(chain, round, suspect).await?
@@ -320,11 +309,6 @@ async fn cover(
         suspect.progress.uncovered_warned = true;
     }
     Ok(posting)
-}
-
-/// Whether `suspect`'s challenge the watcher sent is unresolved: waiting to show on chain, or looked for.
-fn unresolved(suspect: &Suspect) -> bool {
-    suspect.progress.landed.is_some() || suspect.progress.challenges_before.is_some()
 }
 
 /// What a suspect's step may change that the kept file holds: its progress, its rule set, its class and its tolerance.

@@ -4,15 +4,14 @@
 //! yet read, the one asked for least lately by the watcher's clock, those never asked for before any and, among those,
 //! the one furthest outside the record first (`check::outside`, as the suspects' cap ranks them), so whatever the other
 //! reads do, each due suspect of a venue is read in its turn, and a quote far outside is not held behind a run of
-//! nearer ones. One read a venue keeps a venue's pace its own, and a read may take `READ_TIMEOUT`, past what any
-//! adapter's pages take however slowly the venue answers, so no read the adapter allows is cut off. A read in flight
-//! lasts across polls but not past a restart, nor past its suspect. A suspect whose history no venue reads is judged at
+//! nearer ones. One read a venue keeps a venue's pace its own. A read has no deadline of its own, so none the adapter
+//! allows is cut off: the adapter bounds it (`read`). A read in flight lasts across polls but not past a restart, nor
+//! past its suspect. A suspect whose history no venue reads is judged at
 //! once, as reading nothing. A check that would end a suspect is taken only under the class the current copy gives it
 //! (`Checker::decided`).
 
 use std::cmp::Reverse;
 use std::sync::Arc;
-use std::time::Duration;
 
 use engine_core::types::Millis;
 use futures_util::FutureExt;
@@ -24,10 +23,6 @@ use crate::watch::quotes::check::{self, Rules, Second, Suspect};
 use crate::watch::quotes::checker::Checker;
 use crate::watch::quotes::checker::settle::Fate;
 use crate::watch::quotes::checker::suspects::{Quoted, quoted};
-
-/// How long one read of published history may take: the longest an adapter's pages take, 64 of Coinbase's requests or
-/// 40 of Massive's at its pace of 600 ms, with each answer allowed several seconds, is a few minutes.
-const READ_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// A read of one suspect's published history in flight, stopped once dropped.
 pub(super) struct Reading {
@@ -153,19 +148,21 @@ impl Checker {
     pub(super) async fn reads_finished(&self) {
         let finished = async {
             while !self.reading.values().all(|reading| reading.task.is_finished()) {
-                tokio::time::sleep(Duration::from_millis(5)).await;
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
             }
         };
-        tokio::time::timeout(Duration::from_secs(30), finished).await.expect("the reads finish");
+        tokio::time::timeout(std::time::Duration::from_secs(30), finished).await.expect("the reads finish");
     }
 }
 
-/// The published range of `product` in `window` that `sources` reads, within `READ_TIMEOUT`.
+/// The published range of `product` in `window` that `sources` reads. The read has no deadline of its own, as the
+/// adapter bounds it already: each request, its answer read whole, within the adapter's timeout of 30 s; at most 65
+/// requests a read, 64 of Coinbase's trades and its candles, and at most 40 of any other venue's, 20 pages of quotes
+/// and 20 of bars; and, as one read a venue is in flight, a wait for the venue's pace of at most 1.1 s before each.
+/// A read so ends within about 35 minutes however slowly the venue answers, and no deadline shorter than that cuts off
+/// a read the adapter allows.
 /// Error cases:
-/// - the history cannot be read, or does not answer in time
+/// - the history cannot be read
 async fn read(sources: Arc<Sources>, product: Product, window: Window) -> anyhow::Result<Option<Reference>> {
-    match tokio::time::timeout(READ_TIMEOUT, sources.reference(&product, window)).await {
-        Ok(read) => read,
-        Err(_) => anyhow::bail!("the published history did not answer within {READ_TIMEOUT:?}"),
-    }
+    sources.reference(&product, window).await
 }
