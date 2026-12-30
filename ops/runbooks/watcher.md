@@ -44,6 +44,7 @@ copy of the log.
 - [The operator's watcher](#the-operators-watcher)
 - [Availability challenges](#availability-challenges)
 - [Price challenges](#price-challenges)
+- [Appeals](#appeals)
 - [Replay disputes](#replay-disputes)
 - [Alerts](#alerts)
 - [What it does not check yet](#what-it-does-not-check-yet)
@@ -334,7 +335,8 @@ if the transaction is a commitment or a strike.
 
 A reward is half the self-bond, in MONKEY, of the rotation member whose turn the two records name.
 The first proof of an epoch that claims the reward slashes that bond into the `FaultProof` contract.
-The contract burns the other half, whoever proves the fault.
+The contract holds the other half for the member's appeal, whoever proves the fault. It burns that
+half unless MONKEY stakers uphold the appeal.
 
 The reward goes to the recipient of the earliest commitment among the proofs that name that member.
 A strike whose commitment is earlier than that of the proof holding the reward takes the reward
@@ -728,6 +730,117 @@ through the reveal window. `vote_unrevealed` fires when less than a quarter of t
 inconclusive answer is never slashed. It is paid only when the vote ends inconclusive with quorum. A
 winning answer shares the losers' slashes, in MONKEY, and its side's share of the bond, in USDC.
 
+## Appeals
+
+A struck member can appeal the half of its self-bond that a dispute contract holds, as
+[Appeals of a held self-bond](../../docs/security-model.md#appeals-of-a-held-self-bond) describes.
+MONKEY stakers decide each appeal on the `BondAppeal` contract. Neither `engine watch` nor
+`engine vote` reads an appeal, so a staker who votes on appeals watches for them and votes with
+`cast`.
+
+Set `BOND_APPEAL` to the appeal contract. The vault's checkpoint store logs each dispute contract
+that the vault lists, and the appeal contract is the one that answers `appealPeriod()`. Set
+`VOTER` to the staked account's address, which must be the account that holds the stake:
+
+```shell
+STORE=$(cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC)
+cast logs --address $STORE 'DisputeContractAdded(address indexed)' --from-block <the vault's deployment block> \
+  --rpc-url $RPC
+cast call <each listed contract> 'appealPeriod()(uint64)' --rpc-url $RPC
+VOTER=$(cast wallet address --account <staking account>)
+```
+
+`<staking account>` is the Foundry keystore that holds the staked account's key.
+
+1. Watch for the contract's `Appealed` events, and read each new appeal:
+
+   ```shell
+   cast logs --address $BOND_APPEAL \
+     'Appealed(uint256 indexed,address indexed,uint256 indexed,address,uint8,uint256,uint64,uint64,uint64)' \
+     --from-block <the block after the last one read> --rpc-url $RPC
+   ```
+
+   Each event names the appeal's id, the dispute contract and hold it appeals, the member, its
+   grounds and its bond. It also names the block that its weights are read at, and the ends of its
+   commit and reveal windows. Grounds `1` is a vendor's error and `2` a release's bug.
+
+2. Judge the grounds from the strike that made the hold. The hold names the member, the signer epoch
+   and the amount:
+
+   ```shell
+   cast call <dispute contract> 'holdOf(uint256)((address,uint64,bool,uint64,uint192))' <hold> --rpc-url $RPC
+   ```
+
+3. Before the commit window ends, commit an answer, `1` to uphold or `2` to reject, under a salt
+   only you know. Keep the salt until you reveal. Compute the commitment on your own machine, as the
+   contract's `commitmentOf` computes it, so that no provider sees the answer or the salt before you
+   reveal:
+
+   ```shell
+   SALT=0x$(openssl rand -hex 32)
+   CHAIN_ID=$(cast chain-id --rpc-url $RPC)
+   COMMITMENT=$(cast keccak $(cast abi-encode 'f(uint256,address,uint256,address,uint8,bytes32)' \
+     $CHAIN_ID $BOND_APPEAL <id> $VOTER <answer> $SALT))
+   cast send $BOND_APPEAL 'commit(uint256,bytes32)' <id> $COMMITMENT --account <staking account> --rpc-url $RPC
+   ```
+
+4. After the commit window ends and before the reveal window ends, reveal the same answer and salt:
+
+   ```shell
+   cast send $BOND_APPEAL 'reveal(uint256,uint8,bytes32)' <id> <answer> $SALT --account <staking account> \
+     --rpc-url $RPC
+   ```
+
+5. Once the reveal window ends, anyone can resolve the appeal. Each commitment is then settled on
+   its own, which slashes a losing or silent voter and releases the rest of its reservation. A voter
+   on the winning side claims its share of the slashed MONKEY, and of the bond when the appeal was
+   rejected. It may claim again as more losers are settled:
+
+   ```shell
+   cast send $BOND_APPEAL 'resolve(uint256)' <id> --account <staking account> --rpc-url $RPC
+   cast send $BOND_APPEAL 'settle(uint256,address)' <id> <voter> --account <staking account> --rpc-url $RPC
+   cast send $BOND_APPEAL 'claim(uint256)' <id> --account <staking account> --rpc-url $RPC
+   ```
+
+   `<voter>` is the address of the voter whose commitment you settle. Use your own `$VOTER`, or the
+   address of another voter in the appeal. The contract's `Committed` events list the appeal's
+   voters:
+
+   ```shell
+   cast logs --address $BOND_APPEAL 'Committed(uint256 indexed,address indexed,uint256,uint256)' <id> \
+     --from-block <the appeal's block> --rpc-url $RPC
+   ```
+
+   - `<the appeal's block>` is the block of the appeal's `Appealed` event from step 1.
+   - In the output of `cast logs`, the voter is the third topic, after the event's signature and the
+     appeal's id.
+
+   Settle each losing voter before you claim, so that its slash is in the pool you share.
+
+6. After an appeal ends without quorum, check that its bond reached the house. The resolution tries
+   to pay it, and a payment that fails leaves the bond owed. Pay what is owed, and check that
+   nothing is left:
+
+   ```shell
+   cast call $BOND_APPEAL 'houseOwed()(uint256)' --rpc-url $RPC
+   cast send $BOND_APPEAL 'payHouse()' --account <staking account> --rpc-url $RPC
+   cast call $BOND_APPEAL 'houseOwed()(uint256)' --rpc-url $RPC
+   ```
+
+   The last command prints `0`.
+
+**What a staker risks.** A vote on an appeal puts stake at risk as a price vote does. A commitment
+reserves 10% of the voter's weight until the voter is settled. A losing answer loses that 10%, and a
+commitment never revealed loses 1%. A staker's weight is its stake at the block that the event
+names.
+
+A hold that no one appeals within the appeal period is burned at anyone's call:
+
+```shell
+cast send $BOND_APPEAL 'burnUnappealed(address,uint256)' <dispute contract> <hold> --account <staking account> \
+  --rpc-url $RPC
+```
+
 ## Replay disputes
 
 The replay dispute game settles a challenge of a checkpoint whose state root the published
@@ -772,7 +885,8 @@ watcher then sends it again, and logs that a reorganisation took it.
   challenge.
 - **The end.** The watcher settles each challenge once its games have ended. If it wins every game,
   the checkpoint's signer epoch is struck, and the member that the checkpoint names loses its
-  self-bond. Half of the bond is burned, and the watcher's account is paid the rest.
+  self-bond. Half of the bond is held for the member's appeal, and the watcher's account is paid the
+  rest.
 
 With `defend = true`, the watcher also defends each challenge of a checkpoint whose root and
 command prefix its copy reaches, from a parent whose root and prefix its copy reaches too. It takes

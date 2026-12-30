@@ -1173,8 +1173,8 @@ alert from `[price_vote]` and sends nothing to the contract.
 An upheld challenge strikes the checkpoint's signing key's epoch, as
 [A checkpoint was struck](incident-response.md#a-checkpoint-was-struck) describes. The strike retires
 the signing key and pauses payments. The next member is promoted. The named member loses its whole
-self-bond. Half of it is burned, and the challenger takes the rest. A rejected or inconclusive vote
-ends the hold.
+self-bond. Half of it is held for the member's appeal, and the challenger takes the rest. A rejected
+or inconclusive vote ends the hold.
 
 1. Find the challenge:
 

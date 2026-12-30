@@ -6,8 +6,8 @@ import {SafeERC20} from "@openzeppelin-contracts/token/ERC20/utils/SafeERC20.sol
 import {Math} from "@openzeppelin-contracts/utils/math/Math.sol";
 
 import {Availability} from "./Availability.sol";
-import {BondBurn} from "./BondBurn.sol";
 import {BondEscrow} from "./BondEscrow.sol";
+import {BondHoldStore} from "./BondHolds.sol";
 import {CheckpointHolds} from "./CheckpointHolds.sol";
 import {CheckpointStore} from "./CheckpointStore.sol";
 import {LogHeads} from "./LogHeads.sol";
@@ -20,7 +20,7 @@ import {Vault} from "./Vault.sol";
 /// @notice What `ReplayDispute` and the extension it delegates its rarer calls to share: the challenges, the games and
 /// the payments the game holds, in one storage layout, the terms both are deployed with, and the endings both reach.
 /// See `ReplayDispute` for the rules.
-abstract contract ReplayDisputeState {
+abstract contract ReplayDisputeState is BondHoldStore {
     using SafeERC20 for IERC20;
 
     /// @notice A claim: a state root and, between commands, the command prefix after them; inside a command, the
@@ -163,8 +163,8 @@ abstract contract ReplayDisputeState {
     /// @notice The most a side's list may weigh once closed over account families: 150 at launch, the zkvm-replay
     /// study's N, the addresses a step's proof has room for within its budget (`research/zkvm-replay/README.md`).
     uint64 public immutable maxListWeight;
-    /// @notice The share of each slashed self-bond that is burned, in basis points. It is the availability contract's
-    /// share, from 1 to 9,999.
+    /// @notice The share of each slashed self-bond that is held for the member's appeal and burned unless the appeal
+    /// is upheld, in basis points. It is the availability contract's share, from 1 to 9,999.
     uint16 public immutable bondBurnBps;
 
     /// @notice A command's micro-steps take `16^horizonLevels` steps at most, 8 at launch: 2^32, the engine's horizon.
@@ -198,7 +198,8 @@ abstract contract ReplayDisputeState {
     event Resumed(uint256 indexed game, uint64 due);
     event GameEnded(uint256 indexed game, Outcome outcome);
     /// @notice Challenge `id` ended `status`; `member`, the member the checkpoint names, lost `slashed` of its self-bond
-    /// when it was struck. `bondBurnBps` of `slashed` was burned, and the rest was paid to the challenger.
+    /// when it was struck. `bondBurnBps` of `slashed` was held for the member's appeal, and the rest was paid to the
+    /// challenger.
     event ChallengeEnded(uint256 indexed id, Status status, address member, uint256 slashed);
     event HorizonRaised(uint8 levels);
     event Claimed(address indexed recipient, uint256 amount);
@@ -246,8 +247,8 @@ abstract contract ReplayDisputeState {
 
     /// @param vault_ The vault, already deployed, whose store names its holds.
     /// @param escrow_ The bond escrow over that vault.
-    /// @param availability_ The vault's availability challenges, which publish a requested command. The game burns the
-    /// same share of a slashed self-bond as they do.
+    /// @param availability_ The vault's availability challenges, which publish a requested command. The game holds the
+    /// same share of a slashed self-bond as they burn.
     /// @param genesisRoot_ The state root of an empty engine, before a log's first command.
     /// @param times The move time, the proof window and the session time, in seconds: each from a minute to a day,
     /// the proof window to 7 days.
@@ -396,9 +397,9 @@ abstract contract ReplayDisputeState {
 
     /// @dev Ends challenge `id` won while its checkpoint still stands. Its signer epoch is struck while the hold still
     /// keeps the checkpoint unsettled. The hold then ends, and the challenger's bond returns. The named member's
-    /// self-bond is slashed. `bondBurnBps` of it is burned, and the challenger is paid the rest. The games still playing close with
-    /// their bonds and deposits returned. A slash that fails with no reason reverts `BondSlashFailed`, so no caller can
-    /// spare the bond by sending too little gas for it.
+    /// self-bond is slashed. `bondBurnBps` of it is held for the member's appeal, and the challenger is paid the rest.
+    /// The games still playing close with their bonds and deposits returned. A slash that fails with no reason reverts
+    /// `BondSlashFailed`, so no caller can spare the bond by sending too little gas for it.
     function _strike(uint256 id) internal {
         Challenge storage c = challenges[id];
         c.status = Status.Struck;
@@ -413,7 +414,7 @@ abstract contract ReplayDisputeState {
             try staking.slashBond(member, type(uint256).max, address(this)) returns (uint256 taken) {
                 slashed = taken;
                 IERC20 monkey = staking.monkey();
-                uint256 rest = BondBurn.burn(monkey, member, taken, bondBurnBps);
+                uint256 rest = _hold(member, c.epoch, taken, bondBurnBps);
                 if (rest != 0) monkey.safeTransfer(c.challenger, rest);
             } catch (bytes memory reason) {
                 // A refusal names its reason; a call that failed with none, as one run out of gas does, would let the
@@ -517,5 +518,15 @@ abstract contract ReplayDisputeState {
             if iszero(staticcall(gas(), 0x02, ptr, 92, 0x00, 0x20)) { revert(0, 0) }
             hash := mload(0x00)
         }
+    }
+
+    /// @dev Returns whether the vault names `caller` as a dispute contract.
+    function _isDisputeContract(address caller) internal view override returns (bool) {
+        return vault.isDisputeContract(caller);
+    }
+
+    /// @dev Returns the MONKEY token the vault's registry's staking contract holds.
+    function _holdToken() internal view override returns (IERC20) {
+        return vault.registry().staking().monkey();
     }
 }

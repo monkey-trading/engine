@@ -24,8 +24,8 @@
 #      checkpoint with epoch 2's key at a seq the node's log seals otherwise. In the next block, the watcher commits to
 #      a proof of the forged checkpoint against the head that the node posted to LogHeads. The watcher strikes in the
 #      block after that. The vault then strikes epoch 2 and pauses. A copier of the submitted proof is paid nothing.
-#      The fault proof burns half of the member's self-bond. Once the challenge window passes, the watcher's recipient
-#      holds the other half.
+#      The fault proof holds half of the member's self-bond for the member's appeal. Once the challenge window passes,
+#      the watcher's recipient holds the other half.
 #
 # Anvil mines a block every second, as a live chain does, so the posting's next block comes on its own; a block's
 # timestamp is the second it was mined in, so the bound in leg 3 allows the next block's whole second.

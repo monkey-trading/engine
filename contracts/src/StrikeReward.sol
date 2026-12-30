@@ -5,6 +5,7 @@ import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin-contracts/token/ERC20/utils/SafeERC20.sol";
 
 import {BondBurn} from "./BondBurn.sol";
+import {BondHolds} from "./BondHolds.sol";
 import {LogHeads} from "./LogHeads.sol";
 import {OperatorRegistry} from "./OperatorRegistry.sol";
 import {OperatorSchedule} from "./OperatorSchedule.sol";
@@ -16,17 +17,18 @@ import {Vault} from "./Vault.sol";
 /// `InputProof`.
 /// @notice A strike that names a member pays once per epoch and contract. The epoch's first such proof from a recipient
 /// committed to it in an earlier block (`commit`) slashes the member's whole self-bond into this contract, through
-/// `Staking.slashBond`. This contract burns `bondBurnBps` of the bond (`BondBurn`) and keeps the rest as the epoch's
-/// reward. A later proof naming that member takes the reward over when its commitment is earlier. It can do so until
-/// the vault's challenge window has passed since the first proof. From then, `settle` pays the reward to the recipient
-/// of the earliest commitment. A member that commits to a proof against itself therefore wins back only the part of its
-/// bond that is not burned.
+/// `Staking.slashBond`. This contract holds `bondBurnBps` of the bond for the member's appeal (`BondHolds`) and keeps
+/// the rest as the epoch's reward. The held share is burned unless MONKEY stakers uphold the appeal (`BondAppeal`). A
+/// later proof naming that member takes the reward over when its commitment is earlier. It can do so until the vault's
+/// challenge window has passed since the first proof. From then, `settle` pays the reward to the recipient of the
+/// earliest commitment. A member that commits to a proof against itself therefore wins back only the part of its bond
+/// that is not held.
 /// @notice A member is named by the turn and position a proof's artefacts sign, only while that assignment held office
 /// under the epoch (`LogHeads.boundUnder`). A strike that paused the vault then asks the schedule to promote, keeping
 /// `PROMOTION_GAS` for it.
 /// @dev Not upgradeable. The vault reference is immutable; the schedule and the staking contract are those the
 /// vault's registry names when a proof is submitted.
-abstract contract StrikeReward {
+abstract contract StrikeReward is BondHolds {
     /// @notice The gas a strike that paused the vault keeps for the promotion it asks for: the schedule's scan of a
     /// turn's positions at the member limit, about 4.4M gas with every member read in full before the one it promotes,
     /// with room to spare, so a caller's gas estimate cannot let the strike land with its promotion starved.
@@ -34,11 +36,12 @@ abstract contract StrikeReward {
 
     /// @notice The vault whose signer history, checkpoints and registry the proofs are checked against.
     Vault public immutable vault;
-    /// @notice The share of each slashed self-bond that is burned, in basis points, from 1 to 9,999.
+    /// @notice The share of each slashed self-bond that is held for the member's appeal and burned unless the appeal
+    /// is upheld, in basis points, from 1 to 9,999.
     uint16 public immutable bondBurnBps;
 
     /// @notice Signer epoch `epoch`'s reward. `amount` of `token` is what is left of the self-bond that the epoch's
-    /// first paying proof slashed from `member`, after `bondBurnBps` of it is burned. `settle` pays it to `recipient`
+    /// first paying proof slashed from `member`, after `bondBurnBps` of it is held. `settle` pays it to `recipient`
     /// from `settlesAt`, in seconds. `recipient`'s commitment was made in block `committedAt`. It is the earliest
     /// commitment among the paying proofs that identify `member` and were submitted so far.
     struct Reward {
@@ -72,7 +75,8 @@ abstract contract StrikeReward {
     error RewardOpen(uint64 epoch, uint256 settlesAt);
 
     /// @param vault_ The vault the proofs are checked against.
-    /// @param bondBurnBps_ The share of each slashed self-bond to burn, in basis points, from 1 to 9,999.
+    /// @param bondBurnBps_ The share of each slashed self-bond to hold for the member's appeal, in basis points, from
+    /// 1 to 9,999.
     constructor(Vault vault_, uint16 bondBurnBps_) {
         vault = vault_;
         bondBurnBps = BondBurn.check(bondBurnBps_);
@@ -103,10 +107,10 @@ abstract contract StrikeReward {
 
     /// @dev Claims signer epoch `epoch`'s reward for `recipient`, whose commitment to this proof naming `member` was
     /// made in block `at`. The first claim slashes `member`'s whole self-bond into this contract through the staking
-    /// contract the vault's registry names. This contract burns `bondBurnBps` of the bond and holds the rest until the
-    /// vault's challenge window has passed. A slash that fails claims nothing. A later claim naming the same member
-    /// takes the reward over while its commitment is earlier and that time has not come. Returns the recipient the
-    /// claim made the reward's, zero for none, and what it slashed.
+    /// contract the vault's registry names. This contract holds `bondBurnBps` of the bond for the member's appeal. It
+    /// holds the rest as the reward until the vault's challenge window has passed. A slash that fails claims nothing.
+    /// A later claim naming the same member takes the reward over while its commitment is earlier and that time has not
+    /// come. Returns the recipient the claim made the reward's, zero for none, and what it slashed.
     function _claimReward(uint64 epoch, address member, address recipient, uint256 at)
         internal
         returns (address, uint256)
@@ -116,7 +120,7 @@ abstract contract StrikeReward {
             Staking staking = vault.registry().staking();
             try staking.slashBond(member, type(uint256).max, address(this)) returns (uint256 amount) {
                 IERC20 token = staking.monkey();
-                uint256 rest = BondBurn.burn(token, member, amount, bondBurnBps);
+                uint256 rest = _hold(member, epoch, amount, bondBurnBps);
                 uint64 settlesAt = uint64(block.timestamp) + vault.checkpointStore().challengeWindow();
                 rewards[epoch] = Reward(recipient, uint64(at), member, settlesAt, token, rest);
                 return (recipient, amount);
@@ -165,5 +169,15 @@ abstract contract StrikeReward {
         (address candidate,) = schedule.revisionOf(turn, position, 0);
         if (candidate == address(0) || !heads.boundUnder(turn, position, epoch)) return address(0);
         return candidate;
+    }
+
+    /// @dev Returns whether the vault names `caller` as a dispute contract.
+    function _isDisputeContract(address caller) internal view override returns (bool) {
+        return vault.isDisputeContract(caller);
+    }
+
+    /// @dev Returns the MONKEY token the vault's registry's staking contract holds.
+    function _holdToken() internal view override returns (IERC20) {
+        return vault.registry().staking().monkey();
     }
 }

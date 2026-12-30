@@ -8,8 +8,8 @@
 //! the deploy runbook's commands carry them, record the vote and the fault proof in the schedule's governance record,
 //! and name the replay dispute game with its verifier.
 //!
-//! The file also holds the share of a slashed self-bond that the dispute contracts burn, which the `bond_burn` tests
-//! check.
+//! The file also holds the share of a slashed self-bond that the dispute contracts hold or burn, which the `bond_burn`
+//! tests check, and the appeal contract's terms, which the `bond_appeal` tests check.
 
 use std::fs;
 
@@ -24,6 +24,8 @@ const MOVE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../ops/runbooks/vaul
 
 #[path = "production_deployment/availability.rs"]
 mod availability;
+#[path = "production_deployment/bond_appeal.rs"]
+mod bond_appeal;
 #[path = "production_deployment/bond_burn.rs"]
 mod bond_burn;
 #[path = "production_deployment/bond_escrow.rs"]
@@ -35,6 +37,7 @@ mod price_vote;
 #[path = "production_deployment/replay_dispute.rs"]
 mod replay_dispute;
 use availability::Availability;
+use bond_appeal::BondAppeal;
 use bond_burn::BondBurn;
 use bond_escrow::BondEscrow;
 use input_proof::InputProof;
@@ -58,6 +61,7 @@ struct Inputs {
     availability: Availability,
     input_proof: InputProof,
     price_vote: PriceVote,
+    bond_appeal: BondAppeal,
     replay_dispute: ReplayDispute,
     pq_stack: PqStack,
 }

@@ -647,6 +647,8 @@ jobs:
         run: ./scripts/dev-input-proofs.sh
       - name: Run the price vote dev scenario
         run: ./scripts/dev-price-vote.sh
+      - name: Run the appeal dev scenario
+        run: ./scripts/dev-bond-appeal.sh
       - name: Run the replay dispute dev scenario
         run: ./scripts/dev-replay-dispute.sh
       - name: Keep the scenario nodes' logs

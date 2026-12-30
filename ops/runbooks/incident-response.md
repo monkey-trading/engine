@@ -622,6 +622,56 @@ nothing and pauses nothing.
    stay available for a failure that no artefact proves, as
    [The ladder of containment](#the-ladder-of-containment) describes.
 
+9. **Appeal the held half within 7 days, when the member was honest.** A strike that slashed a
+   member's self-bond holds half of it in the contract that struck, unless that was the
+   availability contract. A data vendor's bad quote or a bug in a release can strike an honest
+   member. The member may then appeal the held half to MONKEY stakers, from its candidate account.
+
+   Once 7 days pass with no appeal, anyone can burn the held half. An appealed hold follows the vote
+   instead.
+
+   Find the hold that the strike made, and read it:
+
+   ```shell
+   cast logs --address <dispute contract> 'BondHeld(uint256 indexed,address indexed,uint64 indexed,uint256)' \
+     --from-block <a block before the strike> --rpc-url $RPC
+   cast call <dispute contract> 'holdOf(uint256)((address,uint64,bool,uint64,uint192))' <hold> --rpc-url $RPC
+   ```
+
+   - `<dispute contract>` is the contract that struck.
+   - `<a block before the strike>` is any block before the strike's transaction.
+   - `<hold>` is the hold's id. In the output of `cast logs` it is the second topic, since the first
+     topic is the event's signature.
+
+   **Changes the live system.** The owner must approve the appeal, which posts the current price
+   bond in USDC. **The member loses the bond unless stakers uphold the appeal with quorum.** A
+   rejected appeal pays the bond to the voters that rejected it. An appeal without quorum pays it to
+   the vault as house capital, or to the vault's governance once the vault's exit has started.
+
+   `$BOND_APPEAL` is the appeal contract, as [Appeals](watcher.md#appeals) finds it. Approve the
+   bond, then appeal:
+
+   ```shell
+   ESCROW=$(cast call $BOND_APPEAL 'escrow()(address)' --rpc-url $RPC)
+   BOND=$(cast call $ESCROW 'bondOf(uint8)(uint256)' 1 --rpc-url $RPC | cut -d' ' -f1)
+   cast send $USDC 'approve(address,uint256)' $BOND_APPEAL "$BOND" --account <candidate> --rpc-url $RPC
+   cast send $BOND_APPEAL 'appeal(address,uint256,uint8,uint256)' <dispute contract> <hold> <grounds> "$BOND" \
+     --account <candidate> --rpc-url $RPC
+   ```
+
+   - `<candidate>` is the Foundry keystore that holds the member's candidate account.
+   - `<grounds>` is `1` for a vendor's error or `2` for a release's bug.
+
+   The appeal reverts with `AppealTooSoon` in the hold's own second, and with `AppealClosed` after
+   7 days. Stakers then vote, as [Appeals](watcher.md#appeals) describes. Once the vote has ended
+   and the appeal is resolved as upheld, read the appeal's id and claim the bond back. Anyone may
+   send the claim, and the bond always goes to the member:
+
+   ```shell
+   APPEAL=$(cast call $BOND_APPEAL 'appealOf(address,uint256)(uint256)' <dispute contract> <hold> --rpc-url $RPC)
+   cast send $BOND_APPEAL 'claimBond(uint256)' "$APPEAL" --account <candidate> --rpc-url $RPC
+   ```
+
 **How to tell it is resolved.** The resolution shows in four ways:
 
 - `strikePaused()` prints `false`;
