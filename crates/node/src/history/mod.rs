@@ -77,7 +77,9 @@ use crate::sequencer::StreamBody;
 
 /// The name of the legacy index's SQLite file in `history.dir`. SQLite writes its `-wal` and `-shm` files beside it.
 pub const INDEX_FILE: &str = "history.sqlite";
-/// The number of commands that can wait between the log feed and the index's writer, 1,024.
+/// The number of inputs that can wait between the log feed and the index, 1,024. It bounds the legacy writer's queue
+/// of commands and the authenticated owner's input channel. It also sets the number of inputs in one of the owner's
+/// turns, and a full turn is how the owner tells that its input runs ahead of it.
 const QUEUE: usize = 1024;
 
 /// A request for one page of an account's history: the account, an optional kind filter, the exclusive `before`
@@ -140,7 +142,7 @@ enum Backend {
 struct LegacyHistory {
     writer: Writer,
     reader: Reader,
-    /// Set once the index has indexed every command that the log held at startup. Readers wait for it.
+    /// Whether the index has indexed every command that the log held at startup. Readers wait for it.
     ready: watch::Sender<bool>,
     /// The seq of the last command that the log held at startup, while the index has not yet indexed it.
     ready_at: Option<u64>,

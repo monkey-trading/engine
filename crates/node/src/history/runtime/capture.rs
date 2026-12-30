@@ -90,7 +90,7 @@ impl Actor {
         };
         match (*capture).complete(&self.cfg, &mut history, (&self.key, &self.lifecycle), &self.stopped) {
             Ok(()) => {
-                // The pair's history certificate is a signed head at the history that the pair indexed.
+                // The pair's history certificate is a signed head at the history indexed when the pair was stored.
                 let head = self.current.index.head();
                 self.certified_seq = head.last_seq();
                 self.last_certified = Some(head.root);

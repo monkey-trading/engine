@@ -131,11 +131,11 @@ pub(crate) struct Deriver {
     /// The directory of the node's daily snapshots, from which a replay starts.
     snapshots: Option<PathBuf>,
     replay: Option<Replay>,
-    /// Set when the history stops. Setting it ends a replay between two entries.
+    /// Whether the history has stopped. Setting it ends a replay between two entries.
     stop: Arc<AtomicBool>,
     /// Where each command's rows are written as the index receives them, and read once memory lacks them.
     store: Option<Arc<RowsStore>>,
-    /// Counts each replay that starts from the log's start rather than from a snapshot (`full_replays`).
+    /// The count of replays that start from the log's start rather than from a snapshot (`full_replays`).
     replays: Counter,
     /// The strikes' questions, collected from each command that the index receives.
     terms: Option<Arc<BinaryTerms>>,

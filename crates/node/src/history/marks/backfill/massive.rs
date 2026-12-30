@@ -43,6 +43,7 @@ impl Step {
 /// - the symbol is not one safe path segment
 /// - a request fails
 /// - a page leaves the vendor's origin
+/// - a page's pagination cursor is neither absent, null nor text
 /// - the series needs more than `MAX_PAGES` pages
 /// - a bar does not parse
 pub(super) async fn bars(
@@ -88,8 +89,10 @@ pub(super) async fn bars(
 
 /// Returns the bars that a page holds. A page with no `results` holds none.
 /// Error cases:
+/// - `results` is not an array
 /// - a bar lacks a field
 /// - a time or price does not parse
+/// - a bar's time is negative
 fn parse(page: &Value, kind: Kind) -> anyhow::Result<Vec<Candle>> {
     let Some(results) = page.get("results") else { return Ok(Vec::new()) };
     let rows = results.as_array().context("results is not an array")?;

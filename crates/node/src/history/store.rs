@@ -98,7 +98,7 @@ pub(super) struct Writer {
     schema: Vec<SchemaRow>,
     /// How long `write_derived` retries on a lock before it fails.
     write_wait: Duration,
-    /// Set when the history stops. Setting it ends the wait for a lock.
+    /// Whether the history has stopped. Setting it ends the wait for a lock.
     stop: Arc<AtomicBool>,
 }
 
@@ -113,7 +113,7 @@ pub(super) struct Progress {
 pub struct Reader {
     path: PathBuf,
     permits: Arc<Semaphore>,
-    /// Set once the index has indexed every command that the log held when the node started.
+    /// Whether the index has indexed every command that the log held when the node started.
     ready: watch::Receiver<bool>,
     /// The schema that `SCHEMA` creates. Every read checks the file against it.
     schema: Arc<[SchemaRow]>,

@@ -174,13 +174,16 @@ pub fn windows_between(oldest: Millis, newest: Millis, granularity_ms: Millis) -
 }
 
 /// Converts the venue's JSON into candles. The JSON holds `[time, low, high, open, close, volume]` rows, newest
-/// first, with prices as numbers or strings. A malformed row is rejected rather than guessed at.
+/// first, with prices as numbers or strings. The volume column is not read. A malformed row is rejected rather than
+/// guessed at.
 /// Error cases:
 /// - the text is not a JSON array of six-element rows
-/// - an element is neither a number nor a string
+/// - a time is not an integer
+/// - a time is negative
+/// - a time overflows milliseconds
+/// - a price is neither a number nor a string
 /// - a price does not parse
 /// - a price is outside the valid input range
-/// - a time is negative
 pub fn parse_candles(text: &str) -> anyhow::Result<Vec<Candle>> {
     let rows: Vec<Value> = serde_json::from_str(text).context("the candles are not a JSON array")?;
     rows.iter().map(candle).collect()

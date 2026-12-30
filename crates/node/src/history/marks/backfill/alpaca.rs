@@ -19,6 +19,7 @@ use crate::history::marks::backfill::vendor::{MAX_PAGES, Vendor, segment};
 /// Error cases:
 /// - the symbol is not one safe path segment
 /// - a request fails
+/// - a page's pagination cursor is neither absent, null nor text
 /// - the series needs more than `MAX_PAGES` pages
 /// - a bar does not parse
 pub(super) async fn bars(

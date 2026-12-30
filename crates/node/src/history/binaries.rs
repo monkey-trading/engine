@@ -241,7 +241,8 @@ impl BinaryTerms {
     }
 
     /// Appends `entry` to the file. A failure raises a Warning and leaves the terms in memory only. The next start
-    /// reads the log again for them.
+    /// reads the log again for them only when no later line reaches the file first. A later line binds the tag of
+    /// the last line written, so the file still verifies, and its seq moves `through` past the lost entry.
     fn append(&self, inner: &mut Inner, entry: &Line) {
         if inner.file.is_none() {
             if let Some(dir) = self.path.parent() {

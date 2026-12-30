@@ -205,7 +205,7 @@ pub struct Store {
     conn: Connection,
     path: PathBuf,
     retentions: Retentions,
-    /// Tags rows on write and verifies them on read. Its key is derived from the enclave key.
+    /// The authenticator that tags rows on write and verifies them on read. Its key is derived from the enclave key.
     mac: hmac::Hmac<sha2::Sha256>,
     /// The enclave's marks key, from which `mac` and every run key are derived. The store holds it to derive the run
     /// key of a rebuilt, reset or imported cache.

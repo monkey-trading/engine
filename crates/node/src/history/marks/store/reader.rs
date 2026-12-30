@@ -36,7 +36,7 @@ const ABOVE: &str = "SELECT bucket, open, high, low, close, provenance, prev_buc
 pub struct Reader {
     path: PathBuf,
     permits: Arc<Semaphore>,
-    /// Verifies each row's tag, under the same key that the writer derived the tag with.
+    /// The authenticator that verifies each row's tag, under the same key that the writer derived the tag with.
     mac: hmac::Hmac<sha2::Sha256>,
     /// The schema that `SCHEMA` creates. Every read checks the file against it.
     schema: Arc<[SchemaRow]>,

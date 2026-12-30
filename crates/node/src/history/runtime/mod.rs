@@ -77,7 +77,7 @@ pub(crate) enum Input {
     Stop,
     #[cfg(test)]
     Inspect(oneshot::Sender<TestState>),
-    /// Holds the owner at this input until the sender sends or is dropped. Tests use it to let the owner's input
+    /// An input at which the owner waits until the sender sends or is dropped. Tests use it to let the owner's input
     /// run ahead of it.
     #[cfg(test)]
     Pause(std::sync::mpsc::Receiver<()>),
@@ -163,9 +163,11 @@ struct Actor {
     stopped: Arc<AtomicBool>,
     lifecycle: Arc<Lifecycle>,
     last_certified: Option<crate::authenticated::Root>,
-    /// The seq of the last command in the newest signed head.
+    /// The seq of the last command in the newest head that this process signed, or whose capture it stored. It is
+    /// `None` after a start, whatever heads an earlier run signed.
     certified_seq: Option<u64>,
-    /// The seq of the last command indexed when retired versions were last collected.
+    /// The seq of the last command indexed when a collection last went idle or stopped moving the root, in this
+    /// process. It is `None` after a start.
     collected_seq: Option<u64>,
     #[cfg(test)]
     inspections: Vec<oneshot::Sender<TestState>>,
