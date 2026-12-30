@@ -24,15 +24,8 @@ At launch, the launch operator:
 - holds the stake that decides price challenges. A price challenge is the vote that judges whether
   a logged price was false. The launch operator also decides parameter votes, because only the
   members of the rotation set cast them and it controls every member;
-- holds the multisig that proposes governance changes through the timelock. The timelock is the
-  contract that delays each such change by three days at launch. Through it, the multisig installs
-  the vault's signing key, approves the release of each operator candidate, and turns rotation on
-  or off;
-- holds the guardian role, which is the same multisig. The guardian is the vault's emergency role.
-  It can pause withdrawals and distribution claims for seven days, and pause them again as soon as
-  a pause ends. It can also retire the signing key, which stops withdrawals and checkpoints until
-  the timelock installs another key, and claims until that key's first checkpoint settles. Both
-  act with no delay;
+- holds the multisig that proposes changes through the timelock and acts as the vault's guardian.
+  [The next section](#what-the-multisig-can-do) lists its powers;
 - runs the project's watchers, on infrastructure that is separate from the operators'. A watcher is
   a separate process that replays the published log and checks every checkpoint against it.
 
@@ -44,9 +37,9 @@ posting of the latest checkpoint whose challenge window has passed, anyone can s
 exit. Each account can then claim, within 30 days, what the latest settled checkpoint proves it is
 owed.
 
-If the USDC left after the exit's refunds falls short, each trader's claim is paid the same fraction
-of its amount. Distribution claims are paid only from what is left once the traders' claims are paid
-in full.
+If the USDC left after the exit's refunds and the held deposits' principal falls short, each
+trader's claim is paid the same fraction of its amount. Distribution claims are paid only from what
+is left once the traders' claims are paid in full.
 
 The exit protects a trader when checkpoints stop. Checkpoints keep posting while withdrawals are
 paused, so a pause does not bring the exit due.
@@ -66,10 +59,34 @@ the vote. A trader who relies on the system therefore relies on the launch opera
 honestly.
 
 The proofs and the exit limit what the trading server's keys alone could do. They do not limit the
-multisig. After the timelock's three days, which is shorter than the 14-day exit period, it can
-install a signing key that signs any state root. It can also name a dispute contract of its choice,
-which can take any staker's staked MONKEY. The proofs and the exit therefore do not remove the need
-for that trust.
+multisig. The timelock's three days are shorter than the 14-day exit period, so the multisig can use
+any power in the next section before an exit could start. The proofs and the exit therefore do not
+remove the need for that trust.
+
+## What the multisig can do
+
+The multisig proposes changes through the timelock, the contract that delays each change by three
+days at launch. Through the timelock, the multisig can:
+
+- install the vault's signing key. While rotation is on, the vault accepts only the enclave that the
+  member holding the turn registered. While rotation is off, it accepts any key;
+- approve the release of each operator candidate, and delist a candidate. A delisted candidate is
+  drawn for no later turn, and it is never skipped or promoted to;
+- replace the contract that seeds the draws with one that chooses each turn's member;
+- turn rotation off. No turn is drawn after that, and the turns already drawn end within two turns.
+  The multisig can then install an operator of its choice. That operator's instructions change the
+  parameters in place of votes, within the limits and notices that
+  [the security model](security-model.md#trading-rules-and-the-operators-bounds) describes;
+- hold withdrawals paused until it lifts the pause;
+- name a dispute contract of its choice, which nothing removes. Such a contract can take any
+  staker's staked MONKEY and any member's locked self-bond. It can hold checkpoints so that no
+  withdrawal or claim is paid, and strike any signer epoch, which retires the signing key;
+- change the timelock's own delay and roles, after the delay in force.
+
+As the guardian, the multisig can act with no delay. It can pause withdrawals and distribution
+claims for seven days, and pause them again as soon as a pause ends. It can also retire the signing
+key. Retiring stops withdrawals and checkpoints until the timelock installs another key. It stops
+claims until that key's first checkpoint settles.
 
 ## The three stages
 
@@ -90,30 +107,28 @@ The system is shared when these conditions hold:
   organisations with their own keys, servers and stake.
 - At least two independent watchers are running. A watcher that is down looks the same as one that
   is quiet. This stage therefore also needs a way for a watcher to show that it is checking.
-- Stakers that the launch operator does not control hold more than half of all staked MONKEY.
+- Stakers that the launch operator does not control hold more than half of all staked and
+  unstaking MONKEY.
   Members that it does not control also hold more than a third of the rotation set's weight. The aim
   is for MONKEY emissions to widen the stake over time, as traders earn MONKEY and stake it.
 
-A price challenge is upheld when the revealed weight reaches 20% of all staked MONKEY. More than
-half of that weight must also say that the price was outside its tolerance. At this stage, stakers
-that the launch operator does not control can meet both conditions without its vote, and against it.
-While parameter votes govern, the launch operator also cannot pass one without the vote of a member
-that it does not control.
+A price challenge is upheld when the revealed weight reaches 20% of all staked and unstaking MONKEY.
+More than half of that weight must also say that the price was outside its tolerance. At this stage,
+stakers that the launch operator does not control can meet both conditions without its vote, and
+against it.
 
-While the launch operator holds the multisig, it can still act through the timelock after its delay.
-It can delist a candidate and turn rotation off. While one of its own members holds the turn, it can
-install a signing key that the member registered, and that key can sign any state root. It can also
-name a dispute contract of its choice, which can take any staker's staked MONKEY.
+A dispute contract that the multisig names can reserve their stake first. While parameter votes
+govern, the launch operator also cannot pass one without the vote of a member that it does not
+control.
 
-Once the drawn turns have ended, the multisig can also install an operator of its choice. The vault
-then accepts any signing key that the multisig installs. The installed operator's instructions
-change the parameters in place of votes, within the limits and notices that the [security
-model](security-model.md#trading-rules-and-the-operators-bounds) describes.
+While the launch operator holds the multisig, it keeps every power in the previous section. It can
+also take every turn with its own members, about three days and two turns after it delists the
+others or replaces the seed contract. A turn by a member that the launch operator does not control
+changes who is in control of the trading server only until then.
 
 A watcher that an operator does not control can prove two conflicting histories that one operator
 signed, or input counters that the contracts contradict. A checkpoint whose state root alone is
-false can be struck only once the vault names the replay dispute game. A turn by a member that the
-launch operator does not control also changes who is in control of the trading server.
+false can be struck only once the vault names the replay dispute game.
 
 ### Open
 

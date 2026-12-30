@@ -4033,8 +4033,10 @@ Known limits:
   and anyone may release what they reserved. A slash that they had not finished is lost. A dispute
   open at a move slashes nothing.
 - The timelock can name a dispute contract of its choice, and nothing removes one. Such a contract
-  can reserve any staker's stake and pending unstake that no other vote holds, and slash it to a
-  recipient of its choice.
+  can reserve any staker's stake and pending unstake that no other reservation holds, and slash it
+  to a recipient of its choice. It can also take any member's locked self-bond, hold any checkpoint
+  inside its challenge window for as long as it likes, and strike any signer epoch.
+- The timelock's own delay and roles change through the timelock, after the delay in force.
 - Reservations are exclusive. Stake that one vote reserved does not count again for another vote
   until it is released. How much of a voter's weight a vote reserves is the vote contract's rule,
   not the staking contract's.
