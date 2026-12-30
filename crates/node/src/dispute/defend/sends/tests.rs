@@ -72,7 +72,9 @@ impl Submits for Arc<Fake> {
     async fn submit(&self, _: Address, data: Vec<u8>, nonce: Option<u64>) -> anyhow::Result<B256> {
         assert!(!std::mem::replace(&mut *self.submitting.lock().unwrap(), true), "two submissions at once");
         if self.hold {
-            self.held.acquire().await.unwrap().forget();
+            // A test that gives too few permits fails here, on paused time at once, rather than hanging.
+            let permit = tokio::time::timeout(Duration::from_secs(3_600), self.held.acquire()).await;
+            permit.expect("a permit to submit within an hour").unwrap().forget();
         }
         *self.submitting.lock().unwrap() = false;
         self.submitted.lock().unwrap().push((data[0], nonce));
@@ -209,7 +211,8 @@ async fn a_nonce_forgotten_during_a_submission_is_counted_again_after_it() {
     });
     sleep(Duration::from_secs(10)).await;
     assert!(dropped.await.unwrap().is_err());
-    fake.held.add_permits(2);
+    // One submission each for the second, the third and the fourth.
+    fake.held.add_permits(3);
     second.await.unwrap().unwrap();
     send(&sends, 3, 10).await.unwrap();
     send(&sends, 4, 10).await.unwrap();
