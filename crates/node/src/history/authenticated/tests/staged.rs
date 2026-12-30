@@ -104,9 +104,9 @@ fn a_commands_private_stages_sync_once_with_its_complete_stage() {
 
 /// The index writes its new nodes in the compact form, which is the `jmt` crate's borsh encoding of a node. The first
 /// byte of that encoding is a node tag. Each value is well under one chunk. The index writes each value whole in its
-/// leaf, with a first byte of 0. The command holds 40 events, and the 32 events that identify an account give the
-/// index 32 event values. The test checks that more than 40 value rows start with 0. Those rows also include the index's list,
-/// queue item and rank records.
+/// leaf, with a first byte of 0. The command holds 40 events, and the 32 events that identify an account give the index
+/// 32 event values. The test checks that more than 40 value rows start with 0. Those rows also include the index's
+/// list, queue item and rank records.
 #[test]
 fn the_index_writes_its_nodes_compact_and_its_values_whole() {
     let (mut index, path) = fixture("compact-nodes", 1_000);

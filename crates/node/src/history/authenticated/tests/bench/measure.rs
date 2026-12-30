@@ -38,9 +38,9 @@ pub(super) struct Step {
     pub updates: usize,
     pub indexing: f64,
     pub collection: f64,
-    /// The longest single collection call, in seconds. `longest_turn` is the longest run of calls after one update,
-    /// in seconds.
+    /// The longest single collection call, in seconds.
     pub longest_call: f64,
+    /// The longest run of collection calls after one update, in seconds.
     pub longest_turn: f64,
     pub deleted: usize,
     pub reclaimed: u64,
@@ -71,7 +71,7 @@ pub(super) struct Written {
 
 impl Passes {
     /// Returns the log at `log`, to be read `count` times, or once when `count` is 0. One read of the log first
-    /// counts its commands and the span of their timestamps.
+    /// counts its commands and the span of their timestamps. Panics when the log cannot be read or holds no command.
     pub fn of(log: &Path, count: u64) -> Self {
         let (mut commands, mut first, mut last) = (0u64, None, 0);
         SegmentedLog::open(log, |entry| {
@@ -88,7 +88,7 @@ impl Passes {
     }
 
     /// Calls `visit` on every command from seq `from` on, through all the passes, until `visit` returns the error
-    /// `Stop`.
+    /// `Stop`. Panics on any other error, from `visit` or from reading the log.
     pub fn read(&self, from: u64, mut visit: impl FnMut(CommandEntry) -> anyhow::Result<()>) {
         for pass in from / self.commands..self.count {
             let (seqs, times) = (pass * self.commands, i64::try_from(pass).expect("a pass") * self.span);

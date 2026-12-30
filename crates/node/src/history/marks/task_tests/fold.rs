@@ -80,7 +80,8 @@ fn merge_fold(store: &RefCell<Store>, samples: &[MarkSample]) {
     store.borrow_mut().observe_buckets(&buckets, newest).unwrap();
 }
 
-/// Checks that every bucket of market 1 at every resolution is the same in both caches.
+/// Checks that every bucket of market 1 at every resolution is the same in both caches. It also fails when recovery
+/// derived no bucket at some resolution, so two empty caches never pass.
 async fn assert_same(store: &RefCell<Store>, recovered: &Store, case: &str) {
     let reader = store.borrow().reader();
     for resolution in Resolution::ALL {
