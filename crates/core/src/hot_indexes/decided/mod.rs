@@ -5,13 +5,19 @@
 //! when every account given in part has its entries there decided. An entry is decided when the witness gives it or
 //! proves it absent.
 //!
-//! Apart from the two reads below, a query of an index is a read whose result depends on which accounts the index holds
-//! at one market. Only a read in a micro-step can be a query. A read made only in the live path, which runs every unit
-//! of a command in one call, is no query. A read made only in protocol versions up to `V115` is no query either,
-//! because `Witness::step` rejects a unit under those versions. Each query first calls `Engine::require_decided` for
-//! its market. The call ends the step with `Missing::IndexUndecided` while an account given in part has an entry
-//! undecided there. A witness builder's trial records the market instead, and the witness it then builds decides every
-//! account's entries there.
+//! A query of an index is a read whose result depends on which accounts the index holds at one market. Only a read that
+//! `Witness::step` can make is a query, and the two reads below are not queries either. `Witness::step` never makes
+//! three kinds of read:
+//!
+//! - a read made only in the live path. The live path runs every unit of a command in one call, and no witness's step
+//!   runs it.
+//! - a read made only in protocol versions up to `V115`, since `Witness::step` rejects a unit under those versions.
+//! - a read that a witness's step skips, such as the horizon bound. `open_guard` and `keep_boundary` skip it when the
+//!   step is given a root, as every witness's step is (`machine::horizon`).
+//!
+//! Each query first calls `Engine::require_decided` for its market. The call ends the step with
+//! `Missing::IndexUndecided` while an account given in part has an entry undecided there. A witness builder's trial
+//! records the market instead, and the witness it then builds decides every account's entries there.
 //!
 //! The two reads that are not queries make no such call. The first is the walk of every account that holds a position
 //! (`Engine::next_holder`). The walk visits each such account in account order. It reads every market's holders, and

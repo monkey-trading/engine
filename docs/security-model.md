@@ -2652,8 +2652,8 @@ account given in part has its entries there given or proven absent.
 
 Apart from the two reads below, a query is a read whose result depends on which accounts one of
 these indexes holds at one market. Only a read in a step can be a query. Before each query, the step
-checks every account given in part. If any of them may hold an entry at that market that the witness
-left out, the step ends with no claim.
+checks every account given in part. If the witness may have left out an entry of any of them at the
+query's market, the step ends with no claim.
 
 The two reads that are not queries make no such check. The first processes every account with a
 position, in account order. It reads every market's holders, and also visits each account that has

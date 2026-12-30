@@ -421,7 +421,7 @@ an index: load only the rule whose hint matches the current action.
   orders whole or only those read, and its pending markouts only those read by place, its count leaf counting the rest
   (`account/held.rs`, `witness/entries.rs`, `hot_indexes/decided/`, `Engine::markouts_left`; a read of one left out, or
   a fill's match against the account's markouts, ends the step, `Missing::AccountEntry` or `Missing::Orders`; a query
-  of an index ends the step with `Missing::IndexUndecided` when an account given in part has an entry undecided at the
+  of an index built from the accounts given ends the step with `Missing::IndexUndecided` when an account given in part has an entry undecided at the
   query's market; the builder finds them by a
   trial step on a witness giving every account whole, which records each such read in place of ending, and gives what
   it records, `account::Probe`, `Builder::prove`, `Keep::decided`; `Engine::holds_bets` tells whether a market's position leaf holds a bet or a position), the markets a unit reads with their markout-spread leaves, the remaining state naming the rest, a read of one left out ending the step
