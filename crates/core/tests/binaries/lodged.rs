@@ -12,11 +12,11 @@ use super::trading::buy;
 use super::*;
 use chrono::{TimeZone, Utc};
 use common::spreads::tenths;
-use common::witness::{Unit, copy, prove_log, quiet_missing};
+use common::witness::{Proved, Unit, copy, prove_command, prove_log, quiet_missing};
 use common::{ETH, f, market};
 use engine_core::Engine;
 use engine_core::benchmark::{BenchmarkBatch, BenchmarkRate};
-use engine_core::machine::{CommandInput, Continuation};
+use engine_core::machine::{CommandInput, Continuation, Horizon};
 use engine_core::market::{ListedSource, MarketSpec};
 use engine_core::merkle::{Lodging, globals_key};
 use engine_core::options::{OptionConfig, OptionKind, OptionSpec, SurfaceChange};
@@ -65,6 +65,27 @@ fn every_unit_proves_from_a_witness_that_gives_exactly_the_parts_it_reads() {
     assert!(proved.sparse > 20, "{proved:?}");
     assert!(notice_left > proved.sparse / 2, "most units leave the pending notice out: {notice_left} of {proved:?}");
     assert!(ended > 10, "{ended} parts given, each ending the step when left out");
+}
+
+#[test]
+fn a_unit_that_keeps_a_restore_point_is_given_only_the_parts_it_reads() {
+    let h = session();
+    let (last, before) = h.log.split_last().expect("a command");
+    // The guard falls at the first unit, so the price's first unit keeps the engine's state at INIT.
+    let horizon = Horizon { units: 17, reserve: 16 };
+    let replay = || {
+        let mut engine = Engine::new();
+        before.iter().for_each(|sequenced| drop(engine.apply(sequenced).expect("in sequence")));
+        engine.set_horizon(horizon);
+        engine
+    };
+    let (mut lead, mut whole, mut proved) = (replay(), replay(), Proved::default());
+    let mut left = Vec::new();
+    prove_command(&mut lead, &mut whole, last, false, &mut proved, &mut |unit| {
+        left.push(unit.witness.lodged_left().contains(&Lodging::ParamsNotice));
+    });
+    assert!(proved.sparse >= 2, "{proved:?}");
+    assert!(left.iter().all(|out| *out), "every unit leaves the pending notice out: {left:?}");
 }
 
 #[test]
