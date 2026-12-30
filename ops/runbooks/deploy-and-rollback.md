@@ -1116,24 +1116,33 @@ Run the commands from `contracts/` in a checkout of the release's commit.
    Set `VOTE` to the address that the command prints, which must be the planned one.
    `cast call $VOTE 'schedule()(address)' --rpc-url $RPC` prints `$SCHEDULE`.
 
-6. **Deploy the fault proof** on Arbitrum, naming the vault.
+6. **Deploy the fault proof** on Arbitrum, naming the vault and the `[bond_burn]` share.
+
+   The share is the part of a slashed self-bond that the fault proof burns. A proven fault pays the
+   prover only the rest. The share is 5,000 basis points, which is half. Nothing changes the share
+   once the contract is deployed.
 
    **Changes the live system.** The owner must approve the deployment.
 
    ```shell
-   forge create src/FaultProof.sol:FaultProof --rpc-url $RPC --account <deployer> --broadcast --constructor-args $VAULT
+   forge create src/FaultProof.sol:FaultProof --rpc-url $RPC --account <deployer> --broadcast \
+     --constructor-args $VAULT 5000
    ```
 
-   The address that the command prints must be the planned `FAULT_PROOF`, which the vault named as a
-   dispute contract when it deployed. Check that the vault answers for it:
+   The constructor reverts with `InvalidBondBurn` for a share of 0 or of 10,000 basis points or
+   more. The address that the command prints must be the planned `FAULT_PROOF`, which the vault
+   named as a dispute contract when it deployed. Check that the vault answers for the fault proof,
+   and that the fault proof burns the share:
 
    ```shell
    cast call $VAULT 'isDisputeContract(address)(bool)' $FAULT_PROOF --rpc-url $RPC
+   cast call $FAULT_PROOF 'bondBurnBps()(uint16)' --rpc-url $RPC
    ```
 
-   The command prints `true`. **If the fault proof is at another address, the vault does not name
-   it. Deploy the vault, and every contract that names the vault, again.** The vault's list is fixed
-   at deployment. A dispute contract can be added to it only through the timelock, as follows.
+   The commands print `true` and `5000`. **If the fault proof is at another address, the vault does
+   not name it. Deploy the vault, and every contract that names the vault, again.** The vault's list
+   is fixed at deployment. A dispute contract can be added to it only through the timelock, as
+   follows.
 
    To name another dispute contract later, the timelock calls `addDisputeContract(address)` on the
    vault's checkpoint store. The address must have code, and nothing removes a dispute contract once
@@ -1169,7 +1178,8 @@ Run the commands from `contracts/` in a checkout of the release's commit.
    cast call $VAULT 'isDisputeContract(address)(bool)' $NEW_DISPUTE --rpc-url $RPC
    ```
 
-7. **Deploy the input proof** on Arbitrum, naming the vault and the `[input_proof]` allowed lag.
+7. **Deploy the input proof** on Arbitrum, naming the vault, the `[input_proof]` allowed lag and the
+   `[bond_burn]` share.
 
    The input proof strikes a checkpoint whose counts of the chain events that the trading server
    mirrors disagree with the contracts that emitted them. It also strikes a checkpoint that leaves
@@ -1177,25 +1187,30 @@ Run the commands from `contracts/` in a checkout of the release's commit.
    allowed lag is 43,200 seconds, which is 12 hours, and the owner has still to confirm it. Nothing
    changes the lag once the contract is deployed.
 
+   The input proof burns the same share of a slashed self-bond as the fault proof.
+
    **Changes the live system.** The owner must approve the deployment.
 
    ```shell
-   forge create src/InputProof.sol:InputProof --rpc-url $RPC --account <deployer> --broadcast --constructor-args $VAULT 43200
+   forge create src/InputProof.sol:InputProof --rpc-url $RPC --account <deployer> --broadcast \
+     --constructor-args $VAULT 43200 5000
    ```
 
    The constructor reverts with `InvalidAllowedLag` for a lag under 3,600 seconds, an hour, or over
-   604,800 seconds, 7 days. The address that the command prints must be the planned `INPUT_PROOF`,
+   604,800 seconds, 7 days. It reverts with `InvalidBondBurn` for a share of 0 or of 10,000 basis
+   points or more. The address that the command prints must be the planned `INPUT_PROOF`,
    which the vault named as a dispute contract when it deployed. Check it:
 
    ```shell
    cast call $VAULT 'isDisputeContract(address)(bool)' $INPUT_PROOF --rpc-url $RPC
    cast call $INPUT_PROOF 'vault()(address)' --rpc-url $RPC
    cast call $INPUT_PROOF 'allowedLag()(uint64)' --rpc-url $RPC
+   cast call $INPUT_PROOF 'bondBurnBps()(uint16)' --rpc-url $RPC
    ```
 
-   The commands print `true`, `$VAULT` and `43200`. **If the input proof is at another address, the
-   vault does not name it, and its proofs strike nothing.** Act as step 6 says for a fault proof at
-   another address.
+   The commands print `true`, `$VAULT`, `43200` and `5000`. **If the input proof is at another
+   address, the vault does not name it, and its proofs strike nothing.** Act as step 6 says for a
+   fault proof at another address.
 
    The trading server reads the allowed lag from the contract that `checkpoints.input_proof` names,
    at each start. It does not start on an input proof over another vault. Once running, it holds
@@ -1377,16 +1392,19 @@ cast call $HOLDS 'store()(address)' --rpc-url $RPC
 ```
 
 The commands print `$HOLDS` and `$STORE`. Once the bond escrow is deployed, deploy the availability
-contract. Its arguments are, in order: `$VAULT`; `$BOND_ESCROW`; and the `[availability]` values
-`deadline`, in seconds, and `gas_rate`, in USDC base units per byte.
+contract. Its arguments are, in order: `$VAULT`; `$BOND_ESCROW`; the `[availability]` values
+`deadline`, in seconds, and `gas_rate`, in USDC base units per byte; and the `[bond_burn]` share, in
+basis points. The replay dispute game burns this contract's share too.
 
 ```shell
-forge create src/Availability.sol:Availability --rpc-url $RPC --account <deployer> --broadcast --constructor-args $VAULT $BOND_ESCROW 7200 64
+forge create src/Availability.sol:Availability --rpc-url $RPC --account <deployer> --broadcast \
+  --constructor-args $VAULT $BOND_ESCROW 7200 64 5000
 ```
 
 The constructor reverts in these cases:
 
 - `InvalidDeadline`, for a deadline under 60 seconds or over 604,800 (7 days);
+- `InvalidBondBurn`, for a share of 0 or of 10,000 basis points or more;
 - `WrongVault`, when the escrow names another vault or another token;
 - `NoHolds`, when the vault's store names no holds.
 
@@ -1399,9 +1417,10 @@ cast call $AVAILABILITY 'holds()(address)' --rpc-url $RPC
 cast call $AVAILABILITY 'escrow()(address)' --rpc-url $RPC
 cast call $AVAILABILITY 'deadline()(uint64)' --rpc-url $RPC
 cast call $AVAILABILITY 'gasRate()(uint256)' --rpc-url $RPC
+cast call $AVAILABILITY 'bondBurnBps()(uint16)' --rpc-url $RPC
 ```
 
-The commands print `true`, `$HOLDS`, `$BOND_ESCROW`, and the deadline and gas rate of
+The commands print `true`, `$HOLDS`, `$BOND_ESCROW`, and the deadline, gas rate and share of
 [production-deployment.toml](production-deployment.toml). **If either contract is at another
 address, deploy the launch vault again:** the vault's terms and its list of dispute contracts are
 fixed at deployment.
@@ -1432,12 +1451,15 @@ planned before the vault deploys, and the contract must deploy at it. Its argume
 3. the terms, `(commit,reveal,quorum_bps,slash_bps)`;
 4. the bounds of the rule, `(min_window,max_window,max_tolerance_bps)`;
 5. the first rule, `(window,[tolerance_bps])`, with the tolerances in the engine's asset class
-   order.
+   order;
+6. the `[bond_burn]` share, in basis points.
 
 Run the command from `contracts/` in a checkout of the release's commit:
 
 ```shell
-forge create src/PriceVote.sol:PriceVote --rpc-url $RPC --account <deployer> --broadcast --constructor-args $VAULT $BOND_ESCROW "(43200,43200,2000,1000)" "(1,300,500)" "(30,[5,10,10,10,10,10,10,15])"
+forge create src/PriceVote.sol:PriceVote --rpc-url $RPC --account <deployer> --broadcast \
+  --constructor-args $VAULT $BOND_ESCROW "(43200,43200,2000,1000)" "(1,300,500)" \
+  "(30,[5,10,10,10,10,10,10,15])" 5000
 ```
 
 The constructor reverts in these cases:
@@ -1446,6 +1468,7 @@ The constructor reverts in these cases:
   (7 days);
 - `InvalidQuorum`, for a quorum of 0 or over 10,000 basis points;
 - `InvalidSlash`, for a slash under 100 or over 5,000 basis points;
+- `InvalidBondBurn`, for a share of 0 or of 10,000 basis points or more;
 - `InvalidWindowBounds`, `InvalidToleranceBound`, `InvalidWindow` or `InvalidTolerance`, for a rule
   or bounds outside the contract's limits;
 - `WrongVault`, when the escrow names another vault or another token;
@@ -1459,9 +1482,10 @@ cast call $VAULT 'isDisputeContract(address)(bool)' $PRICE_VOTE --rpc-url $RPC
 cast call $PRICE_VOTE 'escrow()(address)' --rpc-url $RPC
 cast call $PRICE_VOTE 'terms()((uint64,uint64,uint16,uint16))' --rpc-url $RPC
 cast call $PRICE_VOTE 'rulesOf(uint256)((uint32,uint16[8]))' 1 --rpc-url $RPC
+cast call $PRICE_VOTE 'bondBurnBps()(uint16)' --rpc-url $RPC
 ```
 
-The commands print `true`, `$BOND_ESCROW`, and the terms and first rule of
+The commands print `true`, `$BOND_ESCROW`, and the terms, first rule and share of
 [production-deployment.toml](production-deployment.toml). **If the contract is at another address,
 deploy the launch vault again.** The vault's dispute contracts are set when it deploys. Only the
 timelock can add one later, after its delay.
@@ -1553,12 +1577,14 @@ cast call $REPLAY_DISPUTE 'proofWindow()(uint64)' --rpc-url $RPC
 cast call $REPLAY_DISPUTE 'sessionTime()(uint64)' --rpc-url $RPC
 cast call $REPLAY_DISPUTE 'maxListWeight()(uint64)' --rpc-url $RPC
 cast call $REPLAY_DISPUTE 'horizonLevels()(uint8)' --rpc-url $RPC
+cast call $REPLAY_DISPUTE 'bondBurnBps()(uint16)' --rpc-url $RPC
 cast call $VAULT 'isDisputeContract(address)(bool)' $REPLAY_DISPUTE --rpc-url $RPC
 ```
 
 The commands print `$REPLAY_EXTENSION`, `$BOND_ESCROW` and `$AVAILABILITY`. They then print the
-genesis root, the three times, the list weight and the horizon of
-[production-deployment.toml](production-deployment.toml), then `false`. **If any differs, deploy
+genesis root, the three times, the list weight, the horizon and the share of
+[production-deployment.toml](production-deployment.toml), then `false`. The game takes the share
+from the availability contract. **If any differs, deploy
 the extension and the game again.** Nothing refers to either until the timelock names the game.
 
 ## Name the replay dispute game

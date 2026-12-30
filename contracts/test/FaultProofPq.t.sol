@@ -6,6 +6,7 @@ import {LogHeads} from "../src/LogHeads.sol";
 import {PqVerifier} from "../src/PqVerifier.sol";
 import {LivenessTest} from "./helpers/LivenessTest.sol";
 import {encodingPqVerifier, MockPqVerifier, pqSign} from "./mocks/MockPqVerifier.sol";
+import {BOND_BURN_BPS} from "./helpers/BondBurnTerms.sol";
 
 /// `FaultProof.prove` takes both halves of both heads: ECDSA under the epoch's signer over each head bound to its
 /// ML-DSA half, checked first, and ML-DSA-65 under the epoch's PQ key, through the vault's verifier, here a stand-in
@@ -20,7 +21,7 @@ contract FaultProofPqTest is LivenessTest {
 
     function setUp() public {
         _deployLiveness();
-        faults = new FaultProof(vault);
+        faults = new FaultProof(vault, BOND_BURN_BPS);
         _startTurn();
         _checkPq();
         _beat();

@@ -10,6 +10,7 @@ import {GovernanceTest} from "./helpers/GovernanceTest.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {checkpointTerms} from "./helpers/CheckpointSigning.sol";
 import {Vaults} from "./helpers/Vaults.sol";
+import {BOND_BURN_BPS} from "./helpers/BondBurnTerms.sol";
 
 /// `test/fixtures/signed-answer-v2.json` is the vector the trading server's signer and `FaultProof` share: a v2 signed
 /// answer, a v2 stream frame at a chain point and one between chain points, each naming the epoch, seq, turn and
@@ -45,7 +46,7 @@ contract SignedAnswerVectorTest is MlDsa65Harness, GovernanceTest {
         assertEq(keyId, vm.parseJsonBytes32(vector, ".pqKeyId"), "the key id is keccak256 of the key");
         address vaultAddress = vm.parseJsonAddress(vector, ".vault");
         // The fault proofs name the vault at the vector's address, which names them among its dispute contracts.
-        faults = new FaultProof(Vault(vaultAddress));
+        faults = new FaultProof(Vault(vaultAddress), BOND_BURN_BPS);
         address[] memory disputes = new address[](1);
         disputes[0] = address(faults);
         vm.setNonce(vaultAddress, 1);

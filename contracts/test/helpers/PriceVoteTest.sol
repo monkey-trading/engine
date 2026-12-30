@@ -15,6 +15,7 @@ import {MockUSDC} from "../mocks/MockUSDC.sol";
 import {checkpointTerms, postNextCheckpoint} from "./CheckpointSigning.sol";
 import {RegistryTest} from "./RegistryTest.sol";
 import {Vaults} from "./Vaults.sol";
+import {BOND_BURN_BPS} from "./BondBurnTerms.sol";
 
 /// @notice A vault naming its holds, a price vote over a bond escrow at the interim values and a second dispute contract
 /// the tests act as, and the registry following the vault, whose staking contract weighs four stakers' votes, 40:30:20:10.
@@ -64,7 +65,7 @@ abstract contract PriceVoteTest is RegistryTest {
         escrow =
             new BondEscrow(usdc, address(vault), 5_000e6, PRICE_BOND, 25_000e6, INCONCLUSIVE_FORFEIT_BPS, 8, 30 days);
         vm.prank(voteDeployer);
-        priceVote = new PriceVote(vault, escrow, _terms(), _bounds(), _rules());
+        priceVote = new PriceVote(vault, escrow, _terms(), _bounds(), _rules(), BOND_BURN_BPS);
         _followVault();
         _govern(address(vault), abi.encodeCall(Vault.setRegistry, (address(registry))));
         _stake(ann, 40_000e18);
@@ -218,7 +219,7 @@ abstract contract PriceVoteTest is RegistryTest {
         vm.startPrank(deployer);
         new CheckpointHolds(other);
         BondEscrow otherEscrow = new BondEscrow(usdc, address(other), PRICE_BOND, PRICE_BOND, PRICE_BOND, 2_000, 8, 1);
-        bare = new PriceVote(other, otherEscrow, _terms(), _bounds(), _rules());
+        bare = new PriceVote(other, otherEscrow, _terms(), _bounds(), _rules(), BOND_BURN_BPS);
         vm.stopPrank();
         require(address(bare) == disputes[0], "the bare vote is named");
         seq = 10;
@@ -231,7 +232,7 @@ abstract contract PriceVoteTest is RegistryTest {
     /// so a vote resolves inside its checkpoint's window; the challenger approves it.
     function _shortVote() internal returns (PriceVote short) {
         PriceVote.Terms memory terms = PriceVote.Terms(1 minutes, 1 minutes, VOTE_QUORUM_BPS, SLASH_BPS);
-        short = new PriceVote(vault, escrow, terms, _bounds(), _rules());
+        short = new PriceVote(vault, escrow, terms, _bounds(), _rules(), BOND_BURN_BPS);
         _govern(address(store), abi.encodeCall(CheckpointStore.addDisputeContract, (address(short))));
         vm.prank(challenger);
         usdc.approve(address(short), type(uint256).max);

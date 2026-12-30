@@ -3156,8 +3156,9 @@ checkpoint's sequence number or holds it with another points root.
 - If no publication stands by the deadline, anyone can strike the checkpoint. The strike refuses the
   held checkpoint, every later checkpoint and its epoch's other checkpoints that are not settled. It
   retires the signing key, pauses payments and promotes the next member, as
-  [Fault proofs](#fault-proofs) describes. The challenger's bond is returned, and the named member's
-  whole self-bond is slashed to the challenger.
+  [Fault proofs](#fault-proofs) describes. The challenger's bond is returned.
+- The strike also slashes the named member's whole self-bond. Half of the slashed bond is burned,
+  and the challenger is paid the rest.
 - A publication that stands with an entry whose framing fails strikes the checkpoint at once, with
   the same outcome.
 - If another dispute strikes the challenged checkpoint first, the challenge closes. Anyone can close
@@ -3248,8 +3249,9 @@ Known limits:
   launch.
 - A member that will not publish can challenge its own ranges first, from another address. Only one
   challenge of a range is open at a time, so no watcher can challenge them. The strike at the
-  deadline then slashes the member's self-bond to the member's own address, and no watcher is paid.
-  The member still loses its qualification until it bonds again.
+  deadline then slashes the member's self-bond and burns half of it. The member's own address is
+  paid the other half, and no watcher is paid. The member loses half its bond for certain, and its
+  qualification until it bonds again.
 - Inside a gap, each instruction is checked by its enclave seal, and the checkpoints after the gap
   commit to all of them. The ML-DSA seals and MACs that the gap lacks cannot be checked. The next
   ML-DSA seal after the gap still covers every instruction before it.
@@ -3369,8 +3371,9 @@ challenge's role.
 **The outcome.**
 
 - **Upheld.** The checkpoint's signing key's epoch is struck as [Fault proofs](#fault-proofs)
-  describes. Payments pause and the next member is promoted. The challenger's bond is returned, and
-  the challenger takes the whole self-bond of the member the checkpoint names.
+  describes. Payments pause and the next member is promoted. The challenger's bond is returned. The
+  member the checkpoint names loses its whole self-bond. Half of it is burned, and the challenger
+  takes the rest.
 - **Rejected.** The hold ends. The voters who answered inside share the bond.
 - **Inconclusive with quorum.** The hold ends and the bond comes back less 20%. Every voter who
   revealed shares the 20%.
@@ -3420,9 +3423,10 @@ nothing, since the voters decide.
 - A vote without quorum leaves the silent voters' slashed MONKEY in the `PriceVote` contract for
   good.
 - A member knows which quote it forged, so it can challenge that quote first. An upheld vote then
-  strikes its epoch and ends its turn, but pays its self-bond back to it as the challenger.
-  [Availability challenges](#holds-and-availability-challenges) and [fault proofs](#fault-proofs)
-  pay the self-bond back in the same way.
+  strikes its epoch and ends its turn. It burns half of the member's self-bond and pays the member
+  only the other half, as the challenger. A self-reported fault therefore costs the member half its
+  bond. [Availability challenges](#holds-and-availability-challenges),
+  [fault proofs](#fault-proofs) and the replay dispute game burn the same half.
 
 ## The replay dispute game
 
@@ -3592,7 +3596,8 @@ The bonds of each game are paid as follows:
   chain measures what a proof costs to make.
 - The reserved defence posted no bond, so it pays, takes back and forfeits none of its own.
 - When the challenger wins every game, the checkpoint's signing epoch is struck and the challenger's
-  bond returns. The member the checkpoint names loses its whole self-bond to the challenger.
+  bond returns. The member the checkpoint names loses its whole self-bond. Half of it is burned, and
+  the challenger is paid the rest. The game burns the same share as the availability contract.
 
 Another dispute can strike the checkpoint before a game ends. That game then pays out nothing. The
 challenge closes instead, and every bond and deposit returns to the side that posted it.
@@ -3982,6 +3987,10 @@ vault names no dispute contract.
 The registry qualifies a candidate by the self-bond that the staking contract locks now. A member
 slashed below the minimum self-bond therefore stops qualifying. Each slash pays the MONKEY to the
 recipient that the dispute contract names, and emits `Slashed`.
+
+The launch vault's dispute contracts slash a self-bond into themselves. Each then burns half of it
+and pays the rest to the prover or the challenger. MONKEY has no burn function. The burned half
+therefore goes to `0x000000000000000000000000000000000000dEaD`. No one holds that address's key.
 
 Under protocol version V110 and later, the engine mirrors a slash as it mirrors a completed unstake.
 The account's stake and the total fall by the slash, and the next staking period's close distributes
@@ -6278,8 +6287,9 @@ With rotation off, the next enclave's `--new-key` start cuts its copy to the vau
 latest checkpoint in the same way. The trading server reissues unpaid approvals under the new epoch,
 and a nonce paid before the strike stays paid.
 
-**What pays.** A proof pays only if both of its artefacts carry both signatures. The proof then pays
-the whole self-bond of the member that the artefacts' turn assignments name. A checkpoint or a v2
+**What pays.** A proof pays only if both of its artefacts carry both signatures. The proof then
+slashes the whole self-bond of the member that the artefacts' turn assignments name. Half of the
+bond is burned, and the rest is the reward. A checkpoint or a v2
 head signs its turn and its position in that turn, and the schedule's assignment at that place names
 one member.
 
@@ -6294,7 +6304,7 @@ name two different members.
 
 The prover first calls `FaultProof.commit` with a commitment to both artefacts and a recipient. The
 prover then calls `strike` from a later block. The first such proof of an epoch slashes the member's
-self-bond into `FaultProof` as the epoch's reward.
+self-bond into `FaultProof`. `FaultProof` burns half of it and keeps the rest as the epoch's reward.
 
 A later proof that names the same member takes the reward over when its recipient's commitment is
 earlier than the commitment of the reward's current recipient. The reward stays open to such proofs
@@ -6355,18 +6365,19 @@ Known limits:
 - Whoever holds a signing key can therefore stop payments until the next signing key takes over.
 - Whoever holds an epoch's key chooses which member a proof names, among the members that held
   office under the epoch. The key holder can therefore direct a slash at any of those members. By
-  committing to its own proof first, the key holder is also paid that member's bond.
+  committing to its own proof first, the key holder is also paid the half of that member's bond that
+  is not burned.
 - Directing a slash needs a key outside an honest enclave, and that key can already sign checkpoints
   and withdrawals.
 - A second member may also have held office under the same epoch. The holder of the epoch's key can
   then void the slash, by making the two artefacts name the two different members.
 - A member that holds its own epoch's key can commit to a proof against itself before it forges
-  anything. Its commitment is then the earliest, so the reward pays its own self-bond back to it.
-  The watcher who found the fault is paid nothing.
-- The whole slashed bond goes to the earliest committed prover, whoever that prover is. A member
-  paid its own bond back still stops qualifying as a candidate until it bonds again, because the
-  registry qualifies a candidate by its locked self-bond. The slash itself costs that member
-  nothing.
+  anything. Its commitment is then the earliest, so the reward pays it the half of its self-bond
+  that is not burned. The watcher who found the fault is paid nothing.
+- Half of every slashed self-bond is burned, whoever proves the fault. The rest goes to the earliest
+  committed prover, whoever that prover is. A self-reported fault therefore costs the member half
+  its bond for certain. A member paid its own half back also stops qualifying as a candidate until
+  it bonds again, because the registry qualifies a candidate by its locked self-bond.
 - An assignment names a member under an epoch only through a head of that epoch which binds the
   assignment and reached `LogHeads` while the assignment was current. Without such a head, no proof
   under the epoch names the member, even if the member signed two histories under it.
@@ -6462,9 +6473,9 @@ The allowed lag is fixed when `InputProof` is deployed. An old count with its tr
 The third proof limits how far behind a checkpoint may report.
 
 A valid proof strikes the epoch of the checkpoint's signing key, as an equivocation proof does. See
-[fault proofs](#fault-proofs) for what a strike does. The proof also pays a reward. The reward is the self-bond of
-the member that the checkpoint's turn names, if that member held office under the epoch. The reward goes to the
-earliest prover that committed to a proof in an earlier block.
+[fault proofs](#fault-proofs) for what a strike does. The proof also slashes the self-bond of the member that the
+checkpoint's turn names, if that member held office under the epoch. `InputProof` burns half of the bond and pays the
+rest as a reward. The reward goes to the earliest prover that committed to a proof in an earlier block.
 
 A strike rejects every checkpoint of the epoch that is still inside its challenge window. A prover's proof must
 still be able to read the checkpoints it names after another proof has struck them. Anyone can therefore ask
@@ -6561,8 +6572,8 @@ Known limits:
 - A proof can be submitted after the checkpoint's challenge window has passed. It then strikes the epoch, as a late
   equivocation proof does, but rejects no checkpoint.
 - The reward shares the limits that [fault proofs](#fault-proofs) list. A member that holds its own epoch's signing
-  key can commit to a proof against itself before it signs a false checkpoint. The reward then pays its self-bond
-  back to it.
+  key can commit to a proof against itself before it signs a false checkpoint. The reward then pays it back the half
+  of its self-bond that is not burned.
 - A hold that lasts past a turn's take window keeps the turn's member from taking over. The turn then passes to the
   next member and, failing that, to a promotion. A promotion drops the commands logged since the last checkpoint the
   vault accepted. A hold lasts that long only while the trading server cannot sign a checkpoint that no proof could

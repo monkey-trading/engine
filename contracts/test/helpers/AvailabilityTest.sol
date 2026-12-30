@@ -21,6 +21,7 @@ import {
 import {RangeBuilder} from "./RangeBuilder.sol";
 import {TreeBuilder} from "./TreeBuilder.sol";
 import {Vaults} from "./Vaults.sol";
+import {BOND_BURN_BPS} from "./BondBurnTerms.sol";
 
 /// @notice A vault naming its holds, an availability contract over a bond escrow at the interim values and a second
 /// dispute contract the tests act as, and a log of tick commands whose prefixes and points the checkpoints commit.
@@ -84,7 +85,7 @@ abstract contract AvailabilityTest is GovernanceTest {
         );
         holds = new CheckpointHolds(vault);
         escrow = new BondEscrow(usdc, address(vault), BOND, 25_000e6, 25_000e6, 2_000, 8, 30 days);
-        availability = new Availability(vault, escrow, DEADLINE, GAS_RATE);
+        availability = new Availability(vault, escrow, DEADLINE, GAS_RATE, BOND_BURN_BPS);
         require(address(availability) == predictedAvailability, "the availability contract is named");
         store = vault.checkpointStore();
         usdc.mint(address(vault), 1_000_000e6);

@@ -14,9 +14,10 @@
 //!    rests on epoch 1, in epoch 3; it pays nothing, and a withdrawal against the forged checkpoint finds none (the
 //!    node stopped posting on `checkpoint_conflict` when the forged checkpoint landed, as a node does);
 //! 4. the signed checkpoint against a v2 head of the node's real prefix at the seq, both hybrid, names the member
-//!    epoch 2's assignment bound: a copier sending the proof in the block after its prover's commitment, committed in
-//!    that block, claims nothing, the prover's claim slashes the member's whole self-bond into the epoch's reward, and
-//!    a later proof of the epoch, or the copier's from a later block, takes nothing over;
+//!    epoch 2's assignment bound. A copier sending the proof in the block after its prover's commitment, committed in
+//!    that block, claims nothing. The prover's claim slashes the member's whole self-bond. The fault proof burns half
+//!    of the bond and keeps the rest as the epoch's reward. A later proof of the epoch, or the copier's from a later
+//!    block, takes nothing over;
 //! 5. the node resumes under epoch 3's key from the vault's checkpoint, cut back by its takeover start's cut, recording
 //!    the rollback before any other command, every market in its pre-open window and the notice naming the rollback;
 //! 6. the paid withdrawal is not paid again;
@@ -44,7 +45,7 @@ use engine_core::types::{AccountId, Millis};
 use k256::ecdsa::SigningKey;
 use serde_json::json;
 
-use super::super::chain::Chain;
+use super::super::chain::{BOND_BURN_BPS, Chain};
 use super::super::monkey;
 use super::super::node::Node;
 use super::heads::{abi, enclave_head, heads_rpc};
@@ -67,6 +68,8 @@ const WINDOW_SECS: u64 = 3_600;
 const STOLEN_UNITS: u64 = 50_000_000_000;
 /// The members' names, by index.
 const NAMES: [&str; 3] = ["A", "B", "C"];
+/// The address the dispute contracts send the burned share of a slashed self-bond to (`BondBurn.BURN_ADDRESS`).
+const BURN_ADDRESS: Address = alloy::primitives::address!("000000000000000000000000000000000000dEaD");
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires Anvil and compiled contracts; scripts/dev-operator-faults.sh runs it"]
@@ -229,7 +232,10 @@ async fn dev_scenario_an_equivocating_signer_is_struck_and_the_next_member_resum
     assert!(chain.view(chain.monkey, balanceOfCall { account: copier_to }).await.is_zero());
     let proven = event::<EquivocationProven>(&receipts[2]);
     assert_eq!((proven.member, proven.recipient, proven.taken), (members.accounts[x], prover_to, bond));
-    assert_eq!(chain.view(chain.monkey, balanceOfCall { account: fault_proof }).await, bond, "held as the reward");
+    let reward = reward_of(bond);
+    assert_eq!(chain.view(chain.monkey, balanceOfCall { account: fault_proof }).await, reward, "held as the reward");
+    let burned = chain.view(chain.monkey, balanceOfCall { account: BURN_ADDRESS }).await;
+    assert_eq!(burned, bond - reward, "the deployment's share of the bond burned");
     assert!(chain.view(chain.staking, lockedBondCall { candidate: members.accounts[x] }).await.is_zero());
     let (late, late_to) = (chain.impersonated("a later prover").await, recipient("the later prover's recipient"));
     let receipt = prove(&chain, late, (&a, &b), late_to).await;
@@ -239,7 +245,8 @@ async fn dev_scenario_an_equivocating_signer_is_struck_and_the_next_member_resum
     assert!(event::<EquivocationProven>(&again).recipient.is_zero(), "the copier's commitment is the later");
     println!(
         "PASS: the hybrid proof named {}: the copier ahead of it claimed nothing, the prover's claim slashed the whole \
-         {BOND} MONKEY self-bond into epoch 2's reward, and neither a later proof nor the copier's took it over",
+         {BOND} MONKEY self-bond, burned half and kept the rest as epoch 2's reward, and neither a later proof nor the \
+         copier's took it over",
         NAMES[x]
     );
 
@@ -301,11 +308,11 @@ async fn dev_scenario_an_equivocating_signer_is_struck_and_the_next_member_resum
     assert!(!chain.view(store, strikePausedCall {}).await, "past its window the pause lifts");
     let settled = artefacts::send(&chain, chain.accounts[6], fault_proof, settleCall { epoch: 2 }.abi_encode()).await;
     assert!(settled.status());
-    assert_eq!(chain.view(chain.monkey, balanceOfCall { account: prover_to }).await, bond);
+    assert_eq!(chain.view(chain.monkey, balanceOfCall { account: prover_to }).await, reward_of(bond));
     assert!(chain.view(chain.monkey, balanceOfCall { account: copier_to }).await.is_zero());
     println!(
         "PASS: payments stayed paused until epoch 3's first checkpoint, {posted_at}, passed its window, and epoch 2's \
-         reward paid the prover's recipient the {BOND} MONKEY"
+         reward paid the prover's recipient the half of the {BOND} MONKEY self-bond that was not burned"
     );
 
     // 8. Two seals epoch 3's key signs at one seq strike epoch 3, the epoch the node runs under, with no checkpoint
@@ -376,6 +383,13 @@ async fn prove(
     let commitment = artefacts::commitment(chain, a, b, recipient).await;
     artefacts::send(chain, prover, chain.dispute_fault_proof, commitCall { commitment }.abi_encode()).await;
     artefacts::send(chain, prover, chain.dispute_fault_proof, strike_call(a, b, recipient)).await
+}
+
+/// Returns what the earliest committed prover is paid of a slashed self-bond `bond`. That is the part the deployment's
+/// share leaves unburned, with the burn rounded up as `BondBurn` rounds it.
+fn reward_of(bond: U256) -> U256 {
+    let burned = (bond * U256::from(BOND_BURN_BPS) + U256::from(9_999)) / U256::from(10_000);
+    bond - burned
 }
 
 /// The first `E` event `receipt` holds.

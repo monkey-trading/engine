@@ -41,10 +41,10 @@ import {Vault} from "./Vault.sol";
 /// prover keeps, then commits, then proves: it keeps the checkpoints its proof reads before it commits, and best as
 /// each is posted, since a keep sent once the fault is visible can itself be preceded by a strike that refuses them.
 /// @notice Each strikes the checkpoint's signer epoch through the vault's checkpoint store (`CheckpointStore.strike`)
-/// and pays as `StrikeReward` states: the member the checkpoint's turn and position name, if that assignment held
-/// office under the epoch, loses its whole self-bond to the earliest committed recipient, and a strike that paused the
-/// vault promotes. A checkpoint with no turn, or whose assignment never held office under its epoch, names no one and
-/// pays nothing.
+/// and pays as `StrikeReward` states. The member the checkpoint's turn and position name loses its whole self-bond, if
+/// that assignment held office under the epoch. `bondBurnBps` of the bond is burned, and the earliest committed
+/// recipient is paid the rest. A strike that paused the vault promotes. A checkpoint with no turn, or whose assignment
+/// never held office under its epoch, names no one and pays nothing.
 /// @notice A source is the contract the vault resolves its place to when the proof is submitted: the vault's
 /// `depositInputs()`, which counts its deposits by id; the registry's `staking()`; the vault's `registry()`; the
 /// registry's `schedule()`, while its log heads follow this vault; and that schedule's governance record's `vote()` and
@@ -133,9 +133,11 @@ contract InputProof is StrikeReward {
     uint64 public immutable allowedLag;
 
     /// @notice `prover` proved checkpoint `seq` of signer epoch `epoch` wrong about source `source` by a proof of
-    /// `kind`, which struck the epoch. `member` is the member its turn and position name, zero for none; `recipient` is
-    /// the recipient this proof made the epoch's reward go to, zero when it did not; `taken` is the MONKEY of
-    /// `member`'s self-bond this proof slashed into the reward, zero but for the epoch's first paying proof.
+    /// `kind`, which struck the epoch. `member` is the member that the checkpoint's turn and position identify. It is
+    /// the zero address when they identify no member. `recipient` is the recipient that this proof made the epoch's
+    /// reward go to. It is the zero address when this proof did not win the reward for its recipient. `taken` is the
+    /// MONKEY this proof slashed from `member`'s self-bond. It is zero for every proof except the epoch's first paying
+    /// proof. `bondBurnBps` of `taken` is burned, and the rest is the reward.
     event InputsProven(
         uint64 indexed epoch,
         uint64 indexed seq,
@@ -170,7 +172,8 @@ contract InputProof is StrikeReward {
 
     /// @param vault_ The vault whose checkpoints are proven and whose registry the sources resolve through.
     /// @param allowedLag_ From `MIN_ALLOWED_LAG` to `MAX_ALLOWED_LAG`.
-    constructor(Vault vault_, uint64 allowedLag_) StrikeReward(vault_) {
+    /// @param bondBurnBps_ The share of each slashed self-bond to burn, in basis points, from 1 to 9,999.
+    constructor(Vault vault_, uint64 allowedLag_, uint16 bondBurnBps_) StrikeReward(vault_, bondBurnBps_) {
         if (allowedLag_ < MIN_ALLOWED_LAG || allowedLag_ > MAX_ALLOWED_LAG) revert InvalidAllowedLag(allowedLag_);
         allowedLag = allowedLag_;
     }
@@ -181,7 +184,8 @@ contract InputProof is StrikeReward {
     /// `mismatchCommitment(seq, epoch, counters, source, recipient)` made in an earlier block.
     /// @return struckEpoch The signer epoch struck, `epoch`.
     /// @return member The member the checkpoint names, zero for none.
-    /// @return taken The MONKEY this proof slashed into the epoch's reward.
+    /// @return taken The MONKEY this proof slashed from the member's self-bond. `bondBurnBps` of it is burned, and the
+    /// rest is the epoch's reward.
     /// @dev Reverts `InvalidSource` for a source past the last, `UnknownCheckpoint`, `CountersMismatch`, `NotProvable`,
     /// `NoMismatch`, and as the store's `strike` and `StrikeReward` revert.
     function proveMismatch(

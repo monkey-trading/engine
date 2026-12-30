@@ -332,8 +332,10 @@ if the transaction is a commitment or a strike.
 
 ### What a reward pays
 
-A reward is the whole self-bond, in MONKEY, of the rotation member whose turn the two records name.
+A reward is half the self-bond, in MONKEY, of the rotation member whose turn the two records name.
 The first proof of an epoch that claims the reward slashes that bond into the `FaultProof` contract.
+The contract burns the other half, whoever proves the fault.
+
 The reward goes to the recipient of the earliest commitment among the proofs that name that member.
 A strike whose commitment is earlier than that of the proof holding the reward takes the reward
 over, if it lands before the reward can be paid out.
@@ -762,7 +764,7 @@ watcher then sends it again, and logs that a reorganisation took it.
   challenge.
 - **The end.** The watcher settles each challenge once its games have ended. If it wins every game,
   the checkpoint's signer epoch is struck, and the member that the checkpoint names loses its
-  self-bond to the watcher's account.
+  self-bond. Half of the bond is burned, and the watcher's account is paid the rest.
 
 With `defend = true`, the watcher also defends each challenge of a checkpoint whose root and
 command prefix its copy reaches, from a parent whose root and prefix its copy reaches too. It takes

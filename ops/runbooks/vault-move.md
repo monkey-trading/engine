@@ -204,11 +204,11 @@ account, deploy these in this order:
 3. `LogHeads` for the launch vault;
 4. `OperatorSchedule` over the kept registry, the kept `SeedReceiver` and the new `LogHeads`;
 5. `ParameterVote` over the new schedule;
-6. `FaultProof` for the launch vault;
-7. `InputProof` for the launch vault, with the allowed lag;
+6. `FaultProof` for the launch vault, with the share of a slashed self-bond to burn;
+7. `InputProof` for the launch vault, with the allowed lag and the share;
 8. `BondEscrow` for the launch vault on real USDC;
-9. `Availability` over the launch vault and the escrow;
-10. `PriceVote` over the launch vault and the escrow;
+9. `Availability` over the launch vault and the escrow, with the share;
+10. `PriceVote` over the launch vault and the escrow, with the share;
 11. `ReplayDisputeExtension` over the launch vault, the escrow and `Availability`;
 12. `ReplayDispute` over the same contracts and the extension.
 
@@ -319,7 +319,8 @@ The commands print `$PLACEHOLDER`, `$PLACEHOLDER_PQ` and `$PQ_VERIFIER`. If any 
 value, deploy the launch vault again.
 
 Check that the vault names the launch fault proof and input proof, which must have deployed at
-their planned addresses. Check also that the input proof holds the allowed lag:
+their planned addresses. Check also that the input proof holds the allowed lag, and that both
+contracts burn the share:
 
 ```shell
 cast call $VAULT 'isDisputeContract(address)(bool)' $FAULT_PROOF --rpc-url $RPC
@@ -327,11 +328,15 @@ cast call $FAULT_PROOF 'vault()(address)' --rpc-url $RPC
 cast call $VAULT 'isDisputeContract(address)(bool)' $INPUT_PROOF --rpc-url $RPC
 cast call $INPUT_PROOF 'vault()(address)' --rpc-url $RPC
 cast call $INPUT_PROOF 'allowedLag()(uint64)' --rpc-url $RPC
+cast call $FAULT_PROOF 'bondBurnBps()(uint16)' --rpc-url $RPC
+cast call $INPUT_PROOF 'bondBurnBps()(uint16)' --rpc-url $RPC
 ```
 
-The first and third commands print `true`, and the second and fourth print `$VAULT`. The last
+The first and third commands print `true`, and the second and fourth print `$VAULT`. The fifth
 prints `43200`, the `[input_proof]` value in
-[production-deployment.toml](production-deployment.toml).
+[production-deployment.toml](production-deployment.toml). The last two print `5000`, the
+`[bond_burn]` value there.
+
 The vault's list is fixed at deployment, and only the timelock can add to it later. If either
 contract is at another address, deploy the launch vault, and the contracts that name it, again.
 

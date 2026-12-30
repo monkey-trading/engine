@@ -10,6 +10,7 @@ import {checkpointDigestOf, nextCheckpoint} from "./helpers/CheckpointSigning.so
 import {RangeBuilder} from "./helpers/RangeBuilder.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {LogHeads} from "../src/LogHeads.sol";
+import {BOND_BURN_BPS} from "./helpers/BondBurnTerms.sol";
 
 /// A strike of an unanswered availability challenge that pauses the vault keeps gas for its promotion, as `FaultProof`'s
 /// does: at the member limit, with every member read in full before the one promoted, the strike that passes the reserve
@@ -41,7 +42,7 @@ contract AvailabilityPromotionTest is MemberLimitTest {
         MockUSDC usdc = MockUSDC(address(vault.usdc()));
         escrow = new BondEscrow(usdc, address(vault), BOND, 25_000e6, 25_000e6, 2_000, 8, 30 days);
         vm.prank(availabilityDeployer);
-        availability = new Availability(vault, escrow, DEADLINE, 64);
+        availability = new Availability(vault, escrow, DEADLINE, 64, BOND_BURN_BPS);
         usdc.mint(challenger, 10 * BOND);
         vm.prank(challenger);
         usdc.approve(address(availability), type(uint256).max);

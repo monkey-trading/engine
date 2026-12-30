@@ -9,6 +9,7 @@ import {LogHeads} from "../src/LogHeads.sol";
 import {OperatorSchedule} from "../src/OperatorSchedule.sol";
 import {ParameterVote} from "../src/ParameterVote.sol";
 import {LivenessTest} from "./helpers/LivenessTest.sol";
+import {BOND_BURN_BPS} from "./helpers/BondBurnTerms.sol";
 
 /// The counts, running hashes and times of the events the engine mirrors from the schedule (`RotationSetAdopted`,
 /// `TurnAssigned`), the parameter vote (`ProposalPassed`) and the fault proof contract (`FaultProven`): each contract,
@@ -32,7 +33,7 @@ contract InputRecordsGovernanceTest is LivenessTest {
     function setUp() public {
         fixture = vm.readFile(string.concat(vm.projectRoot(), "/../crates/core/tests/fixtures/input_records.json"));
         _deployLiveness();
-        faults = new FaultProof(vault);
+        faults = new FaultProof(vault, BOND_BURN_BPS);
         vm.recordLogs();
     }
 

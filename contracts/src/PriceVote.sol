@@ -6,6 +6,7 @@ import {SafeERC20} from "@openzeppelin-contracts/token/ERC20/utils/SafeERC20.sol
 import {Math} from "@openzeppelin-contracts/utils/math/Math.sol";
 
 import {ARB_SYS, ArbSys} from "./ArbSys.sol";
+import {BondBurn} from "./BondBurn.sol";
 import {BondEscrow} from "./BondEscrow.sol";
 import {CheckpointHolds} from "./CheckpointHolds.sol";
 import {CheckpointStore} from "./CheckpointStore.sol";
@@ -32,12 +33,15 @@ import {Vault} from "./Vault.sol";
 /// the block before the challenge opened (`Staking.weightAt`). A commitment reserves the most a loss slashes,
 /// `slashBps` of the weight, from the stake no other reservation holds, and counts only the weight that reservation
 /// covers, so stake another open vote reserved counts once.
-/// @notice From the reveal's end anyone resolves the challenge. With quorum, `quorumBps` of the total weight revealed,
-/// an outside majority upholds it: the checkpoint's signer epoch is struck through the vault's checkpoint store, the
-/// bond returns to the challenger, the member the checkpoint names loses its whole self-bond to the challenger, and,
-/// while the strike paused the vault, the schedule is asked to promote at once. An inside majority rejects it: the hold
-/// ends and the bond is forfeited to the inside voters. Anything else is inconclusive: the hold ends and the escrow
-/// forfeits its inconclusive share of the bond. With quorum, the forfeit goes to every voter that revealed. Without
+/// @notice From the reveal's end anyone resolves the challenge. A vote has quorum when the weight revealed is at least
+/// `quorumBps` of the total weight. A vote in which no weight is revealed never has quorum. With quorum, an outside
+/// majority upholds the challenge. The checkpoint's signer epoch is then struck through the vault's checkpoint store,
+/// and the bond returns to the challenger. The member that the checkpoint identifies loses its whole self-bond.
+/// `bondBurnBps` of the self-bond is burned (`BondBurn`), and the challenger is paid the rest. While the strike paused
+/// the vault, the schedule is asked to promote at once. A member that challenges its own quote wins back only the part
+/// of its self-bond that is not burned. An inside majority rejects the challenge. The hold then ends, and the bond is
+/// forfeited to the inside voters. Anything else is inconclusive. The hold then ends, and the escrow forfeits its
+/// inconclusive share of the bond. With quorum, the forfeit goes to every voter that revealed. Without
 /// quorum it pays no one who could have opened or voted in the challenge: it goes to the vault as house capital
 /// (`Vault.bookSurplus`), or, once the vault's exit has started and it takes no deposits, to the vault's governance,
 /// where `Vault.releaseHouseRemainder` sends the house remainder. A challenge therefore costs at least the forfeit
@@ -217,6 +221,8 @@ contract PriceVote {
     uint32 private immutable minWindow;
     uint32 private immutable maxWindow;
     uint16 private immutable maxToleranceBps;
+    /// @notice The share of each slashed self-bond that is burned, in basis points, from 1 to 9,999.
+    uint16 public immutable bondBurnBps;
 
     /// @notice The challenges opened so far; ids run from 1.
     uint256 public challengeCount;
@@ -260,7 +266,8 @@ contract PriceVote {
     event Revealed(uint256 indexed id, address indexed voter, Answer answer, uint256 counted);
     /// @notice Challenge `id` resolved as `outcome`, with or without `quorum`, on the counted weight revealed for each
     /// answer; the bond forfeited `forfeited` USDC base units, and `member`, the member the checkpoint names where the
-    /// outcome reaches it, lost `memberSlashed` of its self-bond.
+    /// outcome reaches it, lost `memberSlashed` of its self-bond. `bondBurnBps` of `memberSlashed` was burned, and the
+    /// rest was paid to the challenger.
     event Resolved(
         uint256 indexed id,
         Outcome outcome,
@@ -332,8 +339,18 @@ contract PriceVote {
     /// @param bounds_ The bounds of every rule set: `1 <= minWindow <= maxWindow <= MAX_WINDOW` and a tolerance bound
     /// from 1 to `BPS`.
     /// @param rules_ The first rule set, version 1, within `bounds_`.
-    constructor(Vault vault_, BondEscrow escrow_, Terms memory terms_, RuleBounds memory bounds_, Rules memory rules_) {
-        if (terms_.commit < MIN_PERIOD || terms_.commit > MAX_PERIOD) revert InvalidCommitPeriod(terms_.commit);
+    /// @param bondBurnBps_ The share of each slashed self-bond to burn, in basis points, from 1 to 9,999.
+    constructor(
+        Vault vault_,
+        BondEscrow escrow_,
+        Terms memory terms_,
+        RuleBounds memory bounds_,
+        Rules memory rules_,
+        uint16 bondBurnBps_
+    ) {
+        if (terms_.commit < MIN_PERIOD || terms_.commit > MAX_PERIOD) {
+            revert InvalidCommitPeriod(terms_.commit);
+        }
         if (terms_.reveal < MIN_PERIOD || terms_.reveal > MAX_PERIOD) revert InvalidRevealPeriod(terms_.reveal);
         if (terms_.quorumBps == 0 || terms_.quorumBps > BPS) revert InvalidQuorum(terms_.quorumBps);
         if (terms_.slashBps < UNREVEALED_SLASH_BPS || terms_.slashBps > MAX_SLASH_BPS) {
@@ -359,6 +376,7 @@ contract PriceVote {
         (commitPeriod, revealPeriod) = (terms_.commit, terms_.reveal);
         (quorumBps, slashBps) = (terms_.quorumBps, terms_.slashBps);
         (minWindow, maxWindow, maxToleranceBps) = (bounds_.minWindow, bounds_.maxWindow, bounds_.maxToleranceBps);
+        bondBurnBps = BondBurn.check(bondBurnBps_);
         _setRules(rules_);
     }
 
@@ -648,9 +666,10 @@ contract PriceVote {
         c.quote = quote;
     }
 
-    /// @dev Ends challenge `id` upheld: the checkpoint's signer epoch is struck while the hold still keeps the
-    /// checkpoint unsettled, the hold ends, the bond returns to the challenger and the named member's self-bond goes to
-    /// it, and the schedule is asked to promote while the strike paused the vault.
+    /// @dev Ends challenge `id` upheld. The checkpoint's signer epoch is struck while the hold still keeps the
+    /// checkpoint unsettled. The hold then ends, and the bond returns to the challenger. The named member's self-bond
+    /// is slashed. `bondBurnBps` of it is burned, and the challenger is paid the rest. While the strike paused the
+    /// vault, the schedule is asked to promote.
     function _uphold(uint256 id, Challenge storage c) private {
         decided[c.subject] = true;
         (, bool paused) = store.strike(c.epoch);
@@ -661,8 +680,11 @@ contract PriceVote {
         c.member = member;
         uint256 slashed;
         if (member != address(0)) {
-            try c.staking.slashBond(member, type(uint256).max, c.challenger) returns (uint256 taken) {
+            try c.staking.slashBond(member, type(uint256).max, address(this)) returns (uint256 taken) {
                 slashed = taken;
+                IERC20 monkey = c.staking.monkey();
+                uint256 rest = BondBurn.burn(monkey, member, taken, bondBurnBps);
+                if (rest != 0) monkey.safeTransfer(c.challenger, rest);
             } catch (bytes memory reason) {
                 // A refusal names its reason; a call that failed with none, as one run out of gas does, would let the
                 // resolver spare the member's self-bond.

@@ -78,7 +78,7 @@ impl Plan {
         let escrow_args =
             (usdc, vault, bonds.0, bonds.1, bonds.2, U256::from(2_000), U256::from(8), U256::from(30 * 86_400));
         let escrow = deploy(provider, from, "BondEscrow.sol/BondEscrow.json", &escrow_args.abi_encode_params()).await;
-        let args = (vault, escrow, DEADLINE_SECS, U256::from(GAS_RATE)).abi_encode_params();
+        let args = (vault, escrow, DEADLINE_SECS, U256::from(GAS_RATE), super::BOND_BURN_BPS).abi_encode_params();
         let availability = deploy(provider, from, "Availability.sol/Availability.json", &args).await;
         assert_eq!(availability, planned, "the availability contract the vault names");
         let log_heads = deploy(provider, from, "LogHeads.sol/LogHeads.json", &vault.abi_encode()).await;

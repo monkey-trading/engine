@@ -27,7 +27,7 @@ pub(super) mod availability;
 pub(super) use availability::Deployed as AvailabilityContracts;
 mod disputes;
 use availability::Disputes;
-pub(super) use disputes::INPUT_LAG_SECS;
+pub(super) use disputes::{BOND_BURN_BPS, INPUT_LAG_SECS};
 pub(super) mod dispute;
 pub(super) mod price_vote;
 mod proxies;

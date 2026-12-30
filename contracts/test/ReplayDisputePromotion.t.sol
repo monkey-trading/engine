@@ -12,6 +12,7 @@ import {ReplayDisputeState} from "../src/ReplayDisputeState.sol";
 import {MemberLimitTest} from "./helpers/MemberLimitTest.sol";
 import {checkpointDigestOf, nextCheckpoint} from "./helpers/CheckpointSigning.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
+import {BOND_BURN_BPS} from "./helpers/BondBurnTerms.sol";
 
 /// A strike of an undefended replay challenge that pauses the vault keeps gas for its promotion, as `Availability`'s
 /// does: at the member limit, with every member read in full before the one promoted, the strike that passes the reserve
@@ -99,7 +100,7 @@ contract ReplayDisputePromotionTest is MemberLimitTest {
         holds = new CheckpointHolds(vault);
         usdc = MockUSDC(address(vault.usdc()));
         escrow = new BondEscrow(usdc, address(vault), 5_000e6, 25_000e6, REPLAY_BOND, 2_000, 8, 30 days);
-        Availability availability = new Availability(vault, escrow, 2 hours, 64);
+        Availability availability = new Availability(vault, escrow, 2 hours, 64, BOND_BURN_BPS);
         uint64[3] memory times = [MOVE, 1 hours, 1 hours];
         vm.startPrank(gameDeployer);
         ReplayDisputeExtension extension =

@@ -19,9 +19,10 @@
 //!    assignment, which left office before that epoch began, name no one.
 //!
 //! The strike scenario (`strike`), which the script runs next on the same stage, has a thief holding a promoted
-//! epoch's key post a checkpoint the node's log does not support: proofs of it strike the epoch, refusing its
-//! checkpoints, pausing payments and promoting the next member, a hybrid proof pays its committed prover the epoch's
-//! member's self-bond, and the node resumes under the next signer through a recorded rollback.
+//! epoch's key post a checkpoint the node's log does not support. Proofs of it strike the epoch, refusing its
+//! checkpoints, pausing payments and promoting the next member. A hybrid proof slashes the epoch's member's self-bond.
+//! The fault proof burns half of the bond and pays its committed prover the rest. The node then resumes under the next
+//! signer through a recorded rollback.
 
 use std::path::Path;
 use std::sync::Arc;

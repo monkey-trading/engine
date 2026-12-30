@@ -2,6 +2,7 @@
 pragma solidity 0.8.36;
 
 import {Availability} from "../src/Availability.sol";
+import {BondBurn} from "../src/BondBurn.sol";
 import {BondEscrow} from "../src/BondEscrow.sol";
 import {CheckpointHolds} from "../src/CheckpointHolds.sol";
 import {CheckpointStore} from "../src/CheckpointStore.sol";
@@ -13,14 +14,18 @@ import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {LivenessTest} from "./helpers/LivenessTest.sol";
 import {checkpointDigestOf, nextCheckpoint} from "./helpers/CheckpointSigning.sol";
 
-/// A replay challenge of a checkpoint whose turn assignment names a member that held office under its epoch: a
-/// challenge no one defends strikes the checkpoint once the defences' time passes, slashing the member's whole self-bond
-/// to the challenger, and a strike whose slash fails with no reason is refused.
+/// A replay challenge of a checkpoint whose turn assignment names a member that held office under its epoch. A
+/// challenge no one defends strikes the checkpoint once the defences' time passes and slashes the member's whole
+/// self-bond. The game burns its availability contract's share of the bond and pays the rest to the challenger. Here
+/// the share is a quarter, so the tests show that it comes from that contract. A member that challenges its own
+/// checkpoint wins back only the rest. A strike whose slash fails with no reason is refused.
 contract ReplayDisputeMemberTest is LivenessTest {
     uint256 internal constant REPLAY_BOND = 25_000e6;
     uint64 internal constant SEQ = 20;
     uint64 internal constant MOVE = 30 minutes;
     bytes32 internal constant EMPTY_ROOT = keccak256("empty engine root");
+    /// The availability contract's share of a slashed self-bond to burn: a quarter, other than the launch half.
+    uint16 internal constant BURN_BPS = 2_500;
 
     address internal holdsDeployer = makeAddr("holds deployer");
     address internal gameDeployer = makeAddr("game deployer");
@@ -38,7 +43,7 @@ contract ReplayDisputeMemberTest is LivenessTest {
         new CheckpointHolds(vault);
         MockUSDC usdc = MockUSDC(address(vault.usdc()));
         escrow = new BondEscrow(usdc, address(vault), 5_000e6, 25_000e6, REPLAY_BOND, 2_000, 8, 30 days);
-        Availability availability = new Availability(vault, escrow, 2 hours, 64);
+        Availability availability = new Availability(vault, escrow, 2 hours, 64, BURN_BPS);
         uint64[3] memory times = [MOVE, 1 hours, 1 hours];
         vm.startPrank(gameDeployer);
         ReplayDisputeExtension extension =
@@ -54,16 +59,41 @@ contract ReplayDisputeMemberTest is LivenessTest {
         _beat();
     }
 
-    function test_anUndefendedChallengeSlashesTheNamedMembersSelfBondToTheChallenger() public {
+    function test_theGameAndItsExtensionBurnTheirAvailabilityContractsShare() public view {
+        assertEq(game.bondBurnBps(), BURN_BPS);
+        assertEq(game.extension().bondBurnBps(), BURN_BPS, "the extension, whose code the game's strike runs");
+    }
+
+    function test_anUndefendedChallengeBurnsTheAvailabilityContractsShareAndPaysTheChallengerTheRest() public {
         uint256 id = _challenge();
         vm.warp(block.timestamp + MOVE);
+        vm.expectEmit(address(game));
+        emit BondBurn.BondBurned(alice, MIN_BOND / 4);
         vm.expectEmit(address(game));
         emit ReplayDisputeState.ChallengeEnded(id, ReplayDisputeState.Status.Struck, alice, MIN_BOND);
         ext.settle(id);
         assertEq(staking.lockedBond(alice), 0, "the whole bond");
-        assertEq(monkey.balanceOf(challenger), MIN_BOND, "slashed to the challenger");
+        assertEq(monkey.balanceOf(BondBurn.BURN_ADDRESS), MIN_BOND / 4, "a quarter burned");
+        assertEq(monkey.balanceOf(challenger), MIN_BOND * 3 / 4, "the rest paid to the challenger");
+        assertEq(monkey.balanceOf(address(game)), 0, "nothing kept");
         assertEq(escrow.claimable(challenger), REPLAY_BOND, "and its bond returned");
         assertFalse(store.hasCheckpointAt(SEQ));
+    }
+
+    /// @notice A member that challenges its own checkpoint, and leaves the challenge undefended, loses the burned share
+    /// of its self-bond for certain. The strike pays it only the rest.
+    function test_aMemberThatChallengesItsOwnCheckpointWinsBackOnlyTheUnburnedRestOfItsSelfBond() public {
+        MockUSDC usdc = MockUSDC(address(vault.usdc()));
+        usdc.mint(alice, REPLAY_BOND);
+        vm.prank(alice);
+        usdc.approve(address(game), REPLAY_BOND);
+        uint256 id = _challengeFrom(alice);
+        uint256 before = monkey.balanceOf(alice);
+        vm.warp(block.timestamp + MOVE);
+        ext.settle(id);
+        assertEq(staking.lockedBond(alice), 0, "the whole bond slashed");
+        assertEq(monkey.balanceOf(alice) - before, MIN_BOND * 3 / 4, "only the unburned rest back");
+        assertEq(monkey.balanceOf(BondBurn.BURN_ADDRESS), MIN_BOND / 4, "the share burned");
     }
 
     /// @notice A strike sent with too little gas for the slash of the named member's self-bond reverts and changes
@@ -123,13 +153,18 @@ contract ReplayDisputeMemberTest is LivenessTest {
     /// @dev Posts the first checkpoint, at `SEQ`, signed by the vault's signer under the turn's current assignment, and
     /// challenges it with another root.
     function _challenge() internal returns (uint256 id) {
+        return _challengeFrom(challenger);
+    }
+
+    /// @dev Posts checkpoint `SEQ` under the turn's member and challenges it from `from`, claiming another root.
+    function _challengeFrom(address from) internal returns (uint256 id) {
         CheckpointStore.Checkpoint memory c = nextCheckpoint(vault, SEQ, keccak256("root"));
         LogHeads.HeadV2 memory head = _nextHead();
         (c.turn, c.position, c.release, c.generation) = (head.turn, head.position, head.release, head.generation);
         (uint8 v, bytes32 r, bytes32 s_) = vm.sign(_signerKey(), checkpointDigestOf(address(vault), c));
         store.postCheckpoint(c, abi.encodePacked(r, s_, v), UNCHECKED_PQ);
         CheckpointStore.Stored memory record = store.checkpointAt(SEQ);
-        vm.prank(challenger);
+        vm.prank(from);
         id = game.challenge(
             SEQ, record.epoch, record.postedAt, ReplayDisputeState.Claim(keccak256("another root"), c.prefix)
         );

@@ -3,6 +3,7 @@ pragma solidity 0.8.36;
 
 import {ECDSA} from "@openzeppelin-contracts/utils/cryptography/ECDSA.sol";
 
+import {BondBurn} from "../src/BondBurn.sol";
 import {FaultProof} from "../src/FaultProof.sol";
 import {LogHeads, hybridHeadDigest} from "../src/LogHeads.sol";
 import {OperatorSchedule} from "../src/OperatorSchedule.sol";
@@ -12,6 +13,7 @@ import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 import {checkpointTerms} from "./helpers/CheckpointSigning.sol";
 import {Vaults} from "./helpers/Vaults.sol";
+import {BOND_BURN_BPS} from "./helpers/BondBurnTerms.sol";
 
 /// `FaultProof.prove`: two heads of one signer epoch the assignment held office under, binding its turn,
 /// position and release, that disagree at one seq name the assignment's member once; every other pair, a
@@ -27,7 +29,7 @@ contract FaultProofTest is LivenessTest {
 
     function setUp() public {
         _deployLiveness();
-        faults = new FaultProof(vault);
+        faults = new FaultProof(vault, BOND_BURN_BPS);
         _startTurn();
         // Alice takes the turn: her first head binds her assignment under the vault's first epoch.
         _beat();
@@ -53,6 +55,16 @@ contract FaultProofTest is LivenessTest {
         uint64 epoch = vault.signerEpoch();
         vm.expectRevert(reason);
         faults.prove(epoch, _ev(a, sigA), _ev(b, sigB));
+    }
+
+    function test_TheBurnShareRunsFromOneBasisPointToOneShortOfTheWhole() public {
+        assertEq(faults.bondBurnBps(), BOND_BURN_BPS);
+        vm.expectRevert(abi.encodeWithSelector(BondBurn.InvalidBondBurn.selector, 0));
+        new FaultProof(vault, 0);
+        vm.expectRevert(abi.encodeWithSelector(BondBurn.InvalidBondBurn.selector, 10_000));
+        new FaultProof(vault, 10_000);
+        assertEq(new FaultProof(vault, 1).bondBurnBps(), 1);
+        assertEq(new FaultProof(vault, 9_999).bondBurnBps(), 9_999);
     }
 
     function test_TwoHeadsDisagreeingAtOneSeqNameTheTurnsMemberOnce() public {
@@ -298,7 +310,7 @@ contract FaultProofTest is LivenessTest {
         );
         vm.prank(address(governance));
         other.setRegistry(address(registry));
-        FaultProof unbound = new FaultProof(other);
+        FaultProof unbound = new FaultProof(other, BOND_BURN_BPS);
         (LogHeads.HeadV2 memory a, LogHeads.HeadV2 memory b) = _conflict();
         bytes memory sigA = _signAt(a, _signerKey(), 1, address(other));
         bytes memory sigB = _signAt(b, _signerKey(), 1, address(other));
@@ -323,7 +335,7 @@ contract FaultProofTest is LivenessTest {
             checkpointTerms(),
             new address[](0)
         );
-        FaultProof unbound = new FaultProof(bare);
+        FaultProof unbound = new FaultProof(bare, BOND_BURN_BPS);
         (LogHeads.HeadV2 memory a, LogHeads.HeadV2 memory b) = _conflict();
         bytes memory sigA = _signAt(a, _signerKey(), 1, address(bare));
         bytes memory sigB = _signAt(b, _signerKey(), 1, address(bare));
@@ -446,7 +458,7 @@ contract FaultProofLimitsTest is LivenessTest {
     function test_AReleaseMoveBetweenTwoHistoriesIsNotProvable() public {
         _startTurn();
         _beat();
-        FaultProof faults = new FaultProof(vault);
+        FaultProof faults = new FaultProof(vault, BOND_BURN_BPS);
         LogHeads.HeadV2 memory a = _nextHead();
         bytes memory sigA = _sign(a, _signerKey());
         vm.prank(address(governance));
@@ -488,7 +500,7 @@ contract FaultProofLimitsTest is LivenessTest {
         vm.warp(schedule.boundary(turn));
         _beat();
         _draw(turn + 1);
-        FaultProof faults = new FaultProof(vault);
+        FaultProof faults = new FaultProof(vault, BOND_BURN_BPS);
         vm.warp(schedule.boundary(turn + 1) - 5);
         LogHeads.HeadV2 memory a = _nextHead();
         bytes memory sigA = _sign(a, _signerKey());

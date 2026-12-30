@@ -4,6 +4,7 @@ pragma solidity 0.8.36;
 import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin-contracts/token/ERC20/utils/SafeERC20.sol";
 
+import {BondBurn} from "./BondBurn.sol";
 import {BondEscrow} from "./BondEscrow.sol";
 import {CheckpointHolds} from "./CheckpointHolds.sol";
 import {CheckpointStore} from "./CheckpointStore.sol";
@@ -42,8 +43,10 @@ import {Vault} from "./Vault.sol";
 /// bounding call paid as a publication. A publication that stands but has an
 /// entry whose framing fails, or no standing publication by the deadline, strikes the checkpoint's signer epoch
 /// through the vault's checkpoint store, which refuses the epoch's checkpoints that are not settled, the held one and
-/// every later one among them; the challenger's bond is returned, the member the checkpoint names loses its whole
-/// self-bond to the challenger, and, while the strike paused the vault, the schedule is asked to promote at once.
+/// every later one among them. The challenger's bond is returned, and the member the checkpoint names loses its whole
+/// self-bond. `bondBurnBps` of the self-bond is burned (`BondBurn`), and the challenger is paid the rest. While the
+/// strike paused the vault, the schedule is asked to promote at once. A member that challenges its own range wins back
+/// only the part of its self-bond that is not burned.
 /// @notice A challenge whose checkpoint the vault no longer holds, because another dispute struck it, is closed by
 /// anyone, its hold released and its bond returned; an answer or a strike that comes first closes it the same way.
 /// @notice A vault dispute contract that holds a checkpoint, a replay dispute game, may also ask for one command of it
@@ -226,6 +229,9 @@ contract Availability {
     /// @notice USDC base units a lost bond pays its publisher per byte of its publication's calls, each counted as its
     /// canonical encoding.
     uint256 public immutable gasRate;
+    /// @notice The share of each slashed self-bond that is burned, in basis points, from 1 to 9,999. The replay dispute
+    /// game deployed over this contract burns the same share.
+    uint16 public immutable bondBurnBps;
 
     /// @notice The challenges opened so far; ids run from 1.
     uint256 public challengeCount;
@@ -267,9 +273,10 @@ contract Availability {
     event ChallengeLost(
         uint256 indexed id, address indexed publisher, bool published, uint256 gas, address winner, uint256 rest
     );
-    /// @notice Challenge `id` struck signer epoch `epoch`, the published range's framing failed when `malformed` and
-    /// its deadline passed otherwise; `member`, the member the checkpoint names, zero for none, lost `slashed` of its
-    /// self-bond to the challenger.
+    /// @notice Challenge `id` struck signer epoch `epoch`. `malformed` is true when the published range's framing
+    /// failed, and false when its deadline passed. `member` is the member that the checkpoint identifies, and it lost
+    /// `slashed` of its self-bond. `member` is the zero address when the checkpoint identifies no member.
+    /// `bondBurnBps` of `slashed` was burned, and the rest was paid to the challenger.
     event ChallengeWon(uint256 indexed id, uint64 indexed epoch, bool malformed, address member, uint256 slashed);
     /// @notice Challenge `id` was closed, its checkpoint no longer held by the vault, or, for a command request, its
     /// deadline past with no standing publication; a range challenge's bond was returned.
@@ -320,7 +327,8 @@ contract Availability {
     /// @param escrow_ The bond escrow over that vault.
     /// @param deadline_ Seconds from a challenge's opening by which its range must be published.
     /// @param gasRate_ USDC base units a lost bond pays its publisher per byte of its publication's calls.
-    constructor(Vault vault_, BondEscrow escrow_, uint64 deadline_, uint256 gasRate_) {
+    /// @param bondBurnBps_ The share of each slashed self-bond to burn, in basis points, from 1 to 9,999.
+    constructor(Vault vault_, BondEscrow escrow_, uint64 deadline_, uint256 gasRate_, uint16 bondBurnBps_) {
         if (deadline_ < MIN_DEADLINE || deadline_ > MAX_DEADLINE) revert InvalidDeadline(deadline_);
         if (escrow_.vault() != address(vault_) || escrow_.usdc() != vault_.usdc()) revert WrongVault();
         CheckpointStore store_ = vault_.checkpointStore();
@@ -333,6 +341,7 @@ contract Availability {
         usdc = escrow_.usdc();
         deadline = deadline_;
         gasRate = gasRate_;
+        bondBurnBps = BondBurn.check(bondBurnBps_);
     }
 
     /// @notice Bonds a challenge of checkpoint `seq`'s range from point `index` to point `index + 1`, holding the
@@ -670,10 +679,11 @@ contract Availability {
         emit ChallengeLost(id, publisher, range, gas, winner, rest);
     }
 
-    /// @dev Ends range challenge `id` won, its range published with a failed framing when `malformed` and unpublished by
-    /// its deadline otherwise: the checkpoint's signer epoch is struck while the hold still keeps the checkpoint
-    /// unsettled, the hold ends, the bond returns to the challenger and the named member's self-bond goes to it. A
-    /// checkpoint the vault no longer holds is closed instead. A command request never comes here.
+    /// @dev Ends range challenge `id` won. Its range was published with a failed framing when `malformed`, and left
+    /// unpublished past its deadline otherwise. The checkpoint's signer epoch is struck while the hold still keeps the
+    /// checkpoint unsettled. The hold then ends, and the bond returns to the challenger. The named member's self-bond
+    /// is slashed. `bondBurnBps` of it is burned, and the challenger is paid the rest. A checkpoint the vault no longer
+    /// holds is closed instead. A command request never comes here.
     function _win(uint256 id, Challenge storage c, bool malformed) private {
         if (!_standing(c)) {
             _close(id, c);
@@ -688,8 +698,11 @@ contract Availability {
         uint256 slashed;
         if (member != address(0)) {
             Staking staking = vault.registry().staking();
-            try staking.slashBond(member, type(uint256).max, c.challenger) returns (uint256 taken) {
+            try staking.slashBond(member, type(uint256).max, address(this)) returns (uint256 taken) {
                 slashed = taken;
+                IERC20 monkey = staking.monkey();
+                uint256 rest = BondBurn.burn(monkey, member, taken, bondBurnBps);
+                if (rest != 0) monkey.safeTransfer(c.challenger, rest);
             } catch (bytes memory reason) {
                 // A refusal names its reason; a call that failed with none, as one run out of gas does, would let the
                 // caller spare the member's self-bond.
