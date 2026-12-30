@@ -161,10 +161,11 @@ contract StandbyCheck {
         return standbyVouchDigest(block.chainid, address(registry.vault()), address(registry), address(schedule), vouch);
     }
 
-    /// @notice Checks `vouch`'s candidate's registration of the pair of `vouch`'s key and `pqPublicKey`, a 1,952-byte
-    /// ML-DSA-65 public key, whose blob halves the registration names the code hashes of in `vouch`, and returns the
-    /// key's PQ key id, the candidate's release, the voucher and the signer epoch that vouched for the key: the
-    /// voucher's own while it is the vault's signer, else the epoch the schedule records for the voucher's key.
+    /// @notice Checks the registration by `vouch`'s candidate of a key pair. The pair is `vouch`'s key and
+    /// `pqPublicKey`, a 1,952-byte ML-DSA-65 public key. `vouch` contains the code hashes of the ML-DSA-65 key's blob
+    /// halves. Returns the key's PQ key id, the candidate's release, the voucher, and the signer epoch that vouched for
+    /// the key. That epoch is the voucher's own while the voucher is the vault's signer. Otherwise it is the epoch that
+    /// the schedule records for the voucher's key.
     /// @notice The check stores the epochs that the vouch rests on (`vouchesOf`). Only the schedule calls it
     /// (`OnlySchedule`). The candidate is registered with the schedule's
     /// registry (`NotRegistered` otherwise), the key is not zero, was never registered and never the vault's signer
@@ -283,8 +284,8 @@ contract StandbyCheck {
         if (!PqCheck.accepts(custody.pqVerifier(), pqKeyId, digest, pqSignature)) revert InvalidPqVouch(voucher);
     }
 
-    /// @dev The voucher of `vouch` and the epoch that `check` returns (`_voucher`), once `vouch`'s key holds the vouches
-    /// that it rests on (`_keepVouch`).
+    /// @dev Checks `vouch`'s signatures and stores for `vouch`'s key the epochs that the vouch rests on (`_keepVouch`).
+    /// Returns the voucher, and the epoch that `check` returns (`_voucher`).
     function _vouchKept(
         IStandbyVault custody,
         StandbyVouch memory vouch,
@@ -296,9 +297,10 @@ contract StandbyCheck {
         _keepVouch(vouch.key, voucher, epoch, signer);
     }
 
-    /// @dev Stores for `key` the epochs that a vouch by `voucher` rests on. When `signer`, that is `epoch`, the vault's
-    /// signer's. Otherwise it is each epoch that `voucher`'s own standby key holds and no strike has marked, without
-    /// its root vouch. Reverts `NoVouchKept` when such a vouch rests on no epoch.
+    /// @dev Stores for `key` the epochs that a vouch by `voucher` rests on. A vouch by the vault's signer (`signer`)
+    /// rests on `epoch`, the signer's epoch. A vouch by a standby key rests on each epoch that the voucher's key holds
+    /// and no strike has marked. It never rests on the voucher's root vouch. Reverts `NoVouchKept` when the vouch rests
+    /// on no epoch.
     function _keepVouch(address key, address voucher, uint64 epoch, bool signer) private {
         uint256 fields = kept[key];
         if (signer) {
@@ -317,8 +319,8 @@ contract StandbyCheck {
         kept[key] = fields;
     }
 
-    /// @dev `fields` with `field` stored. `fields` is unchanged when it holds `field` already. Otherwise `field` takes
-    /// the first of these places:
+    /// @dev Returns `fields` with `field` stored in it. It returns `fields` unchanged when `fields` already holds
+    /// `field`. Otherwise `field` takes the first of these places:
     /// 1. an empty place;
     /// 2. a struck epoch's place;
     /// 3. the lowest epoch's place, when `field` is higher or is the root vouch's.

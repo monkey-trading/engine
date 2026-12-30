@@ -23,17 +23,19 @@ use crate::standby_key::chain::vouches::{Due, add_vouch_calldata, rest_beyond_ep
 use crate::standby_key::vouch::request;
 use crate::tee::Attestor;
 
-/// How long the member waits after an attempt to have its key vouched for before it tries again for the same epoch:
-/// ten minutes. Each attempt quotes the key and asks the operator, so a failing operator is asked six times an hour.
+/// The time that the member waits after an attempt to have its key vouched for, before it tries again for the same
+/// epoch. It is ten minutes. Each attempt quotes the key and asks the operator, so a failing operator is asked six
+/// times an hour.
 const RETRY_AFTER: Duration = Duration::from_secs(10 * 60);
-/// How often the member reads the set's keys for `standby_keys_single_epoch`: every five minutes. The alert tracks
-/// vouches and strikes that change over hours, so a read each stint would only add load.
+/// The time between the member's reads of the set's keys for `standby_keys_single_epoch`. It is five minutes. The
+/// alert follows vouches and strikes that change over hours, so a read on every stint would only add load.
 const WATCH_EVERY: Duration = Duration::from_secs(5 * 60);
-/// How long a read of the set's keys may take before the member gives it up until the next one: thirty seconds, two
-/// stints, which a set at the member limit reads well within.
+/// The longest that a read of the set's keys may take. It is thirty seconds, the length of two stints. A set at the
+/// member limit reads well within it. The member gives up a longer read until the next one.
 const WATCH_DEADLINE: Duration = Duration::from_secs(30);
-/// How close to its own next turn's boundary the member does neither: three minutes, more than a read of the set and
-/// an attempt's quote and ask together take, so neither delays its take of the turn.
+/// The span before the member's own next turn in which it neither reads the set's keys nor tries to have its key
+/// vouched for. It is three minutes, which is longer than a read and an attempt take together. Neither then delays
+/// the member's take of the turn.
 const QUIET_BEFORE_TURN: Duration = Duration::from_secs(3 * 60);
 
 /// `QUIET_BEFORE_TURN` in milliseconds, as the member loop's boundaries count time.

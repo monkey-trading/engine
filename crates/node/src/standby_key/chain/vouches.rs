@@ -13,8 +13,9 @@ use futures_util::{StreamExt, TryStreamExt, stream};
 use super::{AgreedBlock, StandbyDomain, call};
 use crate::standby_key::vouch::StandbyRegistration;
 
-/// How many keys' vouches a read of the set takes at a time: eight, as the set's member reads do, so a set at the
-/// member limit reads in about thirteen rounds.
+/// The most keys whose vouches are read at the same time when the set's keys are read. It is eight, the same as the
+/// number of members read at the same time (`MEMBER_READS`). A set at the member limit then reads in about thirteen
+/// rounds.
 const KEY_READS: usize = 8;
 
 // As the schedule and its check declare them once the check stores each key's vouches. An older schedule deployed a
