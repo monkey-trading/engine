@@ -29,7 +29,7 @@ areas = [
   "browser_origin", "dashboard_data", "proxy_protocol", "batch_orders", "ct_watch", "snapshot_restart", "signed_api",
   "production_secrets", "log_heads", "watch", "scenario_tests", "rwa_feeds", "toxicity", "venue_load", "node_load",
   "soak", "recovery_scale", "loss_trigger", "cme_feeds", "share_feeds", "attestation_verifier", "acme",
-  "wasm_verifier", "guest",
+  "wasm_verifier", "guest", "papers",
 ]
 
 # The area every changed path in a member's directory sets, unless its rule sets `source = false`: `fmt` and `file-loc`
@@ -1249,14 +1249,25 @@ paths = [
 areas = ["guest", "rust_sources"]
 
 [[rules]]
+# The protocol papers' README, which no build reads.
+paths = ["papers/README.md"]
+areas = []
+
+[[rules]]
+# The protocol papers: their sources, the lock of the TeX files they read, and the script that builds them.
+paths = ["papers/*", "scripts/build-papers.sh"]
+areas = ["papers"]
+
+[[rules]]
 # A scenario file no rule above names.
 paths = ["scripts/dev-*"]
 areas = ["@scenarios"]
 
 [[rules]]
-# The ACME scenario downloads its test CA, and the release checks actionlint, under image/retry.
+# The ACME scenario downloads its test CA, the release checks actionlint, and the papers' build downloads its TeX
+# engine, under image/retry.
 paths = ["image/retry"]
-areas = ["image", "acme", "release", "guest"]
+areas = ["image", "acme", "release", "guest", "papers"]
 
 [[rules]]
 # The reader of the image's pinned toolchain, which the image job runs and `test-production` and the guest's builds take

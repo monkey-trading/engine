@@ -2,9 +2,9 @@ name: Release build
 
 # Builds and checks a release's files, and publishes nothing: release.yaml calls it for a tag and for a
 # dry run, and CI calls it as a dry run on a pull request or merge group in its `release` area. It
-# builds three things twice each, on separate runners, through the same actions CI's own builds use: the production
-# image, the browser verifier, and the replay dispute's guest with the prover image that holds it. It fails if any
-# pair differs by a byte. It then writes the configurations, release.toml and the release notes into the `release`
+# builds four things twice each, on separate runners, through the same actions CI's own builds use: the production
+# image, the browser verifier, the replay dispute's guest with the prover image that holds it, and the protocol papers.
+# It fails if any pair differs by a byte. It then writes the configurations, release.toml and the release notes into the `release`
 # artifact. release.toml pins the guest's program hash and the prover image's digest.
 #
 # With `tag`, the commit must be the tag's, of `main`, with a passing ci.yaml run that ran every job
@@ -162,8 +162,48 @@ jobs:
         with:
           prefix: release-guest
 
+  # The second build runs from another checkout path, with a space in it. The PDFs must not depend on where the
+  # checkout is.
+  papers:
+    name: papers (${{ matrix.run }})
+    needs: gate
+    strategy:
+      matrix:
+        run: [first, second]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.gate.outputs.sha }}
+          sparse-checkout: ${{ matrix.run == 'second' && '.github/actions' || '' }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.run == 'second'
+        with:
+          persist-credentials: false
+          ref: ${{ needs.gate.outputs.sha }}
+          path: elsewhere/engine copy
+      - uses: ./.github/actions/build-papers
+        with:
+          artifact: release-papers-${{ matrix.run }}
+          path: ${{ matrix.run == 'second' && 'elsewhere/engine copy' || '.' }}
+
+  papers-compare:
+    needs: papers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+      - uses: ./.github/actions/compare-builds
+        with:
+          prefix: release-papers
+
   files:
-    needs: [gate, image-compare, wasm-verifier-compare, guest-compare]
+    needs: [gate, image-compare, wasm-verifier-compare, guest-compare, papers-compare]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -186,9 +226,9 @@ jobs:
           set -euo pipefail
           files=out/release/files
           mkdir -p "$files"
-          # Each build's files, as its own SHA256SUMS lists them; the verifier's and the guest's sums keep their own
-          # names.
-          for build in image wasm-verifier guest; do
+          # Each build's files, as its own SHA256SUMS lists them; the verifier's, the guest's and the papers' sums keep
+          # their own names.
+          for build in image wasm-verifier guest papers; do
             dir="out/release-$build-first"
             (cd "$dir" && sha256sum -c SHA256SUMS)
             while read -r _ file; do
@@ -199,6 +239,7 @@ jobs:
           cp out/release-image-first/SHA256SUMS "$files/SHA256SUMS"
           cp out/release-wasm-verifier-first/SHA256SUMS "$files/engine-verify.SHA256SUMS"
           cp out/release-guest-first/SHA256SUMS "$files/engine-guest.SHA256SUMS"
+          cp out/release-papers-first/SHA256SUMS "$files/papers.SHA256SUMS"
           final=()
           if [[ -n "$TAG" ]]; then final=(--final); fi
           if [[ "$PRERELEASE" == true ]]; then final+=(--staging); fi

@@ -54,7 +54,7 @@ node_input="clippy test_rest engine_node"
 # Every lane, and every area.
 lanes="clippy test_rest engine_core engine_node"
 every="contracts image agent_scripts merge_approval ci_changes snp_host prose release rust_sources \
-  reference_logs_frozen cargo_deny $node wasm_verifier stark_verifier $lanes"
+  reference_logs_frozen cargo_deny $node wasm_verifier stark_verifier papers $lanes"
 
 failed=0
 export RANGE_FILE="$tmp/range"
@@ -108,6 +108,11 @@ each pull_request "prose" README.md docs/trading-rules.md docs/a-new-page.md SEC
 each pull_request "prose" research/zkvm-replay/README.md image/README.md crates/core/README.md crates/wire/README.md \
   crates/node/README.md crates/verify/README.md crates/verify-wasm/README.md crates/a-new-crate/README.md
 each pull_request "prose" ops/runbooks/alerts.md ops/runbooks/README.md
+# A change to the protocol papers' sources, their lock or their build script runs the papers' build. A change to their
+# README runs only the prose check.
+each pull_request "papers" papers/whitepaper/whitepaper.tex papers/shared/references.bib papers/bundle.lock \
+  scripts/build-papers.sh
+case_ pull_request "prose" papers/README.md
 case_ pull_request "prose $node_input" ops/runbooks/deploy-and-rollback.md
 case_ pull_request "$every" crates/node/tests/fixtures/README.md
 case_ pull_request "contracts prose" contracts/README.md
@@ -425,7 +430,7 @@ case_ pull_request "contracts" contracts/test/sp1/Sp1Verifier.t.sol
 case_ pull_request "contracts $anvil production_secrets log_heads watch engine_build stark_verifier" contracts/foundry.toml
 case_ pull_request "stark_verifier" scripts/dev-stark-verifier.sh
 case_ pull_request "$node wasm_verifier" scripts/dev-unlisted.sh
-case_ pull_request "image acme release guest" image/retry
+case_ pull_request "image acme release guest papers" image/retry
 case_ pull_request "image guest" image/Dockerfile
 case_ pull_request "image guest $node_input" scripts/pinned-rust.sh
 case_ pull_request "ci_changes" scripts/ci-changes-test.sh
@@ -594,7 +599,8 @@ done
 # `release-dry-run` also requires a pull request or a merge group. ci-passed's `$long` lists exactly the long jobs. A
 # new fast job goes in the `fast` list.
 fast=$(xargs -n1 <<<"fmt file-loc clippy test-core test-rest test-production reference-examples reference-logs
-  reference-logs-frozen cargo-deny contracts release-checks review-delta merge-approval ci-changes snp-host prose")
+  reference-logs-frozen cargo-deny contracts release-checks review-delta merge-approval ci-changes snp-host prose
+  papers")
 long=""
 while read -r job; do
   condition=$(yq ".jobs.\"$job\".if" "$wf")
