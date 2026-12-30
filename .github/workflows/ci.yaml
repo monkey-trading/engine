@@ -249,9 +249,9 @@ jobs:
   # The workspace's tests run side by side, so none nears its timeout: `engine-core`'s in the groups
   # `scripts/test-core.sh` sorts its test binaries into by area, one job each, and every other crate's whose lane runs,
   # a new crate's included, in `test-rest`. The groups
-  # build the same dependencies, so they share one cache of them. Each group's timeout is about 1.6 times its
-  # median time on `main` and at least 1.4 times its longest, as a loaded runner or a cold cache has taken half as long
-  # again as a typical run.
+  # build the same dependencies, so they share one cache of them. Each group's timeout is at least 1.7 times its
+  # median time on `main`, so a typical run takes at most 60% of it. Each timeout is also at least 1.4 times the
+  # group's longest run, as a loaded runner or a cold cache has taken half as long again as a typical run.
   test-core:
     name: test-core (${{ matrix.group }})
     needs: changes
@@ -260,8 +260,9 @@ jobs:
       fail-fast: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
       matrix:
         include:
-          - { group: state, timeout: 80 }
-          - { group: trading, timeout: 45 }
+          - { group: state, timeout: 60 }
+          - { group: replay, timeout: 55 }
+          - { group: trading, timeout: 50 }
           - { group: custody, timeout: 45 }
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.timeout }}
@@ -349,9 +350,9 @@ jobs:
         run: cargo test -p engine-core --locked --example reference_log
 
   # Every committed reference log must replay to its roots, and the accounting invariants must hold,
-  # on x86_64 and aarch64. The `test-core` job's state group runs both suites on x86_64 Linux, and this
-  # job on aarch64 Linux. No job runs on macOS: engine-core uses only integer fixed-point maths, with no
-  # floats or OS calls, and macOS runs on the same two architectures.
+  # on x86_64 and aarch64. The `test-core` job's replay group replays the logs and its state group checks the
+  # invariants on x86_64 Linux, and this job runs both on aarch64 Linux. No job runs on macOS: engine-core uses only
+  # integer fixed-point maths, with no floats or OS calls, and macOS runs on the same two architectures.
   reference-logs:
     name: reference-logs (ubuntu-24.04-arm)
     needs: changes

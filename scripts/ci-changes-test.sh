@@ -658,12 +658,14 @@ groups_case() {
   said=$(cat "$tmp/groups")
   workflow_case "$1" "$got${said:+ $said}" "$3${4:+ $4}"
 }
-groups_case "one binary in each group passes the groups' check" "launch_book_benchmark pricing access" 0
-groups_case "a binary in no group fails the groups' check" "reference_logs pricing access a_new_area" 1 \
+groups_case "one binary in each group passes the groups' check" "launch_book_benchmark reference_logs pricing access" 0
+groups_case "a binary in no group fails the groups' check" \
+  "launch_book_benchmark reference_logs pricing access a_new_area" 1 \
   "engine-core test binary a_new_area is in no group: name it in one of scripts/test-core.sh's"
-groups_case "a binary in two groups fails the groups' check" "reference_logs pricing access toxicity_benchmark" 1 \
+groups_case "a binary in two groups fails the groups' check" \
+  "launch_book_benchmark reference_logs pricing access toxicity_benchmark" 1 \
   "engine-core test binary toxicity_benchmark is in more than one group (state trading): keep it in one"
-groups_case "a group with no binary fails the groups' check" "reference_logs pricing" 1 \
+groups_case "a group with no binary fails the groups' check" "launch_book_benchmark reference_logs pricing" 1 \
   "group custody names no engine-core test binary"
 groups_case "no binary fails the groups' check" "" 1 "cargo lists no engine-core test binary"
 # What each group runs: each binary once, under its group, and under state the library's unit and doc tests and the
@@ -676,8 +678,9 @@ for group in $("$root/scripts/test-core.sh" groups); do
 done
 workflow_case "the groups run every binary once, and state the library's unit and doc tests and the examples" \
   "$(cat "$CARGO_LOG")" "$(printf '%s\n' \
-    "test -p engine-core --locked --test reference_logs --test root_deltas --lib --examples" \
+    "test -p engine-core --locked --test root_deltas --lib --examples" \
     "test -p engine-core --locked --doc" \
+    "test -p engine-core --locked --test reference_logs" \
     "test -p engine-core --locked --test pricing --test toxicity_score" \
     "test -p engine-core --locked --test access --test operator_share")"
 exit "$failed"

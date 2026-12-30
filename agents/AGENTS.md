@@ -2317,7 +2317,8 @@ an index: load only the rule whose hint matches the current action.
   and that each long job's `if` is its area's condition and the draft condition. It runs `ci-passed`'s own step on
   the jobs of a draft run, a ready run, a merge group and a push;
   `test-core.sh`, which runs one group of engine-core's tests as CI's `test-core` matrix does (`state`, which also
-  runs the library's unit and doc tests and the examples, `trading` and `custody`), each test binary in exactly one by
+  runs the library's unit and doc tests and the examples, `replay`, the reference logs alone, `trading` and
+  `custody`), each test binary in exactly one by
   the area it tests, and refuses to run while a binary is in no group or in two, or a group has none;
   `release-files.py` (Python 3.11 or later, for `tomllib`), which writes a release's configurations, one per file in
   `config/release/`, and `release.toml`
@@ -2714,7 +2715,7 @@ an index: load only the rule whose hint matches the current action.
   each to the decision
   and to the contracts' limits, and the deploy runbook's `init-emissions`, `init-staking`, rotation contract, input
   proof and bond escrow deployments, and both runbooks' vaults naming the input proof, to the file.
-- **.github/workflows/** — `ci.yaml`: fmt, the file line cap, clippy (and of the node with its `ledger` feature, on libudev), tests in parallel jobs, `engine-core`'s in `scripts/test-core.sh`'s groups (`test-core`, a matrix with a timeout about 1.6 times each group's median time on `main` and at least 1.4 times its longest) and every other crate's whose lane runs (`test-rest`), and the node's
+- **.github/workflows/** — `ci.yaml`: fmt, the file line cap, clippy (and of the node with its `ledger` feature, on libudev), tests in parallel jobs, `engine-core`'s in `scripts/test-core.sh`'s groups (`test-core`, a matrix with a timeout at least 1.7 times each group's median time on `main`, so a typical run takes at most 60% of it, and at least 1.4 times its longest) and every other crate's whose lane runs (`test-rest`), and the node's
   production-build tests, the reference-log examples' tests, the reference-log replay and
   invariant tests on x86_64 and aarch64 Linux, the unchanged-reference-log check, `cargo-deny` (also over the guest's two
   workspaces, under `guest/deny.toml`),
@@ -2906,7 +2907,7 @@ Run from the repo root:
   `cargo test -p engine-wire`, `cargo test -p engine-verify`, or `cargo test -p engine-verify-wasm`;
   the node's
   production build: `cargo test -p engine-node --features production --lib production_build`; one of CI's groups of
-  engine-core's tests: `scripts/test-core.sh <state|trading|custody>` (needs `jq`)
+  engine-core's tests: `scripts/test-core.sh <state|replay|trading|custody>` (needs `jq`)
 - Lint: `cargo clippy --workspace --all-targets -- -D warnings`
 - Format check: `cargo fmt --all -- --check`
 - File line cap: `./scripts/check-file-loc.sh` checks each opted-in package's Rust files against the cap on code
