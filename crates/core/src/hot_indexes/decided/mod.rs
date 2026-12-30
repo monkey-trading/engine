@@ -5,26 +5,27 @@
 //! when every account given in part has its entries there decided. An entry is decided when the witness gives it or
 //! proves it absent.
 //!
-//! A query of an index is a read whose result depends on which accounts the index holds at one market. Only a read that
-//! `Witness::step` can make is a query, and the two reads below are not queries either. `Witness::step` never makes
-//! three kinds of read:
+//! Apart from two reads described at the end of this documentation, a query of an index is a read whose result depends
+//! on which accounts the index holds at one market. Only a read that `Witness::step` can make is a query.
+//! `Witness::step` never makes three kinds of read:
 //!
-//! - a read made only in the live path. The live path runs every unit of a command in one call, and no witness's step
+//! - A read made only in the live path. The live path runs every unit of a command in one call, and no witness's step
 //!   runs it.
-//! - a read made only in protocol versions up to `V115`, since `Witness::step` rejects a unit under those versions.
-//! - a read that a witness's step skips, such as the horizon bound. `open_guard` and `keep_boundary` skip it when the
-//!   step is given a root, as every witness's step is (`machine::horizon`).
+//! - A read made only in protocol versions up to `V115`. `Witness::step` rejects a unit under those versions.
+//! - A read that computes the upper limit on a command's units from the engine's whole state (`Engine::trace_bound`).
+//!   `Engine::open_guard` and `Engine::keep_boundary` set the horizon's restore points, and compute that limit only
+//!   for a step given no state root. `Witness::step` always gives the step the claim's root.
 //!
 //! Each query first calls `Engine::require_decided` for its market. The call ends the step with
 //! `Missing::IndexUndecided` while an account given in part has an entry undecided there. A witness builder's trial
 //! records the market instead, and the witness it then builds decides every account's entries there.
 //!
-//! The two reads that are not queries make no such call. The first is the walk of every account that holds a position
-//! (`Engine::next_holder`). The walk visits each such account in account order. It reads every market's holders, and
-//! also visits each account that has positions the witness left out (`HotIndexes::positions_left_out`). The account's
-//! leaf counts its positions, so the step knows which accounts those are. Every market's holders and the accounts in
-//! `positions_left_out` together are every account given that has a position. A read of only some markets' holders has
-//! no such guarantee, so it is a query.
+//! `Witness::step` makes two reads of these indexes that are not queries, and they make no such call. The first is the
+//! walk of every account that holds a position (`Engine::next_holder`). The walk visits each such account in account
+//! order. It reads every market's holders, and also visits each account that has positions the witness left out
+//! (`HotIndexes::positions_left_out`). The account's leaf counts its positions, so the step knows which accounts those
+//! are. Every market's holders and the accounts in `positions_left_out` together are every account given that has a
+//! position. A read of only some markets' holders has no such guarantee, so it is a query.
 //!
 //! The second is a read of one account's own place in an index at a market. It follows a read of that account's entry
 //! at the same market. The read of the entry ends the step if the witness left the entry out.
