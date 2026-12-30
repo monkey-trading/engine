@@ -1565,8 +1565,8 @@ an index: load only the rule whose hint matches the current action.
   play, each reserved defence's opening (which plays the game once it opens) and the settling pass a task of its own,
   which a poll starts and never waits for, with a reader of its own, at most `PLAYS_AT_ONCE`, openings first
   (`defend/plays.rs`, `Did`), the relayer's sends (`defend/sends.rs`), each move replaying from the newest daily
-  snapshot (an
-  engine copied, not replayed twice, where a step needs two, `LogClaims::copy`), which #2260 bounds to one interval and
+  snapshot (an engine copied, not replayed twice, where a step needs two, `LogClaims::copy`), which #2260 bounds to one
+  interval and
   shares across a checkpoint's games; a move refused or missed under Critical
   `replay_move_failed`, a lost defence under Critical `replay_defence_lost` once, a loss within a week of its
   challenge found at a start included);

@@ -43,11 +43,11 @@ pub(crate) enum Proving {
     Timeout,
 }
 
-/// When the game's proving opened and when its proof window ends. A game past its lists opened proving at
-/// `provingFrom`. One still at its lists opens it at the lists' deadline.
-pub(crate) fn proof_window(deployment: &Deployment, state: &GameState) -> (u64, u64) {
+/// Returns when the game's proof window ends. A game past its lists opened proving at `provingFrom`. One still at its
+/// lists opens it at the lists' deadline.
+pub(crate) fn proof_window(deployment: &Deployment, state: &GameState) -> u64 {
     let proving_from = if state.stage == stage::LISTS { state.due } else { state.provingFrom };
-    (proving_from, proving_from.saturating_add(deployment.proof_window))
+    proving_from.saturating_add(deployment.proof_window)
 }
 
 /// What a side may do at `now` in a game of `deployment` whose proof window ends at `window_end`.

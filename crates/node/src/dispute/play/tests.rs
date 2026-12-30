@@ -26,10 +26,10 @@ const DEPLOYMENT: Deployment = Deployment {
 #[test]
 fn a_side_proves_past_the_proof_window_until_every_session_could_have_decided() {
     let from = 10_000;
-    let head = GameHead { stage: stage::PROVING, provingFrom: from, ..Default::default() };
-    let state = GameState { head, ..Default::default() };
-    let (proving_from, end) = proof_window(&DEPLOYMENT, &state);
-    assert_eq!((proving_from, end), (from, from + 3_600), "the window from proving's opening");
+    // Proving opened at `provingFrom`, whatever the lists' deadline was.
+    let head = GameHead { stage: stage::PROVING, provingFrom: from, due: 1, ..Default::default() };
+    let end = proof_window(&DEPLOYMENT, &GameState { head, ..Default::default() });
+    assert_eq!(end, from + 3_600, "the window from proving's opening");
     assert_eq!(proving(&DEPLOYMENT, end, from), Proving::Prove { opens: true });
     assert_eq!(proving(&DEPLOYMENT, end, from + 3_599), Proving::Prove { opens: true });
     // A session opened at the window's last second decides until a session's time past the window.
@@ -37,9 +37,8 @@ fn a_side_proves_past_the_proof_window_until_every_session_could_have_decided() 
     assert_eq!(proving(&DEPLOYMENT, end, from + 5_399), Proving::Prove { opens: false });
     assert_eq!(proving(&DEPLOYMENT, end, from + 5_400), Proving::Timeout);
     // A game still at its lists opens its proving at the lists' deadline.
-    let lists =
-        GameState { head: GameHead { stage: stage::LISTS, due: from, ..Default::default() }, ..Default::default() };
-    assert_eq!(proof_window(&DEPLOYMENT, &lists), (from, from + 3_600));
+    let head = GameHead { stage: stage::LISTS, due: from + 7, provingFrom: 1, ..Default::default() };
+    assert_eq!(proof_window(&DEPLOYMENT, &GameState { head, ..Default::default() }), from + 7 + 3_600);
 }
 
 #[test]

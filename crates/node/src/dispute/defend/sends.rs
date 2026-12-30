@@ -44,14 +44,14 @@ struct Queue {
 }
 
 impl Queue {
-    /// The first nonce from `from` that no transaction of this process waits on.
+    /// Returns the first nonce from `from` that no transaction of this process waits on.
     fn free_from(&self, from: u64) -> u64 {
         (from..).find(|nonce| !self.flying.contains(nonce)).expect("fewer transactions in flight than nonces")
     }
 }
 
-/// The queue's lock. A send that panicked while holding it left the queue whole, since every change under it is a single
-/// insert or removal, so a poisoned lock is taken as it is.
+/// Locks the queue. A send that panicked while holding the lock left the queue whole, since every change under it is a
+/// single insert or removal. A poisoned lock is therefore taken as it is.
 fn lock(queue: &Mutex<Queue>) -> MutexGuard<'_, Queue> {
     queue.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -115,7 +115,7 @@ struct Turn {
 }
 
 impl Turn {
-    /// The nonce for this turn's transaction: the first from `counted`, the endpoint's count, that none in flight holds.
+    /// Returns the first nonce from `counted` that no transaction in flight holds. `counted` is the endpoint's count.
     fn nonce(&self, counted: u64) -> u64 {
         lock(&self.queue).free_from(counted)
     }
@@ -165,7 +165,7 @@ impl<S: Submits> Sends for DeadlineSends<S> {
             debug!(nonce, counted, due, %hash, "submitted a replay dispute transaction");
             (hash, turn.fly(nonce))
         };
-        let landed = self.sends.landed(hash).await;
+        let landed = self.sends.landed(hash).await.with_context(|| format!("waiting at nonce {}", flying.nonce));
         if matches!(&landed, Err(e) if !e.chain().any(|cause| cause.is::<Refusal>())) {
             debug!(nonce = flying.nonce, %hash, "a replay dispute transaction did not land: its nonce is free again");
         }

@@ -29,11 +29,12 @@ const GAS_MARGIN_DIVISOR: u64 = 4;
 /// A sent transaction is waited for six minutes. A congested chain can take a few minutes to land one, and six minutes
 /// is still well inside a move's 30 minutes.
 const RECEIPT_WAIT: Duration = Duration::from_secs(360);
-/// How often a sent transaction's receipt is asked for: twice a second, so a move that lands is seen within a block or
+/// How often a sent transaction's receipt is asked for. Asking twice a second sees a move that lands within a block or
 /// two.
 const RECEIPT_POLL: Duration = Duration::from_millis(500);
-/// How many receipt polls pass between two checks that the endpoint still knows a transaction it has not landed: ten,
-/// one every five seconds. The endpoint knowing nothing of it at two checks in a row means the chain dropped it.
+/// How many receipt polls pass between two checks that the endpoint still knows a transaction that has not landed. Ten
+/// polls make one check every five seconds. If the endpoint knows nothing of the transaction at two checks in a row, the
+/// chain dropped it.
 const KNOWN_CHECK_POLLS: u32 = 10;
 
 /// The Unix time by which a send's move must land. It is the game's deadline for the move. A move that anyone may make

@@ -66,7 +66,9 @@ impl Submits for Relayer {
     async fn submit(&self, _: Address, data: Vec<u8>, _: Option<u64>) -> anyhow::Result<B256> {
         assert!(!self.sending.swap(true, Ordering::SeqCst), "two submissions at once from one relayer");
         if self.hold.load(Ordering::SeqCst) {
-            self.held.acquire().await?.forget();
+            // A test that gives too few permits fails here, on paused time at once, rather than hanging.
+            let permit = tokio::time::timeout(Duration::from_secs(3_600), self.held.acquire()).await;
+            permit.expect("a permit to submit within an hour")?.forget();
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
         self.sending.store(false, Ordering::SeqCst);

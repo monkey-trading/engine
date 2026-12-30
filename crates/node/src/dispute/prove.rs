@@ -62,7 +62,7 @@ impl Prover {
         let proofs = side.deployment.proofs;
         let sessions = (proofs, side.deployment.session_time);
         // A session opens by the proof window's end, and each is verified and decided by the end of its own time.
-        let (_, opens_by) = crate::dispute::play::proof_window(&side.deployment, state);
+        let opens_by = crate::dispute::play::proof_window(&side.deployment, state);
         let (next, verified_by) = next(reads, sessions, (game, keccak256(&statement)), opens).await?;
         match next {
             Next::Wait => Ok(Played::Waiting),
