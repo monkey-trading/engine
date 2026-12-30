@@ -1140,9 +1140,15 @@ Run the commands from `contracts/` in a checkout of the release's commit.
    ```
 
    The commands print `true` and `5000`. **If the fault proof is at another address, the vault does
-   not name it. Deploy the vault, and every contract that names the vault, again.** The vault's list
-   is fixed at deployment. A dispute contract can be added to it only through the timelock, as
-   follows.
+   not name it. Deploy the vault, and every contract that names the vault, again.**
+
+   The vault's list is fixed at deployment. A dispute contract can be added to it only through the
+   timelock.
+
+   **If the fault proof prints another share, deploy the vault, and every contract that names the
+   vault, again as well.** The share is fixed for the fault proof's life. The timelock could add a
+   new fault proof to the vault's list, but the one with the wrong share would stay a dispute
+   contract permanently.
 
    To name another dispute contract later, the timelock calls `addDisputeContract(address)` on the
    vault's checkpoint store. The address must have code, and nothing removes a dispute contract once
@@ -1210,7 +1216,8 @@ Run the commands from `contracts/` in a checkout of the release's commit.
 
    The commands print `true`, `$VAULT`, `43200` and `5000`. **If the input proof is at another
    address, the vault does not name it, and its proofs strike nothing.** Act as step 6 says for a
-   fault proof at another address.
+   fault proof at another address. **If the input proof prints another share, act as step 6 says for a
+   fault proof with another share.**
 
    The trading server reads the allowed lag from the contract that `checkpoints.input_proof` names,
    at each start. It does not start on an input proof over another vault. Once running, it holds
@@ -1422,8 +1429,13 @@ cast call $AVAILABILITY 'bondBurnBps()(uint16)' --rpc-url $RPC
 
 The commands print `true`, `$HOLDS`, `$BOND_ESCROW`, and the deadline, gas rate and share of
 [production-deployment.toml](production-deployment.toml). **If either contract is at another
-address, deploy the launch vault again:** the vault's terms and its list of dispute contracts are
+address, deploy the launch vault again.** The vault's terms and its list of dispute contracts are
 fixed at deployment.
+
+**If the availability contract prints another share, deploy the launch vault, and every contract
+that names it, again as well.** The share is fixed for the contract's life, and nothing removes a
+dispute contract once the vault names it. Each replay dispute game copies the availability
+contract's share when it deploys. A wrong share here therefore also becomes the game's share.
 
 The launch trading server answers challenges from a relayer of its own, `availability.relayer`,
 which the checkpoint endpoint funds apart from the checkpoint and log-head relayers. Fund it before
@@ -1489,6 +1501,10 @@ The commands print `true`, `$BOND_ESCROW`, and the terms, first rule and share o
 [production-deployment.toml](production-deployment.toml). **If the contract is at another address,
 deploy the launch vault again.** The vault's dispute contracts are set when it deploys. Only the
 timelock can add one later, after its delay.
+
+**If the contract prints another share, deploy the launch vault, and every contract that names it,
+again as well.** The share is fixed for the contract's life, and nothing removes a dispute contract
+once the vault names it.
 
 Voters run `engine vote` beside `engine watch`, as [Run a watcher](watcher.md) describes. The
 launch trading server needs no relayer for the vote. It only raises `price_challenged` while a
@@ -1583,9 +1599,18 @@ cast call $VAULT 'isDisputeContract(address)(bool)' $REPLAY_DISPUTE --rpc-url $R
 
 The commands print `$REPLAY_EXTENSION`, `$BOND_ESCROW` and `$AVAILABILITY`. They then print the
 genesis root, the three times, the list weight, the horizon and the share of
-[production-deployment.toml](production-deployment.toml), then `false`. The game takes the share
-from the availability contract. **If any differs, deploy
-the extension and the game again.** Nothing refers to either until the timelock names the game.
+[production-deployment.toml](production-deployment.toml), then `false`.
+
+**If the game prints another availability contract than `$AVAILABILITY`, deploy the extension and
+the game again over `$AVAILABILITY`.** The game copies its share from the availability contract that
+it names, so a game deployed again over `$AVAILABILITY` prints that contract's share.
+
+**If the game prints `$AVAILABILITY` and another share, act as
+[Deploy the holds and availability challenges](#deploy-the-holds-and-availability-challenges) says
+for an availability contract with another share.** A game deployed again would copy the same share.
+
+**If anything else differs, deploy the extension and the game again.** Nothing refers to either
+until the timelock names the game.
 
 ## Name the replay dispute game
 

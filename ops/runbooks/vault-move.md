@@ -338,11 +338,14 @@ prints `43200`, the `[input_proof]` value in
 `[bond_burn]` value there.
 
 The vault's list is fixed at deployment, and only the timelock can add to it later. If either
-contract is at another address, deploy the launch vault, and the contracts that name it, again.
+contract is at another address, deploy the launch vault, and the contracts that name it, again. If
+either contract prints another share, do the same. The share is fixed for the contract's life, and
+nothing removes a dispute contract once the vault names it.
 
 Check the holds and the availability contract with the checks that
 [Deploy the holds and availability challenges](deploy-and-rollback.md#deploy-the-holds-and-availability-challenges)
-lists. If either is at another address, deploy the launch vault again.
+lists. If either is at another address, or the availability contract prints another share, deploy
+the launch vault again.
 
 Check that the bond escrow names the launch vault and real
 USDC, with the checks that [Deploy the bond escrow](deploy-and-rollback.md#deploy-the-bond-escrow)
