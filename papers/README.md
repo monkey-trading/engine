@@ -88,7 +88,8 @@ needs no new lock.
 
 A file whose SHA-256 differs from the one the lock gives it fails the build with its own message.
 The TeX Live 2022 bundle never changes, so the bundle or the cache served other content for that
-file. A new lock is not the fix.
+file. A new lock is not the fix, and `--update-lock` fails in the same way, leaving the lock as it
+is.
 
 ## Citing
 
