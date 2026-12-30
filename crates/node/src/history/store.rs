@@ -269,7 +269,10 @@ impl Writer {
     /// - records the last command as indexed;
     /// - drops the events older than the retention allows.
     ///
-    /// Returns the seq of the last command, if there is one.
+    /// Returns the seq of the last command. Returns `None` in two cases:
+    ///
+    /// - `commands` is empty;
+    /// - the history stops while the writer waits for the index's write lock.
     /// Error cases:
     /// - the file holds a schema this code did not create
     /// - the transaction fails

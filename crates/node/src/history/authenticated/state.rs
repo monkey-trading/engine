@@ -116,12 +116,13 @@ impl Head {
         })
     }
 
-    /// Returns the seq of the last command that a complete update indexed.
+    /// Returns the seq of the last command that a complete update indexed. Returns `None` for the empty head.
     pub fn last_seq(&self) -> Option<u64> {
         self.last_command.map(|command| command.seq)
     }
 
     /// Returns the timestamp of that command. The timestamp is recorded even for a command with no logged events.
+    /// Returns `None` for the empty head.
     pub fn last_ts(&self) -> Option<Millis> {
         self.last_command.map(|command| command.ts)
     }

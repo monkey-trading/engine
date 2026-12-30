@@ -125,7 +125,7 @@ pub(crate) struct Taken {
 /// The replay is held while the index reads commands whose rows are gone from memory.
 pub(crate) struct Deriver {
     kept: watch::Receiver<DerivedRows>,
-    /// The log that a replay reads, and the frontier that the log's writer has published. `None` where every
+    /// The log that a replay reads, and the frontier that the log's writer has published. It is `None` where every
     /// command's rows stay in memory until the index receives them.
     log: Option<(PathBuf, watch::Receiver<Manifest>)>,
     /// The directory of the node's daily snapshots, from which a replay starts.
@@ -190,7 +190,8 @@ impl Derived {
     }
 
     /// Returns the derived rows in the same way as `of`, for rows read from where the host can change them. Each
-    /// aggregate's and settlement's tree over its rows must give the root that its event logs.
+    /// aggregate's and settlement's tree over its rows must give the root that its event logs. Returns `None` in the
+    /// same case as `of`.
     /// Error cases:
     /// - as for `of`
     /// - a tree's root is not its event's root
@@ -382,7 +383,11 @@ impl Deriver {
         }
     }
 
-    /// Returns `command`'s rows from the store, when its file gives the aggregates that `command` logs.
+    /// Returns `command`'s rows from the store, when its file gives the aggregates that `command` logs. Returns `None`
+    /// in two cases:
+    ///
+    /// - the node keeps no store;
+    /// - the store holds no rows for `command`, or rows that are not the logged ones.
     fn stored(&self, command: &CommandEntry) -> Option<Rows> {
         match self.store.as_ref()?.derived(command) {
             Ok(found) => found.map(|derived| derived.rows),
@@ -394,9 +399,13 @@ impl Deriver {
         }
     }
 
-    /// Returns `command`'s rows from a replay of the log. The replay held from an earlier call is used when it is
-    /// behind `command` and not behind the newest daily snapshot before `command`. Otherwise a new replay opens from
-    /// that snapshot, or from the log's start.
+    /// Returns `command`'s rows from a replay of the log. The replay held from an earlier call is used when both of
+    /// these hold:
+    ///
+    /// - it is behind `command`;
+    /// - it is not behind the newest daily snapshot before `command`.
+    ///
+    /// Otherwise a new replay opens from that snapshot, or from the log's start.
     /// Error cases:
     /// - there is no log to replay
     /// - the replay fails or is stopped (`Replay::rows`), as when it starts before the first segment on this host

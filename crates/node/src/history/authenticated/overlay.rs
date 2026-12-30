@@ -16,7 +16,7 @@ use crate::history::authenticated::model::Stored;
 pub(super) struct Overlay {
     store: Store,
     root: Root,
-    /// The read connection and transaction through which a private stage proves every old value. `None` when the
+    /// The read connection and transaction through which a private stage proves every old value. It is `None` when the
     /// overlay reads from the store directly.
     session: Option<Session>,
     reads: BTreeMap<Vec<u8>, Option<Vec<u8>>>,
@@ -54,7 +54,8 @@ impl Overlay {
         self.read_bytes(key)?.map(|bytes| T::decode(&bytes).context("decoding history value")).transpose()
     }
 
-    /// Returns the bytes at `key`, from the overlay's own write or else proved against the pinned old root.
+    /// Returns the bytes at `key`, from the overlay's own write or else proved against the pinned old root. Returns
+    /// `None` when the key holds no value.
     /// Error cases:
     /// - the storage fails
     /// - the proof of the value or of its absence fails

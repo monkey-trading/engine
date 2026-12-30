@@ -92,8 +92,9 @@ fn ingest_rate_on_a_recorded_log() {
 /// is set, it first resumes the store at that head. The head is one this benchmark saved, or a history-head
 /// certificate. The benchmark then runs in two phases:
 ///
-/// - Until `HISTORY_SCALE_UNTIL`, it indexes in updates of `HISTORY_SCALE_GROW_BATCH` commands, by default
-///   `INDEX_BATCH`.
+/// - It indexes in updates of `HISTORY_SCALE_GROW_BATCH` commands, by default `INDEX_BATCH`, in whole reporting
+///   steps. After each step, it checks whether the last seq has reached `HISTORY_SCALE_UNTIL`. The first step always
+///   runs.
 /// - It then indexes `HISTORY_SCALE_PROBE` commands, 10,240 by default, in updates of each size in
 ///   `HISTORY_SCALE_BATCHES`, by default 8, 32, 128 and 512.
 ///
@@ -117,7 +118,8 @@ fn ingest_rate_on_a_recorded_log() {
 /// - `HISTORY_SCALE_ROLLOVER_ROWS`, 0 by default, is the number of financing rows to synthesise for a rollover,
 ///   because the log does not hold them. The rows cover 100,000 accounts and as many markets as that takes.
 /// - `HISTORY_SCALE_ROLLOVER_EVERY_MS`, a day by default, is how often a rollover occurs, in the sequencer's
-///   time. The rows go on the first command of each period, and each step prints that update's time separately.
+///   time. The first period that a run reads sets the baseline, so it gets no rows. The rows go on the first command
+///   of each later period, and each step prints that update's time separately.
 ///
 /// Every `HISTORY_SCALE_STEP` commands, 20,480 by default, and after each probe, the benchmark prints:
 ///

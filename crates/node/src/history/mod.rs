@@ -107,10 +107,10 @@ impl PageQuery {
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Page {
     pub events: Vec<HistoryEvent>,
-    /// The cursor to pass as `before` for the next, older page. `None` when no older event matches.
+    /// The cursor to pass as `before` for the next, older page. It is `None` when no older event matches.
     pub next: Option<Offset>,
     /// The timestamp at which the index's history begins, which is the newest indexed command's timestamp less
-    /// `history.retention`. The index holds every event from this time on, and none before it. `None` until the
+    /// `history.retention`. The index holds every event from this time on, and none before it. It is `None` until the
     /// index holds a command.
     pub retained_from_ms: Option<Millis>,
 }
@@ -155,8 +155,8 @@ pub struct HistoryCheck {
     retention_ms: Millis,
     /// The index and the last command it indexed, or why it must be rebuilt.
     opened: anyhow::Result<(Writer, Option<CommandEntry>)>,
-    /// Whether the log holds the last command that the index indexed, unchanged. `None` until recovery has read the
-    /// log as far as that command's seq.
+    /// Whether the log holds the last command that the index indexed, unchanged. It is `None` until recovery has read
+    /// the log as far as that command's seq.
     found: Option<bool>,
     /// Where an index that holds nothing, or that is discarded, starts reading the log. This is the log's start,
     /// unless the log's oldest segments have left the host (`HistoryPlan::fresh_from`).

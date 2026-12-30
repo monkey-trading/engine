@@ -25,8 +25,8 @@ pub struct Span {
 /// What a cache holds of one market, by resolution. A resolution with no bucket is absent.
 pub type Held = BTreeMap<Resolution, Span>;
 
-/// The time ranges that one resolution lacks of its depth. Each range runs from its first bucket's start to its last
-/// bucket's start.
+/// The time ranges that one resolution lacks of its depth. A range that ends before the present runs from its first
+/// bucket's start to its last bucket's start. A range that runs to the present ends at `now`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lacking {
     pub resolution: Resolution,

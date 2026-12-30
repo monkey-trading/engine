@@ -326,6 +326,7 @@ impl RowsStore {
 
     /// Returns the rows of the command at `seq`, which the log in `dir` holds durably, in the same way as `derived`
     /// finds them. One read at a time reads the log and a file. The last rows found are stored for the next read.
+    /// Returns `None` when the store holds no file for the command, or in the cases where `derived` does.
     /// Error cases:
     /// - the log cannot be read at `seq`
     /// - as for `derived`

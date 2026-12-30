@@ -403,7 +403,7 @@ async fn emptying_a_pair_drops_its_pins() {
     store.observe(&[(1, BASE + 3 * MIN, fixed("4"))]).unwrap();
     store.seed(&[seed_at(BASE + MIN, "2")], BASE + 3 * MIN).unwrap();
     assert!(!store.prior_anchors().pins((1, Resolution::M1)).is_empty());
-    // Another market's flush, two hours later, expires every row that market 1 holds.
+    // Another market's flush, two hours later, expires every 1m row that market 1 holds.
     store.observe(&[(2, BASE + 2 * HOUR, fixed("5"))]).unwrap();
     let anchors = store.prior_anchors();
     assert!(anchors.get(&(1, Resolution::M1)).is_none());

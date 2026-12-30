@@ -59,7 +59,7 @@ use candles::{MAX_PAGES, PAGE_PACE, windows_between};
 
 /// Returns the source and listing that `market` backfills from. A market uses its own source and listing when it has
 /// them. Otherwise, a knock-out market uses its underlying's. No feed quotes a knock-out market, and its index is its
-/// underlying's.
+/// underlying's. Returns `None` when neither the market nor its underlying has both a source and a listing.
 pub(crate) fn resolve<'a>(
     sources: &'a BTreeMap<MarketId, Source>,
     listings: &'a BTreeMap<MarketId, Listing>,

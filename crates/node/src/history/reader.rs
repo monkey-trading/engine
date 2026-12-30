@@ -159,7 +159,8 @@ impl Reader {
         &self.derived
     }
 
-    /// Returns the derived rows that the history stored for its retention (`RowsStore`).
+    /// Returns the derived rows that the history stored for its retention (`RowsStore`). Returns `None` when the node
+    /// keeps no such store.
     pub(crate) fn stored(&self) -> Option<&Arc<RowsStore>> {
         self.stored.as_ref()
     }
@@ -181,6 +182,12 @@ impl AuthenticatedReader {
     /// and the lease on the immutable version until it ends. The query is checked first, and a rejected query
     /// changes nothing. A read that then fails for a reason other than `transient` invalidates the generation and
     /// requests a repair.
+    ///
+    /// Returns `None` in three cases:
+    ///
+    /// - the index is not ready;
+    /// - no version is published;
+    /// - the generation is invalid.
     /// Error cases:
     /// - the query is invalid
     /// - required data cannot be proved or decoded
