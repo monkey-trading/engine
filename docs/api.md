@@ -780,15 +780,17 @@ A web page may call the API only from an origin that `api.allowed_origins` lists
 release.
 
 An answer to a request from a listed origin carries `Access-Control-Allow-Origin` with that origin
-and `Vary: Origin`, including on refusals. A listed origin may read `Retry-After` and these
-`X-Engine-*` headers: `X-Engine-Signature`, `X-Engine-Signature-PQ`, `X-Engine-Time`, `X-Engine-Seq`,
-`X-Engine-Challenge`, and the version 2 headers `X-Engine-Version`, `X-Engine-Epoch`, `X-Engine-Turn`,
-`X-Engine-Position`, `X-Engine-History-Seq` and `X-Engine-Prefix`.
+and `Vary: Origin`, including on refusals.
+
+A listed origin may read `Retry-After` and these `X-Engine-*` headers: `X-Engine-Signature`,
+`X-Engine-Signature-PQ`, `X-Engine-Time`, `X-Engine-Seq` and `X-Engine-Challenge`. It may also read
+the version 2 headers `X-Engine-Version`, `X-Engine-Epoch`, `X-Engine-Turn`, `X-Engine-Position`,
+`X-Engine-History-Seq` and `X-Engine-Prefix`.
 
 A preflight `OPTIONS` request to any `/v1` route from a listed origin is answered with 204. The
 answer allows the methods `GET`, `POST`, `DELETE` and `OPTIONS` and the headers `Content-Type`,
-`X-Engine-Challenge` and `X-Engine-Version`, with a cache time of 600 seconds. A preflight counts against the client's rate
-like any other request.
+`X-Engine-Challenge` and `X-Engine-Version`, with a cache time of 600 seconds. A preflight counts
+against the client's rate like any other request.
 
 Browsers do not apply these rules to WebSockets, so the stream checks the origin itself. A stream
 connection whose `Origin` header names an origin that is not listed is refused with 403
@@ -1969,7 +1971,7 @@ with one of these reasons:
 | `sub_account_index` | The index is not the owner's next, which the rejection gives as `expected`. |
 | `too_many_sub_accounts` | The owner already has 10. |
 | `not_credited` | The owner has never been credited. |
-| `sub_account_refused` | The owner is itself a sub-account, or the new address would make one. The server refuses a sub-account owner with 403 before the log, so a logged rejection is the second case. |
+| `sub_account_refused` | The owner is itself a sub-account, or the new address would make one. With signed requests, the server refuses a sub-account owner with 403 before the log. |
 | `sub_accounts_unavailable` | No sub-account factory is recorded. |
 | `access` | Screening rejected the owner, or the owner has not declared. |
 
@@ -1981,10 +1983,10 @@ account or its sub-accounts. The amount must be at least 1 USDC and at most the 
 `withdrawable`. A transfer therefore never moves a deposit that the chain has not finalised, nor the
 margin that the source's positions need.
 
-Before the request reaches the log, the server refuses a transfer that a session key signs with 401
-`invalid signature`. It refuses a destination that is not another account of the source's owner
-with 400. The answer is `funds_transferred` for the source and `funds_received`
-for the destination, or `transfer_rejected` with one of these reasons:
+With signed requests, the server refuses a transfer that a session key signs with 401 `invalid
+signature` before the request reaches the log. It refuses a destination that is not another account
+of the source's owner with 400. The answer is `funds_transferred` for the source and
+`funds_received` for the destination, or `transfer_rejected` with one of these reasons:
 
 | Reason | Meaning |
 | --- | --- |
@@ -2089,7 +2091,8 @@ minutes at launch, counted from the checkpoint's posting.
 
 Withdrawals and distribution claims against checkpoints younger than a day share a cap. At launch
 the cap is a tenth of the sum of the vault's USDC and the payments that already count against it,
-over a rolling 24 hours. Each payment counts against it for 24 to 25 hours. A payment past the cap waits until its checkpoint is a day old.
+over a rolling 24 hours. Each payment counts against it for 24 to 25 hours. A payment past the cap
+waits until its checkpoint is a day old.
 
 The vault rejects an early payment with `ChallengeWindowOpen(seq, payableFrom)`. It rejects a
 payment past the cap with `YoungCheckpointCapReached(seq, uncappedFrom)`. Each error names the time
@@ -3166,8 +3169,10 @@ moved, and at most once every `api.quote_interval`, 100 milliseconds by default.
 `ask` is what a buy pays and `bid` what a sell receives, each a list of steps by size. An order
 takes the price of the first step whose `qty` is at least its own. That price is the worst of two
 things: the average price for an order of the step's whole size, and the same for each step before
-it. So no smaller order pays more, but for rounding to a unit. There is a step at the top of each spread band that the
-account would reach, and a last step at the largest order that the account can open.
+it. So no smaller order pays more, but for rounding to a unit.
+
+There is a step at the top of each spread band that the account would reach, and a last step at the
+largest order that the account can open.
 
 In a knock-out market the quote is the trader's. `ask` is the price of a buy, and `bid` is the price
 of a sell that only reduces. `close` sells a position shown as positive.
