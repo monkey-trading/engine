@@ -1,4 +1,5 @@
-//! Complete-publication and finite-staging tests use the real file-backed proof store.
+//! These tests check that only complete updates are published and that stages stay within their limits. They use
+//! the real proof store on a file.
 
 use super::*;
 
@@ -7,11 +8,13 @@ use crate::history::authenticated::model::PAYLOAD_CHUNK_BYTES;
 use crate::history::authenticated::staging::{STAGED_BYTES, STAGED_KEYS};
 use crate::history::authenticated::state::{STATE_KEY, State};
 
-/// Events in a fanout that fills several private stages: four in five events are an account's, each
-/// writing about four keys, so `FANOUT` events write about five stages of `STAGED_KEYS` keys.
+/// The number of events in a fanout command that fills several private stages. `FANOUT` is one and a half times
+/// `STAGED_KEYS`, or 6,144 events. Four in five events belong to an account, and each writes about four keys.
+/// `FANOUT` events therefore write about five stages of `STAGED_KEYS` keys.
 const FANOUT: usize = STAGED_KEYS * 3 / 2;
 
-/// Mixes accounts and kinds while preserving non-account gaps in the original cursor indices.
+/// Returns a command of `count` events that mixes accounts and kinds. Every fifth event identifies no account, so the
+/// account events' cursor indices have gaps.
 fn fanout(seq: u64, ts: Millis, count: usize) -> CommandEntry {
     let events = (0..count)
         .map(|index| match index % 5 {
@@ -25,12 +28,13 @@ fn fanout(seq: u64, ts: Millis, count: usize) -> CommandEntry {
     command(seq, ts, Some(events))
 }
 
-/// The account events of a fanout of `count` events, which the index queues.
+/// Returns the number of account events in a fanout of `count` events, which is the number the index queues.
 fn fanout_accounts(count: usize) -> u64 {
     (0..count).filter(|index| index % 5 != 4).count() as u64
 }
 
-/// Builds an attempted Head matching every pending field; only its complete marker is unavailable.
+/// Returns a head at `root` that copies each field of `state` that a head also has. A head has no field for the
+/// state's format or for its completeness marker, so the returned head leaves both out.
 fn pending_candidate(root: &crate::authenticated::Root, state: &State) -> Head {
     Head {
         root: root.clone(),
@@ -81,8 +85,8 @@ fn a_fanout_command_uses_bounded_private_batches_and_publishes_only_complete_pag
     }
 }
 
-/// A command's private stages commit without a sync, and its complete stage syncs them with itself: one
-/// sync for the whole update, however many stages it took.
+/// A command's private stages commit without a sync, and its complete stage syncs them with itself. The whole
+/// update costs one sync, however many stages it took.
 #[test]
 fn a_commands_private_stages_sync_once_with_its_complete_stage() {
     let (mut index, _) = fixture("stage-syncs", 1_000);
@@ -98,9 +102,11 @@ fn a_commands_private_stages_sync_once_with_its_complete_stage() {
     assert_eq!(index.store.syncs() - before, 1, "only the complete stage syncs");
 }
 
-/// The index writes its new nodes compact, in upstream's borsh form, whose first byte is a node tag, and
-/// its values, each well under a chunk, whole in their leaves, whose first byte is 0: those of the 40
-/// events at least.
+/// The index writes its new nodes in the compact form, which is the `jmt` crate's borsh encoding of a node. The first
+/// byte of that encoding is a node tag. Each value is well under one chunk. The index writes each value whole in its
+/// leaf, with a first byte of 0. The command holds 40 events, and the 32 events that identify an account give the index
+/// 32 event values. The test checks that more than 40 value rows start with 0. Those rows also include the index's
+/// list, queue item and rank records and its state record.
 #[test]
 fn the_index_writes_its_nodes_compact_and_its_values_whole() {
     let (mut index, path) = fixture("compact-nodes", 1_000);
@@ -120,7 +126,7 @@ fn the_index_writes_its_nodes_compact_and_its_values_whole() {
     };
     let nodes = firsts("nodes", "=");
     assert!(!nodes.is_empty() && nodes.iter().all(|tag| *tag <= 2), "{nodes:?}");
-    // The update's values span its physical batches, each a version of its own.
+    // The update's values span its physical batches, and each batch is a version of its own.
     let values = firsts("value_rows", "<=");
     assert!(values.iter().filter(|tag| **tag == 0).count() > 40, "the 40 events' values are not whole: {values:?}");
 }

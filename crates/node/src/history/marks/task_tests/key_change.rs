@@ -1,5 +1,6 @@
-//! A start under a new marks key drops the prior cache's rows and, with them, its backfill markers, so the task
-//! fetches each market's provider history again rather than taking a marker for history that is gone.
+//! This test checks that a start under a new marks key drops the prior cache's rows. The start also drops the backfill
+//! marker of each market whose rows it drops. The task therefore fetches those markets' provider history again,
+//! rather than trusting a marker for history that is gone. A market that held no rows keeps its marker.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -42,7 +43,7 @@ async fn a_start_under_a_new_marks_key_backfills_again() {
     let (node, clock) = priced_node(&dir);
     node.submit(prices(1, clock.now_ms(), "67000")).await;
 
-    // The prior run, under another marks key, had backfilled market 1 at the coverage this run asks for.
+    // The prior run, under another marks key, had backfilled market 1 at the coverage that this run asks for.
     let prior = scratch_dir("marks-key-change-prior");
     let mut earlier = Store::open_in(&prior, Retentions::defaults(), [0x43; 32]).unwrap();
     earlier.observe(&[(1, clock.now_ms(), "67000".parse().unwrap())]).unwrap();

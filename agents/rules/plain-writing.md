@@ -88,7 +88,8 @@ own form of it:
 3. **The next paragraphs say how the module works.** They give the rules and the mechanism, and define each
    term. Use `# Headings` for separate topics and lists for cases.
 4. **A sentence names the protocol versions the rules apply to,** where that matters, as a plain fact.
-5. **The documentation ends with what the module does not do,** and names the module that does it.
+5. **The documentation ends with what the module does not do,** and names the module that does it. A test
+   module's documentation says what its tests check, and needs no such paragraph.
 
 Most module documentation runs to 10 to 40 lines. Past about 60 lines, it is documenting several modules,
 or it holds operator or client detail that belongs in a runbook or under `docs/`.
@@ -365,7 +366,9 @@ From the `crates/wire/` entry:
 
 In a review, a passage that a change adds or edits in any text this standard covers, and that breaks it,
 is a Medium finding. That is the same grade a breach on a public page gets. A writing finding is fixed in
-the pull request at any review round, and is never filed as an issue. A comment edit in a contract whose code
+the pull request at any review round, and is never filed as an issue. In a rewrite of existing comments, the one
+exception is a constant whose reason no record holds. It goes to an issue under rule 6 of
+[code-comments](code-comments.md#rewriting-existing-comments). A comment edit in a contract whose code
 hash is pinned, or in a file that such a contract imports, moves the pin in the same pull request.
 [agent-code-review](../skills/agent-code-review/SKILL.md#the-review-loop) says how such a fix is checked. A fact,
 figure, limit or condition that a rewrite drops or changes in meaning is at least High.

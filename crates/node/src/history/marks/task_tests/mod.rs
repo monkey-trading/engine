@@ -1,5 +1,5 @@
-//! The marks task end to end: recovery seeding from a short log, live maintenance through the
-//! sequencer's mark reports, and a member's catch-up beside them.
+//! These tests run the marks task end to end. They cover recovery seeding from a short log, live maintenance through
+//! the sequencer's mark reports, and a member's catch-up beside them.
 
 mod backfill_fault;
 mod catch_up;
@@ -18,16 +18,18 @@ use crate::clock::test_clock::TestClock;
 use crate::sequencer::genesis_commands;
 use crate::test_support::{TestSequencer, dev_config, sources_of};
 
-/// A dev-genesis sequencer on a clock the test moves, so mark samples land in distinct buckets.
-/// The clock starts on a minute boundary: which minute a sample lands in never depends on when
-/// the test runs.
+/// Starts a dev-genesis sequencer on a clock that the test moves. Each test therefore sets the time of each mark
+/// sample, and so the bucket that the sample lands in. The clock starts on a minute boundary, so the minute a sample
+/// lands in never depends on when the test runs. Panics when the sequencer cannot start on the log in `dir`.
 fn priced_node(dir: &std::path::Path) -> (TestSequencer, Arc<TestClock>) {
     let clock = Arc::new(TestClock::at(1_792_489_800_000));
     let node = TestSequencer::start_at(dir, 1024, clock.clone(), genesis_commands(&dev_config().genesis));
     (node, clock)
 }
 
-/// Three fresh venue quotes for `market` at the clock's time, which the engine's median takes.
+/// Returns a price command for `market` with one quote at `mid` from each source that `sources_of` gives, each
+/// timestamped `ts`, in milliseconds. `sources_of` gives two sources for every market. The engine takes the median of
+/// the quotes. Panics when `mid` is not a decimal.
 fn prices(market: MarketId, ts: i64, mid: &str) -> Command {
     let quotes = sources_of(market)
         .iter()

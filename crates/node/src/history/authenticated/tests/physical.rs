@@ -1,4 +1,5 @@
-//! Host disk faults leave the trusted root unchanged and use the actual packed Store.
+//! These tests inject the host's disk faults into a real packed `Store`, and check that they leave the trusted
+//! root unchanged.
 
 use super::*;
 
@@ -95,7 +96,8 @@ fn unrelated_host_rewrite_cannot_be_laundered_by_a_valid_append() {
     let before = index.head();
     match index.ingest(command(1, 1, Some(vec![deposit(A, 3)]))) {
         Ok(()) => {
-            // Preserving the old commitment is safe even if unrelated missing bytes are diagnosed later.
+            // The append does not touch B's entries, so the new root still commits to the original bytes of B's
+            // event. A later page request for B then fails.
             assert!(index.page(query(B)).is_err());
             assert_eq!(index.page(query(A)).expect("untampered account").events[0].event, deposit(A, 3));
         }

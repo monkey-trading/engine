@@ -8,8 +8,9 @@ understands on one reading. Brief means saying less, never compressing.
 
 - Every sentence follows [plain-writing](plain-writing.md).
 - A module's documentation says what the module is responsible for, why it exists, how it works, and what it
-  leaves to other modules. Where it matters, the documentation also names the protocol versions that its rules
-  apply to.
+  leaves to other modules. A test module's documentation says what its tests check, and needs no closing paragraph
+  on what it leaves to other modules. Where it matters, the documentation also names the protocol versions that its
+  rules apply to.
 - A function's documentation starts with what it returns or does. One sentence follows for each condition or
   edge case, then the reason when the code cannot show it.
 - A field's documentation says what the value represents, its unit and its special values. A constant's
@@ -23,3 +24,26 @@ understands on one reading. Brief means saying less, never compressing.
 - Never shorten a comment to keep a file under its line cap.
 
 Language conventions live in the rust-implementation and smart-contract-solidity-implementation skills.
+
+## Rewriting existing comments
+
+A change that rewrites comments already in the tree, and leaves the code as it is, also follows these rules.
+
+1. Treat each claim in the original comment as unchecked. Read the code that the claim describes, and correct the
+   claim where the code does something else. Many existing comments are wrong.
+2. Keep the original's loose word where the code does not settle it. Write "only", "every", "unchanged", "at most"
+   or a number only after reading the code path that makes it true.
+3. Write each closing "does not" paragraph by hand, and each list of outcomes, `None` results or error cases. Before
+   writing one, read the branches and callers that the paragraph or list covers. A script may find where one is
+   missing, but it never writes one.
+4. A fix for a review finding is a rewrite too. Check it against the code before pushing it, including the code's
+   failure paths.
+5. Split a directory's rewrite into changes that each rewrite the comments of at most 20 files. A reviewer reads a
+   small change completely. In a large change, a file can pass several rounds of review without being read closely.
+6. Never invent a reason for a value. When nothing records why a constant has its value, list it in an issue. File
+   one issue for each area that holds such constants.
+7. When a fix of a claim fails review, remove the claim rather than sharpen it. Say what the code or the test does,
+   and name the fields it compares. The code stays the full account of the rest.
+8. A rewrite of this kind gets three full review rounds. After them, a comment that a round flags as High has its
+   claim deleted, not rewritten, and the change's description lists each deletion. The loop ends on a round that
+   finds nothing to fix but such deletions, or no Critical or High finding. A change to code has no such limit.
