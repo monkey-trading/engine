@@ -143,8 +143,8 @@ impl<C: StandbyChain + Send + 'static> Plays<C> {
         })
     }
 
-    /// Starts the opening of challenge `id`'s reserved defence under `key`, due by `due`, and its play once it opened,
-    /// unless work on it is in flight or no reader is free; whether it started.
+    /// Starts the opening of challenge `id`'s reserved defence under `key`, due by `due`. Its play starts once it opened.
+    /// Nothing starts while work on it is in flight or no reader is free. Returns whether it started.
     pub(crate) fn start_opening<S: Submits + 'static>(
         &mut self,
         (id, due): (u64, Due),
@@ -227,9 +227,9 @@ impl<C: StandbyChain + Send + 'static> Plays<C> {
     }
 }
 
-/// Opens challenge `id`'s reserved defence, its slot empty, from the relayer under `key`, which posts no bond, by `due`,
-/// the end of the challenge's first move's time: the block the defence landed in. The key signs only the digest the
-/// node's own terms give, which the game's must match.
+/// Opens challenge `id`'s reserved defence from the relayer under `key`, while its slot is empty. The reserved defence
+/// posts no bond. It must land by `due`, the end of the challenge's first move's time. Returns the block the defence
+/// landed in. The key signs only the digest the node's own terms give, which the game's must match.
 /// Error cases:
 /// - a read fails, the game's digest is another, the key cannot sign, or the send fails or is refused
 pub(crate) async fn open_reserved<S: Submits>(

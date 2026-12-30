@@ -6,10 +6,10 @@ use alloy::sol_types::{SolCall, SolValue};
 use anyhow::bail;
 use engine_core::machine::InputCommitment;
 
-use super::{Deployment, Proving, Side, names_input, proving};
+use super::{Deployment, Proving, Side, names_input, proof_window, proving};
 use crate::dispute::chain::{Due, Reads, Sends, WHENEVER};
 use crate::dispute::claims::LogClaims;
-use crate::dispute::contract::{ChallengeState, GameClaim, GameState, StepStatement};
+use crate::dispute::contract::{ChallengeState, GameClaim, GameHead, GameState, StepStatement, stage};
 use crate::log::{self, LogEntry};
 
 const DEPLOYMENT: Deployment = Deployment {
@@ -26,12 +26,20 @@ const DEPLOYMENT: Deployment = Deployment {
 #[test]
 fn a_side_proves_past_the_proof_window_until_every_session_could_have_decided() {
     let from = 10_000;
-    assert_eq!(proving(&DEPLOYMENT, from, from), Proving::Prove { opens: true });
-    assert_eq!(proving(&DEPLOYMENT, from, from + 3_599), Proving::Prove { opens: true });
+    let head = GameHead { stage: stage::PROVING, provingFrom: from, ..Default::default() };
+    let state = GameState { head, ..Default::default() };
+    let (proving_from, end) = proof_window(&DEPLOYMENT, &state);
+    assert_eq!((proving_from, end), (from, from + 3_600), "the window from proving's opening");
+    assert_eq!(proving(&DEPLOYMENT, end, from), Proving::Prove { opens: true });
+    assert_eq!(proving(&DEPLOYMENT, end, from + 3_599), Proving::Prove { opens: true });
     // A session opened at the window's last second decides until a session's time past the window.
-    assert_eq!(proving(&DEPLOYMENT, from, from + 3_600), Proving::Prove { opens: false });
-    assert_eq!(proving(&DEPLOYMENT, from, from + 5_399), Proving::Prove { opens: false });
-    assert_eq!(proving(&DEPLOYMENT, from, from + 5_400), Proving::Timeout);
+    assert_eq!(proving(&DEPLOYMENT, end, from + 3_600), Proving::Prove { opens: false });
+    assert_eq!(proving(&DEPLOYMENT, end, from + 5_399), Proving::Prove { opens: false });
+    assert_eq!(proving(&DEPLOYMENT, end, from + 5_400), Proving::Timeout);
+    // A game still at its lists opens its proving at the lists' deadline.
+    let lists =
+        GameState { head: GameHead { stage: stage::LISTS, due: from, ..Default::default() }, ..Default::default() };
+    assert_eq!(proof_window(&DEPLOYMENT, &lists), (from, from + 3_600));
 }
 
 #[test]

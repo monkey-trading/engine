@@ -1,4 +1,4 @@
-//! The defender tests' relayer: its submissions act on the fake chain at once, and each lands `lands_after` later.
+//! The defender tests' relayer. Its submissions act on the fake chain at once. Each lands `lands_after` later.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -12,15 +12,16 @@ use super::{Chain, RELAYER};
 use crate::dispute::chain::{Refusal, Submits};
 use crate::dispute::contract::{closeCall, defendReservedCall, timeoutCall};
 
-/// The relayer's sends, refused while `refusing`; a reserved defence takes its challenge's slot, and each send lands in
-/// the block after the latest, `lands_after` after it was submitted. Each submission takes a moment, and two at once
-/// fail the test: one account submits one at a time. The games each timeout names, in order.
+/// The relayer's sends. Every send is refused while `refusing` is set. A reserved defence takes its challenge's slot.
+/// Each send lands in the block after the latest, `lands_after` after it was submitted. Each submission takes a moment.
+/// Two at once fail the test, since one account submits one at a time.
 pub(super) struct Relayer {
     pub chain: Arc<Chain>,
     pub refusing: Mutex<bool>,
     /// The reserved defences opened.
     pub sent: Mutex<u32>,
     pub sending: AtomicBool,
+    /// The games each timeout names, in order.
     pub timeouts: Mutex<Vec<u64>>,
     /// The challenges closed.
     pub closes: Mutex<Vec<u64>>,

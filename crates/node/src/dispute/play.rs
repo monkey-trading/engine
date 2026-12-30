@@ -156,8 +156,8 @@ impl Side<'_> {
             }
             stage::LISTS if !due => self.list(sends, game, &state, defender, challenger).await,
             stage::LISTS | stage::PROVING => {
-                let proving_from = if state.stage == stage::LISTS { state.due } else { state.provingFrom };
-                let played = match (proving(&self.deployment, proving_from, now), self.prover) {
+                let (_, window_end) = proof_window(&self.deployment, &state);
+                let played = match (proving(&self.deployment, window_end, now), self.prover) {
                     (Proving::Timeout, _) => {
                         self.attempt((sends, WHENEVER), "timeout", timeoutCall { game: U256::from(game) }).await?
                     }
@@ -464,7 +464,7 @@ mod moves;
 mod rules;
 
 use rules::stands_at;
-pub(crate) use rules::{Proving, answer_claims, names_input, proving, read_list, top_points};
+pub(crate) use rules::{Proving, answer_claims, names_input, proof_window, proving, read_list, top_points};
 
 #[cfg(test)]
 mod tests;

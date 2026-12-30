@@ -15,7 +15,7 @@ use tracing::info;
 use crate::dispute::chain::{Due, Reads, Sends, refused};
 use crate::dispute::contract::{
     ChallengeState, GameState, decideCall, openSessionCall, proofDigestCall, sessionAtCall, sessionCountOfCall,
-    sessionOfCall, stage, stepCall, verifiedCall,
+    sessionOfCall, stepCall, verifiedCall,
 };
 use crate::dispute::play::{Played, Side};
 
@@ -62,8 +62,7 @@ impl Prover {
         let proofs = side.deployment.proofs;
         let sessions = (proofs, side.deployment.session_time);
         // A session opens by the proof window's end, and each is verified and decided by the end of its own time.
-        let proving_from = if state.stage == stage::LISTS { state.due } else { state.provingFrom };
-        let opens_by = proving_from.saturating_add(side.deployment.proof_window);
+        let (_, opens_by) = crate::dispute::play::proof_window(&side.deployment, state);
         let (next, verified_by) = next(reads, sessions, (game, keccak256(&statement)), opens).await?;
         match next {
             Next::Wait => Ok(Played::Waiting),
@@ -147,7 +146,8 @@ enum Next {
 /// else a new one while `opens`. Sessions of other statements are listed apart and never read. The list runs in the
 /// order the sessions opened, so those past their time come first and the oldest live one is found by halving the
 /// list: a number of reads that grows with the logarithm of the sessions anyone opened, however many. With the move
-/// comes the time the chosen session ends, by which a verification or decision in it must land; zero with none.
+/// comes the time the chosen session ends. A verification or decision in that session must land by then. With no
+/// session, the time is zero.
 /// Error cases:
 /// - a read fails
 async fn next(

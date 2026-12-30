@@ -227,8 +227,8 @@ async fn reserved_slots_past_the_first_move_take_no_reader() {
     assert!(relayer.timeouts.lock().unwrap().contains(&8), "and the held game played");
 }
 
-/// Sixteen challenges at once, on a chain that lands each transaction two minutes after it is sent: one poll opens
-/// every reserved defence, each submitted in turn and all landing together, not one after another.
+/// Sixteen challenges at once, on a chain that lands each transaction two minutes after it is sent. One poll opens every
+/// reserved defence. Each is submitted in turn, and all land together rather than one after another.
 #[tokio::test(start_paused = true)]
 async fn sixteen_reserved_defences_land_together_on_a_slow_chain() {
     let (mut defender, chain, _key) = super::defender_reading(0, false, 16);
@@ -241,9 +241,9 @@ async fn sixteen_reserved_defences_land_together_on_a_slow_chain() {
     assert!(took < Duration::from_secs(180), "in about the time one transaction takes: {took:?}");
 }
 
-/// Challenges opened at different times: once a first opening submits, the openings waiting go earliest deadline first,
-/// each challenge's deadline the end of its first move's time.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+/// Challenges opened at different times. Once a first opening submits, the openings waiting go earliest deadline first.
+/// Each challenge's deadline is the end of its first move's time.
+#[tokio::test(start_paused = true)]
 async fn openings_waiting_to_submit_go_earliest_deadline_first() {
     let (mut defender, chain, _key) = super::defender_reading(0, false, 4);
     {
@@ -255,7 +255,8 @@ async fn openings_waiting_to_submit_go_earliest_deadline_first() {
     let sends = defender.shared.sends.clone();
     sends.sends.hold.store(true, std::sync::atomic::Ordering::SeqCst);
     defender.poll().await.unwrap();
-    // Every opening waits for its turn behind the first, which waits for its permit.
+    // On paused time the sleep ends only once every opening's task is idle: each waits for its turn behind the first,
+    // which waits for its permit.
     tokio::time::sleep(Duration::from_millis(200)).await;
     sends.sends.held.add_permits(4);
     defender.settle_plays().await;

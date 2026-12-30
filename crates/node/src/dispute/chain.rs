@@ -11,7 +11,7 @@ use alloy::rpc::types::{Filter, Log, TransactionReceipt, TransactionRequest};
 use alloy::sol_types::{SolCall, SolEvent};
 use alloy::transports::http::reqwest::redirect::Policy;
 use alloy::transports::http::reqwest::{Certificate, Client};
-use anyhow::{Context, anyhow, bail};
+use anyhow::{Context, anyhow, ensure};
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::config::{CheckpointSection, redact};
@@ -29,8 +29,12 @@ const GAS_MARGIN_DIVISOR: u64 = 4;
 /// A sent transaction is waited for six minutes. A congested chain can take a few minutes to land one, and six minutes
 /// is still well inside a move's 30 minutes.
 const RECEIPT_WAIT: Duration = Duration::from_secs(360);
-/// How often a sent transaction's receipt is asked for.
+/// How often a sent transaction's receipt is asked for: twice a second, so a move that lands is seen within a block or
+/// two.
 const RECEIPT_POLL: Duration = Duration::from_millis(500);
+/// How many receipt polls pass between two checks that the endpoint still knows a transaction it has not landed: ten,
+/// one every five seconds. The endpoint knowing nothing of it at two checks in a row means the chain dropped it.
+const KNOWN_CHECK_POLLS: u32 = 10;
 
 /// The Unix time by which a send's move must land. It is the game's deadline for the move. A move that anyone may make
 /// at any time has none, and carries `WHENEVER`.
@@ -73,8 +77,8 @@ pub(crate) trait Sends: Send + Sync {
     fn sender(&self) -> Address;
 
     /// Sends `data` to `to` from the side's account and waits for it to land, returning the block it landed in: what it
-    /// did shows in a read at that block or later, so an earlier read says nothing of it. The move must land by `due`;
-    /// a side whose sends queue sends the earliest due first.
+    /// did shows in a read at that block or later, so an earlier read says nothing of it. The move must land by `due`. A
+    /// side whose sends wait in a queue sends the earliest due first.
     /// Error cases:
     /// - the estimate shows the chain would refuse it, the send fails, it reverts, or it does not land in time
     fn send(&self, to: Address, data: Vec<u8>, due: Due) -> impl Future<Output = anyhow::Result<u64>> + Send;
@@ -107,9 +111,11 @@ pub(crate) trait Submits: Send + Sync {
         nonce: Option<u64>,
     ) -> impl Future<Output = anyhow::Result<B256>> + Send;
 
-    /// Waits for the transaction `hash` to land, and returns the block it landed in.
+    /// Waits for the transaction `hash` to land, and returns the block it landed in. A read that fails is made again
+    /// until the wait ends.
     /// Error cases:
-    /// - it reverts (`Refusal`), it does not land in time, or a read fails
+    /// - it reverts (`Refusal`)
+    /// - the chain dropped it, or it does not land in time
     fn landed(&self, hash: B256) -> impl Future<Output = anyhow::Result<u64>> + Send;
 
     /// The logs `filter` selects.
@@ -207,15 +213,30 @@ impl Submits for Endpoint {
 
     async fn landed(&self, hash: B256) -> anyhow::Result<u64> {
         let waited = Instant::now();
+        let (mut poll, mut unknown) = (0u32, 0);
         loop {
-            let receipt: Option<TransactionReceipt> =
-                self.bounded("receipt", self.client.request("eth_getTransactionReceipt", (hash,))).await?;
+            poll += 1;
+            let receipt: anyhow::Result<Option<TransactionReceipt>> =
+                self.bounded("receipt", self.client.request("eth_getTransactionReceipt", (hash,))).await;
             match receipt {
-                Some(receipt) if receipt.status() => return Ok(receipt.block_number.unwrap_or_default()),
-                Some(_) => return Err(Refusal(format!("the move's transaction {hash} reverted")).into()),
-                None if waited.elapsed() >= RECEIPT_WAIT => bail!("the move's transaction {hash} has not landed"),
-                None => sleep(RECEIPT_POLL).await,
+                Ok(Some(receipt)) if receipt.status() => return Ok(receipt.block_number.unwrap_or_default()),
+                Ok(Some(_)) => return Err(Refusal(format!("the move's transaction {hash} reverted")).into()),
+                Ok(None) if poll.is_multiple_of(KNOWN_CHECK_POLLS) => {
+                    let known: anyhow::Result<Option<serde_json::Value>> = self
+                        .bounded("transaction read", self.client.request("eth_getTransactionByHash", (hash,)))
+                        .await;
+                    unknown = match known {
+                        Ok(None) => unknown + 1,
+                        Ok(Some(_)) => 0,
+                        Err(_) => unknown,
+                    };
+                    ensure!(unknown < 2, "the move's transaction {hash} was dropped: the endpoint no longer knows it");
+                }
+                // No receipt yet, or a read that failed, which is made again.
+                Ok(None) | Err(_) => {}
             }
+            ensure!(waited.elapsed() < RECEIPT_WAIT, "the move's transaction {hash} has not landed");
+            sleep(RECEIPT_POLL).await;
         }
     }
 
@@ -395,8 +416,8 @@ mod tests {
         assert!(!refused(&anyhow::anyhow!("replay dispute send timed out")));
     }
 
-    /// The endpoint's estimate that reverts is a refusal, which sends nothing; a send it allows goes at the nonce given,
-    /// and the endpoint's count is the one it reads.
+    /// An estimate the endpoint reverts is a refusal, and nothing is sent. A send it allows goes out at the nonce given.
+    /// The count is the endpoint's own.
     #[tokio::test]
     async fn a_reverted_estimate_is_a_refusal_and_a_send_carries_its_nonce() {
         use alloy::primitives::B256;
@@ -440,6 +461,67 @@ mod tests {
         assert_eq!(Submits::pending_nonce(&endpoint).await.unwrap(), 7);
         Submits::submit(&endpoint, Address::ZERO, vec![0x01], Some(7)).await.unwrap();
         assert_eq!(sent.lock().unwrap()[0]["nonce"], "0x7", "sent at the nonce given");
+    }
+
+    /// A receipt read that fails is made again, so the wait goes on to the receipt. A transaction the endpoint no longer
+    /// knows ends its wait at the second check, about ten seconds on, as dropped and not as a refusal.
+    #[tokio::test]
+    async fn a_failed_receipt_read_is_made_again_and_a_dropped_transaction_ends_its_wait() {
+        use alloy::primitives::B256;
+        use std::sync::Arc;
+        let (landing, dropped) = (B256::repeat_byte(1), B256::repeat_byte(2));
+        let reads = Arc::new(Mutex::new(0u32));
+        let counted = reads.clone();
+        let answer = move |axum::Json(request): axum::Json<serde_json::Value>| {
+            let counted = counted.clone();
+            async move {
+                let id = request["id"].clone();
+                let reply = |result| serde_json::json!({"jsonrpc": "2.0", "id": id, "result": result});
+                let asks_landing = request["params"][0] == serde_json::json!(landing);
+                axum::Json(match request["method"].as_str().unwrap() {
+                    "eth_getTransactionReceipt" if asks_landing => {
+                        let read = std::mem::replace(&mut *counted.lock().unwrap(), 1);
+                        match read {
+                            // The first read fails at the endpoint.
+                            0 => serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "error": {"code": -32000, "message": "temporarily unavailable"}
+                            }),
+                            _ => reply(serde_json::json!({
+                                "type": "0x2", "status": "0x1", "cumulativeGasUsed": "0x5208", "logs": [],
+                                "logsBloom": format!("0x{}", "00".repeat(256)), "transactionHash": landing,
+                                "transactionIndex": "0x0", "blockHash": B256::repeat_byte(9), "blockNumber": "0x7",
+                                "gasUsed": "0x5208", "effectiveGasPrice": "0x1", "from": Address::ZERO,
+                                "to": Address::ZERO, "contractAddress": null
+                            })),
+                        }
+                    }
+                    // Neither a receipt nor the transaction: the chain dropped it.
+                    _ => reply(serde_json::Value::Null),
+                })
+            }
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            axum::serve(listener, axum::Router::new().fallback(axum::routing::post(answer))).await.unwrap()
+        });
+        let section: crate::config::CheckpointSection = toml::from_str(&format!(
+            "rpc_url = '{url}'\nrelayer = '{}'\nretry_interval = '1s'\nrpc_timeout = '2s'",
+            Address::ZERO
+        ))
+        .unwrap();
+        let endpoint = super::Endpoint::checkpoint(&section, Address::repeat_byte(1), 31_337).unwrap();
+        let started = std::time::Instant::now();
+        let (landed, lost) = tokio::join!(Submits::landed(&endpoint, landing), Submits::landed(&endpoint, dropped));
+        assert_eq!(landed.unwrap(), 7, "the receipt read after the failed one");
+        let lost = lost.unwrap_err();
+        assert!(
+            !lost.chain().any(|cause| cause.is::<Refusal>()) && format!("{lost:#}").contains("dropped"),
+            "{lost:#}"
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(30), "well inside the six minutes a send waits");
     }
 
     /// A transport failure at the checkpoint endpoint names none of its URL's credential-bearing parts.

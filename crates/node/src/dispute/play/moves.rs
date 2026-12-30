@@ -1,5 +1,5 @@
-//! How a side sends a move to the game: one anyone may make, whose refusal means another transaction made it, or one
-//! only this side may make, whose refusal is its own.
+//! How a side sends a move to the game. A move anyone may make is refused once another transaction made it. A move only
+//! this side may make is refused for a reason of its own.
 
 use alloy::sol_types::SolCall;
 use tracing::debug;

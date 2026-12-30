@@ -7,7 +7,7 @@ use engine_core::machine::InputCommitment;
 use engine_core::witness::Listed;
 
 use super::Deployment;
-use crate::dispute::contract::{GameClaim, GameState};
+use crate::dispute::contract::{GameClaim, GameState, stage};
 
 /// The challenger's claims between commands at a round's points, from its log's `log`, with the prefix over the events
 /// its copy's entries carry at each point (`logged`), and the defender's `theirs`: its log's claim at each point, but the
@@ -43,9 +43,15 @@ pub(crate) enum Proving {
     Timeout,
 }
 
-/// What a side may do at `now` in a game of `deployment` whose proving opened at `proving_from`.
-pub(crate) fn proving(deployment: &Deployment, proving_from: u64, now: u64) -> Proving {
-    let window_end = proving_from.saturating_add(deployment.proof_window);
+/// When the game's proving opened and when its proof window ends. A game past its lists opened proving at
+/// `provingFrom`. One still at its lists opens it at the lists' deadline.
+pub(crate) fn proof_window(deployment: &Deployment, state: &GameState) -> (u64, u64) {
+    let proving_from = if state.stage == stage::LISTS { state.due } else { state.provingFrom };
+    (proving_from, proving_from.saturating_add(deployment.proof_window))
+}
+
+/// What a side may do at `now` in a game of `deployment` whose proof window ends at `window_end`.
+pub(crate) fn proving(deployment: &Deployment, window_end: u64, now: u64) -> Proving {
     if now >= window_end.saturating_add(deployment.session_time) {
         return Proving::Timeout;
     }
