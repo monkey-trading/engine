@@ -156,6 +156,42 @@ class RustTest(unittest.TestCase):
         with self.assertRaises(checker.Unproven):
             proven(checker.check_rust, unclosed, swap(unclosed, ("assert_eq!(1, 1)", "assert_eq!(1, 2)")))
 
+    def test_a_changed_doctest_in_an_escaped_doc_attribute_is_not_proven(self):
+        for fence in ("\\x60\\x60\\x60", "\\u{60}\\u{60}\\u{60}", "\\u{0060}``\\x60", "~~~"):
+            old = f'#[doc = "{fence}\\nassert!(true);\\n{fence}"]\nfn f() {{}}\n'
+            with self.subTest(fence=fence), self.assertRaises(checker.Unproven):
+                proven(checker.check_rust, old, swap(old, ("assert!(true)", "assert!(false)")))
+        added = 'fn f() {}\n'
+        with self.assertRaises(checker.Unproven):
+            proven(checker.check_rust, added, '#[doc = "\\x60\\x60\\x60\\nassert!(false);\\n\\x60\\x60\\x60"]\n' + added)
+        raw = '#[doc = r"```\nassert!(true);\n```"]\nfn f() {}\n'
+        with self.assertRaises(checker.Unproven):
+            proven(checker.check_rust, raw, swap(raw, ("assert!(true)", "assert!(false)")))
+
+    def test_a_changed_indented_doctest_in_a_doc_attribute_is_not_proven(self):
+        for literal in ("a\\n\\n\\tassert!(true);", "a\\r\\r    assert!(true);", "    assert!(true);", "a\\r\\n\\r\\n    assert!(true);"):
+            old = f'#[doc = ""]\n#[doc = "{literal}"]\nfn f() {{}}\n'
+            with self.subTest(literal=literal), self.assertRaises(checker.Unproven):
+                proven(checker.check_rust, old, swap(old, ("assert!(true)", "assert!(false)")))
+
+    def test_an_escaped_backslash_or_a_line_continuation_is_decoded_as_rust_does(self):
+        old = '#[doc = "A literal \\\\x60 and a continued \\\n        line."]\nfn f() {}\n'
+        proven(checker.check_rust, old, swap(old, ("A literal", "The literal")))
+        fenced = '#[doc = "\\\n    ```\\nassert!(true);\\n```"]\nfn f() {}\n'
+        with self.assertRaises(checker.Unproven):
+            proven(checker.check_rust, fenced, swap(fenced, ("assert!(true)", "assert!(false)")))
+
+    def test_a_doc_attribute_that_holds_no_code_or_cannot_be_decoded(self):
+        old = '#[doc = "A plain \\u{60}word\\u{60} and a \\"quote\\"."]\nfn f() {}\n'
+        proven(checker.check_rust, old, swap(old, ("A plain", "A plainer")))
+        for before, after in (("\\q```", "\\q ```"), ("\\xFF", "\\xFE"), ("\\u{110000}", "\\u{110001}")):
+            text = f'#[doc = "{before}"]\nfn f() {{}}\n'
+            with self.subTest(literal=before), self.assertRaises(checker.Unproven):
+                proven(checker.check_rust, text, text.replace(before, after))
+        byte = '#[doc = b"x"]\nfn f() {}\n'
+        with self.assertRaises(checker.Unproven):
+            proven(checker.check_rust, byte, byte.replace('"x"', '"y"'))
+
     def test_a_changed_doctest_in_a_block_quote_or_a_list_is_not_proven(self):
         for old in ("/// >     assert_eq!(1, 1);\nfn f() {}\n", "/// > ```\n/// > assert_eq!(1, 1);\n/// > ```\nfn f() {}\n",
                     "/// - ```\n///   assert_eq!(1, 1);\n///   ```\nfn f() {}\n"):

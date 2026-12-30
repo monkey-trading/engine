@@ -188,8 +188,48 @@ LIST_MARKER = re.compile(r"^(?:[-*+]|\d+[.)])\s+")
 QUOTE_MARKER = re.compile(r"^ *(?:(?:[-*+]|\d+[.)])[ \t]+)*>[ ]?")
 # A fence that follows only spaces, tabs, quote markers or list markers.
 FENCE_AFTER_MARKERS = re.compile(r"^[\s>*+\-\d.)]*(?:`{3}|~{3})")
-# A code block inside a `#[doc = "…"]` literal: a fence, or a line indented by four spaces after an escaped newline.
-CODE_IN_LITERAL = re.compile(r"```|~~~|(?:\\n|\n) {4}")
+# A code block inside a `#[doc = "…"]` literal once its escapes are decoded: a fence, or a line indented by four
+# spaces or a tab. The literal's start counts as a line start, since doc attributes are joined by line breaks.
+CODE_IN_LITERAL = re.compile(r"```|~~~|(?:^|[\n\r])(?: {4}|\t)")
+# One escape in a string literal, after its backslash: a character, a byte or a Unicode escape, or a line continuation.
+ESCAPE = re.compile(r"""x([0-9a-fA-F]{2})|u\{([0-9a-fA-F_]{1,11})\}|([nrt0\\'"])|\r?\n\s*""")
+ESCAPED = {"n": "\n", "r": "\r", "t": "\t", "0": "\0", "\\": "\\", "'": "'", '"': '"'}
+
+
+def decode_literal(literal):
+    """Returns the text that a string literal holds once its escapes are decoded, as rustc decodes a doc attribute's.
+
+    Error cases:
+    - the literal is not a string, or holds an escape that is not valid in one
+    """
+    raw = re.fullmatch(r'r(#*)"(.*)"\1', literal, re.DOTALL)
+    if raw:
+        return raw.group(2)
+    if not (literal.startswith('"') and literal.endswith('"') and len(literal) >= 2):
+        raise Unproven("a `#[doc = …]` literal is of a kind that the checker cannot decode")
+    body, out, i = literal[1:-1], [], 0
+    while i < len(body):
+        if body[i] != "\\":
+            out.append(body[i])
+            i += 1
+            continue
+        escape = ESCAPE.match(body, i + 1)
+        if escape is None:
+            raise Unproven("a `#[doc = \"…\"]` literal holds an escape that the checker cannot decode")
+        hex_byte, unicode_digits, simple = escape.groups()
+        if hex_byte is not None:
+            if int(hex_byte, 16) > 0x7F:
+                raise Unproven("a `#[doc = \"…\"]` literal holds an `\\x` escape above 0x7F")
+            out.append(chr(int(hex_byte, 16)))
+        elif unicode_digits is not None:
+            try:
+                out.append(chr(int(unicode_digits.replace("_", ""), 16)))
+            except (ValueError, OverflowError):
+                raise Unproven("a `#[doc = \"…\"]` literal holds a `\\u{…}` escape that is no character") from None
+        elif simple is not None:
+            out.append(ESCAPED[simple])
+        i = escape.end()
+    return "".join(out)
 
 
 def doc_code_blocks(comments):
@@ -242,7 +282,8 @@ def check_rust(path, old, new, notes):
     (new_tokens, new_literals), new_comments = rust_lex(new)
     if old_tokens != new_tokens:
         raise Unproven(f"the code differs near {first_difference(old_tokens, new_tokens)}")
-    if old_literals != new_literals and any(CODE_IN_LITERAL.search(literal) for literal in old_literals + new_literals):
+    if old_literals != new_literals and any(
+            CODE_IN_LITERAL.search(decode_literal(literal)) for literal in old_literals + new_literals):
         raise Unproven("a `#[doc = \"…\"]` attribute changed, and its text may hold a doctest")
     if doc_code_blocks(old_comments) != doc_code_blocks(new_comments):
         raise Unproven("a code block in a doc comment differs, and `cargo test --doc` compiles it")
