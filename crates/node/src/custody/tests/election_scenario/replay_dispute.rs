@@ -295,10 +295,12 @@ async fn posted_after(chain: &Chain, node: &mut Node, after: Option<u64>) -> u64
 /// challenge's id.
 async fn challenge_honest(chain: &Chain, dispute: Deployed, liar: &Liar, seq: u64) -> u64 {
     let honest = liar.claims.command_claims(&[seq + 1]).expect("the log's claim").remove(0);
-    assert_eq!(honest.root, chain.view(chain.vault, latestRootCall {}).await, "the replay reaches the posted root");
-    let claim = GameClaim { root: false_word(b"challenge", seq), second: honest.prefix };
+    // The node can post another checkpoint after `posted_after` returns. The vault's latest root can then belong to a
+    // later seq. The store's record at `seq` holds the root that was posted at `seq`.
     let store = crate::checkpoints::store::address(engine_core::types::AccountId(chain.vault.into_array()));
     let record = chain.view(store, crate::checkpoints::store::checkpointAtCall { seq }).await;
+    assert_eq!(honest.root, record.root, "the replay reaches the root posted at its seq");
+    let claim = GameClaim { root: false_word(b"challenge", seq), second: honest.prefix };
     let call = challengeCall { seq, epoch: record.epoch, postedAt: record.postedAt, claim };
     chain.send(liar.address(), dispute.game, call.abi_encode()).await;
     u64::try_from(chain.view(dispute.game, challengeCountCall {}).await).unwrap()

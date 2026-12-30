@@ -150,7 +150,9 @@ async fn dev_scenario_checkpoints_keep_to_the_cap_through_posting_outages() {
     println!("PASS: a restart replays the log of both chains and posts on, at seq {next}");
 
     println!("==> 7. checkpoints signed with the node's key over the vault's latest, at the cap and one past it");
-    let latest = settled(&chain).await;
+    // The relayer is emptied first, so the node posts nothing while the two checkpoints are built over the vault's
+    // latest and checked.
+    let latest = outage(&chain).await;
     let now = u64::try_from(node.clock.now_ms()).expect("a time after 1970");
     let stamp = now.max(chain.latest_timestamp().await * 1000);
     let words = |seq: u64| (seq, false_word(b"over the cap", seq), false_word(b"prefix", seq));
@@ -198,20 +200,6 @@ async fn posted_past(chain: &Chain, seq: u64) -> u64 {
                 return latest;
             }
             sleep(Duration::from_millis(100)).await;
-        }
-    })
-    .await
-}
-
-/// The vault's latest checkpoint's seq once it has stayed for two seconds.
-async fn settled(chain: &Chain) -> u64 {
-    wait_for("the vault's latest checkpoint to settle", async {
-        loop {
-            let before = chain.view(chain.vault, latestSeqCall {}).await;
-            sleep(Duration::from_secs(2)).await;
-            if chain.view(chain.vault, latestSeqCall {}).await == before {
-                return before;
-            }
         }
     })
     .await
