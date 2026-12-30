@@ -1,0 +1,99 @@
+# Benchmarks, a load test, a soak and restarts inside an SEV-SNP guest on the launch host, measured on 2 and
+# 3 December 2026 at 100,000 accounts.
+#
+# The host is an OVH Advance-5 server with an AMD EPYC 8224P (Siena, 24 cores), 93 GiB of memory and two NVMe drives.
+# The guest runs the dev image's firmware and kernel, with Secure TSC and the TSC as its clock source, 32 GiB of
+# memory, and its data disk and log disk on separate drives. The binaries are `main` at f2d293fe4, built statically
+# against musl with the release profile, as the image ships them. The host runs used the same binaries, pinned to
+# separate cores. For comparison only, the same commit was also built against glibc, and against musl with mimalloc.
+# `ops/runbooks/sev-snp-host.md` gives the measurement procedure, and `scripts/snp-bench-guest.sh` builds the
+# benchmark guest.
+#
+# The figures are copied from the runs' printed output, without rounding. Times are in milliseconds unless a key's
+# suffix gives another unit. A field the record does not give is "not recorded".
+
+[setup]
+host = "OVH Advance-5, AMD EPYC 8224P (Siena, 24 cores), 93 GiB, two NVMe drives"
+guest_memory_gib = 32
+commit = "f2d293fe4"
+build = "static musl, release profile"
+dates = "2026-12-02 to 2026-12-03"
+accounts = 100000
+
+# Single commands, in the guest with 4 virtual CPUs and on the host with the same musl binary. The bar is 500 ms.
+[single_commands.guest_4_vcpus]
+rollover_p99_ms = 219
+crash_closing_out_20_percent_ms = 3704
+crash_closing_out_50_percent_ms = 5367
+weekend_gap_start_nobody_below_margin_ms = 775
+weekend_gap_start_20_percent_below_margin_ms = 1101
+stress_change_0_to_2_all_markets_ms = 758
+emission_period_close_ms = 670
+split_2_for_1_ex_open_ms = 1579
+portfolio_closeout_step_shares_group_ms = 7340
+launch_book_price_p99_ms = 0.06
+launch_book_signed_open_p99_ms = 0.32
+launch_book_close_all_p99_ms = 0.71
+price_wait_behind_crash_max_s = 5.18
+price_wait_behind_weekend_gap_start_max_s = 1.71
+price_wait_behind_rollover_max_s = 0.96
+
+[single_commands.host_musl]
+rollover_p99_ms = 214
+crash_closing_out_20_percent_ms = 3564
+crash_closing_out_50_percent_ms = 5207
+weekend_gap_start_nobody_below_margin_ms = 742
+weekend_gap_start_20_percent_below_margin_ms = 1039
+stress_change_0_to_2_all_markets_ms = 714
+emission_period_close_ms = 669
+split_2_for_1_ex_open_ms = 1496
+portfolio_closeout_step_shares_group_ms = 7143
+
+# The node load scenario at ten times launch flow, with the load generator inside the guest beside the trading server.
+# The bars are an order-to-fill time of 5, 25 and 100 ms at the 50th, 99th and 99.9th percentiles, a price-to-timestamp
+# time of 1, 10 and 50 ms, a stream lag of 100 ms at the 99th percentile, and a busy share of 0.5.
+[load_test.guest_8_vcpus]
+order_to_fill_p50_ms = 14.1
+order_to_fill_p99_ms = 67.6
+order_to_fill_p999_ms = 398
+price_to_stamp_p50_ms = 0.78
+price_to_stamp_p99_ms = 5.0
+price_to_stamp_p999_ms = 22.0
+stream_lag_p99_ms = 56
+busy_share = 0.51
+process_cores = 4.48
+
+[load_test.guest_8_vcpus_mimalloc]
+order_to_fill_p50_ms = 10.2
+order_to_fill_p99_ms = 50.1
+order_to_fill_p999_ms = 295
+price_to_stamp_p50_ms = 0.38
+price_to_stamp_p99_ms = 4.1
+price_to_stamp_p999_ms = 22.1
+stream_lag_p99_ms = 51
+busy_share = 0.24
+process_cores = 3.99
+
+# The soak: eight hours of ten times launch flow in the guest with 8 virtual CPUs, the log on its own drive. Each list
+# holds one value for each of the eight reporting intervals. Every interval failed its latency bars.
+[soak]
+order_to_fill_p50_ms = [21, 28, 43, 47, 40, 48, 53, 57]
+order_to_fill_p99_ms = [180, 170, 198, 227, 187, 250, 457, 287]
+price_to_stamp_p50_ms = [1.5, 2.0, 3.2, 3.6, 3.2, 3.8, 4.0, 4.3]
+price_to_stamp_p99_ms = [9.7, 13.3, 21.7, 23.1, 21.6, 24.0, 25.1, 24.6]
+stream_lag_p99_ms = [61, 66, 77, 81, 76, 83, 227, 90]
+resident_median_mib = [3239, 3401, 3821, 3971, 4380, 4529, 4961, 5118]
+commands_replayed_to_their_roots = 9759361
+log_bytes_per_command = 683
+daily_snapshot_size_mb = "291 to 298"
+repricing_after_a_stall_or_quiet_product_s = "0.11 to 0.14"
+repricing_after_both_venues_down_s = "0.64 to 0.68"
+repricing_after_trusted_time_down_s = "2.7 to 8.5"
+
+# Restarts of the trading server in the guest.
+[restarts]
+from_snapshot_minutes_old_to_first_command_s = [53, 53, 60]
+from_snapshot_1h44m_old_commands_replayed = "1.96 million"
+from_snapshot_1h44m_old_s = 412
+# The record projects a whole replay of 30 days of log at 7.9 hours, and does not give the projection's basis.
+whole_30_day_replay_projected_h = 7.9

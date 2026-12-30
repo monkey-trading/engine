@@ -1,0 +1,56 @@
+# The node load scenario at full scale on a development machine, run once on 19 November 2026.
+#
+# The machine is an Apple M5 Pro with 15 cores, running macOS, with the dev build profile. The trading server ran on the
+# launch book of 100,000 accounts, holding 431,524 positions and 797,201 resting orders, with 2,000 traders behind 100
+# client addresses and 256 stream subscribers. Every market was open around the clock. The traders sent an open-loop
+# Poisson mix of 40% market orders, 30% limit orders, 25% cancels and 5% cancel-alls or close-alls. Each leg ran for two
+# minutes.
+#
+# The figures are copied from the run's printed output, without rounding. Times are in milliseconds. The bars are an
+# order-to-fill time of 5, 25 and 100 ms at the 50th, 99th and 99.9th percentiles, a price-to-timestamp time of 1, 10
+# and 50 ms, a stream lag of 100 ms at the 99th percentile, and a busy share of 0.5.
+
+[setup]
+machine = "Apple M5 Pro, 15 cores, macOS"
+profile = "dev"
+commit = "66fececb"
+date = "2026-11-19"
+command = "nice ./scripts/dev-load.sh --ramp"
+accounts = 100000
+
+[leg.launch_flow]
+requests_per_second = 9
+order_to_fill_p50_ms = 7.0
+order_to_fill_p99_ms = 18.8
+order_to_fill_p999_ms = 43.3
+price_to_stamp_p50_ms = 0.23
+price_to_stamp_p99_ms = 2.3
+price_to_stamp_p999_ms = 4.1
+slowest_subscriber_p99_ms = 20
+busy_share = 0.11
+
+[leg.ten_times_launch_flow]
+requests_per_second = 92
+order_to_fill_p50_ms = 6.9
+order_to_fill_p99_ms = 19.7
+order_to_fill_p999_ms = 31.9
+price_to_stamp_p50_ms = 0.20
+price_to_stamp_p99_ms = 2.4
+price_to_stamp_p999_ms = 8.8
+slowest_subscriber_p99_ms = 18
+busy_share = 0.13
+
+[leg.twenty_times_launch_flow]
+requests_per_second = 185
+order_to_fill_p50_ms = 7.4
+order_to_fill_p99_ms = 19.8
+order_to_fill_p999_ms = 32.7
+price_to_stamp_p50_ms = 0.20
+price_to_stamp_p99_ms = 2.4
+price_to_stamp_p999_ms = 9.0
+slowest_subscriber_p99_ms = 18
+busy_share = 0.16
+
+[peak]
+node_process_cores = 4.6
+node_process_resident_gb = 3.6
