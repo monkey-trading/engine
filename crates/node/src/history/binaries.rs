@@ -33,7 +33,11 @@ use crate::log::Offset;
 
 /// The file's name in the history directory.
 const FILE: &str = "binaries.jsonl";
-/// How many commands may pass between two markers of how far the log was read.
+/// How many commands may pass between two markers of how far the log was read, 10,000. A start reads the log again
+/// from the file's last marker or listing. While that marker verifies, a start therefore reads at most 10,000 commands
+/// again. That is about two minutes of the projected launch flow of 87 commands a second
+/// (`ops/runbooks/sev-snp-host.md`). A marker is a line of about 70 bytes. At that flow the markers add about 50 KB to
+/// the file a day.
 const MARK_EVERY: u64 = 10_000;
 /// How long after its expiry a strike's terms are kept beyond the history's retention: a week, the longest a strike
 /// is listed before its expiry.
