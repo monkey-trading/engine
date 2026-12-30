@@ -11,7 +11,7 @@ import {PriceVote} from "../src/PriceVote.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {LivenessTest} from "./helpers/LivenessTest.sol";
 import {checkpointDigestOf, nextCheckpoint} from "./helpers/CheckpointSigning.sol";
-import {BOND_BURN_BPS} from "./helpers/BondBurnTerms.sol";
+import {BOND_BURN_BPS, OTHER_BOND_BURN_BPS} from "./helpers/BondBurnTerms.sol";
 
 /// Price challenges of a checkpoint whose turn assignment names a member that held office under its epoch. An upheld
 /// vote slashes the member's whole self-bond. The price vote burns half of the bond, pays the rest to the challenger
@@ -24,6 +24,7 @@ contract PriceVoteMemberTest is LivenessTest {
 
     address internal holdsDeployer = makeAddr("holds deployer");
     address internal voteDeployer = makeAddr("price vote deployer");
+    address internal otherShareDeployer = makeAddr("other share price vote deployer");
     address internal challenger = makeAddr("challenger");
     address internal voter = makeAddr("voter");
     address internal silent = makeAddr("silent voter");
@@ -32,6 +33,9 @@ contract PriceVoteMemberTest is LivenessTest {
     CheckpointHolds internal holds;
     BondEscrow internal escrow;
     PriceVote internal priceVote;
+    /// @dev A second price vote that the vault lists as a dispute contract. It burns a quarter of each slashed self-bond,
+    /// `OTHER_BOND_BURN_BPS`, instead of the launch value of half.
+    PriceVote internal quarterBurnPriceVote;
 
     function setUp() public {
         _deployLiveness();
@@ -52,9 +56,20 @@ contract PriceVoteMemberTest is LivenessTest {
             rules,
             BOND_BURN_BPS
         );
+        vm.prank(otherShareDeployer);
+        quarterBurnPriceVote = new PriceVote(
+            vault,
+            escrow,
+            PriceVote.Terms(PERIOD, PERIOD, 2_000, 1_000),
+            PriceVote.RuleBounds(1, 300, 500),
+            rules,
+            OTHER_BOND_BURN_BPS
+        );
         usdc.mint(challenger, 10 * PRICE_BOND);
-        vm.prank(challenger);
+        vm.startPrank(challenger);
         usdc.approve(address(priceVote), type(uint256).max);
+        usdc.approve(address(quarterBurnPriceVote), type(uint256).max);
+        vm.stopPrank();
         _stake(voter, 1_000_000e18);
         _stake(silent, 100_000e18);
         _startTurn();
@@ -89,6 +104,20 @@ contract PriceVoteMemberTest is LivenessTest {
         assertEq(escrow.claimable(challenger), PRICE_BOND, "and its bond returned");
         assertFalse(store.hasCheckpointAt(20));
         assertEq(vault.signerEpoch(), 3, "the next member promoted in the strike");
+    }
+
+    /// @notice The upheld vote burns the share that the contract was deployed with. Here the share is a quarter, so a
+    /// contract that burned a fixed half would fail the test.
+    function test_anUpheldVoteBurnsTheShareTheContractWasDeployedWith() public {
+        priceVote = quarterBurnPriceVote;
+        uint256 id = _upheldVote();
+        vm.expectEmit(address(priceVote));
+        emit BondBurn.BondBurned(alice, MIN_BOND / 4);
+        priceVote.resolve(id);
+        assertEq(staking.lockedBond(alice), 0, "the whole bond");
+        assertEq(monkey.balanceOf(BondBurn.BURN_ADDRESS), MIN_BOND / 4, "a quarter burned");
+        assertEq(monkey.balanceOf(challenger), MIN_BOND * 3 / 4, "the rest paid to the challenger");
+        assertEq(escrow.claimable(challenger), PRICE_BOND, "and its bond returned");
     }
 
     /// @notice A vote without quorum pays the named member nothing: the forfeit goes to the vault as house capital and
@@ -251,8 +280,9 @@ contract PriceVoteMemberTest is LivenessTest {
     }
 
     function _moreDisputes() internal override returns (address[] memory more) {
-        more = new address[](1);
+        more = new address[](2);
         more[0] = vm.computeCreateAddress(voteDeployer, vm.getNonce(voteDeployer));
+        more[1] = vm.computeCreateAddress(otherShareDeployer, vm.getNonce(otherShareDeployer));
     }
 
     function _vaultHolds() internal override returns (CheckpointHolds) {
