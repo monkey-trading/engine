@@ -6,6 +6,10 @@ This page states what each component of monkeytrading guarantees, and then its k
 a report counts as a new finding. A report that rests only on a limit stated here is not a new
 finding.
 
+At launch, one organisation fills every role that the system is built to share. [Spreading trust beyond
+the launch operator](spreading-trust.md) says what that means for a trader, and describes the
+conditions that mark the direction that the project intends to take.
+
 - **Trading:**
   - [Signed requests and answers](#signed-requests-and-answers)
   - [Account screening](#account-screening)
