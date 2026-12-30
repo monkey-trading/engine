@@ -325,6 +325,44 @@ contract BondAppealTest is LivenessTest {
         assertEq(usdc.balanceOf(voter), PRICE_BOND, "and the bond");
     }
 
+    /// The minor voter reveals an answer to uphold the appeal. The voter and the peer voter reveal answers to reject
+    /// the appeal, and the appeal is rejected with quorum. Settling the minor voter's commitment slashes a tenth of its
+    /// counted weight. The two rejecting voters share the slashed MONKEY and the bond by counted weight, one part to
+    /// three.
+    function test_aRejectedAppealSlashesItsRevealedUpholdingVotersToItsRejectingOnes() public {
+        address peer = makeAddr("peer voter");
+        _stake(peer, 3_000_000e18);
+        _strike();
+        uint256 id = _appeal();
+        _commit(id, voter, BondAppeal.Answer.Reject);
+        _commit(id, peer, BondAppeal.Answer.Reject);
+        _commit(id, minor, BondAppeal.Answer.Uphold);
+        vm.warp(block.timestamp + PERIOD);
+        _reveal(id, voter, BondAppeal.Answer.Reject);
+        _reveal(id, peer, BondAppeal.Answer.Reject);
+        _reveal(id, minor, BondAppeal.Answer.Uphold);
+        vm.warp(block.timestamp + PERIOD);
+        appeals.resolve(id);
+        assertEq(uint8(appeals.appealDetails(id).status), uint8(BondAppeal.Status.Rejected));
+        uint256 stake = staking.stakes(minor);
+        appeals.settle(id, minor);
+        assertEq(stake - staking.stakes(minor), 10_000e18, "the upholding voter loses a tenth of its weight");
+        assertEq(appeals.voteOf(id, minor).slashed, 10_000e18);
+        assertEq(appeals.appealDetails(id).pool, 10_000e18);
+        assertEq(staking.reservations(address(appeals), minor), 0, "and its reservation is released");
+        vm.prank(voter);
+        appeals.claim(id);
+        vm.prank(peer);
+        appeals.claim(id);
+        assertEq(monkey.balanceOf(voter), 2_500e18, "the rejecting voters share the slash by weight");
+        assertEq(monkey.balanceOf(peer), 7_500e18);
+        assertEq(usdc.balanceOf(voter), PRICE_BOND / 4, "and the bond");
+        assertEq(usdc.balanceOf(peer), PRICE_BOND * 3 / 4);
+        vm.expectRevert(abi.encodeWithSelector(BondAppeal.NotPayee.selector, id, minor));
+        vm.prank(minor);
+        appeals.claim(id);
+    }
+
     function test_aVoteWithoutQuorumPaysNoVoterAndKeepsItsSlashes() public {
         _strike();
         uint256 id = _appeal();
