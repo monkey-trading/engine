@@ -1,7 +1,7 @@
 //! What the judge tells the quote check: each posting that matches the copy, at the prefix the store keeps for it, in a
-//! block final or not, and each that does not, the last finding standing; a posting the progress file carried, which
-//! matches once and is read no more, so it holds back no other posting's read; and what it told kept before its own
-//! progress.
+//! block final or not, each that does not, and each it cannot judge yet, the last finding standing; a posting the
+//! progress file carried, which matches once and is read no more, so it holds back no other posting's read; and what it
+//! told kept before its own progress.
 
 use alloy::primitives::{Address, B256};
 
@@ -18,7 +18,7 @@ use crate::watch::state::{State, StateFile};
 fn found(part: &Part) -> (Vec<(u64, B256)>, Vec<u64>) {
     let kept = part.found();
     let agreed = kept.agreed.iter().map(|agreed| (agreed.id.seq, agreed.id.prefix)).collect();
-    (agreed, kept.differing.iter().map(|differing| differing.seq).collect())
+    (agreed, kept.unagreed.iter().map(|unagreed| unagreed.seq).collect())
 }
 
 /// An agreed block over blocks final through `finalized`.
@@ -42,10 +42,16 @@ async fn the_judge_tells_the_quote_check_which_postings_match_the_copy_and_which
     let ((earlier, earlier_root), (later, later_root)) = (held[0], held[1]);
     let tip = open(&operator).last_seq().unwrap();
     let false_seq = (0..tip).find(|seq| !held.iter().any(|(entry, _)| entry == seq)).expect("a seq with no entry");
-    // The earlier checkpoint's block is final and the later one's is not, and a false root is posted between them.
+    // The earlier checkpoint's block is final and the later one's is not, a false root is posted between them, and one
+    // past the copy's tip, which it cannot judge yet.
     let observed = observed(10);
-    let events =
-        vec![posted(earlier, earlier_root, 5), posted(false_seq, FALSE_ROOT, 6), posted(later, later_root, 15)];
+    let ahead = tip + 10;
+    let events = vec![
+        posted(earlier, earlier_root, 5),
+        posted(false_seq, FALSE_ROOT, 6),
+        posted(ahead, B256::repeat_byte(0x44), 7),
+        posted(later, later_root, 15),
+    ];
     let cfg = config(&dir);
     let mut watcher =
         watcher(&cfg, &operator, Scripted { observed, verdict: None, asked: Default::default(), events }, 0);
@@ -55,7 +61,7 @@ async fn the_judge_tells_the_quote_check_which_postings_match_the_copy_and_which
     watcher.judge(&observed).unwrap();
     // The scripted store keeps no record, so no command prefix: an agreement names the store's, as it reads.
     let agreed = vec![(earlier, B256::ZERO), (later, B256::ZERO)];
-    assert_eq!(found(&watcher.quotes), (agreed, vec![false_seq]));
+    assert_eq!(found(&watcher.quotes), (agreed, vec![false_seq, ahead]));
     assert_eq!(found(&Part::keeping(&dir)), found(&watcher.quotes), "kept as the judge's poll ends");
     // The later posting, its block not yet final, is replaced by one at its seq and root whose prefix the copy does not
     // hold.
@@ -70,7 +76,7 @@ async fn the_judge_tells_the_quote_check_which_postings_match_the_copy_and_which
     watcher.judge(&observed).unwrap();
     assert_eq!(
         found(&watcher.quotes),
-        (vec![(earlier, B256::ZERO)], vec![false_seq, later]),
+        (vec![(earlier, B256::ZERO)], vec![false_seq, later, ahead]),
         "the last finding stands"
     );
 }

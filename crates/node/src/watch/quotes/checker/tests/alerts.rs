@@ -113,6 +113,10 @@ async fn a_start_resolves_what_an_earlier_run_may_have_left_open_once() {
     let (_guard, mut alerts, mut resolutions) = capture_alerts_and_resolutions();
     let dir = data_dir("watch-quotes-start-resolves");
     let fake = Fake::holding(&[]);
+    // An earlier run resolved okx's warning a minute ago, and may have stopped before the router took the resolution.
+    let resolved_at = Some(TS + 40_000 - 60_000);
+    let okx = Unrecorded { market: BTC, source: "okx".into(), last_ms: TS - 600_000, resolved_ms: resolved_at };
+    KeptFile::in_dir(&dir).save(&Kept { suspects: Vec::new(), unrecorded: vec![okx] }).unwrap();
     let mut checker = checker(&dir, false);
     poll(&mut checker, &fake, &[]).await;
     let ended: Vec<(String, String)> = std::iter::from_fn(|| resolutions.try_recv().ok())
@@ -125,10 +129,33 @@ async fn a_start_resolves_what_an_earlier_run_may_have_left_open_once() {
         ("watch_quote_rules_unread", VOTE.to_string()),
         ("watch_quote_false", "coinbase".to_owned()),
         ("watch_quote_challenge_refused", "coinbase".to_owned()),
+        ("watch_source_unchecked", "okx".to_owned()),
     ]
     .map(|(name, named)| (name.to_owned(), named));
-    assert_eq!(ended, expected, "the rule set's warning at its first read, and the record's one market and source");
+    assert_eq!(
+        ended, expected,
+        "the rule set's warning at its first read, the record's one market and source, and okx"
+    );
     assert!(raised(&mut alerts, "alert").is_empty(), "nothing raised");
     poll(&mut checker, &fake, &[]).await;
     assert!(resolutions.try_recv().is_err(), "a later poll resolves none of them again");
+}
+
+#[tokio::test]
+async fn a_rule_set_that_moves_a_paged_quotes_window_withdraws_its_page_until_both_checks_find_it_false_again() {
+    let (_guard, mut alerts, mut resolutions) = capture_alerts_and_resolutions();
+    let dir = data_dir("watch-quotes-rebase-page");
+    let fake = Fake::holding(&[5]);
+    let mut checker = checker(&dir, false);
+    checker.suspects.push(judged(3, true));
+    poll(&mut checker, &fake, &[5]).await;
+    assert_eq!(raised(&mut alerts, "alert"), ["watch_quote_false"]);
+    // Rule set 2 widens the window to 400 s either side: the record still puts the quote outside, and the wider
+    // window's published history is not out yet.
+    (*fake.rules.lock().unwrap(), *fake.window.lock().unwrap()) = ((2, 15), 400);
+    poll(&mut checker, &fake, &[]).await;
+    let progress = &checker.suspects[0].progress;
+    assert_eq!((progress.paged, progress.refused, &progress.history), (false, false, &None), "its verdicts withdrawn");
+    assert!(raised(&mut alerts, "alert").is_empty(), "not paged under rule set 2 before its checks find it false");
+    assert_eq!(resolved(&mut resolutions, "watch_quote_false").len(), 1, "the page ends");
 }

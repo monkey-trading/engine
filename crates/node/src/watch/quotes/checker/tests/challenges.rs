@@ -1,7 +1,8 @@
 //! The challenges: the bond approved first, a refusal warned of and resolved, one challenge a poll and one a checkpoint
 //! at a time, one the chain does not show waited for, one the chain no longer shows made again, one whose vote ended
-//! without deciding the quote let go, none sent once the latest block holds another rule set or checkpoint, and one
-//! counted once it went out.
+//! without deciding the quote let go, none sent once the latest block holds another rule set or checkpoint, one counted
+//! once it went out, one that reverted counting and holding back nothing, and one sent before a restart that lost its
+//! landing found among the challenges after the count kept before it, and not sent again.
 
 use super::*;
 use crate::test_support::capture_alerts_and_resolutions;
@@ -173,4 +174,51 @@ async fn a_suspect_whose_challenge_ended_without_deciding_it_is_let_go_not_chall
         assert!(checker.suspects.is_empty(), "{name}: let go");
         assert_eq!(fake.challenged(), [3], "{name}: never challenged again");
     }
+}
+
+#[tokio::test]
+async fn a_challenge_that_reverts_counts_nothing_and_holds_nothing_back() {
+    let dir = data_dir("watch-quotes-reverted");
+    let fake = Fake::holding(&[5]);
+    *fake.reverts.lock().unwrap() = true;
+    let mut checker = checker(&dir, true);
+    checker
+        .suspects
+        .push(Suspect { progress: Progress { refused: true, ..judged(3, true).progress }, ..judged(3, true) });
+    poll(&mut checker, &fake, &[5]).await;
+    let counted = checker.metrics.challenges.get_or_create(&MarketLabel { market: BTC }).get();
+    let progress = &checker.suspects[0].progress;
+    assert_eq!((fake.challenged(), counted), (vec![3], 0), "sent, mined and reverted: no challenge was opened");
+    assert_eq!(
+        (progress.refused, progress.landed, progress.challenges_before),
+        (true, None, None),
+        "its refusal as it was, nothing waited for, and no challenge looked for"
+    );
+    poll(&mut checker, &fake, &[]).await;
+    assert_eq!(fake.challenged(), [3, 3], "tried again at the next poll");
+}
+
+#[tokio::test]
+async fn a_challenge_sent_before_a_restart_that_lost_its_landing_is_found_and_not_sent_again() {
+    let dir = data_dir("watch-quotes-recovered");
+    let fake = Fake::holding(&[5]);
+    *fake.peek.lock().unwrap() = Some(dir.join("quotes.json"));
+    let mut first = checker(&dir, true);
+    first.suspects.push(judged(3, true));
+    poll(&mut first, &fake, &[5]).await;
+    assert_eq!(fake.challenged(), [3]);
+    let peeked: Kept = serde_json::from_str(&fake.peeked.lock().unwrap()[0]).unwrap();
+    assert_eq!(peeked.suspects[0].progress.challenges_before, Some(0), "the count before it kept before it went out");
+    drop(first);
+    // The watcher stopped as the challenge went out, before it kept its landing; the vote meanwhile ends, no quorum.
+    let file = KeptFile::in_dir(&dir);
+    let mut kept = file.load().unwrap();
+    kept.suspects[0].progress.landed = None;
+    file.save(&kept).unwrap();
+    fake.end(&judged(3, true), RESOLVED);
+    let mut again = checker(&dir, true);
+    poll(&mut again, &fake, &[]).await;
+    assert_eq!(fake.challenged(), [3], "not sent again");
+    let progress = &again.suspects[0].progress;
+    assert_eq!((progress.challenge, progress.challenges_before, progress.taken_since), (Some(1), None, Some(NOW)));
 }

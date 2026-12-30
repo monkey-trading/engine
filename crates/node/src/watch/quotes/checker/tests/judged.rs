@@ -1,7 +1,7 @@
 //! The checkpoints a suspect is covered and challenged in: only those the judge agreed at the root and prefix the store
-//! keeps, kept across a restart from the poll the judge agrees them until the store shows them past their window or a
-//! day has passed, and let go once the judge finds them to differ; and any the store holds over a suspect, agreed or
-//! not, letting it go once past its window.
+//! keeps, kept across a restart from the poll the judge agrees them until the store shows them past their window and
+//! no kept suspect needs them, or a day has passed, and let go once the judge finds them to differ; and any the store
+//! holds over a suspect, agreed, differing or not judged yet, letting it go once past its window.
 
 use super::*;
 use crate::test_support::capture_alerts_and_resolutions;
@@ -46,7 +46,7 @@ async fn a_checkpoint_the_judge_found_to_differ_never_covers_a_suspect() {
     poll_judged(&mut checker, &fake, NOW, &differs).await;
     assert_eq!(covered(&checker), [None]);
     let kept = found(&dir);
-    assert!(kept.agreed.is_empty() && kept.differing.len() == 1, "kept as differing: {kept:?}");
+    assert!(kept.agreed.is_empty() && kept.unagreed.len() == 1, "kept as unagreed: {kept:?}");
 }
 
 #[tokio::test]
@@ -77,9 +77,9 @@ async fn a_checkpoint_the_judge_found_is_kept_until_the_store_shows_it_past_its_
     let kept = found(&dir);
     let agreed: Vec<CheckpointId> = kept.agreed.iter().map(|agreed| agreed.id).collect();
     assert_eq!(agreed, [id(9)], "the store showed 5 past its window");
-    assert_eq!(kept.differing.iter().map(|differing| differing.seq).collect::<Vec<_>>(), [13]);
+    assert_eq!(kept.unagreed.iter().map(|unagreed| unagreed.seq).collect::<Vec<_>>(), [13]);
     poll_at(&mut checker, &fake, NOW + 86_399, &[]).await;
-    assert_eq!((found(&dir).agreed.len(), found(&dir).differing.len()), (1, 1), "kept for a day");
+    assert_eq!((found(&dir).agreed.len(), found(&dir).unagreed.len()), (1, 1), "kept for a day");
     poll_at(&mut checker, &fake, NOW + 86_400, &[]).await;
     assert_eq!(found(&dir), crate::watch::quotes::judged::Kept::default(), "and no longer");
 }
@@ -98,4 +98,59 @@ async fn a_suspect_only_a_differing_checkpoint_holds_is_let_go_once_that_one_is_
     poll(&mut checker, &fake, &[]).await;
     assert!(checker.suspects.is_empty() && fake.sent.lock().unwrap().is_empty(), "let go unchallenged");
     assert_eq!(resolved(&mut resolutions, "watch_quote_false").len(), 1, "its page ends");
+}
+
+#[tokio::test]
+async fn a_checkpoint_past_its_window_is_kept_while_a_suspect_whose_read_of_it_failed_remains() {
+    let dir = data_dir("watch-quotes-settled-kept");
+    let fake = Fake::holding(&[5]);
+    fake.checkpoints.lock().unwrap().insert(5, (1, NOW - 1));
+    // The first of the two suspects' reads of the checkpoint fails; the second's succeeds, in the same poll.
+    fake.fails_once.lock().unwrap().insert(5);
+    let mut checker = checker(&dir, false);
+    checker.suspects.extend([judged(3, true), judged(4, true)]);
+    poll(&mut checker, &fake, &[5]).await;
+    assert_eq!(checker.suspects.iter().map(|suspect| suspect.seq).collect::<Vec<_>>(), [3], "4 let go, 3 waits");
+    assert_eq!(found(&dir).agreed.iter().map(|agreed| agreed.id.seq).collect::<Vec<_>>(), [5], "kept for 3");
+    poll(&mut checker, &fake, &[]).await;
+    assert!(checker.suspects.is_empty(), "3 let go once its read succeeds");
+    assert!(found(&dir).agreed.is_empty(), "and the checkpoint with it");
+}
+
+#[tokio::test]
+async fn a_suspect_settles_by_the_checkpoint_it_kept_as_covering_it_when_the_judged_file_no_longer_holds_it() {
+    let dir = data_dir("watch-quotes-settled-held");
+    let fake = Fake::holding(&[5]);
+    fake.checkpoints.lock().unwrap().insert(5, (1, NOW - 1));
+    let mut checker = checker(&dir, false);
+    checker
+        .suspects
+        .push(Suspect { progress: Progress { covered: Some(id(5)), ..judged(3, true).progress }, ..judged(3, true) });
+    poll(&mut checker, &fake, &[]).await;
+    assert!(checker.suspects.is_empty(), "let go by the checkpoint it kept, which no finding names");
+}
+
+#[tokio::test]
+async fn a_posting_the_judge_cannot_judge_yet_lets_a_suspect_go_once_past_its_window_and_never_covers_it() {
+    let (_guard, mut alerts, mut resolutions) = capture_alerts_and_resolutions();
+    let dir = data_dir("watch-quotes-held-settles");
+    let fake = Fake::holding(&[5]);
+    let mut checker = checker(&dir, true);
+    checker.suspects.push(judged(3, false));
+    // The copy lacks the commands the posting at 5 covers.
+    poll_judged(&mut checker, &fake, NOW, &[((5, root(5)), Judgment::Held)]).await;
+    assert_eq!((covered(&checker), raised(&mut alerts, "alert")), (vec![None], vec!["watch_quote_false".to_owned()]));
+    assert!(fake.sent.lock().unwrap().is_empty(), "not challenged in it");
+    fake.checkpoints.lock().unwrap().insert(5, (1, NOW - 1));
+    poll(&mut checker, &fake, &[]).await;
+    assert!(checker.suspects.is_empty(), "let go once it is past its window");
+    assert_eq!(resolved(&mut resolutions, "watch_quote_false").len(), 1, "its page ends");
+    // A posting agreed and then not judgeable at a later poll stays agreed.
+    let dir = data_dir("watch-quotes-held-agreed");
+    let fake = Fake::holding(&[5]);
+    let mut checker = super::checker(&dir, false);
+    checker.suspects.push(judged(3, true));
+    poll(&mut checker, &fake, &[5]).await;
+    poll_judged(&mut checker, &fake, NOW, &[((5, root(5)), Judgment::Held)]).await;
+    assert_eq!(covered(&checker), [Some(5)], "its agreement stands");
 }

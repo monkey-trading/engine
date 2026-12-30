@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use alloy::primitives::{Address, Bytes};
+use alloy::primitives::{Address, B256, Bytes};
 use anyhow::{Context, anyhow, bail};
 
 use crate::custody::BlockRef;
@@ -18,6 +18,11 @@ const RECEIPT_EVERY: Duration = Duration::from_millis(500);
 /// The most gas a transaction's limit names, its margin included: Arbitrum's per-transaction limit.
 const MAX_LIMIT: u64 = 32_000_000;
 
+/// A transaction a receipt the providers agree on shows mined and reverted, inside a `Failed::Sent`, so a caller tells
+/// it from one whose landing is not known.
+#[derive(Debug)]
+pub(crate) struct Reverted(pub B256);
+
 /// Why a call failed: before its transaction went out, which takes no nonce, or after, which takes the nonce it was
 /// signed at whether it reverted or has not landed yet.
 #[derive(Debug)]
@@ -25,6 +30,14 @@ pub(crate) enum Failed {
     Unsent(anyhow::Error),
     Sent(anyhow::Error),
 }
+
+impl std::fmt::Display for Reverted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "transaction {} reverted", self.0)
+    }
+}
+
+impl std::error::Error for Reverted {}
 
 impl Failed {
     /// The error, whichever side of the send it came from.
@@ -75,7 +88,7 @@ pub(crate) async fn call_counted(
     loop {
         match chain.landed(sent.hash).await.map_err(Failed::Sent)? {
             Some(true) => return Ok(()),
-            Some(false) => return Err(Failed::Sent(anyhow!("transaction {} reverted", sent.hash))),
+            Some(false) => return Err(Failed::Sent(anyhow::Error::new(Reverted(sent.hash)))),
             None if tokio::time::Instant::now() >= until => {
                 return Err(Failed::Sent(anyhow!("transaction {} has not landed", sent.hash)));
             }

@@ -5,15 +5,11 @@
 
 use std::collections::BTreeSet;
 
-use engine_core::types::MarketId;
-
 use crate::vote::copy::{Held, checked, held_at};
 use crate::vote::decide::held;
 use crate::watch::quotes::check::Suspect;
 use crate::watch::quotes::checker::Checker;
-
-/// A suspect's quote by its seq, market, source, mid, time and contract, as a challenge names it.
-pub(super) type Quoted = (u64, MarketId, String, String, u64, Option<String>);
+use crate::watch::quotes::checker::suspects::{Quoted, quoted};
 
 /// What the checked copy holds at a suspect's seq.
 pub(super) enum Copied {
@@ -53,10 +49,4 @@ impl Checker {
         let named: BTreeSet<Quoted> = self.suspects.iter().map(quoted).collect();
         self.held.retain(|key, _| named.contains(key));
     }
-}
-
-/// `suspect`'s quote, as the reads of the copy key it.
-fn quoted(suspect: &Suspect) -> Quoted {
-    let named = suspect.named();
-    (named.seq, named.market, named.source, named.mid, named.ts, suspect.contract.clone())
 }

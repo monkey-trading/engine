@@ -1,8 +1,9 @@
 //! What a poll makes of what the chain shows: each posted checkpoint and the posted head judged against the
 //! copy, the alerts raised for what does not hold and resolved when it no longer shows, the signed heads the
 //! stream carried kept, and the progress saved. The quote check is told which postings match the copy, root, prefix and
-//! every other field the copy can check, and which do not, as it challenges a quote only in one that does; what it is
-//! told is kept before the progress, which may pass the posting's event.
+//! every other field the copy can check, which do not, and which it cannot judge yet, as it challenges a quote only in
+//! one that matches, while any past its window lets a quote it holds go; what it is told is kept before the progress,
+//! which may pass the posting's event.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
@@ -189,7 +190,8 @@ impl<C: WatchChain> Watcher<'_, C> {
                 let prefix = self.stored.get(posting).map_or(B256::ZERO, |stored| B256::from(stored.prefix.0));
                 let (agrees, time) = (Judgment::Agrees { prefix }, observed.time);
                 match (verdict, compared) {
-                    (Verdict::Matches, Some(Fields::Unread)) => {}
+                    // A posting the judge cannot judge yet still lets go a quote it holds once past its window.
+                    (Verdict::Matches, Some(Fields::Unread)) => self.quotes.judged(*posting, Judgment::Held, time),
                     (Verdict::Matches, Some(Fields::Differ(field, why))) => {
                         error!(
                             alert = "watch_checkpoint_mismatch", seq, field, posted_root = %root,
@@ -256,10 +258,11 @@ impl<C: WatchChain> Watcher<'_, C> {
                             alert = "watch_log_missing", seq, posted = %root, kind = "checkpoint",
                             "the copy cannot get commands {from} to {to}, which a posted checkpoint covers"
                         );
+                        self.quotes.judged(*posting, Judgment::Held, time);
                         self.open_postings.entry(*posting).or_insert(seen_at(&blocks, posting, observed));
                         open.insert(Open::Missing(what));
                     }
-                    (Verdict::Waiting | Verdict::Unretained, _) => {}
+                    (Verdict::Waiting | Verdict::Unretained, _) => self.quotes.judged(*posting, Judgment::Held, time),
                 }
             }
             if let Some((seq, link)) = observed.head {

@@ -1,9 +1,12 @@
 //! Each poll's reads of the suspects' published histories: of the suspects whose history is published and not yet read,
-//! those asked for least lately by the watcher's clock first, those never asked for before any, at most
-//! `HISTORIES_PER_POLL`, so whatever the other reads do, each due suspect is read within one poll for every
-//! `HISTORIES_PER_POLL` due; read at once, under one deadline of `HISTORY_WAIT` for them all, so a poll waits that long
-//! at most.
+//! one a venue, the one asked for least lately by the watcher's clock, those never asked for before any, so whatever
+//! the other reads do, each due suspect of a venue is read within one poll for each of that venue's due; the venues
+//! read at once, under one deadline of `HISTORY_WAIT` for them all, so a poll waits that long at most. One read a venue
+//! keeps a venue's pace its own: a read the venue's adapter allows finishes within the deadline, where reads sharing
+//! the pace would each run past it and start again at every poll. A suspect whose history no venue reads is judged at
+//! once, as reading nothing.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use engine_core::types::Millis;
@@ -11,14 +14,15 @@ use futures_util::future::join_all;
 use tokio::time::{Instant, timeout_at};
 use tracing::warn;
 
+use crate::vote::sources::{Sources, product_of};
 use crate::watch::quotes::check::{self, Second, Suspect};
 use crate::watch::quotes::checker::Checker;
 use crate::watch::quotes::checker::settle::Fate;
 
-/// The most suspects whose published history one poll reads.
-const HISTORIES_PER_POLL: usize = 4;
-/// How long one poll waits for its reads of published history, all together.
-const HISTORY_WAIT: Duration = Duration::from_secs(30);
+/// How long one poll waits for its reads of published history, all together: the longest read an adapter allows is
+/// Massive's quotes then its bars, up to 20 pages each at its pace of one request every 600 ms, about 24 s, which this
+/// leaves room for the venue's answers within.
+const HISTORY_WAIT: Duration = Duration::from_secs(60);
 
 impl Checker {
     /// Reads the published history of the suspects of `suspects` due a read at the agreed block's time `time`, in
@@ -30,7 +34,8 @@ impl Checker {
             .filter(|at| suspects[*at].progress.history.is_none() && now_ms >= suspects[*at].published_at())
             .collect();
         due.sort_by_key(|at| (suspects[*at].progress.history_tried_ms, *at));
-        due.truncate(HISTORIES_PER_POLL);
+        let mut venues = BTreeSet::new();
+        due.retain(|at| self.venue_of(&suspects[*at]).is_none_or(|venue| venues.insert(venue)));
         let tried = self.clock.now_ms();
         for at in &due {
             suspects[*at].progress.history_tried_ms = Some(tried);
@@ -53,6 +58,13 @@ impl Checker {
             };
         }
         steps
+    }
+
+    /// The `[quotes.sources]` section whose venue `suspect`'s history is read from; none where no read goes out, for a
+    /// source with no product or a venue the watcher does not read.
+    fn venue_of(&self, suspect: &Suspect) -> Option<&'static str> {
+        let product = product_of(&self.venues, &suspect.source, suspect.market, suspect.contract.as_deref())?;
+        Sources::section(product.venue).filter(|_| self.sources.reads(product.venue))
     }
 }
 

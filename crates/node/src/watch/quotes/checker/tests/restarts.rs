@@ -1,4 +1,5 @@
-//! What the check keeps and takes back across a restart, what waits for its window, and the vote it reads.
+//! What the check keeps and takes back across a restart, what waits for its window, how many suspects it keeps, and the
+//! vote it reads.
 
 use engine_core::price::SourceQuote;
 
@@ -60,10 +61,15 @@ async fn a_source_left_unchecked_before_a_restart_resolves_once_quiet() {
     let (_guard, mut alerts, mut resolutions) = capture_alerts_and_resolutions();
     let dir = data_dir("watch-quotes-unrecorded");
     let now = TS + 40_000;
-    let unrecorded = |source: &str, last_ms| Unrecorded { market: BTC, source: source.into(), last_ms };
+    let unrecorded =
+        |source: &str, last_ms, resolved_ms| Unrecorded { market: BTC, source: source.into(), last_ms, resolved_ms };
     let kept = Kept {
         suspects: Vec::new(),
-        unrecorded: vec![unrecorded("okx", now - 600_001), unrecorded("bitstamp", now - 60_000)],
+        unrecorded: vec![
+            unrecorded("okx", now - 600_001, None),
+            unrecorded("bitstamp", now - 60_000, None),
+            unrecorded("kraken", now - 87_000_000, Some(now - 86_400_001)),
+        ],
     };
     KeptFile::in_dir(&dir).save(&kept).unwrap();
     let mut checker = checker(&dir, false);
@@ -73,7 +79,11 @@ async fn a_source_left_unchecked_before_a_restart_resolves_once_quiet() {
     let open = alerts.try_recv().expect("a warning");
     assert_eq!((open["alert"].as_str(), open["source"].as_str()), ("watch_source_unchecked", "bitstamp"));
     let left = KeptFile::in_dir(&dir).load().unwrap().unrecorded;
-    assert_eq!(left, [unrecorded("bitstamp", now - 60_000)], "kept until it too is quiet");
+    let expected = [unrecorded("bitstamp", now - 60_000, None), unrecorded("okx", now - 600_001, Some(now))];
+    assert_eq!(
+        left, expected,
+        "the one resolved now kept, marked resolved, the other until it too is quiet, and none a day on"
+    );
 }
 
 #[test]
@@ -92,8 +102,10 @@ fn the_kept_file_keeps_what_it_is_given_whole() {
         history_tried_ms: Some(9),
         ..progress
     };
-    let kept =
-        Kept { suspects: vec![suspect], unrecorded: vec![Unrecorded { market: 1, source: "okx".into(), last_ms: 7 }] };
+    let kept = Kept {
+        suspects: vec![suspect],
+        unrecorded: vec![Unrecorded { market: 1, source: "okx".into(), last_ms: 7, resolved_ms: Some(9) }],
+    };
     file.save(&kept).unwrap();
     assert_eq!(file.load().unwrap(), kept);
     std::fs::write(dir.join("quotes.json"), b"{\"suspects\":[],\"other\":1}").unwrap();
@@ -111,4 +123,30 @@ async fn a_price_vote_over_another_store_stops_the_check() {
     let error = checker.poll(&fake, (AT, NOW), &mut found).await.expect_err("another store's vote");
     let text = format!("{error:#}");
     assert!(text.contains(&other.to_string()) && text.contains(&vault_store().to_string()), "{text}");
+}
+
+#[tokio::test]
+async fn the_suspects_of_a_market_and_source_are_capped_and_those_past_it_counted_unchecked() {
+    let dir = data_dir("watch-quotes-capped");
+    let mut checker = checker(&dir, false);
+    let quote = SourceQuote { source: "coinbase".into(), mid: fixed("102.5"), ts: TS, contract: None };
+    let outside = |seq| (Logged { seq, stamp: TS, market: BTC, quote: quote.clone() }, Some(AssetClass::Crypto));
+    checker.queue((100..100 + MAX_PER_SOURCE as u64 + 6).map(outside));
+    // Before the quotes' published history is out, so each suspect waits for it.
+    poll_at(&mut checker, &Fake::holding(&[]), (TS as u64 + 40_000) / 1_000, &[]).await;
+    let coinbase = SourceLabel { market: BTC, source: "coinbase".into() };
+    let unchecked = checker.metrics.unchecked.get_or_create(&coinbase).get();
+    assert_eq!((checker.suspects.len(), unchecked), (MAX_PER_SOURCE, 6), "the rest counted unchecked");
+    assert_eq!(KeptFile::in_dir(&dir).load().unwrap().suspects.len(), MAX_PER_SOURCE, "kept");
+}
+
+#[test]
+fn the_suspects_kept_in_all_are_capped_and_a_quote_kept_already_is_found_by_its_name() {
+    let mut suspects = Suspects::default();
+    let of =
+        |at: usize| Suspect { seq: at as u64, source: format!("source-{}", at / MAX_PER_SOURCE), ..judged(3, true) };
+    assert!((0..MAX_SUSPECTS).all(|at| suspects.add(of(at)) == Added::New));
+    assert_eq!(suspects.add(of(MAX_SUSPECTS)), Added::Full, "past the most in all");
+    assert_eq!(suspects.add(of(0)), Added::Known, "one kept already");
+    assert_eq!(suspects.len(), MAX_SUSPECTS);
 }

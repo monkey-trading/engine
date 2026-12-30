@@ -1,9 +1,10 @@
 //! What the watcher's judge found of each posting, kept for the quote check in `judged.json`: the checkpoints that match
-//! the copy, at their seq, root and command prefix, in which alone a quote is challenged, and those that differ, in
-//! which none is, though one past its window still lets a quote it holds go. Each is kept from the poll the judge finds
-//! it until the store shows it past its challenge window or a day of the agreed block's time has passed, which is
-//! longer than any window the store takes. The judge's poll saves what it found before it saves its own progress, so a
-//! posting whose event the progress has passed is never lost, and the quote check's poll saves what it prunes.
+//! the copy, at their seq, root and command prefix, in which alone a quote is challenged, and every other posting the
+//! judge holds, one that differs or one it cannot judge yet, in which none is, though one past its window still lets a
+//! quote it holds go. Each is kept from the poll the judge finds it until the store shows it past its challenge window
+//! and no kept quote it holds remains, or a day of the agreed block's time has passed, which is longer than any window
+//! the store takes. The judge's poll saves what it found before it saves its own progress, so a posting whose event the
+//! progress has passed is never lost, and the quote check's poll saves what it prunes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -12,7 +13,7 @@ use alloy::primitives::B256;
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
-use crate::watch::quotes::challenge::Checkpoints;
+use crate::watch::quotes::challenge::{Checkpoints, Posting};
 
 /// How long a checkpoint is kept once the judge finds it, in seconds of the agreed block's time.
 const KEPT_FOR: u64 = 86_400;
@@ -26,6 +27,9 @@ pub(crate) enum Judgment {
     Agrees { prefix: B256 },
     /// The copy holds another root, or a field the store keeps differs from the copy's.
     Differs,
+    /// The judge holds the posting but cannot judge it yet: the copy lacks the commands it covers or has not reached
+    /// it, or the store's record of it is unread. An agreement stands.
+    Held,
 }
 
 /// A checkpoint as a challenge names it: its seq, state root and command prefix.
@@ -46,10 +50,10 @@ pub(crate) struct Agreed {
     pub agreed_at: u64,
 }
 
-/// A checkpoint the judge found to differ from the copy.
+/// A posting the judge holds but has not agreed: it differs from the copy, or the judge cannot judge it yet.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Differing {
+pub(crate) struct Unagreed {
     pub seq: u64,
     pub root: B256,
     /// The agreed block's time, in seconds, at the poll that first found it so.
@@ -61,14 +65,14 @@ pub(crate) struct Differing {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Kept {
     pub agreed: Vec<Agreed>,
-    pub differing: Vec<Differing>,
+    pub unagreed: Vec<Unagreed>,
 }
 
 /// The checkpoints the judge found, by seq, and the file they are kept in.
 pub(crate) struct Judged {
     file: PathBuf,
     agreed: BTreeMap<u64, Agreed>,
-    differing: BTreeMap<u64, Differing>,
+    unagreed: BTreeMap<u64, Unagreed>,
     saved: Kept,
 }
 
@@ -84,30 +88,32 @@ impl Judged {
             Err(e) => return Err(e).with_context(|| format!("reading {}", file.display())),
         };
         let agreed = saved.agreed.iter().map(|agreed| (agreed.id.seq, agreed.clone())).collect();
-        let differing = saved.differing.iter().map(|differing| (differing.seq, differing.clone())).collect();
-        Ok(Self { file, agreed, differing, saved })
+        let unagreed = saved.unagreed.iter().map(|unagreed| (unagreed.seq, unagreed.clone())).collect();
+        Ok(Self { file, agreed, unagreed, saved })
     }
 
     /// Takes what the judge found of the posting at `seq` with `root`, at a poll whose agreed block's time is `time`:
     /// one agreed is kept, from when it was first agreed, in place of another at its seq; one that differs is no longer
-    /// agreed, and is kept as differing.
+    /// agreed, and is kept as unagreed; and one the judge cannot judge yet is kept as unagreed unless it is agreed.
     pub(crate) fn note(&mut self, (seq, root): (u64, B256), judgment: Judgment, time: u64) {
+        let agreed = self.agreed.get(&seq).is_some_and(|agreed| agreed.id.root == root);
         match judgment {
             Judgment::Agrees { prefix } => {
                 let id = CheckpointId { seq, root, prefix };
                 if self.agreed.get(&seq).is_none_or(|agreed| agreed.id != id) {
                     self.agreed.insert(seq, Agreed { id, agreed_at: time });
                 }
-                self.differing.remove(&seq);
+                self.unagreed.remove(&seq);
+                return;
             }
-            Judgment::Differs => {
-                if self.agreed.get(&seq).is_some_and(|agreed| agreed.id.root == root) {
-                    self.agreed.remove(&seq);
-                }
-                if self.differing.get(&seq).is_none_or(|differing| differing.root != root) {
-                    self.differing.insert(seq, Differing { seq, root, found_at: time });
-                }
+            Judgment::Differs if agreed => {
+                self.agreed.remove(&seq);
             }
+            Judgment::Held if agreed => return,
+            Judgment::Differs | Judgment::Held => {}
+        }
+        if self.unagreed.get(&seq).is_none_or(|unagreed| unagreed.root != root) {
+            self.unagreed.insert(seq, Unagreed { seq, root, found_at: time });
         }
     }
 
@@ -116,29 +122,28 @@ impl Judged {
         self.agreed.get(&id.seq).is_some_and(|agreed| agreed.id == id)
     }
 
-    /// The seqs of every checkpoint the judge found, agreed or differing, from `seq` on, in order.
-    pub(crate) fn seqs_from(&self, seq: u64) -> impl Iterator<Item = u64> {
+    /// The seqs of every posting the judge found, agreed or not, from `seq` on, in order.
+    pub(crate) fn seqs_from(&self, seq: u64) -> BTreeSet<u64> {
         let agreed = self.agreed.range(seq..).map(|(seq, _)| *seq);
-        let differing = self.differing.range(seq..).map(|(seq, _)| *seq);
-        agreed.chain(differing).collect::<BTreeSet<u64>>().into_iter()
+        agreed.chain(self.unagreed.range(seq..).map(|(seq, _)| *seq)).collect()
     }
 
-    /// Lets go of each checkpoint `checkpoints`, a poll's reads, show the store holding past its window, and of each
-    /// found a day before `time`, the agreed block's time.
-    pub(crate) fn prune(&mut self, checkpoints: Option<&Checkpoints>, time: u64) {
+    /// Lets go of each checkpoint `checkpoints`, a poll's reads, show the store holding past its window that holds no
+    /// quote a kept suspect names, as `holds` tells, and of each found a day before `time`, the agreed block's time.
+    pub(crate) fn prune(&mut self, checkpoints: Option<&Checkpoints>, time: u64, holds: impl Fn(&Posting) -> bool) {
         let settled = |seq: u64, root: B256| {
-            checkpoints.and_then(|read| read.shown(seq)).is_some_and(|held| held.root == root && held.settled)
+            let shown = checkpoints.and_then(|read| read.shown(seq));
+            shown.is_some_and(|held| held.root == root && held.settled && !holds(&held))
         };
         self.agreed
             .retain(|seq, agreed| time.saturating_sub(agreed.agreed_at) < KEPT_FOR && !settled(*seq, agreed.id.root));
-        self.differing.retain(|seq, differing| {
-            time.saturating_sub(differing.found_at) < KEPT_FOR && !settled(*seq, differing.root)
-        });
+        self.unagreed
+            .retain(|seq, unagreed| time.saturating_sub(unagreed.found_at) < KEPT_FOR && !settled(*seq, unagreed.root));
     }
 
     /// What is kept, in seq order.
     pub(crate) fn kept(&self) -> Kept {
-        Kept { agreed: self.agreed.values().cloned().collect(), differing: self.differing.values().cloned().collect() }
+        Kept { agreed: self.agreed.values().cloned().collect(), unagreed: self.unagreed.values().cloned().collect() }
     }
 
     /// Keeps what the judge found when it differs from what the file holds, whole or not at all.

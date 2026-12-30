@@ -187,7 +187,21 @@ impl Sources {
     /// Error cases:
     /// - a key file cannot be read or holds no valid header value, or a client cannot be built
     pub(crate) fn open(cfg: &SourcesSection) -> anyhow::Result<Self> {
-        let pace = |production: Duration| if cfg!(test) { Duration::ZERO } else { production };
+        Self::open_at(cfg, |production| if cfg!(test) { Duration::ZERO } else { production })
+    }
+
+    /// `open`, each venue's requests kept to its production pace, for a test that reads at that pace.
+    /// Error cases:
+    /// - as `open`'s
+    #[cfg(test)]
+    pub(crate) fn open_paced(cfg: &SourcesSection) -> anyhow::Result<Self> {
+        Self::open_at(cfg, |production| production)
+    }
+
+    /// `open`, each venue's requests kept to the pace `pace` gives for its production pace.
+    /// Error cases:
+    /// - as `open`'s
+    fn open_at(cfg: &SourcesSection, pace: impl Fn(Duration) -> Duration) -> anyhow::Result<Self> {
         let coinbase = cfg.coinbase.as_ref().map(|s| Http::open(&s.base_url, Vec::new(), pace(crypto::COINBASE_PACE)));
         let kraken = cfg.kraken.as_ref().map(|s| Http::open(&s.base_url, Vec::new(), pace(crypto::KRAKEN_PACE)));
         let massive = cfg.massive.as_ref().map(|s| {
