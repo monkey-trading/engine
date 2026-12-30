@@ -86,7 +86,8 @@ fn a_later_command_expires_what_earlier_stages_of_its_update_wrote() {
 
 /// A batch of new commands with no account events costs one durable commit, not one for each command. A batch skips
 /// each command whose seq is below that of the last command accepted before it, in the head or earlier in the batch.
-/// A batch whose commands are all skipped commits nothing.
+/// A batch also skips a command that repeats the last accepted command exactly, and rejects one with the same seq
+/// that differs. A batch whose commands are all skipped commits nothing.
 #[test]
 fn a_batch_without_account_events_is_one_durable_commit() {
     let (mut index, _) = fixture("batch-one-commit", 1_000);

@@ -131,7 +131,8 @@ fn ingest_rate_on_a_recorded_log() {
 /// the seq at which it last collected. Before its first collection, it counts from the first seq the run indexes.
 /// With the default updates of 512 commands, its first collection therefore comes after 1,536 commands. Each
 /// collection makes up to `HISTORY_SCALE_COLLECTION_CALLS` calls, 32 by default, which is the owner's number outside
-/// tests.
+/// tests. A value of 0 makes no collection call, but the benchmark still times the head proof after each update that
+/// would have collected.
 ///
 /// These variables shape the run:
 ///

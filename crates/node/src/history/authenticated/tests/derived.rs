@@ -1,5 +1,6 @@
 //! This test checks that a command's derived rows are indexed after its logged events, at cursor indices past
-//! theirs. The derived rows leave the command's identity in the head as the logged entry alone gives it.
+//! theirs. The derived rows do not change the command's identity in the head, which comes from the logged entry
+//! alone.
 
 use std::sync::Arc;
 

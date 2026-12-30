@@ -37,7 +37,8 @@ async fn a_cache_write_failure_during_a_backfill_stops_the_task() {
     let (node, clock) = priced_node(&dir);
     node.submit(prices(1, clock.now_ms(), "67000")).await;
 
-    // The host changes the cache's schema, so every later write is rejected.
+    // The host changes the cache's schema. Each later write that checks the schema is then rejected, and the
+    // backfill's seed of this empty cache is one such write.
     let cache = scratch_dir("marks-backfill-fault-cache");
     let store = Store::open_in(&cache, Retentions::defaults(), [0x42; 32]).unwrap();
     rusqlite::Connection::open(cache.join("marks.sqlite")).unwrap().execute("CREATE TABLE host_note (x)", []).unwrap();

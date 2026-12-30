@@ -23,6 +23,8 @@ understands on one reading. Brief means saying less, never compressing.
   name the issue that tracks the missing work.
 - Never shorten a comment to keep a file under its line cap.
 
+Language conventions live in the rust-implementation and smart-contract-solidity-implementation skills.
+
 ## Rewriting existing comments
 
 A change that rewrites comments already in the tree, and leaves the code as it is, also follows these rules.
@@ -40,5 +42,3 @@ A change that rewrites comments already in the tree, and leaves the code as it i
    small change completely. In a large change, a file can pass several rounds of review without being read closely.
 6. Never invent a reason for a value. When nothing records why a constant has its value, list it in an issue. File
    one issue for each area that holds such constants.
-
-Language conventions live in the rust-implementation and smart-contract-solidity-implementation skills.

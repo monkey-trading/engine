@@ -44,7 +44,8 @@ fn failed_first_private_ingest_replaces_live_actor_owners_and_preserves_cancelle
         finish_rx.recv()?;
         let value = lease.read(STATE_KEY)?;
         drop(lease);
-        // Dropping the receiver does not cancel the blocking read, and the receiver does not own the read's lease.
+        // Dropping `waiter` does not cancel the blocking call to `lease.read`, and `waiter` does not own that call's
+        // lease.
         let _ = producer.send(value.clone());
         Ok(value)
     });

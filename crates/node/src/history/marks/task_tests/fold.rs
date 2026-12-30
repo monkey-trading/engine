@@ -51,8 +51,8 @@ async fn folded_marks_merge_into_the_buckets_recovery_derives() {
     assert_same(&returning, &recovered, "a return after another member's turn").await;
 }
 
-/// Returns the marks that the replica of the log in `dir` applies, as a follower's build passes them to its fold.
-/// Panics when the log cannot be read. Also panics when the replica rejects an entry of the log.
+/// Returns the marks that the replica of the log in `dir` applies, in the same way that a follower's build passes them
+/// to its fold. Panics when the log cannot be read. Also panics when the replica rejects an entry of the log.
 fn replica_samples(dir: &std::path::Path) -> Vec<MarkSample> {
     let signer = AccountId(EnclaveKey::test_key().address());
     let domain = CheckpointDomain { chain_id: 31_337, vault: AccountId([0; 20]) };
