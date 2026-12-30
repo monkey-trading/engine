@@ -16,16 +16,7 @@
 //! is 32. With the default batches, a run of at least 1,536 commands first collects after 1,536 commands. A run of
 //! 1,025 to 1,535 commands collects after its short last update instead, and a shorter run never collects.
 //!
-//! The benchmark does not follow the rest of the owner's schedule. For example, the owner differs from it in these
-//! ways:
-//!
-//! - The owner checks whether collection is due once a turn, after it has indexed the turn's commands.
-//! - After a start, the owner collects in the first turn that ends with a command in the index.
-//! - In its next turn, the owner continues a collection that still progresses after 32 calls. The benchmark waits
-//!   until another 1,024 commands are indexed.
-//! - The owner collects again when its input ends.
-//! - The owner tries to sign a head once 1,024 commands have been indexed since its last signed head. It also tries
-//!   after a collection that moved the root.
+//! The benchmark does not follow the rest of the owner's schedule.
 //!
 //! The benchmark counts every update as `HISTORY_BENCH_BATCH` commands, even a last update that holds fewer. It prints
 //! the elapsed time and that count after each update that brings the count to at least 10,000 past the count at its
