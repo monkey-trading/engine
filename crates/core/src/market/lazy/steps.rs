@@ -132,8 +132,12 @@ fn units_that_read_every_market_decode_no_option_series_spec() {
         surface_ttl_ms: 600_000,
         max_series: 3,
     };
+    // The notice also names a raised volume tier, which the parameters set inside `run` apply.
+    let mut tiers = h.engine.params().expect("parameters").volume_tiers.clone();
+    tiers[1].threshold = tiers[1].threshold + tiers[1].threshold;
     let at = h.ts + NOTICE_MS;
-    let notice = ParamsNotice { options: Some(options), effective_at: at, ..ParamsNotice::default() };
+    let volume_tiers = Some(tiers.clone());
+    let notice = ParamsNotice { options: Some(options), volume_tiers, effective_at: at, ..ParamsNotice::default() };
     h.operator_admin(AdminCommand::AnnounceParams(notice));
     h.advance_to(at);
     let named = ProtocolParams { options: Some(options), ..h.engine.params().expect("parameters").clone() };
@@ -156,9 +160,10 @@ fn units_that_read_every_market_decode_no_option_series_spec() {
     let run = |h: &mut Harness| {
         h.cmd(Command::Tick);
         h.price(BTC, "100500");
-        // Listing a second series checks every market. So does setting the parameters again.
+        // Listing a second series checks every market. So does setting the parameters again, and the raised volume
+        // tier checks every market's spread bands.
         assert_eq!(h.operate(AdminCommand::UpsertMarket(second)).last(), Some(&Event::AdminApplied));
-        let params = h.engine.params().expect("parameters").clone();
+        let params = ProtocolParams { volume_tiers: tiers, ..h.engine.params().expect("parameters").clone() };
         assert_eq!(h.operate(AdminCommand::SetParams(params)).last(), Some(&Event::AdminApplied));
     };
     let underlying: BTreeSet<MarketId> = [BTC].into();

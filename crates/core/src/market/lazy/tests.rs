@@ -115,6 +115,7 @@ fn an_encoded_spec_reads_the_members_units_take_of_every_market_without_decoding
     let contracts = vec![crate::futures::FuturesContract { contract: "BTCZ6".into(), from }];
     specs.push(MarketSpec { id: 899, contracts, ..btc.clone() });
     specs.push(MarketSpec { id: 900, knock_out: Some(knock_out), ..btc.clone() });
+    specs.push(MarketSpec { id: 902, guaranteed_stop: Some(crate::common::guaranteed::SPEC_V102), ..btc.clone() });
     let terms = crate::common::binaries::params().underlyings[0].expiries[0].clone();
     let strike = crate::Fixed::from_int(100);
     let binary =
@@ -125,9 +126,11 @@ fn an_encoded_spec_reads_the_members_units_take_of_every_market_without_decoding
         let lazy = encoded(&json, spec.quote_currency);
         assert_eq!(*lazy.schedule(), spec.schedule, "{}", spec.symbol);
         assert_eq!(*lazy.price_rules(), spec.price_rules, "{}", spec.symbol);
+        assert_eq!(lazy.spread_tiers(), spec.spread_tiers.as_slice(), "{}", spec.symbol);
         assert_eq!(*lazy.financing(), spec.financing, "{}", spec.symbol);
         assert_eq!(lazy.contracts(), spec.contracts.as_slice(), "{}", spec.symbol);
         assert_eq!(lazy.knock_out(), spec.knock_out, "{}", spec.symbol);
+        assert_eq!(lazy.guaranteed_stop(), spec.guaranteed_stop, "{}", spec.symbol);
         assert_eq!(lazy.derived_mark(), spec.derived_mark(), "{}", spec.symbol);
         assert_eq!(lazy.option(), spec.option.as_ref(), "{}", spec.symbol);
         assert_eq!(lazy.binary_underlying(), spec.binary.as_ref().map(|binary| binary.underlying), "{}", spec.symbol);
@@ -160,9 +163,11 @@ fn json_that_is_not_a_spec_s_alone_ends_the_step_where_a_member_is_read_as_the_w
         };
         assert_eq!(caught(&|lazy| _ = lazy.schedule()), Some(Missing::Value), "{json}");
         assert_eq!(caught(&|lazy| _ = lazy.price_rules()), Some(Missing::Value), "{json}");
+        assert_eq!(caught(&|lazy| _ = lazy.spread_tiers()), Some(Missing::Value), "{json}");
         assert_eq!(caught(&|lazy| _ = lazy.financing()), Some(Missing::Value), "{json}");
         assert_eq!(caught(&|lazy| _ = lazy.contracts()), Some(Missing::Value), "{json}");
         assert_eq!(caught(&|lazy| _ = lazy.knock_out()), Some(Missing::Value), "{json}");
+        assert_eq!(caught(&|lazy| _ = lazy.guaranteed_stop()), Some(Missing::Value), "{json}");
         assert_eq!(caught(&|lazy| _ = lazy.derived_mark()), Some(Missing::Value), "{json}");
         assert_eq!(caught(&|lazy| _ = lazy.option()), Some(Missing::Value), "{json}");
         assert_eq!(caught(&|lazy| _ = lazy.binary_underlying()), Some(Missing::Value), "{json}");
