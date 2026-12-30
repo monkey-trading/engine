@@ -30,7 +30,7 @@ pub type Held = BTreeMap<Resolution, Span>;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lacking {
     pub resolution: Resolution,
-    /// The depth asked of the resolution, limited to its retention.
+    /// The depth asked of the resolution, in milliseconds, limited to its retention.
     pub depth: Millis,
     /// The ranges, newest first.
     pub ranges: Vec<(Millis, Millis)>,

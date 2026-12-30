@@ -238,8 +238,8 @@ impl DerivedRows {
 }
 
 impl Deriver {
-    /// Returns a deriver that reads rows from `kept`, and from a replay of the log in `log` once `kept` no longer
-    /// holds them.
+    /// Returns a deriver that reads rows from `kept`. It reads the rows that `kept` does not hold from a replay of the
+    /// log in `log`.
     pub(crate) fn new(kept: watch::Receiver<DerivedRows>, log: Option<(PathBuf, watch::Receiver<Manifest>)>) -> Self {
         Self {
             kept,

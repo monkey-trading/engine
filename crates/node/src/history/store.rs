@@ -137,8 +137,11 @@ impl Writer {
     }
 
     /// Opens the index in the same way as `open`, but skips the integrity check when `integrity` is unset. The
-    /// caller unsets it only when its read-only plan checked the file's integrity, and nothing has written the file
-    /// since (`HistoryPlan::for_member`).
+    /// caller (`HistoryPlan::for_member`) unsets it only when both of these hold:
+    ///
+    /// - its read-only plan checked the file's integrity;
+    /// - nothing has written the file since.
+    ///
     /// Error cases:
     /// - as for `open`, except for the integrity check
     pub(super) fn open_with(
@@ -513,7 +516,7 @@ fn bound(cursor: Option<Offset>, absent: i64) -> (i64, i64) {
 }
 
 /// Rejects the index that `conn` reads from `path` when SQLite's integrity check finds it damaged. A torn page, or
-/// an index that no longer matches its table, would fail a later write or serve another row. One bad entry is
+/// an index that does not match its table, would fail a later write or serve another row. One bad entry is
 /// enough to reject the file.
 /// Error cases:
 /// - the check cannot run

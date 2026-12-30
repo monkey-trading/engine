@@ -127,7 +127,7 @@ impl<'tx> MergeStmts<'tx> {
 /// - the transaction fails
 /// - a stored price does not parse
 /// - a chain link does not resolve
-/// - a row it builds on is not the version last written for it
+/// - a row that the write builds on is not the version last written for that row
 pub(crate) fn merge(
     mac: &hmac::Hmac<sha2::Sha256>,
     tx: &Transaction,

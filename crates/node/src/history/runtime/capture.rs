@@ -20,7 +20,12 @@ impl Actor {
     /// - the owner reaches the capture's checkpoint;
     /// - a full turn shows the input running ahead of the owner (`complete_behind`).
     ///
-    /// When the owner already stands at the capture's checkpoint, it completes the capture at once.
+    /// When the owner already stands at the capture's checkpoint, it completes the capture at once. Two other cases
+    /// drop the capture:
+    ///
+    /// - a failed refresh of the retained references skips it, with Warning `snapshot_cleanup_failed`;
+    /// - a capture whose checkpoint the owner has already passed fails, with `snapshot_write_failed`.
+    ///
     /// Error cases:
     /// - another capture is in flight
     /// - indexing the turn's commands fails

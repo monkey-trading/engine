@@ -109,9 +109,9 @@ pub struct Page {
     pub events: Vec<HistoryEvent>,
     /// The cursor to pass as `before` for the next, older page. It is `None` when no older event matches.
     pub next: Option<Offset>,
-    /// The timestamp at which the index's history begins, which is the newest indexed command's timestamp less
-    /// `history.retention`. The index holds every event from this time on, and none before it. It is `None` until the
-    /// index holds a command.
+    /// The timestamp, in milliseconds since the epoch, at which the index's history begins. It is the newest indexed
+    /// command's timestamp less `history.retention`. The index holds every event from this time on, and none before it.
+    /// It is `None` until the index holds a command.
     pub retained_from_ms: Option<Millis>,
 }
 
@@ -121,7 +121,7 @@ pub struct HistoryEvent {
     /// The seq of the command that produced the event, and the event's index among that command's
     /// events, written `<seq>:<index>`.
     pub cursor: Offset,
-    /// The command's timestamp, which the sequencer assigned.
+    /// The command's timestamp, in milliseconds since the epoch, which the sequencer assigned.
     pub ts: Millis,
     #[serde(flatten)]
     pub event: Event,

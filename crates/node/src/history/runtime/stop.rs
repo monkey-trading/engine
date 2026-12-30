@@ -13,8 +13,9 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::history::runtime::{Input, Stopper};
 
-/// A guard that stops the owner when it is dropped, as when its task is cancelled. Dropping it wakes an idle owner.
-/// When the queue is full, the send fails, but a full queue already guarantees that the owner will wake.
+/// A guard that stops the owner when the guard is dropped, as when the task that holds the guard is cancelled. Dropping
+/// it wakes an idle owner. When the queue is full, the send fails, but a full queue already guarantees that the owner
+/// will wake.
 pub(super) struct Stop {
     pub input: mpsc::Sender<Input>,
     pub stopped: Arc<AtomicBool>,

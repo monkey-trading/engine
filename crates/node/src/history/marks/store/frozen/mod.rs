@@ -18,7 +18,11 @@
 //! # Importing a copy
 //!
 //! A start from the snapshot imports the copy in place of the cache, through `Store::import_frozen`. The start does so
-//! only once every pair's chain in the copy matches the anchors, and the copy's rows, read in order, give the root.
+//! only once both of these hold:
+//!
+//! - every pair's chain in the copy matches the anchors;
+//! - the copy's rows, read in order, give the root.
+//!
 //! The check needs no key. A start under freshly sealed keys therefore accepts the copy in the same way as a start
 //! under the keys that wrote it. A copy that the host rolled back, or altered in any row, is rejected whole.
 //!

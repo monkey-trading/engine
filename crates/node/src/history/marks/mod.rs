@@ -179,7 +179,8 @@ pub struct MarksPage {
     pub market: MarketId,
     pub resolution: &'static str,
     pub entries: Vec<MarkEntry>,
-    /// The `from_ms` for the next, newer page. It is `None` when the window is exhausted.
+    /// The `from_ms` for the next, newer page, in milliseconds since the epoch. It is `None` when the window is
+    /// exhausted.
     pub next: Option<Millis>,
     /// The most entries one response ever carries.
     pub max_limit: usize,

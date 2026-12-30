@@ -210,9 +210,9 @@ pub struct Store {
     /// The enclave's marks key, from which `mac` and every run key are derived. The store holds it to derive the run
     /// key of a rebuilt, reset or imported cache.
     mac_key: [u8; 32],
-    /// The latest of the sequencer's timestamps from which any write in this process has pruned back. A backfill that
-    /// began earlier prunes back from this time instead of its own. The backfill therefore cannot recreate buckets
-    /// that a live flush has already expired.
+    /// The latest of the sequencer's timestamps, in milliseconds since the epoch, from which any write in this process
+    /// has pruned back. A backfill that began earlier prunes back from this time instead of its own. The backfill
+    /// therefore cannot recreate buckets that a live flush has already expired.
     newest_seen: Millis,
     /// The schema that `SCHEMA` creates. Every write checks the file against it.
     schema: Vec<SchemaRow>,
@@ -278,7 +278,7 @@ impl Store {
     /// - the transaction fails
     /// - a stored price does not parse
     /// - a chain link does not resolve
-    /// - a row it builds on is not the version last written for it
+    /// - a row that the write builds on is not the version last written for that row
     pub fn observe(&mut self, samples: &[MarkSample]) -> anyhow::Result<()> {
         let Some(&newest) = samples.iter().map(|(_, ts, _)| ts).max() else { return Ok(()) };
         let touched = samples

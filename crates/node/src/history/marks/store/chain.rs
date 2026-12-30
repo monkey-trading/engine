@@ -412,7 +412,7 @@ pub(crate) fn apply_prune(
 /// - the transaction fails
 /// - a stored row fails authentication
 /// - a link points to a bucket this seed did not insert
-/// - a row it builds on is not the version last written for it
+/// - a row that the write builds on is not the version last written for that row
 pub(crate) fn seed(
     mac: &hmac::Hmac<sha2::Sha256>,
     tx: &Transaction,
