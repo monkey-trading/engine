@@ -6,6 +6,12 @@ This page states what each component of monkeytrading guarantees, and then its k
 a report counts as a new finding. A report that rests only on a limit stated here is not a new
 finding.
 
+At launch, one organisation, the launch operator, fills every role that the system is built to
+share. The page
+[Spreading trust beyond the launch operator](spreading-trust.md) says what that means for a trader.
+It also describes the stages, each marked by conditions rather than dates, by which the project
+intends to share those roles.
+
 - **Trading:**
   - [Signed requests and answers](#signed-requests-and-answers)
   - [Account screening](#account-screening)
@@ -3399,8 +3405,8 @@ nothing, since the voters decide.
 **Known limits:**
 
 - One honest watcher must notice a false quote and challenge it within the checkpoint's window.
-- The stake that votes decides, and a quorum must take part. At launch, the owner's stake share
-  decides these votes.
+- The stake that votes decides, and a quorum must take part. At launch, the launch operator's
+  stake share decides these votes.
 - Commit and reveal hide each answer until the reveal. They do not stop a staker from selling its
   vote, or a contract from paying for a revealed one.
 - A skew inside the tolerance passes every vote. A signer writing its own quotes can move every
@@ -3845,6 +3851,7 @@ Known limits:
   operator registered, with any ML-DSA key id.
 - The chain does not check the address that an operator registered against an attestation, and the
   registry names no enclave's ML-DSA key.
+- The timelock's own delay and roles change through the timelock, after the current delay.
 - The vault trusts the timelock's choice of `PqVerifier`. A verifier that accepts every ML-DSA
   signature leaves the ECDSA check as the only check that applies.
 - The choice of `PqVerifier` also decides the key store in which standby registrations store their
@@ -4029,6 +4036,10 @@ Known limits:
 - After a move to another vault, the old vault's dispute contracts can no longer reserve or slash,
   and anyone may release what they reserved. A slash that they had not finished is lost. A dispute
   open at a move slashes nothing.
+- The timelock can name a dispute contract of its choice, and nothing removes one. Such a contract
+  can reserve any staker's stake and pending unstake that no other reservation holds, and slash it
+  to a recipient of its choice. It can also take any member's locked self-bond, hold any checkpoint
+  inside its challenge window for as long as it likes, and strike any signer epoch.
 - Reservations are exclusive. Stake that one vote reserved does not count again for another vote
   until it is released. How much of a voter's weight a vote reserves is the vote contract's rule,
   not the staking contract's.

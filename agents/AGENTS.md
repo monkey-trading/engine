@@ -3070,7 +3070,9 @@ an index: load only the rule whose hint matches the current action.
   `enclave.md`, what the enclave guest takes from the host and how its clock is protected; keep it
   in step with `image/` and `crates/node/src/tee/clock.rs`. `security-model.md`, what each component
   guarantees and its known limits, one section per component, which `SECURITY.md` links; keep each
-  limit in step with the code. `verifying.md`, each check anyone can run against the trading server
+  limit in step with the code. `spreading-trust.md`, the vision for moving trust beyond the launch
+  operator, in three stages marked by conditions with no dates; keep its statements about launch in
+  step with the security model. `verifying.md`, each check anyone can run against the trading server
   (the log, its archive, the vault's checkpoints, the enclave and a signed answer) with its commands
   and output, which the README's "Verifying it" links; keep its commands in step with `engine`'s.
   `command-line.md`, the options of the `engine` subcommands that need more than a line (`run` and
