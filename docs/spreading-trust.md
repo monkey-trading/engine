@@ -21,8 +21,8 @@ At launch, the launch operator:
 
 - controls every member of the rotation set. The rotation set is the group of operators who take the
   daily turns at running the trading server;
-- holds the majority of the staked MONKEY. That stake decides elections, parameter votes and price
-  challenges. A price challenge is the vote that judges whether a logged price was false;
+- holds the stake that decides price challenges and parameter votes. A price challenge is the vote
+  that judges whether a logged price was false;
 - holds the multisig that proposes governance changes through the timelock. The timelock is the
   contract that delays each such change by three days at launch. Through it, the multisig installs
   the vault's signing key, approves the release of each operator candidate, and turns rotation on
@@ -76,11 +76,11 @@ The system is shared when these conditions hold:
   organisations with their own keys, servers and stake.
 - At least two independent watchers are running. A watcher that is down looks the same as one that
   is quiet. This stage therefore also needs a way for a watcher to show that it is checking.
-- The launch operator's stake is no longer a majority. The aim is for MONKEY emissions to widen the
-  stake over time, as traders earn MONKEY and stake it.
+- The launch operator's stake no longer decides price challenges and parameter votes on its own.
+  The aim is for MONKEY emissions to widen the stake over time, as traders earn MONKEY and stake it.
 
-At this stage the launch operator's stake alone no longer decides an election or a vote when the
-other stakers take part. While the launch operator holds the multisig, it can still delist a
+At this stage the launch operator's stake alone no longer decides a vote when the other stakers
+take part. While the launch operator holds the multisig, it can still delist a
 candidate or turn rotation off after the timelock's delay.
 
 A watcher that an operator does not control can prove a false checkpoint, or two conflicting
