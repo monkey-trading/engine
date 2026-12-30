@@ -12,10 +12,9 @@
 //!
 //! The benchmark collects retired versions after each update whose last seq is at least 1,024 past the seq at which
 //! it last collected. Before its first collection, it counts from seq 0. It makes at most 32 calls a collection. The
-//! history owner uses the same numbers outside tests: `CERTIFY_COMMANDS` is 1,024, and `MAX_COLLECTION_TURNS` is 32.
-//! With the default batches, the benchmark's first collection comes after 1,536 commands, when the run indexes that
-//! many. A run of 1,025 to 1,535 commands collects after its short last update instead, and a shorter run never
-//! collects.
+//! history owner uses the same numbers outside tests. Its `CERTIFY_COMMANDS` is 1,024, and its `MAX_COLLECTION_TURNS`
+//! is 32. With the default batches, a run of at least 1,536 commands first collects after 1,536 commands. A run of
+//! 1,025 to 1,535 commands collects after its short last update instead, and a shorter run never collects.
 //!
 //! The benchmark does not follow the rest of the owner's schedule. For example, the owner differs from it in these
 //! ways:
@@ -118,9 +117,9 @@ fn ingest_rate_on_a_recorded_log() {
 ///   step ends after the first update that brings the step's commands to `HISTORY_SCALE_STEP` or more, 20,480 by
 ///   default. After each step, the benchmark checks whether the last seq has reached `HISTORY_SCALE_UNTIL`, 0 by
 ///   default. The check comes only after a whole step, so with the default the growth phase runs one step.
-/// - It then runs one probe for each update size in `HISTORY_SCALE_BATCHES`, by default 8, 32, 128 and 512. A probe
-///   indexes in updates of its size. It ends, and reports once, after the first update that brings its commands to
-///   `HISTORY_SCALE_PROBE` or more, 10,240 by default.
+/// - It then runs one probe for each update size in `HISTORY_SCALE_BATCHES`, by default 8, 32, 128 and 512. An empty
+///   list, or an empty item in it, panics. A probe indexes in updates of its size. It ends, and reports once, after the
+///   first update that brings its commands to `HISTORY_SCALE_PROBE` or more, 10,240 by default.
 ///
 /// An update size of 0 makes each command an update of its own.
 ///
@@ -139,8 +138,8 @@ fn ingest_rate_on_a_recorded_log() {
 ///   of 0 gives one pass. Each pass's seqs and timestamps are moved past the previous pass's, so a short recording
 ///   can feed a long run. A resumed run starts at the pass that holds the store's next seq. It reads nothing when
 ///   that pass is past the last one.
-/// - `HISTORY_SCALE_RETENTION_MS` sets a new store's retention, by default the dev config's. An event expires once
-///   the newest indexed timestamp is more than the retention past the event's. A value of 0 or less panics when the
+/// - `HISTORY_SCALE_RETENTION_MS` sets a new store's retention, by default the dev config's. An event expires once the
+///   newest indexed timestamp is more than the retention past the event's. A value of 0 or less panics when the
 ///   benchmark creates a new store.
 /// - `HISTORY_SCALE_CACHE_INTERVAL_MS`, 300,000 milliseconds by default, sets the windows in which the benchmark pins
 ///   the head. The pins stand in for those of a node's recovery caches, but their schedule is the benchmark's own.
@@ -174,6 +173,9 @@ fn ingest_rate_on_a_recorded_log() {
 /// - the events the index holds, its free space in MiB, and its bytes for each event held;
 /// - the longest collection call and the longest run of calls after one update, in milliseconds;
 /// - the number of rollover updates and the longest of their times, in milliseconds.
+///
+/// A step or probe that made no collection prints 0 for the receipts still queued, for the head proof's time, and for
+/// the longest call and run.
 ///
 /// It also saves the head beside the store, at the store's path with its extension replaced by `head.json`. When
 /// `HISTORY_SCALE_BREAKDOWN` is set, it prints at the end each table's and index's pages and bytes, and the values and

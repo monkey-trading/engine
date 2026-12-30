@@ -1,6 +1,6 @@
-//! This test checks that a start under a new marks key drops the prior cache's rows, and with them its backfill
-//! markers. The task therefore fetches each market's provider history again, rather than trusting a marker for
-//! history that is gone.
+//! This test checks that a start under a new marks key drops the prior cache's rows. The start also drops the backfill
+//! marker of each market whose rows it drops. The task therefore fetches those markets' provider history again,
+//! rather than trusting a marker for history that is gone. A market that held no rows keeps its marker.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

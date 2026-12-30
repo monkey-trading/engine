@@ -45,7 +45,8 @@ pub(super) struct Step {
     pub longest_turn: f64,
     pub deleted: usize,
     pub reclaimed: u64,
-    /// The retirement receipts still queued after the step's last collection call.
+    /// The retirement receipts still queued after the step's last collection call. It is 0 when the step made no
+    /// collection.
     pub queued: u64,
     pub proofs: Vec<f64>,
     pub written: Writes,
@@ -130,7 +131,8 @@ impl Rollover {
 }
 
 impl Step {
-    /// Prints the step's figures under `label`, for `index` and its store at `path`, over `wall` seconds.
+    /// Prints the step's figures under `label`, for `index` and its store at `path`, over `wall` seconds. Panics when
+    /// the file's page counts cannot be read.
     pub fn print(&self, label: &str, index: &Index, path: &Path, written: &Written, wall: f64) {
         let per_command = |secs: f64| secs * 1e6 / self.commands as f64;
         let per = |n: u64| n as f64 / self.commands as f64;
@@ -190,9 +192,9 @@ impl Written {
     }
 
     /// Returns what the versions after `after`, up to and including `upto`, wrote. When `after` is `None`, the count
-    /// starts at the first version. When `upto` is `None`, nothing is counted. The function counts the versions' nodes,
-    /// and each value written beside the leaf node that the write gives the value at the same version. Panics when a
-    /// query fails.
+    /// starts at the first version. When `upto` is `None`, nothing is counted. The function counts every node that
+    /// those versions wrote. It counts a value only when a leaf node for the value's key was written at the same
+    /// version as the value. Panics when a query fails.
     pub fn between(&self, after: Option<u64>, upto: Option<u64>) -> Writes {
         let (after, upto) = (after.map_or(-1, |v| v as i64), upto.map_or(-1, |v| v as i64));
         let (nodes, node_bytes) = self

@@ -99,9 +99,8 @@ fn a_batch_without_account_events_is_one_durable_commit() {
 /// `INDEX_BATCH` is the history owner's update size. In this test, three in every five commands of an update of
 /// `INDEX_BATCH` commands hold an account event, each for a different account. The update also expires every event of
 /// the update before it, which is about as many events as it appends. Such an update fits in one stage, so it commits
-/// no private stage before its complete one. For comparison,
-/// the log that `sequencer::recovery_scale` writes at ten times the order flow expected at launch has 0.57 account
-/// events a command.
+/// no private stage before its complete one. For comparison, the log that `sequencer::recovery_scale` writes at ten
+/// times the order flow expected at launch has 0.57 account events a command.
 #[test]
 fn an_owners_update_of_three_events_in_five_commands_is_one_stage() {
     let (mut index, _) = fixture("batch-one-stage", 1_000);

@@ -20,7 +20,7 @@ use crate::test_support::{TestSequencer, dev_config, sources_of};
 
 /// Starts a dev-genesis sequencer on a clock that the test moves. Each test therefore sets the time of each mark
 /// sample, and so the bucket that the sample lands in. The clock starts on a minute boundary, so the minute a sample
-/// lands in never depends on when the test runs.
+/// lands in never depends on when the test runs. Panics when the sequencer cannot start on the log in `dir`.
 fn priced_node(dir: &std::path::Path) -> (TestSequencer, Arc<TestClock>) {
     let clock = Arc::new(TestClock::at(1_792_489_800_000));
     let node = TestSequencer::start_at(dir, 1024, clock.clone(), genesis_commands(&dev_config().genesis));
