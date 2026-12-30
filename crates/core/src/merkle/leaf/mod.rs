@@ -269,7 +269,9 @@ pub(crate) fn eligibility_key(account: AccountId) -> B256 {
     keccak(&[&[ELIGIBILITY], &account.0])
 }
 
-/// The key of a permanently uncredited custody hold.
+/// The key of a permanently uncredited custody hold. A queued withdrawal's key hashes the same kind byte, followed by
+/// the eight bytes of its request seq. In protocol version `V124` and later, the engine therefore rejects a custody
+/// reference of eight bytes (`bounds::input`).
 pub(crate) fn held_deposit_key(chain_ref: &str) -> B256 {
     keccak(&[&[HELD_DEPOSIT], chain_ref.as_bytes()])
 }

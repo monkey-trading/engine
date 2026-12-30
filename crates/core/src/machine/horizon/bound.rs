@@ -154,6 +154,7 @@ impl Engine {
             self.staked.len(),
             self.awards.len(),
             self.pending_deposits.len(),
+            self.held_deposits.len(),
             notes,
         ];
         held.saturating_add((markets + keyed.iter().sum::<usize>()) as u64)

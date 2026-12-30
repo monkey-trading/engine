@@ -16,6 +16,10 @@ pub enum MigrationStep {
     /// one of such a transaction.
     TerminalHolds,
     TerminalConflicts,
+    /// An activation that crosses `V124` reads every held deposit, then every pending deposit, for one whose reference
+    /// is eight bytes long.
+    EightByteHolds,
+    EightBytePending,
     /// From `V31`, the payout capacity less the distributions already allocated.
     DistributionCash,
     /// From `V90`, the total staked, summed over each account's stake.
@@ -107,13 +111,15 @@ pub(super) enum Walks {
 
 impl MigrationStep {
     /// Every step, in the order they run, each at its own discriminant.
-    pub(super) const ORDER: [MigrationStep; 48] = {
+    pub(super) const ORDER: [MigrationStep; 50] = {
         use MigrationStep as S;
         [
             S::LegacyCredits,
             S::Checks,
             S::TerminalHolds,
             S::TerminalConflicts,
+            S::EightByteHolds,
+            S::EightBytePending,
             S::DistributionCash,
             S::StakedTotal,
             S::LegacyLocks,
@@ -173,6 +179,7 @@ impl MigrationStep {
         let walk = match self {
             S::LegacyCredits => (Walks::References, V::V20),
             S::TerminalHolds | S::TerminalConflicts => (Walks::References, V::V26),
+            S::EightByteHolds | S::EightBytePending => (Walks::References, V::V124),
             S::ExitCredits | S::ExitHolds => (Walks::References, V::V77),
             S::PendingRecords | S::HeldRecords => (Walks::References, V::V91),
             S::StakedTotal => (Walks::Accounts, V::V90),

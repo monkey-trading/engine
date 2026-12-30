@@ -75,7 +75,8 @@ impl Engine {
     /// walks are under way.
     pub(super) fn voted_dispatch(&mut self, run: &mut Run<'_>) -> Option<Flow> {
         let Command::ApplyProposal(voted) = &run.cmd.cmd else { return None };
-        let refused = self.protocol_version >= ProtocolVersion::V114 && run.cmd.cmd.input_breach().is_some();
+        let refused =
+            self.protocol_version >= ProtocolVersion::V114 && run.cmd.cmd.input_breach(self.protocol_version).is_some();
         if !run.program.work.is_empty() || run.program.locals.early_outcome.is_some() || refused {
             return None;
         }
@@ -106,7 +107,9 @@ impl Engine {
         };
         let locals = &run.program.locals;
         let under_way = locals.frontier.is_some() || locals.reorganisation.is_some() || locals.carry.is_some();
-        let refused = || self.protocol_version >= ProtocolVersion::V114 && run.cmd.cmd.input_breach().is_some();
+        let refused = || {
+            self.protocol_version >= ProtocolVersion::V114 && run.cmd.cmd.input_breach(self.protocol_version).is_some()
+        };
         if !walked || (!under_way && (!run.program.work.is_empty() || locals.early_outcome.is_some() || refused())) {
             return None;
         }

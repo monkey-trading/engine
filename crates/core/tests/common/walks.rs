@@ -10,12 +10,14 @@ use engine_core::protocol::ProtocolVersion;
 /// in the engine's encoding. The walks over the derived receipt indexes, `V38`'s and `V77`'s first, are left out, as
 /// nothing encodes them, and so is `V20`'s walk of the credited references, which only an activation starting deposit
 /// finality outside the custody finality activation runs.
-pub const WALKS: [(MigrationStep, ProtocolVersion, &str); 28] = {
+pub const WALKS: [(MigrationStep, ProtocolVersion, &str); 30] = {
     use MigrationStep as S;
     use ProtocolVersion as V;
     [
         (S::TerminalHolds, V::V26, "/deposits"),
         (S::TerminalConflicts, V::V26, "/deposits"),
+        (S::EightByteHolds, V::V124, "/held_deposits"),
+        (S::EightBytePending, V::V124, "/pending_deposits"),
         (S::StakedTotal, V::V90, "/staked"),
         (S::QueuedMarkouts, V::V11, "/markouts"),
         (S::SessionQuotes, V::V21, "/markets"),

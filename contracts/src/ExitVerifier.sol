@@ -7,7 +7,8 @@ import {StateTree} from "./StateTree.sol";
 // pending deposit's, and an unfinalised credit's. A held deposit shares its byte with the queue leaf,
 // and a caller may name any reference, an eight-byte one that reproduces a queue key included; what
 // keeps one leaf from proving as the other is the value, four ABI words for a receipt to five for a
-// queued request.
+// queued request. In protocol version `V124` and later, the engine also rejects a custody reference
+// of eight bytes, so it records no held deposit at a queue leaf's key.
 uint8 constant HELD_DEPOSIT_LEAF = 33;
 uint8 constant PENDING_DEPOSIT_LEAF = 34;
 uint8 constant UNFINALISED_CREDIT_LEAF = 35;

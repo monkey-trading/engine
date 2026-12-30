@@ -269,6 +269,8 @@ impl Engine {
             | S::Checks
             | S::TerminalHolds
             | S::TerminalConflicts
+            | S::EightByteHolds
+            | S::EightBytePending
             | S::DistributionCash
             | S::StakedTotal
             | S::LegacyLocks => self.check_step(migration, cmd),
