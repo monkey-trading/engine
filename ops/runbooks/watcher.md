@@ -782,7 +782,9 @@ The second check makes a false challenge less likely, but it cannot make a chall
 - The watcher sends at most one challenge in each poll. Before it sends one, it writes down how many
   challenges the vote holds. The watcher may restart, or fail to broadcast, before it records
   whether its challenge landed. It then looks for the challenge among those that the vote opened
-  after that count, 64 a poll, and sends no second one until it has looked through them all.
+  after that count.
+- The watcher looks through 64 of those challenges in each poll. It sends no second challenge of
+  the quote until it has looked through them all.
 - A challenge whose landing cannot be read is counted as sent. The watcher then waits ten minutes
   for it to show on chain before it challenges another quote in the same checkpoint. Quotes in other
   checkpoints are still challenged.
@@ -805,9 +807,12 @@ The second check makes a false challenge less likely, but it cannot make a chall
   each kept quote again and challenges no quote a second time. It pages the false quotes again,
   which the alert routing counts as the same episode.
 - The watcher keeps at most 64 such quotes for each market and source, and 10,000 in all. Past a
-  limit, a quote further outside the record takes the place of the kept quote nearest it, unless a
-  challenge stands for that quote. The quote that gives up its place, or a new quote no further out,
-  counts as unchecked, and the watcher pages `watch_quotes_dropped`.
+  limit, a new quote further outside the record takes the place of a kept one. The kept quote that
+  gives up its place is the one nearest the record's range among those that may give it up. A quote
+  may not give up its place once both checks find it false, or once a challenge of it is sent or
+  seen on chain.
+- The quote that gives up its place, or a new quote no further out, counts as unchecked, and the
+  watcher pages `watch_quotes_dropped`. A quote both checks found false keeps its place.
 - Among the quotes whose history has not been tried yet, the one furthest outside the record is read
   first.
 - At its first poll after a start, the watcher resolves the quote alerts of every market and source
@@ -1510,11 +1515,12 @@ alert resolves.
 Warning. In the last poll the watcher let go quotes from one source for one market that lie outside
 its record. It already kept as many such quotes as it may. The `market` and `source`
 fields name them, and the message gives how many. A false quote among those let go is neither paged
-nor challenged. The watcher keeps the quotes furthest outside its record, so a quote far off is let
-go only when the kept ones are as far off.
+nor challenged. The watcher keeps the quotes furthest outside its record, and the quotes that both
+checks found false or that a challenge protects.
 
 Many quotes outside the record at once mean one of two things. Either the watcher's own record of
-the source has gone wrong, or the log holds many quotes the source did not show.
+the source has gone wrong, or the log holds many quotes the source did not show. A quote let go
+under the limit of 10,000 in all may name a source other than the one that fills the list.
 
 1. Check the watcher's own connection to the source. Look in the watcher's log for
    `venue_feed_down`, `venue_symbol_silent` or `venue_stale` naming the source. If one is open,
