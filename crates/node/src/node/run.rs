@@ -78,7 +78,11 @@ pub(crate) async fn run_with_cpu(
     }
     // Each run that serves holds its key here, under which the defender opens reserved defences.
     let held = crate::dispute::defend::KeyHeld::default();
-    crate::dispute::spawn(&cfg, &held, &mut process)?;
+    let prover_env = crate::dispute::prove::ProverEnv {
+        secrets: Some(&delivered.values),
+        instances: metrics.prover_instances.clone(),
+    };
+    crate::dispute::spawn(&cfg, &held, &mut process, prover_env)?;
     let sends = Arc::new(crate::liveness::fallback::Sends::default());
     if let Some(fixer) = crate::liveness::fallback::Fixer::for_config(&cfg, sends.clone())? {
         process.spawn(async move { ("fallback fixer", fixer.run().await) });

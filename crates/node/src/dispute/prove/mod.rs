@@ -16,6 +16,7 @@
 //! A side whose proof cannot finish within the game's proof window and session time reports it as
 //! `Played::Unproved`, which pages Critical (`crate::dispute::alerts`).
 
+pub(crate) mod cloud;
 pub(crate) mod local;
 pub(crate) mod parts;
 pub(crate) mod queue;
@@ -28,9 +29,10 @@ use alloy::primitives::{Address, B256, U256, keccak256};
 use alloy::sol_types::SolCall;
 use anyhow::Context;
 use k256::ecdsa::SigningKey;
+use prometheus_client::metrics::gauge::Gauge;
 use tracing::info;
 
-use crate::config::ProverSection;
+use crate::config::{ProverSection, Values};
 use crate::dispute::chain::{Due, Reads, Sends, refused};
 use crate::dispute::contract::{
     ChallengeState, GameState, ProofSession, decideCall, openSessionCall, proofDigestCall, sessionAtCall,
@@ -59,6 +61,15 @@ pub(crate) struct Prover {
 /// A game's step as the prover stores it: the hash of what the step binds, the chain's time after which the game
 /// cannot use the step, and the step.
 type Kept = (B256, u64, Arc<Step>);
+
+/// What a side gives its prover beside its config.
+#[derive(Default)]
+pub(crate) struct ProverEnv<'a> {
+    /// The delivered secrets, which only the trading server holds.
+    pub secrets: Option<&'a Values>,
+    /// The cloud prover's instances running, which the side's metrics serve.
+    pub instances: Gauge,
+}
 
 /// How a prover proves.
 enum Kind {
@@ -94,13 +105,16 @@ impl Prover {
     }
 
     /// Returns the prover that a side's config sets. That is the release's prover that `section` configures, or the
-    /// stand-in that signs with the key in the file at `stand_in`, or none.
+    /// stand-in that signs with the key in the file at `stand_in`, or none. A cloud prover reads its key and its gauge
+    /// of instances from `env`. It starts its sweep, which deletes the instances that no proof of this run uses.
     /// Error cases:
     /// - both are set, or the release's prover can prove nothing (`ProverSection::check`)
     /// - the stand-in's key file cannot be read (`crate::dispute::stand_in`)
+    /// - the cloud prover's HTTP client cannot be built
     pub(crate) fn configured(
         stand_in: Option<&std::path::Path>,
         section: Option<&ProverSection>,
+        env: ProverEnv<'_>,
     ) -> anyhow::Result<Option<Self>> {
         match (stand_in, section) {
             (Some(_), Some(_)) => anyhow::bail!("a side proves with the release's prover or the stand-in, not both"),
@@ -109,6 +123,14 @@ impl Prover {
                 section.check()?;
                 let backend = Arc::new(local::Local::new(local));
                 Ok(Some(Self::release(backend, local.at_once.get())))
+            }
+            (None, Some(section @ ProverSection::Cloud(settings))) => {
+                section.check()?;
+                let backend = cloud::Cloud::new(settings, cloud::Endpoints::google(), env.secrets, env.instances)?;
+                if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                    runtime.spawn(backend.clone().sweep());
+                }
+                Ok(Some(Self::release(Arc::new(backend), settings.at_once.get())))
             }
             (None, None) => Ok(None),
         }

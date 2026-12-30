@@ -8,7 +8,7 @@ use alloy::primitives::Address;
 use anyhow::{Context, ensure};
 use serde::Deserialize;
 
-use crate::config::{NodeConfig, ProverSection};
+use crate::config::{CloudCredentials, NodeConfig, ProverSection};
 
 /// The node's replay dispute defence: it reads the `ReplayDispute` game's challenges through the custody quorum, opens
 /// the reserved defence of each challenge of a checkpoint its key signed, and plays it from its log.
@@ -48,6 +48,7 @@ impl NodeConfig {
     /// - `[replay_dispute]` is set without `[checkpoints]`, `[log_heads]` or `[availability]`, names the zero contract or
     ///   relayer, reuses another sender's account, or sets a zero poll interval
     /// - it names a stand-in prover in a production build, or beside the release's prover
+    /// - a production build is given a cloud prover whose key comes from a file
     pub(super) fn validate_replay_dispute(&self) -> anyhow::Result<()> {
         let Some(cfg) = &self.replay_dispute else { return Ok(()) };
         let checkpoints = self.checkpoints.as_ref().context("[replay_dispute] requires [checkpoints]")?;
@@ -81,14 +82,30 @@ impl NodeConfig {
             cfg.prover.is_none() || cfg.stand_in_prover_key_file.is_none(),
             "replay_dispute sets both `prover` and `stand_in_prover_key_file`; a node proves with one"
         );
-        Ok(())
+        check_prover_key(cfg.prover.as_ref(), cfg!(feature = "production"))
     }
+}
+
+/// Rejects, in a production build, a cloud prover whose key comes from a file. The host controls the trading server's
+/// files, so a production build accepts the key only as a delivered secret.
+/// Error cases:
+/// - `production` is set, and `prover` is a cloud prover whose key comes from a file
+fn check_prover_key(prover: Option<&ProverSection>, production: bool) -> anyhow::Result<()> {
+    if let Some(ProverSection::Cloud(cloud)) = prover {
+        ensure!(
+            !production || matches!(cloud.credentials, CloudCredentials::Secret(_)),
+            "replay_dispute.prover.credentials points to a file, which the host controls. A production build accepts \
+             the cloud prover's key only as a delivered secret"
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
+    use super::check_prover_key;
     use crate::config::{NodeConfig, ProverSection};
     use crate::test_support::ANVIL_CONFIG;
 
@@ -157,6 +174,30 @@ mod tests {
         assert_eq!(refused.is_err(), cfg!(feature = "production"), "the stand-in only in a development build");
         let both = with(&format!("{section}{stand_in}{local}")).unwrap_err();
         assert!(both.to_string().contains("stand_in_prover_key_file"), "{both:#}");
+    }
+
+    /// A cloud prover's section, whose key comes from `credentials`.
+    fn cloud(credentials: &str) -> ProverSection {
+        toml::from_str(&format!(
+            "backend = 'cloud'\nproject = 'p'\nbucket = 'b'\ncredentials = {credentials}\nwork_dir = '/w'\n\
+             instance_service_account = 'i@p.iam.gserviceaccount.com'\nname_prefix = 'trading-server'\n\
+             [[images]]\nprogram = '0x9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a'\n\
+             image = 'r/prover@sha256:aa'\n\
+             [[placements]]\nzone = 'us-central1-a'\nmachine_type = 'c3-standard-88'\nhourly_usd = 4.6\n"
+        ))
+        .unwrap()
+    }
+
+    /// A production build rejects a cloud prover whose key comes from a file, and takes one whose key is a delivered
+    /// secret. A development build takes both.
+    #[test]
+    fn a_production_build_takes_the_cloud_provers_key_only_as_a_delivered_secret() {
+        let (file, secret) = (cloud("{ file = '/etc/prover.json' }"), cloud("{ secret = 'gcp_prover' }"));
+        let refused = check_prover_key(Some(&file), true).unwrap_err();
+        assert!(refused.to_string().contains("delivered secret"), "{refused:#}");
+        check_prover_key(Some(&secret), true).unwrap();
+        check_prover_key(Some(&file), false).unwrap();
+        check_prover_key(None, true).unwrap();
     }
 
     #[test]

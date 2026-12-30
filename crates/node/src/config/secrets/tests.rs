@@ -229,6 +229,8 @@ fn a_standby_needs_no_listener_for_the_vendor_keys_it_never_reads_and_a_node_sti
         )
         .unwrap(),
     );
+    // A replay dispute defence's cloud prover names its key as a secret too.
+    cfg.replay_dispute = Some(toml::from_str(&cloud_prover("{ secret = 'gcp_prover' }")).unwrap());
     cfg.validate_secrets().unwrap_err();
     cfg.standby = Some(toml::from_str(STANDBY.trim_start_matches("[standby]\n")).unwrap());
     cfg.validate_secrets().unwrap();
@@ -459,4 +461,37 @@ fn every_form_of_a_url_and_its_key_is_redacted_from_a_diagnostic() {
     let redacted =
         redact("to https://user:FAKE-password@rpc.example/FAKE-path?FAKE-query; /FAKE-path; FAKE-query", &forms);
     assert!(!redacted.contains("FAKE"), "{redacted}");
+}
+
+/// A cloud prover's key from a delivered secret is listed, and its absence leaves the node running with a prover that
+/// proves nothing. A key from a file names no secret.
+#[test]
+fn the_cloud_provers_key_is_listed_when_it_is_a_delivered_secret() {
+    let with_prover = |credentials: &str| {
+        let mut cfg = dev_config();
+        cfg.replay_dispute = Some(toml::from_str(&cloud_prover(credentials)).unwrap());
+        cfg.named_secrets().unwrap()
+    };
+    let named = with_prover("{ secret = 'gcp_prover' }");
+    let listed: Vec<(&str, String, SecretUse)> =
+        named.iter().map(|field| (field.field.as_str(), field.name.to_string(), field.usage)).collect();
+    assert!(
+        listed.contains(&("replay_dispute.prover.credentials.secret", "gcp_prover".to_owned(), SecretUse::Prover)),
+        "{listed:?}"
+    );
+    let from_file = with_prover("{ file = '/etc/prover.json' }");
+    assert!(from_file.iter().all(|field| field.usage != SecretUse::Prover), "a file names no secret");
+}
+
+/// A `[replay_dispute]` section whose cloud prover's key comes from `credentials`.
+fn cloud_prover(credentials: &str) -> String {
+    format!(
+        "contract = '0x6666666666666666666666666666666666666666'\n\
+         relayer = '0x7777777777777777777777777777777777777777'\n\
+         [prover]\nbackend = 'cloud'\nproject = 'p'\nbucket = 'b'\ncredentials = {credentials}\n\
+         instance_service_account = 'i@p.iam.gserviceaccount.com'\nwork_dir = '/w'\nname_prefix = 'trading-server'\n\
+         [[prover.images]]\nprogram = '0x9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a'\n\
+         image = 'r/prover@sha256:aa'\n\
+         [[prover.placements]]\nzone = 'us-central1-a'\nmachine_type = 'c3-standard-88'\nhourly_usd = 4.6\n"
+    )
 }

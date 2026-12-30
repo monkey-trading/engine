@@ -35,7 +35,7 @@ use crate::dispute::claims::LogClaims;
 use crate::dispute::contract::{availabilityCall, moveTimeCall, proofWindowCall, proofsCall, sessionTimeCall};
 use crate::dispute::defend::{Defender, KeyHeld};
 use crate::dispute::play::Deployment;
-use crate::dispute::prove::Prover;
+use crate::dispute::prove::{Prover, ProverEnv};
 use crate::standby_key::chain::StandbyChain;
 use crate::tee::EnclaveKey;
 
@@ -115,6 +115,7 @@ pub(crate) fn spawn(
     cfg: &NodeConfig,
     held: &KeyHeld,
     tasks: &mut tokio::task::JoinSet<(&'static str, anyhow::Result<()>)>,
+    env: ProverEnv<'_>,
 ) -> anyhow::Result<()> {
     let Some(section) = &cfg.replay_dispute else { return Ok(()) };
     let checkpoints = cfg.checkpoints.as_ref().context("[replay_dispute] requires [checkpoints]")?;
@@ -127,7 +128,7 @@ pub(crate) fn spawn(
         .map(|_| StandbyReader::connect_named(&cfg.custody, log_heads.contract, "replay_dispute"))
         .collect::<anyhow::Result<Vec<_>>>()?;
     let sends = Endpoint::checkpoint(checkpoints, section.relayer, cfg.custody.chain_id)?;
-    let prover = Prover::configured(section.stand_in_prover_key_file.as_deref(), section.prover.as_ref())?;
+    let prover = Prover::configured(section.stand_in_prover_key_file.as_deref(), section.prover.as_ref(), env)?;
     let ids = (cfg.custody.chain_id, vault, section.contract);
     // Its replays start from its newest daily snapshot early enough, which each round's agreed claim checks.
     let snapshots = cfg.daily_snapshots.as_ref().map(|daily| daily.dir.clone());

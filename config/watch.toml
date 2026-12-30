@@ -135,6 +135,32 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # work_dir = "data/watch-prover"
 # How many proofs run at once. The default is 1.
 # at_once = 1
+# The cloud backend starts a Compute Engine instance from the release's prover image for each proof. It deletes the
+# instance once it reads the proof's status. Its key comes from a file, since the watcher has no delivered secrets. The
+# placements are tried in order, and their machine types and prices are proposed. `name_prefix` is this watcher's own
+# prefix in the project. The cloud deletes an instance after `max_run`, seven hours by default.
+# `ops/runbooks/watcher.md` lists the service accounts' roles.
+# [dispute.prover]
+# backend = "cloud"
+# project = "my-prover-project"
+# bucket = "my-prover-bucket"
+# credentials = { file = "data/prover-key.json" }
+# instance_service_account = "prover-instance@my-prover-project.iam.gserviceaccount.com"
+# work_dir = "data/watch-prover"
+# name_prefix = "watcher-dev"
+# max_run = "7h"
+# [[dispute.prover.images]]
+# program = "0x…"
+# image = "us-docker.pkg.dev/my-prover-project/prover/engine-prover@sha256:…"
+# [[dispute.prover.placements]]
+# zone = "us-central1-a"
+# machine_type = "g2-standard-48"
+# gpu = true
+# hourly_usd = 4.0
+# [[dispute.prover.placements]]
+# zone = "us-central1-a"
+# machine_type = "c3-standard-88"
+# hourly_usd = 4.6
 # The price voter, `engine vote --config config/watch.toml --allow-mock`: a process of its own beside `engine watch`.
 # Both check this section as they load the file, so neither starts on a `[vote]` the voter would refuse, but only the
 # voter acts on it. It votes a MONKEY staker's stake in the `PriceVote` contract's challenges, judging each

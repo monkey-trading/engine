@@ -40,7 +40,7 @@ mod price_vote;
 pub use self::{access::AccessSection, availability::AvailabilitySection, price_vote::PriceVoteSection};
 mod prover;
 mod replay_dispute;
-pub use prover::{LocalProver, ProverSection};
+pub use prover::{Accelerator, CloudCredentials, CloudProver, LocalProver, Placement, ProverImage, ProverSection};
 pub use replay_dispute::ReplayDisputeSection;
 mod archive;
 mod daily_snapshots;

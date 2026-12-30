@@ -139,7 +139,8 @@ impl Watcher {
             stand_in_prover_key_file: prover.is_none().then_some(prover_file),
             prover,
         };
-        let disputes = Disputes::open(&section, 31_337, dir.join("copy")).expect("the watcher's disputes open");
+        let disputes = Disputes::open(&section, 31_337, dir.join("copy"), Default::default())
+            .expect("the watcher's disputes open");
         let log_heads = chain.availability.expect("the availability contracts").log_heads;
         let reader = WatchReader::connect(custody, log_heads).expect("a reader");
         Self { disputes, reader, address }
