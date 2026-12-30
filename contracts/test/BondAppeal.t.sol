@@ -2,6 +2,7 @@
 pragma solidity 0.8.36;
 
 import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
+import {Vm} from "forge-std/Vm.sol";
 
 import {BondAppeal} from "../src/BondAppeal.sol";
 import {BondEscrow} from "../src/BondEscrow.sol";
@@ -710,6 +711,29 @@ contract BondAppealTest is LivenessTest {
         appeals.payHouse();
         assertEq(usdc.balanceOf(address(vault)) - house, PRICE_BOND, "paid once the token takes it");
         assertEq(appeals.houseOwed(), 0);
+    }
+
+    function test_aHousePaymentWithNothingOwedDoesNothing() public {
+        _payNothing("before any bond is owed");
+        _strike();
+        uint256 id = _appeal();
+        vm.warp(block.timestamp + 2 * PERIOD);
+        appeals.resolve(id);
+        assertEq(uint8(appeals.appealDetails(id).status), uint8(BondAppeal.Status.NoQuorum));
+        assertEq(appeals.houseOwed(), 0, "the quorumless appeal's bond paid at its resolution");
+        _payNothing("after the bond is paid");
+    }
+
+    /// @dev Calls `payHouse` with nothing owed: it emits no `HousePaid`, moves no USDC and calls nothing that logs, so
+    /// the vault books no surplus.
+    function _payNothing(string memory when) internal {
+        uint256 house = usdc.balanceOf(address(vault));
+        vm.recordLogs();
+        appeals.payHouse();
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertEq(logs.length, 0, when);
+        assertEq(usdc.balanceOf(address(vault)), house, when);
+        assertEq(appeals.houseOwed(), 0, when);
     }
 
     function test_aPaymentThatTakesMoreFromTheContractIsRejected() public {
