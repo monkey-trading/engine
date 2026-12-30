@@ -13,7 +13,9 @@
 //! The benchmark collects retired versions after each update whose last seq is at least 1,024 past the seq at which
 //! it last collected. Before its first collection, it counts from seq 0. It makes at most 32 calls a collection. The
 //! history owner uses the same numbers outside tests: `CERTIFY_COMMANDS` is 1,024, and `MAX_COLLECTION_TURNS` is 32.
-//! With the default batches, the benchmark's first collection comes after 1,536 commands.
+//! With the default batches, the benchmark's first collection comes after 1,536 commands, when the run indexes that
+//! many. A run of 1,025 to 1,535 commands collects after its short last update instead, and a shorter run never
+//! collects.
 //!
 //! The benchmark does not follow the rest of the owner's schedule. For example, the owner differs from it in these
 //! ways:
@@ -143,7 +145,8 @@ fn ingest_rate_on_a_recorded_log() {
 /// - `HISTORY_SCALE_CACHE_INTERVAL_MS`, 300,000 milliseconds by default, sets the windows in which the benchmark pins
 ///   the head. The pins stand in for those of a node's recovery caches, but their schedule is the benchmark's own.
 ///   Each window starts at a whole multiple of the interval, counted from timestamp 0. After each update, the
-///   benchmark pins the head when the update's last timestamp falls in a later window than the newest pin's. A value
+///   benchmark pins the head when the update's last timestamp falls in a later window than the newest pin's. The first
+///   update of the run pins the head whatever its timestamp. A value
 ///   of 0 panics at the second update, unless `HISTORY_SCALE_CACHE_RETAIN` is 0.
 /// - `HISTORY_SCALE_CACHE_RETAIN`, 2 by default, is how many of the newest pins the benchmark holds. Collection retires
 ///   only versions older than the oldest pin. A value of 0 pins nothing.
@@ -290,8 +293,9 @@ fn ingest_and_collection_at_scale() {
 }
 
 /// Returns the index of the store at `path`, resumed at the head in the file `head`. The file holds a head this
-/// benchmark saved, or a history-head certificate whose statement holds the head. The store's versions after
-/// that head are discarded.
+/// benchmark saved, or a history-head certificate whose statement holds the head. The store's versions after that head
+/// are discarded. Panics when any step fails: opening the store, reading the head, discarding the later versions or
+/// resuming at the head.
 fn resumed(path: &Path, head: &Path) -> Index {
     let store = Store::open_existing(path).expect("the store");
     store.enable_writes().expect("the store takes writes");

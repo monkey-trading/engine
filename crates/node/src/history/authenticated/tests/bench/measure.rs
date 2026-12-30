@@ -182,7 +182,8 @@ impl AddAssign for Writes {
 }
 
 impl Written {
-    /// Returns a read-only connection to the store at `path`, for the rows of `namespace`.
+    /// Returns a read-only connection to the store at `path`, for the rows of `namespace`. Panics when the store
+    /// cannot be opened.
     pub fn open(path: &Path, namespace: [u8; 32]) -> Self {
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).expect("the store opens");
         Self { conn, namespace }
@@ -190,7 +191,8 @@ impl Written {
 
     /// Returns what the versions after `after`, up to and including `upto`, wrote. When `after` is `None`, the count
     /// starts at the first version. When `upto` is `None`, nothing is counted. The function counts the versions' nodes,
-    /// and each value written beside the leaf node that the write gives the value at the same version.
+    /// and each value written beside the leaf node that the write gives the value at the same version. Panics when a
+    /// query fails.
     pub fn between(&self, after: Option<u64>, upto: Option<u64>) -> Writes {
         let (after, upto) = (after.map_or(-1, |v| v as i64), upto.map_or(-1, |v| v as i64));
         let (nodes, node_bytes) = self
@@ -221,13 +223,13 @@ impl Written {
         }
     }
 
-    /// Returns the number of the file's bytes on its free list.
+    /// Returns the number of the file's bytes on its free list. Panics when the file's page counts cannot be read.
     pub fn free_bytes(&self) -> u64 {
         let pragma = |name: &str| self.conn.pragma_query_value(None, name, |row| row.get::<_, i64>(0)).expect(name);
         (pragma("freelist_count") * pragma("page_size")) as u64
     }
 
-    /// Prints each table's and index's pages and bytes, then the values and nodes by kind.
+    /// Prints each table's and index's pages and bytes, then the values and nodes by kind. Panics when a query fails.
     pub fn breakdown(&self) {
         let mut tables = self
             .conn

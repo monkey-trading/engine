@@ -96,9 +96,10 @@ fn a_batch_without_account_events_is_one_durable_commit() {
     assert_eq!(index.head().last_command.map(|c| c.seq), Some(500));
 }
 
-/// An update of `INDEX_BATCH` commands, the history owner's update size, fits in one stage when three in every five
-/// commands hold an account event, each for a different account. It then commits no private stage before its
-/// complete one. It expires every event of the update before it, about as many events as it appends. For comparison,
+/// `INDEX_BATCH` is the history owner's update size. In this test, three in every five commands of an update of
+/// `INDEX_BATCH` commands hold an account event, each for a different account. The update also expires every event of
+/// the update before it, which is about as many events as it appends. Such an update fits in one stage, so it commits
+/// no private stage before its complete one. For comparison,
 /// the log that `sequencer::recovery_scale` writes at ten times the order flow expected at launch has 0.57 account
 /// events a command.
 #[test]

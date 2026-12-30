@@ -27,12 +27,13 @@ understands on one reading. Brief means saying less, never compressing.
 
 A change that rewrites comments already in the tree, and leaves the code as it is, also follows these rules.
 
-1. Treat each claim in the original comment as unchecked. Read the code that it describes, and correct the claim
-   where the code does something else. Many existing comments are wrong.
+1. Treat each claim in the original comment as unchecked. Read the code that the claim describes, and correct the
+   claim where the code does something else. Many existing comments are wrong.
 2. Keep the original's loose word where the code does not settle it. Write "only", "every", "unchanged", "at most"
    or a number only after reading the code path that makes it true.
-3. Write each closing "does not" paragraph by hand, and each list of outcomes, `None` results or error cases. Read
-   the branches and callers that it covers first. A script may find where one is missing, but it never writes one.
+3. Write each closing "does not" paragraph by hand, and each list of outcomes, `None` results or error cases. Before
+   writing one, read the branches and callers that the paragraph or list covers. A script may find where one is
+   missing, but it never writes one.
 4. A fix for a review finding is a rewrite too. Check it against the code before pushing it, including the code's
    failure paths.
 5. Split a directory's rewrite into changes that each rewrite the comments of at most 20 files. A reviewer reads a

@@ -52,6 +52,7 @@ async fn folded_marks_merge_into_the_buckets_recovery_derives() {
 }
 
 /// Returns the marks that the replica of the log in `dir` applies, as a follower's build passes them to its fold.
+/// Panics when the replica refuses an entry of the log.
 fn replica_samples(dir: &std::path::Path) -> Vec<MarkSample> {
     let signer = AccountId(EnclaveKey::test_key().address());
     let domain = CheckpointDomain { chain_id: 31_337, vault: AccountId([0; 20]) };
@@ -71,6 +72,7 @@ fn fresh_cache(name: &str) -> RefCell<Store> {
 }
 
 /// Folds `samples` in the same way as a following member, and merges the fold in the same way as its node's start.
+/// Panics when `samples` is empty. Also panics when the store refuses the buckets.
 fn merge_fold(store: &RefCell<Store>, samples: &[MarkSample]) {
     let mut fold = MarkFold::new(Retentions::defaults());
     for &(market, ts, mark) in samples {

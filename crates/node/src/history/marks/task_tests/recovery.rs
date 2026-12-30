@@ -46,7 +46,8 @@ async fn recovery_seeds_the_cache_and_reseeding_matches() {
 }
 
 /// Opens a fresh cache and seeds it through the replay's marks sink, in the same way as recovery. Each cache has its
-/// own directory, because tests seeding at the same time must not remove each other's caches.
+/// own directory, because tests seeding at the same time must not remove each other's caches. Panics when the cache
+/// cannot be opened. Also panics when the replay of the log fails.
 pub(super) fn seed_from_log(dir: &std::path::Path) -> Store {
     static CACHES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let cache =
