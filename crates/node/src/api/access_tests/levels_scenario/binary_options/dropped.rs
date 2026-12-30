@@ -54,7 +54,7 @@ async fn dev_scenario_binary_options_of_a_dropped_underlying_stay_read_and_watch
         |view: &Value| view["underlyings"].as_array().unwrap().iter().find(|u| u["market"] == BTC).unwrap().clone();
     let older = listed(&btc_before)["volatility"]["staleness_ms"].as_i64().unwrap();
     let full: ProtocolParams = node.state.query(|engine| engine.params().cloned().unwrap()).await.unwrap();
-    let mut btc_only = full.binaries.clone().unwrap();
+    let mut btc_only = (*full.binaries).clone().unwrap();
     btc_only.underlyings.retain(|terms| terms.market == BTC);
     // BTC's staleness is raised too, which its series listed before keep the shorter of.
     btc_only.underlyings[0].staleness_ms = older * 3 / 2;
@@ -69,7 +69,7 @@ async fn dev_scenario_binary_options_of_a_dropped_underlying_stay_read_and_watch
     node.move_time(2 * MINUTE_MS as u64).await;
     price(&node, ETH, "3500").await;
     price(&node, BTC, "100000").await;
-    operator.applies(&node, AdminCommand::SetParams(ProtocolParams { binaries: Some(btc_only), ..full })).await;
+    operator.applies(&node, AdminCommand::SetParams(ProtocolParams { binaries: Some(btc_only).into(), ..full })).await;
     set_eth(&operator, &node, LEVEL_BPS + 50).await;
     let view = node.get("/v1/binaries").await;
     assert_eq!(eth(&view)["named"], false, "{view}");

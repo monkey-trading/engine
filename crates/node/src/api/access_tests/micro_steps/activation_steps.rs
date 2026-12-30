@@ -137,7 +137,8 @@ async fn dev_scenario_activation_steps_replay_unit_by_unit() {
 fn genesis_under_v97() -> Genesis {
     let mut genesis = dev_config().genesis;
     genesis.knock_outs = Default::default();
-    (genesis.params.options, genesis.params.binaries, genesis.params.pre_open) = (None, None, None);
+    (genesis.params.options, genesis.params.pre_open) = (None, None);
+    genesis.params.binaries = None.into();
     genesis.params.volume_tiers.iter_mut().for_each(|tier| tier.margin_discount_bps = 0);
     for spec in genesis.markets.iter_mut().filter_map(|market| market.guaranteed_stop.as_mut()) {
         (spec.max_distance_bps, spec.stress_multiples, spec.premium_slope_milli) = (None, None, None);

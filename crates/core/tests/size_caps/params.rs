@@ -118,7 +118,7 @@ fn at_caps(params: &ProtocolParams) -> ProtocolParams {
     params.stress_levels = params.stress_levels.iter().cycle().take(MAX_STRESS_LEVELS).cloned().collect();
     params.toxicity.score_tiers =
         params.toxicity.score_tiers.iter().cycle().take(MAX_TOXICITY_TIERS).cloned().collect();
-    params.portfolio_grid = grid(MAX_GRID_GROUPS, MAX_GROUP_MEMBERS, MAX_GROUP_NAME_BYTES);
+    params.portfolio_grid = grid(MAX_GRID_GROUPS, MAX_GROUP_MEMBERS, MAX_GROUP_NAME_BYTES).into();
     let binaries = crate::common::binaries::params();
     let mut underlying = binaries.underlyings[0].clone();
     underlying.expiries = underlying.expiries.iter().cycle().take(MAX_BINARY_EXPIRIES).cloned().collect();
@@ -131,7 +131,7 @@ fn at_caps(params: &ProtocolParams) -> ProtocolParams {
     for expiry in &mut underlying.expiries {
         expiry.strike_steps_tenths = (1..=MAX_STRIKE_STEPS as i64).collect();
     }
-    params.binaries = Some(engine_core::binary::BinaryParams { underlyings: vec![underlying], ..binaries });
+    params.binaries = Some(engine_core::binary::BinaryParams { underlyings: vec![underlying], ..binaries }).into();
     params
 }
 
@@ -156,15 +156,15 @@ fn past_caps(params: &ProtocolParams) -> Vec<(ProtocolParams, String)> {
             format!("more than {MAX_TOXICITY_TIERS} toxicity score tiers"),
         ),
         (
-            changed(&|p| p.portfolio_grid = grid(MAX_GRID_GROUPS + 1, 1, 1)),
+            changed(&|p| p.portfolio_grid = grid(MAX_GRID_GROUPS + 1, 1, 1).into()),
             format!("more than {MAX_GRID_GROUPS} offset groups"),
         ),
         (
-            changed(&|p| p.portfolio_grid = grid(1, MAX_GROUP_MEMBERS + 1, 1)),
+            changed(&|p| p.portfolio_grid = grid(1, MAX_GROUP_MEMBERS + 1, 1).into()),
             format!("more than {MAX_GROUP_MEMBERS} members of an offset group"),
         ),
         (
-            changed(&|p| p.portfolio_grid = grid(1, 1, MAX_GROUP_NAME_BYTES + 1)),
+            changed(&|p| p.portfolio_grid = grid(1, 1, MAX_GROUP_NAME_BYTES + 1).into()),
             format!("an offset group's name is over {MAX_GROUP_NAME_BYTES} bytes"),
         ),
         (

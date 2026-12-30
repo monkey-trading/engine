@@ -82,7 +82,10 @@ impl AdminAction {
                     read_params(&file)?.options.with_context(|| format!("{} names no [options]", file.display()))
                 });
                 let binaries = series.binaries_from.map(|file| {
-                    read_params(&file)?.binaries.with_context(|| format!("{} names no [binaries]", file.display()))
+                    read_params(&file)?
+                        .binaries
+                        .into_inner()
+                        .with_context(|| format!("{} names no [binaries]", file.display()))
                 });
                 let pre_open = pre_open_from.map(|file| {
                     read_params(&file)?.pre_open.with_context(|| format!("{} names no [pre_open]", file.display()))

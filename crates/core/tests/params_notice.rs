@@ -87,7 +87,7 @@ fn a_stress_change_needs_a_notice_and_applies_once_from_its_time() {
     h.advance_to(due);
     assert!(applied(&h.operate(AdminCommand::SetParams(params.clone()))));
     assert_eq!(StressSettings::of(h.engine.params().unwrap()), StressSettings::of(&params));
-    assert_eq!(h.engine.operator_bounds().notice, None, "spent");
+    assert_eq!(h.engine.operator_bounds().notice, None.into(), "spent");
     // Going back is a change too, and the notice is spent.
     let events = h.operate(AdminCommand::SetParams(before));
     assert_eq!(rejected(&events), "a stress parameter change needs a notice of at least seven days");
@@ -176,7 +176,7 @@ fn a_rate_and_stress_notice_is_spent_part_by_part_and_a_new_notice_replaces_it()
     h.operator_admin(AdminCommand::AnnounceParams(notice));
     h.advance_to(due);
     assert!(applied(&h.operate(AdminCommand::SetParams(params.clone()))));
-    let left = h.engine.operator_bounds().notice.clone().unwrap();
+    let left = (*h.engine.operator_bounds().notice).clone().unwrap();
     assert_eq!((left.profit_fee_bps, left.stress), (Some(fee), None));
 
     // A notice naming only a rate replaces one naming the stress parameters.
@@ -219,11 +219,11 @@ fn a_stress_notice_is_refused_before_v49_invalid_or_too_soon() {
     reaching.stress_levels[top].min_spread_bps = 10_000;
     let events = h.operate(stress_notice(&reaching, h.ts + NOTICE_MS));
     assert!(rejected(&events).ends_with("reach the price, so no closing trade could fill"), "{events:?}");
-    assert_eq!(h.engine.operator_bounds().notice, None);
+    assert_eq!(h.engine.operator_bounds().notice, None.into());
     let soon = h.ts + NOTICE_MS - 1;
     let events = h.operate(stress_notice(&wider(&h), soon));
     assert_eq!(rejected(&events), format!("a parameter notice takes effect no sooner than {}", h.ts + NOTICE_MS));
-    assert_eq!(h.engine.operator_bounds().notice, None);
+    assert_eq!(h.engine.operator_bounds().notice, None.into());
 }
 
 #[test]

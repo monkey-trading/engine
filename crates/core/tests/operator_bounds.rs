@@ -139,7 +139,7 @@ fn a_rate_outside_half_of_its_launch_value_is_refused_without_and_with_a_notice(
         let at = h.ts + NOTICE_MS;
         assert_eq!(op(&mut h, notice(None, Some(level), at)), rejected(&reason));
     }
-    assert_eq!(h.engine.operator_bounds().notice, None);
+    assert_eq!(h.engine.operator_bounds().notice, None.into());
 }
 
 #[test]
@@ -195,7 +195,7 @@ fn a_notice_is_spent_rate_by_rate() {
     let effective_at = announce(&mut h, Some(1_200), Some(6_000));
     h.advance_to(effective_at);
     h.operator_admin(rates(1_200, 5_000));
-    let left = h.engine.operator_bounds().notice.clone();
+    let left = (*h.engine.operator_bounds().notice).clone();
     assert_eq!(left.map(|n| (n.profit_fee_bps, n.closeout_level_bps)), Some((None, Some(6_000))));
     // The fee has moved, and moving it again needs a new notice.
     assert_eq!(
@@ -203,7 +203,7 @@ fn a_notice_is_spent_rate_by_rate() {
         rejected("a profit_fee_bps change to 1300 needs a notice of at least seven days")
     );
     h.operator_admin(rates(1_200, 6_000));
-    assert_eq!(h.engine.operator_bounds().notice, None);
+    assert_eq!(h.engine.operator_bounds().notice, None.into());
     assert_eq!(
         op(&mut h, rates(1_200, 5_000)),
         rejected("a closeout_level_bps change to 5000 needs a notice of at least seven days")

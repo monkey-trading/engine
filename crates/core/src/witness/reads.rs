@@ -7,6 +7,7 @@ use serde::de::DeserializeOwned;
 
 use crate::engine::Engine;
 use crate::machine::{Read, ReadMode};
+use crate::merkle::Lodging;
 use crate::merkle::{
     account_key, award_key, corporate_action_key, corporate_holding_key, corporate_reference_key, credited_ref_key,
     custody_index_key, deposit_key, deposit_transaction_key, distribution_key, eligibility_key, emission_ledger_key,
@@ -72,6 +73,10 @@ pub(super) fn check(engine: &Engine, reads: &[Read], checked: &Checked, part: &P
             }
             ReadMode::Key | ReadMode::First | ReadMode::Last => {
                 if let Some(key) = &read.key {
+                    // A part read before it has a leaf of its own is in the remaining state, which the witness gives.
+                    if kind == LeafKind::Lodged && !parse::<Lodging>(key).is_some_and(|read| engine.is_lodged(&read)) {
+                        continue;
+                    }
                     keyed(kind, read.collection, key, checked, part)?;
                 }
             }
@@ -223,6 +228,7 @@ pub(crate) fn leaf_key(collection: &str, key: &str) -> Option<B256> {
         "withdrawal_approvals" => parse::<B256>(key)?,
         "awards" => award_key(number()?),
         "note_queue" => note_redemption_key(number()?),
+        "lodged" => parse::<Lodging>(key)?.key(),
         collection => custody_index_key(collection, key)?,
     })
 }

@@ -22,7 +22,7 @@ impl Engine {
 
     /// The volatility level of `underlying` as the operator last set it, whether or not it still prices.
     pub fn binary_vol(&self, underlying: MarketId) -> Option<&VolLevel> {
-        self.binaries.levels.get(&underlying)
+        self.binaries.levels.get(&underlying).map(|level| &**level)
     }
 
     /// The underlyings an operator has set a volatility level for, in id order: from `V114` only those the parameters

@@ -309,10 +309,13 @@ impl Engine {
     /// from before `V23`, all in this one (`start_custody_indexes`); the derived indexes are rebuilt for the rules in
     /// force, reading nothing a step's witness gives, as a step rebuilds them; from `V116` the leaves a witness is
     /// complete against start, the accounts' count leaves written one a unit after the relayout or, from before `V23`,
-    /// all in this one (`start_witness_leaves`); and from `V118` the snapshots captured before it start splitting into
-    /// their holders' leaves, one holder a unit after those walks (`start_snapshot_split`). When `stepping`, a root
-    /// taken between the migration's units hashed the changes made so far under the version before, which may encode
-    /// them otherwise, so the tree is discarded and the next root hashes every leaf.
+    /// all in this one (`start_witness_leaves`); from `V118` the snapshots captured before it start splitting into
+    /// their holders' leaves, one holder a unit after those walks (`start_snapshot_split`). An activation that crosses
+    /// `V123` starts moving the largest parts of the remaining state into leaves of their own (`activate_lodging`).
+    /// They move one a unit after the other walks. An activation from protocol version `V22` or earlier moves them all
+    /// in this unit. When `stepping`, a root taken between the migration's units hashed the changes made so far under
+    /// the version before, which may encode them otherwise. The tree is therefore discarded, and the next root hashes
+    /// every leaf.
     fn activation_tail(&mut self, migration: &Migration, stepping: bool) {
         let counts_office = migration.crosses(ProtocolVersion::V50);
         let inherits_office = migration.crosses(ProtocolVersion::V83);
@@ -350,6 +353,11 @@ impl Engine {
         // walks. Corporate actions need `V23`, so an activation that applies in the dispatch finds none to split.
         if migration.crosses(ProtocolVersion::V118) {
             self.start_snapshot_split();
+        }
+        // The largest parts of the remaining state move into leaves of their own, one a unit after the other walks. An
+        // activation from protocol version `V22` or earlier moves them all in this unit.
+        if migration.crosses(ProtocolVersion::V123) {
+            self.activate_lodging(migration.from);
         }
     }
 }

@@ -94,7 +94,7 @@ fn listed_in(spec: GuaranteedStopSpec, version: ProtocolVersion, grid: Option<[M
         use crate::common::portfolio::{group, member};
         let members = vec![member(first, "1", 20), member(second, "1", 20)];
         parameters.portfolio_grid =
-            engine_core::portfolio::PortfolioGrid { groups: vec![group("crypto", 5_000, members)] };
+            engine_core::portfolio::PortfolioGrid { groups: vec![group("crypto", 5_000, members)] }.into();
     }
     h.operator_admin(AdminCommand::SetParams(parameters));
     let mut btc = market(BTC, "BTC-USD", AssetClass::Crypto, Schedule::AlwaysOpen, 1_000);

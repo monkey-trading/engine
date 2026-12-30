@@ -48,7 +48,7 @@ fn the_windows_move_only_by_a_notice_of_seven_days_which_their_change_spends() {
     h.advance_to(due);
     assert_eq!(h.operate(AdminCommand::SetParams(with(&h, Some(longer())))).last(), Some(&Event::AdminApplied));
     assert_eq!(h.engine.params().unwrap().pre_open, Some(longer()));
-    assert_eq!(h.engine.operator_bounds().notice, None, "the notice named nothing else");
+    assert_eq!(h.engine.operator_bounds().notice, None.into(), "the notice named nothing else");
 }
 
 #[test]

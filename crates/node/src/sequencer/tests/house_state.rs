@@ -256,7 +256,7 @@ fn from_v81_the_house_lists_the_portfolio_grid_in_force_and_a_pending_grid_notic
     let dir = scratch_dir("house-state-portfolio-grid");
     let clock = Arc::new(TestClock::at(START));
     let mut seq = start(&dir, &clock, true);
-    let launch = dev_config().genesis.params.portfolio_grid;
+    let launch = dev_config().genesis.params.portfolio_grid.into_inner();
     let state = serde_json::to_value(read(&mut seq)).unwrap();
     assert_eq!(state["params"]["portfolio_grid"], serde_json::to_value(&launch).unwrap(), "{state}");
     assert_eq!(state["params"]["portfolio_grid"]["groups"][0]["members"][1]["market"], 2, "{state}");

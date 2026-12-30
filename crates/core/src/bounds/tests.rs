@@ -40,8 +40,47 @@ fn the_remaining_state_and_a_market_take_bounded_bytes() {
     for (path, bytes) in largest.iter().take(12) {
         println!("  {path}: at most {bytes} bytes");
     }
+    // Each of the largest parts is a leaf of its own, which a witness gives only to a step that reads it.
+    walk.root("engine", "Engine", schemars::schema_for!(Engine).as_value(), &table);
+    for path in LODGED {
+        let bytes = walk.leaves.get(path).or_else(|| walk.fields.get(path)).expect("a part the walk sizes");
+        println!("  {path}: one leaf at most {bytes} bytes");
+    }
+    // Every witness gives each market's bounds leaf whole (`merkle::relaid`). The leaf's field names take 47 bytes.
+    let bounds = 47 + MARKET_BOUNDS.iter().map(|path| walk.leaves[*path]).sum::<u64>();
+    println!("one market's bounds leaf: at most {bounds} bytes");
     assert!(walk.gaps.is_empty(), "{}", lines(&walk.gaps));
+    assert!(globals <= MAX_GLOBALS_BYTES, "the remaining-state leaf takes up to {globals} bytes");
 }
+
+/// The paths of the three parts of a market's bounds leaf.
+const MARKET_BOUNDS: [&str; 3] = [
+    "engine/operator_bounds/markups",
+    "engine/operator_bounds/launch_bands",
+    "engine/operator_bounds/proposed_listings",
+];
+
+/// The most bytes that the remaining-state leaf may take with every cap reached, which is 256 KiB. Every micro-step's
+/// witness gives this leaf. At the guest's 106 cycles a byte for the fixed part of a step, 256 KiB costs about 28
+/// million of the 250 million cycles that a step may take. The limit holds once the activation of `V123` has moved
+/// every part into its own leaf. Until then, the leaf also holds each part that is still to move.
+const MAX_GLOBALS_BYTES: u64 = 256 * 1024;
+
+/// The paths of the parts with leaves of their own (`merkle::Lodging`). Each of the first seven paths is one leaf. Each
+/// of the last four is one leaf for each underlying or benchmark.
+const LODGED: [&str; 11] = [
+    "engine/params/binaries",
+    "engine/params/portfolio_grid",
+    "engine/operator_bounds/notice",
+    "engine/operator_bounds/launch_grid",
+    "engine/pending_ceiling/listing",
+    "engine/governance/restrictions",
+    "engine/governance/market_baselines",
+    "engine/options",
+    "engine/binaries/windows",
+    "engine/binaries/levels",
+    "engine/benchmark_history",
+];
 
 #[test]
 fn a_command_past_the_size_cap_at_its_widest_seq_and_time_is_refused() {

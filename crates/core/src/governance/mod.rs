@@ -69,6 +69,7 @@ use crate::emissions::TokenUnits;
 use crate::engine::Engine;
 use crate::event::{Event, Events};
 use crate::inputs::MirroredInput;
+use crate::lodged::Lodged;
 use crate::market::Tier;
 use crate::merkle::Relaid;
 use crate::notes::check_note_terms;
@@ -107,9 +108,10 @@ pub struct Governance {
     /// In the order mirrored, which is the order they apply from.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending: Vec<PendingChange>,
-    /// By proposal.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub restrictions: BTreeMap<u64, Restriction>,
+    /// The restrictions by proposal. In protocol version `V123` and later, they have a leaf of their own
+    /// (`merkle::Lodging`).
+    #[serde(default, skip_serializing_if = "no_entries")]
+    pub restrictions: Lodged<BTreeMap<u64, Restriction>>,
     /// Under `V56`, whether the schedule has drawn a turn no installation has ended since `V56`, accepted
     /// or refused: the registry's `rotationEnabled()` holds while one names the operator, whatever its
     /// switch. From `V65`, whether a turn the log holds no boundary for may name the operator: set at
@@ -126,9 +128,10 @@ pub struct Governance {
     /// The parameters' restricted fields as the baseline sets them, while a restriction holds one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub params_baseline: Option<ParamsBaseline>,
-    /// Each market's restricted fields as the baseline sets them, while a restriction holds one.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub market_baselines: BTreeMap<MarketId, MarketBaseline>,
+    /// Each market's restricted fields as the baseline sets them, while a restriction holds one. In protocol version
+    /// `V123` and later, the baselines have a leaf of their own (`merkle::Lodging`).
+    #[serde(default, skip_serializing_if = "no_entries")]
+    pub market_baselines: Lodged<BTreeMap<MarketId, MarketBaseline>>,
 }
 
 /// A passed normal change waiting out its notice.
@@ -283,6 +286,11 @@ impl Governance {
             |restriction| matches!(restriction.limit, Limit::ReduceOnly { market: m } if m.is_none_or(|m| m == market)),
         )
     }
+}
+
+/// Returns whether a map with a leaf of its own holds no entry. The encoding leaves an empty map out.
+fn no_entries<K, V>(map: &Lodged<BTreeMap<K, V>>) -> bool {
+    map.is_empty()
 }
 
 /// The admin command `bytes` decode to, when they are its canonical JSON, the encoding the engine

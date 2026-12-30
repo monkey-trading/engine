@@ -23,7 +23,7 @@ async fn dev_scenario_binary_vol_episodes_of_dropped_underlyings_resolve_after_a
     let full: ProtocolParams = node.state.query(|engine| engine.params().cloned().unwrap()).await.unwrap();
 
     // A notice names EUR-USD as well, which applies a week on: BTC, ETH and EUR-USD have no level, so all page.
-    let mut three = full.binaries.clone().unwrap();
+    let mut three = (*full.binaries).clone().unwrap();
     let mut third = three.underlyings.iter().find(|terms| terms.market == ETH).unwrap().clone();
     third.market = EUR;
     three.underlyings.push(third);
@@ -75,6 +75,6 @@ async fn announce(node: &Node, operator: &Operator, binaries: &BinaryParams) -> 
 }
 
 async fn apply(operator: &Operator, node: &Node, full: &ProtocolParams, binaries: &BinaryParams) {
-    let params = ProtocolParams { binaries: Some(binaries.clone()), ..full.clone() };
+    let params = ProtocolParams { binaries: Some(binaries.clone()).into(), ..full.clone() };
     operator.applies(node, AdminCommand::SetParams(params)).await;
 }

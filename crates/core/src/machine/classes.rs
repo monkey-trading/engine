@@ -102,6 +102,7 @@ pub fn classify_transients() -> Vec<(&'static str, TransientClass)> {
         relayout: _,
         counts_walk: _,
         input_counters: _,
+        lodging: _,
         access_policy: _,
         eligibility: _,
         held_deposits: _,
@@ -124,6 +125,8 @@ pub fn classify_transients() -> Vec<(&'static str, TransientClass)> {
         restore_states: _,
         emission_weights: _,
         trace_units: _,
+        lodged_held: _,
+        lodged_probes: _,
     } = &Engine::default();
     vec![
         ("filled_accounts", Witnessed),
@@ -148,6 +151,10 @@ pub fn classify_transients() -> Vec<(&'static str, TransientClass)> {
         // The weights a period close has weighed, which the continuation commits and the witness gives.
         ("emission_weights", Witnessed),
         ("trace_units", Irrelevant),
+        // The parts in the tree at the last root. A root without a tree builds the tree afresh.
+        ("lodged_held", Irrelevant),
+        // The flags for one unit's reads of the parts with leaves of their own. `Engine::step` attaches new ones.
+        ("lodged_probes", Irrelevant),
     ]
 }
 
@@ -227,6 +234,7 @@ impl Engine {
             relayout: _,
             counts_walk: _,
             input_counters: _,
+            lodging: _,
             access_policy: _,
             eligibility: _,
             held_deposits: _,
@@ -257,6 +265,9 @@ impl Engine {
             filled_accounts: _,
             // Irrelevant: only `apply` sets it.
             trace_units,
+            // Irrelevant. With no tree, a root builds the tree afresh, and each unit attaches new flags to the parts.
+            lodged_held,
+            lodged_probes,
         } = self;
         assert!(migration.is_none(), "an activation under way is the continuation's between units");
         assert!(deferred_repayment.is_none(), "a repayment under way is the continuation's between units");
@@ -271,6 +282,8 @@ impl Engine {
         *markouts_seq = None;
         assert!(admin_walks.is_none(), "an admin command's walks are the continuation's between units");
         *trace_units = None;
+        lodged_held.clear();
+        lodged_probes.clear();
         *hot_indexes = None;
         self.clear_touched();
         self.rebuild_resting();

@@ -9,7 +9,7 @@
 //! MONKEY staking and USDC distributions in `staking.rs`, and the elected operator key in `election.rs`, and an
 //! account's equity and margin in `margin.rs`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod alone;
 mod house;
@@ -266,6 +266,10 @@ pub struct Engine {
     /// until `InitInputCounters` records them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) input_counters: Option<crate::inputs::InputCounters>,
+    /// The progress of the activation of `V123`, which moves parts of the remaining state into leaves of their own
+    /// (`merkle::lodging`). It is `None` once every part has moved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) lodging: Option<crate::merkle::LodgingCursor>,
 
     /// The screening source and freshness bound, recorded once from `V24`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -343,4 +347,11 @@ pub struct Engine {
     /// The units the last command `apply` ran took, when it counted them (`Engine::trace_units`).
     #[serde(skip)]
     pub(crate) trace_units: Option<u64>,
+    /// The parts with leaves of their own that the tree held at the last root (`merkle::lodged`). A root removes the
+    /// leaf of each such part that the state no longer holds. With no tree, a root builds the tree afresh.
+    #[serde(skip)]
+    pub(crate) lodged_held: BTreeSet<crate::merkle::Lodging>,
+    /// Each part with a leaf of its own and the flag that a read of it sets, while a unit's reads are recorded.
+    #[serde(skip)]
+    pub(crate) lodged_probes: Vec<(crate::merkle::Lodging, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
 }

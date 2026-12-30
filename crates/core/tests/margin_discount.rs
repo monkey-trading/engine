@@ -377,7 +377,7 @@ fn a_bet_costs_the_same_at_every_tier_and_adds_nothing_to_the_requirement() {
         ParamsNotice { binaries: Some(Box::new(binaries.clone())), effective_at: due, ..ParamsNotice::default() };
     assert_eq!(h.operate(AdminCommand::AnnounceParams(notice)).last(), Some(&Event::AdminApplied));
     h.advance_to(due);
-    let params = ProtocolParams { binaries: Some(binaries), ..h.engine.params().unwrap().clone() };
+    let params = ProtocolParams { binaries: Some(binaries).into(), ..h.engine.params().unwrap().clone() };
     assert_eq!(h.operate(AdminCommand::SetParams(params)).last(), Some(&Event::AdminApplied));
     // Tier 3 for b alone: $600k of gold counted, and held long enough.
     h.price(GOLD, "2000");

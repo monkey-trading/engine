@@ -263,8 +263,10 @@ fn the_requirement_without_some_positions_is_the_one_valued_again_without_them()
         };
         let mut engine = Engine::new();
         engine.protocol_version = ProtocolVersion::LATEST;
-        engine.params =
-            Some(crate::params::ProtocolParams { portfolio_grid: grid.clone(), ..crate::params::tests::params() });
+        engine.params = Some(crate::params::ProtocolParams {
+            portfolio_grid: grid.clone().into(),
+            ..crate::params::tests::params()
+        });
         let mut acct = Account { balance: Fixed::from_int(1_000_000), ..Account::default() };
         for (id, (long, usd)) in &held {
             let spec = serde_json::from_value(json!({

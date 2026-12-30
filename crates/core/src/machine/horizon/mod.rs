@@ -418,7 +418,8 @@ impl Engine {
         }
     }
 
-    /// This engine's encoding, which holds every part the root commits. Encoding it is no read of the unit's.
+    /// Returns this engine's encoding, which holds every part the root commits. Encoding it records no read of a tracked
+    /// collection. It does read each part with a leaf of its own, so a unit that keeps a restore point reads them all.
     fn encode_state(&mut self) -> Vec<u8> {
         // Every field is a map, list, string or integer.
         self.untracked(|engine| serde_json::to_vec(engine).expect("the engine encodes"))

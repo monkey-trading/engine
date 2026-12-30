@@ -208,7 +208,7 @@ fn book(accounts: usize, holdings: usize) -> (Harness, Millis, usize) {
         ..ParamsNotice::default()
     }));
     h.advance_to(at);
-    let named = ProtocolParams { binaries: Some(binaries), ..h.engine.params().expect("params").clone() };
+    let named = ProtocolParams { binaries: Some(binaries).into(), ..h.engine.params().expect("params").clone() };
     h.operator_admin(AdminCommand::SetParams(named));
     h.price(BTC, INDEX);
     h.operator_admin(AdminCommand::SetBinaryVol(VolChange { underlying: BTC, level_bps: 4_500 }));

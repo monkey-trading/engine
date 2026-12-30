@@ -1,7 +1,8 @@
 //! The state a micro-step's unit reads: each read of the engine's committed keyed collections, with how it read, which
 //! the witness a unit's proof needs follows from. An account's own parts are read through its key. The derived indexes
 //! record nothing: a step rebuilds them from the accounts its witness lists (`classes`), and their upkeep within a
-//! unit runs untracked (`Engine::untracked`).
+//! unit runs untracked (`Engine::untracked`). A read of a part with a leaf of its own is recorded even there
+//! (`merkle::lodged`), since a witness's engine runs the same upkeep and needs the part.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -127,7 +128,8 @@ impl Engine {
     }
 
     /// Runs `upkeep`, the upkeep of a derived index, with no read recorded: a micro-step's proof rebuilds the derived
-    /// indexes from the accounts it lists, so what keeping them reads is no read of the unit's.
+    /// indexes from the accounts it lists, so what keeping them reads is no read of the unit's. A read of a part with
+    /// a leaf of its own still sets the part's flag, since a witness's engine runs the same upkeep and needs the part.
     pub(crate) fn untracked<R>(&mut self, upkeep: impl FnOnce(&mut Self) -> R) -> R {
         if !self.accounts.read_log().recording() {
             return upkeep(self);
@@ -139,7 +141,8 @@ impl Engine {
     }
 
     /// Runs `read`, a check, with no read recorded: for reads a witness gives whole for another reason, as it gives an
-    /// account's own pending markouts once the account is read.
+    /// account's own pending markouts once the account is read. A read of a part with a leaf of its own still sets the
+    /// part's flag.
     pub(crate) fn unrecorded<R>(&self, read: impl FnOnce() -> R) -> R {
         if !self.accounts.read_log().recording() {
             return read();
@@ -150,20 +153,23 @@ impl Engine {
         kept
     }
 
-    /// Starts recording the reads of every keyed collection, for one unit.
-    pub(crate) fn start_reads(&self) {
+    /// Starts recording one unit's reads of every keyed collection and of every part with a leaf of its own.
+    pub(crate) fn start_reads(&mut self) {
         self.read_logs().iter().for_each(|(_, log)| log.start());
+        self.probe_lodged();
     }
 
-    /// Stops recording, returning the unit's reads, collection by collection.
-    pub(crate) fn take_reads(&self) -> UnitReads {
-        let reads = self
+    /// Stops recording and returns the unit's reads, collection by collection, then the parts with leaves of their own
+    /// that the unit read.
+    pub(crate) fn take_reads(&mut self) -> UnitReads {
+        let mut reads: Vec<Read> = self
             .read_logs()
             .iter()
             .flat_map(|(collection, log)| {
                 log.take().into_iter().map(|(mode, key, entries)| Read { collection, mode, key, entries })
             })
             .collect();
+        reads.extend(self.take_lodged_reads());
         UnitReads { reads }
     }
 }

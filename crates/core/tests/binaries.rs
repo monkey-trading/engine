@@ -34,7 +34,7 @@ pub fn launched_at(version: ProtocolVersion, binaries: BinaryParams) -> (Harness
         ..ParamsNotice::default()
     }));
     h.advance_to(at);
-    let named = ProtocolParams { binaries: Some(binaries), ..h.engine.params().unwrap().clone() };
+    let named = ProtocolParams { binaries: Some(binaries).into(), ..h.engine.params().unwrap().clone() };
     h.operator_admin(AdminCommand::SetParams(named));
     h.price(BTC, "100000");
     (h, client)
@@ -83,6 +83,8 @@ mod hardening;
 mod holders;
 #[path = "binaries/listing.rs"]
 mod listing;
+#[path = "binaries/lodged.rs"]
+mod lodged;
 #[path = "binaries/marks.rs"]
 mod marks;
 #[path = "binaries/micro_steps.rs"]

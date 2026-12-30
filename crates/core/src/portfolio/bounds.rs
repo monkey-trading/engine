@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 
 use crate::engine::Engine;
+use crate::lodged::Lodged;
 use crate::operator_bounds::ParamsNotice;
 use crate::portfolio::PortfolioGrid;
 use crate::protocol::ProtocolVersion;
@@ -104,10 +105,10 @@ impl Engine {
     /// From `V81`, records the grid in force as the launch grid with the first parameters set under it;
     /// its activation over parameters already set records it there (`start_portfolio_margin`).
     pub(crate) fn record_launch_grid(&mut self) {
-        if let (Some(params), None) = (&self.params, &self.operator_bounds.launch_grid)
+        if let (Some(params), None) = (&self.params, &*self.operator_bounds.launch_grid)
             && self.protocol_version >= ProtocolVersion::V81
         {
-            self.operator_bounds.launch_grid = Some(params.portfolio_grid.clone());
+            self.operator_bounds.launch_grid = Lodged::new(Some((*params.portfolio_grid).clone()));
         }
     }
 
@@ -160,7 +161,7 @@ impl Engine {
             return;
         }
         let Some(params) = &self.params else { return };
-        self.operator_bounds.launch_grid = Some(params.portfolio_grid.clone());
+        self.operator_bounds.launch_grid = Lodged::new(Some((*params.portfolio_grid).clone()));
     }
 }
 

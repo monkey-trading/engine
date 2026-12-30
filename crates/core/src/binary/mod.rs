@@ -25,7 +25,9 @@ mod validate;
 mod vol;
 mod windows;
 
-pub use book::{BinaryBook, FrozenModel, MIN_SET_INTERVAL_MS, SettlementWindow, VOID_MISSING_DIVISOR, VolLevel};
+pub use book::{
+    BinaryBook, FrozenModel, MIN_SET_INTERVAL_MS, SettlementWindow, UnderlyingWindows, VOID_MISSING_DIVISOR, VolLevel,
+};
 pub(crate) use bounds::spend_series_notices;
 pub use events::{BinaryFilled, BinaryListed, BinarySettled};
 pub use ladder::{
