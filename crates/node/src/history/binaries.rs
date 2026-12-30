@@ -2,8 +2,9 @@
 //! rows name only its market id, and the engine drops the market when it settles, so the history serves each row
 //! with the terms its `binary_listed` event logged (`Question`). The store is a file in `history.dir`, one line a
 //! listing and a marker every so often of how far the log was read; it is filled from each command the history index
-//! takes (`Deriver::rows`) and, where it lacks the commands before, from the log on the host after the newest daily
-//! snapshot's live strikes, so it holds a strike that settled before this start.
+//! takes (`Deriver::rows`) and, where it lacks the commands before, from the log on the host. An empty store starts
+//! from the live strikes of a daily snapshot from before the oldest row the history serves (`terms_start`). It
+//! therefore holds a strike that settled before this start.
 //!
 //! The file is the host's, and the answers the node signs vouch for what it serves, so each line carries a tag: the
 //! first half of an HMAC, under a key derived from the enclave's marks key, of the line's text and the tag of the line
@@ -130,6 +131,11 @@ impl BinaryTerms {
     /// The last command folded in, which the next must follow.
     pub(crate) fn through(&self) -> Option<u64> {
         self.inner.lock().expect("the terms are never poisoned").through
+    }
+
+    /// Returns the history's retention, in milliseconds.
+    pub(crate) fn retention_ms(&self) -> Millis {
+        self.retention_ms
     }
 
     /// The question of `market`, if the store holds it.

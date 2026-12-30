@@ -365,6 +365,40 @@ pub(crate) fn publish_ticks(dir: &Path, seq: u64, ts: Millis) -> Listed {
     for seq in 0..=seq {
         engine.apply(&Sequenced { seq, ts, cmd: Command::Tick }).expect("a tick applies");
     }
+    publish_engine(dir, engine, ts)
+}
+
+/// Publishes into `dir` a snapshot that a replay can start from, of an engine that activated `V27` in its first
+/// three commands and then applied ticks up to `seq`, all stamped `ts`. It holds no market, and is signed with the
+/// published mock key and carries nothing.
+#[cfg(test)]
+pub(crate) fn publish_activated(dir: &Path, seq: u64, ts: Millis) -> Listed {
+    use engine_core::auth::{ClientAuth, Operator};
+    use engine_core::command::{AdminCommand, Command, Sequenced};
+    use engine_core::protocol::ProtocolVersion;
+    use engine_core::types::AccountId;
+    assert!(seq >= 2, "the activation takes the first three commands");
+    let operator =
+        Operator { address: AccountId([8; 20]), chain_id: 31337, vault: AccountId([9; 20]), pq_key_id: None };
+    let admin = [
+        AdminCommand::SetClientAuth(ClientAuth::Unsigned),
+        AdminCommand::SetOperator(operator),
+        AdminCommand::ActivateProtocol { version: ProtocolVersion::V27 },
+    ];
+    let commands = admin.into_iter().map(Command::Admin).chain(std::iter::repeat_with(|| Command::Tick));
+    let mut engine = Engine::default();
+    for (at, cmd) in (0..=seq).zip(commands) {
+        engine.apply(&Sequenced { seq: at, ts, cmd }).expect("the command applies");
+    }
+    assert!(engine.deposit_finality_enabled(), "a snapshot a replay can start from");
+    publish_engine(dir, engine, ts)
+}
+
+/// Publishes `engine` into `dir` at its last seq, stamped `ts`, signed with the published mock key and carrying
+/// nothing.
+#[cfg(test)]
+fn publish_engine(dir: &Path, mut engine: Engine, ts: Millis) -> Listed {
+    let seq = engine.last_seq().expect("the engine applied a command");
     let checkpoint = Checkpoint {
         parent: None,
         seq,
