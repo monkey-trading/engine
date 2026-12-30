@@ -4,9 +4,9 @@
 //! An instance that the stand-in creates runs its startup script with `bash`, as Container-Optimized OS would, with
 //! the script's metadata, storage and Docker pointing at the stand-in and the command the test names. A test can make
 //! the stand-in reject a machine type, as Compute Engine rejects one when a zone has no capacity left. It can also make
-//! insertions, deletions and reads of an instance fail, slow insertions and the reads of a proof's parts, keep an idle
-//! instance's prover from starting, stop an instance, and issue tokens of a short lifetime. Like Compute Engine with
-//! the G2 and C3 machine types, it rejects a boot disk of no type.
+//! insertions, deletions, reads of an instance and reads of an object fail, slow insertions and the reads of a proof's
+//! parts, keep an idle instance's prover from starting, stop an instance, and issue tokens of a short lifetime. Like
+//! Compute Engine with the G2 and C3 machine types, it rejects a boot disk of no type.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -55,6 +55,8 @@ struct Stand {
     silent: BTreeSet<String>,
     /// How many reads of an instance are left to fail with 503.
     failing_reads: usize,
+    /// How many reads of an object are left to fail with 503.
+    failing_object_reads: usize,
     /// The machine types whose insertions fail with 503, each with how many are left to fail.
     failing_inserts: BTreeMap<String, usize>,
     /// How many deletions are left to fail with 503.
@@ -112,6 +114,7 @@ impl StandIn {
             rejections: BTreeMap::new(),
             silent: BTreeSet::new(),
             failing_reads: 0,
+            failing_object_reads: 0,
             failing_inserts: BTreeMap::new(),
             failing_deletes: 0,
             token_secs: 3_600,
@@ -140,6 +143,11 @@ impl StandIn {
     /// Fails the next `times` reads of an instance with 503.
     pub(crate) fn fail_instance_reads(&self, times: usize) {
         self.lock().failing_reads = times;
+    }
+
+    /// Fails the next `times` reads of an object with 503.
+    pub(crate) fn fail_object_reads(&self, times: usize) {
+        self.lock().failing_object_reads = times;
     }
 
     /// Fails the next `times` insertions of `machine_type` with 503, creating nothing.
@@ -268,8 +276,14 @@ async fn answer(State(stand_in): State<StandIn>, method: Method, uri: Uri, body:
             json_answer(json!({ "name": name }))
         }
         (Method::GET, ["storage", "v1", "b", bucket, "o", name]) => {
+            let mut stand = stand_in.lock();
+            if stand.failing_object_reads > 0 {
+                stand.failing_object_reads -= 1;
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            }
+            let wait = stand.slow_part_reads;
+            drop(stand);
             let name = decode(name);
-            let wait = stand_in.lock().slow_part_reads;
             if name.contains("/parts/") && !wait.is_zero() {
                 tokio::time::sleep(wait).await;
             }

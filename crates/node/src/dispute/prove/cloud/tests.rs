@@ -485,3 +485,25 @@ async fn a_stalled_download_of_the_parts_ends_at_the_limit() {
     until_none_running(&stand_in).await;
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A read of the bucket that fails while the side looks for a proof that an earlier instance finished fails the
+/// attempt, so the queue tries again, rather than starting a new instance. The next attempt reads the proof back, still
+/// with no new instance.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_bucket_read_of_an_earlier_proof_is_tried_again_rather_than_proving_again() {
+    let Cloudy { stand_in, cloud, dir, .. } = cloudy("cloud-prover-bucket-read-fails", scripted).await;
+    stand_in.reject(GPU, 1);
+    let step = fixture_step(b"the step's input");
+    cloud.prove(Arc::clone(&step), PROGRAM, limit(60)).await.unwrap();
+    assert_eq!(stand_in.insertions().len(), 2, "proved once, on the CPU type");
+    std::fs::remove_dir_all(dir.join("work")).unwrap();
+    stand_in.fail_object_reads(ATTEMPTS as usize);
+    let failed = cloud.prove(Arc::clone(&step), PROGRAM, limit(60)).await.unwrap_err();
+    assert!(format!("{failed:#}").contains("503"), "the bucket's failure: {failed:#}");
+    assert_eq!(stand_in.insertions().len(), 2, "no new instance while the bucket fails");
+    let read = cloud.prove(Arc::clone(&step), PROGRAM, limit(60)).await.unwrap();
+    assert_eq!(read.statement, step.statement);
+    assert_eq!(stand_in.insertions().len(), 2, "read back from the bucket with no new instance");
+    until_none_running(&stand_in).await;
+    std::fs::remove_dir_all(&dir).unwrap();
+}
