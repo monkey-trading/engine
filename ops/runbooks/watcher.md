@@ -733,10 +733,10 @@ in the window. When the quote lies more than the tolerance outside that range, t
 it again on the venue's published history, as `engine vote` reads it. The second check runs five
 minutes after the window ends, once the venue has published that history.
 
-A poll reads at most one history from each venue. Each venue's history is read at the request rate
-that the venue allows, such as 100 requests a minute for Massive. The poll reads the venues at once,
-so a venue whose history fails holds back no other venue's quotes. It waits at most 60 seconds for
-them all, which is long enough for the longest read that a venue's request rate allows.
+The watcher reads at most one history from each venue at a time, at the request rate that the venue
+allows, such as 100 requests a minute for Massive. It reads the venues at once, so a venue whose
+history fails holds back no other venue's quotes. Each read runs beside the polls for up to ten
+minutes, so no poll waits for one. A read in progress does not survive a restart.
 
 A quote outside both ranges is false. The watcher logs `the logged quote is false` for it, and
 pages `watch_quote_false` for its market and source. When the config has a `[quotes.challenger]`
@@ -779,7 +779,9 @@ The second check makes a false challenge less likely, but it cannot make a chall
 - Just before it sends a challenge, the watcher reads the current rule set and the covering
   checkpoint again at the latest block. If either has changed since the quote was judged, it sends
   nothing, and judges the quote again at the next poll.
-- The watcher sends at most one challenge in each poll. Before it sends one, it writes down how many
+- The watcher sends at most one challenge in each poll. It sends no new challenge while one it sent
+  earlier has not yet shown on chain or been found, so no two of its transactions share a nonce.
+- Before it sends a challenge, the watcher writes down how many
   challenges the vote holds. The watcher may restart, or fail to broadcast, before it records
   whether its challenge landed. It then looks for the challenge among those that the vote opened
   after that count.
@@ -850,8 +852,9 @@ waited for them are checked`.
 Each section of the config has its own role:
 
 - `[quotes.keys]` gives the watcher's own vendor keys for the live connections, each under the
-  secret name that the node config's connection names. A connection whose key is not given is not
-  opened.
+  secret name that the node config's connection names. A connection that names its key by an
+  environment variable takes the entry under that variable's name. The watcher never reads a key
+  from its own environment. A connection whose key is not given is not opened.
 - `[quotes.sources.<venue>]` gives each venue's published history, as `engine vote` reads it. Every
   venue that the watcher opens a connection to needs one, and the watcher refuses to start without
   it.
@@ -1434,10 +1437,14 @@ resolves at the poll after the last of them.
 ### `watch_quote_challenge_refused`
 
 Warning. The chain refuses the watcher's challenge of one or more false quotes from one source for
-one market. The `market` and `source` fields name them, and the message names their `seq`. Once a
-refusal has happened in the watcher's current run, the message also gives the challenger's USDC and
-the price bond, in base units, which are millionths of a USDC. The chain also refuses a challenge
-of a quote that another account has challenged already, or that a vote has decided.
+one market, or the providers refuse to broadcast it. The `market` and `source` fields name the
+quotes, and the message names their `seq`. The alert stands only while the current poll reads a
+refusal.
+
+The message for a refused challenge gives the challenger's USDC and the price bond, in base units,
+which are millionths of a USDC. The chain also refuses a challenge of a quote that another account
+has challenged already, or that a vote has decided. The message for a refused broadcast gives each
+provider's reason, such as funds too low for gas.
 
 Set `RPC`, `PRICE_VOTE`, `USDC` and `ESCROW` as [`watch_quote_false`](#watch_quote_false) describes.
 

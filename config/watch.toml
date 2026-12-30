@@ -164,8 +164,9 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # node_config = "config/release/production.toml"
 # How long each source's books are kept: at least ten minutes. Default "2h".
 # retention = "2h"
-# The watcher's own vendor keys, each a file, under the secret name the node config's connection names. A connection
-# whose key is not given is not opened. Use a vendor account of the watcher's own: a keyed vendor allows one live
+# The watcher's own vendor keys, each a file, under the secret name the node config's connection names, or under the
+# environment variable's name for a connection that names its key by one; the watcher never reads its own environment.
+# A connection whose key is not given is not opened. Use a vendor account of the watcher's own: a keyed vendor allows one live
 # connection an account, so the trading server's key would end the trading server's connection.
 # [quotes.keys]
 # massive_api_key = "data/massive.key"

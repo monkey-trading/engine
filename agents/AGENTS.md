@@ -1440,7 +1440,7 @@ an index: load only the rule whose hint matches the current action.
   until two hours past its deadline, a start refused on a challenger account that is `[prove]`'s
   (`watch/availability/`); with `[quotes]` (#1697, `watch/quotes/`) it checks every venue quote the log holds: it opens
   the connections the release's node config (`quotes.node_config`) names with the node's own feed code, keyless for the
-  crypto venues and with its own vendor keys (`[quotes.keys]`, by the node config's secret names) for the rest, each
+  crypto venues and with its own vendor keys (`[quotes.keys]`, by the node config's secret names or environment variables' names, its own environment never read) for the rest, each
   feeding a private V23 engine listing the config's genesis markets and the copy's later listings, listed afresh from
   each market's newest listing at the current time when it refuses a relisting or a futures market's front has rolled
   off (`recorder/sequencer.rs`), the feeds sending
@@ -1458,14 +1458,16 @@ an index: load only the rule whose hint matches the current action.
   fails checking nothing and three in a row paging Warning `watch_quote_rules_unread`; a quote outside, a suspect,
   keeps its asset class, is judged again from its record and history when the current rule set changes, and is checked
   again on the venue's published history through `engine vote`'s adapters once the agreed block passes the window by
-  `PUBLICATION_MARGIN_MS`, at most one history a venue a poll, the venues read at once under one 60 s deadline, the one
-  tried longest ago first (`checker/history.rs`); a suspect is covered only by a checkpoint whose seq, root and
+  `PUBLICATION_MARGIN_MS`, each read a task beside the polls, one in flight a venue, for up to 10 minutes, the
+  never-tried furthest outside first and then the one tried longest ago, its verdict taken at collection
+  (`checker/history.rs`), no suspect ended under a class the current copy no longer gives (`Checker::decided`); a
+  suspect is covered only by a checkpoint whose seq, root and
   command prefix the watcher's judge found matching its copy (`Fields::Unauthenticated` counting), the judge's
   agreements and the postings it holds but has not agreed (`unagreed`, `Verdict::Missing` included, never covering)
   kept in `judged.json`, written within the judge's poll before `state.json`, for at most a day, one past its window
   dropped once no kept suspect it holds remains (`quotes/judged.rs`, `judge.rs`); the suspects keyed by the quote's
   name and capped at 64 a market and source and 10,000 in all, a suspect further outside the record displacing the
-  nearest one no challenge stands for, the rest counted unchecked and paged as Warning `watch_quotes_dropped`
+  nearest one neither confirmed by both checks nor protected by a challenge, ranked to a trillionth of the nearer end, the rest counted unchecked and paged as Warning `watch_quotes_dropped`
   (`checker/suspects.rs`), the never-tried furthest outside read first,
   each one's course in `quotes.json`, written only on a change, and a suspect let go once any checkpoint the store
   holds over it settles; a rule set that moves a suspect's window or tolerance, or a checked copy that gives its
@@ -1479,7 +1481,9 @@ an index: load only the rule whose hint matches the current action.
   before the send and nothing sent where either changed, the vote's challenge count saved before the broadcast so a
   restart or an unbroadcast send that lost the challenge looks for it 64 ids a poll from a saved cursor, sending
   nothing until it reaches the vote's count (`checker/send.rs`), at most one challenge's
-  transactions a poll and none while another challenge of the checkpoint is open, a send whose landing is not read
+  transactions a poll, none while one it sent is unresolved (no two at one nonce), and none while another challenge
+  of the checkpoint is open, a broadcast the providers refuse (`BroadcastRefused`) paging the refusal with their
+  reasons, a send whose landing is not read
   counted and waited for ten minutes, a mined revert (`account::Reverted`) counting nothing, followed while open once
   the chain shows it, ended by a vote that resolves or closes it (its id kept), and challenged again only if a
   reorganisation undoes it; Warning `watch_quote_challenge_refused` by market and source while the chain would refuse
