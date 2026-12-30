@@ -3354,9 +3354,9 @@ outside both ranges.
   unchecked.
 - A watcher checks only the quotes logged after it starts, and only those from sources it records.
 - A watcher reads the current rule set again just before it sends a challenge. A new rule set that
-  lands after that read, and before the challenge lands, still judges the challenge. The watcher
-  waits up to a minute for the challenge to land. Every new rule set passes the timelock's delay
-  first, so it is public days before it applies.
+  lands after that read, and before the challenge lands, still judges the challenge. A challenge
+  can land some time after it is sent. Every new rule set passes the timelock's delay first, so it
+  is public days before it applies.
 - The stake that votes decides, and a quorum must take part. At launch, the owner's stake share
   decides these votes.
 - Commit and reveal hide each answer until the reveal. They do not stop a staker from selling its

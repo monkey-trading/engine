@@ -733,10 +733,10 @@ in the window. When the quote lies more than the tolerance outside that range, t
 it again on the venue's published history, as `engine vote` reads it. The second check runs five
 minutes after the window ends, once the venue has published that history.
 
-A poll reads at most one history from each venue, and reads the venues at once. It waits at most
-60 seconds for them all, which is long enough for the longest read that a venue's pace allows. On
-each venue, the quote whose history was tried longest ago goes first. A venue whose history fails
-therefore holds back no other venue's quotes.
+A poll reads at most one history from each venue. Each venue's history is read at the request rate
+that the venue allows, such as 100 requests a minute for Massive. The poll reads the venues at once,
+so a venue whose history fails holds back no other venue's quotes. It waits at most 60 seconds for
+them all, which is long enough for the longest read that a venue's request rate allows.
 
 A quote outside both ranges is false. The watcher logs `the logged quote is false` for it, and
 pages `watch_quote_false` for its market and source. When the config has a `[quotes.challenger]`
@@ -764,18 +764,19 @@ The second check makes a false challenge less likely, but it cannot make a chall
   counts when its root and prefix match.
 - The watcher keeps each checkpoint that its check has agreed in `<data_dir>/judged.json`. The file
   also keeps each checkpoint that the check has not agreed, whether its root differs or its
-  commands have not reached the copy. Only an agreed one covers a quote, but any of them lets a
-  quote go once it is past its window.
-- The watcher keeps a checkpoint in `judged.json` for at most a day. It drops one past its window
-  sooner, once no kept quote that it holds remains. It writes the file before it records that its
+  commands have not reached the copy. Only an agreed checkpoint covers a quote. Any of them lets a
+  quote go once the checkpoint is past its challenge window.
+- The watcher keeps a checkpoint in `judged.json` for at most a day. The watcher drops a checkpoint
+  past its window sooner, once the checkpoint holds no kept quote. It writes the file before it records that its
   walk of the chain has passed the checkpoint. A quote found false after its checkpoint left the
   chain's recent events can therefore still be challenged in it.
 - Just before it sends a challenge, the watcher reads the current rule set and the covering
   checkpoint again at the latest block. If either has changed since the quote was judged, it sends
   nothing, and judges the quote again at the next poll.
 - The watcher sends at most one challenge in each poll. Before it sends one, it writes down how many
-  challenges the vote holds. After a restart that lost the challenge, it looks for it among the
-  next 64, and sends no second one.
+  challenges the vote holds. The watcher may restart before it records whether its challenge
+  landed. It then looks for the challenge among those that the vote opened after that count, and
+  sends no second one.
 - A challenge whose landing cannot be read is counted as sent. The watcher then waits ten minutes
   for it to show on chain before it challenges another quote in the same checkpoint. Quotes in other
   checkpoints are still challenged.
@@ -811,6 +812,10 @@ The second check makes a false challenge less likely, but it cannot make a chall
 - A quote whose window holds no book in the watcher's record is counted as unchecked, and raises
   nothing. The quotes of a connection that was down are counted in this way, and so are the quotes
   older than the record.
+- The record holds only the books that the watcher read within a window. A quiet venue's book is
+  dated again at each answered ping for five seconds after it was read, and no longer. A quote in a
+  window that a venue sent no update in therefore counts as unchecked. The venue published nothing
+  in that window either, so a vote could not judge such a quote.
 - The record keeps each book at its exact time for ten minutes. For an older quote, it keeps each
   second's lowest and highest mid, and uses only the seconds that lie wholly inside the window. That
   range is narrower, so more of those quotes go on to the history check. Such a quote adds nothing to
