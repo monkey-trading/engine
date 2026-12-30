@@ -99,9 +99,10 @@ requirements.
 - **Stand for election as an operator.** An operator registers a candidacy with a self-bond in
   staked MONKEY, an admin key and a release that the timelock approves. Stakers then delegate to the
   candidates. [Standing as an operator candidate](../ops/runbooks/operator-candidate.md) gives the
-  steps, and [Elections and daily turns](security-model.md#elections-and-daily-turns) states what an
-  election guarantees. At launch, the timelock that approves a candidate's release is in the launch
-  operator's hands.
+  steps. [Elections and daily turns](security-model.md#elections-and-daily-turns) states what an
+  election guarantees.
+
+  At launch, the timelock that approves a candidate's release is in the launch operator's hands.
 - **Run a watcher.** A watcher holds none of the operator's keys. It replays the published log and
   checks each checkpoint, and it can submit a proof of a fault and claim a reward.
   [Running a watcher](../ops/runbooks/watcher.md) gives the requirements, the configuration and the
