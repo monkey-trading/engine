@@ -612,6 +612,9 @@ while the latest reading is more than 60 seconds old. It also signs nothing whil
 than `time.max_drift` from that reading. Its answers then go out without `X-Engine-Signature` or
 `X-Engine-Signature-PQ`, and its signed stream connections close.
 
+The exception is a connection with `heads=1` on a server that holds a daily operator turn. It stays
+open, as the stream section describes.
+
 Some answers are produced before the signing step and are never signed:
 
 - a 429 from the per-client rate limit;
@@ -777,12 +780,14 @@ A web page may call the API only from an origin that `api.allowed_origins` lists
 release.
 
 An answer to a request from a listed origin carries `Access-Control-Allow-Origin` with that origin
-and `Vary: Origin`, including on refusals. A listed origin may read `Retry-After` and the four
-`X-Engine-*` headers.
+and `Vary: Origin`, including on refusals. A listed origin may read `Retry-After` and these
+`X-Engine-*` headers: `X-Engine-Signature`, `X-Engine-Signature-PQ`, `X-Engine-Time`, `X-Engine-Seq`,
+`X-Engine-Challenge`, and the version 2 headers `X-Engine-Version`, `X-Engine-Epoch`, `X-Engine-Turn`,
+`X-Engine-Position`, `X-Engine-History-Seq` and `X-Engine-Prefix`.
 
 A preflight `OPTIONS` request to any `/v1` route from a listed origin is answered with 204. The
-answer allows the methods `GET`, `POST`, `DELETE` and `OPTIONS` and the headers `Content-Type` and
-`X-Engine-Challenge`, with a cache time of 600 seconds. A preflight counts against the client's rate
+answer allows the methods `GET`, `POST`, `DELETE` and `OPTIONS` and the headers `Content-Type`,
+`X-Engine-Challenge` and `X-Engine-Version`, with a cache time of 600 seconds. A preflight counts against the client's rate
 like any other request.
 
 Browsers do not apply these rules to WebSockets, so the stream checks the origin itself. A stream
@@ -1898,7 +1903,7 @@ that paid it. The engine lists a ladder with `binary_listed` for each strike.
 | `underlyings[].volatility` | The operator's volatility level. The list after this table gives its fields. Absent until a level is set. |
 | `underlyings[].vol_range` | The least and most that a new level may be now, `min_bps` and `max_bps`. They are the underlying's limits, narrowed by its steps over the last minute and the last hour. Absent while no terms or listed series name a model of the underlying. |
 | `underlyings[].expiries` | Each listed expiry, with its `kind` (`daily` or `weekly`), `expiry_ms`, `cutoff_ms`, from which nothing trades, and the settlement window's `settlement_window_start_ms` and `settlement_window_ms`. |
-| `expiries[].strikes` | Each strike's `market`, `symbol` and `strike`, and its `yes` and `no` prices, each with `bid`, `ask` and `mid` in US dollars. `tradable` says whether it trades now. When it does not, `reason` is `past_cutoff`, `no_level`, `stale_level`, `no_index`, `no_quote` or `reduce_only`. `reduce_only` means that the strike or its underlying accepts no new risk, by its own flag, every market's flag or a restriction. Only a sale of what is held then trades, and the prices are still shown. Prices are absent while the strike has no quote. `capacity` gives the whole contracts that a buy of `yes`, and of `no`, may still take under the caps. It is absent while the strike accepts no buy. |
+| `underlyings[].expiries[].strikes` | Each strike's `market`, `symbol` and `strike`, and its `yes` and `no` prices, each with `bid`, `ask` and `mid` in US dollars. `tradable` says whether it trades now. When it does not, `reason` is `past_cutoff`, `no_level`, `stale_level`, `no_index`, `no_quote` or `reduce_only`. `reduce_only` means that the strike or its underlying accepts no new risk, by its own flag, every market's flag or a restriction. Only a sale of what is held then trades, and the prices are still shown. Prices are absent while the strike has no quote. `capacity` gives the whole contracts that a buy of `yes`, and of `no`, may still take under the caps. It is absent while the strike accepts no buy. |
 
 `underlyings[].volatility` holds these fields:
 
@@ -1964,7 +1969,7 @@ with one of these reasons:
 | `sub_account_index` | The index is not the owner's next, which the rejection gives as `expected`. |
 | `too_many_sub_accounts` | The owner already has 10. |
 | `not_credited` | The owner has never been credited. |
-| `sub_account_refused` | The account is itself a sub-account. |
+| `sub_account_refused` | The owner is itself a sub-account, or the new address would make one. The server refuses a sub-account owner with 403 before the log, so a logged rejection is the second case. |
 | `sub_accounts_unavailable` | No sub-account factory is recorded. |
 | `access` | Screening rejected the owner, or the owner has not declared. |
 
@@ -1976,8 +1981,9 @@ account or its sub-accounts. The amount must be at least 1 USDC and at most the 
 `withdrawable`. A transfer therefore never moves a deposit that the chain has not finalised, nor the
 margin that the source's positions need.
 
-The server refuses a destination that is not another account of the source's owner with 400 before
-the request reaches the log. The answer is `funds_transferred` for the source and `funds_received`
+Before the request reaches the log, the server refuses a transfer that a session key signs with 401
+`invalid signature`. It refuses a destination that is not another account of the source's owner
+with 400. The answer is `funds_transferred` for the source and `funds_received`
 for the destination, or `transfer_rejected` with one of these reasons:
 
 | Reason | Meaning |
@@ -1986,7 +1992,6 @@ for the destination, or `transfer_rejected` with one of these reasons:
 | `below_minimum_transfer` | The amount is less than 1 USDC. |
 | `invalid_amount` | The amount is zero, negative or too large. |
 | `transfer_target` | The destination is the source, or an account of another owner. |
-| `session_key_scope` | A session key signed the request. |
 | `access` | Screening rejected the owner, or the owner has not declared. |
 
 ## Funding an account
@@ -2083,8 +2088,8 @@ pays it once the challenge window of the checkpoint it proves against has passed
 minutes at launch, counted from the checkpoint's posting.
 
 Withdrawals and distribution claims against checkpoints younger than a day share a cap. At launch
-the cap is a tenth of the vault's USDC per rolling 24 hours, and each payment counts against it for
-24 to 25 hours. A payment past the cap waits until its checkpoint is a day old.
+the cap is a tenth of the vault's USDC plus the payments that already count against the cap, over a
+rolling 24 hours. Each payment counts against it for 24 to 25 hours. A payment past the cap waits until its checkpoint is a day old.
 
 The vault rejects an early payment with `ChallengeWindowOpen(seq, payableFrom)`. It rejects a
 payment past the cap with `YoungCheckpointCapReached(seq, uncappedFrom)`. Each error names the time
@@ -2113,7 +2118,6 @@ produces `withdrawal_rejected` with one of these reasons:
 | `invalid_amount` | The amount is zero, negative or too large. |
 | `payout_unavailable` | The server cannot pay withdrawals, because its custody has no payout path. |
 | `session_key_scope` | A session key signed the request. |
-| `sub_account_refused` | The account is a sub-account, whose cash leaves through its owner's main account. |
 | `access` | Screening rejected the account. |
 
 The server refuses a withdrawal signed for a sub-account before it reaches the log, with 403
@@ -2447,7 +2451,10 @@ each payment, with the staking period that paid it.
 
 Senior notes lend USDC to the house for a coupon. A holding is a claim in USD that grows by the
 coupon, raised by the holder's volume-tier boost. The house's junior equity is its net asset value
-less the notes' value. A holding takes losses only once the junior equity is gone, and then in
+less the notes' value.
+
+Neither the notes' value nor the junior equity counts a deposit of the house's own that the chain
+has not finalised. A holding takes losses only once the junior equity is gone, and then in
 proportion. Notes earn no MONKEY and no share of the house's profit. They are not margin collateral,
 so an account's `equity` leaves them out.
 
@@ -2565,22 +2572,28 @@ The house is the engine's own account, which takes the other side of every trade
 ### The house
 
 `GET /v1/house` returns the house's `cash`, `nav` and `gross_exposure` after the last command. It
-also returns figures from the server's periodic scans of every account:
+also returns these figures from the server's periodic scans of every account:
 
 - `open_interest`, the value of every client position, long and short;
 - `open_positions`;
-- `unrealised`, the house's result at the current prices;
-- `volume` over the last 24 hours, from `volume_since_ms`;
-- `markets`, each market's `long`, `short` and `net` client value with position counts, its
-  `unrealised` and its `volume`.
+- `markets`, each market's `long`, `short` and `net` client value with position counts.
 
 These figures come from the latest scan, which is at most `api.stats_light_interval` old, and which
-`seq` and `snapshot_ms` date.
+`seq` and `snapshot_ms` date. They are `null` until the first scan.
+
+Two other figures do not come from a scan:
+
+- `unrealised`, the house's result at the current prices, which the server reads from the engine as
+  its net asset value less its cash after the last command. Each market's `unrealised` is its result
+  at that market's mark;
+- `volume` over the last 24 hours, from `volume_since_ms`, which the server sums from the recorded
+  hourly series. The window starts no earlier than the record does. Each market's `volume` is its
+  own.
 
 `open_margin` is the sum of every account's close-out requirement. While the parameters name offset
 groups, each account counts its portfolio requirement. `open_margin` comes from the latest full
 scan, which is at most `api.stats_interval` old, and which `margin_seq` and `margin_snapshot_ms`
-date. The scan figures are `null` until the first scan.
+date. It is `null` until the first full scan.
 
 `GET /v1/house/positions?market=<id>` returns one market's client positions as aggregates that name
 no account, as of the latest full scan, which `seq` and `snapshot_ms` date. `market` is required.
@@ -3151,8 +3164,9 @@ moved, and at most once every `api.quote_interval`, 100 milliseconds by default.
 ```
 
 `ask` is what a buy pays and `bid` what a sell receives, each a list of steps by size. An order
-takes the price of the first step whose `qty` is at least its own. That price is the average price
-for an order of the step's whole size. There is a step at the top of each spread band that the
+takes the price of the first step whose `qty` is at least its own. That price is the worst of two
+things: the average price for an order of the step's whole size, and the same for each step before
+it. It therefore holds for any smaller order. There is a step at the top of each spread band that the
 account would reach, and a last step at the largest order that the account can open.
 
 In a knock-out market the quote is the trader's. `ask` is the price of a buy, and `bid` is the price
