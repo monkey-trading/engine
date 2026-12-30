@@ -84,7 +84,8 @@ fn a_later_command_expires_what_earlier_stages_of_its_update_wrote() {
     }
 }
 
-/// A batch of commands with no account events costs one durable commit, not one for each command.
+/// A batch of new commands with no account events costs one durable commit, not one for each command. Commands that
+/// the head already covers are skipped, so a batch of only those commits nothing.
 #[test]
 fn a_batch_without_account_events_is_one_durable_commit() {
     let (mut index, _) = fixture("batch-one-commit", 1_000);
@@ -129,8 +130,8 @@ fn an_owners_update_of_three_events_in_five_commands_is_one_stage() {
     assert_eq!(stages, 0, "{stages} private stages");
 }
 
-/// A gap in the seqs or a reversed timestamp anywhere in a batch rejects the whole batch and leaves the head
-/// unchanged.
+/// A gap in the seqs or a reversed timestamp among a batch's new commands rejects the whole batch and leaves the head
+/// unchanged. Commands that the head already covers are skipped before these checks.
 #[test]
 fn a_bad_command_anywhere_in_a_batch_leaves_the_head_unchanged() {
     for bad in [command(3, 3, None), command(2, 0, None)] {

@@ -107,11 +107,11 @@ fn ingest_rate_on_a_recorded_log() {
 /// Measures indexing and collection against the index's size, on a recorded log that `HISTORY_BENCH_LOG` specifies.
 /// The benchmark is run by hand.
 ///
-/// `HISTORY_SCALE_STORE` is the path of the store. `HISTORY_SCALE_HEAD`, when set, is the path of a file that holds
-/// a head that this benchmark saved, or a history-head certificate. The benchmark then resumes the store at that
-/// head. Otherwise, the benchmark creates a new store at `HISTORY_SCALE_STORE`. Creating the store fails when the file
-/// already exists. The benchmark then grows the store from the log's command after the store's last seq, in two
-/// phases:
+/// `HISTORY_SCALE_STORE` is the path of the store. `HISTORY_SCALE_HEAD`, when set, is the path of a file that holds a
+/// head that this benchmark saved, or a history-head certificate. The benchmark then resumes the store at that head.
+/// Otherwise, the benchmark creates a new store at `HISTORY_SCALE_STORE`. Creating the store fails when the file
+/// already exists. The benchmark then grows the store from the log's command after the store's last seq. A new store
+/// has no last seq, so the benchmark starts at the log's seq 0. The growth runs in two phases:
 ///
 /// - It indexes in updates of `HISTORY_SCALE_GROW_BATCH` commands, by default `INDEX_BATCH`, and reports in steps. A
 ///   step ends after the first update that brings the step's commands to `HISTORY_SCALE_STEP` or more, 20,480 by
@@ -134,19 +134,20 @@ fn ingest_rate_on_a_recorded_log() {
 ///
 /// These variables shape the run:
 ///
-/// - `HISTORY_SCALE_PASSES`, 1 by default, is the number of passes in the combined log, counted from seq 0. A value
-///   of 0 gives one pass. Each pass's seqs and timestamps are moved past the previous pass's, so a short recording
-///   can feed a long run. A resumed run starts at the pass that holds the store's next seq. It reads nothing when
-///   that pass is past the last one.
+/// - `HISTORY_SCALE_PASSES`, 1 by default, is the number of passes in the combined log, counted from seq 0. A value of
+///   0 gives one pass. Each pass's seqs and timestamps are moved past the previous pass's, so a short recording can
+///   feed a long run. A resumed run starts at the pass that holds the store's next seq. It indexes nothing when that pass
+///   is past the last one. Every run first reads the whole log once, to count its commands and the span of their
+///   timestamps.
 /// - `HISTORY_SCALE_RETENTION_MS` sets a new store's retention, by default the dev config's. An event expires once the
 ///   newest indexed timestamp is more than the retention past the event's. A value of 0 or less panics when the
 ///   benchmark creates a new store.
 /// - `HISTORY_SCALE_CACHE_INTERVAL_MS`, 300,000 milliseconds by default, sets the windows in which the benchmark pins
-///   the head. The pins stand in for those of a node's recovery caches, but their schedule is the benchmark's own.
-///   Each window starts at a whole multiple of the interval, counted from timestamp 0. After each update, the
-///   benchmark pins the head when the update's last timestamp falls in a later window than the newest pin's. The first
-///   update of the run pins the head whatever its timestamp. A value
-///   of 0 panics at the second update, unless `HISTORY_SCALE_CACHE_RETAIN` is 0.
+///   the head. The pins stand in for those of a node's recovery caches, but their schedule is the benchmark's own. Each
+///   window starts at a whole multiple of the interval, counted from timestamp 0. After each update, the benchmark pins
+///   the head when the update's last timestamp falls in a later window than the newest pin's. The first update of the
+///   run pins the head whatever its timestamp. A value of 0 panics at the second update, unless
+///   `HISTORY_SCALE_CACHE_RETAIN` is 0.
 /// - `HISTORY_SCALE_CACHE_RETAIN`, 2 by default, is how many of the newest pins the benchmark holds. Collection retires
 ///   only versions older than the oldest pin. A value of 0 pins nothing.
 /// - `HISTORY_SCALE_FREE_SHARE` asks collection to keep one in that many of the file's pages free for later writes.
@@ -175,11 +176,11 @@ fn ingest_rate_on_a_recorded_log() {
 /// - the number of rollover updates and the longest of their times, in milliseconds.
 ///
 /// A step or probe that made no collection prints 0 for the receipts still queued, for the head proof's time, and for
-/// the longest call and run.
+/// the longest collection call and the longest run of calls after one update.
 ///
-/// It also saves the head beside the store, at the store's path with its extension replaced by `head.json`. When
-/// `HISTORY_SCALE_BREAKDOWN` is set, it prints at the end each table's and index's pages and bytes, and the values and
-/// nodes by kind.
+/// After each step and each probe, the benchmark also saves the head beside the store, at the store's path with its
+/// extension replaced by `head.json`. When `HISTORY_SCALE_BREAKDOWN` is set, the benchmark prints at the end of the run
+/// each table's and index's pages and bytes, and the values and nodes by kind.
 #[test]
 #[ignore = "indexing and collection against the index's size, by hand"]
 fn ingest_and_collection_at_scale() {
@@ -296,8 +297,8 @@ fn ingest_and_collection_at_scale() {
 
 /// Returns the index of the store at `path`, resumed at the head in the file `head`. The file holds a head this
 /// benchmark saved, or a history-head certificate whose statement holds the head. The store's versions after that head
-/// are discarded. Panics when any step fails: opening the store, reading the head, discarding the later versions or
-/// resuming at the head.
+/// are discarded. Panics when any step fails: opening the store, enabling its writes, reading the head, discarding the
+/// later versions or resuming at the head.
 fn resumed(path: &Path, head: &Path) -> Index {
     let store = Store::open_existing(path).expect("the store");
     store.enable_writes().expect("the store takes writes");

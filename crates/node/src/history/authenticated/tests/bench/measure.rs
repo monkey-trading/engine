@@ -132,7 +132,7 @@ impl Rollover {
 
 impl Step {
     /// Prints the step's figures under `label`, for `index` and its store at `path`, over `wall` seconds. Panics when
-    /// the file's page counts cannot be read.
+    /// the file's free-page count or page size cannot be read.
     pub fn print(&self, label: &str, index: &Index, path: &Path, written: &Written, wall: f64) {
         let per_command = |secs: f64| secs * 1e6 / self.commands as f64;
         let per = |n: u64| n as f64 / self.commands as f64;
@@ -225,7 +225,8 @@ impl Written {
         }
     }
 
-    /// Returns the number of the file's bytes on its free list. Panics when the file's page counts cannot be read.
+    /// Returns the number of the file's bytes on its free list. Panics when the file's free-page count or page size
+    /// cannot be read.
     pub fn free_bytes(&self) -> u64 {
         let pragma = |name: &str| self.conn.pragma_query_value(None, name, |row| row.get::<_, i64>(0)).expect(name);
         (pragma("freelist_count") * pragma("page_size")) as u64

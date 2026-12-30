@@ -1,4 +1,4 @@
-//! These tests check that list and queue headers are stored as fixed-width fields, and that each decodes only from
+//! This test checks that list and queue headers are stored as fixed-width fields, and that each decodes only from
 //! exactly its stored bytes.
 
 use super::*;
