@@ -1797,10 +1797,10 @@ jobs:
       - name: Check the prose of the pages held to the standard
         run: python3 -I scripts/check-prose.py
 
-  # Builds the protocol papers twice, through the action the release's build also uses, and fails if the two builds
-  # differ by a byte. The second build runs from another checkout, at a path with a space in it, and in another time
-  # zone. Each build fetches the TeX files it reads into a cache of its own. The run's artifacts keep both builds'
-  # PDFs.
+  # Tests the papers build's input checks, then builds the protocol papers twice, through the action the release's
+  # build also uses. It fails if the two builds differ by a byte. The second build runs from another checkout, at a
+  # path with a space in it, and in another time zone. Each build fetches the TeX files it reads into a cache of its
+  # own. The run's artifacts store both builds' PDFs.
   papers:
     needs: changes
     if: needs.changes.outputs.papers == 'true'
@@ -1814,6 +1814,8 @@ jobs:
         with:
           persist-credentials: false
           path: elsewhere/engine copy
+      - name: Test the papers build's input checks
+        run: ./scripts/build-papers-test.sh
       - uses: ./.github/actions/build-papers
         with:
           artifact: papers-first

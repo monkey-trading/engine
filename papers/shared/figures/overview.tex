@@ -10,5 +10,5 @@
   \draw[flow] (clients) -- node[above] {instructions} (server);
   \draw[flow] (server) -- node[above] {records} (log);
   \draw[flow] (server) -- node[left] {checkpoints} (vault);
-  \draw[flow] (log) -- (anyone);
+  \draw[flow] (log) -- node[right] {replay} (anyone);
 \end{tikzpicture}

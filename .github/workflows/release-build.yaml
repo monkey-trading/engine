@@ -2,10 +2,10 @@ name: Release build
 
 # Builds and checks a release's files, and publishes nothing: release.yaml calls it for a tag and for a
 # dry run, and CI calls it as a dry run on a pull request or merge group in its `release` area. It
-# builds four things twice each, on separate runners, through the same actions CI's own builds use: the production
-# image, the browser verifier, the replay dispute's guest with the prover image that holds it, and the protocol papers.
-# It fails if any pair differs by a byte. It then writes the configurations, release.toml and the release notes into the `release`
-# artifact. release.toml pins the guest's program hash and the prover image's digest.
+# builds four things twice each, on separate runners, through the same actions that CI's own builds use. The four are:
+# the production image, the browser verifier, the replay dispute's guest with the prover image that holds it, and the
+# protocol papers. It fails if any pair differs by a byte. It then writes the configurations, release.toml and the
+# release notes into the `release` artifact. release.toml pins the guest's program hash and the prover image's digest.
 #
 # With `tag`, the commit must be the tag's, of `main`, with a passing ci.yaml run that ran every job
 # (a push to main, the nightly run or a manual run), and the configurations must carry no marker. A
@@ -226,8 +226,8 @@ jobs:
           set -euo pipefail
           files=out/release/files
           mkdir -p "$files"
-          # Each build's files, as its own SHA256SUMS lists them; the verifier's, the guest's and the papers' sums keep
-          # their own names.
+          # The loop copies each build's files, as its own SHA256SUMS lists them. The verifier's, the guest's and the
+          # papers' SHA256SUMS files are then copied under names of their own.
           for build in image wasm-verifier guest papers; do
             dir="out/release-$build-first"
             (cd "$dir" && sha256sum -c SHA256SUMS)

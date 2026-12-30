@@ -111,7 +111,7 @@ each pull_request "prose" ops/runbooks/alerts.md ops/runbooks/README.md
 # A change to the protocol papers' sources, their lock or their build script runs the papers' build. A change to their
 # README runs only the prose check.
 each pull_request "papers" papers/whitepaper/whitepaper.tex papers/shared/references.bib papers/bundle.lock \
-  scripts/build-papers.sh
+  scripts/build-papers.sh scripts/check-papers-bundle.sh scripts/build-papers-test.sh
 case_ pull_request "prose" papers/README.md
 case_ pull_request "prose $node_input" ops/runbooks/deploy-and-rollback.md
 case_ pull_request "$every" crates/node/tests/fixtures/README.md

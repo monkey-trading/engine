@@ -432,8 +432,9 @@ differ, reject the release.**
 A build of the browser verifier from the tag on another x86_64 Linux machine, with
 `scripts/build-wasm-verifier.sh`, must produce `engine-verify.SHA256SUMS`.
 
-A build of the protocol papers from the tag on such a machine, with `scripts/build-papers.sh`, must
-produce `papers.SHA256SUMS`.
+In a checkout of the tag, `scripts/build-papers.sh <dir>` must write a `<dir>/SHA256SUMS` with the
+same lines as the release's `papers.SHA256SUMS`. `<dir>` is a new output directory, and
+`diff <dir>/SHA256SUMS papers.SHA256SUMS` prints nothing when the builds match.
 
 A build of the guest from the tag on such a machine, with `scripts/build-guest.sh`, must produce the
 same `engine-guest`. `engine-guest program` must then print the hash in `engine-guest.program`. In a

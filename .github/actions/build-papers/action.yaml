@@ -1,8 +1,8 @@
 name: Build the protocol papers
 description: >-
-  Builds the protocol papers from the checkout at `path` with scripts/build-papers.sh, which pins its TeX engine and
-  the TeX files it reads, into out/papers under that checkout, with SHA256SUMS over the PDFs, and uploads them as an
-  artifact. CI and the release build them the same way.
+  Builds the protocol papers from the checkout at `path` with scripts/build-papers.sh. The script pins its TeX engine
+  and every TeX file it reads. It writes the PDFs and their SHA256SUMS into out/papers under that checkout. The action
+  then uploads that directory as an artifact. CI and the release build the papers in the same way.
 inputs:
   artifact:
     description: The name of the artifact that holds the PDFs.
