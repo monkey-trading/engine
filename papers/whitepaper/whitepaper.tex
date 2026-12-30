@@ -5,7 +5,7 @@
 
 \title{monkeytrading: a verifiable market for contracts for difference}
 \author{William Stanley Jevons}
-\date{Draft 2, December 2026}
+\date{Draft 8, December 2026}
 
 \begin{document}
 \maketitle
@@ -13,17 +13,19 @@
 \begin{abstract}
 A retail broker that takes the other side of its clients' trades sets the prices they trade at, decides when their
 positions are closed out, and holds their funds. Its clients cannot check any of these decisions. monkeytrading is a
-market for contracts for difference in which the house is still the counterparty, but every decision is reproducible
-by anyone. A deterministic engine runs the market's rules inside an AMD SEV-SNP enclave. The enclave publishes every
+market for contracts for difference in which the house is still the counterparty, but every decision is reproducible by
+anyone. A deterministic engine runs the market's rules inside an AMD SEV-SNP enclave. The enclave publishes every
 instruction it processes, together with its effects, and signs a Merkle root of the whole state at each checkpoint.
-Clients' USDC sits in a vault contract on Arbitrum One, which pays a withdrawal only against a checkpoint that has
-passed a 60-minute challenge window. Payments against checkpoints younger than a day are capped at 10\% of the
-vault's USDC in any 24 hours. Watchers replay the public log, and a watcher who finds two conflicting signed
-statements proves the fault on chain and is paid from the operator's bond. Once rotation is turned on, operators take daily
-turns among a staked set. Anyone can start an exit 14 days after the posting of the last checkpoint that passed its challenge window. This paper describes the system model and
-its trust assumptions, the architecture, the trading mechanism with its launch values, and the attacks the design
-defends against with their residual bounds. It reports the latency, recovery, proving and gas measurements recorded
-so far, and the studies that set each parameter.
+Clients' USDC sits in a vault contract on Arbitrum One. The vault pays a withdrawal only against a checkpoint that has
+passed a 60-minute challenge window. Payments against checkpoints younger than a day can take at most 10\% of what the
+vault would hold without them, over a rolling day. Watchers replay the public log. A watcher who finds two conflicting
+signed statements proves the fault on chain. The watcher is paid from the bond of the operator whose turn it was, when
+that operator has posted one. An operator that commits a proof against itself first recovers its own bond. Once rotation
+is turned on, operators take daily turns among a staked set. Anyone can start an exit 14 days after the posting of the
+last checkpoint that passed its challenge window. This paper describes the system model and its trust assumptions, the
+architecture, and the trading mechanism with its launch values. It catalogues the attacks the design defends against,
+with their residual risks and the limits that apply at launch. It reports the latency, recovery, proving and gas
+measurements recorded so far, and the studies that set each parameter.
 \end{abstract}
 
 \input{sections/introduction}

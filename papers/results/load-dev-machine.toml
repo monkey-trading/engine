@@ -1,4 +1,4 @@
-# The node load scenario at full scale on a development machine, run once on 19 November 2026.
+# The trading server's load scenario at full scale on a development machine, run once on 19 November 2026.
 #
 # The machine is an Apple M5 Pro with 15 cores, running macOS, with the dev build profile. The trading server ran on the
 # launch book of 100,000 accounts, holding 431,524 positions and 797,201 resting orders, with 2,000 traders behind 100

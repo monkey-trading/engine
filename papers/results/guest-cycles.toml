@@ -2,22 +2,28 @@
 # `guest/budget/table.txt`. Each run's statement matched the one the engine computes natively.
 #
 # The capped state is the guest budget's largest state: 256 listed markets and the 2,000 binary option strikes that the
-# engine lists at most, 2,256 listed markets in all. The smaller states are about an eighth, a quarter and a half of it.
-# The budget is 250 million cycles a unit. The machine, the commit and the date are not recorded for these runs, and
+# engine lists at most, 2,256 listed markets in all. `guest/README.md` describes its inputs: `fixed`, `families` and
+# `active` run on the capped state, and `kinds` on the launch book of 100,000 accounts on 34 markets. The budget is
+# 250 million cycles a unit. The machine, the commit and the date are not recorded for these runs, and
 # `scripts/guest-budget.sh` writes and runs the inputs. Cycles are in millions.
 
-[launch_book]
+# The `fixed`, `active` and `families` inputs on the capped state.
+[capped_state]
 fixed_tick_mcycles = 221
 active_unit_no_list_mcycles = "210 to 1,130"
 active_unit_family_list_mcycles = "2,500 to 3,700"
 families_tick_mcycles = 4150
-period_close_first_allocation_unit_mcycles = 27.5
-period_close_last_unit_mcycles = 25.3
 
 # The begin unit of a `Tick` and of a price command at each state size, after the change that decodes the market
-# schedules once. Each list gives the states of 285, 568, 1,136 and 2,256 listed markets in that order.
-[capped_state]
+# schedules once. The smaller states are about an eighth, a quarter and a half of the capped state. Each list gives
+# the states of 285, 568, 1,136 and 2,256 listed markets in that order.
+[capped_state.begin_unit]
 listed_markets = [285, 568, 1136, 2256]
-begin_unit_tick_mcycles = [240, 481, 979, 1970]
-begin_unit_price_mcycles = [230, 454, 909, 1837]
+tick_mcycles = [240, 481, 979, 1970]
+price_mcycles = [230, 454, 909, 1837]
 timeline_unit_tick_mcycles_at_2256_markets = 1447
+
+# The `kinds` input for the end of an emission period, on the launch book.
+[launch_book.period_close]
+first_allocation_unit_mcycles = 27.5
+last_unit_mcycles = 25.3

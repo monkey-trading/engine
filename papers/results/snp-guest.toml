@@ -49,7 +49,8 @@ emission_period_close_ms = 669
 split_2_for_1_ex_open_ms = 1496
 portfolio_closeout_step_shares_group_ms = 7143
 
-# The node load scenario at ten times launch flow, with the load generator inside the guest beside the trading server.
+# The trading server's load scenario at ten times launch flow, with the load generator inside the guest beside the
+# trading server.
 # The bars are an order-to-fill time of 5, 25 and 100 ms at the 50th, 99th and 99.9th percentiles, a price-to-timestamp
 # time of 1, 10 and 50 ms, a stream lag of 100 ms at the 99th percentile, and a busy share of 0.5.
 [load_test.guest_8_vcpus]

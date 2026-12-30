@@ -2,15 +2,15 @@
 \label{sec:security}
 
 This section catalogues the attacks on the system. For each attack, it names the attacker, the defence, the
-assumption the defence rests on, and the residual bound that remains. The catalogue draws on the security
+assumption the defence rests on, and the residual risk that remains. The catalogue draws on the security
 model~\citep{src-security-model}, the security policy~\citep{src-security-policy}, the rogue-operator
-study~\citep{study-rogue-operator} and the watcher study~\citep{study-watchers}. Several residual bounds come from
+study~\citep{study-rogue-operator} and the watcher study~\citep{study-watchers}. Several residual risks come from
 models rather than measurements, and the text says which. The studies model a launch vault of \$75.9~million.
 
 \subsection{Attack catalogue}
 \label{sec:attacks}
 
-Table~\ref{tab:attacks} summarizes the catalogue. The paragraphs after it give each entry's detail.
+Table~\ref{tab:attacks} summarises the catalogue. The paragraphs after it give each entry's detail.
 
 \begin{table}[ht]
   \centering
@@ -19,21 +19,26 @@ Table~\ref{tab:attacks} summarizes the catalogue. The paragraphs after it give e
     \toprule
     Attack & Attacker & Defence & Rests on & Residual \\
     \midrule
-    False checkpoint & Operator, key thief & Window, cap, watchers, guardian & \ref{as:watcher}, \ref{as:chain} & Cap; see gap \\
-    Equivocation & Host, member & Fault proof strikes the epoch & \ref{as:crypto}, \ref{as:watcher} & None once proven \\
+    False checkpoint & Operator, key thief & Window, cap, watchers, guardian &
+      \ref{as:chain}, \ref{as:watcher}, \ref{as:governance} & Cap; see gaps \\
+    Equivocation & Host, member & Fault proof strikes the epoch &
+      \ref{as:crypto}, \ref{as:watcher} & No reward without a bond \\
     Log rollback & Host & Posted log heads & \ref{as:chain} & One posting interval \\
-    Withholding the log & Operator, host & Availability challenge & \ref{as:chain}, \ref{as:watcher} & 2-hour deadline \\
-    Price manipulation & Source, signer & Median, divergence, price vote & \ref{as:prices} & Skew within tolerance \\
+    Withholding the log & Operator, host & Availability challenge &
+      \ref{as:chain}, \ref{as:watcher} & 2-hour deadline \\
+    Price manipulation & Source, operator & Median, divergence, price vote & \ref{as:prices} & Skew within tolerance \\
     Front-running & Operator, host & TLS ends in the enclave & \ref{as:hardware} & Hardware alone \\
-    Censorship & Operator & Daily turns, request expiry & \ref{as:governance} & One turn \\
+    Censorship & Operator & Request expiry; daily turns once rotation is on &
+      \ref{as:governance} & No limit at launch \\
     Denial of service & Client & Connection and rate limits & --- & Volumetric attacks \\
-    Enclave compromise & Host & Window, cap, watchers & \ref{as:watcher} & Confidentiality lost \\
-    Key compromise & Thief & Bounds, notices, strikes & \ref{as:governance} & Payments halted \\
-    Governance capture & Multisig, majority & Timelock, exit, bounds & \ref{as:governance} & One entity at launch \\
+    Enclave compromise & Host & Window, cap, watchers, guardian &
+      \ref{as:watcher}, \ref{as:governance} & Confidentiality lost \\
+    Key compromise & Thief & Limits, notices, strikes & \ref{as:governance} & Payments halted \\
+    Governance capture & Multisig, majority & Timelock, limits & \ref{as:governance} & One entity at launch \\
     Bond griefing & Capital holder & Doubling bonds & --- & Holds of hours \\
     Stale inputs & Operator & Input proof & \ref{as:watcher} & 12-hour lag \\
     Withdrawal theft & Any & Settled root, nonce, hybrid signature & \ref{as:crypto} & Needs a false root \\
-    Exit and mass exit & Any & Permissionless exit & \ref{as:usdc} & Issuer freeze \\
+    Exit and mass exit & Any & Permissionless exit & \ref{as:watcher}, \ref{as:usdc} & Issuer freeze \\
     Time manipulation & Host, chain & Secure TSC, Roughtime & \ref{as:time}, \ref{as:chain} & $\pm$0.75\% rate \\
     Quantum adversary & Future attacker & Hybrid signatures and KEMs & \ref{as:crypto} & ECDSA-only parts \\
     \bottomrule
@@ -43,119 +48,172 @@ Table~\ref{tab:attacks} summarizes the catalogue. The paragraphs after it give e
 \end{table}
 
 \paragraph{False checkpoint.} An operator, a thief of the signing key or a compromised enclave could sign a checkpoint
-whose root credits the attacker, then withdraw against it. The vault pays nothing during the 60-minute window, and
-payments against young checkpoints share the cap of 10\% of the vault's USDC in any 24 hours. The guardian can pause
-withdrawals or retire the key. The watcher study models two independent watchers, each on its own host and three RPC
-providers, and finds that they miss a false checkpoint in 3 of 2,000,000 simulated attacks at the 60-minute window.
-Timed to an outage of a single watcher, an attack takes the whole cap, \$7.6~million at 10\% of the modelled
-vault~\citep{study-watchers}. \emph{Gap:} the vault does not yet name the replay dispute game. A false root over the
-true history contradicts no signed artefact, so no fault proof strikes it, and within the window only the guardian
-stops it from paying~\citep{src-security-model}.
+whose root credits the attacker, then withdraw against it. The vault pays nothing during the 60-minute window. In the
+checkpoint's first day, payments against it and other young checkpoints can take at most 10\% of what the vault would
+hold without them, over a rolling day. A checkpoint a day old pays without the cap. The guardian can pause withdrawals
+or retire the key.
+
+The watcher study models two independent watchers, each on its own host and three RPC providers, and each with a
+market-data path of its own. At the 60-minute window, they miss a false checkpoint in 3 of 2,000,000 simulated proof or
+replay attacks, and in 4 of 2,000,000 price attacks~\citep{study-watchers}. With a single watcher, an attack timed to
+that watcher's outage takes the whole cap, \$7.6~million at 10\% of the modelled vault.
+
+\emph{Gaps:} the replay dispute game is not yet on the vault's list of dispute contracts. A false root over the true
+history contradicts no signed artefact, so no fault proof strikes it. Within the window, and until the checkpoint is a
+day old, only the guardian stops it from paying (assumption~\ref{as:governance})~\citep{src-security-model}. At launch,
+the watchers of the 31 vendor-priced markets also share the trading server's own vendor, Massive or Alpaca. A price
+attack timed to either vendor's outage outlasts the window in 13.7\% of the study's runs, and takes the whole cap at the
+99.9th percentile~\citep{study-watchers}. A price challenge also needs the venue to have published reference data for
+the window. When it has none, honest voters answer inconclusive, and the challenge releases its hold without a
+strike~\citep{src-node, study-watchers}. The study counts a challenge that lands within the window as stopping the
+attack. Its price figures therefore overstate the protection for a quote whose venue published no reference data.
 
 \paragraph{Equivocation.} A host running two copies of the sealed keys, a member restored from an old copy of its log,
 or a key thief could show different clients different histories. FaultProof accepts any two conflicting artefacts of
 one epoch at one sequence number, and a strike invalidates the epoch's unsettled checkpoints. Each checkpoint also
-names its parent, which the store checks. The defence needs the second artefact to exist and to reach a watcher, which
-is why clients can ask for answers that name their history. \emph{Gaps:} a member can prove its own fault first and
-recover its self-bond, and the first operator has no self-bond, so its faults pay a prover nothing.
+names its parent, which the store checks. The defence needs the second artefact to exist and to reach a watcher.
+Clients can therefore ask for answers that name their history. \emph{Gaps:} a member can prove its own fault first
+and recover its self-bond. The first operator has no self-bond, so its faults pay a prover nothing.
 
-\paragraph{Log rollback.} A host could cut the log back and restart the server, or hold a write and decide after the
-fact whether a batch happened. After 5 seconds on an unsynced batch, the server stops taking requests. A restart
-refuses a log that lacks the posted head. A cut therefore passes unnoticed only if it falls within about one posting
-interval, plus the time to include a post on chain: about an hour by default, and about 70 seconds during an
-operator's turn~\citep{src-security-model}. \emph{Gap:} the server does not compare the replies clients hold with a
-restarted log, although a client's signed answer still proves the fault.
+\paragraph{Log rollback.} A host could cut the log back and restart the server. It could also hold a write, and decide
+after the fact whether a batch happened. After 5 seconds on an unsynced batch, the server stops taking requests. A
+restart rejects a log that lacks the posted head. A cut therefore passes unnoticed only if it falls within about one
+posting interval, plus the time to include a post on chain. That is about an hour by default, and about 70 seconds
+during an operator's turn~\citep{src-security-model}. \emph{Gap:} the server does not compare the replies clients hold
+with a restarted log, although a client's signed answer still proves the fault.
 
 \paragraph{Withholding the log.} An operator could publish checkpoints but withhold the commands behind them. Anyone
-may challenge one range of at most 1,000 commands or 1 MiB with a bond of 5,000~USDC, an interim value. The operator
-must publish the range on chain within 2 hours, at a cost of about 16.6 million gas for 1,000 commands, under one
-dollar at Arbitrum One's measured prices~\citep{study-watchers}. A missed deadline strikes the epoch and pays the
-member's self-bond to the challenger. \emph{Gap:} an honest outage can miss the deadline. The contract accepts a
-publication from anyone, but only the operator's own trading server answers a challenge.
+may challenge one range of commands, with a bond of 5,000~USDC, an interim value. A range ends at the command that
+takes it to 1,000 commands or 1 MiB. That command stays whole, and an instruction can take up to 16 MiB, so one range
+can exceed 1 MiB~\citep{src-node, src-security-model}. The range must
+then be published on chain within 2 hours. Publishing 1,000 commands costs about 16.6 million gas, under one dollar at
+Arbitrum One's measured prices~\citep{study-watchers}. A missed deadline strikes the epoch and pays the member's
+self-bond to the challenger. \emph{Gap:} an honest outage can miss the deadline. The contract accepts a publication
+from anyone, but only the operator's own trading server answers a challenge.
 
 \paragraph{Price manipulation.} A lying source, or an operator writing its own quotes, could move a market's price.
-Only venues reached over TLS that ends in the enclave can set a price, and only from a source the listing names. A
-stalled crypto venue, Coinbase or Kraken, moves the index at most about 13~bps before the market loses its price. A staker vote can
-overturn a logged quote that differs from the venue's trades by more than 15~bps for crypto, or 5 to 10~bps for other
-classes, within 30 seconds either side~\citep{src-deployment}. \emph{Residual:} a skew inside the tolerance passes
-every vote. The watcher study estimates that such a skew takes about \$40~million a day from crypto client fills at
-launch flow~\citep{src-security-model}. The 31 markets with one source have no cross-check. Massive alone prices the foreign-exchange,
-index and commodity markets, and Alpaca alone prices the US shares. \emph{Gaps:} watchers do
-not open price challenges, and no contract tests a sustained skew over a window of fills.
+Only venues reached over TLS that ends in the enclave can set a price, and only from a source that the listing names. A
+stalled crypto venue, Coinbase or Kraken, moves the index at most about 13~bps before the market loses its price.
+
+A staker vote can overturn a logged quote that differs from the venue's trades by more than its class's tolerance,
+within 30 seconds either side. The tolerance is 15~bps for crypto and 5 to 10~bps for the other
+classes~\citep{src-deployment}. \emph{Residual:} a skew inside the tolerance passes every vote. The watcher study
+estimates what such a skew takes a day at launch flow~\citep{src-security-model}:
+\begin{itemize}
+  \item about \$40~million from crypto client fills;
+  \item about \$5.3~million from the index, commodity and equity classes' client fills;
+  \item up to \$114~million in crypto and \$13.6~million in the index markets from the signing key's own round
+    trips. Once the house's loss trigger raises the spread, crypto's round trips take about \$23.2~million a day.
+\end{itemize}
+
+The 31 markets with one source have no cross-check. Massive alone prices the
+foreign-exchange, index and commodity markets, and Alpaca alone prices the US shares. \emph{Gaps:} watchers do not
+open price challenges, and no contract tests a sustained skew over a window of fills.
 
 \paragraph{Front-running, delay and reordering.} An operator who could read orders could trade ahead of them. TLS ends
-inside the enclave, so the host sees only network addresses, and prices are aged on the enclave's monotonic clock.
-Every fill pays a spread, and a reversed trade at one price within 5 seconds scores nothing. Under the launch rules,
-the loss-rate trigger study puts what an operator's attacks take at \$289{,}000 a day on target flow, against an
-honest share of \$386{,}000~\citep{study-loss-rate}. \emph{Gap:} fair ordering rests on assumption~\ref{as:hardware}
-alone.
+inside the enclave, so the host sees only network addresses. Prices are aged on the enclave's monotonic clock. Every
+fill except a guaranteed stop's pays a spread, and a reversed trade at one price within 5 seconds scores nothing. On
+ordinary days and target flow, the loss-rate trigger study puts what an operator's attacks take at \$289{,}000 a day,
+against an honest share of \$386{,}000~\citep{study-loss-rate}. On a stress day like the one the study replays, paired
+positions opened in advance keep \$10.4~million. \emph{Gap:} fair ordering rests on assumption~\ref{as:hardware} alone.
 
-\paragraph{Censorship.} An operator could refuse an account's requests. An honest enclave cannot single out an
-account, requests expire after 5 minutes, and a censoring operator holds office for one daily turn. The rogue-operator
-study finds that censoring requests to close for 10 seconds loses the operator money on
-average~\citep{study-rogue-operator}. \emph{Gaps:} there is no forced inclusion, and fault proofs do not catch
-censorship. A refusal that the API answers before the log leaves no public record.
+\paragraph{Censorship.} An operator could reject an account's requests. An honest enclave cannot single out an account,
+and requests expire after 5 minutes. Once rotation is on, a censoring operator holds office for one daily turn. The
+rogue-operator study finds that holding requests to close for 10 seconds gains the operator nothing on average beyond
+skimming them at arrival. It takes \$18{,}000 a day less, with an interval of $-\$46{,}000$ to
+\$10{,}000~\citep{study-rogue-operator}. \emph{Residual:} at launch, rotation is off and one operator runs the market,
+so nothing in the protocol ends its office (assumption~\ref{as:governance}). \emph{Gaps:} there is no forced inclusion,
+and fault proofs do not catch censorship. A rejection that the API answers before the log leaves no public record.
 
 \paragraph{Denial of service.} A client could exhaust the server's connections or its screening capacity. The server
 allows 32 connections per IP address and 512 in all, and 50 requests a second per address. Each command is capped at
-16~MiB, and each collection in the state at about four times its launch size. A command that would exceed $2^{32}$
-units is rejected, and sequencing continues. \emph{Residual:} 16 addresses can hold all 512 connections, and volumetric
-attacks are out of scope~\citep{src-security-policy}.
+16~MiB. Each collection that the parameters, a listing or a command carries is capped at about four times its largest
+launch size. Collections with an entry for each account or deposit have no such cap, though each entry's size is
+limited~\citep{src-engine}. A command that reaches the dispute horizon of $2^{32}$ units is deferred, or
+rejected~\citep{src-security-model}. After most rejections, sequencing goes on. \emph{Residual:} 16 addresses can hold
+all 512 connections, and volumetric attacks are out of scope~\citep{src-security-policy}.
+
+Before its own work, a command catches up on the rollovers, weekend closures and corporate actions that fell due since
+the command before it. A few commands leave the catch-up to the next command, such as a protocol activation, the record
+of an operator's turn and the resumption after a rollback. Each of the events caught up is a boundary, and its work runs
+until the next boundary begins. The server also sends a tick on a timer, a command that moves the engine's time forward
+and catches up. At the start of each boundary after the first, a catch-up may keep a restore point, a saved state from
+which the next tick can continue it.
+
+When a command reaches the horizon, the outcome depends on its catch-up~\citep{src-security-model}:
+\begin{itemize}
+  \item when the catch-up kept a restore point, the command is deferred at the latest one;
+  \item when it kept none, and the command reached the horizon inside the first boundary or after beginning a second,
+    the command is rejected naming its first boundary;
+  \item any other command is rejected without naming a boundary.
+\end{itemize}
+A rejection that names a boundary, or any rejected tick, stops the server until a release raises the horizon, since
+every later command would meet the same work first. With rotation on, that stall passes to every member in turn.
 
 \paragraph{Enclave compromise.} A host with a hardware exploit, or someone able to forge AMD's keys, would break
-assumption~\ref{as:hardware}. Sealed keys are bound to the chip, the measurement, the policy and the firmware, and a
-verifier checks the attestation against the release's processor model and firmware floor. A stolen key cannot take
-funds beyond the cap without escaping every watcher. \emph{Residual:} confidentiality and fair ordering are lost.
+assumption~\ref{as:hardware}. Sealed keys are bound to the chip, the measurement, the policy and the firmware. A
+verifier checks the attestation against the release's processor model and firmware floor. A stolen key then meets
+the window, the cap and the guardian, as a false checkpoint does. \emph{Residual:} confidentiality and fair ordering
+are lost.
 
-\paragraph{Key compromise.} A thief of the operator's admin key can change parameters only within the engine's
-bounds, after a 7-day notice. The close-out level, for example, stays within 50\% of its launch value, and a key
-rotation takes 7 days. A thief of the enclave's signing key can halt payments by forcing a strike. No standby key that
-a struck epoch vouched for can be promoted. The launch's first epoch vouches for every member's standby key, so a
-strike of that epoch leaves no member to promote. Payments then wait for the timelock's 3-day
-delay~\citep{src-security-model}.
+\paragraph{Key compromise.} A thief of the operator's admin key can change parameters only within the engine's limits.
+Most changes wait for a 7-day notice. The close-out level, for example, stays within 50\% of its launch value, and a key
+rotation takes 7 days. Some changes apply at once: lowering the binary options' caps, setting a market to reduce-only,
+and a stress floor of at most level 1, which lapses after 72 hours~\citep{src-engine}. A thief of the enclave's signing
+key can halt payments by forcing a strike. No standby key that a struck epoch vouched for can be promoted. The launch's
+first epoch vouches for every member's standby key, so a strike of that epoch leaves no member to promote. Payments then
+wait until the timelock installs a new enclave, which takes at least its 3-day delay~\citep{src-security-model}.
 
-\paragraph{Governance capture.} The multisig acts through a 3-day timelock, shorter than the 14-day exit period, so
-clients can leave before a hostile change takes effect. The guardian can pause for at most 7 days. The engine bounds
-every voted change, and the window and cap are fixed at deployment. \emph{Residual:} while rotation is off, the
-timelock can install any signing key, and at launch one entity controls the operators, the multisig and the deciding
-stake (assumption~\ref{as:governance}).
+\paragraph{Governance capture.} The multisig acts through a 3-day timelock, and the guardian can pause for at most 7
+days. The engine limits every voted change, and the window and cap are fixed at deployment. The vault requires its
+exit period, 14 days, to be longer than the timelock's delay. Governance can therefore install a new signing key before
+anyone can start an exit, and the exit offers no way to leave before a hostile change takes effect. Ordinary
+withdrawals stay open meanwhile, unless the guardian pauses them. \emph{Residual:} while rotation is off, the timelock
+can install any signing key. At launch, one entity controls the operators, the multisig and the deciding stake
+(assumption~\ref{as:governance}).
 
 \paragraph{Bond griefing.} Anyone with capital can open challenges that hold checkpoints. A price challenge holds for
-24 hours. Each lost or inconclusive challenge doubles its kind's bond, up to 8 times the base. With the interim bonds,
+24 hours. Each lost or inconclusive challenge sets its kind's bond to twice the bond it was posted at, up to 8 times
+the base, unless the current bond is already higher. With the interim bonds,
 \$1~million of bonds holds withdrawals for 189 hours, and \$10~million for 1,269 hours~\citep{study-watchers}. The
 design accepts that a griefer can make honest payments wait.
 
 \paragraph{Stale or missing inputs.} An operator could credit a deposit the vault never took, or leave out a stake or a
-vote. Each checkpoint commits the count and running hash of the events from six source contracts, and InputProof
-strikes a checkpoint that contradicts a source, falls below an earlier count, or omits an event older than 12 hours,
-an interim lag. \emph{Gap:} the starting counts are trusted as the RPC quorum read them.
+vote. Each checkpoint commits the count and running hash of the events from six source contracts. InputProof strikes a
+checkpoint that contradicts a source, falls below an earlier count, or omits an event older than 12 hours, an interim
+lag. \emph{Gap:} the starting counts are trusted as the RPC quorum read them.
 
-\paragraph{Withdrawal theft and double payment.} A withdrawal needs the current key pair's authorization with both
+\paragraph{Withdrawal theft and double payment.} A withdrawal needs the current key pair's authorisation with both
 signatures, an unused nonce, an approval proven in a settled root, and room in the cap. The vault spends the nonce
 before it transfers. Theft therefore needs a false root, the first entry of this catalogue.
 
 \paragraph{Exit and mass exit.} The exit needs no operator and ignores pauses. Claims prove against the latest settled
-root and are paid pro rata. \emph{Residual:} the issuer of USDC can freeze every payout, the exit's included
+root. The vault first sets aside the refunds it owes and the principal of the deposits that screening holds permanently.
+Client claims are paid from what remains, in full when it covers them and pro rata otherwise. Unpaid distributions are
+paid the same way from what is left. A claim's proof needs a copy of the log, from the public archive or from an honest
+watcher (assumption~\ref{as:watcher}). \emph{Residual:} the issuer of USDC can freeze every payout, including the exit's
 (assumption~\ref{as:usdc}).
 
 \paragraph{Time manipulation.} With Secure TSC, the host cannot scale the guest's counter. The clock follows a majority
 of three Roughtime servers, and a drift past 15 seconds halts sequencing. \emph{Residual:} the host can steer the
-clock's rate by about 0.75\%, and Arbitrum's sequencer can set block times up to an hour ahead, which would end a
-challenge window early~\citep{src-security-model}.
+clock's rate by about 0.75\%. Arbitrum's sequencer can set block times up to an hour ahead, which would end a challenge
+window early~\citep{src-security-model}.
 
 \subsection{Post-quantum signatures}
 \label{sec:pq}
 
 The design pairs each classical signature that protects funds with a post-quantum one. Checkpoints, withdrawal
-authorizations, admin commands, signed answers and the log heads that bind an epoch carry both ECDSA and
+authorisations, admin commands, signed answers and the log heads that bind an epoch carry both ECDSA and
 ML-DSA-65~\citep{fips-204}. TLS offers X25519MLKEM768 first, and key handovers use HPKE with
 X-Wing~\citep{rfc-9180, xwing-2024}.
 
 Some parts remain classical. Clients' wallet signatures and Ethereum accounts, the multisig, AMD's attestation chain
-(ECDSA over P-384 under an RSA-4096 root), Roughtime and web certificates have no post-quantum half. Inside the log, a
-command seal and a stream frame are ECDSA alone until the next post-quantum seal or chain point covers them. A forged
-seal of that kind can force a strike, but pays its prover nothing. The on-chain ML-DSA-65 verifier, the Rust ML-DSA
-library and the X-Wing libraries have not been audited~\citep{src-security-model}.
+(ECDSA over P-384 under an RSA-4096 root), Roughtime and web certificates have no post-quantum half. Every key handover
+rests on the classical attestation, together with an ECDSA signature by a standby key or the admin key. A quantum
+attacker that forged both would receive the enclave's keys, including its ML-DSA-65 key~\citep{src-security-model}.
+Inside the log, a command seal and a stream frame are ECDSA alone until the next post-quantum seal or chain point covers
+them. A forged seal of that kind can force a strike, but pays its prover nothing. The on-chain ML-DSA-65 verifier, the
+Rust ML-DSA library and the X-Wing libraries have not been audited~\citep{src-security-model}.
 
 \subsection{Disputes, step proofs and on-chain verification}
 \label{sec:disputes}
@@ -171,8 +229,8 @@ challenges from any copy are built. It must answer these questions.
     reads?
   \item What does the SP1 guest~\citep{sp1} prove, and how does the release record bind a checkpoint to its guest's
     program hash?
-  \item How does the on-chain verifier check a compressed SP1 proof in 69 transactions, with no trusted setup, and
-    what does a session cost in gas and time?
+  \item How does the on-chain verifier check a compressed SP1 proof over several transactions, 69 for the fixture
+    proof, with no trusted setup? What does a session cost in gas and time?
   \item Can every step be proven within the 6-hour proof window? Which steps cannot be proven today, such as
     custody-changing steps and some activations, and what holds a checkpoint while such a step is disputed?
   \item How do appeals of burned bonds and the answering of availability challenges from any copy change the outcome
@@ -187,16 +245,22 @@ challenges from any copy are built. It must answer these questions.
 The following limits apply at launch. Each is a property of the system as built, not a future risk.
 
 \begin{enumerate}
-  \item The vault does not name the replay dispute game, and no prover runs. Within the window, only the guardian stops
-    a false root over the true history.
+  \item The replay dispute game is not on the vault's list of dispute contracts, and no prover runs. Until a false root
+    over the true history is a day old, only the guardian stops it from paying.
   \item Fair ordering and the confidentiality of orders rest on SEV-SNP alone.
-  \item Thirty-one of the 34 markets price from a single source, with no cross-check.
-  \item A price skew inside the vote's tolerance passes every vote, and watchers open no price challenges.
+  \item Thirty-one of the 34 markets price from a single source, with no cross-check. Their watchers share the trading
+    server's vendor, Massive or Alpaca, so a price attack timed to either vendor's outage can take the whole cap.
+  \item A price skew inside the vote's tolerance passes every vote, and watchers open no price challenges. A quote
+    whose venue published no reference data for the window cannot be struck.
   \item A member can prove its own fault first and recover its self-bond. The first operator has no self-bond.
-  \item There is no forced inclusion, and censorship is bounded only by the daily turn.
-  \item A stolen signing key can halt payments, for 3 days if the first epoch is struck.
-  \item A false checkpoint is caught only if a watcher holds a copy of the log, reads the chain through an honest
-    majority of providers, and pays the gas of a strike of at least 18 million gas.
-  \item The issuer of USDC can freeze the vault, the exit's payouts included.
+  \item There is no forced inclusion. While rotation is off, nothing in the protocol limits an operator's censorship.
+  \item A stolen signing key can halt payments. When the first epoch is struck, payments wait at least the
+    timelock's 3-day delay.
+  \item A false checkpoint is caught only if a watcher holds a copy of the log and reads the chain through an honest
+    majority of providers. A strike's transaction needs a gas limit of at least 18 million gas, although it uses
+    less.
+  \item A command rejected at the dispute horizon naming its catch-up's first boundary, or any rejected tick, stops the
+    trading server until a release raises the horizon.
+  \item The issuer of USDC can freeze the vault, including the exit's payouts.
   \item At launch, one entity runs every operator, controls the multisig and holds the stake that decides votes.
 \end{enumerate}

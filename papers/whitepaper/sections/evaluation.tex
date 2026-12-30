@@ -7,11 +7,11 @@ and session keys. Where a budget exists but no measurement has been recorded, th
 
 \subsection{Latency}
 
-The launch bar sets, at ten times the expected launch flow, an order-to-fill time of 5~ms at the median, 25~ms at the
-99th percentile and 100~ms at the 99.9th. It sets a price-to-timestamp time of 1, 10 and 50~ms at those percentiles,
-a stream lag of at most 100~ms at the 99th percentile to 256 subscribers, and a sequencer busy share of at most
-half~\citep{src-node}. Any single command, including events that touch every account, must take at most 500~ms.
-Table~\ref{tab:latency} sets the bar beside the recorded runs.
+The launch bar applies at ten times the expected launch flow. It sets an order-to-fill time of 5~ms at the median,
+25~ms at the 99th percentile and 100~ms at the 99.9th. It sets a price-to-timestamp time of 1, 10 and 50~ms at those
+percentiles. The 99th percentile of the stream's lag must be at most 100~ms to 256 subscribers, and the sequencer must
+be busy at most half the time~\citep{src-node}. Any single command, including an event that touches every account,
+must take at most 500~ms. Table~\ref{tab:latency} sets the bar beside the recorded runs.
 
 \begin{table}[ht]
   \centering
@@ -21,26 +21,32 @@ Table~\ref{tab:latency} sets the bar beside the recorded runs.
     Measure (p50 / p99 / p999) & Bar & Development machine & SEV-SNP guest \\
     \midrule
     Order to fill, ms & 5 / 25 / 100 & 6.9 / 19.7 / 31.9 & 14.1 / 67.6 / 398 \\
-    Price to timestamp, ms & 1 / 10 / 50 & --- & 0.78 / 5.0 / 22.0 \\
-    Stream lag p99, ms & 100 & --- & 56 \\
+    Price to timestamp, ms & 1 / 10 / 50 & 0.20 / 2.4 / 8.8 & 0.78 / 5.0 / 22.0 \\
+    Stream lag p99, ms & 100 & 18 & 56 \\
     Sequencer busy share & 0.5 & 0.13 & 0.51 \\
     \bottomrule
   \end{tabular}
-  \caption{The node load scenario at ten times launch flow. The development machine is an Apple M5 Pro with 15
-    cores~\citep{results-load}. The SEV-SNP guest has 8 virtual CPUs on an EPYC 8224P host~\citep{results-snp-guest}.}
+  \caption{The trading server's load scenario at ten times launch flow. The development machine is an Apple M5 Pro
+    with 15 cores~\citep{results-load}. The SEV-SNP guest has 8 virtual CPUs on an EPYC 8224P host, and its load
+    generator runs beside the trading server~\citep{results-snp-guest}.}
   \label{tab:latency}
 \end{table}
 
-The development machine meets the bar. The SEV-SNP guest, the machine that production runs on, misses the order-to-fill
-bar at the 99th and 99.9th percentiles. With a different memory allocator, the guest's order-to-fill times fell to
-10.2, 50.1 and 295~ms and its busy share to 0.24, which still misses the bar. In an 8-hour soak at ten times launch
-flow on the guest, every reporting interval failed its latency bars~\citep{results-snp-guest}. Meeting the bar inside the
+The development machine misses the median order-to-fill bar, at 6.9~ms against 5~ms, and meets the others. The
+SEV-SNP guest is the machine that production runs on. It misses all three order-to-fill percentiles, and its busy
+share of 0.51 is just over the bar. With a different memory allocator, the guest's order-to-fill times were 10.2,
+50.1 and 295~ms, and its busy share 0.24. Those times still miss the bar. In an 8-hour soak at ten times launch flow on
+the guest, every reporting interval failed its latency bars~\citep{results-snp-guest}. Meeting the bar inside the
 enclave remains open work.
 
-\paragraph{Single commands.} On the launch-scale book, on a continuous-integration runner, a Bitcoin price with
-72,404 holders took 138~ms at the 99th percentile, and a signed order took 404~$\mu$s. The close-out index then removed
-most of a price's cost. On a local machine, the same price fell from 94~ms to 22~$\mu$s at the 99th percentile, and a round
-of one price in every market fell from 1.52~s to 0.56~ms at the median~\citep{results-launch-book}. Table~\ref{tab:mass} shows the events that touch every holder of a market.
+\paragraph{Single commands.} On the launch-scale book inside the SEV-SNP guest, a price took 0.06~ms at the 99th
+percentile. A signed order that opens a position took 0.32~ms, and a request to close every position took
+0.71~ms~\citep{results-snp-guest}. In a CI run on the launch book, Bitcoin had 72,404 holders. On a loaded local
+machine, a Bitcoin price on that book took 22~$\mu$s at the 99th percentile. A round of one price in every market took
+0.56~ms at the median~\citep{results-launch-book}. A price checks only the accounts it may close out, through an index
+of each account's close-out price range.
+
+Table~\ref{tab:mass} shows the events that touch every holder of a market.
 
 \begin{table}[ht]
   \centering
@@ -55,45 +61,60 @@ of one price in every market fell from 1.52~s to 0.56~ms at the median~\citep{re
     Stress level change & 279 & 758 \\
     Two-for-one split & 737 & 1,579 \\
     Emission period close & 132 & 670 \\
-    Daily rollover & --- & 219 (p99) \\
+    Daily rollover & 262 (p50) & 219 (p99) \\
     \bottomrule
   \end{tabular}
-  \caption{Mass events against the 500~ms bar. The CI column is the faster of two recorded runs~\citep{results-mass-events};
-    the guest ran a static release build with 4 virtual CPUs~\citep{results-snp-guest}.}
+  \caption{Mass events against the 500~ms bar. The CI column is the faster of two recorded runs. Its rollover comes from
+    the launch-book run, which ran with every quote stale, so it is slightly low~\citep{results-mass-events,
+    results-launch-book}. The guest ran a static release build with 4 virtual CPUs~\citep{results-snp-guest}.}
   \label{tab:mass}
 \end{table}
 
-A crash and a split exceed 500~ms on both machines. On the guest, a price waited up to 5.18~s behind a crash. No
-measurement has been recorded for the settlement of a binary expiry at 360,000 holdings, which has a 500~ms budget for
-each settlement step.
+On the CI runner, the two crashes and the split exceed 500~ms. On the guest, every event but the daily rollover
+exceeds it, and a price waited up to 5.18~s behind a crash. No measurement has been recorded for the settlement of a
+binary expiry at 360,000 holdings. The settlement pays at most 50,000 holders a command, so it spreads over several
+commands~\citep{src-engine}.
 
 \subsection{Recovery}
 
-The recovery bars are a full replay of 30 days of log in at most 30 minutes, a restart in at most 2 minutes, and a
-handover switch within 1 second. A day of launch flow at 100,000 accounts is about 9.8 million commands and 5.7~GB of
-log~\citep{results-recovery}.
+The recovery bars set three limits. A full replay of 30 days of log takes at most 30 minutes, and a restart at most
+2 minutes. A handover switch takes at most 1 second. A day of launch flow at 100,000 accounts is about 9.8 million
+commands and 5.7~GB of log~\citep{results-recovery}.
 
 \begin{itemize}
   \item \textbf{Replay rate.} At 100,000 accounts, \texttt{engine replay} replayed launch flow at about 25,100
     commands a second, and ten times launch flow at about 14,600 commands a second~\citep{study-watchers}.
   \item \textbf{Replay in ranges.} On a 15-core machine, an hour of launch flow at 10,000 accounts replayed in 108~s
-    whole, and in 33~s as 8 ranges on 7 jobs, each range starting from a signed daily snapshot~\citep{results-recovery}.
-  \item \textbf{Restarts on the guest.} From a snapshot minutes old, the guest restarted in 53 to 60~s. From a snapshot
-    1 hour 44 minutes old, it replayed 1.96 million commands in 412~s~\citep{results-snp-guest}.
-  \item \textbf{Handover.} In the daily rotation scenario on a CI runner, switches took 88 to 313~ms. The incoming
+    whole. As 8 ranges on 7 jobs, it replayed in 33~s~\citep{results-recovery}. Each range started from a signed
+    snapshot that the benchmark takes every 10 minutes by default, where a trading server takes one a
+    day~\citep{src-node}. The run did not record its spacing.
+  \item \textbf{Restarts on the guest.} From a snapshot minutes old, the guest restarted in 53 to 60~s, within the
+    bar. From a snapshot 1 hour 44 minutes old, it replayed 1.96 million commands in 412~s, past the
+    bar~\citep{results-snp-guest}.
+  \item \textbf{Handover.} In the daily rotation scenario on a CI runner, switches took 88 to 313~ms, within the
+    1-second bar. The incoming
     member's first command, which records that it took the turn, followed the boundary by 1.1 to
     2.3~s~\citep{results-recovery}.
 \end{itemize}
 
-The 30-day bar has no measurement. Projections range from 25 minutes, for a replay in ranges on 20 cores, to 7.9 hours
-for a whole replay on the guest~\citep{src-security-model, results-snp-guest}.
+The 30-day bar has no measurement. The recorded projections differ by machine and method:
+
+\begin{itemize}
+  \item about 25 minutes for a replay in ranges at 100,000 accounts, on 20 cores and 64~GB, and perhaps nearer 40
+    minutes~\citep{results-recovery};
+  \item 7.9 hours for a whole replay on the SEV-SNP guest~\citep{results-snp-guest};
+  \item 14 to 18 hours for \texttt{engine replay}, and 19 to 26 hours for the trading server's recovery, from a run on
+    a shared machine under load~\citep{results-recovery}.
+\end{itemize}
 
 \subsection{Proving cost}
 
 A replay dispute proves one unit of a command in the SP1 zero-knowledge virtual machine~\citep{sp1}. The guest's budget
-is 250 million cycles a unit, with a design target of 125 million, against a 6-hour proof
-window~\citep{src-proving}. Table~\ref{tab:proving} shows the recorded proofs on the SEV-SNP host, an EPYC 8224P with
-24 cores and 93~GiB of memory.
+is 250 million cycles a unit, with a design target of 125 million, against a 6-hour proof window~\citep{src-guest}.
+Table~\ref{tab:proving} shows the proofs that the zkVM study recorded on the SEV-SNP host, an EPYC 8224P with 24
+cores and 93~GiB of memory. The study proved a prototype guest at protocol version V111. That guest applied a whole
+command in one step, and did not prove that its witness held every entry the command read. Its figures are therefore
+not measurements of the current guest, which proves one unit with a complete witness.
 
 \begin{table}[ht]
   \centering
@@ -106,21 +127,24 @@ window~\citep{src-proving}. Table~\ref{tab:proving} shows the recorded proofs on
     Close-out of a 34-market account & 86.1M & 91 min & 38.8 h & 28,295~MiB \\
     \bottomrule
   \end{tabular}
-  \caption{SP1 proofs of single steps on the CPU~\citep{study-zkvm}.}
+  \caption{SP1 proofs of whole commands by the zkVM study's V111 prototype, on the CPU~\citep{study-zkvm}.}
   \label{tab:proving}
 \end{table}
 
-At the measured rate of 12,000 to 16,000 cycles a second, a unit at the full budget would take about 4 to 6 hours. No
-unit near that budget has been proven, and no GPU proving time has been measured~\citep{src-proving}. A step's fixed
-cost is 20 to 22 million cycles, of which decoding its input takes 7 million~\citep{study-zkvm}. The largest state
-the size caps allow lists 256 markets and 2,000 binary option strikes. On that state, the first unit of a price command
-still took 1,837 million cycles, over the budget~\citep{results-guest-cycles}. Bringing every unit within the budget at the caps remains open work.
+At the measured rate of 12,000 to 16,000 cycles a second, a unit at the full budget would take about 4 to 6
+hours~\citep{src-proving}. No unit near that budget has been proven, and no proof's cost on cloud machines has been
+measured. In the prototype, a step's fixed cost was 20 to 22 million cycles, of which decoding its input took 7
+million~\citep{study-zkvm}.
+
+The largest state that the size caps allow lists 256 markets and 2,000 binary option strikes. On that state, the first
+unit of a price command still took 1,837 million cycles, over the budget~\citep{results-guest-cycles}. Bringing every
+unit within the budget at the caps remains open work.
 
 \subsection{Gas}
 
-Table~\ref{tab:gas} gives the gas of the main contract calls, from the repository's gas
-snapshots~\citep{src-contracts}. The figures cover the call's execution, without the base cost of a transaction or its
-calldata.
+Table~\ref{tab:gas} gives the gas that the main contract calls use, from the repository's gas
+snapshots~\citep{src-contracts}. The figures cover each call's execution, without the base cost of a transaction or
+its calldata.
 
 \begin{table}[ht]
   \centering
@@ -130,22 +154,23 @@ calldata.
     Call & Gas \\
     \midrule
     Post a hybrid checkpoint & 1,912,023 \\
-    Withdraw with a hybrid authorization & 1,857,669 \\
-    Verify one ML-DSA-65 signature, costliest input & 1,591,569 \\
+    Withdraw with a hybrid authorisation & 1,857,669 \\
+    Verify one ML-DSA-65 signature, costliest input & 1,570,001 \\
     Post a log head that binds an epoch & 1,943,966 \\
     Post an ordinary log head & 182,739 \\
     Strike with two signed answers & 3,379,659 \\
     Price vote: challenge, commit, reveal, resolve & 738,062 / 304,746 / 106,351 / 242,426 \\
-    Verify one SP1 proof, 69 transactions & about 1.3 billion; at most 22.2 million each \\
+    Verify the fixture SP1 proof, 69 transactions & about 1.3 billion; at most 22.2 million each \\
     \bottomrule
   \end{tabular}
-  \caption{Gas of the main contract calls~\citep{src-contracts}.}
+  \caption{Gas of the main contract calls~\citep{src-contracts}. A larger proof than the SP1 fixture costs more, in a
+    different number of transactions.}
   \label{tab:gas}
 \end{table}
 
-Measured on Arbitrum Sepolia and priced at Arbitrum One's prices, publishing a range of 1,000 commands costs about 16.6
-million gas over 10 transactions, about \$0.48. A hybrid checkpoint costs about \$0.06, or about \$4 a day at one
-checkpoint every 20 minutes~\citep{study-watchers}.
+The watcher study measured publication on Arbitrum Sepolia, and priced it at Arbitrum One's prices. Publishing a range
+of 1,000 commands costs about 16.6 million gas over 10 transactions, about \$0.48. A hybrid checkpoint costs about
+\$0.06, or about \$4 a day at one checkpoint every 20 minutes~\citep{study-watchers}.
 
 \subsection{Calibrations}
 \label{sec:calibrations}
@@ -160,27 +185,28 @@ values it set. A value marked ``proposed'' is not yet confirmed.
     \toprule
     Study & Question & Result \\
     \midrule
-    Benchmark cap~\citep{study-benchmark-cap} & Would a 300~bps daily cap refuse real benchmark rates? &
-      It refuses 185 rates in 50 years, all from one benchmark before June 1988. \\
-    Exposure caps~\citep{study-cap-calibration} & Insolvency risk against refused flow; stress triggers &
+    Benchmark cap~\citep{study-benchmark-cap} & Would a 300~bps daily cap reject real benchmark rates? &
+      It rejects 185 rates in 50 years, all from one benchmark, up to 10 June 1988. \\
+    Exposure caps~\citep{study-cap-calibration} & Insolvency risk against rejected flow; stress triggers &
       Fast-move triggers of 75 and 200~bps over 60~s. \\
-    Close spreads~\citep{study-close-spread} & The highest spread a close may pay &
+    Close spreads~\citep{study-close-spread} & The highest spread that closing a position may pay &
       Ceilings of 17 to 35~bps; 31 of 34 markets at their floor. \\
     Guaranteed stops~\citep{study-guaranteed-stops} & Premiums, distances and caps &
       Premiums of 4.5 to 179~bps; minimum distances of 20 to 750~bps. \\
     Launch caps~\citep{study-launch-caps} & Per-market and total exposure floors &
       \$61~million total floor; level 1 at 80\% utilisation; margin discounts of 5, 10 and 15\%. \\
     Loss-rate trigger~\citep{study-loss-rate} & When the house's loss should raise every spread &
-      Above a zero loss over 24~h; fires in 0.87\% of hours; an attacker takes at most \$2.18~million a day. \\
+      Above a zero loss over 24~h; fires in 0.87\% of hours. While the level is down, an attacker takes at most
+      \$2.18~million a day on average, \$3.18~million at the 95th percentile and \$4.41~million on the worst day. \\
     Senior notes~\citep{study-notes} & The notes' coupon, boosts and notice &
       6\% a year and a 56-day notice; the notes are closed at launch. \\
-    Options~\citep{study-options} & Volatility bounds and binary caps &
-      Binary expiry caps of 1.15\% (daily) and 1.69\% (weekly) of NAV, proposed. \\
+    Options~\citep{study-options} & Volatility limits and binary caps &
+      Binary expiry caps of 1.14 to 1.15\% (daily) and 1.60 to 1.69\% (weekly) of NAV, proposed. \\
     Portfolio margin~\citep{study-portfolio-margin} & Offset groups and floor shares &
-      Three groups; a hedged pair's requirement falls 20 to 26\%. \\
+      Three groups. At volume tier 2, a hedged pair's requirement falls 20 to 26\% on average. \\
     Rogue operator~\citep{study-rogue-operator} & What an operator extracts by delay, reordering, censorship and
-      unpricing & Crypto attacks took \$65.2~million a day under the rules it modelled; the launch's rules cut the
-      take below the honest share. \\
+      unpricing & Crypto attacks took \$65.2~million a day under the rules it modelled. The launch's rules cut the take
+      below the honest share on ordinary days. \\
     Spreads~\citep{study-spreads} & Spread bands, the profit fee, toxicity and tiers &
       Bitcoin's first band at 2~bps to \$2~million; the profit fee curve. \\
     Watchers~\citep{study-watchers} & Window, cap, bonds and tolerances &

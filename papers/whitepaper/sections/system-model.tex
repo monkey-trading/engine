@@ -22,7 +22,7 @@ the deployment inputs~\citep{src-deployment}.
       and gains no claim on it by doing so. \\
     Staker & Stakes MONKEY, the protocol's token, in the staking contract. Stakers share the house's net asset value
       (NAV) above a liquidity floor of \$30.5 million, paid in USDC each day, and vote in elections and price
-      disputes. An unstake waits a cooldown of 28 days. \\
+      disputes. Unstaking waits a cooldown of 28 days. \\
     Candidate and operator & A candidate registers a self-bond of at least 0.1\% of MONKEY's maximum supply and an
       admin key pair. Elections every 14 days adopt a rotation set of up to 25 candidates, whose members take daily
       turns as the operator. At launch, rotation is off and the deployer is the only operator. \\
@@ -81,13 +81,15 @@ Where a statement carries both an ECDSA and an ML-DSA-65 signature, forging it r
 \end{assumption}
 
 \begin{assumption}[Chain]\label{as:chain}
-Arbitrum One includes a valid transaction within the 60-minute challenge window, and its block timestamps stay within
-the bounds its sequencer enforces.
+Arbitrum One's sequencer includes a watcher's valid transaction within the 60-minute challenge window. It also sets
+block times close to real time. Arbitrum's own limits let the sequencer set them up to an hour ahead, which would end
+a window early.
 \end{assumption}
 
 \begin{assumption}[One honest watcher]\label{as:watcher}
-At least one honest watcher holds a copy of the log, reads the chain through a strict majority of honest RPC providers,
-and has the gas and bond to act within the challenge window.
+At least one honest watcher holds a copy of the log and reads the chain through a strict majority of honest RPC
+providers. It has the gas and the bond to act within the challenge window. The log stays available to clients, in
+the public archive or in an honest watcher's copy, so that a client can build an exit claim.
 \end{assumption}
 
 \begin{assumption}[Price sources]\label{as:prices}
@@ -100,8 +102,10 @@ A strict majority of the three Roughtime servers answers honestly.
 \end{assumption}
 
 \begin{assumption}[Governance]\label{as:governance}
-The multisig behind the timelock and the guardian acts within its powers. At launch, one entity runs every operator,
-controls the multisig and holds the stake that decides votes.
+The multisig behind the timelock and the guardian acts within its powers. The replay dispute game is not yet on the
+vault's list of dispute contracts. Until it is, the guardian also pauses withdrawals or retires the key within a day of
+a false root that a watcher reports. At launch, one entity runs every operator, controls the multisig and holds the
+stake that decides votes.
 \end{assumption}
 
 \begin{assumption}[Collateral]\label{as:usdc}
@@ -124,13 +128,14 @@ them could trade ahead of them.
     \midrule
     Trader & The operator's computation of fills, margin and close-outs; the operator's report of its balance; the
       operator's presence, since the exit needs none &
-      \ref{as:hardware} for the confidentiality of orders and fair ordering; \ref{as:watcher} for funds above the cap;
-      \ref{as:prices} for the prices themselves; \ref{as:usdc} \\
+      \ref{as:hardware} for the confidentiality of orders and fair ordering; \ref{as:watcher} and
+      \ref{as:governance} for funds above the cap; \ref{as:watcher} for the exit's copy of the log; \ref{as:prices}
+      for the prices themselves; \ref{as:usdc} \\
     Staker & The operator's report of NAV and of each distribution, which the checkpoint root proves &
       \ref{as:watcher}; \ref{as:governance} while one entity decides votes \\
     Watcher & The operator, the host and any single RPC provider &
       \ref{as:crypto}; \ref{as:chain} to include a proof in time \\
-    Operator & Other operators, whose turns the schedule bounds &
+    Operator & Other operators, whose turns the schedule limits &
       \ref{as:hardware} for its own keys; \ref{as:time} \\
     \bottomrule
   \end{tabular}

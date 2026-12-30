@@ -8,7 +8,8 @@
   \node[component, left=of server] (clients) {Clients};
   \node[component, above=of server] (prices) {Price sources};
   \node[component, right=of server] (log) {Public log\\and archive};
-  \node[component, below=of server, yshift=-2mm, minimum width=40mm] (vault) {Vault and checkpoint store\\on Arbitrum One};
+  \node[component, below=of server, yshift=-2mm, minimum width=40mm] (vault)
+    {Vault and checkpoint store\\on Arbitrum One};
   \node[component, below=of log] (watchers) {Watchers};
   \node[component] at (watchers |- vault) (disputes) {Dispute contracts};
   \draw[flow] (clients) -- node[above] {signed requests} (server);
