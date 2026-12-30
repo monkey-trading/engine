@@ -88,7 +88,8 @@ own form of it:
 3. **The next paragraphs say how the module works.** They give the rules and the mechanism, and define each
    term. Use `# Headings` for separate topics and lists for cases.
 4. **A sentence names the protocol versions the rules apply to,** where that matters, as a plain fact.
-5. **The documentation ends with what the module does not do,** and names the module that does it.
+5. **The documentation ends with what the module does not do,** and names the module that does it. A test
+   module's documentation says what its tests check, and needs no such paragraph.
 
 Most module documentation runs to 10 to 40 lines. Past about 60 lines, it is documenting several modules,
 or it holds operator or client detail that belongs in a runbook or under `docs/`.

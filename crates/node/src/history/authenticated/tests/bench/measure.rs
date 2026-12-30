@@ -32,7 +32,7 @@ pub(super) struct Passes {
 /// market.
 pub(super) struct Rollover(Rows);
 
-/// The time one step of `ingest_and_collection_at_scale` took, and the work it did.
+/// The time that one step or probe of `ingest_and_collection_at_scale` took, and the work it did.
 #[derive(Default)]
 pub(super) struct Step {
     pub commands: usize,
@@ -189,8 +189,8 @@ impl Written {
     }
 
     /// Returns what the versions after `after`, up to and including `upto`, wrote. When `after` is `None`, the count
-    /// starts at the first version. When `upto` is `None`, nothing is counted. It counts the versions' nodes, and each
-    /// value written beside the leaf node that the write gives it at the same version.
+    /// starts at the first version. When `upto` is `None`, nothing is counted. The function counts the versions' nodes,
+    /// and each value written beside the leaf node that the write gives the value at the same version.
     pub fn between(&self, after: Option<u64>, upto: Option<u64>) -> Writes {
         let (after, upto) = (after.map_or(-1, |v| v as i64), upto.map_or(-1, |v| v as i64));
         let (nodes, node_bytes) = self

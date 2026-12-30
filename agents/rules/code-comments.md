@@ -9,8 +9,8 @@ understands on one reading. Brief means saying less, never compressing.
 - Every sentence follows [plain-writing](plain-writing.md).
 - A module's documentation says what the module is responsible for, why it exists, how it works, and what it
   leaves to other modules. A test module's documentation says what its tests check, and needs no closing paragraph
-  on what it leaves to other modules. Where it matters, the documentation also names the protocol versions that its rules
-  apply to.
+  on what it leaves to other modules. Where it matters, the documentation also names the protocol versions that its
+  rules apply to.
 - A function's documentation starts with what it returns or does. One sentence follows for each condition or
   edge case, then the reason when the code cannot show it.
 - A field's documentation says what the value represents, its unit and its special values. A constant's

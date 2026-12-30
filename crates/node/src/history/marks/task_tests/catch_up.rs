@@ -69,8 +69,8 @@ async fn the_catch_up_drops_no_live_sample_while_it_merges_a_large_fold() {
         while_catching_up > run::QUEUE as i64,
         "the task took no more than the queue while merging: {while_catching_up}"
     );
-    // The merge takes as long as the disk needs, so the test waits for the catch-up to end, with a limit only against
-    // a hang.
+    // The merge takes as long as the disk needs, so the test waits for the catch-up to end. The wait stops at `HANG`,
+    // and a catch-up that is still running then fails the test, whether or not it would end.
     let ended = async {
         while !reader.ready() {
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;

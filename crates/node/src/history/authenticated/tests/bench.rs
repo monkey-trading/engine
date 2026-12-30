@@ -20,7 +20,7 @@
 //!
 //! - The owner checks whether collection is due once a turn, after it has indexed the turn's commands.
 //! - After a start, the owner collects in the first turn that ends with a command in the index.
-//! - The owner continues a collection that still progresses after 32 calls in its next turn. The benchmark waits
+//! - In its next turn, the owner continues a collection that still progresses after 32 calls. The benchmark waits
 //!   until another 1,024 commands are indexed.
 //! - The owner collects again when its input ends.
 //! - The owner tries to sign a head once 1,024 commands have been indexed since its last signed head. It also tries
@@ -28,10 +28,11 @@
 //!
 //! The benchmark counts every update as `HISTORY_BENCH_BATCH` commands, even a last update that holds fewer. It prints
 //! the elapsed time and that count after each update that brings the count to at least 10,000 past the count at its
-//! last print. Before the first print, that count is 0. With the defaults and a log of at least 20,000 commands, it
-//! prints after 10,240 commands. It prints again after the last update, with a count of 20,480, although it indexed
-//! 20,000 commands. It prints the head's root at the end. Two builds with the same stage and batch sizes must print the
-//! same root for one log, because those sizes set the store's versions and retirement receipts.
+//! last print. Before the first print, the count at the last print is taken as 0. With the defaults and a log of at
+//! least 20,000 commands, it prints after 10,240 commands. It prints again after the last update, with a count of
+//! 20,480, although it indexed 20,000 commands. It prints the head's root at the end. Two builds with the same stage
+//! and batch sizes must print the same root for one log, because those sizes set the store's versions and retirement
+//! receipts.
 //!
 //! The benchmark derives no rows. It leaves out a rollover's financing rows, which the owner indexes beside the
 //! rollover's events. A log that spans a rollover is therefore indexed faster here than by the owner.
@@ -137,14 +138,15 @@ fn ingest_rate_on_a_recorded_log() {
 ///   can feed a long run. A resumed run starts at the pass that holds the store's next seq. It reads nothing when
 ///   that pass is past the last one.
 /// - `HISTORY_SCALE_RETENTION_MS` sets a new store's retention, by default the dev config's. An event expires once
-///   the newest indexed timestamp is more than the retention past the event's.
+///   the newest indexed timestamp is more than the retention past the event's. A value of 0 or less panics when the
+///   benchmark creates a new store.
 /// - `HISTORY_SCALE_CACHE_INTERVAL_MS`, 300,000 milliseconds by default, sets the windows in which the benchmark pins
 ///   the head. The pins stand in for those of a node's recovery caches, but their schedule is the benchmark's own.
 ///   Each window starts at a whole multiple of the interval, counted from timestamp 0. After each update, the
 ///   benchmark pins the head when the update's last timestamp falls in a later window than the newest pin's. A value
 ///   of 0 panics at the second update, unless `HISTORY_SCALE_CACHE_RETAIN` is 0.
-/// - `HISTORY_SCALE_CACHE_RETAIN`, 2 by default, is how many of the newest pins it holds. Collection retires only
-///   versions older than the oldest pin. A value of 0 pins nothing.
+/// - `HISTORY_SCALE_CACHE_RETAIN`, 2 by default, is how many of the newest pins the benchmark holds. Collection retires
+///   only versions older than the oldest pin. A value of 0 pins nothing.
 /// - `HISTORY_SCALE_FREE_SHARE` asks collection to keep one in that many of the file's pages free for later writes.
 ///   A value of 0 or less keeps no page in reserve. Each collection call reclaims a bounded number of pages, so free
 ///   pages can remain either way. Without the variable, the store's own share applies.
