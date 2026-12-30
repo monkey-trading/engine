@@ -1708,7 +1708,10 @@ Use this procedure once, when all of these hold:
   release that the vault names. That record is the registry's, once the registry deploys one;
 - the step verifier, the contract that verifies the zero-knowledge proof of a step, is deployed;
 - a prover of the release's guest program runs for the trading server's defences and for the
-  watchers. The trading server and the watcher do not prove a step themselves.
+  watchers. A watcher proves on its own machine with `[dispute.prover]`, as
+  [Replay disputes](watcher.md#replay-disputes) describes. The trading server's enclave image holds
+  no prover. No backend proves on another machine for the trading server. The trading server
+  therefore proves no step.
 
 Until then, leave the game unnamed. A game named before all three hold would take challenges that
 no proof can decide. Each challenge would hold payments against its checkpoint, and every later one,
@@ -1771,12 +1774,20 @@ trading server and the watcher read the game's terms and find no challenge.
    - **Other senders.** The relayer must differ from the checkpoint, log-head, seed relay and
      availability relayers, and from the liveness caller. A configuration that reuses one of them
      does not load, nor does one without `[checkpoints]`, `[log_heads]` and `[availability]`.
+   - **The prover.** `[replay_dispute.prover]` sets the release's prover, which proves the last step
+     of each game the trading server defends. It accepts the same fields as the watcher's
+     `[dispute.prover]`. The enclave image holds no `engine-guest`, so a `local` backend proves
+     nothing there.
+   - **Without a prover.** A game of the trading server's that reaches its proof is then decided by
+     the challenger's proof, or ends inconclusive.
    - **Failures.** The trading server pages `replay_defence_failed` when it cannot open or take
      over the reserved defence. It pages `replay_move_failed` when a move fails: the chain refuses
      it twice in a row, it cannot be computed for a quarter of a move's time, or its time passes.
-   - **Losses.** It pages `replay_defence_lost` once for each game that ends against its defence.
-     A start also pages it for a game that ended while the trading server was down, within a week
-     of its challenge.
+   - **A late proof.** The trading server also pages `replay_move_failed` when its proof of a game's
+     last step cannot finish in time.
+   - **A lost game.** The trading server pages `replay_defence_lost` once for each game that ends
+     against its defence. A start also pages it for a game that ended while the trading server was
+     down, within a week of its challenge.
    - **Payment.** A reserved defence that wins is paid the challenger's forfeited bond, less the
      escrow's inconclusive share, which goes to the vault as house capital. It posted no bond, so
      the game owes it nothing back. The bond escrow credits the payment to the relayer, and anyone
@@ -1809,9 +1820,10 @@ trading server and the watcher read the game's terms and find no challenge.
      whose root and command prefix its copy reaches. It takes one of the three open slots, while at
      least half of the first move's time is left. It publishes the instruction that its defence
      opened with when the challenger asks for it.
+   - **The prover.** With `[dispute.prover]`, the watcher proves the last step of each game it plays,
+     on its own machine. [Replay disputes](watcher.md#replay-disputes) says what the machine needs.
    - **The no-proof cost.** A defence whose game ends with no proof forfeits a fifth of its bond, as
-     the challenger does. While no prover runs, that happens to every game a challenger takes to the
-     proof.
+     the challenger does. A watcher without a prover pays it for every game that no one else proves.
    - **The account.** Each challenge and each defence posts the replay bond from the account, at
      most 200,000 USDC. A request for a game's instruction deposits the availability bond from it
      too, at most 40,000 USDC. Fund it with ether for gas, and with 240,000 USDC for each game that

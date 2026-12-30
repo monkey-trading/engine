@@ -26,6 +26,10 @@ const LOOKBACK: u64 = 500_000;
 const LOG_WINDOW: u64 = 10_000;
 /// What a call's gas limit adds to its estimate.
 const GAS_MARGIN_DIVISOR: u64 = 4;
+/// The most gas that the margin raises a call's limit to, 32 million, which is an Arbitrum block's gas. A verifier's
+/// transaction of a step's proof can take more than 25 million, which the margin would otherwise raise past a block's
+/// gas.
+const MARGIN_CAP: u64 = 32_000_000;
 /// A sent transaction is waited for six minutes. A congested chain can take a few minutes to land one, and six minutes
 /// is still well inside a move's 30 minutes.
 pub(crate) const RECEIPT_WAIT: Duration = Duration::from_secs(360);
@@ -207,8 +211,8 @@ impl Submits for Endpoint {
             Err(e) => return Err(e),
         };
         let estimate: u64 = estimate.to();
-        let gas = Some(estimate.saturating_add(estimate / GAS_MARGIN_DIVISOR));
-        let tx = TransactionRequest { gas, nonce, ..tx };
+        let limit = estimate.saturating_add(estimate / GAS_MARGIN_DIVISOR).min(MARGIN_CAP.max(estimate));
+        let tx = TransactionRequest { gas: Some(limit), nonce, ..tx };
         self.bounded("send", self.client.request("eth_sendTransaction", (tx,))).await
     }
 

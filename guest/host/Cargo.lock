@@ -1718,8 +1718,10 @@ dependencies = [
  "anyhow",
  "clap",
  "engine-core",
+ "hex",
  "serde_json",
  "sp1-sdk",
+ "sp1-verifier-vectors",
 ]
 
 [[package]]
@@ -5835,6 +5837,41 @@ dependencies = [
  "strum",
  "substrate-bn-succinct-rs",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "sp1-verifier-vectors"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bincode",
+ "hex",
+ "itertools 0.14.0",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "slop-air",
+ "slop-algebra",
+ "slop-basefold",
+ "slop-challenger",
+ "slop-commit",
+ "slop-jagged",
+ "slop-koala-bear",
+ "slop-matrix",
+ "slop-merkle-tree",
+ "slop-multilinear",
+ "slop-poseidon2",
+ "slop-stacked",
+ "slop-sumcheck",
+ "slop-symmetric",
+ "slop-tensor",
+ "slop-uni-stark",
+ "sp1-hypercube",
+ "sp1-primitives",
+ "sp1-recursion-executor",
+ "sp1-recursion-machine",
+ "sp1-verifier",
+ "tiny-keccak",
 ]
 
 [[package]]

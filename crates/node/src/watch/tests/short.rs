@@ -266,17 +266,31 @@ fn the_check_names_a_full_configs_replay_dispute_account() {
             contract: REPLAY_DISPUTE,
             key_file: key.clone(),
             defend,
+            prover: None,
             stand_in_prover_key_file: None,
         });
         let printed = check(&cfg, false, env).expect("the check passes");
         for line in [
             "proving: off".to_owned(),
             "availability challenges: off".to_owned(),
-            format!("replay disputes: on {REPLAY_DISPUTE} from {SECOND_TEST_ACCOUNT}, {said}"),
+            format!("replay disputes: on {REPLAY_DISPUTE} from {SECOND_TEST_ACCOUNT}, {said}, proving no last step"),
         ] {
             assert!(printed.lines().any(|printed| printed == line), "no line {line:?} in\n{printed}");
         }
     }
+    // A watcher with the release's prover says that it proves the games' last steps.
+    let prover = crate::config::ProverSection::Local(crate::config::LocalProver {
+        engine_guest: "engine-guest".into(),
+        guests: vec!["guest".into()],
+        work_dir: "prover".into(),
+        at_once: std::num::NonZeroUsize::MIN,
+    });
+    cfg.dispute.as_mut().unwrap().prover = Some(prover);
+    let printed = check(&cfg, false, env).expect("the check passes");
+    let line = format!(
+        "replay disputes: on {REPLAY_DISPUTE} from {SECOND_TEST_ACCOUNT}, not defending, proving last steps on this machine"
+    );
+    assert!(printed.lines().any(|printed| printed == line), "no line {line:?} in\n{printed}");
 }
 
 // ── Helpers ──

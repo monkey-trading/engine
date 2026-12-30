@@ -1077,18 +1077,61 @@ deposit that the watcher has just read as the most it pays. When a lost challeng
 before the call lands, the game rejects the call and takes no USDC. The watcher reads the bond again
 and sends the call again at a later poll.
 
-A production build holds no prover, so the watcher does not prove a game's last step. Anyone may
-prove it within the proof window, 6 hours at launch. With no proof, the game ends inconclusive and
-the checkpoint stands. The challenger then forfeits a fifth of its bond, and so does an open defence
-of that game. While no prover runs, every open defence that a challenger takes to the proof
-therefore costs a fifth of the watcher's bond, 5,000 USDC at launch.
+The game ends with a proof of its last step, which anyone may make within the proof window, 6 hours
+at launch. With no proof, the game ends inconclusive and the checkpoint stands. The challenger then
+forfeits a fifth of its bond, and so does an open defence of that game. A watcher that proves its
+own games therefore does not depend on anyone else to make the proof.
+
+With `[dispute.prover]`, the watcher proves the last step of each game it plays. It proves on its
+own machine, with the releases' guest programs and the `engine-guest` tool that runs them.
+[The guest's README](../../guest/README.md) says how to build both.
+
+Once the proof is made, the watcher opens a verification session. It then sends the verifier one of
+the proof's transactions at each poll. Each proof measured on the SEV-SNP test host took 69
+transactions, of at most about 22 million gas each. Once the session verifies, the watcher decides
+the game.
 
 ```toml
 [dispute]
 contract = "0x…"                               # the deployment's ReplayDispute game
 key_file = "/etc/engine-watch/dispute.key"     # the account's private key in hex
 defend = false                                 # true also defends checkpoints that the copy reaches
+
+[dispute.prover]
+backend = "local"                              # proves on this machine
+engine_guest = "/opt/engine-guest/engine-guest" # the host tool, from scripts/build-guest-host.sh
+guests = ["/opt/engine-guest/guest.elf"]        # each release's guest program, from scripts/build-guest.sh
+work_dir = "/var/lib/engine-watch/prover"      # the prover's own directory
+at_once = 1                                    # proofs that run at once; 1 when left out
 ```
+
+- **The guests.** A checkpoint is judged by the guest program of the release that was current when
+  the checkpoint was posted. Build each guest from its release's commit. The watcher proves a game
+  with the guest whose program hash the release records. When no guest matches, it pages
+  `watch_replay_move_failed` and proves nothing.
+- **A new release.** When the vault moves to a new release, add the new release's guest to `guests`
+  and restart the watcher. Keep the earlier guest while any game over that release's checkpoints
+  can still play.
+- **The machine.** SP1's prover reads its worker settings from the watcher's environment, in
+  variables that start with `SP1_WORKER_`. On the SEV-SNP test host, which has 24 cores, each of
+  them was 1, as in `scripts/dev-guest.sh`. There, a proof of one step of an order took about 4
+  minutes and peaked at 23 GiB of memory. A step at the guest's budget of 250 million cycles takes up
+  to the whole 6-hour window there.
+- **The work directory.** Each proof keeps its input, its proof, its parts and the tool's logs in a
+  directory of its own there, named by the statement's hash. After a restart, the watcher reads back
+  a proof that it has already made. Remove a proof's directory once its game has ended.
+- **Several games.** Games that reach their proof together wait for the prover, and the game whose
+  proof window closes first is proved first. Proofs of small steps take minutes each, so many fit
+  in one window. A proof at the guest's budget fills the window by itself. Raise `at_once` only when
+  the machine has memory and cores for each proof at once.
+- **Failures.** A proof that fails is made again a minute later. A failure that lasts for a quarter
+  of a move's time pages `watch_replay_move_failed`. The watcher also pages it when the proof cannot
+  finish in time, in two cases:
+  - the proof still waits for the prover, and less than a quarter of the proof window is left;
+  - the window closes with no session of the proof open.
+
+  A transaction that the verifier rejects pages it too, once it has failed for a quarter of a
+  move's time.
 
 Fund the account with ether for gas, and with 240,000 USDC for each game that it may play at once.
 That covers the replay bond, at most 200,000 USDC, and the availability bond that a request for the
@@ -1195,11 +1238,12 @@ challenge's outcome.
 
 ### `watch_replay_move_failed`
 
-Critical. A move of the watcher's in a replay dispute game failed, in one of three ways:
+Critical. A move of the watcher's in a replay dispute game failed, in one of four ways:
 
 - the chain refused it at two reads in a row;
 - the watcher could not compute it for a quarter of a move's time, 7.5 minutes at launch;
-- its time passed before the watcher made it.
+- its time passed before the watcher made it;
+- the watcher's proof of the game's last step cannot finish in time.
 
 The `challenge` and `game` fields name the game, and the message names the move and the reason. A
 side that misses its move loses its game and its bond. The same steps find why a game paged
@@ -1216,7 +1260,13 @@ side that misses its move loses its game and its bond. The same steps find why a
    round's start. Rebuild the copy from the archive, as step 1 of
    [`watch_root_mismatch`](#watch_root_mismatch) describes. A failed read of the other side's
    claims or list needs an endpoint that serves the game's logs, so check the custody providers.
-4. Restart the watcher once the cause is fixed. It reads its games back from the game, and plays
+4. A proof that cannot finish names the reason and the proof's statement hash. When the release
+   records a guest program that no guest has, build that release's guest from its commit, as
+   [the guest's README](../../guest/README.md) says, and add it to `[dispute.prover] guests`.
+5. For any other reason, read the tool's logs, `prove.log` and `parts.log`, in the directory under
+   `work_dir` that the statement hash names. A proof that runs out of memory needs a machine with
+   more. Anyone may prove the step within the proof window.
+6. Restart the watcher once the cause is fixed. It reads its games back from the game, and plays
    on from where each stands.
 
 **How to tell it is resolved.** The watcher logs `replay dispute move sent` for the game, or the
@@ -1723,7 +1773,7 @@ This watcher is the first of the paid watchers' parts. It does not:
 
 - challenge false prices on chain;
 - check the input counters without `input_proof` in its config;
-- prove a replay dispute's last step, which another prover must prove within the proof window;
+- prove a replay dispute's last step on a machine other than its own;
 - recompute prices from public sources beyond the quotes `engine vote` judges;
 - prove a version 2 answer or frame at a `seq` where it holds no other signed record of that epoch;
 - hold a version 1 answer or frame as evidence, since it names no history;

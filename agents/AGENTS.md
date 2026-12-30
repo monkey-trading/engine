@@ -541,7 +541,8 @@ an index: load only the rule whose hint matches the current action.
   `sp1-sdk` 6.10, its own lockfile, the commands in `lib.rs` and the CLI in `main.rs`): `program <elf>` prints the program hash a release records (the verifying key's hash as SP1's verifiers
   take a program's key, `HashableKey::bytes32`), `execute` runs inputs in SP1's executor and holds each to its `<input>.statement`, failing a run whose public values
   are no statement, `prove` makes a
-  compressed proof and `verify` checks one under the program hash a
+  compressed proof, `parts` cuts a proof into the verifier's parts through `contracts/sp1-vectors`' library, and
+  `verify` checks one under the program hash a
   release records, `--release` and `--statement` checking its statement. `prove` proves on SP1's CPU prover, or with
   `--gpu` on SP1's CUDA prover, and the host's `lib.rs` documents its checks. The host turns on `sp1-sdk`'s `cuda`
   feature, which adds SP1's client for its GPU prover. The client builds without CUDA. `guest/image/Dockerfile` builds
@@ -1508,8 +1509,8 @@ an index: load only the rule whose hint matches the current action.
   and `watch_replay_game_lost`, once, for
   a game that ended against it, its challenge ended or not (`dispute/alerts.rs`), every transaction a provider took
   counted against the poll's nonce (`call_counted`), the logs it checks against the game's hashes read from
-  every provider that answers (`WatchReader::logs`), proving with a stand-in prover where one is named, which a
-  `production` build refuses;
+  every provider that answers (`WatchReader::logs`), proving with the release's prover (`[dispute.prover]`,
+  `config/prover.rs`) or, in development, a stand-in prover;
   `ops/runbooks/watcher.md`, and its replay pace on the launch book in `sequencer/recovery_scale/watch_bench.rs`.
   With `[prove.client.listen]`, the watcher also accepts a client's v2 answer or frame on `POST /v1/evidence` over
   HTTPS (`watch/submit/`). The poll loop checks each submission with `Prover::submitted`, and `ops/runbooks/watcher.md`
@@ -1565,10 +1566,7 @@ an index: load only the rule whose hint matches the current action.
   it landed in (`play_after`, `Sends::send` returning the landing block)), every challenge read again at each poll
   until final or past its first move (`cursor.rs`), each settling pass ending, while a game plays, every game of the
   challenge the side is no party to whose move is past due and resuming those whose publication ended (`Side::keep`),
-  so an abandoned game holds nothing, the proof through `ReplayProofs` with a stand-in prover in
-  development (#2272 runs the release's prover outside the enclave, which makes a proof real and names the game; until
-  then a game that reaches its proof ends inconclusive), in the game's oldest live session of its statement, found by halving the statement's list, its
-  statement kept by game while everything it binds stands (`prove.rs`, `binding`, `sessionCountOf`, `sessionAt`), and
+  so an abandoned game holds nothing, the proof of the last step (`prove/`), and
   the contracts' ABI with the step statement
   (`contract.rs`, `ReplayDisputeState.Game` read as two structs, more fields than a tuple takes); the trading server's
   defence of its own checkpoints (`defend.rs`, `[replay_dispute]`, which requires `[availability]` to publish its
@@ -1607,6 +1605,11 @@ an index: load only the rule whose hint matches the current action.
   the chunk before it only where the last chunk cannot hold the seal's ending). The interval cap's limits with no fix here: a withheld boundary,
   a restart's first reconciliation, unvalidated collateral or a crash between a boundary command and its checkpoint
   passes the cap (#2192), and a retirement's first new checkpoint covers the whole retirement (#2057).
+  The `prove/` module proves a replay game's last step, and its module documentation holds the proof's rules.
+  `claims.rs` and `play::Side::step` build the step's guest input and statement. `prove/release.rs` holds the release's
+  prover, `prove/queue.rs` its queue, `prove/local.rs` its local backend and `config/prover.rs` its configuration.
+  `prove/parts.rs` reads a proof's parts, and `prove/session.rs` feeds them to `Sp1StepVerifier`. A development build
+  may use a stand-in prover instead.
   `sequencer/alerts/` tests benchmark retirement, scalar fallback, and webhook recovery;
   `sequencer/legacy/tests/activated.rs` checks custody recovery, approval funding prefixes and restart;
   `api/benchmark_tests/retention.rs` checks failed publisher refreshes across restart/calendar changes;
@@ -2703,7 +2706,10 @@ an index: load only the rule whose hint matches the current action.
   (`replay_dispute/cap.rs`), the node's relayer cannot pay through three caps of commands, the main chain of full
   links posts across a restart and no fallback link does, a second outage outlasts the stamp tolerance of a
   checkpoint covering fewer than the cap, which the store refuses while the fallback chain posts and a withdrawal pays
-  after it, and checkpoints signed with the node's key pass at the cap and are refused one command past it;
+  after it, and checkpoints signed with the node's key pass at the cap and are refused one command past it; then the
+  side's session code feeds the deployed `Sp1StepVerifier` the committed fixture proof (`prove/session/scenario.rs`);
+  `dev-replay-proof.sh` runs the proved scenario (`replay_dispute/proved.rs`), in which the watcher's proof of the
+  release's guest strikes a false root;
   `dev-bounty-awards.sh`, the bug bounty awards scenario on the parameter votes scenario's Anvil stack, from
   `V89`: a High and a Low award pass on `ParameterVote` and apply seven warped days on, a second vote for the High
   award passes and is refused when it applies, while the operator's
@@ -3734,8 +3740,11 @@ Run from the repo root:
   members uphold the member's appeal of the held half. It needs what the price vote scenario needs, and CI runs it in
   the daily rotation job.
 - Replay dispute dev scenario: `./scripts/dev-replay-dispute.sh` (the same requirements; a dev node, its defender and
-  responder, the watcher's dispute part and stand-in liars playing the game on Anvil with the stand-in prover; CI runs
-  it in the daily rotation job)
+  responder, the watcher's dispute part and stand-in liars playing the game on Anvil with the stand-in prover, then the
+  side's session code feeding the deployed verifier the fixture proof; CI runs it in the daily rotation job)
+- Replay dispute with a real proof: `./scripts/dev-replay-proof.sh` strikes a false root with the watcher's proof of
+  the release's guest on a local chain. It needs a machine that can prove, such as the SEV-SNP test host, with what
+  `scripts/dev-guest.sh` needs, Anvil, Forge, installed Soldeer dependencies and GNU time; CI never runs it.
 - Daily rotation dev scenario: `./scripts/dev-daily-rotation.sh` (the same requirements; the
   operator-share harness's in-process nodes on a test clock, against a custody Anvil finalising two
   blocks behind its head and the seed relay fixture's stand-in Ethereum; three members following the

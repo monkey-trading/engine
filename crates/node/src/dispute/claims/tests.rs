@@ -95,9 +95,10 @@ fn a_copy_of_the_engine_runs_the_command_as_a_second_replay_does() {
     assert_eq!(disputed.claims(&mut copy, &points).unwrap(), disputed.claims(&mut fresh, &points).unwrap());
 }
 
-/// An honest list's witness reaches the claim the next step does, from both sides' lists, and weighs what it names.
+/// The guest's input of an honest list's step states the claims before and after the step, from both sides' lists,
+/// and weighs what each list names.
 #[test]
-fn the_last_steps_outcome_from_the_honest_lists_is_the_next_claim() {
+fn the_last_steps_input_from_the_honest_lists_states_the_next_claim() {
     let (_, commands) = checkpoints();
     let claims = LogClaims::new(&reference());
     let seq = commands - 1;
@@ -109,18 +110,25 @@ fn the_last_steps_outcome_from_the_honest_lists_is_the_next_claim() {
         }
         continuation.units()
     };
+    let expected = {
+        let (mut stepping, _, disputed) = claims.before(seq).unwrap();
+        disputed.claims(&mut stepping, &(0..=units).collect::<Vec<_>>()).unwrap()
+    };
     let mut proved = 0;
     for step in 0..units {
         let (mut lead, _, disputed) = claims.before(seq).unwrap();
         let (mut whole, _, _) = claims.before(seq).unwrap();
         let Ok(unit) = disputed.unit(&mut lead, &mut whole, step) else { continue };
         let Ok(list) = unit.honest_list(&whole, &disputed) else { continue };
-        let (pre, post, weights, halt) = unit.outcome(&mut whole, &disputed, [list.clone(), list]).unwrap();
-        let (mut stepping, _, _) = claims.before(seq).unwrap();
-        let expected = disputed.claims(&mut stepping, &[step, step + 1]).unwrap();
-        assert_eq!((pre, post), (expected[0], expected[1]), "step {step}");
-        assert_eq!(weights[0], weights[1]);
-        assert_eq!(halt.is_some(), step + 1 == units);
+        let posted = serde_json::to_vec(&list).unwrap();
+        let binding = engine_core::guest::Binding { step, ..Default::default() };
+        let input = unit.input(&whole, &disputed, binding, [posted.clone(), posted]).unwrap();
+        let statement = engine_core::guest::run(&input).unwrap();
+        let at = usize::try_from(step).unwrap();
+        assert_eq!((statement.pre, statement.post), (expected[at], expected[at + 1]), "step {step}");
+        assert_eq!(statement.weights[0], statement.weights[1]);
+        assert_eq!(statement.halt.is_some(), step + 1 == units);
+        assert!(!statement.malformed);
         proved += 1;
     }
     assert!(proved > 0, "some unit of the last command proves from its witness");

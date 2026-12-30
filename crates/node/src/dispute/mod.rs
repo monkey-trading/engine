@@ -3,11 +3,12 @@
 //! that command's micro-steps 16 ways down to one, and a proof of that micro-step decides.
 //!
 //! A side computes every claim it posts by replaying its own copy of the log (`claims`), and plays each game it is a
-//! side of one move a poll (`play`), proving the last step when it holds a prover (`prove`). The trading server defends
-//! its own checkpoints (`defend`, `[replay_dispute]`) in the defence the game reserves for whoever the checkpoint's
-//! signer authorizes, opened while a run holds the key and played for the process's life; `engine watch` challenges a
-//! root its replay does not reach and defends one it does in one of the three open defences (`crate::watch::dispute`).
-//! The cap of four defences a challenge is #2172's interim rule.
+//! side of one move a poll (`play`), proving the last step when it holds a prover (`prove`). The prover is the
+//! release's guest, through a backend that the side's config chooses, or the stand-in for development. The trading
+//! server defends its own checkpoints (`defend`, `[replay_dispute]`) in the defence the game reserves for whoever the
+//! checkpoint's signer authorizes, opened while a run holds the key and played for the process's life; `engine watch`
+//! challenges a root its replay does not reach and defends one it does in one of the three open defences
+//! (`crate::watch::dispute`). The cap of four defences a challenge is #2172's interim rule.
 
 pub(crate) mod alerts;
 pub(crate) mod chain;
@@ -111,8 +112,8 @@ pub(crate) fn spawn_responders(
 /// opens reserved defences under the key `held` holds while a run serves, and plays each its relayer holds whoever
 /// holds the turn, so a defence a member opened plays on after it hands over.
 /// Error cases:
-/// - the sections it needs are missing, the custody reader or the endpoint cannot be built, or the prover's key cannot
-///   be read
+/// - the sections it needs are missing, the custody reader or the endpoint cannot be built, or the stand-in prover's
+///   key cannot be read
 pub(crate) fn spawn(
     cfg: &NodeConfig,
     held: &KeyHeld,
@@ -129,7 +130,7 @@ pub(crate) fn spawn(
         .map(|_| StandbyReader::connect_named(&cfg.custody, log_heads.contract, "replay_dispute"))
         .collect::<anyhow::Result<Vec<_>>>()?;
     let sends = Endpoint::checkpoint(checkpoints, section.relayer, cfg.custody.chain_id)?;
-    let prover = section.stand_in_prover_key_file.as_deref().map(stand_in).transpose()?;
+    let prover = Prover::configured(section.stand_in_prover_key_file.as_deref(), section.prover.as_ref())?;
     let ids = (cfg.custody.chain_id, vault, section.contract);
     // Each replay starts from the newest state the follower stored, or the newest daily snapshot, before the place it
     // needs. Each round's agreed claim checks both.
