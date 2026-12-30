@@ -733,9 +733,10 @@ in the window. When the quote lies more than the tolerance outside that range, t
 it again on the venue's published history, as `engine vote` reads it. The second check runs five
 minutes after the window ends, once the venue has published that history.
 
-A poll reads at most four histories, and waits at most 30 seconds for them all. The quote whose
-history was tried longest ago goes first, so a venue whose history fails holds back no other
-venue's quotes.
+A poll reads at most one history from each venue, and reads the venues at once. It waits at most
+60 seconds for them all, which is long enough for the longest read that a venue's pace allows. On
+each venue, the quote whose history was tried longest ago goes first. A venue whose history fails
+therefore holds back no other venue's quotes.
 
 A quote outside both ranges is false. The watcher logs `the logged quote is false` for it, and
 pages `watch_quote_false` for its market and source. When the config has a `[quotes.challenger]`
@@ -747,8 +748,9 @@ with or without a challenger. The watcher lets the quote go when the copy no lon
 
 A vote judges a challenge by the rule set that applies when the challenge opens. If the rule set
 changes before the watcher challenges a quote, the watcher judges the quote again under the new
-set, on its record and on the published history. The watcher lets a quote go when the new set puts
-it inside.
+set, on its record and on the published history. Until both checks find the quote false again, it
+no longer counts towards `watch_quote_false`. The watcher lets a quote go when the new set puts it
+inside.
 
 The second check makes a false challenge less likely, but it cannot make a challenge certain to win.
 
@@ -760,16 +762,25 @@ The second check makes a false challenge less likely, but it cannot make a chall
   therefore never challenges a quote in a checkpoint over another history.
 - A checkpoint whose entry the copy lacks, which raises `watch_checkpoint_unauthenticated`, still
   counts when its root and prefix match.
-- The watcher keeps each checkpoint that its check has agreed in `<data_dir>/judged.json`, for a
-  day or until the checkpoint's challenge window has passed. It writes the file before it records
-  that its walk of the chain has passed the checkpoint. A quote found false after its checkpoint
-  left the chain's recent events can therefore still be challenged in it.
+- The watcher keeps each checkpoint that its check has agreed in `<data_dir>/judged.json`. The file
+  also keeps each checkpoint that the check has not agreed, whether its root differs or its
+  commands have not reached the copy. Only an agreed one covers a quote, but any of them lets a
+  quote go once it is past its window.
+- The watcher keeps a checkpoint in `judged.json` for at most a day. It drops one past its window
+  sooner, once no kept quote that it holds remains. It writes the file before it records that its
+  walk of the chain has passed the checkpoint. A quote found false after its checkpoint left the
+  chain's recent events can therefore still be challenged in it.
 - Just before it sends a challenge, the watcher reads the current rule set and the covering
   checkpoint again at the latest block. If either has changed since the quote was judged, it sends
   nothing, and judges the quote again at the next poll.
-- The watcher sends at most one challenge in each poll. A challenge whose landing cannot be read is
-  counted as sent. The watcher then waits ten minutes for it to show on chain before it challenges
-  another quote in the same checkpoint. Quotes in other checkpoints are still challenged.
+- The watcher sends at most one challenge in each poll. Before it sends one, it writes down how many
+  challenges the vote holds. After a restart that lost the challenge, it looks for it among the
+  next 64, and sends no second one.
+- A challenge whose landing cannot be read is counted as sent. The watcher then waits ten minutes
+  for it to show on chain before it challenges another quote in the same checkpoint. Quotes in other
+  checkpoints are still challenged.
+- A challenge that reverts is not counted. The watcher logs the revert, and tries again at the next
+  poll.
 - While one challenge of a checkpoint is open, the other false quotes in that checkpoint wait. One
   upheld challenge strikes the checkpoint, so a second challenge of it is not needed.
 - When no checkpoint has covered a quote outside the watcher's record for an hour, the watcher
@@ -786,9 +797,13 @@ The second check makes a false challenge less likely, but it cannot make a chall
   file also records whether each quote was paged or challenged. After a restart, the watcher checks
   each kept quote again and challenges no quote a second time. It pages the false quotes again,
   which the alert routing counts as the same episode.
+- The watcher keeps at most 64 such quotes for each market and source, and 10,000 in all. It counts
+  a quote past either limit as unchecked, and logs how many it let go. One upheld challenge strikes
+  the checkpoint, so a few quotes for each market and source are enough.
 - At its first poll after a start, the watcher resolves the quote alerts of every market and source
-  that has no false quote. A resolution that the earlier run logged and the alert routing never
-  received is then logged again. A resolution of an alert that is not open pages nothing.
+  that has no false quote. It also resolves again each `watch_source_unchecked` that it resolved in
+  the last day. A resolution that the earlier run logged and the alert routing never received is
+  then logged again. A resolution of an alert that is not open pages nothing.
 
 **What the watcher cannot check.**
 
