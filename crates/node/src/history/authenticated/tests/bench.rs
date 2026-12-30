@@ -15,8 +15,10 @@
 //! last seq is 1,024 or more past that collection's. The owner instead leaves collection due and continues it in its
 //! next turn.
 //!
-//! The benchmark prints the elapsed time after each update that brings the commands indexed to 10,000 or more past
-//! its last print. With the default batches, it prints every 10,240 commands. It prints the head's root at the end.
+//! The benchmark counts every update as `HISTORY_BENCH_BATCH` commands, even a last update that holds fewer. It
+//! prints the elapsed time and that count after each update that brings the count to 10,000 or more past its last
+//! print. With the defaults, it prints after 10,240 commands. It prints again after the last update, with a count of
+//! 20,480, although it indexed 20,000 commands. It prints the head's root at the end.
 //! Two builds with the same stage and batch sizes must print the same root for one log, because those sizes set the
 //! store's versions and retirement receipts.
 //!
@@ -94,15 +96,18 @@ fn ingest_rate_on_a_recorded_log() {
 ///
 /// When `HISTORY_SCALE_HEAD` is set, the benchmark resumes the store at `HISTORY_SCALE_STORE` at that head. The head
 /// is one this benchmark saved, or a history-head certificate. Otherwise, the benchmark creates a new store at that
-/// path, and it fails when the file already exists. It then grows the store from the log's command after the store's
-/// last seq, in two phases:
+/// path. Creating the store fails when the file already exists. The benchmark then grows the store from the log's
+/// command after the store's last seq, in two phases:
 ///
 /// - It indexes in updates of `HISTORY_SCALE_GROW_BATCH` commands, by default `INDEX_BATCH`, in whole reporting
-///   steps. After each step, it checks whether the last seq has reached `HISTORY_SCALE_UNTIL`. The first step always
-///   runs.
+///   steps. After each step, it checks whether the last seq has reached `HISTORY_SCALE_UNTIL`, 0 by default. The
+///   check comes only after a whole step, so with the default the growth phase runs one step.
 /// - It then runs one probe for each update size in `HISTORY_SCALE_BATCHES`, by default 8, 32, 128 and 512. A probe
 ///   indexes in updates of its size. It ends after the first update that brings its commands to
 ///   `HISTORY_SCALE_PROBE` or more, 10,240 by default.
+///
+/// The run stops when the passes run out of commands, even inside a phase. It then indexes no partial update. It
+/// prints nothing and saves no head for an unfinished step or probe, and it runs no remaining probe.
 ///
 /// In both phases, the benchmark collects retired versions after each update whose last seq is 1,024 or more past its
 /// last collection's. With a fresh store and the default updates of 512 commands, its first collection therefore

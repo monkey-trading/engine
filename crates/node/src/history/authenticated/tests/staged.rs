@@ -8,9 +8,9 @@ use crate::history::authenticated::model::PAYLOAD_CHUNK_BYTES;
 use crate::history::authenticated::staging::{STAGED_BYTES, STAGED_KEYS};
 use crate::history::authenticated::state::{STATE_KEY, State};
 
-/// The number of events in a fanout command that fills several private stages. Four in five events belong to an
-/// account, and each writes about four keys. `FANOUT` events therefore write about five stages of `STAGED_KEYS`
-/// keys.
+/// The number of events in a fanout command that fills several private stages. `FANOUT` is one and a half times
+/// `STAGED_KEYS`, or 6,144 events. Four in five events belong to an account, and each writes about four keys.
+/// `FANOUT` events therefore write about five stages of `STAGED_KEYS` keys.
 const FANOUT: usize = STAGED_KEYS * 3 / 2;
 
 /// Returns a command of `count` events that mixes accounts and kinds. Every fifth event identifies no account, so the
@@ -33,8 +33,8 @@ fn fanout_accounts(count: usize) -> u64 {
     (0..count).filter(|index| index % 5 != 4).count() as u64
 }
 
-/// Returns a head that copies every field of a pending state. A head has no field for completeness, so only that
-/// marker is missing.
+/// Returns a head at `root` that copies each field of `state` that a head also has. A head has no field for the
+/// state's format or for its completeness marker, so the returned head leaves both out.
 fn pending_candidate(root: &crate::authenticated::Root, state: &State) -> Head {
     Head {
         root: root.clone(),
@@ -104,8 +104,8 @@ fn a_commands_private_stages_sync_once_with_its_complete_stage() {
 
 /// The index writes its new nodes in the compact form, which is the `jmt` crate's borsh encoding of a node. The first
 /// byte of that encoding is a node tag. Each value is well under one chunk. The index writes each value whole in its
-/// leaf, with a first byte of 0. The command holds 40 events, and the 32 that name an account give the index 32 event
-/// values. The test checks that more than 40 value rows start with 0. Those rows also include the index's list,
+/// leaf, with a first byte of 0. The command holds 40 events, and the 32 events that identify an account give the
+/// index 32 event values. The test checks that more than 40 value rows start with 0. Those rows also include the index's list,
 /// queue item and rank records.
 #[test]
 fn the_index_writes_its_nodes_compact_and_its_values_whole() {

@@ -17,8 +17,9 @@ use crate::history::authenticated::Index;
 use crate::history::derived::Rows;
 use crate::log::{CommandEntry, LogEntry, SegmentedLog, Stop};
 
-/// A recorded log read `count` times as one longer log. Pass `k` adds `k` times `commands` to each seq, and `k`
-/// times `span` to each timestamp.
+/// A recorded log read `count` times as one longer log. `commands` is the number of commands in one read of the log.
+/// `span` is the time in milliseconds from the log's first timestamp to one past its last. Pass `k` adds `k` times
+/// `commands` to each seq, and `k` times `span` to each timestamp.
 pub(super) struct Passes {
     log: PathBuf,
     pub count: u64,

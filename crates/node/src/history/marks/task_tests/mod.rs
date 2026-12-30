@@ -27,7 +27,7 @@ fn priced_node(dir: &std::path::Path) -> (TestSequencer, Arc<TestClock>) {
 }
 
 /// Returns a price command for `market` with one quote at `mid` from each source that `sources_of` gives, each
-/// timestamped `ts`. `sources_of` gives two sources for every market. The engine takes the median of the quotes.
+/// timestamped `ts`, in milliseconds. `sources_of` gives two sources for every market. The engine takes the median of the quotes.
 fn prices(market: MarketId, ts: i64, mid: &str) -> Command {
     let quotes = sources_of(market)
         .iter()

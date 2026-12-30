@@ -147,8 +147,8 @@ fn complete_expiry_removes_every_large_payload_piece_while_an_old_reader_keeps_e
 }
 
 /// A stage holds no more than `STAGED_BYTES` of a large event's chunks, plus one more chunk and the small headers.
-/// The limit holds both as the stage writes the chunks and as it proves them old to expire them. It holds whatever
-/// number of keys the stage writes.
+/// The limit holds both as the stage writes the chunks and as it expires them. Before the stage deletes a chunk at
+/// expiry, it proves the chunk's current value. The limit holds whatever number of keys the stage writes.
 #[test]
 fn a_stage_holds_a_large_events_chunks_to_its_byte_bound_written_or_expired() {
     let (mut index, _) = fixture("payload-stage-bytes", 1);
