@@ -94,6 +94,8 @@ pub(super) struct Listed {
     pub name: String,
     /// The instance's zone, such as `us-central1-a`.
     pub zone: String,
+    /// The value of its `engine-prover` label, the prefix of the side that started it.
+    pub prefix: String,
     /// The value of its `engine-prover-run` label, which identifies the run of the side that started it.
     pub run: String,
 }
@@ -213,12 +215,13 @@ impl Api {
         Ok(())
     }
 
-    /// Returns every instance in the project, in any zone, whose `engine-prover` label is `label`.
+    /// Returns every instance in the project, in any zone, whose `engine-prover` label is `label`. The filter quotes the
+    /// label's value, so that a hyphen in it is not read as part of the filter's syntax.
     /// Error cases:
     /// - a read fails, or the list runs past `MAX_PAGES` pages
     pub(super) async fn labelled(&self, label: &str) -> anyhow::Result<Vec<Listed>> {
         let base = format!(
-            "{}/compute/v1/projects/{}/aggregated/instances?filter=labels.engine-prover%3D{label}",
+            "{}/compute/v1/projects/{}/aggregated/instances?filter=labels.engine-prover%20%3D%20%22{label}%22",
             self.endpoints.compute, self.project
         );
         let mut listed = Vec::new();
@@ -237,6 +240,7 @@ impl Api {
                 listed.push(Listed {
                     name: text(instance.get("name")),
                     zone: zone.rsplit('/').next().unwrap_or_default().to_owned(),
+                    prefix: text(instance.get("labels").and_then(|labels| labels.get("engine-prover"))),
                     run: text(instance.get("labels").and_then(|labels| labels.get("engine-prover-run"))),
                 });
             }

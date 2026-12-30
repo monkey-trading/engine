@@ -5,8 +5,9 @@
 //! the script's metadata, storage and Docker pointing at the stand-in and the command the test names. A test can make
 //! the stand-in reject a machine type, as Compute Engine rejects one when a zone has no capacity left. It can also make
 //! insertions, deletions, reads of an instance and reads of an object fail, slow insertions and the reads of a proof's
-//! parts, keep an idle instance's prover from starting, stop an instance, and issue tokens of a short lifetime. Like
-//! Compute Engine with the G2 and C3 machine types, it rejects a boot disk of no type.
+//! parts, keep an idle instance's prover from starting, stop an instance, list every instance whatever a list's filter
+//! says, and issue tokens of a short lifetime. Like Compute Engine with the G2 and C3 machine types, it rejects a boot
+//! disk of no type.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -57,6 +58,8 @@ struct Stand {
     failing_reads: usize,
     /// How many reads of an object are left to fail with 503.
     failing_object_reads: usize,
+    /// Whether a list returns every instance, whatever its filter says.
+    ignores_filter: bool,
     /// The machine types whose insertions fail with 503, each with how many are left to fail.
     failing_inserts: BTreeMap<String, usize>,
     /// How many deletions are left to fail with 503.
@@ -115,6 +118,7 @@ impl StandIn {
             silent: BTreeSet::new(),
             failing_reads: 0,
             failing_object_reads: 0,
+            ignores_filter: false,
             failing_inserts: BTreeMap::new(),
             failing_deletes: 0,
             token_secs: 3_600,
@@ -148,6 +152,11 @@ impl StandIn {
     /// Fails the next `times` reads of an object with 503.
     pub(crate) fn fail_object_reads(&self, times: usize) {
         self.lock().failing_object_reads = times;
+    }
+
+    /// Makes every list return every instance, whatever its filter says.
+    pub(crate) fn ignore_filter(&self) {
+        self.lock().ignores_filter = true;
     }
 
     /// Fails the next `times` insertions of `machine_type` with 503, creating nothing.
@@ -383,14 +392,15 @@ fn insert(stand_in: &StandIn, zone: &str, body: &[u8]) -> Response {
 }
 
 /// Lists the instances in every zone whose `engine-prover` label matches the query's filter, grouped by zone, as
-/// Compute Engine's aggregated list does.
+/// Compute Engine's aggregated list does. The filter is `labels.engine-prover = "<prefix>"`. A stand-in that ignores
+/// filters lists every instance.
 fn list(stand_in: &StandIn, query: &str) -> Response {
-    let wanted = query.split('&').find_map(|pair| pair.strip_prefix("filter=")).map(decode).unwrap_or_default();
-    let wanted = wanted.strip_prefix("labels.engine-prover=").unwrap_or_default().to_owned();
+    let filter = query.split('&').find_map(|pair| pair.strip_prefix("filter=")).map(decode).unwrap_or_default();
+    let wanted = filter.strip_prefix("labels.engine-prover = \"").and_then(|rest| rest.strip_suffix('"'));
     let stand = stand_in.lock();
     let mut zones: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     for ((zone, name), instance) in &stand.instances {
-        if instance.labels["engine-prover"].as_str() == Some(wanted.as_str()) {
+        if stand.ignores_filter || instance.labels["engine-prover"].as_str() == wanted {
             let zone_url = format!("https://compute.googleapis.com/compute/v1/projects/p/zones/{zone}");
             let listed = json!({ "name": name, "zone": zone_url, "labels": instance.labels });
             zones.entry(format!("zones/{zone}")).or_default().push(listed);
