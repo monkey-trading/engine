@@ -347,8 +347,8 @@ impl Store {
     }
 
     /// Seeds `rows`, provider candles converted into buckets, and adds only the buckets that the cache does not
-    /// already hold. Seeded history never overwrites the prices of log-derived marks or of an earlier seed, though
-    /// the row above each added bucket is re-linked to it. Returns how many rows were added.
+    /// already hold. Seeded history never overwrites the prices of log-derived marks or of an earlier seed, though an
+    /// existing row directly above an added bucket is re-linked to it. Returns how many rows were added.
     ///
     /// The seed drops buckets older than the retention policy allows. It counts back from `newest`, or from the latest
     /// time from which a write has pruned back, whichever is later. A seed that was read before a flush expired its

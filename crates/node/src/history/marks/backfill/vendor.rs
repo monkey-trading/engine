@@ -19,7 +19,7 @@ use crate::history::marks::backfill::Candles;
 /// How long one request waits, 30 seconds, or 1 second in tests.
 const REQUEST_TIMEOUT: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(30) };
 /// The most bytes that one page may carry, 16 MiB, or 1 MiB in tests. A page of 50,000 bars of eight numbers stays
-/// well under this limit.
+/// well under the 16 MiB limit. The test limit is smaller than such a page.
 const MAX_RESPONSE_BYTES: u64 = if cfg!(test) { 1 << 20 } else { 16 << 20 };
 /// The most pages that one series may follow, 1,000.
 pub(super) const MAX_PAGES: usize = 1_000;

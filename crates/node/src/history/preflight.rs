@@ -50,6 +50,8 @@ impl HistoryPlan {
     }
 
     /// Plans recovery in the same way as `open`, and checks the index's integrity when `check` is set.
+    /// Error cases:
+    /// - as for `open`
     fn plan(cfg: &HistorySection, check: bool) -> anyhow::Result<Self> {
         let retention_ms = cfg.retention_ms()?;
         let path = cfg.dir.join(INDEX_FILE);
@@ -227,6 +229,10 @@ impl HistoryPlan {
 /// SQLite's Unix VFS treats a one-byte file as zero bytes. Its pager also narrows the page count to a `u32`. When
 /// SQLite reads the file as zero pages for either reason, it can unlink recovery evidence, even during a
 /// read-only open.
+/// Error cases:
+/// - the file cannot be opened, or its 100-byte header cannot be read
+/// - the header does not start with SQLite's magic string, or names an invalid page size
+/// - the file is smaller than one page, or holds more pages than SQLite counts
 fn validate_geometry(path: &std::path::Path, len: u64) -> anyhow::Result<()> {
     let mut header = [0; 100];
     std::fs::File::open(path)?.read_exact(&mut header).context("reading history database header")?;

@@ -9,7 +9,9 @@ use crate::history::runtime::{Actor, CERTIFY_COMMANDS, MAX_COLLECTION_TURNS};
 use crate::snapshot::head;
 
 impl Actor {
-    /// Returns whether `CERTIFY_COMMANDS` commands have been indexed since the newest signed head.
+    /// Returns whether `CERTIFY_COMMANDS` commands have been indexed since `certified_seq`, the last head that the
+    /// owner certified in this process. While `certified_seq` is unset, as after every start, it returns true once the
+    /// index holds any command.
     pub(super) fn certification_due(&self) -> bool {
         self.current
             .index
@@ -19,7 +21,8 @@ impl Actor {
     }
 
     /// Returns whether `CERTIFY_COMMANDS` commands have been indexed since collection last became idle or stopped
-    /// making progress. A captured checkpoint signs a head but does not collect.
+    /// making progress. While `collected_seq` is unset, as after every start, it returns true once the index holds
+    /// any command. A captured checkpoint signs a head but does not collect.
     pub(super) fn collection_due(&self) -> bool {
         self.current
             .index

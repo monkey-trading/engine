@@ -48,8 +48,12 @@ mod stop;
 #[cfg(test)]
 pub(crate) use inspect::TestState;
 
-/// The number of commands indexed between two signed heads, 1,024, not counting the heads that captured checkpoints
-/// and shutdown sign. It is also the number of commands indexed between two collections of retired versions.
+/// The number of commands indexed, 1,024, after which the owner signs a head and collects retired versions again.
+///
+/// The interval counts from the last head that the owner certified and the last collection, both in the same
+/// process. The first turn that indexes a command after a start therefore signs a head and collects at once. The
+/// owner also signs heads at captured checkpoints, after a collection moves the root, at a drain, after a repair and
+/// at shutdown.
 ///
 /// Signing a head and collecting each cost several fsyncs, so they run at this interval rather than on every
 /// turn. The owner checks whether a signed head is due only once a turn, and a failed signing leaves it due. A

@@ -243,6 +243,8 @@ impl RowsStore {
     /// Writes rows in the same way as `record`, without syncing the file or its directory. It is for rows that a
     /// crash may lose, because the replay that derived them runs again and `holds` finds the file missing or short.
     /// A file that the crash tore is rejected on read, in the same way as a file that the host changed.
+    /// Error cases:
+    /// - a file cannot be written
     pub(crate) fn record_unsynced(&self, seq: u64, ts: Millis, rows: &DerivedOutput) -> anyhow::Result<()> {
         self.write(seq, ts, rows, false)
     }
@@ -265,6 +267,8 @@ impl RowsStore {
 
     /// Writes `rows`, the command at `seq`'s rows of one kind, over any file of that kind for `seq`. Writes nothing
     /// when there are no rows.
+    /// Error cases:
+    /// - the partial file cannot be created, written or synced, or cannot be renamed over the file
     fn write_file<T: Stored>(&self, seq: u64, ts: Millis, rows: &[T], sync: bool) -> anyhow::Result<()> {
         if rows.is_empty() {
             return Ok(());

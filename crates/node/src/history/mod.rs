@@ -1,5 +1,5 @@
-//! This module stores each account's history, which is the account's events in the verified log, and serves it in
-//! pages.
+//! This module stores each account's history and serves it in pages. The history holds the account's events in the
+//! verified log, with the rows that each command derives (`derived`).
 //!
 //! A page lists an account's events newest first, and its `before` and `after` cursors are exclusive. The index
 //! takes one of two forms:
@@ -10,8 +10,9 @@
 //!
 //! # The authenticated index
 //!
-//! Each complete version of the authenticated index has a head, which is signed on its own and identifies an
-//! immutable version of the tree. Each account's events sit at consecutive ranks in dense lists, one list for
+//! Each complete version of the authenticated index has a head, which identifies an immutable version of the tree.
+//! The history owner signs a head only at the points that `runtime` describes, and a signed head can be checked on
+//! its own. Each account's events sit at consecutive ranks in dense lists, one list for
 //! every kind together and one for each kind. A point proof establishes every event that a page returns,
 //! including the lookahead event that shows whether an older page follows. Each update is proved exactly, so it
 //! cannot change a value it does not touch.

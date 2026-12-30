@@ -25,7 +25,7 @@
 //!
 //! The index may read a command back from the log after the command's rows have left memory. It then reads the
 //! rows from that store. Failing that, it replays the log in an engine of its own (`Deriver`). The replay starts
-//! from the newest daily snapshot before the command that the node holds, or from genesis. A stop ends the replay,
+//! from the newest daily snapshot that the node holds from before the command, or from genesis. A stop ends the replay,
 //! and the replay pages a Warning.
 //!
 //! This module does not store the rows on disk or choose where a replay starts. `derived::store` stores them, and

@@ -250,7 +250,8 @@ impl Row {
     /// Checks that the header belongs to `list`, lies within the indexed commands and the retention, and has a
     /// valid payload.
     /// Error cases:
-    /// - the account or kind is unknown or differs from the list's
+    /// - the account differs from the list's
+    /// - the kind is unknown, or differs from the list's kind for a list of one kind
     /// - the state records no indexed command
     /// - the cursor's seq or the timestamp is past the last indexed command
     /// - the timestamp is negative, or is older than the horizon

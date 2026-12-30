@@ -361,6 +361,8 @@ mod hex16 {
     use serde::{Deserialize, Deserializer, Serializer};
 
     /// Writes `value` as hex.
+    /// Error cases:
+    /// - the serializer fails
     pub(super) fn serialize<S: Serializer>(value: &[u8; 16], serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&hex::encode(value))
     }
