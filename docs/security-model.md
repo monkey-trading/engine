@@ -3848,7 +3848,7 @@ Known limits:
   operator registered, with any ML-DSA key id.
 - The chain does not check the address that an operator registered against an attestation, and the
   registry names no enclave's ML-DSA key.
-- The timelock's own delay and roles change through the timelock, after the delay in force.
+- The timelock's own delay and roles change through the timelock, after the current delay.
 - The vault trusts the timelock's choice of `PqVerifier`. A verifier that accepts every ML-DSA
   signature leaves the ECDSA check as the only check that applies.
 - The choice of `PqVerifier` also decides the key store in which standby registrations store their
