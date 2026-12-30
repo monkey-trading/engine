@@ -48,7 +48,8 @@ fn every_batch_split_reaches_the_per_command_head_and_pages() {
 
 /// Within one update, a later command expires and appends against what the update's earlier private stages
 /// committed. In this test, the first command's events take more than a stage, and the second command expires
-/// them all. The update still reaches the head and pages of indexing one command at a time.
+/// them all. The update still reaches the same command progress, queue bounds, next generation and pages as indexing
+/// one command at a time. The test does not compare the roots, because they depend on the store's commits.
 #[test]
 fn a_later_command_expires_what_earlier_stages_of_its_update_wrote() {
     let accounts = [A, B];
