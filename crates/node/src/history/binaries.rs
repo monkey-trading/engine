@@ -39,9 +39,14 @@ const FILE: &str = "binaries.jsonl";
 /// (`ops/runbooks/sev-snp-host.md`). A marker is a line of about 70 bytes. At that flow the markers add about 50 KB to
 /// the file a day.
 const MARK_EVERY: u64 = 10_000;
-/// How long after its expiry a strike's terms are kept beyond the history's retention: a week, the longest a strike
-/// is listed before its expiry.
-const LISTED_AHEAD_MS: Millis = 7 * 24 * 3_600_000;
+/// The time `forget_old` adds to the history's retention before it drops a strike's question, three weeks. The
+/// history's retention counts back from the newest command. `forget_old` counts back from the newest expiry the store
+/// holds instead. `tradable_expiry` in `crates/core/src/binary/list.rs` returns the first expiry whose cut-off is
+/// still ahead. `list_binaries` lists each weekly ladder at that expiry. The newest expiry can therefore be up to a
+/// week plus its cut-off after the newest command. `BinaryExpiry::validate` rejects a cut-off of two weeks or more.
+/// The margin left over also covers the time from a strike's expiry to its payout. At the launch cut-off of 45
+/// minutes, that margin is almost two weeks.
+const LISTED_AHEAD_MS: Millis = 3 * 7 * 24 * 3_600_000;
 /// A tag's length in bytes, and the text it takes as hex.
 const TAG: usize = 16;
 /// The domain of the file's key, derived from the enclave's marks key.
