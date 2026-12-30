@@ -1,4 +1,5 @@
-//! A vendor's pagination cursor of the wrong type fails the fetch, and the share path through Massive's stock bars.
+//! These tests check that a vendor's pagination cursor of the wrong type fails the fetch. They also check the path
+//! that a share takes through Massive's stock bars.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -14,8 +15,9 @@ use super::{Kind, Listing, Providers, fetch_market};
 use crate::config::Venue;
 use crate::history::marks::Resolution;
 
-/// A cursor that is neither absent, null nor text fails the fetch for each vendor, naming the cursor, so the market
-/// is retried and no completion marker is written; a bar-less page with one is no end of the series either.
+/// A cursor that is neither absent, null nor text fails the fetch for each vendor, and the error identifies the cursor.
+/// The market is therefore retried, and no completion marker is written. A page with no bars and such a cursor does
+/// not end the pages either.
 #[tokio::test]
 async fn a_cursor_of_the_wrong_type_fails_the_fetch_for_each_vendor() {
     let massive = axum::Router::new().route(
@@ -39,9 +41,10 @@ async fn a_cursor_of_the_wrong_type_fails_the_fetch_for_each_vendor() {
     }
 }
 
-/// A share fetched from Massive's stock bars (the path every share takes until Alpaca's keys are delivered) is asked
-/// for as minute bars under its plain ticker, with no forex prefix, and its 1m, 1h and 1d seeds are built from the
-/// minute bars inside the market's hours.
+/// A share that `sources` maps to Massive's stock bars is requested as minute bars under its plain ticker, with no
+/// forex prefix. `sources` maps a share to Massive's stock bars when Alpaca's backfill does not serve it. The mapping
+/// also needs Massive's backfill section, Massive's key and a Massive stocks connection that quotes the share. The
+/// share's 1m, 1h and 1d seeds are built from the minute bars inside the market's hours.
 #[tokio::test]
 async fn massive_stock_bars_are_minute_bars_under_the_plain_ticker_and_seed_every_series() {
     let seen = Seen::default();
@@ -67,7 +70,7 @@ async fn massive_stock_bars_are_minute_bars_under_the_plain_ticker_and_seed_ever
     let mut section = vendor(&url);
     section.depth_1m = Duration::from_secs(3 * 3_600);
     let cfg = config(Some(section), None);
-    // NOW is a Thursday at 17:20 UTC; the market is open from 16:00 to 17:00 UTC only.
+    // `NOW` is a Thursday at 17:20 UTC, and the market is open from 16:00 to 17:00 UTC only.
     let hours: Schedule = serde_json::from_value(json!({
         "kind": "weekly", "tz": "UTC", "windows": [{"open": "Thu 16:00", "close": "Thu 17:00"}], "closed_dates": []
     }))

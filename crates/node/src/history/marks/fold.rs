@@ -1,10 +1,16 @@
-//! A member's marks while it follows another holder (#593). The member holds no enclave key then,
-//! so it cannot write the cache's authenticated rows: its replica's mark changes are folded instead
-//! into per-resolution OHLC buckets, as the cache keeps them, and merged into the cache once the
-//! member's node starts from the replica. Each resolution keeps only what `[history.marks]` retains
-//! for it, pruned as the marks arrive, so a member that follows for weeks keeps what the cache would:
-//! about 100 bytes per market and second at 1s (48 h by default, some 17 MB per market), and as much
-//! per bucket at each coarser resolution. No raw sample is kept.
+//! This module folds a member's marks while the member follows another holder.
+//!
+//! The member holds no enclave key while it follows, so it cannot write the cache's authenticated rows. The fold
+//! instead combines the replica's mark changes into OHLC buckets at each resolution, in the same form as the cache
+//! stores them. The buckets are merged into the cache once the member's node starts from the replica.
+//!
+//! Each resolution stores only what `[history.marks]` retains for it, pruned as the marks arrive. A member that follows
+//! for weeks therefore holds what the cache would. The fold holds about 100 bytes for each market and second at the 1s
+//! resolution, which comes to about 17 MB for each market over the default 48 hours. Each coarser resolution holds
+//! about the same for each of its buckets. No raw sample is stored.
+//!
+//! This module does not write the cache. `marks::store::catch_up` merges the folded buckets once the member's node
+//! starts.
 
 use std::collections::BTreeMap;
 
@@ -14,7 +20,7 @@ use engine_core::types::{MarketId, Millis};
 use super::follow::Staged;
 use super::{Resolution, Retentions};
 
-/// One folded bucket: its market, resolution and window start, and its open, high, low and close.
+/// One folded bucket, with its market, resolution and window start, and its open, high, low and close.
 pub(crate) type Folded = (MarketId, Resolution, Millis, [Fixed; 4]);
 
 /// The folded buckets of each resolution, keyed by window start and market.
@@ -23,27 +29,29 @@ pub(crate) struct MarkFold {
     retentions: Retentions,
     buckets: [BTreeMap<(Millis, MarketId), [Fixed; 4]>; 4],
     newest: Option<Millis>,
-    /// What a following member fetched from the provider, for the cache to seed once it can write.
+    /// The history that a following member fetched from the provider, which the cache seeds once it can write.
     staged: Staged,
 }
 
 impl Default for MarkFold {
-    /// An empty fold under the default retentions.
+    /// Returns an empty fold under the default retentions.
     fn default() -> Self {
         Self::new(Retentions::defaults())
     }
 }
 
 impl MarkFold {
-    /// An empty fold keeping each resolution for its retention in `retentions`.
+    /// Returns an empty fold that stores each resolution for its retention in `retentions`.
     pub(crate) fn new(retentions: Retentions) -> Self {
         Self { retentions, buckets: Default::default(), newest: None, staged: Staged::default() }
     }
 
-    /// Folds `mark`, `market`'s mark at sequenced time `ts`, into its bucket at every resolution, as
-    /// the cache merges a sample: open kept, high and low widened, close moved. Then drops the
-    /// buckets each resolution no longer retains, counted back from the newest mark, as the cache
-    /// prunes. Marks arrive in sequenced order.
+    /// Folds `mark`, `market`'s mark at the sequencer's timestamp `ts`, into its bucket at every resolution. The fold
+    /// merges the mark in the same way as the cache merges a sample. In an existing bucket, the open is unchanged, the
+    /// high and low widen, and the close becomes the mark. A bucket's first mark sets its open, high, low and close.
+    /// The function then drops the buckets that fall outside each resolution's retention, counted back from the newest
+    /// mark, in the same way as the cache prunes. Marks arrive in the order of their commands' seqs, which also orders
+    /// their timestamps.
     pub(crate) fn sample(&mut self, market: MarketId, ts: Millis, mark: Fixed) {
         let newest = self.newest.map_or(ts, |newest| newest.max(ts));
         self.newest = Some(newest);
@@ -66,8 +74,8 @@ impl MarkFold {
         }
     }
 
-    /// Forgets every folded mark, keeping the retentions and what is staged: a replica rebuilt from the
-    /// copy's start folds its marks again, and none of a tail it dropped.
+    /// Forgets every folded mark, and leaves the retentions and the staged history in place. A replica rebuilt from the
+    /// start of the copy folds its marks again, and folds none of a tail that it dropped.
     pub(crate) fn restart(&mut self) {
         (self.buckets, self.newest) = Default::default();
     }
@@ -77,13 +85,13 @@ impl MarkFold {
         self.staged = staged;
     }
 
-    /// The provider history staged, leaving none.
+    /// Returns the staged provider history, and leaves none behind.
     pub(crate) fn take_staged(&mut self) -> Staged {
         std::mem::take(&mut self.staged)
     }
 
-    /// Every folded bucket, each resolution's oldest first, and the newest mark's time; `None` when
-    /// nothing was folded.
+    /// Returns every folded bucket, oldest first within each resolution, and the newest mark's time. Returns `None`
+    /// when nothing was folded.
     pub(crate) fn into_buckets(self) -> Option<(Vec<Folded>, Millis)> {
         let newest = self.newest?;
         let buckets = Resolution::ALL
