@@ -222,8 +222,9 @@ pub(crate) fn merge(
     if fresh && bucket > state.head {
         state.head = bucket;
     } else if !fresh && (bucket < state.head || state.pins.contains_key(&bucket)) {
-        // The changed row has a row above it, or it is a pinned head. A row above it bound the changed row's earlier
-        // tag. The changed row's current tag becomes its pin.
+        // The changed row has a row above it, or it is a pinned head. Where a row is above it, that row bound the
+        // changed row's earlier tag. A pinned head accepts only its committed tag. Either way, the changed row's
+        // current tag becomes its pin.
         rewrote(&mut stmts.rewrites, market, resolution, bucket);
     }
     if fresh {
@@ -284,7 +285,8 @@ pub(crate) fn relink_successor(
         )
         .with_context(|| format!("reading the {market} {resolution:?} bucket at {bucket}"))?;
     retag(mac, tx, market, resolution, &succ, Some((bucket, insert_tag)))?;
-    // The row above the successor bound the tag that the successor carried before this re-link.
+    // Where a row is above the successor, that row bound the tag that the successor carried before this re-link. A
+    // re-linked row is pinned at any time, so a successor that is the head is pinned too.
     rewrote(&mut stmts.rewrites, market, resolution, succ.bucket);
     Ok(())
 }

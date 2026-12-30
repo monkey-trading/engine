@@ -384,10 +384,12 @@ impl Deriver {
     }
 
     /// Returns `command`'s rows from the store, when its file gives the aggregates that `command` logs. Returns `None`
-    /// in two cases:
+    /// in four cases:
     ///
     /// - the node keeps no store;
-    /// - the store holds no rows for `command`, or rows that are not the logged ones.
+    /// - the store holds no rows for `command`;
+    /// - the store's file for `command` cannot be read;
+    /// - the stored rows are not the logged ones.
     fn stored(&self, command: &CommandEntry) -> Option<Rows> {
         match self.store.as_ref()?.derived(command) {
             Ok(found) => found.map(|derived| derived.rows),

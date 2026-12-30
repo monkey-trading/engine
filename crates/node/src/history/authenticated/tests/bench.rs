@@ -12,9 +12,9 @@
 //! default batches, its first collection therefore comes after 1,536 commands. The owner instead collects in its first
 //! turn after a start in which the index holds any command. The benchmark stops collecting after 32 calls, even while
 //! collection still progresses, and collects again 1,024 commands later. The owner instead leaves collection due and
-//! continues it in its next turn. It prints the elapsed time every 10,000 commands. At the end, it prints the head's
-//! root. Two builds with the same stage and batch sizes must print the same root for one log, because those sizes set
-//! the store's versions and retirement receipts.
+//! continues it in its next turn. The benchmark prints the elapsed time every 10,000 commands, and the head's root at
+//! the end. Two builds with the same stage and batch sizes must print the same root for one log, because those sizes
+//! set the store's versions and retirement receipts.
 //!
 //! The benchmark derives no rows. It leaves out a rollover's financing rows, which the owner indexes beside the
 //! rollover's events. A log that spans a rollover is therefore indexed faster here than by the owner.
