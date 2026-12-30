@@ -234,6 +234,7 @@ pub fn fake_sequencer() -> (mpsc::Sender<Request>, mpsc::Receiver<Request>) {
                     Some(Request::HouseState(_)) => unreachable!("only the API reads the house state"),
                     Some(Request::LogChecked { .. }) => unreachable!("only the operator's log check gives one"),
                     Some(Request::ReissueWithdrawal { .. }) => unreachable!("only the API asks for a reissue"),
+                    Some(Request::Refuse { .. }) => unreachable!("only the API sends a compact refusal"),
                     Some(
                         Request::AccountPayouts { .. }
                         | Request::AccountProof { .. }

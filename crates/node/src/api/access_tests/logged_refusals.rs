@@ -4,11 +4,13 @@
 //! refusal allowance.
 
 use engine_core::event::Reject;
-use engine_core::request_limits::{REFUSALS_PER_ACCOUNT, RefusedRequest, RequestKind};
+use engine_core::request_limits::{REFUSALS_PER_ACCOUNT, RefusedRequest, RequestKind, UNCREDITED_REFUSALS};
+use futures_util::FutureExt;
 
 use super::pre_deposit::{address, next_nonce};
 use super::session_keys::registration;
 use super::*;
+use crate::trusted_time::tests::logs::Logs;
 
 #[tokio::test]
 async fn each_compact_refusal_names_its_digest_and_reason_and_replays_to_them() {
@@ -138,6 +140,42 @@ async fn a_record_stamped_past_a_due_rollover_answers_with_its_own_refusal_alone
     assert!(matches!(tick.sequenced.cmd, Command::Tick), "{:?}", tick.sequenced.cmd);
     let events = record.events.as_deref().unwrap_or_default();
     assert!(matches!(events, [Event::RequestRefused { .. }]), "{events:?}");
+}
+
+#[tokio::test]
+async fn a_record_turned_away_for_the_shared_part_raises_the_alert_after_the_part_refills() {
+    let (logs, _guard) = Logs::capture();
+    let node = Node::start("logged-refusals-refill", true).await;
+    // One token of the part of the allowance that never-credited accounts share is left.
+    for seed in 0x10..0x10 + u8::try_from(UNCREDITED_REFUSALS.burst - 1).unwrap() {
+        assert_eq!(node.post("/v1/orders", order(&key(seed), 0)).await.0, StatusCode::FORBIDDEN);
+    }
+    // Two records race for it. Each route runs only while the test polls it. Both query the engine before either
+    // sends its record, so the sequencer logs the first and turns the second away.
+    let route = |body: Value| {
+        let request = Request::post("/v1/orders")
+            .header("content-type", "application/json")
+            .header("x-forwarded-for", "203.0.113.99")
+            .header("forwarded", "for=203.0.113.99")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        Box::pin(node.app.clone().oneshot(request))
+    };
+    let barrier = || node.state.query(|engine| engine.last_seq());
+    let (mut first, mut second) = (route(order(&key(0x60), 0)), route(order(&key(0x61), 0)));
+    assert!(first.as_mut().now_or_never().is_none() && second.as_mut().now_or_never().is_none());
+    barrier().await.unwrap();
+    assert!(first.as_mut().now_or_never().is_none() && second.as_mut().now_or_never().is_none());
+    barrier().await.unwrap();
+
+    // The part refills before the API reads the answers. The answer to the record turned away still raises the alert.
+    node.clock.advance(Duration::from_secs(2));
+    node.retrust().await;
+    let mut statuses = [first.await.unwrap().status(), second.await.unwrap().status()];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::FORBIDDEN, StatusCode::TOO_MANY_REQUESTS]);
+    assert_eq!(logs.count("a compact refusal past the refusal allowance; nothing logged"), 1, "the sequencer's");
+    assert_eq!(logs.warnings("api_refusal_allowance_full"), 1);
 }
 
 /// Returns each compact refusal that `entries` log, with the reason that the engine logged for it.

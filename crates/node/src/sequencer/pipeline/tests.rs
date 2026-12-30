@@ -28,6 +28,8 @@ use crate::log::Manifest;
 use crate::sequencer::{Reissue, Request};
 use crate::test_support::{dev_config, sample_around, scratch_dir, sequencer_config};
 
+mod refused;
+
 /// What a sync does when the test lets it.
 pub(super) enum Verdict {
     Pass,
@@ -49,6 +51,8 @@ struct Gated {
     task: JoinHandle<anyhow::Result<()>>,
     /// Whether the sync thread has ended.
     sync_end: SyncEnd,
+    /// The sequencer's clock.
+    clock: Arc<crate::clock::test_clock::TestClock>,
 }
 
 impl Gated {
@@ -88,7 +92,7 @@ impl Gated {
         let sync_end = seq.log_sync_end().expect("the sync thread runs");
         let (tx, rx) = mpsc::channel(64);
         let task = tokio::spawn(seq.run(rx));
-        Self { tx, permits, stream: stream_rx, stats, syncs, entered, manifest, task, sync_end }
+        Self { tx, permits, stream: stream_rx, stats, syncs, entered, manifest, task, sync_end, clock }
     }
 
     /// Ticks, each synced on its own, until the next command opens a segment, so a test's batches

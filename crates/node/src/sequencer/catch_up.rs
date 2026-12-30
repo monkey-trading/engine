@@ -30,7 +30,9 @@ impl Sequencer {
     /// `command_too_large`: the tools that build commands split or refuse one first, so only a fault in one reaches here.
     /// In protocol version `V123` and later, a compact refusal past the refusal allowance at `ts` is answered with no
     /// events, and nothing is logged. The API checked the allowance before it sent the record, but records sent at the
-    /// same time may have spent it (`engine_core::request_limits`).
+    /// same time may have spent it (`engine_core::request_limits`). The answer states the wait at `ts`. It also states
+    /// whether the allowance that accounts share turned the record away. The API raises its alert from that answer, so
+    /// a refill of the allowance after `ts` does not change the alert.
     /// Error cases:
     /// - as `stamp_once`
     /// - the engine defers a command although the catch-up was drained, which means the engine's
@@ -57,11 +59,13 @@ impl Sequencer {
             // write, say): refuse the command itself, like an unadmitted stamp.
             return Ok(None);
         }
-        if let Command::RefusedRequest(record) = &cmd
-            && self.engine.refusal_wait_ms(record.account, ts) > 0
-        {
-            debug!(account = %record.account, "a compact refusal past the refusal allowance; rejected before sequencing");
-            return Ok(Some(Stamped::default()));
+        if let Command::RefusedRequest(record) = &cmd {
+            let wait_ms = self.engine.refusal_wait_ms(record.account, ts);
+            if wait_ms > 0 {
+                let shared = self.engine.shared_refusal_wait_ms(record.account, ts) > 0;
+                debug!(account = %record.account, shared, "a compact refusal past the refusal allowance; rejected");
+                return Ok(Some(Stamped::past(wait_ms, shared)));
+            }
         }
         let due = self.engine.mass_event_due(ts) || self.engine.handover_refusal_may_be_due(ts);
         if !snapshot && !activation && carries_reply(&cmd) && due {

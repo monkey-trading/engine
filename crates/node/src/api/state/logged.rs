@@ -12,15 +12,16 @@ use std::time::Duration;
 
 use engine_core::Engine;
 use engine_core::auth::RequestAuth;
-use engine_core::command::Command;
 use engine_core::eip712::B256;
 use engine_core::event::{Event, Reject};
 use engine_core::request_limits::{LOGGED_REFUSALS, RefusedRequest, RequestKind};
 use engine_core::types::{AccountId, Millis};
+use tokio::sync::oneshot;
 use tracing::debug;
 
 use super::{Admitted, BeforeCredit};
 use crate::api::{ApiError, ApiState};
+use crate::sequencer::{self, Refused};
 
 /// A signed request whose signature the API has checked.
 pub(super) struct Signed {
@@ -141,6 +142,7 @@ impl ApiState {
     /// - a never-credited account's client is over its share of the fresh-account budgets: `SetupLimited`
     /// - the compact record would pass the refusal allowance: `RateLimited`
     /// - the engine logs the record's refusal: the reason's answer (`refusal`)
+    /// - the logged record produced no refusal: `Unavailable`
     /// - the sequencer has stopped
     pub(super) async fn admit_logged(
         &self,
@@ -223,38 +225,54 @@ impl ApiState {
         Ok(Outcome::refused(view.refusal_wait_ms))
     }
 
-    /// Logs `record` and answers with the reason that the engine logged for it. The sequencer answers a record past
-    /// the refusal allowance with no events, and logs nothing, since records sent at the same time may have spent the
-    /// allowance.
+    /// Logs `record` and answers with the reason that the engine logged for it. The sequencer logs nothing for a record
+    /// past the refusal allowance, since records sent at the same time may have spent the allowance. Its answer then
+    /// states the wait, and whether the allowance that accounts share turned the record away. When it did, this raises
+    /// `api_refusal_allowance_full`.
     /// Error cases:
-    /// - the record is past the refusal allowance when it is sequenced: `RateLimited`
+    /// - as `answer`
     /// - the sequencer has stopped, or sequencing is halted: `Unavailable`
     async fn log_refusal(&self, record: RefusedRequest) -> ApiError {
-        let account = record.account;
-        let events = match self.submit(Command::RefusedRequest(record)).await {
-            Ok(events) => events,
-            Err(error) => return error,
-        };
-        let reason = events.iter().find_map(|event| match event {
-            Event::RequestRefused { reason, .. } => Some(reason.as_ref()),
-            _ => None,
-        });
-        if let Some(reason) = reason {
-            return refusal(reason);
+        let (reply, refused) = oneshot::channel();
+        if self.tx.send(sequencer::Request::Refuse { record, reply }).await.is_err() {
+            return ApiError::Unavailable;
         }
-        debug!(?events, "a compact refusal past the refusal allowance; nothing logged");
-        let now = self.clock.now_ms();
-        let waits = self
-            .query(move |engine| {
-                let now = now.max(engine.now());
-                (engine.refusal_wait_ms(account, now), engine.shared_refusal_wait_ms(account, now))
-            })
-            .await;
-        let (wait_ms, shared_wait_ms) = waits.unwrap_or_default();
-        if shared_wait_ms > 0 {
+        let Ok(refused) = refused.await else { return ApiError::Unavailable };
+        let (error, shared) = answer(refused);
+        if shared {
             self.limits.refusal_allowance_full();
         }
-        ApiError::RateLimited(Duration::from_millis(wait_ms.max(1)))
+        error
+    }
+}
+
+/// Returns the answer to a compact refusal from the sequencer's `refused`. The result also says whether the allowance
+/// that accounts share turned the record away.
+/// Error cases:
+/// - the record is past the refusal allowance when it is sequenced: `RateLimited`, with the wait at its timestamp
+/// - the engine logs the record's refusal: the reason's answer (`refusal`)
+/// - the logged record produced no refusal: `Unavailable`. The horizon guard, which bounds the micro-steps that a
+///   replay dispute covers, can reject a command that way (`sequencer::alerts::horizon`).
+fn answer(refused: Refused) -> (ApiError, bool) {
+    match refused {
+        Refused::Logged(events) => {
+            let reason = events.iter().find_map(|event| match event {
+                Event::RequestRefused { reason, .. } => Some(reason.as_ref()),
+                _ => None,
+            });
+            let error = reason.map_or_else(
+                || {
+                    debug!(?events, "a compact refusal logged no refusal");
+                    ApiError::Unavailable
+                },
+                refusal,
+            );
+            (error, false)
+        }
+        Refused::Past { wait_ms, shared } => {
+            debug!(wait_ms, shared, "a compact refusal past the refusal allowance; nothing logged");
+            (ApiError::RateLimited(Duration::from_millis(wait_ms)), shared)
+        }
     }
 }
 
@@ -277,3 +295,6 @@ fn refusal(reason: Option<&Reject>) -> ApiError {
         _ => ApiError::Conflict(crate::api::NO_REASON),
     }
 }
+
+#[cfg(test)]
+mod tests;
