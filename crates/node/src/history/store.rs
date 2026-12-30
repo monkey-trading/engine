@@ -273,6 +273,7 @@ impl Writer {
     ///
     /// - `commands` is empty;
     /// - the history stops while the writer waits for the index's write lock.
+    ///
     /// Error cases:
     /// - the file holds a schema this code did not create
     /// - the transaction fails

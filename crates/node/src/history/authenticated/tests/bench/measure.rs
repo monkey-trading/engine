@@ -86,7 +86,8 @@ impl Passes {
         Self { log: log.to_owned(), count: count.max(1), commands, span }
     }
 
-    /// Calls `visit` on every command from seq `from` on, through all the passes, until `visit` returns `Stop`.
+    /// Calls `visit` on every command from seq `from` on, through all the passes, until `visit` returns the error
+    /// `Stop`.
     pub fn read(&self, from: u64, mut visit: impl FnMut(CommandEntry) -> anyhow::Result<()>) {
         for pass in from / self.commands..self.count {
             let (seqs, times) = (pass * self.commands, i64::try_from(pass).expect("a pass") * self.span);

@@ -1,7 +1,8 @@
 //! This module answers a test's request to inspect the history owner (`Input::Inspect`). The owner answers
 //! between its turns.
 //!
-//! This module does not change the owner's state. The rest of `runtime` changes it.
+//! This module does not change the index or the history. Replying removes the waiting inspection requests, and the
+//! rest of `runtime` makes every other change.
 
 use crate::history::runtime::Actor;
 use crate::log::Offset;

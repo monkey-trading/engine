@@ -108,8 +108,9 @@ impl Published {
 
 impl Reader {
     /// Returns a reader of the legacy index at `path`, which serves pages once `ready` is set. The constructor
-    /// preserves the legacy reader's public signature. The legacy index's integrity is checked once at startup, by
-    /// `store::Writer::open_with`.
+    /// preserves the legacy reader's public signature. The legacy index's integrity is checked once before the index
+    /// serves pages. Normally `store::Writer::open_with` checks it at startup. For a rotation member,
+    /// `HistoryPlan::for_member` checks it when the member opens its copy.
     pub fn new(path: PathBuf, ready: watch::Receiver<bool>) -> Self {
         Self {
             backend: Backend::Legacy(store::Reader::new(path, ready)),
@@ -188,6 +189,7 @@ impl AuthenticatedReader {
     /// - the index is not ready;
     /// - no version is published;
     /// - the generation is invalid.
+    ///
     /// Error cases:
     /// - the query is invalid
     /// - required data cannot be proved or decoded
