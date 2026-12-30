@@ -121,7 +121,8 @@ impl Head {
         self.last_command.map(|command| command.seq)
     }
 
-    /// Returns the timestamp of that command. The timestamp is recorded even for a command with no logged events.
+    /// Returns the timestamp of the last command that a complete update indexed. The timestamp is recorded even for a
+    /// command with no logged events.
     /// Returns `None` for the empty head.
     pub fn last_ts(&self) -> Option<Millis> {
         self.last_command.map(|command| command.ts)

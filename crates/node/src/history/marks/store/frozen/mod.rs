@@ -204,8 +204,8 @@ impl Store {
     /// Each row is re-tagged as it is imported, in the same way as `import_prior` re-tags a prior cache's rows. The
     /// new tags use a run nonce drawn for the import, and the cache adopts that nonce only once every row is proven.
     /// When the import proves rows against the root, it proves them only at the end, and writes them before then.
-    /// SQLite may spill those rows to the host's disk. No row is therefore ever given a tag under a nonce that the
-    /// cache stores before the row is proven.
+    /// SQLite may spill those rows to the host's disk. Before a row is proven, it therefore never carries a tag under a
+    /// nonce that the cache stores.
     ///
     /// The rows and the backfill markers go in one transaction, which a rejection rolls back. A row that fails
     /// therefore leaves nothing imported and the cache's nonce unchanged. The copy is opened read-only and never

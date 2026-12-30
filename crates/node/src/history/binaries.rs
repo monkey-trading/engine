@@ -7,9 +7,14 @@
 //! # The file
 //!
 //! The store is a file in `history.dir`. It holds one line for each listing, and every so often a marker of how far
-//! the log was read. The store is filled from each command that the history index receives (`Deriver::rows`). Where it
-//! lacks the commands before, it is filled from the newest daily snapshot's live strikes, then from the log on the
-//! host after that snapshot. The store therefore holds a strike that settled before this start.
+//! the log was read. The store is filled from each command that the history index receives (`Deriver::rows`). It fills
+//! a gap before that command in one of two ways:
+//!
+//! - When the store holds no command yet, it is first seeded with the newest daily snapshot's live strikes, then
+//!   filled from the log on the host after that snapshot.
+//! - When the store stops short of the command, it is filled from the log on the host, from where it stops.
+//!
+//! The store therefore holds a strike that settled before this start.
 //!
 //! # Tags
 //!
@@ -84,10 +89,12 @@ struct Inner {
     questions: BTreeMap<MarketId, Question>,
     /// The seq of the last command folded in, if any.
     through: Option<u64>,
-    /// The seq of the last marker that the file holds.
+    /// The seq of the last marker written, as this process holds it in memory. A failed append or rewrite can leave
+    /// the file without that marker.
     marked: Option<u64>,
     file: Option<File>,
-    /// The tag of the last line that the file holds. The next line's tag binds it.
+    /// The tag of the last line written, as this process holds it in memory. The next line's tag binds it. A failed
+    /// rewrite can leave the file without that line.
     last: [u8; TAG],
 }
 
