@@ -136,6 +136,7 @@ cast call $STAKING 'monkey()(address)' --rpc-url $RPC
 cast call $MINTER 'vault()(address)' --rpc-url $RPC
 cast call $MINTER 'periodBudget()(uint256)' --rpc-url $RPC
 cast call $MINTER 'emissionsStart()(uint256)' --rpc-url $RPC
+cast call $MONKEY 'burn(uint256)' 0 --from $MINTER --rpc-url $RPC
 ```
 
 The first command prints `$MINTER`, the second prints `$MONKEY`, and the third prints
@@ -144,13 +145,22 @@ The first command prints `$MINTER`, the second prints `$MONKEY`, and the third p
 the Unix epoch. The minter keeps both for good, and the launch log carries the alpha's emission
 schedule, so both must be the alpha's `init-emissions` values.
 
+The sixth command simulates a burn of nothing from the minter's address and prints `0x`. It reverts
+for a MONKEY that has no `burn` function. Each dispute contract calls that function to burn its share
+of a slashed self-bond. The simulation needs a sender other than the zero address, since the token
+rejects a burn from the zero address.
+
 **Approval:** the owner, as part of the alpha's deployment.
 
 **If it fails:** if MONKEY's minter is any other address, do not deploy the alpha. The move could
 not keep MONKEY.
 
-If the minter's budget or start is not the file's, deploy the contracts again with the file's values
-before the alpha starts. Start from step 2 of
+Deploy the contracts again before the alpha starts in either of these cases:
+
+- the minter's budget or start is not the file's;
+- the simulated burn reverts.
+
+Deploy them from the release's commit, with the file's values. Start from step 2 of
 [Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts). Use a deployer key that has
 sent nothing, so that each address is planned again.
 

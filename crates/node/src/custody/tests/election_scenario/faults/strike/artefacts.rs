@@ -35,6 +35,7 @@ sol! {
     function usedNonces(address account, uint64 nonce) external view returns (bool);
     function lockedBond(address candidate) external view returns (uint256);
     function balanceOf(address account) external view returns (uint256);
+    function totalSupply() external view returns (uint256);
     function settle(uint64 epoch) external returns (address recipient, uint256 amount);
     struct Withdrawal {
         address account;

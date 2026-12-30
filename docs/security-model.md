@@ -4054,6 +4054,11 @@ or carried genesis that records one before it writes anything. A false root that
 can therefore redirect only MONKEY that is released and not yet claimed. It cannot mint stake ahead
 of the schedule.
 
+Any holder can burn its own MONKEY with the token's `burn` function, which lowers the total supply.
+The token's cap is its fixed maximum supply, and a burn frees room under it. The minter still never
+mints burned MONKEY again, because it limits what it mints by the total it has minted, not by the
+supply.
+
 ### The staking mirror
 
 The staking contract holds staked MONKEY, enforces the unstake cooldown, and emits the events that
@@ -4135,8 +4140,8 @@ slashed below the minimum self-bond therefore stops qualifying. Each slash pays 
 recipient that the dispute contract names, and emits `Slashed`.
 
 The launch vault's dispute contracts slash a self-bond into themselves. Each then burns half of it
-and pays the rest to the prover or the challenger. MONKEY has no burn function. The burned half
-therefore goes to `0x000000000000000000000000000000000000dEaD`. No one holds that address's key.
+and pays the rest to the prover or the challenger. Each contract burns that half with the MONKEY
+token's `burn` function, which lowers MONKEY's total supply by the same amount.
 
 Under protocol version V110 and later, the engine mirrors a slash as it mirrors a completed unstake.
 The account's stake and the total fall by the slash, and the next staking period's close distributes

@@ -8,8 +8,13 @@ import {ERC20Capped} from "@openzeppelin-contracts/token/ERC20/extensions/ERC20C
 /// @notice MONKEY, the token traders earn from fixed ten-minute emission budgets shared by their
 /// realised losses. The `MonkeyMinter` that deploys it is its only minter, and mints only what a posted
 /// engine checkpoint entitles an account to. The cap is the emission schedule's nominal maximum supply.
-/// @dev 18 decimals, the base unit the engine's entitlements count in. No owner, no other mint
-/// route, and no burn: cancelled emission budgets are simply never minted.
+/// @dev MONKEY has 18 decimals. The engine counts entitlements in base units of 10^-18 MONKEY. The
+/// token has no owner, and the minter is the only account that can mint. Cancelled emission budgets are
+/// never minted.
+/// @dev A holder may burn its own MONKEY with `burn`, which lowers the total supply. The dispute contracts
+/// burn their share of each slashed self-bond this way. A burn frees room under the cap, but the minter
+/// never mints that MONKEY again. The minter limits what it mints by the total it has minted against
+/// what the emission schedule has released, not by the supply.
 contract MonkeyToken is ERC20Capped {
     /// @notice The only address that may mint: the `MonkeyMinter` that deployed this token.
     address public immutable minter;
@@ -25,5 +30,11 @@ contract MonkeyToken is ERC20Capped {
     function mint(address to, uint256 amount) external {
         if (msg.sender != minter) revert NotMinter(msg.sender);
         _mint(to, amount);
+    }
+
+    /// @notice Burns `amount` base units of the caller's MONKEY, which lowers the total supply. It reverts
+    /// with `ERC20InsufficientBalance` when the caller holds less than `amount`.
+    function burn(uint256 amount) external {
+        _burn(msg.sender, amount);
     }
 }

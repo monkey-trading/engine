@@ -88,6 +88,7 @@ contract PriceVoteMemberTest is LivenessTest {
         uint256 id = _challenge();
         uint256 bond = staking.lockedBond(member);
         assertEq(bond, MIN_BOND);
+        uint256 supply = monkey.totalSupply();
         _commit(id, voter, PriceVote.Answer.Outside);
         vm.warp(block.timestamp + PERIOD);
         _reveal(id, voter, PriceVote.Answer.Outside);
@@ -99,7 +100,7 @@ contract PriceVoteMemberTest is LivenessTest {
         priceVote.resolve(id);
         assertEq(priceVote.challengeOf(id).member, member);
         assertEq(staking.lockedBond(member), 0, "the whole bond");
-        assertEq(monkey.balanceOf(BondBurn.BURN_ADDRESS), bond / 2, "half burned");
+        assertEq(supply - monkey.totalSupply(), bond / 2, "half burned");
         assertEq(monkey.balanceOf(challenger), bond / 2, "the rest paid to the challenger");
         assertEq(escrow.claimable(challenger), PRICE_BOND, "and its bond returned");
         assertFalse(store.hasCheckpointAt(20));
@@ -111,11 +112,12 @@ contract PriceVoteMemberTest is LivenessTest {
     function test_anUpheldVoteBurnsTheShareTheContractWasDeployedWith() public {
         priceVote = quarterBurnPriceVote;
         uint256 id = _upheldVote();
+        uint256 supply = monkey.totalSupply();
         vm.expectEmit(address(priceVote));
         emit BondBurn.BondBurned(alice, MIN_BOND / 4);
         priceVote.resolve(id);
         assertEq(staking.lockedBond(alice), 0, "the whole bond");
-        assertEq(monkey.balanceOf(BondBurn.BURN_ADDRESS), MIN_BOND / 4, "a quarter burned");
+        assertEq(supply - monkey.totalSupply(), MIN_BOND / 4, "a quarter burned");
         assertEq(monkey.balanceOf(challenger), MIN_BOND * 3 / 4, "the rest paid to the challenger");
         assertEq(escrow.claimable(challenger), PRICE_BOND, "and its bond returned");
     }
@@ -167,11 +169,12 @@ contract PriceVoteMemberTest is LivenessTest {
     function test_aMemberThatChallengesItsOwnQuoteWinsBackOnlyHalfItsSelfBond() public {
         // The member's second address is the challenger.
         uint256 memberMonkey = monkey.balanceOf(alice) + monkey.balanceOf(challenger);
+        uint256 supply = monkey.totalSupply();
         priceVote.resolve(_upheldVote());
         assertEq(staking.lockedBond(alice), 0, "the whole bond slashed");
         uint256 back = monkey.balanceOf(alice) + monkey.balanceOf(challenger) - memberMonkey;
         assertEq(back, MIN_BOND / 2, "only half of it back");
-        assertEq(monkey.balanceOf(BondBurn.BURN_ADDRESS), MIN_BOND / 2, "the other half burned");
+        assertEq(supply - monkey.totalSupply(), MIN_BOND / 2, "the other half burned");
     }
 
     /// @notice An upheld strike that pauses the vault keeps gas for its promotion: with less left, the resolution

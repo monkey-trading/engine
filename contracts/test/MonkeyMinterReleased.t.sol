@@ -119,6 +119,25 @@ contract MonkeyMinterReleasedTest is GovernanceTest {
         assertEq(monkey.totalSupply(), 4 * BUDGET + 1);
     }
 
+    /// A burn lowers the total supply but not the total the minter has minted. The minter therefore mints no more than
+    /// the schedule has released, whatever room a burn frees under the cap.
+    function testABurnLetsTheMinterMintNoMoreThanIsReleased() public {
+        address alice = makeAddr("alice");
+        address bob = makeAddr("bob");
+        vm.warp(start + 2 * PERIOD);
+        _post(_leaf(alice, 2 * BUDGET));
+        minter.claimEmissions(alice, 2 * BUDGET, seq, new bytes32[](0));
+        vm.prank(alice);
+        monkey.burn(BUDGET);
+        assertEq(monkey.totalSupply(), BUDGET, "the burn lowers the supply");
+        assertEq(minter.totalClaimed(), 2 * BUDGET, "and leaves the minter's total");
+        _post(_leaf(bob, 1));
+        vm.expectRevert(abi.encodeWithSelector(MonkeyMinter.PastReleased.selector, 1, 2 * BUDGET, 2 * BUDGET));
+        minter.claimEmissions(bob, 1, seq, new bytes32[](0));
+        vm.warp(start + 3 * PERIOD);
+        assertEq(minter.claimEmissions(bob, 1, seq, new bytes32[](0)), 1, "until the next period releases more");
+    }
+
     function testTheBoundHalvesAtEachHalving() public {
         address alice = makeAddr("alice");
         uint256 era = 26_280 * BUDGET;

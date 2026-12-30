@@ -137,6 +137,7 @@ contract InputProofTest is LivenessTest {
         uint64 seq = _post(40, counters);
         proof.commit(proof.mismatchCommitment(seq, 1, counters, source, payee));
         vm.roll(block.number + 1);
+        uint256 supply = monkey.totalSupply();
         vm.expectEmit(address(proof));
         emit InputProof.InputsProven(1, seq, address(this), InputProof.Kind.Mismatch, source, alice, payee, MIN_BOND);
         (uint64 epoch, address member, uint256 taken) = proof.proveMismatch(seq, 1, counters, source, payee);
@@ -146,7 +147,7 @@ contract InputProofTest is LivenessTest {
         assertTrue(store.epochStruck(1));
         assertFalse(store.hasCheckpointAt(seq), "the checkpoint inside its window is refused");
         assertEq(staking.lockedBond(alice), 0, "her whole bond");
-        assertEq(monkey.balanceOf(BondBurn.BURN_ADDRESS), MIN_BOND / 2, "half burned");
+        assertEq(supply - monkey.totalSupply(), MIN_BOND / 2, "half burned");
         assertEq(monkey.balanceOf(address(proof)), MIN_BOND / 2, "the rest held as the epoch's reward");
         (address recipient,,, uint64 settlesAt,,) = proof.rewards(1);
         assertEq(recipient, payee);
@@ -172,11 +173,12 @@ contract InputProofTest is LivenessTest {
         uint64 seq = _post(40, counters);
         proof.commit(proof.mismatchCommitment(seq, 1, counters, source, payee));
         vm.roll(block.number + 1);
+        uint256 supply = monkey.totalSupply();
         vm.expectEmit(address(proof));
         emit BondBurn.BondBurned(alice, MIN_BOND / 4);
         (,, uint256 taken) = proof.proveMismatch(seq, 1, counters, source, payee);
         assertEq(taken, MIN_BOND, "the whole bond slashed");
-        assertEq(monkey.balanceOf(BondBurn.BURN_ADDRESS), MIN_BOND / 4, "a quarter burned");
+        assertEq(supply - monkey.totalSupply(), MIN_BOND / 4, "a quarter burned");
         assertEq(monkey.balanceOf(address(proof)), MIN_BOND * 3 / 4, "the rest held as the epoch's reward");
         (,,, uint64 settlesAt,,) = proof.rewards(1);
         vm.warp(settlesAt);
