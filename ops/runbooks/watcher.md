@@ -759,9 +759,12 @@ each checkpoint. Later polls replay only what the copy gained, and each move rep
 state stored.
 
 A start first replays the whole copy before it follows, and the first dispute poll then replays it
-again. At 6,300 commands a second, each replay of a month of launch flow takes about ten hours.
-Until both end, the watcher sends no challenge, defence or move. A watcher restarted while it holds
-games misses every move due in that time, and loses those games.
+again. The start's replay runs at about 6,300 commands a second, so a month of launch flow takes
+about ten hours. The dispute poll's replay runs on one thread. A round's replay on the launch book
+ran at about 2,700 commands a second, which puts the same month at about a day.
+
+Until both replays end, the watcher sends no challenge, defence or move. A watcher restarted while
+it holds games misses every move due in that time, and loses those games.
 
 - **The challenge.** It names the state root and the command prefix that the watcher's copy reaches
   at the checkpoint's `seq`. The game refuses a challenge outside the checkpoint's challenge window,

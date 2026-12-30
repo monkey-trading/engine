@@ -8,15 +8,18 @@
 //! command. Every round inside the command starts from it, and replays no command at all.
 //!
 //! Each state is the engine's encoding, compressed with zstd. The states together take at most `STATES_BYTES`. Past
-//! that, a spare no game has read yet goes first, then the state used longest ago. A game reads its states every round,
-//! so a state a game plays from stays stored.
+//! that, the state stored or read longest ago goes first, a spare as any other. The follower's states of old
+//! checkpoints therefore go before a running game's spares. A game reads its states every round, so a state a game
+//! plays from stays stored.
 //!
 //! The store also holds the claims each replay between commands computed, by the positions asked for. Games of one
 //! checkpoint ask for the same positions in their first round, and again in every round where their opponents claim
 //! alike. They compute those claims once, and a game asking while another computes waits for them. Games that narrow to
 //! one command replay to it once too. The first stores the state before it, and the others start from that state.
 //!
-//! At most `REPLAYS_AT_ONCE` replays run at once, each holding an engine. Many games at once therefore take a bounded
+//! Games replay on blocking threads, and a game waits for the replay another game runs to the same claims or command.
+//! The store is therefore shared behind locks, not owned by one task. At most `REPLAYS_AT_ONCE` replays run at once,
+//! each holding an engine. Many games at once therefore take a bounded
 //! share of the server's cores and memory. A game also holds the engine its replay returns while it computes the claims
 //! inside its command, which the security model states.
 //!
@@ -58,8 +61,8 @@ pub(crate) const FOLLOW_EVERY: Duration = Duration::from_secs(5);
 /// computing them holds the lock, so a game asking for the same positions meanwhile waits for them.
 pub(crate) type Claimed = Arc<Mutex<Option<(Vec<CommandClaim>, u64)>>>;
 
-/// The lock a replay to one command holds, so a second game asking meanwhile waits. It holds the position the replay
-/// that stored the state before the command started from.
+/// The lock a replay to one command holds, so a second game asking meanwhile waits. The first replay to the command
+/// stores the state before it, and the lock holds the position that replay started from.
 pub(crate) type Ordered = Arc<Mutex<Option<u64>>>;
 
 /// The engine's state after a number of commands, and the command prefixes there.
@@ -75,7 +78,7 @@ pub(crate) struct State {
 }
 
 impl State {
-    /// Returns an engine at this state, its indexes rebuilt, as a daily snapshot's engine is.
+    /// Returns an engine at this state. Its indexes are rebuilt, as those of a daily snapshot's engine are.
     /// Error cases:
     /// - the encoding does not decode
     pub(crate) fn engine(&self) -> anyhow::Result<Engine> {
@@ -212,37 +215,8 @@ impl States {
         &self,
         position: u64,
         engine: &Engine,
-        prefixes: ([u8; 32], [u8; 32]),
-        generation: u64,
-    ) -> anyhow::Result<()> {
-        self.insert(position, engine, prefixes, generation, true)
-    }
-
-    /// Stores a state as `store` does, but as a spare that a game may never read: it counts as used before every state
-    /// a replay has read or stored as needed. Past the budget, spares go first, this one included, so a spare never
-    /// takes the place of a state a game plays from.
-    /// Error cases:
-    /// - as `store`
-    pub(crate) fn store_spare(
-        &self,
-        position: u64,
-        engine: &Engine,
-        prefixes: ([u8; 32], [u8; 32]),
-        generation: u64,
-    ) -> anyhow::Result<()> {
-        self.insert(position, engine, prefixes, generation, false)
-    }
-
-    /// Stores a state for `store` and `store_spare`: as used now when `needed`, else as a spare.
-    /// Error cases:
-    /// - as `store`
-    fn insert(
-        &self,
-        position: u64,
-        engine: &Engine,
         (prefix, logged): ([u8; 32], [u8; 32]),
         generation: u64,
-        needed: bool,
     ) -> anyhow::Result<()> {
         let present = |held: &Stored| held.generation != generation || held.by_position.contains_key(&position);
         if present(&self.stored.lock().unwrap_or_else(PoisonError::into_inner)) {
@@ -265,16 +239,14 @@ impl States {
             return Ok(());
         }
         held.clock += 1;
-        // The clock is past zero once it has counted a use, so a spare's zero orders it before every other state.
-        let used = if needed { held.clock } else { 0 };
-        let state = State { position, prefix, logged, used: AtomicU64::new(used), encoded };
+        let state = State { position, prefix, logged, used: AtomicU64::new(held.clock), encoded };
         held.bytes += state.encoded.capacity();
         held.by_position.insert(position, Arc::new(state));
         while held.bytes > self.budget {
             let oldest = held
                 .by_position
                 .iter()
-                .filter(|(at, _)| !needed || **at != position)
+                .filter(|(at, _)| **at != position)
                 .min_by_key(|(_, state)| state.used.load(Ordering::Relaxed))
                 .map(|(at, _)| *at);
             let Some(oldest) = oldest else { break };
@@ -304,12 +276,14 @@ impl States {
         self.stored.lock().unwrap_or_else(PoisonError::into_inner).generation
     }
 
-    /// Forgets every state and every set of claims, as after the log the states came from was cut back or replaced.
+    /// Forgets every state, every set of claims and every ordered command's start, as after the log the states came from
+    /// was cut back or replaced.
     pub(crate) fn clear(&self) {
         let mut held = self.stored.lock().unwrap_or_else(PoisonError::into_inner);
         *held = Stored { generation: held.generation + 1, ..Stored::default() };
         drop(held);
         *self.claimed.lock().unwrap_or_else(PoisonError::into_inner) = ClaimSets::default();
+        self.commands.lock().unwrap_or_else(PoisonError::into_inner).clear();
     }
 
     /// Returns the positions stored and the bytes they take.

@@ -340,8 +340,8 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         let disputes = match &cfg.dispute {
             Some(section) => {
                 let disputes = dispute::Disputes::open(section, cfg.custody.chain_id, copy)?;
-                // A reader of its own, so the disputes' reads wait on no read of the main loop's, and a quorum of its own
-                // name, so its alerts' episodes are its own.
+                // The disputes read through a reader of their own, so their reads wait on none of the main loop's. Its
+                // quorum has a name of its own, so its alerts' episodes are its own.
                 let reader = WatchReader::connect_as(&cfg.custody, cfg.log_heads, "watch_dispute")
                     .context("the disputes' custody quorum")?;
                 Some(dispute::DisputeTask::spawn(disputes, reader))

@@ -163,9 +163,13 @@ fn a_set_of_claims_is_computed_once_until_forgotten() {
     assert!(claims.command_claims(&positions).is_err(), "forgotten, computed again from the log");
 
     std::fs::copy(reference(), &path).unwrap();
+    // The follower stores the replay's start again, from the log's first command.
+    states.clear();
+    Follower::new(LogClaims::new(&path), states.clone()).pass().unwrap();
     assert_eq!(claims.command_claims(&positions).unwrap(), computed);
     claims.forget_past_start(&positions, true);
     let held = states.held().0;
+    assert!(held.contains(&from), "the replay's start stays: {held:?}");
     assert!(held.contains(&(from + 1)) && !held.contains(&(from + 2)), "the agreed start stays: {held:?}");
     std::fs::remove_file(&path).unwrap();
     assert!(claims.command_claims(&positions).is_err(), "the claims forgotten");
@@ -249,10 +253,10 @@ fn a_stopped_follower_ends_its_pass_at_the_next_command() {
 }
 
 /// A round stores a spare at each point that stands far enough before the next, and the round that narrows to one of
-/// their ranges starts there. Past the budget, a spare goes before a state a replay needed, and takes no such state's
-/// place.
+/// their ranges starts there. Past the budget, the state used longest ago goes, so a round's spares take the place of
+/// the follower's oldest states.
 #[test]
-fn a_rounds_spares_start_its_next_round_and_go_first_past_the_budget() {
+fn a_rounds_spares_start_its_next_round_and_outlive_old_checkpoints() {
     let (_, commands) = checkpoints();
     let claims = LogClaims::new(&reference()).with_states(Arc::new(States::new(usize::MAX))).with_spares_apart(4);
     let (lo, hi) = (commands - 20, commands);
@@ -267,27 +271,24 @@ fn a_rounds_spares_start_its_next_round_and_go_first_past_the_budget() {
     claims.forget_round(&positions);
     assert!(states_of(&claims).held().0.is_empty(), "a failed check forgets the states at the round's points");
 
+    // A budget that the follower's states fill: a round's spares take the place of the follower's oldest states.
     let one = {
         let probe = States::new(usize::MAX);
         probe.store(1, &Engine::new(), ([0; 32], [0; 32]), 0).unwrap();
         probe.held().1
     };
-    let states = States::new(2 * one);
-    let store = |position, spare: bool| {
-        let stored = if spare { States::store_spare } else { States::store };
-        stored(&states, position, &Engine::new(), ([0; 32], [0; 32]), 0).unwrap();
-    };
-    store(10, false);
-    store(20, true);
-    store(30, true);
-    assert_eq!(states.held().0, [10, 30], "past the budget, a spare goes first");
-    store(40, false);
-    assert_eq!(states.held().0, [10, 40], "a needed state takes a spare's place");
-    store(50, true);
-    assert_eq!(states.held().0, [10, 40], "a spare takes no needed state's place");
-    states.before(50);
-    store(60, false);
-    assert_eq!(states.held().0, [40, 60], "among needed states, the one used longest ago goes");
+    let states = States::new(3 * one);
+    let store = |position| states.store(position, &Engine::new(), ([0; 32], [0; 32]), 0).unwrap();
+    for checkpoint in [10, 20, 30] {
+        store(checkpoint);
+    }
+    store(35);
+    store(37);
+    assert_eq!(states.held().0, [30, 35, 37], "the spares took the place of the oldest checkpoints' states");
+    assert_eq!(states.before(36).unwrap().position, 35, "the next round reads its spare");
+    store(40);
+    store(45);
+    assert_eq!(states.held().0, [35, 40, 45], "the spare the next round read outlives the one it did not");
 }
 
 /// A replay starts from a stored state where a newer daily snapshot cannot be read.
@@ -363,6 +364,31 @@ fn false_checkpoint_roots_are_passed_once_the_follower_starts_again() {
     assert!(held.contains(&checkpoints[0].0) && held.contains(&checkpoints.last().unwrap().0), "{held:?}");
     assert_eq!(follower.pass().unwrap(), commands);
     assert_eq!((states.generation(), states.held().0), (generation + 1, held), "nothing stored again");
+}
+
+/// A base whose replay misses the root of the first checkpoint past it is the one that is false, as an altered daily
+/// snapshot would be: a follower that checks roots forgets it and follows from an older base, storing the honest state
+/// at that checkpoint.
+#[test]
+fn a_base_that_misses_its_first_checkpoint_gives_way_to_an_older_one() {
+    let (checkpoints, commands) = checkpoints();
+    let (first, root) = checkpoints[0].clone();
+    let at = first / 2;
+    let (engine, prefix, _) = LogClaims::new(&reference()).before(at).unwrap();
+    let mut encoded = serde_json::to_value(&engine).unwrap();
+    let next = encoded["next_order_id"].as_u64().expect("the engine's next order id");
+    encoded["next_order_id"] = serde_json::json!(next + 1_000_000);
+    let altered: Engine = serde_json::from_value(encoded).unwrap();
+    let states = Arc::new(States::new(usize::MAX));
+    states.store(at, &altered, (prefix.0, prefix.0), states.generation()).unwrap();
+
+    let mut follower = Follower::new(LogClaims::new(&reference()), states.clone()).checking_roots();
+    assert_eq!(follower.pass().unwrap(), commands);
+    let held = states.held().0;
+    assert!(!held.contains(&at), "the false base forgotten: {held:?}");
+    let state = states.before(first).unwrap();
+    assert_eq!(state.position, first, "the first checkpoint's state stored");
+    assert_eq!(format!("{:#x}", B256::from(state.engine().unwrap().state_root())), root, "at its honest root");
 }
 
 /// A state a replay of a history the store has since forgotten is not stored.

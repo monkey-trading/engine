@@ -143,7 +143,7 @@ impl Watcher {
         chain.mine_at(chain.latest_timestamp().await + 1).await;
         let observed = self.reader.observe().await.expect("the agreed block");
         let block = (observed.at, observed.time, observed.finalized);
-        self.disputes.step(&self.reader, block, differs, Some(copy.to_path_buf())).await;
+        self.disputes.step(&self.reader, block, differs, Some(copy.to_path_buf())).await.expect("the states follow");
     }
 }
 

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use alloy::primitives::B256;
 use tokio::sync::watch;
-use tracing::warn;
+use tracing::{error, warn};
 
 use crate::custody::{BlockRef, WatchReader};
 use crate::watch::dispute::Disputes;
@@ -21,10 +21,12 @@ pub(crate) struct Poll {
 
 /// What the task runs for each poll: the watcher's disputes with their reader, or a test's stand-in.
 trait Player: Send + 'static {
-    /// Brings the states up to the copy `poll` names, which takes long after a start.
-    fn follow(&mut self, poll: &Poll) -> impl Future<Output = ()> + Send;
+    /// Brings the states up to the copy in `poll`. After a start, this can take hours.
+    /// Error cases:
+    /// - the follower failed in a way no later pass mends, which stops the task
+    fn follow(&mut self, poll: &Poll) -> impl Future<Output = anyhow::Result<()>> + Send;
 
-    /// Plays `poll`.
+    /// Plays `poll` from the states as they stand.
     fn play(&mut self, poll: Poll) -> impl Future<Output = ()> + Send;
 }
 
@@ -35,9 +37,9 @@ struct Watched {
 }
 
 impl Player for Watched {
-    async fn follow(&mut self, poll: &Poll) {
+    async fn follow(&mut self, poll: &Poll) -> anyhow::Result<()> {
         let copy = self.disputes.copy_for(poll.copy.clone());
-        self.disputes.follow(&copy).await;
+        self.disputes.follow(&copy).await
     }
 
     async fn play(&mut self, Poll { observed, differs, copy }: Poll) {
@@ -46,7 +48,8 @@ impl Player for Watched {
             warn!("the replay disputes' custody quorum admits no provider: {e:#}");
             return;
         }
-        self.disputes.step(&self.reader, observed, &differs, copy).await;
+        // The states followed the copy before this poll was taken, so the play acts on the chain as it is now.
+        self.disputes.play(&self.reader, observed, &differs, copy).await;
     }
 }
 
@@ -63,14 +66,18 @@ impl DisputeTask {
         Self::playing(Watched { disputes, reader })
     }
 
-    /// Starts `player` on a task of its own. After the states follow the copy, which takes long after a start, the
-    /// task plays the newest poll handed meanwhile, whose block and time are the chain's now.
+    /// Starts `player` on a task of its own. The task first brings the states up to the copy, which can take hours after
+    /// a start. It then plays the newest poll handed meanwhile, from the states as they stand. That poll's block and time
+    /// are the chain's as it is now. A follower that fails for good ends the task, so the watcher stops.
     fn playing(mut player: impl Player) -> Self {
         let (polls, mut handed) = watch::channel(None::<Poll>);
         let task = tokio::spawn(async move {
             while handed.changed().await.is_ok() {
                 let Some(poll) = handed.borrow_and_update().clone() else { continue };
-                player.follow(&poll).await;
+                if let Err(e) = player.follow(&poll).await {
+                    error!("the watcher's replay disputes stop: {e:#}");
+                    return;
+                }
                 let Some(poll) = handed.borrow_and_update().clone() else { continue };
                 player.play(poll).await;
             }
@@ -144,6 +151,21 @@ mod tests {
         assert!(task.hand(poll(2)).is_err());
     }
 
+    /// A follower that fails for good, as one whose thread panicked, ends the task, so the watcher stops.
+    #[tokio::test]
+    async fn a_follower_that_fails_for_good_stops_the_task() {
+        let task = DisputeTask::playing(Fails);
+        task.hand(poll(1)).unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while task.running().is_ok() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the task stops");
+        assert!(task.hand(poll(2)).is_err());
+    }
+
     /// Dropping the handle ends the task, and with it the player.
     #[tokio::test]
     async fn dropping_the_handle_ends_the_task() {
@@ -170,11 +192,12 @@ mod tests {
     }
 
     impl Player for Slow {
-        async fn follow(&mut self, _: &Poll) {
+        async fn follow(&mut self, _: &Poll) -> anyhow::Result<()> {
             if let Some((started, gate)) = self.first.take() {
                 started.send(()).unwrap();
                 gate.await.unwrap();
             }
+            Ok(())
         }
 
         async fn play(&mut self, poll: Poll) {
@@ -186,11 +209,24 @@ mod tests {
     struct Panics;
 
     impl Player for Panics {
-        async fn follow(&mut self, _: &Poll) {
+        async fn follow(&mut self, _: &Poll) -> anyhow::Result<()> {
             panic!("a test player's panic");
         }
 
         async fn play(&mut self, _: Poll) {}
+    }
+
+    /// A player whose follower fails for good.
+    struct Fails;
+
+    impl Player for Fails {
+        async fn follow(&mut self, _: &Poll) -> anyhow::Result<()> {
+            anyhow::bail!("the follower's thread panicked")
+        }
+
+        async fn play(&mut self, _: Poll) {
+            panic!("no poll plays once the follower failed");
+        }
     }
 
     /// A player whose follow never ends. It holds a sender, which closes once the player drops.
@@ -199,8 +235,9 @@ mod tests {
     }
 
     impl Player for Stalls {
-        async fn follow(&mut self, _: &Poll) {
+        async fn follow(&mut self, _: &Poll) -> anyhow::Result<()> {
             std::future::pending::<()>().await;
+            Ok(())
         }
 
         async fn play(&mut self, _: Poll) {}

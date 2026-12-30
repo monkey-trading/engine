@@ -3612,10 +3612,10 @@ Games of one checkpoint that ask for the same claims compute them once. Games th
 instruction replay to it once. Every later round inside that instruction starts from the state
 stored before it.
 
-At most four replays run at once. The states take at most 2 GiB, compressed. Past that, a spare
-that no round has read goes first, then the state used longest ago. A spare never takes the place
-of another state. A replay that needed a state that went starts from an older state or the newest
-daily snapshot that can be read.
+At most four replays run at once. The states take at most 2 GiB, compressed. Past that, the state
+stored or read longest ago goes first, a spare as any other. So the states of old checkpoints go
+before a running game's spares. A replay that needed a state that went starts from an older state
+or the newest daily snapshot that can be read.
 
 A round whose copy does not stand at the agreed claim at its start forgets the claims and the states
 it used. A round that fails only at its end keeps the state at its start, which the agreed claim
@@ -3815,11 +3815,13 @@ bond is already higher, up to the escrow's cap. Challenges opened together there
   a start, the trading server's follower replays its log from its newest daily snapshot, storing a
   state at each checkpoint it passes. Until it passes the checkpoint before a move's range, the move
   replays from that snapshot, which can be nearly a day of instructions back.
-- The watcher replays its whole copy when it starts, before it follows. Its dispute follower then
-  replays the copy again from its first instruction, at the first dispute poll. At 6,300
-  instructions a second, each replay of a month of launch flow takes about ten hours. Until both
-  end, the watcher sends no challenge, defence or move. It misses every move due before then, and
-  loses those games.
+- The watcher replays its whole copy when it starts, before it follows. That replay checks seals on
+  several threads, at about 6,300 instructions a second, so a month of launch flow takes about ten
+  hours.
+- Its dispute follower then replays the copy again from its first instruction, at the first dispute
+  poll. That replay runs on one thread. A round's replay on the launch book ran at about 2,700
+  instructions a second, which puts the same month at about a day. Until both replays end, the watcher sends no challenge, defence
+  or move. It misses every move due before then, and loses those games.
 - A game holds an engine while it computes the claims inside its instruction, beside the four
   replays that may run at once. Games of many checkpoints at once share the server's cores and
   memory, so a game's move can still be late.

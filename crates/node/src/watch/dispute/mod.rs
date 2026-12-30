@@ -117,7 +117,7 @@ pub(crate) struct Disputes {
     /// The follower of the copy, and the copy it follows. A poll that plays from another copy starts another, which
     /// goes on from the newest state stored.
     follower: Option<(PathBuf, Follower)>,
-    /// When the follower last passed over the copy.
+    /// When the follower's last pass over the copy ended.
     followed: Option<Instant>,
     /// Stops a follower's pass under way when the disputes drop, as when the watcher stops.
     stop: Stopper,
@@ -188,12 +188,13 @@ impl Disputes {
     /// Brings the states up to the copy at `copy` by one pass of its follower, on a blocking thread. The first pass
     /// replays the copy from its first command, or from the newest state stored for another copy. A pass that fails is
     /// logged, and the poll plays from the states stored.
-    async fn follow(&mut self, copy: &Path) {
+    /// Error cases:
+    /// - the follower's thread panicked, which no later pass mends: the watcher stops
+    async fn follow(&mut self, copy: &Path) -> anyhow::Result<()> {
         let same = self.follower.as_ref().is_some_and(|(followed, _)| followed == copy);
         if same && self.followed.is_some_and(|at| at.elapsed() < crate::dispute::states::FOLLOW_EVERY) {
-            return;
+            return Ok(());
         }
-        self.followed = Some(Instant::now());
         let follower = match self.follower.take() {
             Some((followed, follower)) if followed == copy => follower,
             _ => Follower::new(LogClaims::new(copy).with_states(self.states.clone()), self.states.clone())
@@ -205,6 +206,8 @@ impl Disputes {
             (follower, passed)
         })
         .await;
+        // Counted from the pass's end, so a poll right after a long pass follows nothing more.
+        self.followed = Some(Instant::now());
         match passed {
             Ok((mut follower, passed)) => {
                 let stalled = follower.failed_enough(&passed);
@@ -219,8 +222,9 @@ impl Disputes {
                     Ok(applied) => debug!(applied, "the replay dispute's states follow the copy"),
                 }
                 self.follower = Some((copy.to_owned(), follower));
+                Ok(())
             }
-            Err(e) => error!("the replay dispute's state follower stopped: {e}"),
+            Err(e) => Err(anyhow::anyhow!("the replay dispute's state follower panicked: {e}")),
         }
     }
 
@@ -234,16 +238,34 @@ impl Disputes {
 
     /// One poll at the agreed block `at`, `time` its time and `finalized` the final block then: challenges each posting
     /// in `differs` once, defends with `defend`, plays every game it is a side of from the copy at `copy`, the follower's,
-    /// or with none the last one seen, and settles each challenge whose games ended. A failure is logged and the next
-    /// poll tries again.
+    /// or with none the last one seen, and settles each challenge whose games ended. It first brings the states up to the
+    /// copy, as `follow` does. A failure is logged and the next poll tries again. The dev scenario's watcher steps so;
+    /// the watcher's own task follows, then plays (`task.rs`).
+    /// Error cases:
+    /// - as `follow`
+    #[cfg(test)]
     pub(crate) async fn step(
         &mut self,
         reader: &WatchReader,
-        (at, time, finalized): (BlockRef, u64, Option<BlockRef>),
+        observed: (BlockRef, u64, Option<BlockRef>),
+        differs: &[(u64, B256)],
+        copy: Option<PathBuf>,
+    ) -> anyhow::Result<()> {
+        let followed = self.copy_for(copy.clone());
+        self.follow(&followed).await?;
+        self.play(reader, observed, differs, copy).await;
+        Ok(())
+    }
+
+    /// `step` with the states left as they stand, for a poll taken once they followed the copy.
+    pub(super) async fn play(
+        &mut self,
+        reader: &WatchReader,
+        observed: (BlockRef, u64, Option<BlockRef>),
         differs: &[(u64, B256)],
         copy: Option<PathBuf>,
     ) {
-        if let Err(e) = self.poll(reader, (at, time, finalized), differs, copy).await {
+        if let Err(e) = self.poll(reader, observed, differs, copy).await {
             warn!("replay dispute poll failed: {e:#}");
         }
     }
@@ -256,7 +278,6 @@ impl Disputes {
         copy: Option<PathBuf>,
     ) -> anyhow::Result<()> {
         let copy = self.copy_for(copy);
-        self.follow(&copy).await;
         let claims = LogClaims::new(&copy).with_states(self.states.clone());
         let reads = Pinned { reader, at, time };
         let account = Arc::clone(&self.account);

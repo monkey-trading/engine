@@ -15,6 +15,7 @@ use std::sync::{Arc, PoisonError};
 use anyhow::{Context, bail, ensure};
 use engine_core::Engine;
 use engine_core::eip712::B256;
+use engine_core::event::Event;
 use engine_core::machine::{Claim, CommandInput, Continuation, InputCommitment};
 use engine_core::witness::{Builder, Keep, Listed, WitnessError, honest_lists};
 
@@ -149,10 +150,8 @@ impl LogClaims {
                 && stored.is_ok()
             {
                 let prefixes = (prefix.0, logged.0);
-                if position == first {
+                if position == first || worth.contains(&position) {
                     stored = states.store(position, engine, prefixes, generation);
-                } else if worth.contains(&position) {
-                    stored = states.store_spare(position, engine, prefixes, generation);
                 }
             }
             while wanted.next_if_eq(&position).is_some() {
@@ -234,7 +233,8 @@ impl LogClaims {
     /// - the log holds no command at `seq`, or as `command_claims`
     pub(crate) fn before(&self, seq: u64) -> anyhow::Result<(Engine, B256, Disputed)> {
         // A second game narrowed to the command waits for the first's replay, then starts from the state it stored. Once
-        // that state is stored, games start from it at once, the lock checked again once it is held.
+        // that state is stored, a game starts from it at once. A game that waited for the lock looks for the state again
+        // once it holds the lock, as the first game may have stored it meanwhile.
         let stored = |states: &Arc<States>| states.before(seq).is_some_and(|state| state.position == seq);
         let ordered = self.states.as_ref().filter(|states| !stored(states)).map(|states| states.command(seq));
         let mut first = ordered.as_ref().map(|lock| lock.lock().unwrap_or_else(PoisonError::into_inner));
@@ -386,6 +386,13 @@ impl LogClaims {
 /// - the command does not apply, or its identity cannot be computed
 pub(super) fn extend(engine: &mut Engine, command: &CommandEntry, prefix: [u8; 32]) -> anyhow::Result<[u8; 32]> {
     let events = engine.apply(&command.sequenced).with_context(|| format!("seq {}", command.sequenced.seq))?;
+    extended(command, events, prefix)
+}
+
+/// Returns `prefix` extended over `command` with `events`, the events a replay computed for it.
+/// Error cases:
+/// - the identity of the command with those events cannot be computed
+pub(super) fn extended(command: &CommandEntry, events: Vec<Event>, prefix: [u8; 32]) -> anyhow::Result<[u8; 32]> {
     let computed = CommandEntry { events: Some(events), ..command.clone() };
     Ok(log::extend_command_prefix(prefix, log::command_digest(&computed)?))
 }
