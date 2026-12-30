@@ -34,7 +34,7 @@ sol! {
 }
 
 /// The checkpoint worker posting to the chain's vault at the latest block from `relayer`, under the store's interval
-/// cap `max_interval`. On a chain with an interval cap it keeps the checkpoint work registry it shares with the
+/// cap `max_interval`, taking a checkpoint as final at the chain's `poster_finality`. On a chain with an interval cap it keeps the checkpoint work registry it shares with the
 /// sequencer, as a node's does, so the sequencer holds a checkpoint back while the last is on its way to finality;
 /// over any other chain the sequencer signs at its pace whatever is on its way.
 pub(super) fn poster(
@@ -51,7 +51,7 @@ pub(super) fn poster(
     let domain = CheckpointDomain { chain_id: 31337, vault: AccountId(chain.vault.into()) };
     let signer = AccountId(key.address());
     Poster {
-        chain: CheckpointRpc::new(&section, domain, chain.usdc, FinalityTag::Latest, 0, dir, signer)
+        chain: CheckpointRpc::new(&section, domain, chain.usdc, chain.poster_finality, 0, dir, signer)
             .unwrap()
             .with_max_interval(max_interval),
         registry: chain.interval_cap.map(|_| Default::default()),

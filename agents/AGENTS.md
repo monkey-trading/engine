@@ -2711,8 +2711,9 @@ an index: load only the rule whose hint matches the current action.
   `watch_inputs_false` for each over the lie naming the seq, epoch, source and kind, proves the first and the vault
   strikes epoch 1 and refuses it, the commitment the watcher computes being the input proof's own; then, on a chain
   finalising two blocks behind its head, a deposit credited while pending is undone by a reorganisation and lands
-  again, and the watcher judges the latest checkpoint at a final block on a vault count of two, as its logged
-  judgments show, and proves and pages nothing;
+  again, with the checkpoint the node posted in the deposit's block, which its worker, taking a checkpoint as final at
+  the chain's release tag (`Chain::poster_finality`), posts again, and the watcher judges the latest checkpoint at a
+  final block on a vault count of two, as its logged judgments show, and proves and pages nothing;
   `dev-deposit-finality.sh`, the sequencer confirmation and Ethereum finality scenario on the
   vault's Anvil fixture; `dev-rwa-feeds.sh`, the RWA price feeds dev scenario against local
   stand-ins for the market-data vendors; `dev-toxicity.sh`, the toxicity score's dev scenario against
