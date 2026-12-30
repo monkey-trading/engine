@@ -85,11 +85,17 @@ async fn next_at(sessions: &Sessions, opens: bool) -> Next {
 
 /// Returns the next move when a session that the side feeds must have more than `min_left` seconds left.
 async fn next_keeping(sessions: &Sessions, opens: bool, min_left: u64) -> Next {
-    next(sessions, (PROOFS, SESSION_TIME), (GAME, STATEMENT), (opens, min_left), Verified::Open).await.unwrap().0
+    next_feeding(sessions, opens, min_left, None).await
+}
+
+/// Returns the next move as `next_keeping` does, while the side has started feeding the session `fed`.
+async fn next_feeding(sessions: &Sessions, opens: bool, min_left: u64, fed: Option<u64>) -> Next {
+    let opens = (opens, min_left, fed.map(U256::from));
+    next(sessions, (PROOFS, SESSION_TIME), (GAME, STATEMENT), opens, Verified::Open).await.unwrap().0
 }
 
 fn verify(session: u64) -> Next {
-    Next::Verify { verifier: VERIFIER, session: U256::from(session) }
+    Next::Verify { verifier: VERIFIER, session: U256::from(session), id: U256::from(session) }
 }
 
 #[tokio::test]
@@ -136,7 +142,9 @@ async fn a_session_past_its_time_is_passed_over() {
 #[tokio::test]
 async fn a_moves_deadline_is_its_sessions_end() {
     let next = |sessions: Sessions, min_left: u64| async move {
-        next(&sessions, (PROOFS, SESSION_TIME), (GAME, STATEMENT), (true, min_left), Verified::Open).await.unwrap()
+        next(&sessions, (PROOFS, SESSION_TIME), (GAME, STATEMENT), (true, min_left, None), Verified::Open)
+            .await
+            .unwrap()
     };
     assert_eq!(next(Sessions::of(1_000, &[900, 950], &[]), 0).await, (verify(1), 900 + SESSION_TIME));
     assert_eq!(next(Sessions::of(1_000, &[950], &[1]), 0).await, (Next::Decide(U256::from(1)), 950 + SESSION_TIME));
@@ -169,6 +177,25 @@ async fn a_feed_goes_to_the_oldest_session_with_time_for_it_or_to_a_new_one() {
     let late = Sessions::of(4_400, &[900, 1_000], &[]);
     assert_eq!(next_keeping(&late, true, keep).await, Next::Open, "only sessions about to expire, so a new one");
     assert_eq!(next_keeping(&late, false, keep).await, verify(1), "past the window, the oldest live one");
+}
+
+/// A session that the side has started feeding stays its target while it is live, however little time it has left, so
+/// a slow feed is not started again in a new session. It decides once it has verified. Once its time has passed, the
+/// side chooses again.
+#[tokio::test]
+async fn a_session_the_side_feeds_is_fed_until_its_time_passes() {
+    let keep = SESSION_TIME / 4;
+    // At 4,400 the session opened at 900 has 100 s left, and the one opened at 1,000 has 200 s.
+    let late = Sessions::of(4_400, &[900, 1_000], &[]);
+    assert_eq!(next_feeding(&late, true, keep, Some(2)).await, verify(2), "kept, though a new session could open");
+    let verified = Sessions::of(4_400, &[900, 1_000], &[2]);
+    assert_eq!(next_feeding(&verified, true, keep, Some(2)).await, Next::Decide(U256::from(2)));
+    // The session fed is the oldest live one, with 200 s left, beside one with time for a whole feed.
+    let oldest = Sessions::of(4_400, &[1_000, 2_900], &[]);
+    assert_eq!(next_feeding(&oldest, true, keep, Some(1)).await, verify(1), "kept, though another has more time");
+    // At 4,700 the sessions opened at 900 and 1,000 have expired, and the one opened at 4,000 has 2,900 s left.
+    let expired = Sessions::of(4_700, &[900, 1_000, 4_000], &[]);
+    assert_eq!(next_feeding(&expired, true, keep, Some(2)).await, verify(3), "its time passed, so another is chosen");
 }
 
 /// Each side rejects a configuration that sets both the release's prover and the stand-in, and builds the local

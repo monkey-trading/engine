@@ -1,10 +1,12 @@
 //! A side's proof of a game's last step with the release's guest. The side waits for its backend's proof, then opens a
 //! verification session, feeds the proof's parts to the session's verifier, and decides the game by the session.
 //!
-//! A session opens only once the proof is made, so a slow proof uses none of a session's time. The side feeds a
-//! session only while more than a quarter of a session's time is left, enough for a whole feed. With no such session,
-//! the side opens its own while the proof window is open. Anyone may open sessions, so a session that someone else
-//! opened never holds the feed once it is about to expire.
+//! A session opens only once the proof is made, so a slow proof uses none of a session's time. The side starts feeding
+//! a session only while more than a quarter of a session's time is left, enough for a whole feed. With no such
+//! session, the side opens its own while the proof window is open. Anyone may open sessions, so a session that someone
+//! else opened never draws the feed once it is about to expire. Once the side has started feeding a session, it keeps
+//! feeding that session while the session is live, so a feed that runs slow is not started again in a new session. The
+//! queue holds that session in memory, and after a restart the side chooses again.
 //!
 //! The side reports `Played::Unproved`, which pages Critical, when its proof cannot finish within the game's proof
 //! window and session time. That happens in three cases:
@@ -33,8 +35,9 @@ use crate::dispute::prove::{Next, Step, Verified, next, send};
 /// The share of the proof window below which a proof that still waits for the backend is reported. A quarter leaves an
 /// operator time to act.
 const LATE_SHARE: u64 = 4;
-/// The share of a session's time that a session must have left for the side to feed it. A feed sends about 70
-/// transactions, one at each poll, which takes minutes. A quarter of the launch's one-hour session time is 15 minutes.
+/// The share of a session's time that a session must have left for the side to start feeding it. A feed sends about
+/// 70 transactions, one at each poll, which takes minutes. A quarter of the launch's one-hour session time is 15
+/// minutes.
 const FEED_SHARE: u64 = 4;
 
 /// One game's proof with the release's guest.
@@ -62,9 +65,10 @@ impl Proving<'_> {
         let hash = keccak256(&self.step.statement);
         let sessions = (proofs, self.deployment.session_time);
         let min_left = self.deployment.session_time / FEED_SHARE;
+        let feeding = self.queue.feeding(self.game, hash);
         let (next, verified_by) =
-            next(reads, sessions, (self.game, hash), (window.opens, min_left), Verified::Record).await?;
-        let (verifier, session) = match next {
+            next(reads, sessions, (self.game, hash), (window.opens, min_left, feeding), Verified::Record).await?;
+        let (verifier, session, id) = match next {
             Next::Decide(session) => {
                 info!(game = self.game, session = %session, "deciding the game by its verified proof");
                 let call = decideCall { session, statement: self.step.statement.clone().into() };
@@ -76,8 +80,8 @@ impl Proving<'_> {
                     "the proof window closed at {closed} with no session of proof {hash} live"
                 )));
             }
-            Next::Verify { verifier, session } => (Some(verifier), session),
-            Next::Open => (None, U256::ZERO),
+            Next::Verify { verifier, session, id } => (Some(verifier), session, id),
+            Next::Open => (None, U256::ZERO, U256::ZERO),
         };
         // A session needs the proof, which only a guest of the program that the challenge's release records can make.
         let program = reads.view(reads.view(proofs, programsCall {}).await?, programOfCall { release }).await?;
@@ -99,6 +103,7 @@ impl Proving<'_> {
             return send((sends, window.closes_at), proofs, "open session", call).await;
         };
         let run = self.queue.run(hash, verifier, program, &proof, reads).await?;
+        self.queue.feed(self.game, hash, id);
         run.feed((reads, sends), (verifier, session, verified_by), &proof).await
     }
 
