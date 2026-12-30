@@ -383,6 +383,7 @@ async fn a_start_refuses_a_challenger_that_shares_the_proofs_account() {
             contract: Address::repeat_byte(0xd1),
             key_file: shared,
             defend: false,
+            prover: None,
             stand_in_prover_key_file: None,
         });
         let refused = format!("{:#}", crate::watch::availability::apart(&cfg).unwrap_err());

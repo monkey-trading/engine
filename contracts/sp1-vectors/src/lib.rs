@@ -9,6 +9,9 @@
 //!   `test/fixtures/sp1/proof/`.
 //! - `stats` prints the compress machine's chips; `inspect <fixture dir>` a fixture proof's verdict and sizes.
 //! - `prove <elf> <statement> <out dir>`, with the `prove` feature, makes a fixture proof (`prove.rs`).
+//!
+//! The library also cuts any compressed proof into the verifier's parts (`cut_saved`), which the replay dispute's
+//! `engine-guest parts` writes for a side's verification session.
 
 mod air;
 mod generate;
@@ -26,9 +29,10 @@ mod writer;
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
+pub use parts::Parts;
 
-/// The GKR layers and the queries each part of a fixture holds: what fits one transaction of 32 million gas.
+/// The GKR layers and the queries each part of a proof holds: what fits one transaction of 32 million gas.
 const GKR_LAYERS_PER_PART: usize = 7;
 const QUERIES_PER_PART: usize = 2;
 
@@ -130,6 +134,18 @@ pub fn write_parts(dir: &Path, contracts: &Path) -> Result<()> {
         std::fs::remove_dir_all(&out).with_context(|| format!("clearing {}", out.display()))?;
     }
     std::fs::rename(&staged, &out).with_context(|| format!("moving {}", staged.display()))
+}
+
+/// Cuts the compressed proof that SP1's SDK saved as `saved` (`SP1ProofWithPublicValues::save`) into the parts the
+/// verifier's transactions carry, with as many GKR layers and queries a part as the fixture's. Returns the public
+/// values the proof commits beside the parts.
+/// Error cases:
+/// - the bytes are no proof as the SDK saves one, or the proof is not a compressed proof
+/// - a count does not fit its width
+pub fn cut_saved(saved: &[u8]) -> Result<(Vec<u8>, Parts)> {
+    let saved: proof::SavedProof = bincode::deserialize(saved).context("decoding the saved proof")?;
+    let sp1_verifier::SP1Proof::Compressed(proof) = saved.proof else { bail!("the proof is not a compressed proof") };
+    Ok((saved.public_values.to_vec(), parts::cut(&proof, GKR_LAYERS_PER_PART, QUERIES_PER_PART)?))
 }
 
 /// `check`: holds the generated contracts, the test vectors and the proof's files under `contracts` to what this

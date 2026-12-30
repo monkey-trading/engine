@@ -3655,6 +3655,18 @@ The proof must come from the program of the release that the vault named as curr
 checkpoint was posted. The store records that release with each checkpoint. Neither a later upgrade
 nor the release that the checkpoint's turn names changes which program judges the checkpoint.
 
+A side proves with the prover that its configuration sets. The side builds the program's input from
+its own log and the two posted lists. It runs the program on that input natively, which gives the
+statement the proof makes. Its prover then proves the input with the release's program through SP1,
+and checks that the proof states that statement.
+
+Only once the proof is made does the side open a session, so a slow proof uses none of a session's
+time. The side sends the verifier the proof's transactions, which numbered 69 for each proof
+measured on the test host. The side decides the game once the session verifies.
+
+The proof's input is public, and the verifier checks the proof on chain. A prover can therefore
+delay a proof, or fail to make one, but it cannot make a false proof pass.
+
 The proof's verdict ends the game:
 
 - A malformed instruction loses for the defender, who posted the input commitment.
@@ -3667,9 +3679,11 @@ With no verified proof by the deadlines, the game is inconclusive. An inconclusi
 the checkpoint standing. The guardian's pause and its retirement of the signing key remain the
 backstop wherever no proof can decide.
 
-Concurrent games that reach a proof compete for the defender's prover. A reserved game left with no
-proof is inconclusive, and an inconclusive game never strikes. Contention for the prover therefore
-costs the challengers their inconclusive shares, and cannot strike an honest root.
+Concurrent games that reach a proof compete for a side's prover. The prover makes a few proofs at a
+time, one by default, and the game whose proof window closes first goes first. Games that narrow to
+the same step with the same lists share one proof. A reserved game left with no proof is
+inconclusive, and an inconclusive game never strikes. Contention for the prover therefore costs the
+challengers their inconclusive shares, and cannot strike an honest root.
 
 ### The instruction's publication
 
@@ -3787,8 +3801,15 @@ bond is already higher, up to the escrow's cap. Challenges opened together there
   promoted key's first checkpoint over the vault's latest passes the cap, and the store refuses it.
 - A step that the witness rejects, as listed in [Replay disputes](#replay-disputes), cannot be
   proven. A dispute that narrows to such a step ends inconclusive.
-- Neither the trading server nor the watcher proves a step. While no prover of the release's program
-  runs, a game that reaches its proof ends inconclusive and strikes nothing.
+- A side proves only on its own machine. On the 24-core test host, a proof of one step of an order
+  took about 4 minutes and 23 GiB of memory. A step at the guest's budget takes up to the whole
+  proof window there.
+- The trading server's enclave image holds no prover, so the trading server proves no step. A game
+  that reaches its proof with no side able to prove it ends inconclusive and strikes nothing.
+- A side pages when its proof cannot finish in time, in three cases:
+  - the release records a program that none of its prover's guests has;
+  - the proof still waits for the prover, and less than a quarter of the proof window is left;
+  - the window closes with no session of the proof open.
 
 ## Sub-accounts
 

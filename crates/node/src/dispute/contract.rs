@@ -1,11 +1,10 @@
 //! The replay dispute game's contracts as the node and the watcher call them: `ReplayDispute` with the calls it
-//! delegates to `ReplayDisputeExtension`, `ReplayProofs`, the stand-in step verifier, and the step statement a proof
-//! makes public, as `contracts/src/` declares them.
+//! delegates to `ReplayDisputeExtension`, `ReplayProofs` and its record of each release's program, the stand-in step
+//! verifier, `Sp1StepVerifier` with its stages (`sp1`), and the step statement a proof makes public, as
+//! `contracts/src/` declares them.
 
-use alloy::primitives::B256;
 use alloy::sol;
-use alloy::sol_types::SolValue;
-use engine_core::machine::{Claim, InputCommitment};
+use engine_core::machine::Claim;
 
 use crate::dispute::claims::CommandClaim;
 
@@ -183,6 +182,8 @@ sol! {
     function sessionCountOf(uint256 game, bytes32 statement) external view returns (uint256);
     function sessionAt(uint256 game, bytes32 statement, uint256 index) external view returns (uint256 session);
     function verifier() external view returns (address);
+    function programs() external view returns (address);
+    function programOf(bytes32 release) external view returns (bytes32);
 
     function step(uint256 session, bytes signature) external;
     function proofDigest(uint256 session) external view returns (bytes32);
@@ -253,47 +254,23 @@ impl From<Claim> for GameClaim {
     }
 }
 
-/// What a step's proof makes public, from what the game names of the step and what the proof decides.
-pub(crate) struct Statement {
-    pub chain_id: u64,
-    pub vault: alloy::primitives::Address,
-    pub game: alloy::primitives::Address,
-    pub release: B256,
-    pub step: u64,
-    pub input: InputCommitment,
-    pub pre: Claim,
-    pub post: Claim,
-    pub lists: [B256; 2],
-    pub weights: [u64; 2],
-    pub halt: Option<B256>,
-    /// Whether the command bytes I commits to are no command at the claim's seq and stamp, which zeroes the claim
-    /// after, d and the weights.
-    pub malformed: bool,
-}
-
-impl Statement {
-    /// The statement's ABI encoding, `abi.encode(StepStatement)`, 576 bytes.
-    pub(crate) fn encode(&self) -> Vec<u8> {
-        StepStatement {
-            chainId: self.chain_id,
-            vault: self.vault,
-            game: self.game,
-            release: self.release,
-            step: self.step,
-            inputRoot: self.input.root,
-            inputLength: self.input.len,
-            inputSeal: self.input.seal.unwrap_or_default(),
-            preRoot: self.pre.root,
-            preContinuation: self.pre.continuation,
-            postRoot: self.post.root,
-            postContinuation: self.post.continuation,
-            firstList: self.lists[0],
-            secondList: self.lists[1],
-            firstWeight: self.weights[0],
-            secondWeight: self.weights[1],
-            postHalt: self.halt.unwrap_or_default(),
-            malformed: self.malformed,
-        }
-        .abi_encode()
+/// `Sp1StepVerifier`, which verifies a step's SP1 compressed proof across many transactions, and the stages it hands
+/// each part of a proof's transcript to (`contracts/src/sp1/Sp1StepVerifier.sol`). A stage's `step` shares its name
+/// with the stand-in verifier's, so these calls sit apart.
+pub(crate) mod sp1 {
+    alloy::sol! {
+        function headerStage() external view returns (address);
+        function gkrStage() external view returns (address);
+        function zerocheckStage() external view returns (address);
+        function jaggedStage() external view returns (address);
+        function basefoldStage() external view returns (address);
+        function sessions(uint256 session)
+            external view returns (address opener, bytes32 program, bytes32 statementDigest, bool verified);
+        function reached(uint256 session, bytes32 state) external view returns (bool);
+        function queriesChecked(uint256 session, bytes32 state) external view returns (uint256 bits);
+        function advance(uint256 session, uint256 phase, bytes state, bytes part) external returns (bytes32 to);
+        function query(uint256 session, bytes state, uint256[] positions, bytes openings) external;
+        function step(bytes32 program, bytes32 statementDigest, bytes state, bytes part)
+            external view returns (uint256 nextPhase, bytes nextState);
     }
 }

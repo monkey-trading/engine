@@ -27,15 +27,21 @@
 #      a restart replays the log and posts on;
 #   7. checkpoints signed with the node's key pass the store's checks at exactly the cap and are refused with
 #      `IntervalTooLong` one command past it.
-# Passes with `PASS: five rounds of commands and eight inside the close; ...` and `PASS: over seq ...`.
+# Then, on an Anvil whose blocks hold Arbitrum's 32 million gas:
+#   8. the verifier's stand-in game opens a session of the deployed `Sp1StepVerifier` for its fixture proof, and the
+#      side's session code feeds the proof's parts to it, one transaction a part or query group, until it verifies and
+#      decides. `scripts/dev-replay-proof.sh` proves a disputed step itself, on a machine that can prove.
+# Passes with `PASS: five rounds of commands and eight inside the close; ...`, `PASS: over seq ...` and
+# `PASS: the side fed the fixture proof to the deployed verifier ...`.
 # Needs Anvil, Forge, Cargo, and installed Soldeer dependencies. No external RPC or keys are used.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 (cd "$root/contracts" && forge build)
 dispute=custody::tests::election_scenario::replay_dispute::dev_scenario_a_false_root_is_struck_and_honest_roots_stand
 cap=custody::tests::election_scenario::replay_dispute::cap::dev_scenario_checkpoints_keep_to_the_cap_through_posting_outages
+session=dispute::prove::session::scenario::dev_scenario_the_side_feeds_the_fixture_proof_to_the_deployed_verifier_until_it_decides
 output=$(CARGO_INCREMENTAL=0 cargo test --locked --manifest-path "$root/Cargo.toml" -p engine-node --lib -- \
-  --ignored --exact --nocapture --test-threads=1 "$dispute" "$cap" 2>&1) || { echo "$output"; exit 1; }
+  --ignored --exact --nocapture --test-threads=1 "$dispute" "$cap" "$session" 2>&1) || { echo "$output"; exit 1; }
 echo "$output"
 # A renamed or moved test would otherwise pass by running nothing.
-grep -q '^test result: ok. 2 passed' <<<"$output" || { echo "the dev scenario tests did not run" >&2; exit 1; }
+grep -q '^test result: ok. 3 passed' <<<"$output" || { echo "the dev scenario tests did not run" >&2; exit 1; }

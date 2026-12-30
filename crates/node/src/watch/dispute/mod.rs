@@ -6,8 +6,8 @@
 //! reaches, from a parent it agrees with, is defended in one of its open slots while at least half the first move's time
 //! is left, and the watcher publishes the command it opened a defence with when the challenger asks for it. The account
 //! named bonds both. Each game of its challenges, and each defence it holds, is then played one move a poll from the
-//! copy (`crate::dispute::play`), proven with the stand-in prover where one is named, and each challenge settled once
-//! its games have ended.
+//! copy (`crate::dispute::play`), proven with the release's prover or, in development, the stand-in prover where one is
+//! set, and each challenge settled once its games have ended.
 //!
 //! The watcher reads at the latest agreed block, which a reorganisation may still replace: every challenge is read
 //! again until it is settled (`crate::dispute::cursor`), and a challenge or defence it sent counts as made only until a
@@ -44,7 +44,8 @@ const LAND_WAIT: Duration = Duration::from_secs(60);
 const READS_PER_POLL: u64 = 64;
 
 /// `[dispute]` in the watcher's config: the `ReplayDispute` game, the account that bonds its challenges and defences,
-/// whether it defends roots its copy reaches, and the stand-in prover for a development stack.
+/// whether it defends roots its copy reaches, and the release's prover, or the stand-in prover for a development
+/// stack.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DisputeWatch {
@@ -55,7 +56,13 @@ pub struct DisputeWatch {
     /// Whether to defend a challenge of a checkpoint whose root and prefix the copy reaches.
     #[serde(default)]
     pub defend: bool,
-    /// A file holding, in hex, the development key whose signature the stand-in step verifier takes for a proof.
+    /// The release's prover, which proves the last step of each game the watcher plays. A watcher with neither this
+    /// prover nor the stand-in proves nothing. A game of such a watcher that reaches its proof is then decided by the
+    /// other side's proof. With no proof, the game ends inconclusive.
+    #[serde(default)]
+    pub prover: Option<crate::config::ProverSection>,
+    /// A file holding, in hex, the development key whose signature the stand-in step verifier accepts for a proof. Only
+    /// a development build accepts it, and never beside `prover`.
     #[serde(default)]
     pub stand_in_prover_key_file: Option<PathBuf>,
 }
@@ -140,15 +147,17 @@ impl Games {
 impl Disputes {
     /// The watcher's disputes under `section`, on chain `chain_id`.
     /// Error cases:
-    /// - the key file cannot be read or holds no key, or the prover's cannot
+    /// - the key file cannot be read or holds no key, or the stand-in prover's cannot
+    /// - a production build is given the stand-in prover, or both provers are set
     pub(crate) fn open(section: &DisputeWatch, chain_id: u64, copy: PathBuf) -> anyhow::Result<Self> {
         let account = std::sync::Arc::new(Account::load(&section.key_file, chain_id).context("dispute.key_file")?);
-        let prover = section.stand_in_prover_key_file.as_deref().map(crate::dispute::stand_in).transpose()?;
         anyhow::ensure!(
-            cfg!(not(feature = "production")) || prover.is_none(),
-            "dispute.stand_in_prover_key_file is for development: a production build proves no step until the \
-             release's prover runs"
+            cfg!(not(feature = "production")) || section.stand_in_prover_key_file.is_none(),
+            "dispute.stand_in_prover_key_file is for development: a production build proves with the release's \
+             prover, [dispute.prover]"
         );
+        let prover = Prover::configured(section.stand_in_prover_key_file.as_deref(), section.prover.as_ref())
+            .context("dispute's prover")?;
         Ok(Self {
             account,
             contract: section.contract,

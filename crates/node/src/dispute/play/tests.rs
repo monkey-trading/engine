@@ -6,7 +6,7 @@ use alloy::sol_types::{SolCall, SolValue};
 use anyhow::bail;
 use engine_core::machine::InputCommitment;
 
-use super::{Deployment, Proving, Side, names_input, proof_window, proving};
+use super::{Deployment, Proving, Side, Window, names_input, proof_window, proving};
 use crate::dispute::chain::{Due, Reads, Sends, WHENEVER};
 use crate::dispute::claims::LogClaims;
 use crate::dispute::contract::{ChallengeState, GameClaim, GameHead, GameState, StepStatement, stage};
@@ -30,11 +30,12 @@ fn a_side_proves_past_the_proof_window_until_every_session_could_have_decided() 
     let head = GameHead { stage: stage::PROVING, provingFrom: from, due: 1, ..Default::default() };
     let end = proof_window(&DEPLOYMENT, &GameState { head, ..Default::default() });
     assert_eq!(end, from + 3_600, "the window from proving's opening");
-    assert_eq!(proving(&DEPLOYMENT, end, from), Proving::Prove { opens: true });
-    assert_eq!(proving(&DEPLOYMENT, end, from + 3_599), Proving::Prove { opens: true });
+    let window = |opens| Proving::Prove(Window { opens, closes_at: from + 3_600 });
+    assert_eq!(proving(&DEPLOYMENT, end, from), window(true));
+    assert_eq!(proving(&DEPLOYMENT, end, from + 3_599), window(true));
     // A session opened at the window's last second decides until a session's time past the window.
-    assert_eq!(proving(&DEPLOYMENT, end, from + 3_600), Proving::Prove { opens: false });
-    assert_eq!(proving(&DEPLOYMENT, end, from + 5_399), Proving::Prove { opens: false });
+    assert_eq!(proving(&DEPLOYMENT, end, from + 3_600), window(false));
+    assert_eq!(proving(&DEPLOYMENT, end, from + 5_399), window(false));
     assert_eq!(proving(&DEPLOYMENT, end, from + 5_400), Proving::Timeout);
     // A game still at its lists opens its proving at the lists' deadline.
     let head = GameHead { stage: stage::LISTS, due: from + 7, provingFrom: 1, ..Default::default() };
@@ -98,17 +99,25 @@ async fn a_step_from_an_init_naming_another_stamp_is_proven_malformed() {
     .unwrap();
     let claims = LogClaims::new(&reference());
     let seq = commands - 1;
-    let (_, _, disputed) = claims.before(seq).unwrap();
+    let (mut before, _, disputed) = claims.before(seq).unwrap();
     let stamp = u64::try_from(disputed.entry.sequenced.ts).unwrap();
-    let agreed = GameClaim { root: B256::repeat_byte(7), second: B256::repeat_byte(8) };
+    // The game's INIT names the defender's stamp, one past the command's.
+    let init = engine_core::machine::Continuation::init(
+        seq,
+        disputed.entry.sequenced.ts + 1,
+        disputed.input.commitment(),
+        disputed.chunked,
+    );
+    let agreed = GameClaim { root: B256::from(before.state_root()), second: init.hash() };
     let mut state = GameState::default();
     (state.head.commandSeq, state.head.lo, state.head.stamp) = (seq, 0, stamp + 1);
     state.tail.agreed = agreed.clone();
     let side = Side { deployment: DEPLOYMENT, claims: &claims, prover: None, publishes: false };
-    let encoded = side.statement(&Unread, &Unread, 4, &state, &ChallengeState::default()).await.unwrap();
-    let statement = StepStatement::abi_decode(&encoded).unwrap();
+    let step = side.step(&Unread, &Unread, 4, &state, &ChallengeState::default()).await.unwrap();
+    let statement = StepStatement::abi_decode(&step.statement).unwrap();
     assert!(statement.malformed, "the defender's stamp is not the command's");
     assert_eq!((statement.preRoot, statement.preContinuation), (agreed.root, agreed.second), "from the game's INIT");
+    assert_eq!(engine_core::guest::run(&step.input).unwrap().encode(), step.statement, "the guest states it");
     assert_eq!(
         (statement.postRoot, statement.postContinuation, statement.postHalt),
         (B256::ZERO, B256::ZERO, B256::ZERO)

@@ -135,6 +135,8 @@ test-inputs = [
   "contracts/test/fixtures/standby-vouch-hybrid.json", "contracts/test/fixtures/withdrawal.json",
   "contracts/test/fixtures/sub_account_code.json", "contracts/test/fixtures/availability-range.json",
   "contracts/test/fixtures/signed-answer-v2.json", "contracts/src/pq/f1600/f1600_170.hex",
+  # A replay dispute side's proof reader and session feed read the SP1 verifier's fixture proof.
+  "contracts/test/fixtures/sp1/proof/*",
   "scripts/release-files.py", "scripts/snp-node-config.py", "scripts/dev-rpc-proxy.py",
   # `test-production` takes the image's pinned toolchain from it.
   "scripts/pinned-rust.sh",
@@ -242,7 +244,7 @@ source = false
 # Read by no build, test, scenario, or image.
 paths = [
   "agents/*", "AGENTS.md", "CLAUDE.md", "research/*", "scripts/seed-relay-fixtures.sh", "scripts/snp-local-chain.sh",
-  "scripts/snp-bench-guest.sh", "scripts/guest-budget.sh",
+  "scripts/snp-bench-guest.sh", "scripts/guest-budget.sh", "scripts/dev-replay-proof.sh",
 ]
 areas = []
 
@@ -313,6 +315,13 @@ areas = ["daily_rotation", "scenario_tests", "vault_deposits", "attestation_veri
 
 [[rules]]
 paths = ["crates/node/src/node/paired_tests/harness.rs"]
+areas = ["daily_rotation", "vault_deposits"]
+
+[[rules]]
+# The verifier's session on Anvil, which the replay dispute scenario runs, and whose deployment of the verifier the
+# scenarios' chain takes. `scripts/ci-areas-test.py` counts every test-only module below `election_scenario.rs` as
+# reached by the test the vault deposit job runs from that file.
+paths = ["crates/node/src/dispute/prove/session/scenario.rs"]
 areas = ["daily_rotation", "vault_deposits"]
 
 [[rules]]
@@ -1007,27 +1016,31 @@ areas = ["reference_logs_frozen"]
 
 [[rules]]
 # The SP1 proof verifier's differential tool's manifest, lockfile and dependency policy, which the cargo-deny job checks.
+# The guest's host tool builds the tool's library to cut a proof into the verifier's parts.
 paths = ["contracts/sp1-vectors/Cargo.toml", "contracts/sp1-vectors/Cargo.lock", "contracts/sp1-vectors/deny.toml"]
-areas = ["stark_verifier", "cargo_deny"]
+areas = ["stark_verifier", "cargo_deny", "guest"]
 
 [[rules]]
-# Its Rust sources, which the line cap also checks.
+# Its Rust sources, which the line cap also checks, and which the guest's host tool builds.
 paths = ["contracts/sp1-vectors/*.rs"]
-areas = ["stark_verifier", "rust_sources"]
+areas = ["stark_verifier", "rust_sources", "guest"]
 
 [[rules]]
 # The SP1 proof verifier's differential tool, which checks the generated contracts and the fixtures against SP1's code.
+# The guest's host tool cuts the tool's fixture proof in its tests.
 paths = ["contracts/sp1-vectors/*"]
-areas = ["stark_verifier"]
+areas = ["stark_verifier", "guest"]
 
 [[rules]]
 # The SP1 proof verifier, its fixtures and its scenario's script and stand-ins, which its dev scenario deploys and runs.
+# The replay dispute scenario deploys the verifier and feeds it the fixture proof, which the guest's host tool's tests
+# also read.
 paths = [
   "contracts/src/sp1/*", "contracts/src/IStepVerifier.sol", "contracts/src/IReleasePrograms.sol",
   "contracts/test/fixtures/sp1/*", "contracts/test/mocks/FirstVerifiedDecides.sol",
   "contracts/test/mocks/ReleaseProgramsRecord.sol", "contracts/script/Sp1VerifierScenario.s.sol",
 ]
-areas = ["contracts", "stark_verifier"]
+areas = ["contracts", "stark_verifier", "daily_rotation", "guest"]
 
 [[rules]]
 # The scenarios on Anvil deploy the contracts and their mocks; the contracts' own tests stay with the contracts job.

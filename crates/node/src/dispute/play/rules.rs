@@ -36,11 +36,20 @@ pub(crate) fn read_list(posted: &[u8]) -> Vec<Listed> {
 /// What a side may do at `now` in a game of `deployment` whose proving opened at `proving_from`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Proving {
-    /// Prove, opening a session only while `opens`, inside the proof window: past it, a session opened inside it still
-    /// decides within its own time.
-    Prove { opens: bool },
+    /// Prove within the game's proof window.
+    Prove(Window),
     /// End the game: the window and every session's time have passed with no decision.
     Timeout,
+}
+
+/// A game's proof window, as a side reads it at one block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Window {
+    /// Whether a session may open, which it may only inside the window. Past the window, a session opened inside it
+    /// still decides within its own time.
+    pub opens: bool,
+    /// When the window closes, in Unix seconds.
+    pub closes_at: u64,
 }
 
 /// Returns when the game's proof window ends. A game past its lists opened proving at `provingFrom`. One still at its
@@ -55,7 +64,7 @@ pub(crate) fn proving(deployment: &Deployment, window_end: u64, now: u64) -> Pro
     if now >= window_end.saturating_add(deployment.session_time) {
         return Proving::Timeout;
     }
-    Proving::Prove { opens: now < window_end }
+    Proving::Prove(Window { opens: now < window_end, closes_at: window_end })
 }
 
 /// The interior points of the first round inside a command of `horizon` steps.
