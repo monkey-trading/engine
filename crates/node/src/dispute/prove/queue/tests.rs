@@ -148,6 +148,28 @@ async fn a_shared_proof_is_ordered_by_its_earliest_open_window_and_limited_by_it
     assert_eq!(started(&later), [4, 6, 5], "statement 5 runs by its open window, after 6");
 }
 
+/// A proof that ends hands the prover to the waiting proof whose earliest open window closes first, read at the time
+/// it ends. A window that closed since the latest ask orders nothing, and a proof whose windows have all closed goes
+/// after every proof with a window still open. The clock is paused, so the chain's time reads exactly.
+#[tokio::test(start_paused = true)]
+async fn a_proof_that_ends_starts_the_proof_whose_open_window_closes_first() {
+    let (held, queue) = queue(1);
+    ask_at(&queue, 1, 2_000, 100);
+    settle().await;
+    // Statement 5 is shared by a game whose window closes at 600 and one whose window closes at 1,000.
+    ask_at(&queue, 5, 600, 100);
+    ask_at(&queue, 5, 1_000, 100);
+    ask_at(&queue, 6, 800, 100);
+    // Statement 7's one window closes at 300.
+    ask_at(&queue, 7, 300, 100);
+    // The proof running ends at about 700 by the chain's time, with no ask since 100.
+    tokio::time::advance(Duration::from_secs(600)).await;
+    finish_running(&held).await;
+    finish_running(&held).await;
+    finish_running(&held).await;
+    assert_eq!(started(&held), [1, 6, 5, 7], "by the windows open at 700, then the proof with none open");
+}
+
 /// A game that asks for a proof already being made, with a later window, moves the proof's limit to that window, so
 /// the proof is not cut short at the earlier one.
 #[tokio::test(start_paused = true)]
