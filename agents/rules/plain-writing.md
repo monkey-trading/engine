@@ -366,8 +366,8 @@ From the `crates/wire/` entry:
 
 In a review, a passage that a change adds or edits in any text this standard covers, and that breaks it,
 is a Medium finding. That is the same grade a breach on a public page gets. A writing finding is fixed in
-the pull request at any review round, and is never filed as an issue. The one exception is a constant in a rewrite
-of existing comments whose reason no record holds. It goes to an issue under rule 6 of
+the pull request at any review round, and is never filed as an issue. In a rewrite of existing comments, the one
+exception is a constant whose reason no record holds. It goes to an issue under rule 6 of
 [code-comments](code-comments.md#rewriting-existing-comments). A comment edit in a contract whose code
 hash is pinned, or in a file that such a contract imports, moves the pin in the same pull request.
 [agent-code-review](../skills/agent-code-review/SKILL.md#the-review-loop) says how such a fix is checked. A fact,
