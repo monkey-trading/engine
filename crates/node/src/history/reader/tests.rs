@@ -1,4 +1,4 @@
-//! These tests check that damaged pages withhold the generation, while busy storage and bad requests do not.
+//! Damaged pages withhold the generation; busy storage and bad requests do not.
 
 use super::*;
 
@@ -100,7 +100,7 @@ async fn a_store_the_process_cannot_open_is_transient_and_requests_no_repair() {
     let mode = std::fs::metadata(&f.path).unwrap().permissions();
     std::fs::set_permissions(&f.path, std::fs::Permissions::from_mode(0o000)).unwrap();
     if std::fs::File::open(&f.path).is_ok() {
-        // File permissions do not restrict this user, so the open cannot be made to fail.
+        // File permissions do not bind this user, so the open cannot be made to fail.
         std::fs::set_permissions(&f.path, mode).unwrap();
         return;
     }
@@ -111,8 +111,8 @@ async fn a_store_the_process_cannot_open_is_transient_and_requests_no_repair() {
     assert!(f.repair.try_recv().is_err());
 }
 
-/// Memory that the process cannot obtain, for a returned value or inside SQLite, is transient, in the same way as a
-/// file it cannot open. Damaged data is not transient.
+/// Memory the process cannot get, for a returned value or inside SQLite, is transient like an
+/// unopenable file; damaged data is not.
 #[test]
 fn allocation_and_open_failures_are_transient_and_damage_is_not() {
     let reserve = Vec::<u8>::new().try_reserve_exact(usize::MAX).unwrap_err();

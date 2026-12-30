@@ -1,8 +1,6 @@
-//! These tests check how the legacy index handles power losses and other damage found at startup.
-//!
-//! An index that a power loss left behind the log resumes. An index that does not match the log or
-//! `history.retention`, or whose file is damaged, is discarded with a Warning alert. It is then rebuilt from the
-//! start of the log, and ends in the same state as a fresh index would.
+//! Power losses and other damage found at startup. An index a power loss left behind the log
+//! resumes; one the log or `history.retention` does not match, or a damaged file, is discarded with
+//! a Warning alert and rebuilt from the start of the log, ending as a fresh index would.
 
 use super::*;
 
@@ -14,19 +12,18 @@ use crate::api::Feed;
 use crate::log::offset_of;
 use crate::test_support::{Alert, capture_alerts};
 
-/// A change made while the node is down, to the log in the first directory or to the index in the second.
+/// A change made while the node is down, to the log in the first directory or the index in the
+/// second.
 type Change = fn(&Path, &Path);
 
-/// A power loss preserves every command that the index committed, but empties the log segment that the node never
-/// synced. The index is therefore ahead of the log. This test runs that scenario through the sequencer.
-///
-/// The restarted node may not yet have reached that seq again, or may already have sequenced another command
-/// there. Either way, the index is discarded with a Warning, and pages wait for the rebuild. The rebuilt index
-/// serves the log's history and none of the lost commands.
+/// The issue's scenario through the sequencer: a power loss keeps every command the index took but
+/// empties the log segment the node never synced, so the index is ahead of the log. Whether the
+/// restarted node has yet to reach that seq again or has already sequenced another command there,
+/// the index is discarded with a Warning, pages wait for the rebuild, and the rebuilt index serves
+/// the log's history and none of the lost commands.
 #[tokio::test]
 async fn an_index_a_power_loss_left_ahead_of_the_log_is_rebuilt_before_it_serves() {
-    // Each case is (the case's name, the deposits the restarted node sequences before the index opens, the cause
-    // that the alert states).
+    // (case, deposits the restarted node sequences before the index opens, the cause named)
     let cases = [
         ("ahead of the log", 0, "the log ends before seq"),
         ("another command at its seq", 5, "the log holds another command at seq"),
@@ -48,7 +45,7 @@ async fn an_index_a_power_loss_left_ahead_of_the_log_is_rebuilt_before_it_serves
         let (history, reader, resume_at, feed) = open_unstarted(&node, &dir, &index, tip);
         assert_eq!(resume_at, Offset::start_of(0), "{case}");
         assert_discarded(&mut alerts, cause, case);
-        // Pages wait for the rebuild. Following the log has not started, so nothing is served yet.
+        // Pages wait for the rebuild: following has not started, so nothing is served yet.
         let query = || PageQuery { account: TRADER, kind: None, before: None, after: None, limit: 200 };
         assert_eq!(reader.page(query()).await.unwrap(), None, "{case}: pages wait for the rebuild");
         let task = tokio::spawn(history.run(feed, Deriver::none()));
@@ -63,13 +60,12 @@ async fn an_index_a_power_loss_left_ahead_of_the_log_is_rebuilt_before_it_serves
     }
 }
 
-/// For every way that the index can stop matching the log or its config, the index is discarded with one Warning
-/// that states the cause. The rebuild ends in the same state as a fresh index of that log, under that retention.
+/// Every way the index can stop matching the log or its config is discarded with one Warning naming
+/// the cause, and the rebuild ends as a fresh index of that log, under that retention, would.
 #[tokio::test]
 async fn an_index_that_does_not_match_the_log_or_its_config_is_discarded_and_rebuilt() {
     let shorter = Duration::from_millis(1_500);
-    // Each case is (the case's name, what changes while the node is down, the retention it restarts under, the
-    // cause that the alert states).
+    // (case, what changes while the node is down, the retention it restarts under, the cause named)
     let cases: [(&str, Change, Duration, &str); 9] = [
         ("the log lost its unsynced tail", |log, _| lose_log_tail(log), RETENTION, "the log ends before seq 9"),
         (
@@ -132,8 +128,8 @@ async fn an_index_that_does_not_match_the_log_or_its_config_is_discarded_and_reb
     }
 }
 
-/// A power loss on a disk that does not preserve SQLite's write order can tear any page of the file. Whichever page
-/// is torn, the index is discarded and rebuilt.
+/// A power loss on a disk that does not keep SQLite's write order can tear any page of the file.
+/// Whichever page it is, the index is discarded and rebuilt.
 #[tokio::test]
 async fn an_index_with_any_page_torn_is_discarded_and_rebuilt() {
     let (log, built) = (scratch_dir("history-torn-log"), index_dir("torn"));
@@ -154,13 +150,10 @@ async fn an_index_with_any_page_torn_is_discarded_and_rebuilt() {
     }
 }
 
-/// A power loss that costs the index only its own last writes leaves it behind a log that it still matches. The
-/// index resumes after the last command it stored, with no alert, and ends in the same state as a fresh index. That
-/// holds in three cases:
-///
-/// - a write-ahead log torn in the middle of a frame;
-/// - a rebuild cut short;
-/// - a discard cut short after it removed the database file.
+/// A power loss that costs the index only its own last writes leaves it behind a log it still
+/// matches: it resumes after the last command it kept, with no alert, and ends as a fresh index
+/// would. That holds for a write-ahead log torn mid-frame, for a rebuild cut short, and for a
+/// discard cut short after it removed the database file.
 #[tokio::test]
 async fn an_index_a_power_loss_left_behind_the_log_resumes_without_a_rebuild() {
     let log = scratch_dir("history-behind-log");
@@ -170,8 +163,8 @@ async fn an_index_a_power_loss_left_behind_the_log_resumes_without_a_rebuild() {
         .collect();
     let longer = Duration::from_secs(4);
 
-    // The database file holds the first five commands, and the write-ahead log holds the next three, one write
-    // each. The power fails part way through writing the frame that commits the third of them.
+    // The database file holds the first five commands, and the write-ahead log the next three, one
+    // write each, until the power fails partway through writing the frame that commits the third.
     let (written, torn) = (index_dir("behind-written"), index_dir("behind-torn-wal"));
     let mut writer = Writer::open(&file(&written), ms(RETENTION)).unwrap().0;
     writer.write(&messages[..5]).unwrap();
@@ -185,7 +178,7 @@ async fn an_index_a_power_loss_left_behind_the_log_resumes_without_a_rebuild() {
     fs::write(wal_of(&torn), &wal[..wal.len() - 100]).unwrap();
     drop(writer);
 
-    // A rebuild under a new retention indexes the first four commands before the power fails.
+    // A rebuild under a new retention takes the first four commands before the power fails.
     let cut = index_dir("behind-rebuild-cut");
     index_to_end(&log, &cut, RETENTION).await;
     drop(open_history(&HistorySection { dir: cut.clone(), retention: longer, marks: None }, &log).unwrap());
@@ -199,7 +192,7 @@ async fn an_index_a_power_loss_left_behind_the_log_resumes_without_a_rebuild() {
     fs::copy(wal_of(&open), wal_of(&orphan)).unwrap();
     drop(writer);
 
-    // Each case is (the case's name, the index, the retention, the seq where the index resumes).
+    // (case, index, retention, where it resumes)
     let cases = [
         ("a write-ahead log torn mid-frame", &torn, RETENTION, 7),
         ("a rebuild cut short", &cut, longer, 4),
@@ -221,9 +214,9 @@ async fn an_index_a_power_loss_left_behind_the_log_resumes_without_a_rebuild() {
 
 // ── Helpers ──
 
-/// Opens the index in `index` against the log in `log` under `retention`. Checks that the index is discarded with
-/// one Warning stating `cause`, and that it resumes at the start of the log. Checks that it then ends in the same
-/// state as a fresh index of that log.
+/// Opens the index in `index` against the log in `log` under `retention`, and checks that it is
+/// discarded with one Warning naming `cause`, resumes at the start of the log, and ends as a fresh
+/// index of that log would.
 async fn assert_rebuilt(log: &Path, index: &Path, retention: Duration, cause: &str, case: &str) {
     let (_guard, mut alerts) = capture_alerts();
     let mut history = open_history(&HistorySection { dir: index.to_owned(), retention, marks: None }, log).unwrap();
@@ -238,9 +231,9 @@ async fn assert_rebuilt(log: &Path, index: &Path, retention: Duration, cause: &s
     assert_eq!(served, every_page(&Reader::new(file(&fresh), ready()), A, None, 10).await, "{case}");
 }
 
-/// Opens the index in `index` against the log that `node` writes in `dir`, and lets readers in once the index holds
-/// `tip`. The function does not follow the log. The caller spawns `history.run(feed, deriver)` to catch up, so the
-/// test can check what readers see before the index holds anything.
+/// Opens the index in `index` against the log `node` writes in `dir`, letting readers in once it
+/// has taken `tip`, but does not follow the log: the caller spawns `history.run(feed, deriver)` to catch
+/// up, so the test can assert what readers see before the index has taken anything.
 fn open_unstarted(node: &TestSequencer, dir: &Path, index: &Path, tip: Option<u64>) -> (History, Reader, Offset, Feed) {
     let cfg = HistorySection { dir: index.to_owned(), retention: RETENTION, marks: None };
     let mut history = open_history(&cfg, dir).unwrap();
@@ -251,7 +244,7 @@ fn open_unstarted(node: &TestSequencer, dir: &Path, index: &Path, tip: Option<u6
     (history, reader, resume_at, feed)
 }
 
-/// Checks that the alerts so far hold exactly one discard of the index, which is a Warning stating `cause`.
+/// Checks that the alerts so far hold exactly one discard of the index, a Warning naming `cause`.
 fn assert_discarded(alerts: &mut UnboundedReceiver<Alert>, cause: &str, case: &str) {
     let discarded = discards(alerts);
     assert_eq!(discarded.len(), 1, "{case}: {discarded:?}");
@@ -259,17 +252,17 @@ fn assert_discarded(alerts: &mut UnboundedReceiver<Alert>, cause: &str, case: &s
     assert!(discarded[0]["message"].contains(cause), "{case}: {discarded:?}");
 }
 
-/// Returns the alerts so far that discard the index.
+/// The alerts so far that discard the index.
 fn discards(alerts: &mut UnboundedReceiver<Alert>) -> Vec<Alert> {
     iter::from_fn(|| alerts.try_recv().ok()).filter(|alert| alert["alert"] == "history_index_discarded").collect()
 }
 
-/// Runs `statements` on the index in `index`, as the host could.
+/// Runs `statements` on the index in `index`, as the host can.
 fn sql(index: &Path, statements: &str) {
     Connection::open(file(index)).unwrap().execute_batch(statements).unwrap();
 }
 
-/// Returns the path of the write-ahead log beside the index file in `index`.
+/// The write-ahead log beside the index file in `index`.
 fn wal_of(index: &Path) -> PathBuf {
     index.join(format!("{INDEX_FILE}-wal"))
 }

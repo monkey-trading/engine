@@ -1,8 +1,5 @@
-//! This module reads Alpaca's historical stock bars on the consolidated (SIP) feed, from
-//! `GET /v2/stocks/{symbol}/bars`. The bars are unadjusted, oldest first and paged by `next_page_token`. Each bar's
-//! `t` is an RFC 3339 time.
-//!
-//! This module does not send the requests itself. `vendor`'s shared client sends them, paced and authenticated.
+//! Alpaca's historical stock bars on the consolidated (SIP) feed: `GET /v2/stocks/{symbol}/bars`,
+//! unadjusted, oldest first, paged by `next_page_token`, each bar's `t` an RFC 3339 time.
 
 use anyhow::{Context, bail, ensure};
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -15,13 +12,10 @@ use crate::history::marks::backfill::candles::price;
 use crate::history::marks::backfill::massive::Step;
 use crate::history::marks::backfill::vendor::{MAX_PAGES, Vendor, segment};
 
-/// Returns the bars of `symbol` whose windows start in [`from`, `to`), oldest first.
+/// The bars of `symbol` whose windows start in [`from`, `to`), oldest first.
 /// Error cases:
-/// - the symbol is not one safe path segment
-/// - a request fails
-/// - a page's pagination cursor is neither absent, null nor text
-/// - the series needs more than `MAX_PAGES` pages
-/// - a bar does not parse
+/// - the symbol is not one safe path segment, a request fails or passes the page bound, or a bar
+///   does not parse
 pub(super) async fn bars(
     vendor: &Vendor,
     symbol: &str,
@@ -62,13 +56,9 @@ pub(super) async fn bars(
     bail!("{span} runs past {MAX_PAGES} pages")
 }
 
-/// Returns the bars that a page holds. For the single-symbol endpoint, `bars` is an array, or `null` when there are
-/// no bars.
+/// The bars a page holds: `bars` is an array for the single-symbol endpoint, or `null` with none.
 /// Error cases:
-/// - `bars` is neither an array nor `null`
-/// - a bar lacks a field
-/// - a bar's time or a price does not parse
-/// - a bar's time is negative
+/// - `bars` is neither, or a bar lacks a field or its time or a price does not parse
 fn parse(page: &Value) -> anyhow::Result<Vec<Candle>> {
     let rows = match page.get("bars") {
         None | Some(Value::Null) => return Ok(Vec::new()),

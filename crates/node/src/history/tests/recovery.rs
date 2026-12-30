@@ -1,4 +1,4 @@
-//! These tests check the legacy index's startup checks against the log, its readiness to serve, and its failures.
+//! Startup checks against the log, readiness to serve, and failures.
 
 use super::*;
 
@@ -23,8 +23,7 @@ fn the_writer_refuses_a_progress_time_that_is_not_its_commands() {
     assert!(format!("{err:#}").contains("its time is not the last command's"), "{err:#}");
 }
 
-/// Entries missing from a secondary index cannot make retained events disappear from successful pages. The index is
-/// rebuilt instead.
+/// Missing secondary-index entries cannot make retained events disappear from successful pages.
 #[tokio::test]
 async fn history_rebuilds_when_a_secondary_index_omits_events() {
     for index_name in ["events_by_account", "events_by_account_kind", "events_by_ts"] {
@@ -49,9 +48,9 @@ async fn history_rebuilds_when_a_secondary_index_omits_events() {
     }
 }
 
-/// A member's plan checks the index's integrity when the member opens its copy, and the member's start then skips
-/// the check. An index damaged after the check still opens at the start. An index damaged before the check is
-/// planned for its rebuild.
+/// A member's plan checks the index's integrity when the member opens its copy, which its start
+/// then skips: an index damaged after the check still opens at the start, and one damaged before it
+/// is planned for its rebuild.
 #[tokio::test]
 async fn a_members_plan_checks_the_index_when_it_opens_and_its_start_does_not() {
     let (dir, index) = (scratch_dir("history-member-plan"), index_dir("member-plan"));
@@ -72,8 +71,8 @@ async fn a_members_plan_checks_the_index_when_it_opens_and_its_start_does_not() 
     assert_eq!(start(planned), Offset::start_of(0), "the member's plan missed the damage");
 }
 
-/// Zeroes the entries of the secondary index `index_name` in the history index at `path`. Only SQLite's integrity
-/// check finds this damage.
+/// Zeroes the entries of the secondary index `index_name` in the history index at `path`, which
+/// only SQLite's integrity check finds.
 fn omit_index_entries(path: &Path, index_name: &str) {
     let conn = Connection::open(path).unwrap();
     conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
@@ -89,13 +88,12 @@ fn omit_index_entries(path: &Path, index_name: &str) {
     fs::write(path, bytes).unwrap();
 }
 
-/// Pages wait until the index has committed every command that the log held when the index started. A rebuild over a
-/// logged history, and a restart behind the log, answer `None` until then. A restart with nothing left to index
-/// serves at once.
+/// Pages wait until the index has taken every command the log held when it started: a rebuild over
+/// a logged history and a restart behind the log answer `None` until then, while a restart with
+/// nothing left to take serves at once.
 #[tokio::test]
 async fn pages_wait_until_the_index_has_taken_the_log_it_started_on() {
-    // Each case is (the case's name, the deposits indexed before the restart, the deposits logged while the index
-    // is down, whether pages are served at once).
+    // (case, deposits indexed before the restart, deposits logged while the index is down, served at once)
     for (case, indexed, while_down, at_once) in
         [("rebuild", None, 3, false), ("behind", Some(2), 3, false), ("caught-up", Some(2), 0, true)]
     {
@@ -120,7 +118,7 @@ async fn pages_wait_until_the_index_has_taken_the_log_it_started_on() {
             node.submit(deposit(1, &format!("down-{n}"))).await;
         }
         let tip = node.next_seq().await.checked_sub(1);
-        // The writer cannot commit while this lock is held, so the index cannot catch up.
+        // The writer cannot commit while this is held, so the index cannot catch up.
         let lock = Connection::open(file(&index)).unwrap();
         lock.execute_batch("BEGIN IMMEDIATE").unwrap();
         let history = TestHistory::start_with_tip(&node, &dir, &index, tip).unwrap();
@@ -135,11 +133,11 @@ async fn pages_wait_until_the_index_has_taken_the_log_it_started_on() {
     }
 }
 
-/// The writer lets readers in once it has written a command at or past the tip it was given, and never before.
-/// Without a tip, the writer leaves the flag to `catch_up_to`.
+/// The writer lets readers in once it has written a command at or past the tip it was given, and
+/// never before; without a tip it leaves the flag to `catch_up_to`.
 #[test]
 fn the_writer_lets_readers_in_once_it_writes_the_tip() {
-    // Each case is (the tip, the commands written, whether readers are let in).
+    // (tip, commands written, readers let in)
     for (tip, seqs, let_in) in
         [(Some(5), [3, 4], false), (Some(5), [4, 5], true), (Some(5), [6, 7], true), (None, [1, 2], false)]
     {
@@ -153,22 +151,22 @@ fn the_writer_lets_readers_in_once_it_writes_the_tip() {
     }
 }
 
-/// `catch_up_to` lets readers in at once only when the index already holds the tip. It waits when the index does not
-/// yet hold the tip.
+/// `catch_up_to` lets readers in at once only when the index already holds the tip, and waits when
+/// it has yet to take it.
 #[tokio::test]
 async fn readers_wait_for_a_tip_the_index_has_not_taken() {
     let (dir, index) = (scratch_dir("history-tip"), index_dir("tip"));
     indexed_log(&dir, &index, 1).await;
     let next = last_command_seq(&dir) + 1;
     let cfg = HistorySection { dir: index.clone(), retention: RETENTION, marks: None };
-    // Each case is (the tip, whether readers are let in at once).
+    // (tip, readers let in at once)
     for (tip, at_once) in [(Some(next - 1), true), (Some(next), false), (Some(next + 1), false)] {
         let mut history = open_history(&cfg, &dir).unwrap();
         assert_eq!(history.resume_at(), Offset::start_of(next));
         history.catch_up_to(tip);
         assert_eq!(history.is_ready(), at_once, "tip {tip:?}");
     }
-    // A fresh index on an empty log has nothing to index.
+    // A fresh index on an empty log has nothing to take.
     let mut fresh =
         HistoryCheck::open(&HistorySection { dir: index_dir("tip-fresh"), retention: RETENTION, marks: None })
             .unwrap()
@@ -178,8 +176,8 @@ async fn readers_wait_for_a_tip_the_index_has_not_taken() {
     assert!(fresh.is_ready());
 }
 
-/// An index reopened under another retention serves the same pages as a fresh index built under that retention.
-/// This holds whether the retention grew, shrank or stayed the same.
+/// An index reopened under another retention serves what a fresh index built under that retention
+/// would, whether the retention grew, shrank, or stayed.
 #[tokio::test]
 async fn a_reopened_index_serves_what_a_rebuild_under_its_retention_would() {
     let dir = scratch_dir("history-retention-log");
@@ -199,11 +197,8 @@ async fn a_reopened_index_serves_what_a_rebuild_under_its_retention_would() {
     }
 }
 
-/// A history failure carries its cause. The test covers three causes:
-///
-/// - an index directory that cannot be used;
-/// - an index that the node must discard but cannot remove;
-/// - a damaged log segment that the feed meets while catching up.
+/// A history failure carries its cause: an unusable index directory, an index the node must discard
+/// but cannot remove, and a damaged log segment the feed meets while catching up.
 #[tokio::test]
 async fn a_history_failure_names_its_cause() {
     let (dir, index) = (scratch_dir("history-causes"), index_dir("causes"));
@@ -213,7 +208,7 @@ async fn a_history_failure_names_its_cause() {
     let err = HistoryCheck::open(&cfg).err().expect("no directory under a file");
     assert!(format!("{err:#}").contains("creating"), "{err:#}");
 
-    // The index is ahead of its log, and the host replaced the index's write-ahead log with a directory.
+    // An index ahead of its log, whose write-ahead log the host replaced with a directory.
     let (log, stuck) = (scratch_dir("history-causes-stuck-log"), index_dir("causes-stuck"));
     deposit_log(&log, 10);
     index_to_end(&log, &stuck, RETENTION).await;
@@ -242,20 +237,15 @@ async fn a_history_failure_names_its_cause() {
     assert!(format!("{err:#}").contains("does not match its listing"), "{err:#}");
 }
 
-/// An index that the host corrupted, or that SQLite cannot use, fails with its cause. The Warning states that cause
-/// when the node discards the index. The test covers these causes:
-///
-/// - each kind of bad row that a read meets;
-/// - a progress value that does not decode;
-/// - a file that is not SQLite, or that is gone;
-/// - a missing write-ahead log.
+/// An index the host corrupted, or that SQLite cannot use, fails with its cause, which is what the
+/// Warning names when the node discards it: each kind of bad row a read meets, a progress value that
+/// does not decode, a file that is not SQLite or is gone, and no write-ahead log.
 #[tokio::test]
 async fn an_unusable_index_fails_with_its_cause() {
     let (dir, built) = (scratch_dir("history-corrupt"), index_dir("corrupt"));
     indexed_log(&dir, &built, 1).await;
     let query = || PageQuery { account: TRADER, kind: None, before: None, after: None, limit: 10 };
-    // Each case is (the case's name, what the host changes, whether a read or the open meets the change, the cause
-    // that the error states).
+    // (case, what the host changes, whether a read or the open meets it, the cause named)
     let cases = [
         ("an event that does not parse", "UPDATE events SET event = 'not json'", false, "history event"),
         ("an event time that is not a number", "UPDATE events SET ts = 'x'", false, "reading a history row"),
@@ -317,7 +307,7 @@ fn a_write_outlasts_a_lock_held_past_one_busy_wait() {
     writer.wait_for_locks(Duration::from_secs(30), Arc::default());
     let lock = Connection::open(&path).unwrap();
     lock.execute_batch("BEGIN IMMEDIATE").unwrap();
-    // The lock is held for many busy waits, so a writer that gave up after one wait would fail.
+    // Many busy waits long, so a writer that gave up after one would fail.
     let release = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(500));
         lock.execute_batch("ROLLBACK").unwrap();

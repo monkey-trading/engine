@@ -1,5 +1,4 @@
-//! These tests check that the preflight reads committed WAL data without creating, changing or deleting the
-//! original SQLite side files.
+//! Read committed WAL data without creating, updating, or deleting original SQLite sidecars.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -41,8 +40,8 @@ fn valid_history_resumes_without_alert_or_byte_changes_for_absent_empty_and_comm
                 .unwrap();
             entries.push(entry);
         }
-        // Copy the idle writer's committed files before its close can checkpoint or delete the WAL. This gives a
-        // genuine recovery image whose newest progress is only in the WAL.
+        // Copy the idle writer's committed files before its close can checkpoint/delete WAL.
+        // This produces a genuine recovery image whose newest progress lives in the WAL.
         let wal = format!("{INDEX_FILE}-wal");
         if with_wal {
             assert!(std::fs::metadata(source.join(&wal)).unwrap().len() > 32);
@@ -109,7 +108,7 @@ fn invalid_database_geometry_preserves_every_recovery_sidecar() {
         header[16..18].copy_from_slice(&512_u16.to_be_bytes());
         let mut file = std::fs::File::options().create_new(true).read(true).write(true).open(&path).unwrap();
         file.write_all(&header[..usize::try_from(size.min(100)).unwrap()]).unwrap();
-        file.set_len(size).unwrap(); // The file is sparse, so the oversized image is never allocated or read.
+        file.set_len(size).unwrap(); // Sparse: never allocate/read the oversized image.
         for suffix in ["-wal", "-shm", "-journal"] {
             std::fs::write(dir.join(format!("{INDEX_FILE}{suffix}")), suffix.as_bytes()).unwrap();
         }

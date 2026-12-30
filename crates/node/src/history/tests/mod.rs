@@ -1,5 +1,4 @@
-//! These tests check the legacy history index: its pages, filters and retention, how it follows the log, and its
-//! restarts.
+//! The history index: pages, filters, retention, following the log, and restarts.
 
 use super::*;
 use std::collections::BTreeSet;
@@ -49,7 +48,7 @@ async fn pages_run_newest_first_between_exclusive_cursors() {
     let between = page(&reader, A, None, Some(at(13, 0)), Some(at(10, 0)), 10).await;
     assert_eq!(cursors(&between.events), ["11:1", "10:2"]);
     assert!(page(&reader, A, None, Some(at(10, 0)), None, 10).await.events.is_empty());
-    // A cursor past every seq that SQLite can hold acts as the same limit as the largest seq.
+    // A cursor past every seq SQLite can hold bounds like the largest one.
     let past = Some(at(u64::MAX, 0));
     assert_eq!(page(&reader, A, None, past, None, 10).await.events, all);
     assert!(page(&reader, A, None, None, past, 10).await.events.is_empty());
@@ -85,7 +84,7 @@ fn account_of_and_kinds_cover_every_event_that_names_an_account() {
     assert_eq!(kinds, KINDS.iter().map(|kind| kind.to_string()).collect());
 }
 
-/// The authenticated index stores a kind's position as its tag, so a kind that has been released never moves.
+/// Authenticated history stores a kind's position as its tag, so a released kind never moves.
 #[test]
 fn released_kinds_keep_their_authenticated_storage_tags() {
     let released = [
@@ -184,10 +183,10 @@ async fn events_older_than_the_retention_leave_the_index() {
     writer.write(&[command(1, 0, deposit_a()), command(2, 500, deposit_a())]).unwrap();
     assert_eq!(cursors(&every_page(&reader, A, None, 10).await), ["2:0", "1:0"]);
     assert_eq!(page(&reader, A, None, None, None, 10).await.retained_from_ms, Some(-500));
-    // The horizon is 1_500 - 1_000. The event timestamped 0 leaves, and the event timestamped exactly 500 stays.
+    // The horizon is 1_500 - 1_000: the event at 0 leaves, the one at exactly 500 stays.
     writer.write(&[command(3, 1_500, deposit_a())]).unwrap();
     assert_eq!(cursors(&every_page(&reader, A, None, 10).await), ["3:0", "2:0"]);
-    // Every page states where the history begins, including the page of an account with no events held.
+    // Every page states where the history begins, an account with no events held included.
     for account in [A, B] {
         assert_eq!(page(&reader, account, None, None, None, 10).await.retained_from_ms, Some(500));
     }
@@ -205,7 +204,7 @@ async fn the_index_follows_the_log_and_resumes_after_a_restart() {
     let reader = Reader::new(file(&index), ready());
     let first = every_page(&reader, TRADER, None, 1).await;
     assert_eq!(first, logged_history(&dir, TRADER));
-    // The events are the deposit, then the withdrawal's reservation, its approval and its queue update.
+    // The deposit, then the withdrawal's reservation, approval, and queue update.
     assert_eq!(first.len(), 4);
 
     let last = last_command_seq(&dir);
@@ -257,8 +256,8 @@ async fn the_sequencer_runs_on_while_the_index_writer_waits_on_its_file() {
             node.submit(deposit(1, &format!("dep-{n}"))).await;
         }
     };
-    // Each submit is its own batch, and each batch syncs the log to disk, which on macOS is a full disk flush. A
-    // sequencer that waited for the index would never finish at all.
+    // Each submit is its own batch, and each batch syncs the log to disk, which macOS makes a full
+    // disk flush; a sequencer waiting on the index would never finish at all.
     timeout(Duration::from_secs(30), sequenced).await.expect("the sequencer does not wait on the index");
     let reader = Reader::new(file(&index), ready());
     assert!(every_page(&reader, TRADER, None, 200).await.is_empty(), "the writer took nothing while blocked");
@@ -270,7 +269,7 @@ async fn the_sequencer_runs_on_while_the_index_writer_waits_on_its_file() {
 
 #[tokio::test]
 async fn a_dropped_backfill_keeps_its_permit_until_its_read_ends() {
-    // The segment is a pipe, so opening it blocks until something opens the pipe's other end.
+    // A segment that is a pipe: opening it blocks until something opens its other end.
     let dir = scratch_dir("history-backfill-permit");
     fs::create_dir_all(&dir).unwrap();
     let segment = dir.join("00000000000000000000.jsonl");
@@ -297,23 +296,23 @@ async fn a_dropped_backfill_keeps_its_permit_until_its_read_ends() {
 
 // ── Helpers ──
 
-/// Returns a fresh index directory for one test.
+/// A fresh index directory for one test.
 fn index_dir(name: &str) -> PathBuf {
     scratch_dir(&format!("history-index-{name}"))
 }
 
-/// Returns the index file in the index directory `index`.
+/// The index file in the index directory `index`.
 fn file(index: &Path) -> PathBuf {
     index.join(INDEX_FILE)
 }
 
-/// Returns a ready flag that is already set, for readers of an index that no writer is catching up.
+/// A ready flag already set, for readers of an index no writer is catching up.
 fn ready() -> watch::Receiver<bool> {
     watch::channel(true).1
 }
 
-/// Runs an index in `index` under `retention` over the whole log in `dir`, with no live messages after the log.
-/// Returns where the index resumed.
+/// Runs an index in `index` under `retention` over the whole log in `dir`, with no live messages
+/// after it, and returns where it resumed.
 async fn index_to_end(dir: &Path, index: &Path, retention: Duration) -> Offset {
     let mut history = open_history(&HistorySection { dir: index.to_owned(), retention, marks: None }, dir).unwrap();
     history.catch_up_to(None);
@@ -322,7 +321,8 @@ async fn index_to_end(dir: &Path, index: &Path, retention: Duration) -> Offset {
     resume_at
 }
 
-/// Runs `history` from where it resumes over the rest of the log in `dir`, with no live messages after the log.
+/// Runs `history` from where it resumes over the rest of the log in `dir`, with no live messages
+/// after it.
 async fn follow_to_end(history: History, dir: &Path) {
     let (live, subscriber) = broadcast::channel(1);
     drop(live);
@@ -331,8 +331,8 @@ async fn follow_to_end(history: History, dir: &Path) {
     timeout(Duration::from_secs(10), history.run(feed, Deriver::none())).await.unwrap().unwrap();
 }
 
-/// Empties the segment that the log in `dir` is still writing. A power loss does the same to whatever the node
-/// never synced, and completed segments are synced before they are listed.
+/// Empties the segment the log in `dir` is still writing, which a power loss does to whatever the
+/// node never synced: completed segments are synced before they are listed.
 fn lose_log_tail(dir: &Path) {
     let segments = fs::read_dir(dir).unwrap().map(|file| file.unwrap().file_name().into_string().unwrap());
     let last = segments.filter(|name| name.ends_with(".jsonl") && name != MANIFEST).max().expect("a segment");
@@ -340,8 +340,8 @@ fn lose_log_tail(dir: &Path) {
     fs::write(dir.join(last), b"").unwrap();
 }
 
-/// Writes a log of `count` commands in `dir`, and returns its entries. Seq `n` is timestamped `n` seconds in, and each
-/// command deposits to `A`.
+/// Writes a log in `dir` of `count` commands, seq `n` stamped `n` seconds in, each depositing to `A`,
+/// and returns its entries.
 fn deposit_log(dir: &Path, count: u64) -> Vec<LogEntry> {
     let events = || Some(vec![Event::Deposited { account: A, amount: Fixed::from_int(1) }]);
     let entries: Vec<LogEntry> = (0..count)
@@ -361,9 +361,8 @@ fn deposit_log(dir: &Path, count: u64) -> Vec<LogEntry> {
     entries
 }
 
-/// Appends `count` commands to the log in `dir`, or starts a log there. Each command deposits `amount` to `A`. Each
-/// is timestamped half a second after the time `deposit_log` gives its seq, so none matches a command that
-/// `deposit_log` wrote.
+/// Appends `count` commands to the log in `dir`, or starts one there, each depositing `amount` to `A`
+/// and stamped half a second after `deposit_log` stamps its seq, so none matches a command it wrote.
 fn append_deposits(dir: &Path, amount: i64, count: u64) {
     let mut next = 0;
     let log = SegmentedLog::open(dir, |entry| {
@@ -381,12 +380,12 @@ fn append_deposits(dir: &Path, amount: i64, count: u64) {
     writer.flush().unwrap();
 }
 
-/// Returns the seq of the last command in the log in `dir`.
+/// The seq of the last command in the log in `dir`.
 fn last_command_seq(dir: &Path) -> u64 {
     log_entries(dir).iter().rev().find_map(command_seq).expect("the log holds a command")
 }
 
-/// Returns the seq of `entry`, if it is a command.
+/// The seq of `entry`, if it is a command.
 fn command_seq(entry: &LogEntry) -> Option<u64> {
     match entry {
         LogEntry::Command(command) => Some(command.sequenced.seq),
@@ -402,7 +401,7 @@ fn at(seq: u64, index: u32) -> Offset {
     Offset { seq, index }
 }
 
-/// Returns a command message at `seq`, timestamped `ts`, that produced `events`.
+/// A command message at `seq`, stamped `ts`, that produced `events`.
 fn command(seq: u64, ts: Millis, events: Vec<Event>) -> Arc<StreamMsg> {
     let sequenced = Sequenced { seq, ts, cmd: Command::Tick };
     Arc::new(StreamMsg::new(
@@ -411,7 +410,7 @@ fn command(seq: u64, ts: Millis, events: Vec<Event>) -> Arc<StreamMsg> {
     ))
 }
 
-/// Returns commands with events for `A` at 10:0, 10:2, 11:1 and 13:0, and for `B` at 10:1.
+/// Commands with events for `A` at 10:0, 10:2, 11:1, and 13:0, and for `B` at 10:1.
 fn sample_log() -> Vec<Arc<StreamMsg>> {
     let amount = Fixed::from_int(1);
     vec![
@@ -430,14 +429,14 @@ fn sample_log() -> Vec<Arc<StreamMsg>> {
     ]
 }
 
-/// Returns a reader of an index that holds `sample_log`.
+/// A reader of an index that took `sample_log`.
 fn sample_index(name: &str) -> Reader {
     let path = file(&index_dir(name));
     Writer::open(&path, ms(RETENTION)).unwrap().0.write(&sample_log()).unwrap();
     Reader::new(path, ready())
 }
 
-/// Runs a node on `dir`, with an index in `index`, through `deposits` deposits, then stops both.
+/// Runs a node on `dir` with an index in `index` through `deposits` deposits, then stops both.
 async fn indexed_log(dir: &Path, index: &Path, deposits: usize) {
     let node = TestSequencer::start_legacy(dir, 1024);
     let history = TestHistory::start(&node, dir, index).await.unwrap();
@@ -460,8 +459,8 @@ async fn page(
     reader.page(query).await.unwrap().expect("the index is caught up")
 }
 
-/// Returns the events of every page from the newest, following `next`. Each page must hold only events older than
-/// the `before` it was asked for, so a page that does not advance fails rather than repeats.
+/// Every page from the newest, following `next`. Each page must hold only events older than the
+/// `before` it was asked for, so a page that does not move on fails rather than repeats.
 async fn every_page(reader: &Reader, account: AccountId, kind: Option<&str>, limit: usize) -> Vec<HistoryEvent> {
     let (mut events, mut before): (Vec<HistoryEvent>, Option<Offset>) = (Vec::new(), None);
     loop {

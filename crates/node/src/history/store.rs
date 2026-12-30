@@ -1,16 +1,9 @@
-//! This module stores the legacy history index, which is one SQLite file on disk.
-//!
-//! The file has two tables:
-//!
-//! - `events` holds each account event under its place in the log, `(seq, idx)`. Writing a command twice therefore
-//!   rewrites the same rows.
-//! - `progress` holds the last command indexed, its timestamp and the retention that the rows were pruned under. It
-//!   is written in the same transaction as the events.
-//!
-//! The host can rewrite the file. Every connection therefore runs SQLite in defensive mode, with triggers and views
-//! off. Every write and every read, inside its own transaction, rejects a schema that this code did not create.
-//!
-//! This module does not store the authenticated index. `authenticated` stores that, when snapshots are enabled.
+//! The history index on disk: one SQLite file. `events` holds each account event under its place in
+//! the log, `(seq, idx)`, so taking a command twice rewrites the same rows; `progress` holds, in the
+//! same transaction as the events, the last command taken, its time and the retention the rows were
+//! pruned under. The host can rewrite the file, so every connection runs SQLite in defensive mode with
+//! triggers and views off, and every write and read refuses, inside its own transaction, a schema
+//! this code did not create.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -32,8 +25,8 @@ use crate::history::{HistoryEvent, Page, PageQuery, account_of};
 use crate::log::{CommandEntry, Offset};
 use crate::sequencer::{StreamBody, StreamMsg};
 
-/// The version of the schema that this code writes, stored in the file's `user_version`. Schema 3 stores the last
-/// command's timestamp in `progress`, so a page can read where its history begins without parsing the command.
+/// The schema this code writes, kept in the file's `user_version`. Schema 3 keeps the last command's time in
+/// `progress`, so a page reads where its history begins without parsing the command.
 const SCHEMA_VERSION: i64 = 3;
 const SCHEMA: &str = "
     CREATE TABLE events (
@@ -55,7 +48,7 @@ const SCHEMA: &str = "
         retention_ms INTEGER NOT NULL
     );
 ";
-/// The query for a page, newest first. `INDEXED BY` makes SQLite reject the query rather than plan a scan, so a
+/// A page, newest first. `INDEXED BY` makes SQLite refuse the query rather than plan a scan, so a
 /// page reads at most `:limit` entries of the index.
 const PAGE: &str = "SELECT seq, idx, ts, event FROM events INDEXED BY events_by_account
     WHERE account = :account AND (seq, idx) < (:before_seq, :before_idx) AND (seq, idx) > (:after_seq, :after_idx)
@@ -64,20 +57,19 @@ const PAGE_OF_KIND: &str = "SELECT seq, idx, ts, event FROM events INDEXED BY ev
     WHERE account = :account AND kind = :kind
         AND (seq, idx) < (:before_seq, :before_idx) AND (seq, idx) > (:after_seq, :after_idx)
     ORDER BY seq DESC, idx DESC LIMIT :limit";
-/// The most commands written in one transaction, 1,024.
+/// Most commands written in one transaction.
 const WRITE_BATCH: usize = 1024;
-/// How long a connection waits for another connection's lock before it fails, 5 s.
+/// How long a connection waits on another's lock before it fails.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
-/// How long one attempt to start a write waits for the lock, 250 ms. This limits how long the writer takes to
-/// notice a stop.
+/// How long one attempt to start a write waits on the lock, which bounds how soon a stop is seen.
 const WRITE_ATTEMPT: Duration = Duration::from_millis(250);
-/// How long a write keeps retrying its start while another connection holds the write lock, 300 s. After that, the
+/// How long a write retries its start while another connection holds the write lock, past which the
 /// write fails and the history owner stops.
 const WRITE_WAIT: Duration = Duration::from_secs(300);
-/// The most pages read at once, 16, each on its own connection.
+/// Pages read at once, each on its own connection.
 const MAX_READS: usize = 16;
 
-/// Returns whether SQLite gave up waiting for a lock that another connection holds.
+/// Whether SQLite gave up on a lock held by another connection.
 fn is_busy(error: &rusqlite::Error) -> bool {
     matches!(
         error,
@@ -89,61 +81,54 @@ fn is_busy(error: &rusqlite::Error) -> bool {
 /// One row of `sqlite_schema`: its type, name, table, and SQL.
 pub(super) type SchemaRow = (String, String, String, Option<String>);
 
-/// The one connection that writes to the index. It writes each command it receives into the index.
+/// Takes commands into the index: the one connection that writes to it.
 pub(super) struct Writer {
     conn: Connection,
     path: PathBuf,
     retention_ms: Millis,
-    /// The schema that `SCHEMA` creates. Every write checks the file against it.
+    /// What `SCHEMA` creates, which every write checks the file against.
     schema: Vec<SchemaRow>,
     /// How long `write_derived` retries on a lock before it fails.
     write_wait: Duration,
-    /// Whether the history has stopped. Setting it ends the wait for a lock.
+    /// Set when the history stops, which ends the wait for a lock.
     stop: Arc<AtomicBool>,
 }
 
-/// How far the index has progressed: the last command indexed, and the retention that its rows were pruned under.
+/// What the index has taken: the last command, and the retention its rows were pruned under.
 pub(super) struct Progress {
     pub(super) command: CommandEntry,
     pub(super) retention_ms: Millis,
 }
 
-/// A reader of the index's pages. Each page is read on a new read-only connection.
+/// Reads pages of the index, each on a new read-only connection.
 #[derive(Clone)]
 pub struct Reader {
     path: PathBuf,
     permits: Arc<Semaphore>,
-    /// Whether the index has indexed every command that the log held when the node started.
+    /// Set once the index has taken every command the log held when the node started.
     ready: watch::Receiver<bool>,
-    /// The schema that `SCHEMA` creates. Every read checks the file against it.
+    /// What `SCHEMA` creates, which every read checks the file against.
     schema: Arc<[SchemaRow]>,
 }
 
 impl Writer {
-    /// Opens the index at `path`, and returns it with its progress. The directory, the file and the schema are
-    /// created if they are missing.
-    ///
-    /// One transaction checks the schema and the integrity of the whole file, then reads the progress. An event
-    /// leaves the index once it is timestamped more than `retention_ms` before the newest command the index holds.
+    /// Opens the index at `path`, creating its directory, the file, and the schema if missing, and
+    /// returns it with what it has taken. One transaction checks the schema and the integrity of
+    /// the whole file, and reads that. Events leave the index `retention_ms` before the newest
+    /// command it holds.
     /// Error cases:
-    /// - the directory or the file cannot be created or opened
-    /// - the file is not a SQLite database
-    /// - the file holds another version of the schema
-    /// - the file holds a schema that this code did not create
+    /// - the directory or the file cannot be created or opened, or the file is not a SQLite database
+    /// - the file holds another version of the schema, or a schema this code did not create
     /// - SQLite's integrity check finds the file damaged
     /// - the command the index holds does not parse
     pub(super) fn open(path: &Path, retention_ms: Millis) -> anyhow::Result<(Self, Option<Progress>)> {
         Self::open_with(path, retention_ms, true)
     }
 
-    /// Opens the index in the same way as `open`, but skips the integrity check when `integrity` is unset. The
-    /// caller (`HistoryPlan::for_member`) unsets it only when both of these hold:
-    ///
-    /// - its read-only plan checked the file's integrity;
-    /// - nothing has written the file since.
-    ///
+    /// `open`, with no integrity check when `integrity` is unset: the caller's read-only plan
+    /// checked this file's integrity, and nothing has written it since (`HistoryPlan::for_member`).
     /// Error cases:
-    /// - as for `open`, except for the integrity check
+    /// - as for `open`, but for the integrity check
     pub(super) fn open_with(
         path: &Path,
         retention_ms: Millis,
@@ -184,13 +169,13 @@ impl Writer {
             .map(|(command, ts, retention_ms)| {
                 let command: CommandEntry =
                     serde_json::from_str(&command).context("history progress: the last command taken")?;
-                // A page reads where its history begins from `ts`, so `ts` must be the command's own timestamp.
+                // A page reads where its history begins from `ts`, so it must be the command's own.
                 ensure!(ts == command.sequenced.ts, "history progress: its time is not the last command's");
                 anyhow::Ok(Progress { command, retention_ms })
             })
             .transpose()?;
         tx.commit().context("committing the history schema")?;
-        // Writes poll for the lock in short waits (`write_derived`), so the writer notices a stop within one wait.
+        // Writes poll for the lock in short waits (`write_derived`), so a stop is seen within one.
         conn.busy_timeout(WRITE_ATTEMPT).context("setting the write attempt")?;
         Ok((
             Self { conn, path: path.to_owned(), retention_ms, schema, write_wait: WRITE_WAIT, stop: Arc::default() },
@@ -198,16 +183,16 @@ impl Writer {
         ))
     }
 
-    /// Sets the total time to wait for a lock, and the flag that ends the wait, for tests.
+    /// Sets how long a lock is waited on in all, and the flag that ends the wait, for tests.
     #[cfg(test)]
     pub(super) fn wait_for_locks(&mut self, total: Duration, stop: Arc<AtomicBool>) {
         self.write_wait = total;
         self.stop = stop;
     }
 
-    /// Receives commands from `rx` until every sender is gone, with each command's derived rows from `deriver`.
-    /// Whatever is queued is written in one transaction at a time. Sets `ready` once a command at or past
-    /// `ready_at` is written.
+    /// Takes commands from `rx` until every sender is gone, with the rows each derived from
+    /// `deriver`, writing whatever is queued in one transaction at a time. Sets `ready` once a command
+    /// at or past `ready_at` is written.
     /// Error cases:
     /// - a command's derived rows cannot be found (see `Deriver::rows`)
     /// - a write fails (see `write_derived`)
@@ -250,9 +235,9 @@ impl Writer {
         Ok(())
     }
 
-    /// Writes the commands in `batch` in the same way as `write_derived`, for commands that derive no rows.
+    /// `write_derived` for the commands in `batch`, none of which derived rows.
     /// Error cases:
-    /// - as for `write_derived`
+    /// - as `write_derived`
     #[cfg(test)]
     pub(super) fn write(&mut self, batch: &[Arc<StreamMsg>]) -> anyhow::Result<Option<u64>> {
         let commands: Vec<_> = batch
@@ -265,37 +250,27 @@ impl Writer {
         self.write_derived(&commands)
     }
 
-    /// Writes `commands` in one transaction. The transaction holds the write lock from its start, and it first
-    /// checks the schema. It then:
-    ///
-    /// - stores the account events of `commands`, with each command's derived rows after its logged events;
-    /// - records the last command as indexed;
-    /// - drops the events older than the retention allows.
-    ///
-    /// Returns the seq of the last command. Returns `None` in two cases:
-    ///
-    /// - `commands` is empty;
-    /// - the history stops while the writer waits for the index's write lock.
-    ///
+    /// In one transaction, which holds the write lock from its start and first checks the schema:
+    /// stores the account events of `commands`, each command's derived rows after its logged events,
+    /// records the last command as taken, and drops events older than the retention allows. Returns
+    /// the seq of that command, if there is one.
     /// Error cases:
     /// - the file holds a schema this code did not create
     /// - the transaction fails
-    /// - a seq is beyond SQLite's integer range
-    /// - an event or command cannot be encoded
+    /// - a seq is beyond SQLite's integer range, or an event or command cannot be encoded
     pub(super) fn write_derived(&mut self, commands: &[(&CommandEntry, Option<Rows>)]) -> anyhow::Result<Option<u64>> {
         let Some((last, _)) = commands.last() else {
             return Ok(None);
         };
         let deadline = Instant::now() + self.write_wait;
-        // Each attempt waits `WRITE_ATTEMPT` inside SQLite, and a held lock is retried until the deadline. A
-        // stalled disk therefore does not end the writer for good.
+        // Each attempt waits `WRITE_ATTEMPT` inside SQLite and a held lock is retried until the
+        // deadline, so a stalled disk does not end the writer for good.
         let mut last_warned: Option<Instant> = None;
         let tx = loop {
             match self.conn.transaction_with_behavior(TransactionBehavior::Immediate) {
                 Ok(tx) => break tx,
                 Err(error) if is_busy(&error) && self.stop.load(Ordering::Acquire) => {
-                    // The batch is left for the next start, which indexes it again from the log, in the same way as
-                    // after a crash.
+                    // Left for the next start, which indexes it again from the log, as after a crash.
                     debug!("history stopped while waiting for the index's write lock");
                     return Ok(None);
                 }
@@ -343,21 +318,18 @@ impl Writer {
 }
 
 impl Reader {
-    /// Returns a reader of the index at `path`, which the writer creates. The reader serves pages once `ready` is
-    /// set.
+    /// A reader of the index at `path`, which the writer creates, that serves pages once `ready`
+    /// is set.
     pub fn new(path: PathBuf, ready: watch::Receiver<bool>) -> Self {
         let schema = expected_schema().into();
         Self { path, permits: Arc::new(Semaphore::new(MAX_READS)), ready, schema }
     }
 
-    /// Returns the page that `query` asks for, or `None` while the index is still indexing the commands that the log
-    /// held when the node started.
-    ///
-    /// The page is read on a blocking thread that holds one of `MAX_READS` permits. The thread holds the permit
-    /// until the read ends, even if the request is dropped.
+    /// One page of `query`, or `None` while the index is still taking the commands the log held
+    /// when the node started. It is read on a blocking thread holding one of `MAX_READS` permits,
+    /// which it keeps until the read ends even if the request is dropped.
     /// Error cases:
-    /// - the index cannot be opened or read
-    /// - the index holds a row that does not parse
+    /// - the index cannot be opened or read, or holds a row that does not parse
     pub async fn page(&self, query: PageQuery) -> anyhow::Result<Option<Page>> {
         if !*self.ready.borrow() {
             return Ok(None);
@@ -372,19 +344,16 @@ impl Reader {
     }
 }
 
-/// Reads the page that `query` asks for from the index at `path`. The read first checks that the index holds
-/// exactly `schema`.
+/// Reads one page of `query` from the index at `path`, once it holds exactly `schema`.
 /// Error cases:
-/// - the index cannot be opened or read
-/// - the index holds another schema
-/// - the index holds a row that does not parse
+/// - the index cannot be opened or read, holds another schema, or holds a row that does not parse
 fn read_page(path: &Path, schema: &[SchemaRow], query: &PageQuery) -> anyhow::Result<Page> {
     let mut conn = open_reader(path)?;
     // The schema check and the page read see one snapshot of the file.
     let conn = conn.transaction().context("starting a history read")?;
     check_schema(&conn, schema, path)?;
-    // The index's history begins at the newest command's timestamp less the retention that its rows were pruned
-    // under. This matches how `write_derived` prunes them.
+    // Where the index's history begins: the newest command's time less the retention its rows were pruned
+    // under, as `write_derived` prunes them.
     let retained_from_ms = conn
         .query_row("SELECT ts, retention_ms FROM progress WHERE id = 0", [], |row| {
             Ok((row.get::<_, Millis>(0)?, row.get::<_, Millis>(1)?))
@@ -395,7 +364,7 @@ fn read_page(path: &Path, schema: &[SchemaRow], query: &PageQuery) -> anyhow::Re
     let account = &query.account.0[..];
     let (before_seq, before_idx) = bound(query.before, i64::MAX);
     let (after_seq, after_idx) = bound(query.after, -1);
-    // The query asks for one more row than the page holds, to learn whether an older page follows.
+    // One more than the page, to learn whether an older page follows.
     let limit = i64::try_from(query.limit).context("page limit")?.saturating_add(1);
     let mut args: Vec<(&str, &dyn ToSql)> = vec![
         (":account", &account),
@@ -435,8 +404,8 @@ fn read_page(path: &Path, schema: &[SchemaRow], query: &PageQuery) -> anyhow::Re
     Ok(Page { events, next, retained_from_ms })
 }
 
-/// Removes the index at `path`, then the write-ahead log and shared-memory files that SQLite writes beside it. The
-/// order is safe, because once the database file is gone, SQLite discards a write-ahead log left without one.
+/// Removes the index at `path`, then the write-ahead log and shared-memory files SQLite keeps beside
+/// it: once the database file is gone, SQLite discards a write-ahead log left without one.
 /// Error cases:
 /// - a file exists but cannot be removed
 pub(super) fn discard(path: &Path) -> anyhow::Result<()> {
@@ -460,19 +429,19 @@ fn open_reader(path: &Path) -> anyhow::Result<Connection> {
     Ok(conn)
 }
 
-/// Returns a hardened read-only connection to the index at `path`.
+/// A read-only connection to the index at `path`, hardened.
 /// Error cases:
-/// - the file cannot be opened
-/// - a protection cannot be set
+/// - the file cannot be opened, or a protection cannot be set
 pub(super) fn read_only(path: &Path) -> anyhow::Result<Connection> {
     open_reader(path)
 }
 
-/// Sets the protections that every connection to the host's file runs with. Defensive mode rejects SQL that could
-/// corrupt the file. Triggers and views are disabled, so none that the host adds can run, and this schema has
-/// none. The schema's SQL cannot call functions with side effects. Cell sizes are checked as pages are read.
+/// Sets what every connection to the host's file runs with: defensive mode, which refuses SQL that
+/// could corrupt the file; no triggers or views, which this schema has none of, so none the host
+/// adds can run; schema SQL kept from calling functions with side effects; and cell sizes checked as
+/// pages are read.
 /// Error cases:
-/// - SQLite rejects a setting
+/// - SQLite refuses a setting
 pub(super) fn harden(conn: &Connection) -> anyhow::Result<()> {
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true).context("enabling defensive mode")?;
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, false).context("disabling triggers")?;
@@ -481,14 +450,14 @@ pub(super) fn harden(conn: &Connection) -> anyhow::Result<()> {
     conn.pragma_update(None, "cell_size_check", true).context("enabling cell size checks")
 }
 
-/// Returns the schema that `SCHEMA` creates, as `sqlite_schema` lists it.
+/// What `SCHEMA` creates, as `sqlite_schema` lists it.
 pub(super) fn expected_schema() -> Vec<SchemaRow> {
     let conn = Connection::open_in_memory().expect("SQLite opens an in-memory database");
     conn.execute_batch(SCHEMA).expect("the history schema builds");
     schema_of(&conn).expect("an in-memory schema reads")
 }
 
-/// Returns the schema of `conn`'s database, as `sqlite_schema` lists it.
+/// The schema of `conn`'s database, as `sqlite_schema` lists it.
 /// Error cases:
 /// - the schema cannot be read
 pub(super) fn schema_of(conn: &Connection) -> anyhow::Result<Vec<SchemaRow>> {
@@ -499,28 +468,26 @@ pub(super) fn schema_of(conn: &Connection) -> anyhow::Result<Vec<SchemaRow>> {
     rows.context("reading the schema")?.collect::<Result<_, _>>().context("reading the schema")
 }
 
-/// Checks that the database at `path` holds exactly the schema `expected`. No table, index, trigger or view that
-/// the host added can then run.
+/// Checks that the database at `path` holds exactly `expected`, so no table, index, trigger, or view
+/// the host added runs.
 /// Error cases:
-/// - the schema cannot be read
-/// - the schema differs from `expected`
+/// - the schema cannot be read, or differs from `expected`
 pub(super) fn check_schema(conn: &Connection, expected: &[SchemaRow], path: &Path) -> anyhow::Result<()> {
     ensure!(schema_of(conn)? == expected, "{} holds a schema this code did not create", path.display());
     Ok(())
 }
 
-/// Returns `cursor` as the `(seq, idx)` pair that SQLite compares, or `(absent, absent)` when there is no cursor.
-/// Every stored seq fits an `i64`, so a larger seq becomes `i64::MAX`, which acts as the same limit.
+/// A cursor as the `(seq, idx)` SQLite compares, or `(absent, absent)` without one. Every stored
+/// seq fits an `i64`, so a larger one bounds like the largest.
 fn bound(cursor: Option<Offset>, absent: i64) -> (i64, i64) {
     cursor.map_or((absent, absent), |c| (i64::try_from(c.seq).unwrap_or(i64::MAX), i64::from(c.index)))
 }
 
-/// Rejects the index that `conn` reads from `path` when SQLite's integrity check finds it damaged. A torn page, or
-/// an index that does not match its table, would fail a later write or serve another row. One bad entry is
-/// enough to reject the file.
+/// Refuses the index `conn` reads from `path` if SQLite's integrity check finds it damaged: a torn
+/// page, or an index that no longer matches its table, would fail a later write or serve another
+/// row, and one bad entry is enough to refuse the file.
 /// Error cases:
-/// - the check cannot run
-/// - the check finds the file damaged
+/// - the check cannot run, or finds the file damaged
 pub(super) fn check_integrity(conn: &Connection, path: &Path) -> anyhow::Result<()> {
     let integrity: String =
         conn.query_row("PRAGMA integrity_check(1)", [], |row| row.get(0)).context("checking the history index")?;

@@ -1,22 +1,14 @@
-//! This module runs the provider backfill, which seeds the marks cache from a provider's historical bars before the
-//! log has depth of its own.
+//! Provider backfill: seeding the marks cache from a provider's historical bars before the log has
+//! depth of its own. Coinbase's public candles serve crypto without a key; Massive's aggregates
+//! serve forex, futures and stocks, and Alpaca's bars serve shares, each with the key its feed
+//! connection uses. The config pins each endpoint to the provider's own domain over TLS. Seeded
+//! buckets carry `seeded_from_provider` provenance, and a log mark re-labels its bucket, so a
+//! client can weigh seeded history against what the public log proves.
 //!
-//! Three providers serve the backfill:
-//!
-//! - Coinbase's public candles serve crypto markets, without a key.
-//! - Massive's aggregates serve forex, futures and stocks, with the key that Massive's feed connection uses.
-//! - Alpaca's bars serve shares, with the key that Alpaca's feed connection uses.
-//!
-//! The config pins each endpoint to the provider's own domain over TLS. Seeded buckets carry the
-//! `seeded_from_provider` provenance, and a log mark re-labels its bucket. A client can therefore weigh seeded
-//! history against what the public log proves.
-//!
-//! A futures market's history before the log is shifted by the roll gaps that the provider's minute closes give. It
-//! is not shifted by the adjustments that the log records. Once the log has recorded a roll, that history can sit
-//! above or below the log's prices by the difference between the two measurements. Nothing that the engine trades on
-//! reads seeded buckets, and each bucket states where it came from, as `roll.rs` describes.
-//!
-//! This module does not read the providers' wire formats. `candles`, `massive` and `alpaca` read them.
+//! A futures market's history before the log is shifted by the roll gaps that the provider's minute closes give,
+//! not by the adjustments the log records. Once the log has recorded a roll, that history can sit above or below the
+//! log's prices by the difference of the two measurements. Nothing the engine trades on reads seeded buckets, and
+//! each says where it came from (`roll.rs`).
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -29,8 +21,9 @@ use anyhow::{Context, ensure};
 use engine_core::Fixed;
 use engine_core::types::{MarketId, Millis};
 
-/// Marks an error as the cache's own. A write that failed may have left tagged rows in pages that the host can read.
-/// The backfill's retry loop therefore must not continue under the same run key, and the marks task stops instead.
+/// Marks an error as the cache's own: a write that failed may have left tagged rows in host-readable
+/// pages, so the backfill's retry loop must not carry on under the same run key, and the marks task
+/// stops instead.
 #[derive(Debug)]
 pub(super) struct StoreFault;
 
@@ -57,9 +50,8 @@ pub use vendor::{Keys, Providers};
 
 use candles::{MAX_PAGES, PAGE_PACE, windows_between};
 
-/// Returns the source and listing that `market` backfills from. A market uses its own source and listing when it has
-/// them. Otherwise, a knock-out market uses its underlying's. No feed quotes a knock-out market, and its index is its
-/// underlying's. Returns `None` when neither the market nor its underlying has both a source and a listing.
+/// The source and listing `market` backfills from: its own, or its underlying's for a knock-out market, which
+/// no feed quotes and whose index is its underlying's.
 pub(crate) fn resolve<'a>(
     sources: &'a BTreeMap<MarketId, Source>,
     listings: &'a BTreeMap<MarketId, Listing>,
@@ -72,7 +64,7 @@ pub(crate) fn resolve<'a>(
     })
 }
 
-/// The kind of a market's instrument, which decides the endpoint that serves its bars.
+/// What a market's instrument is, which decides the endpoint that serves its bars.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Crypto,
@@ -81,9 +73,9 @@ pub enum Kind {
     Stock,
 }
 
-/// A market's backfill source. It holds the venue, the venue's own name for the instrument, and the instrument's
-/// kind. A futures market's symbol is one of its contracts. The contracts that the market was priced from come from
-/// its listing, `Listing`.
+/// A market's backfill source: the venue, the venue's own name for the instrument and what kind of
+/// instrument it is. A futures market's symbol is one of its contracts: the contracts it was
+/// priced from come from its listing (`Listing`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Source {
     pub venue: Venue,
@@ -92,14 +84,14 @@ pub struct Source {
 }
 
 impl Source {
-    /// Returns the source of a crypto market on Coinbase.
+    /// A crypto market on Coinbase.
     #[cfg(test)]
     pub fn coinbase(symbol: &str) -> Self {
         Self { venue: Venue::Coinbase, symbol: symbol.to_owned(), kind: Kind::Crypto }
     }
 }
 
-/// One provider candle, with the bucket start and its OHLC prices.
+/// One provider candle: the bucket start and its OHLC.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Candle {
     pub ts: Millis,
@@ -109,15 +101,11 @@ pub struct Candle {
     pub close: Fixed,
 }
 
-/// Returns the markets that a config's feeds can backfill, with one source for each market. The sources, in order of
-/// preference, are:
-///
-/// - Coinbase's candles, for its crypto markets;
-/// - Alpaca's bars, for a share that Alpaca's connection quotes;
-/// - Massive's aggregates, for what Massive's forex, futures and stocks connections quote.
-///
-/// A vendor counts only when it has a backfill section and the key that its connection uses. A share therefore falls
-/// to Massive's stock bars only when no Alpaca key serves it.
+/// The markets a config's feeds can backfill, one source per market: Coinbase's candles for its
+/// crypto, Alpaca's bars for a share its connection quotes, and Massive's aggregates for what its
+/// forex, futures and stocks connections quote, in that order of preference. A vendor counts only
+/// with a backfill section and the key its connection uses, so a share falls to Massive's stock bars
+/// only when no Alpaca key serves it.
 pub fn sources(feeds: &FeedsSection, cfg: &BackfillSection, keys: &Keys) -> BTreeMap<MarketId, Source> {
     let Some(venues) = &feeds.venues else { return BTreeMap::new() };
     let served = |venue: Venue| match venue {
@@ -143,7 +131,7 @@ pub fn sources(feeds: &FeedsSection, cfg: &BackfillSection, keys: &Keys) -> BTre
         };
         for s in &conn.symbols {
             let source = Source { venue: conn.venue, symbol: s.symbol.clone(), kind };
-            // A futures market lists one symbol for each contract, and its first symbol stands for the market.
+            // A futures market lists one symbol a contract; its first stands for the market.
             let better = chosen.get(&s.market).is_none_or(|held| preference(conn.venue) < preference(held.venue));
             if better {
                 chosen.insert(s.market, source);
@@ -153,19 +141,15 @@ pub fn sources(feeds: &FeedsSection, cfg: &BackfillSection, keys: &Keys) -> BTre
     chosen
 }
 
-/// Seeds, from `market`'s provider, the stretches of each backfillable resolution that the cache lacks of its depth.
-/// Returns how many buckets were added.
-///
-/// The fetch pages back from `now`, the engine's admitted time and never the host clock, and paces its requests.
-/// While fetching, and between pages, the function drains live samples into `buffered`. It flushes them at `BATCH`
-/// or at the one-second deadline. A slow page therefore cannot overflow the queue and drop marks. Nor can a slow page
-/// delay a quiet market's newest mark past the second in which the mark would flush without a backfill.
-///
-/// A fetch failure stops the seeding, with nothing recorded as complete. A later run inserts the missing rows over
-/// the ones already there.
+/// Seeds the stretches of every backfillable resolution of `market` that the cache lacks of its depth from its
+/// provider, paging back from `now` — the engine's admitted time, never the host clock — and pacing requests. While
+/// fetching, and between pages, it drains live samples into `buffered`, flushing at `BATCH` or the one-second
+/// deadline — a slow page cannot overflow the queue and drop marks, and cannot delay a quiet
+/// market's newest mark past the same second it would flush without a backfill. Returns how many
+/// buckets were added. A fetch failure stops the seeding with nothing recorded as complete: a
+/// later run inserts the missing rows over the ones already there.
 /// Error cases:
-/// - a page fetch fails
-/// - the store rejects a seed or a flush
+/// - a page fetch fails, or the store rejects a seed or a flush
 pub async fn seed_market(
     providers: &Providers,
     source: &Source,
@@ -190,8 +174,8 @@ pub async fn seed_market(
     Ok(seeded)
 }
 
-/// Fetches every backfillable resolution of `market` whole, in the same way as `seed_market` fetches it for an empty
-/// cache, but writes nothing.
+/// Fetches every backfillable resolution of `market`, whole, as `seed_market` does into an empty cache, but writes
+/// nothing.
 /// Error cases:
 /// - a page fetch fails
 #[cfg(test)]
@@ -206,7 +190,7 @@ pub async fn fetch_market(
     fetch_lacking(providers, source, market, listing, &lacking, now).await
 }
 
-/// Fetches the stretches of `market` that `lacking` lists, and writes nothing.
+/// Fetches the stretches `lacking` names of `market`, writing nothing.
 /// Error cases:
 /// - a page fetch fails
 pub async fn fetch_lacking(
@@ -227,19 +211,17 @@ pub async fn fetch_lacking(
     Ok(rows)
 }
 
-/// Returns the resolutions that `venue` backfills, with the depth that the config asks for at each. Returns an empty
-/// list for a venue that the config has no backfill for.
+/// The resolutions `venue` backfills, with the depth the config asks of each; none for a venue the
+/// config has no backfill for.
 pub(crate) fn depths(cfg: &BackfillSection, venue: Venue) -> Vec<(Resolution, Duration)> {
     let Some((m1, h1, d1)): Option<Depths> = cfg.depths(venue) else { return Vec::new() };
     vec![(Resolution::M1, m1), (Resolution::H1, h1), (Resolution::D1, d1)]
 }
 
-/// Returns one resolution's Coinbase seed rows for `market` over the ranges that it lacks, paged and paced. The
-/// function calls `between` as the fetch makes progress.
+/// One resolution's Coinbase seed rows for `market` over the ranges it lacks, paged and paced, calling `between` as
+/// the fetch makes progress.
 /// Error cases:
-/// - a page fetch fails
-/// - the ranges need more pages than the limit allows
-/// - `between` fails
+/// - a page fetch fails, the ranges are over the page bound, or `between` fails
 async fn fetch_rows(
     providers: &Providers,
     source: &Source,
@@ -262,8 +244,8 @@ async fn fetch_rows(
         for candle in
             candles.fetch_with(&source.symbol, granularity, start, end, Some(FLUSH_EVERY), &mut between).await?
         {
-            // A conforming endpoint answers within the window. A bucket past `now` is the endpoint's noise, not
-            // history, and it is never seeded.
+            // A conforming endpoint answers within the window; a bucket past `now` is the
+            // endpoint's noise, not history, and is never seeded.
             if candle.ts > now {
                 continue;
             }
@@ -278,24 +260,23 @@ async fn fetch_rows(
             });
         }
         tokio::time::sleep(PAGE_PACE).await;
-        // Service the live samples between pages too, in the same way as the run loop. This call also covers the last
-        // page of a resolution and the pause itself.
+        // The run loop's service between pages too, for the last page of a resolution and
+        // the pace itself.
         between()?;
     }
     Ok(rows)
 }
 
-/// How often a backfill receives from the queue while a freeze's copy is written, every 5 milliseconds.
+/// How often a backfill receives the queue while a freeze's copy is written.
 const FREEZE_POLL: Duration = Duration::from_millis(5);
 
-/// Services the live samples for the run loop, and is shared with a backfill's slow fetches. The function drains the
-/// queue into the buffer, and flushes at the batch size or the one-second deadline. A quiet market's newest mark
-/// therefore reaches the cache within the same second as it would without a backfill running.
-///
-/// A daily snapshot's freeze is written here, after the samples before it. A backfill of minutes therefore does not
-/// hold its snapshot's anchors past the writer's wait. The copy is written on a thread of its own while the queue is
-/// received into the buffer, in the same way as the run loop's freeze. The sequencer's queue therefore never fills
-/// and drops a sample.
+/// The run loop's live-sample service, shared with a backfill's slow fetches: drain the queue
+/// into the buffer, and flush at the batch or the one-second deadline, so a quiet market's
+/// newest mark reaches the cache within the same second it would without a backfill running. A
+/// daily snapshot's freeze is written here, after the samples before it, so a backfill of minutes
+/// does not hold its snapshot's anchors past the writer's wait; the copy is written on a thread of
+/// its own while the queue is received into the buffer, so the sequencer's queue never fills and
+/// drops a sample, as the run loop's freeze does.
 /// Error cases:
 /// - the store rejects the flush
 fn service_live(live: &mut Live, store: &mut Store) -> anyhow::Result<()> {
@@ -318,8 +299,7 @@ fn service_live(live: &mut Live, store: &mut Store) -> anyhow::Result<()> {
                 copy.join().map_err(|_| anyhow::anyhow!("the marks freeze's thread panicked"))?
             })
         };
-        // The copy takes as long as the cache's size requires. Meanwhile, the runtime moves its other tasks off this
-        // worker.
+        // The copy takes as long as the cache's size sets: the runtime moves its other tasks off this worker meanwhile.
         let flavor = tokio::runtime::Handle::try_current().map(|runtime| runtime.runtime_flavor());
         match flavor {
             Ok(tokio::runtime::RuntimeFlavor::MultiThread) => tokio::task::block_in_place(write),

@@ -1,33 +1,16 @@
-//! This module stores the question that each binary strike asks, including after the strike settles.
+//! The question each binary strike asks, kept past its settlement. A strike's `binary_filled` and `binary_payout`
+//! rows name only its market id, and the engine drops the market when it settles, so the history serves each row
+//! with the terms its `binary_listed` event logged (`Question`). The store is a file in `history.dir`, one line a
+//! listing and a marker every so often of how far the log was read; it is filled from each command the history index
+//! takes (`Deriver::rows`) and, where it lacks the commands before, from the log on the host after the newest daily
+//! snapshot's live strikes, so it holds a strike that settled before this start.
 //!
-//! A strike's `binary_filled` and `binary_payout` rows identify only its market id. The engine drops the market when
-//! the strike settles. The history therefore serves each row with the terms that the strike's `binary_listed` event
-//! logged (`Question`).
-//!
-//! # The file
-//!
-//! The store is a file in `history.dir`. It holds one line for each listing, and every so often a marker of how far
-//! the log was read. The store is filled from each command that the history index receives (`Deriver::rows`). It fills
-//! a gap before that command in one of two ways:
-//!
-//! - When the store holds no command yet, it is first seeded with the newest daily snapshot's live strikes, then
-//!   filled from the log on the host after that snapshot.
-//! - When the store stops short of the command, it is filled from the log on the host, from where it stops.
-//!
-//! The store therefore holds a strike that settled before this start.
-//!
-//! # Tags
-//!
-//! The file belongs to the host, but the answers that the node signs vouch for what it serves. Each line therefore
-//! carries a tag. The tag is the first half of an HMAC of the line's text and the previous line's tag. The HMAC's key
-//! is derived from the enclave's marks key.
-//!
-//! A line that the host changed, removed, reordered or added fails its tag. `open` then drops that line and every
-//! line after it, and rewrites the file to the lines that verify. The rest is read from the log again
-//! (`Deriver::observe_terms` reads the log from the last verified command). The host can still roll the file back
-//! to an earlier prefix of itself, which only loses the tail in the same way.
-//!
-//! This module does not settle strikes. `engine_core::binary` settles them and drops their markets.
+//! The file is the host's, and the answers the node signs vouch for what it serves, so each line carries a tag: the
+//! first half of an HMAC, under a key derived from the enclave's marks key, of the line's text and the tag of the line
+//! before it. A line the host changed, removed, reordered or added fails its tag, and `open` drops it and every line
+//! after it, rewrites the file to the lines that verify and leaves the rest to the log (`Deriver::observe_terms`
+//! reads it again from the last verified command). The host can still roll the file back to an earlier prefix of
+//! itself, which only loses the tail the same way.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
@@ -50,19 +33,17 @@ use crate::log::Offset;
 
 /// The file's name in the history directory.
 const FILE: &str = "binaries.jsonl";
-/// How many commands may pass between two markers of how far the log was read, 10,000.
+/// How many commands may pass between two markers of how far the log was read.
 const MARK_EVERY: u64 = 10_000;
-/// How long a strike's terms are stored after its expiry, beyond the history's retention. The value is a week,
-/// which is the longest that a strike is listed before its expiry.
+/// How long after its expiry a strike's terms are kept beyond the history's retention: a week, the longest a strike
+/// is listed before its expiry.
 const LISTED_AHEAD_MS: Millis = 7 * 24 * 3_600_000;
-/// A tag's length in bytes, 16. The file writes each tag as hex, so a tag's text is 32 characters long.
+/// A tag's length in bytes, and the text it takes as hex.
 const TAG: usize = 16;
-/// The domain tag used to derive the file's key from the enclave's marks key.
+/// The domain of the file's key, derived from the enclave's marks key.
 const KEY_DOMAIN: &[u8] = b"engine.history.binaries.v1";
 
-/// The question that a strike asks, which is whether the underlying's index settles at or above the strike. The
-/// engine settles an expiry at the time-weighted mean of the index over its settlement window, and the answer is yes
-/// when that mean is at or above the strike. When an expiry is void, every holder is refunded.
+/// A strike's question: the underlying's index at its expiry, at or above the strike for yes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Question {
     pub market: MarketId,
@@ -70,8 +51,7 @@ pub struct Question {
     pub kind: ExpiryKind,
     pub strike: Fixed,
     pub expiry_ms: Millis,
-    /// The place of the strike's `binary_listed` event in the log. It is `None` for a strike read from a snapshot's
-    /// state.
+    /// Where the strike's `binary_listed` sits in the log; none for a strike taken from a snapshot's state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listed: Option<Offset>,
 }
@@ -87,18 +67,16 @@ enum Line {
 #[derive(Default)]
 struct Inner {
     questions: BTreeMap<MarketId, Question>,
-    /// The seq of the last command folded in, if any.
+    /// The last command folded in, if any.
     through: Option<u64>,
-    /// The seq of the last marker written, as this process holds it in memory. A failed append or rewrite can leave
-    /// the file without that marker.
+    /// The seq of the last marker the file holds.
     marked: Option<u64>,
     file: Option<File>,
-    /// The tag of the last line written, as this process holds it in memory. The next line's tag binds it. A failed
-    /// rewrite can leave the file without that line.
+    /// The tag of the last line the file holds, which the next line binds.
     last: [u8; TAG],
 }
 
-/// The question of every live or settled strike that the history can still serve a row of.
+/// Every live or settled strike's question the history can still name a row of.
 pub struct BinaryTerms {
     path: PathBuf,
     retention_ms: Millis,
@@ -107,10 +85,9 @@ pub struct BinaryTerms {
 }
 
 impl BinaryTerms {
-    /// Returns the store in `history_dir`, read from its file under `marks_key`, the enclave's key for the marks
-    /// cache. The first line whose tag fails is dropped with every line after it, and the file is rewritten without
-    /// them. The terms of a strike that expired more than `retention_ms` plus a listing's lead before the newest
-    /// expiry are forgotten.
+    /// The store in `history_dir`, read from its file under `marks_key`, the enclave's key for the marks cache: the
+    /// first line whose tag fails, and every line after it, is dropped and the file rewritten without them. The
+    /// terms of a strike that expired more than `retention_ms` and a listing's lead before the newest are forgotten.
     pub fn open(history_dir: &Path, retention_ms: Millis, marks_key: &[u8; 32]) -> Self {
         let path = history_dir.join(FILE);
         let mac = file_mac(marks_key);
@@ -146,26 +123,25 @@ impl BinaryTerms {
         this
     }
 
-    /// Returns the seq of the last command folded in. The next command folded in must follow it. Returns `None` when
-    /// no command has been folded in.
+    /// The last command folded in, which the next must follow.
     pub(crate) fn through(&self) -> Option<u64> {
         self.inner.lock().expect("the terms are never poisoned").through
     }
 
-    /// Returns the question of `market`, if the store holds it.
+    /// The question of `market`, if the store holds it.
     pub fn get(&self, market: MarketId) -> Option<Question> {
         self.inner.lock().expect("the terms are never poisoned").questions.get(&market).cloned()
     }
 
-    /// Adds the strikes that `engine` lists and the store lacks.
+    /// Takes the strikes `engine` lists, those the store lacks.
     pub(crate) fn seed(&self, engine: &Engine) {
         self.seed_from(
             engine.markets().values().filter_map(|market| Some((market.spec.id, market.spec.binary.as_ref()?))),
         );
     }
 
-    /// Adds those of `strikes` that the store lacks, each a market and its terms. The strikes are the live strikes of
-    /// a state, and the log before that state is not read for them.
+    /// Takes `strikes`, each a market and its terms, those the store lacks: the live strikes of a state the log
+    /// before it is not read for.
     fn seed_from<'a>(&self, strikes: impl Iterator<Item = (MarketId, &'a BinarySpec)>) {
         let mut inner = self.inner.lock().expect("the terms are never poisoned");
         for (market, binary) in strikes {
@@ -184,8 +160,7 @@ impl BinaryTerms {
         }
     }
 
-    /// Adds the listings among `events`, the events of the command at `seq`. That command follows the last one folded
-    /// in.
+    /// Takes the listings among `events`, those of the command at `seq`, which follows the last folded in.
     pub(crate) fn fold(&self, seq: u64, events: &[Event]) {
         let mut inner = self.inner.lock().expect("the terms are never poisoned");
         for (index, event) in events.iter().enumerate() {
@@ -210,8 +185,8 @@ impl BinaryTerms {
         }
     }
 
-    /// Drops the questions of strikes that expired before the newest expiry less the retention and the lead. Rewrites
-    /// the file when any question was dropped. It also rewrites the file when `rewrite` is set.
+    /// Drops the questions of strikes that expired before the newest one's expiry less the retention and the lead,
+    /// and rewrites the file when any went.
     fn forget_old(&self, rewrite: bool) {
         let mut inner = self.inner.lock().expect("the terms are never poisoned");
         let kept = inner.questions.len();
@@ -240,17 +215,8 @@ impl BinaryTerms {
         inner.file = None;
     }
 
-    /// Appends `entry` to the file. A failure raises a Warning, and the entry is then held in memory only.
-    ///
-    /// The next start reads the log again for the commands after the latest seq in the lines that verify. That read
-    /// recovers a lost entry in either of these cases:
-    /// - No later line with a seq reaches the file.
-    /// - The failed write left part of its line in the file. The next line written joins that fragment, and the
-    ///   joined line fails its tag. The next start drops that line and every line after it.
-    ///
-    /// Otherwise the entry is lost from the file. The first later line written whole binds the tag of the last line
-    /// that was written whole. The file therefore still verifies. A later line with a seq moves `through` to that
-    /// seq, which is at or after the lost entry's. The next start then does not read the lost entry's command again.
+    /// Appends `entry` to the file; a failure is a Warning and leaves the terms in memory, which the next
+    /// start reads the log again for.
     fn append(&self, inner: &mut Inner, entry: &Line) {
         if inner.file.is_none() {
             if let Some(dir) = self.path.parent() {
@@ -274,7 +240,7 @@ impl BinaryTerms {
     }
 }
 
-/// Returns the HMAC that every line's tag is made with.
+/// The HMAC every line's tag is made with.
 fn file_mac(marks_key: &[u8; 32]) -> Hmac<Sha256> {
     let mut derive = Hmac::<Sha256>::new_from_slice(marks_key).expect("HMAC takes a key of any length");
     derive.update(KEY_DOMAIN);
@@ -282,12 +248,12 @@ fn file_mac(marks_key: &[u8; 32]) -> Hmac<Sha256> {
     Hmac::<Sha256>::new_from_slice(&key).expect("HMAC takes a key of any length")
 }
 
-/// Returns the tag that the first line binds, which stands for no line before it.
+/// The tag the first line binds: nothing before it.
 fn genesis(mac: &Hmac<Sha256>) -> [u8; TAG] {
     tag_of(mac, &[0; TAG], "")
 }
 
-/// Returns the tag of `text` when it follows the line tagged `last`.
+/// The tag of `text` after the line tagged `last`.
 fn tag_of(mac: &Hmac<Sha256>, last: &[u8; TAG], text: &str) -> [u8; TAG] {
     let mut mac = mac.clone();
     mac.update(last);
@@ -295,15 +261,14 @@ fn tag_of(mac: &Hmac<Sha256>, last: &[u8; TAG], text: &str) -> [u8; TAG] {
     mac.finalize().into_bytes()[..TAG].try_into().expect("16 bytes from a 32-byte digest")
 }
 
-/// Returns `entry` as a line of the file, and the line's tag. The line is `<tag in hex> <json>` followed by a line
-/// break.
+/// `entry` as a line of the file, `<tag in hex> <json>` and a line break, and its tag.
 fn tagged(mac: &Hmac<Sha256>, last: &[u8; TAG], entry: &Line) -> (String, [u8; TAG]) {
     let json = serde_json::to_string(entry).expect("a line is plain data");
     let tag = tag_of(mac, last, &json);
     (format!("{} {json}\n", hex::encode(tag)), tag)
 }
 
-/// Returns the line that `text` holds and its tag, when the tag is the one that the line after `last` must carry.
+/// The line `text` holds and its tag, when the tag is the one the line after `last` must carry.
 fn verified(mac: &Hmac<Sha256>, last: &[u8; TAG], text: &str) -> Option<([u8; TAG], Line)> {
     let (tag, json) = text.split_once(' ')?;
     let tag: [u8; TAG] = hex::decode(tag).ok()?.try_into().ok()?;

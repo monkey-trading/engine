@@ -1,10 +1,4 @@
-//! This module activates the authenticated index and the log's catalog at startup.
-//!
-//! A startup plan holds only data that was read without writing and then verified. Nothing is written until the
-//! node's external preflight has ended.
-//!
-//! This module does not build the startup plan. `sequencer::snapshots::paired_recovery` builds it from data that it
-//! reads without writing and verifies. `preflight` carries the plan until writes are allowed.
+//! Authenticated startup plans contain only read-only verified data until external preflight ends.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -40,8 +34,7 @@ pub(crate) struct Plan {
     pub domain: CheckpointDomain,
     pub source: Source,
     pub catalog: Catalog,
-    /// The directory of the node's daily snapshots. A rebuild derives from them the rows that the history's store
-    /// lacks.
+    /// The directory of the node's daily snapshots, from which a rebuild derives rows the history's store lacks.
     pub daily: Option<PathBuf>,
 }
 
@@ -57,31 +50,24 @@ pub(crate) enum Catalog {
 
 /// Where a complete catalog generation resumes writing.
 pub(crate) enum Resume {
-    /// The newest signed head. The replayed log holds everything that the head covers.
+    /// The newest signed head; the replayed log holds everything it covers.
     Tip(Box<VerifiedCatalogHead>),
-    /// The paired cache's own boundary. It is used in two cases:
-    ///
-    /// - no head verifies;
-    /// - the log lost a tail that a head covered.
+    /// The paired cache's own boundary, when no head verifies or the log lost a tail a head covered.
     Boundary(CatalogRoot),
 }
 
 impl Plan {
-    /// Activates the plan on the replayed `log`, and returns the log and the history. Derived data is written only
-    /// after the caller completes the on-chain checkpoint preflight and every other separate check that can reject
-    /// the start.
+    /// Writes derived data only after the caller completes the on-chain checkpoint preflight (#24)
+    /// and every other independent refusal check.
     /// Error cases:
-    /// - allocating a verified generation fails
-    /// - the migration on the same prefix fails
-    /// - the retained pins or the catalog owner's activation fails
+    /// - verified allocation, same-prefix migration, retained pins or catalog owner activation fails
     pub(crate) fn activate(self, mut log: ReplayedLog, key: Arc<EnclaveKey>) -> Result<(ReplayedLog, super::History)> {
         let mut producer = self.snapshots.clone();
         let current_signer = key.pair();
         if !producer.trusted_signers.contains(&current_signer) {
             producer.trusted_signers.push(current_signer);
         }
-        // A running, attested owner can protect its own writes, so its own signer is trusted. A restart still uses
-        // the signers that the original config pins.
+        // A running attested owner can protect its own writes; restart still uses original config pins.
         let mut owners = Vec::new();
         if let Source::Complete { id, store, .. } = &self.source {
             owners.push((*id, store.clone()));
@@ -101,9 +87,9 @@ impl Plan {
             );
         }
         if let Catalog::Complete { id, resume: Resume::Boundary(boundary), .. } = &self.catalog {
-            // Heads past the boundary refer to versions that the catalog discards below. The heads are removed
-            // oldest first, and before history discards anything. After a crash part way through, the next start
-            // therefore still sees the lost tail, in the newest remaining head or in history's heads.
+            // Heads past the boundary name versions the catalog discards below. They go oldest first
+            // and before history discards anything, so after a crash part way the next start still
+            // sees the lost tail in the newest of them or in history's heads.
             let mut publication = lifecycle.publication()?;
             for path in catalog_heads::after(&producer, *id, boundary.root.version)? {
                 publication.remove(&path)?;
@@ -188,7 +174,7 @@ impl Plan {
                 CatalogOwner::resume(Arc::new(catalog_store), read, *tip, authority)?
             }
             Some(Resume::Boundary(boundary)) => {
-                // The later versions hold what the log lost, or no head refers to them.
+                // Later versions hold what the log lost, or no head names them.
                 catalog_store.discard_after(&boundary.root)?;
                 CatalogOwner::resume_at_boundary(Arc::new(catalog_store), read, boundary, authority)?
             }
@@ -215,13 +201,9 @@ impl Plan {
     }
 }
 
-/// Builds a fresh generation from the log to replace a damaged one, and returns it. The allocation waits only for
-/// the lifetimes of real readers. Cancelling the rebuild never drops the readers' pins or discards evidence.
+/// Waits only on real reader lifetimes; cancellation never drops their pins or discards evidence.
 /// Error cases:
-/// - the allocation fails
-/// - the strict rebuild from the log fails
-/// - the rebuild is cancelled
-/// - the rebuilt state differs from `expected`
+/// - allocation, strict log-derived rebuilding, cancellation or exact rebuilt-state validation fails
 fn rebuild_generation(
     lifecycle: &Lifecycle,
     log_dir: &std::path::Path,

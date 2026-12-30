@@ -1,6 +1,4 @@
-//! This module signs history heads, maintains the pins that retained references need, and collects retired versions.
-//!
-//! This module does not index commands. `history::authenticated` indexes them.
+//! Signed history heads, retained-reference pins, and collection of retired versions.
 
 use anyhow::Result;
 use tracing::warn;
@@ -9,9 +7,7 @@ use crate::history::runtime::{Actor, CERTIFY_COMMANDS, MAX_COLLECTION_TURNS};
 use crate::snapshot::head;
 
 impl Actor {
-    /// Returns whether `CERTIFY_COMMANDS` commands have been indexed since `certified_seq`, the seq of the last head
-    /// that the owner certified in this process. `certified_seq` is unset after every start. Until it is set, any
-    /// command in the index makes the function return true.
+    /// Whether `CERTIFY_COMMANDS` commands have been indexed since the newest signed head.
     pub(super) fn certification_due(&self) -> bool {
         self.current
             .index
@@ -20,9 +16,8 @@ impl Actor {
             .is_some_and(|seq| self.certified_seq.is_none_or(|signed| seq.saturating_sub(signed) >= CERTIFY_COMMANDS))
     }
 
-    /// Returns whether `CERTIFY_COMMANDS` commands have been indexed since collection last became idle or stopped
-    /// making progress. `collected_seq` is unset after every start. Until it is set, any command in the index makes the
-    /// function return true. A captured checkpoint signs a head but does not collect.
+    /// Whether `CERTIFY_COMMANDS` commands have been indexed since collection last reached idle or
+    /// stopped progressing; captured checkpoints sign heads but do not collect.
     pub(super) fn collection_due(&self) -> bool {
         self.current
             .index
@@ -31,13 +26,7 @@ impl Actor {
             .is_some_and(|seq| self.collected_seq.is_none_or(|done| seq.saturating_sub(done) >= CERTIFY_COMMANDS))
     }
 
-    /// Signs and publishes a head for the index's current complete version, unless this process has already signed one
-    /// for it (`last_certified`). `last_certified` is unset after a start and after a repair, so a version that an
-    /// earlier run signed is signed again. An index that holds no command signs nothing. A failed refresh of the pins
-    /// defers the signing, with Warning `snapshot_cleanup_failed`.
-    ///
-    /// The signed head is an optional pointer. A failure to write it therefore leaves the live verified history in
-    /// place, with every root pin whose release is still uncertain.
+    /// Optional pointer failures preserve live verified history and all uncertain root pins.
     pub(super) fn certify_latest(&mut self) {
         let head = self.current.index.head();
         if head.last_seq().is_none() {
@@ -59,7 +48,7 @@ impl Actor {
                 self.pins.protect(&head.root)?;
                 head::prepare(&self.cfg, &mut publication)?;
             }
-            // The proof, the signature and the fsync run outside the lifecycle lock, which the sequencer also takes.
+            // The proof, signature and fsync run outside the lifecycle lock the sequencer takes.
             let staged = head::stage(&self.cfg, self.domain, self.current.id, &self.current.store, head, &self.key)?;
             let mut publication = self.lifecycle.publication()?;
             publication.settle()?;
@@ -77,11 +66,9 @@ impl Actor {
         }
     }
 
-    /// Collects retired versions in at most `MAX_COLLECTION_TURNS` calls, each of limited size. The collection runs
-    /// only after a complete refresh of the retained references.
+    /// Finite authenticated retirement work follows a complete retained-reference refresh.
     /// Error cases:
-    /// - a required repair fails
-    /// - the new complete root cannot be published
+    /// - a required fresh verified repair or complete-root publication fails
     pub(super) fn maintain(&mut self) -> Result<()> {
         if let Err(error) = self.settle_pins() {
             warn!(alert = "snapshot_cleanup_failed", "deferring version and generation retirement: {error:#}");
@@ -97,8 +84,7 @@ impl Actor {
             match self.current.index.maintenance(crate::authenticated::COMPLETE_RECEIPT_BUDGET) {
                 Ok(report) => {
                     if report.idle || self.current.index.head().root == start {
-                        // Collection is done until another `CERTIFY_COMMANDS` commands are indexed. A collection that
-                        // has not reached this point stays due.
+                        // Done until the next `CERTIFY_COMMANDS`; until then it stays due.
                         self.collected_seq = indexed;
                         break;
                     }
@@ -119,17 +105,16 @@ impl Actor {
         Ok(())
     }
 
-    /// Refreshes the retained references. Retired versions are released only when the whole refresh succeeds.
+    /// Releases retired versions only after a complete retained-reference refresh succeeds.
     pub(super) fn refresh_pins(&mut self) {
         if let Err(error) = self.settle_pins() {
             warn!(alert = "snapshot_cleanup_failed", "retaining cache version pins: {error:#}");
         }
     }
 
-    /// Refreshes the complete set of retained references. The refresh runs under the same publication gate that
-    /// orders durable writes and metadata.
+    /// Refreshes the complete retained set under the same durability/metadata publication gate.
     /// Error cases:
-    /// - a pending directory barrier, the authentication of a reference or a version's lease cannot complete
+    /// - a pending directory barrier, reference authentication or version lease cannot complete
     pub(super) fn settle_pins(&mut self) -> Result<()> {
         let mut publication = self.lifecycle.publication()?;
         publication.settle()?;

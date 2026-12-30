@@ -1,10 +1,11 @@
-//! These tests check that the fold stores each resolution for its own retention, in the same way as the cache. They
-//! also check that the fold combines a bucket's marks in the same way as the cache merges samples.
+//! The fold keeps each resolution for its own retention, as the cache does, and folds a bucket's
+//! marks as the cache merges samples.
 
 use super::*;
 
-/// Each resolution drops the buckets older than its retention, counted back from the newest mark. A member that
-/// follows for a long time therefore holds what the cache would. A resolution with no limit stores every bucket.
+/// Each resolution drops the buckets older than its retention, counted back from the newest mark,
+/// so a member that follows for long keeps what the cache would; a resolution kept unbounded keeps
+/// every bucket.
 #[test]
 fn each_resolution_keeps_only_its_retention() {
     let retentions = Retentions { s1: 10_000, m1: 600_000, h1: 7_200_000, d1: None };
@@ -27,8 +28,8 @@ fn each_resolution_keeps_only_its_retention() {
     }
 }
 
-/// A bucket's marks fold in the same way as the cache merges them. The first mark opens the bucket, the extremes
-/// widen it, and the last mark closes it.
+/// A bucket's marks fold as the cache merges them: the first opens it, the extremes widen it, and
+/// the last closes it.
 #[test]
 fn a_bucket_opens_widens_and_closes_as_the_cache_merges() {
     let mut fold = MarkFold::default();

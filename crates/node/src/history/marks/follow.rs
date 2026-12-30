@@ -1,16 +1,9 @@
-//! This module runs the provider backfill of a member while it follows.
-//!
-//! The member holds no enclave key while it follows, so it cannot write the cache's authenticated rows. The candles
-//! it fetches, however, need nothing from its turn. A task therefore fetches what the cache lacks of each listed
-//! market's depth while the member follows. The task stages the rows beside the folded marks, through
-//! `MarkFold::stage`. The marks task later seeds them with the rest of the member's history.
-//!
-//! The first answer after the member's start holds a market's depth where the staged rows and the earlier cache's
-//! imported rows together cover it. The fetch plans only the gaps around the earlier cache, and the start drops that
-//! cache's rows when they fail verification. A market left short is backfilled after the start, and the cache's
-//! readers do not wait for it.
-//!
-//! This module does not write the cache. `marks::run` seeds the staged rows once the member's node starts.
+//! The provider backfill of a member that follows (#884). It holds no enclave key, so it cannot write
+//! the cache's authenticated rows; but the candles it fetches need nothing from its turn. A task
+//! fetches what the cache lacks of each listed market's depth while the member
+//! follows and stages the rows beside the folded
+//! marks (`MarkFold::stage`), and the marks task seeds them with the rest of the member's history,
+//! so the first answer after its start already holds the depth the operator it succeeds served.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -33,9 +26,9 @@ use crate::history::marks::store::{Coverage, Seed, held_in_file};
 use crate::node::marks::prior_cache;
 use crate::node::secrets::Delivered;
 
-/// How often the task looks for a listed market still to fetch, every 10 seconds, or every 20 milliseconds in tests.
+/// How often the task looks for a listed market still to fetch.
 const EVERY: Duration = if cfg!(test) { Duration::from_millis(20) } else { Duration::from_secs(10) };
-/// How long after a failed fetch the market is tried again, 300 seconds, or 200 milliseconds in tests.
+/// How long after a failed fetch the market is tried again.
 const RETRY_AFTER: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(300) };
 
 /// One market's completed fetch, as its marker in the cache records it.
@@ -47,7 +40,7 @@ pub(crate) struct Done {
     pub coverage: Coverage,
 }
 
-/// The provider history fetched while following, for whole markets only. A market fetched only part way is dropped.
+/// The provider history fetched while following, for whole markets only: a market part way is dropped.
 #[derive(Debug, Default)]
 pub(crate) struct Staged {
     pub rows: Vec<Seed>,
@@ -56,8 +49,7 @@ pub(crate) struct Staged {
 
 #[derive(Default)]
 struct Shared {
-    /// The markets that the replica lists, the replica's time and each market's listing. The replica's time is the
-    /// timestamp that the fetch anchors on.
+    /// The markets the replica lists and its time, the stamp the fetch anchors on.
     listing: (Vec<MarketId>, Millis, BTreeMap<MarketId, Listing>),
     staged: Staged,
 }
@@ -69,8 +61,8 @@ pub(crate) struct Following {
 }
 
 impl Following {
-    /// Starts the fetch that `cfg` asks for, with the keys that `delivered` holds. Returns `None` when the backfill is
-    /// off or no feed maps to a provider.
+    /// Starts the fetch `cfg` asks for, with the keys `delivered` holds, `None` when its backfill is off
+    /// or no feed maps to a provider.
     /// Error cases:
     /// - a provider client or the retentions cannot be built
     pub(crate) fn start(cfg: &NodeConfig, delivered: Option<&Delivered>) -> anyhow::Result<Option<Self>> {
@@ -88,8 +80,7 @@ impl Following {
         Ok(Some(Self::spawn(providers, backfill, sources, Retentions::of(marks)?, cache)))
     }
 
-    /// Spawns the fetch task. `cache` is the marks cache that an earlier turn left, and its span shows what the fetch
-    /// need not fetch.
+    /// `cache` is the marks cache an earlier turn left, whose span says what the fetch need not.
     fn spawn(
         providers: Providers,
         cfg: BackfillSection,
@@ -102,7 +93,7 @@ impl Following {
         Self { shared, task }
     }
 
-    /// Tells the task which markets `engine`, the replica's engine, lists and what time it has reached.
+    /// Tells the task what `engine`, the replica's, lists and what time it has reached.
     pub(crate) fn observe(&self, engine: &Engine) {
         self.list(engine.markets().keys().copied().collect(), engine.now(), listings(engine));
     }
@@ -111,7 +102,7 @@ impl Following {
         self.shared.lock().expect("the staged fetch is never poisoned").listing = (markets, now, listings);
     }
 
-    /// Stops the fetch and returns what it completed. A market that the fetch was part way through is dropped.
+    /// Stops the fetch and returns what it completed; a market it was part way through is dropped.
     pub(crate) async fn finish(mut self) -> Staged {
         self.task.abort();
         let _ = (&mut self.task).await;
@@ -120,14 +111,13 @@ impl Following {
 }
 
 impl Drop for Following {
-    /// Stops the fetch. A member whose wait is cancelled by a shutdown therefore fetches no more.
+    /// A member whose wait is cancelled, by a shutdown, fetches no more.
     fn drop(&mut self) {
         self.task.abort();
     }
 }
 
-/// Fetches, once for each listed market that maps to a provider, what the cache lacks of that market. The task
-/// fetches one market at a time, and retries a failed market later.
+/// Fetches, one market at a time, what the cache lacks of each listed mapped market once, retrying a failed one later.
 async fn fetch(
     shared: Arc<Mutex<Shared>>,
     providers: Providers,
@@ -136,8 +126,7 @@ async fn fetch(
     (retentions, cache): (Retentions, Option<PathBuf>),
 ) {
     let mut retry_at: BTreeMap<MarketId, Instant> = BTreeMap::new();
-    // This set holds the markets whose cache lacks nothing. Nothing is staged for them, and the cache's own markers
-    // stand.
+    // The markets whose cache lacks nothing: none is staged, and the cache's own markers stand.
     let mut held: BTreeSet<MarketId> = BTreeSet::new();
     loop {
         tokio::time::sleep(EVERY).await;
@@ -148,7 +137,7 @@ async fn fetch(
             let done = |market: &MarketId| {
                 held.contains(market) || shared.staged.done.iter().any(|done| done.market == *market)
             };
-            // Until a command has applied, there is no proven time to anchor the windows on.
+            // No command applied yet: no proven time to anchor the windows on.
             listed.iter().filter(|market| *now != 0 && !done(market) && !waiting(market)).find_map(|market| {
                 backfill::resolve(&sources, listings, *market)
                     .map(|(source, listing)| (*market, source.clone(), *now, listing.clone()))

@@ -1,14 +1,14 @@
-//! These tests check the chained index over the marks cache. Every row links to the bucket below it, and every read
-//! checks those links and the committed chain heads. A host that deletes, reorders or rolls back the cache is
-//! therefore rejected at serve time, while the node runs. The writer rejects a predecessor that vanished outside its
-//! own transaction, and never re-links over it.
+//! The chained index over the marks cache: every row names the bucket below it and every read
+//! checks those links and the committed chain heads, so a host that deletes, reorders, or rolls
+//! the cache back is refused at serve time, mid-run, and the writer refuses, never re-links, over
+//! a predecessor that vanished outside its own transaction.
 
 use hmac::digest::KeyInit as _;
 use rusqlite::Connection;
 
 use super::*;
 
-/// Returns the stored chain link of one row, as the host would read it.
+/// The stored chain link of one row, as the host would read it.
 fn stored_prev(store: &Store, market: u32, resolution: Resolution, bucket: i64) -> Option<i64> {
     store
         .conn
@@ -20,7 +20,7 @@ fn stored_prev(store: &Store, market: u32, resolution: Resolution, bucket: i64) 
         .unwrap()
 }
 
-/// Returns the stored close of one row, as the host would read it.
+/// The stored close of one row, as the host would read it.
 fn stored_close(store: &Store, market: u32, resolution: Resolution, bucket: i64) -> String {
     store
         .conn
@@ -47,7 +47,7 @@ async fn every_row_names_the_bucket_below_it_and_the_floor_names_nothing() {
     assert_eq!(stored_prev(&store, market, Resolution::M1, base), None, "the floor chains from nothing");
     assert_eq!(stored_prev(&store, market, Resolution::M1, base + 60_000), Some(base));
     assert_eq!(stored_prev(&store, market, Resolution::M1, base + 120_000), Some(base + 60_000));
-    // The links are readable state, so a reopened store serves the chain that it committed.
+    // The links are readable state: a reopened store serves the chain it committed.
     drop(store);
     let store = Store::open(&path, Retentions::defaults(), mac_key()).unwrap();
     let page = minute(&store, market).await;
@@ -66,7 +66,7 @@ async fn a_deleted_bucket_breaks_the_chain_at_serve_time() {
             (market, base + 120_000, fixed("3")),
         ])
         .unwrap();
-    // The host deletes a bucket while the node runs, so every page that spans the hole is rejected.
+    // The host deletes a bucket while the node runs; every page spanning the hole refuses.
     Connection::open(&path)
         .unwrap()
         .execute("DELETE FROM marks WHERE market = 1 AND resolution = 1 AND bucket = ?1", [base + 60_000])
@@ -87,8 +87,8 @@ async fn a_restored_snapshot_fails_the_committed_chain_head() {
     store.checkpoint().unwrap();
     let snapshot = std::fs::read(&path).unwrap();
     store.observe(&[(market, base + 60_000, fixed("2"))]).unwrap();
-    // The host restores the old file, which drops the newest bucket. The committed head does not match, and even
-    // an empty window over the pair is rejected before anything is served.
+    // The host restores the old file, dropping the newest bucket: the committed head no longer
+    // matches, and even an empty window over the pair refuses before anything is served.
     store.checkpoint().unwrap();
     std::fs::write(&path, &snapshot).unwrap();
     for suffix in ["-wal", "-shm"] {
@@ -106,8 +106,8 @@ async fn a_restored_snapshot_fails_the_committed_chain_head() {
 async fn rows_no_committed_head_names_are_refused() {
     let (_path, mut store) = fresh_store_at("marks-chain-unanchored", Retentions::defaults());
     store.observe(&[(1, 1_792_489_860_000, fixed("1"))]).unwrap();
-    // This reader's anchors were never committed, which is the state that a host-written or rolled-forward file would
-    // face. The reader rejects rows that no chain head records.
+    // A reader whose anchors were never committed — the state a host-written or rolled-forward
+    // file would face — refuses rows no chain head names.
     let reader = super::super::Reader::new(
         store.path().to_owned(),
         hmac::Hmac::new_from_slice(&mac_key()).unwrap(),
@@ -131,7 +131,7 @@ async fn seeding_below_the_floor_re_links_the_row_above() {
     let market = 1;
     let base = 1_792_489_860_000;
     store.observe(&[(market, base + 120_000, fixed("3"))]).unwrap();
-    // The seed lands below the floor and in the gap that the log left, so both rows above re-link.
+    // The seed lands below the floor and in the gap the log left: both rows above re-link.
     let inserted = store
         .seed(
             &[
@@ -197,9 +197,9 @@ async fn a_successor_link_naming_a_deleted_bucket_refuses_the_next_write() {
     let market = 1;
     let base = 1_792_489_860_000;
     store.observe(&[(market, base, fixed("1")), (market, base + 120_000, fixed("3"))]).unwrap();
-    // The host deletes the bucket below the newest row. The next write is rejected before it touches the chain,
-    // because the pair's committed floor does not match. The row it would have merged stays as it was, and reads
-    // keep rejecting the pair against the committed anchor.
+    // The host deletes the bucket below the newest row; the next write refuses before touching
+    // the chain: the pair's committed floor no longer matches. The row it would have merged stays
+    // as it was, and reads keep refusing against the committed anchor.
     Connection::open(&path)
         .unwrap()
         .execute("DELETE FROM marks WHERE market = 1 AND resolution = 1 AND bucket = ?1", [base])
@@ -232,9 +232,9 @@ async fn a_refused_reset_rebuilds_the_cache_from_nothing() {
             base + 60_000,
         )
         .unwrap();
-    // The host deletes the log-derived floor that the seed links to, while the node runs. The reset rejects re-linking
-    // over the hole, and the derived cache is rebuilt from nothing. The log re-derives the cache, and a configured
-    // backfill seeds it again.
+    // The host deletes the log-derived floor the seed links to, mid-run: the reset refuses to
+    // re-link over the hole, and the derived cache is rebuilt from nothing — the log re-derives
+    // it, a configured backfill re-seeds it.
     Connection::open(&path)
         .unwrap()
         .execute("DELETE FROM marks WHERE market = 1 AND resolution = 1 AND bucket = ?1", [base])
@@ -264,8 +264,8 @@ async fn a_reset_deleting_the_link_re_links_the_survivor() {
             base + 60_000,
         )
         .unwrap();
-    // The reset deletes the log-derived bucket that the seed linked to. The survivor becomes the new floor, and the
-    // re-derivation that follows inserts over it cleanly.
+    // The reset deletes the log-derived bucket the seed linked to: the survivor re-floors, and
+    // the re-derivation that follows inserts over it cleanly.
     store.reset_log_derived().unwrap();
     assert_eq!(stored_prev(&store, market, Resolution::M1, base + 60_000), None);
     store.observe(&[(market, base, fixed("1"))]).unwrap();
@@ -287,8 +287,8 @@ async fn pagination_over_a_bounded_window_serves_every_page() {
             (market, base + 180_000, fixed("4")),
         ])
         .unwrap();
-    // This window truncates at `limit` part way, with rows above `to`. The page closes against its own last row and
-    // the next page, not against the row above the whole window.
+    // A window that truncates at `limit` mid-way, with rows above `to`: the page closes against
+    // its own last row and the next page, not against the row above the whole window.
     let reader = store.reader();
     let mut from = base;
     let mut seen = Vec::new();
@@ -315,8 +315,8 @@ async fn a_seed_into_a_bucket_a_successor_still_names_refuses() {
             (market, base + 120_000, fixed("3")),
         ])
         .unwrap();
-    // The host deletes the middle bucket. A backfill that recreated it would receive the link that the row above still
-    // records. The seed is therefore rejected, and never heals the deletion with provider prices.
+    // The host deletes the middle bucket; a backfill that recreates it would take the link the
+    // row above still names — the seed refuses, never healing the deletion with provider prices.
     Connection::open(&path)
         .unwrap()
         .execute("DELETE FROM marks WHERE market = 1 AND resolution = 1 AND bucket = ?1", [base + 60_000])
@@ -336,7 +336,7 @@ async fn a_seed_into_a_bucket_a_successor_still_names_refuses() {
         )
         .expect_err("re-filled a host deletion");
     assert!(format!("{err:#}").contains("does not name the bucket below it"), "{err:#}");
-    // A live mark into the same bucket is rejected in the same way.
+    // A live mark into the same bucket refuses the same way.
     let err = store.observe(&[(market, base + 60_000, fixed("9"))]).expect_err("re-filled");
     assert!(format!("{err:#}").contains("does not name the bucket below it"), "{err:#}");
 }
@@ -346,9 +346,9 @@ async fn a_prune_leaves_an_unrelated_pairs_dangling_floor_for_its_readers_to_ref
     let (path, mut store) = fresh_store_at("marks-chain-prune-refuse", hour_retentions());
     let base = 1_792_489_860_000;
     store.observe(&[(1, base, fixed("1")), (1, base + 60_000, fixed("2"))]).unwrap();
-    // The host deletes market 1's floor, inside the retention window, and leaves market 1's head pointing to the
-    // hole. A prune that touches only market 2 neither heals nor adopts market 1. Market 1's next read rejects the
-    // broken chain, and its next write is rejected too.
+    // The host deletes market 1's floor, leaving its head naming the hole, inside the retention
+    // window. A prune that only touches market 2 neither heals nor adopts market 1: its next
+    // read refuses the broken chain, and its next write refuses too.
     Connection::open(&path)
         .unwrap()
         .execute("DELETE FROM marks WHERE market = 1 AND resolution = 1 AND bucket = ?1", [base])
@@ -370,8 +370,8 @@ async fn an_unrelated_write_keeps_the_committed_anchor_and_reads_refuse() {
     let base = 1_792_489_860_000;
     store.observe(&[(1, base, fixed("1")), (1, base + 60_000, fixed("2"))]).unwrap();
     store.observe(&[(2, base, fixed("5"))]).unwrap();
-    // The host deletes market 1's head. A write to market 2 leaves the anchors of untouched pairs unchanged, so market
-    // 1's truncated series fails its next read.
+    // The host deletes market 1's head; a write to market 2 commits untouched pairs' anchors
+    // unchanged, so market 1's truncated series fails its next read.
     Connection::open(&path)
         .unwrap()
         .execute("DELETE FROM marks WHERE market = 1 AND resolution = 1 AND bucket = ?1", [base + 60_000])
@@ -395,7 +395,7 @@ async fn a_restored_prefix_snapshot_fails_the_committed_floor() {
     store.observe(&[(market, base, fixed("1")), (market, base + 60_000, fixed("2"))]).unwrap();
     store.checkpoint().unwrap();
     let snapshot = std::fs::read(&path).unwrap();
-    // A backfill seeds below the floor, so the floor moves down and the row above re-links.
+    // A backfill seeds below the floor: the floor moves down and the row above re-links.
     store
         .seed(
             &[Seed {
@@ -410,8 +410,8 @@ async fn a_restored_prefix_snapshot_fails_the_committed_floor() {
             base + 60_000,
         )
         .unwrap();
-    // The host restores the file from before the backfill. The committed floor records the seeded bucket that the
-    // restored file does not hold, and the read is rejected.
+    // The host restores the pre-backfill file: the committed floor names the seeded bucket the
+    // snapshot no longer holds, and the read refuses.
     store.checkpoint().unwrap();
     std::fs::write(&path, &snapshot).unwrap();
     for suffix in ["-wal", "-shm"] {
@@ -435,8 +435,8 @@ async fn a_raced_commit_re_synchronizes_before_a_mismatch_is_a_rollback() {
     let market = 1;
     let base = 1_792_489_860_000;
     store.observe(&[(market, base, fixed("1"))]).unwrap();
-    // The anchor is one commit newer than the file, which is the shape that a racing flush leaves. The first attempts
-    // report the stale-anchor race. The last attempt, after re-synchronizing, reports the rollback.
+    // An anchor one commit newer than the file — the shape a racing flush leaves. The first
+    // attempts report the stale-anchor race; the last, re-synchronized, reports the rollback.
     let mut anchors: super::super::ChainAnchors = Default::default();
     anchors.insert(
         (market, Resolution::M1),
@@ -456,7 +456,7 @@ async fn a_raced_commit_re_synchronizes_before_a_mismatch_is_a_rollback() {
         .await
         .expect_err("served against a fabricated anchor");
     assert!(format!("{err:#}").contains("rolled back"), "{err:#}");
-    // An attempt that tolerates staleness, run alone, reports the race as a typed error, not as a rollback.
+    // The stale attempt alone names the race, as a typed error, not a rollback.
     let query = super::super::PageQuery {
         market,
         resolution: Resolution::M1,

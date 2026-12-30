@@ -1,36 +1,29 @@
-//! This module builds a futures market's history by following its roll rules. At each time, the history uses the
-//! bars of the contract that the market held then, shifted in the same way as the engine's index.
-//!
-//! The index is the front contract's quotes plus an adjustment. Each roll adds its gap to the adjustment, where the
-//! gap is the front's price less the next contract's price. History before a roll is therefore shifted by the
-//! current adjustment less the gaps of the rolls since.
-//!
-//! The gaps here come from the provider's minute closes before each roll. The engine measured its own gaps on its
-//! quotes. A roll in the log therefore leaves history before the log's first mark off by the difference between the
-//! two measurements. This limit is accepted because only seeded buckets carry it.
-//!
-//! The first contract holds the index from its own roll time, so nothing before that time is read. A listing that
-//! wants deeper history lists the earlier contracts, in the same way as the production genesis.
-//!
-//! This module does not fetch bars. `massive` fetches each contract's bars, and `plan` passes them to this module.
+//! A futures market's history follows its roll rules: at each time, the bars of the contract the
+//! market held then, shifted as the engine's index is. The index is the front contract's quotes plus
+//! an adjustment that takes each roll's gap, the front's price less the next's, so history before a
+//! roll takes the adjustment in force now less the gaps of the rolls since. The gaps are the provider's minute
+//! closes before each roll. The engine measured its own on its quotes, so a roll in the log leaves history before
+//! the log's first mark off by the difference of the two measurements, a limit accepted because only seeded buckets
+//! carry it. The first contract holds the index from its own roll time, so nothing before it is read: a listing that
+//! wants deeper history names the earlier contracts, as the production genesis does.
 
 use engine_core::Fixed;
 use engine_core::types::Millis;
 
 use crate::history::marks::backfill::Candle;
 
-/// How far before a roll the bars that measure its gap reach, five days. The gap is measured at the latest minute for
-/// which both contracts have bars. A roll at a reopening therefore finds the gap before the weekend or holiday.
+/// How far before a roll the bars that measure its gap reach: the latest minute both contracts have
+/// bars for is the gap, so a roll at a reopening finds it before the weekend or holiday.
 pub(super) const GAP_LOOKBACK_MS: Millis = 5 * 86_400_000;
 
-/// A futures market's listing and its current position among its contracts, as the engine holds them.
+/// A futures market's listing and where it stands now, as the engine holds them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Roll {
-    /// The contracts in roll order, each with the time at which the index rolls onto it.
+    /// The contracts in roll order, each with the time the index rolls onto it.
     pub contracts: Vec<(String, Millis)>,
-    /// The contract that the index currently prices from.
+    /// The contract the index prices from now.
     pub front: String,
-    /// The current adjustment, which includes the gaps that the engine measured at the rolls it has made.
+    /// The adjustment in force now, which takes the gaps the engine measured at the rolls it has made.
     pub adjustment: Fixed,
 }
 
@@ -42,9 +35,9 @@ pub(super) struct Segment {
     pub to: Millis,
 }
 
-/// Returns the contracts that held the index in [`oldest`, `end`), oldest first. Each contract runs from its roll time
-/// to the next contract's roll time, and the front runs to `end`. A contract after the front has not been rolled
-/// onto, whatever its time says.
+/// The contracts that held the index in [`oldest`, `end`), oldest first: each runs from its roll
+/// time to the next's, and the front to `end`. A contract after the front
+/// has not been rolled onto, whatever its time says.
 pub(super) fn segments(roll: &Roll, oldest: Millis, end: Millis) -> Vec<Segment> {
     let held = match roll.contracts.iter().position(|(name, _)| *name == roll.front) {
         Some(front) => &roll.contracts[..=front],
@@ -60,8 +53,8 @@ pub(super) fn segments(roll: &Roll, oldest: Millis, end: Millis) -> Vec<Segment>
         .collect()
 }
 
-/// Returns the gap at a roll at `at`. The gap is the front contract's close less the next contract's close, at the
-/// latest minute before the roll for which both have a bar.
+/// The gap at a roll at `at`: the front contract's close less the next contract's, at the latest
+/// minute before the roll that both have a bar for.
 /// Error cases:
 /// - the two have no bar at a common time before the roll
 pub(super) fn gap(front: (&str, &[Candle]), next: (&str, &[Candle]), at: Millis) -> anyhow::Result<Fixed> {
@@ -80,9 +73,9 @@ pub(super) fn gap(front: (&str, &[Candle]), next: (&str, &[Candle]), at: Millis)
         })
 }
 
-/// Returns the segments' bars shifted to the engine's index. The front's bars shift by `adjustment`. Each earlier
-/// contract's bars shift by `adjustment` less the gaps of the rolls after that contract. `gaps[k]` is the gap of the
-/// roll onto part `k + 1`.
+/// The segments' bars shifted to the engine's index: the front's by `adjustment`, each earlier
+/// contract's by that less the gaps of the rolls after it. `gaps[k]` is the gap of the roll onto part
+/// `k + 1`.
 pub(super) fn shift(parts: Vec<(Segment, Vec<Candle>)>, gaps: &[Fixed], adjustment: Fixed) -> Vec<Candle> {
     let mut offsets = vec![adjustment; parts.len()];
     for k in (1..parts.len()).rev() {
@@ -130,7 +123,7 @@ mod tests {
         assert!(segments(&Roll { front: "NOPE".into(), ..roll() }, 0, 10).is_empty());
     }
 
-    /// Nothing before the first contract's roll time is read, because no listed contract held the index then.
+    /// Nothing before the first contract's roll time is read: no listed contract held the index then.
     #[test]
     fn history_starts_at_the_first_contracts_roll_time() {
         let late = Roll {
@@ -161,8 +154,8 @@ mod tests {
         assert!(err.contains("no bar in common"), "{err}");
     }
 
-    /// The older contract trades 10 below the newer one at the roll. Its bars are therefore shifted by the adjustment
-    /// less that gap, and the front's bars are shifted by the adjustment.
+    /// The older contract trades 10 below the newer at the roll, so its bars take the adjustment less
+    /// that gap, and the front's take the adjustment.
     #[test]
     fn history_before_a_roll_takes_the_adjustment_less_the_gaps_since() {
         let first = Segment { contract: "ESH7".into(), from: 0, to: 1_000 };
@@ -176,7 +169,7 @@ mod tests {
         assert_eq!(closes, [(800, fixed("103")), (900, fixed("104")), (1_000, fixed("105")), (1_100, fixed("106"))]);
     }
 
-    /// With two rolls, each earlier contract is shifted by the adjustment less the later gaps.
+    /// Two rolls: each earlier contract takes the later gaps off the adjustment.
     #[test]
     fn two_rolls_take_both_gaps() {
         let part = |name: &str, from, to, close| (Segment { contract: name.into(), from, to }, vec![bar(from, close)]);

@@ -1,20 +1,11 @@
-//! This module stores the marks cache on disk, in one SQLite file beside the account history index.
-//!
-//! The `marks` table holds one row for each market, resolution and bucket. Each row stores the bucket's OHLC prices,
-//! its provenance, and a link that points to the bucket below it in the chained index that `chain` describes. A
-//! sample received again therefore rewrites the same row. A host that deletes rows, or rolls rows back, breaks the
-//! chain, and the next read that iterates over the chain detects the break.
-//!
-//! The `backfilled` table records which markets a provider backfill has completed, so that a restart does not fetch
-//! them again.
-//!
-//! The host can rewrite the file. Every connection therefore runs SQLite in defensive mode, with triggers and views
-//! turned off. Every write and every read rejects, inside its own transaction, a schema that this code did not
-//! create.
-//!
-//! Nothing in the cache is authoritative. The log and the provider are, and either one can rebuild the cache.
-//!
-//! This module does not decide what the cache records. The marks task in `marks::run` feeds it.
+//! The marks cache on disk: one SQLite file beside the history index. `marks` holds one row per
+//! `(market, resolution, bucket)`: the window's OHLC, its provenance, and its chained-index link
+//! naming the bucket below it, so a re-taken sample rewrites the same row and a host that deletes
+//! or rolls rows back breaks the chain the next read walks. `backfilled` records which markets a
+//! provider backfill completed, so a restart does not refetch. The host can rewrite the file, so
+//! every connection runs SQLite in defensive mode with triggers and views off, and every write
+//! and read refuses, inside its own transaction, a schema this code did not create. Nothing here
+//! is authoritative: the log and the provider are, and either rebuilds this cache.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -50,33 +41,29 @@ pub use reader::Reader;
 use crate::history::marks::fold::Folded;
 use crate::history::marks::{MarkSample, Resolution, Retentions};
 
-/// The HMAC-SHA256 authenticator under whose key the cache's rows are authenticated.
+/// The key rows are authenticated under.
 type Mac = hmac::Hmac<sha2::Sha256>;
 use crate::history::store::{self, SchemaRow, read_only};
 
-/// The name of the cache's SQLite file, in `history.dir`. SQLite stores its `-wal` and `-shm` files beside it.
+/// The SQLite file of the cache, in `history.dir`; SQLite keeps its `-wal` and `-shm` files beside it.
 pub const MARKS_FILE: &str = "marks.sqlite";
-/// The schema version that this code writes, stored in the file's `user_version`. The versions differ as follows:
-///
-/// - Schema version 2 and later authenticate every row. The `tag` column holds an HMAC of the row's fields under the
-///   enclave key. A row that the host rewrote, while the node was stopped or running, fails verification instead of
-///   being served or merged.
-/// - Schema version 3 and later chain the rows of each market and resolution into one index. The `prev_bucket`
-///   column points to the bucket below the row, and the row's tag binds that link. A host that deletes, reorders or
-///   rolls back buckets therefore breaks the chain, and the next read rejects it. Each pair also has a chain anchor,
-///   its floor and head, committed in memory atomically with each write. The anchors reject a restored old snapshot
-///   before any of it is served.
-/// - In schema version 3, the links that each page read iterates over bind the rows strictly between an unchanged
-///   floor and head. A full recovery without `[snapshots]` rewrites the rows that no bounded read spans. Version 4's
-///   pins close this gap.
-/// - Schema version 4 adds `prev_tag`, the tag that the row below carried when this row was written. The row's tag
-///   binds `prev_tag`, so a successor vouches for its predecessor's final content. A write that rewrites a row while
-///   the row has a successor pins the row's tag in the committed anchors. An older authentic version of an interior
-///   row is therefore rejected wherever it is served.
-///
-/// The `epoch` table holds the random nonce that the file is created with. Rows are authenticated under a key
-/// derived from that nonce, so a row captured in an earlier run does not verify in this one. The next run imports
-/// this file's rows by verifying them under this file's nonce and re-tagging them under its own.
+/// The schema this code writes, kept in the file's `user_version`. Version 2 authenticated every
+/// row: `tag` is an HMAC of the row's fields under the enclave key, so a row the host rewrote —
+/// while the node was stopped or running — fails verification instead of being served or merged.
+/// Version 3 chains the rows of each (market, resolution) into one index: `prev_bucket` names the
+/// bucket below the row and the tag binds it, so a host that deletes, reorders, or rolls buckets
+/// back breaks the chain the next read refuses on, and per-pair chain anchors — the floor and
+/// head committed in memory, atomically with each write — reject a restored old snapshot before
+/// any of it is served. Rows strictly between an unchanged floor and head are bound by the links
+/// walked per page; what a bounded read never spans, a full recovery without `[snapshots]` rewrites
+/// (superseded by version 4's pins).
+/// Version 4 adds `prev_tag`, the tag of the row below as it stood when this row was written, which
+/// the tag binds: a successor vouches for its predecessor's final content, and the rows a write
+/// rewrote while they had a successor are pinned by tag in the committed anchors, so an older
+/// authentic version of an interior row is refused wherever it is served. `epoch` holds the random
+/// nonce a file is created with: rows are authenticated under a key derived from it, so a row
+/// captured in an earlier run does not verify in this one, and the next run imports this file's
+/// rows by verifying them under its epoch and re-tagging them under its own.
 pub(crate) const SCHEMA_VERSION: i64 = 4;
 pub(crate) const SCHEMA: &str = "
     CREATE TABLE marks (
@@ -112,17 +99,17 @@ pub(crate) const SCHEMA: &str = "
         retention_1d INTEGER NOT NULL
     );
 ";
-/// The query that reads a window of one pair's rows. Each row gives its bucket, OHLC prices, provenance, chain link
-/// and tag, and the tag of the row below it that its tag binds, as stored.
+/// A window read: the bucket, its OHLC, its chain link, its authentication tag, and the tag of the
+/// row below it that the tag binds, as stored.
 const WINDOW: &str = "SELECT bucket, open, high, low, close, provenance, prev_bucket, tag, prev_tag FROM marks
     WHERE market = :market AND resolution = :resolution AND bucket >= :from AND bucket <= :to
     ORDER BY bucket ASC LIMIT :limit";
-/// How long a connection waits for another connection's lock before it fails, five seconds.
+/// How long a connection waits on another's lock before it fails.
 pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
-/// The most pages read at once, 16, each on its own connection.
+/// Pages read at once, each on its own connection.
 const MAX_READS: usize = 16;
 
-/// The market, resolution, inclusive window and size of one page read.
+/// One page's market, resolution, inclusive window, and size.
 struct PageQuery {
     market: MarketId,
     resolution: Resolution,
@@ -132,8 +119,8 @@ struct PageQuery {
     max_limit: usize,
 }
 
-/// One stored row, as the code that maintains the chains reads it. The row holds its bucket, its stored content and
-/// chain link, its tag, and the tag of the row below it that its tag binds.
+/// One stored row as the chain maintenance reasons over it: its bucket, its stored content and
+/// chain link, its authentication tag, and the tag of the row below it that the tag binds.
 pub(crate) struct SnapRow {
     pub bucket: Millis,
     pub open: String,
@@ -147,8 +134,8 @@ pub(crate) struct SnapRow {
 }
 
 impl SnapRow {
-    /// Returns the row that a query over `bucket, open, high, low, close, provenance, prev_bucket, tag, prev_tag`
-    /// returned, with those columns starting at index `first`.
+    /// The row a query over `bucket, open, high, low, close, provenance, prev_bucket, tag, prev_tag`
+    /// returned, those columns starting at `first`.
     /// Error cases:
     /// - a column does not decode
     pub(crate) fn from_row(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<Self> {
@@ -165,7 +152,7 @@ impl SnapRow {
         })
     }
 
-    /// Returns the row's fields that `tag` covers.
+    /// The row's tag inputs, as `tag` binds them.
     pub(crate) fn fields(&self) -> Row<'_> {
         Row {
             open: &self.open,
@@ -179,15 +166,15 @@ impl SnapRow {
     }
 }
 
-/// Removes the cache file at `path` and its write-ahead side files, in the same way as `history::store` removes the
-/// index. Startup uses this function to clear a seed file that a killed run left behind.
+/// Removes the cache file at `path` and its write-ahead side files, as `history::store` does
+/// for the index. Startup uses it to clear a seed file a killed run left behind.
 /// Error cases:
 /// - a file exists but cannot be removed
 pub(crate) fn discard_file(path: &Path) -> anyhow::Result<()> {
     store::discard(path)
 }
 
-/// One bucket seeded from a provider's history.
+/// A provider-seeded bucket.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Seed {
     pub market: MarketId,
@@ -199,43 +186,41 @@ pub(crate) struct Seed {
     pub close: Fixed,
 }
 
-/// The one connection that writes the cache. The marks task owns it, and recovery seeds the cache through it before
-/// the task starts.
+/// The one connection that writes the cache, owned by the marks task; recovery seeds through it
+/// before the task starts.
 pub struct Store {
     conn: Connection,
     path: PathBuf,
     retentions: Retentions,
-    /// The authenticator that tags rows on write and verifies them on read. Its key is derived from the enclave key.
+    /// Authenticates rows on write and verifies them on read; derived from the enclave key.
     mac: hmac::Hmac<sha2::Sha256>,
-    /// The enclave's marks key, from which `mac` and every run key are derived. The store holds it to derive the run
-    /// key of a rebuilt, reset or imported cache.
+    /// The enclave's marks key, which `mac` and every run key derive from: kept to draw the run
+    /// key of a rebuilt, reset, or imported cache.
     mac_key: [u8; 32],
-    /// The latest of the sequencer's timestamps, in milliseconds since the epoch, from which any write in this process
-    /// has pruned back. A backfill that began earlier prunes back from this time instead of its own. The backfill
-    /// therefore cannot recreate buckets that a live flush has already expired.
+    /// The latest sequenced time any write has pruned back from, in this process: a backfill that
+    /// began earlier prunes back from this instead of its own, so it cannot recreate buckets a
+    /// live flush has already expired.
     newest_seen: Millis,
-    /// The schema that `SCHEMA` creates. Every write checks the file against it.
+    /// What `SCHEMA` creates, which every write checks the file against.
     schema: Vec<SchemaRow>,
-    /// The committed chain anchors. This store advances them with every write, and every read checks against them.
+    /// The committed chain anchors this store advances with every write and every read checks.
     anchors: Arc<Mutex<ChainAnchors>>,
-    /// Whether the cache holds the history it serves, shared with the cache's readers. The flag is false from `defer`
-    /// until `catch_up` has imported a member's earlier history.
+    /// Whether the cache holds the history it serves, shared with its readers: false from `defer`
+    /// until `catch_up` has taken a member's earlier history.
     ready: Arc<AtomicBool>,
 }
 
 impl Store {
-    /// Returns a copy of the committed anchors. A transaction validates the pairs it touches against this copy before
-    /// it moves their anchors.
+    /// The committed anchors as they stand: what a transaction validates the touched pairs
+    /// against before it moves them.
     fn prior_anchors(&self) -> ChainAnchors {
         self.anchors.lock().expect("the marks chain anchors are never poisoned").clone()
     }
 
-    /// Sets the committed anchors from every pair on disk.
-    ///
-    /// The store calls this function only at open, before any reader exists. A fresh seed file, or one that a crash
-    /// left behind, is the best available start. The recovery re-derivation that follows validates the file before the
-    /// cache serves anything. Every later write merges in only the pairs it touched, read from its own transaction
-    /// (see `anchor_updates` and `ChainAnchors::apply`).
+    /// Establishes the committed anchors of every pair on disk. Called only at open, before any
+    /// reader exists: a fresh or crash-leftover seed file is the best available start, and the
+    /// recovery re-derivation that follows validates it before serving. Every later write merges
+    /// in only the pairs it touched, derived from its own transaction (see `publish`).
     /// Error cases:
     /// - the pairs or their floors and heads cannot be read
     fn establish_anchors(&self) -> anyhow::Result<()> {
@@ -261,24 +246,16 @@ impl Store {
         Ok(())
     }
 
-    /// Writes `samples`, the log-derived marks that commands left, in the order of their timestamps.
-    ///
-    /// The write runs in one transaction, which holds the write lock from its start and first checks the schema. The
-    /// transaction merges each sample into its bucket at every resolution, with these rules:
-    ///
-    /// - The bucket's open is unchanged.
-    /// - The high and low widen to include the sample.
-    /// - The close becomes the sample.
-    /// - The bucket becomes log-derived. A provider-seeded bucket is replaced by the first log mark it receives.
-    ///
-    /// The transaction then drops the buckets older than the retention policy allows, counted back from the newest
-    /// sample.
+    /// Takes `samples`, log-derived marks a command left, in sequenced time order. In one
+    /// transaction, which holds the write lock from its start and first checks the schema: merges
+    /// each sample into its bucket at every resolution — open kept, high and low widened, close
+    /// moved, the bucket now log-derived, a provider-seeded bucket replaced by the first log mark
+    /// it receives — then drops buckets older than the retention policy allows, counted back from
+    /// the newest sample.
     /// Error cases:
     /// - the file holds a schema this code did not create
-    /// - the transaction fails
-    /// - a stored price does not parse
-    /// - a chain link does not resolve
-    /// - a row that the write builds on is not the version last written for that row
+    /// - the transaction fails, a stored price does not parse, a chain link no longer resolves, or a
+    ///   row it builds on is not the version last written for it
     pub fn observe(&mut self, samples: &[MarkSample]) -> anyhow::Result<()> {
         let Some(&newest) = samples.iter().map(|(_, ts, _)| ts).max() else { return Ok(()) };
         let touched = samples
@@ -296,9 +273,9 @@ impl Store {
         })
     }
 
-    /// Writes `buckets`, a member's folded log-derived marks up to `newest`, in the same way as `observe` writes
-    /// samples. `fold::MarkFold` produces the buckets. Each bucket is merged at its own resolution from its open, high,
-    /// low and close, in that order. The bucket therefore ends as the samples it folded would have left it.
+    /// Takes `buckets`, a member's folded log-derived marks up to `newest` (`fold::MarkFold`), as
+    /// `observe` takes samples: each bucket merged at its own resolution from its open, high, low
+    /// and close in that order, so it ends as the samples it folded would have left it.
     /// Error cases:
     /// - as for `observe`
     pub(crate) fn observe_buckets(&mut self, buckets: &[Folded], newest: Millis) -> anyhow::Result<()> {
@@ -313,7 +290,7 @@ impl Store {
         })
     }
 
-    /// Runs one write that merges into the pairs in `touched` with `apply`, then prunes back from `newest`.
+    /// One write that merges with `apply` into the pairs in `touched`, then prunes back from `newest`.
     /// Error cases:
     /// - as for `observe`
     fn merged(
@@ -327,9 +304,9 @@ impl Store {
         let tx =
             self.conn.transaction_with_behavior(TransactionBehavior::Immediate).context("starting a marks write")?;
         store::check_schema(&tx, &self.schema, &self.path)?;
-        // Validate, before the merge, every pair that the write can touch. These are the pairs it merges, and any pair
-        // whose committed floor a prune would cut. A merge writes only its own pairs, so every pair with rows to prune
-        // after the merge is among them.
+        // Validate the pre-merge state of every pair the write can touch: the pairs it merges, and
+        // any pair whose committed floor a prune would cut. A merge writes only its own pairs, so
+        // every pair with rows to prune after it is among these.
         touched.extend(chain::expiring_pairs(&prior, &self.retentions, newest));
         chain::check_anchors(&tx, &prior, &touched)?;
         let mut stmts = merge::MergeStmts::prepare(&tx, &prior, &touched)?;
@@ -339,8 +316,8 @@ impl Store {
         chain::apply_prune(&self.mac, &tx, &plan, &mut rewrites, &prior)?;
         let updates = chain::anchor_updates(&tx, &touched, &rewrites, false)?;
         drop(prior);
-        // The commit and the publication of the anchors form one critical section. A reader that sees an older state
-        // than the anchor raced this flush, and the reader re-synchronizes instead of rejecting the read.
+        // The commit and the anchor publication are one critical section: a reader that sees an
+        // older state than the anchor raced this flush and re-synchronizes instead of refusing.
         let mut anchors = self.anchors.lock().expect("the marks chain anchors are never poisoned");
         tx.commit().context("committing a marks write")?;
         anchors.apply(updates);
@@ -348,16 +325,13 @@ impl Store {
         Ok(())
     }
 
-    /// Seeds `rows`, provider candles converted into buckets, and adds only the buckets that the cache does not
-    /// already hold. Seeded history never overwrites the prices of log-derived marks or of an earlier seed, though an
-    /// existing row directly above an added bucket is re-linked to it. Returns how many rows were added.
-    ///
-    /// The seed drops buckets older than the retention policy allows. It counts back from `newest`, or from the latest
-    /// time from which a write has pruned back, whichever is later. A seed that was read before a flush expired its
-    /// buckets therefore does not recreate them.
+    /// Seeds `rows`, provider candles turned into buckets, keeping every row already there: seeded
+    /// history never overwrites log-derived marks or an earlier seed. Returns how many rows were
+    /// added. Drops buckets older than the retention policy allows, counted back from `newest` or
+    /// from the latest time a write has pruned back from, if later, so a seed that was read before
+    /// a flush expired its buckets does not recreate them.
     /// Error cases:
-    /// - as for `observe`
-    /// - a stored row fails authentication
+    /// - as for `observe`, or a stored row fails authentication
     pub fn seed(&mut self, rows: &[Seed], newest: Millis) -> anyhow::Result<usize> {
         let newest = newest.max(self.newest_seen);
         let prior = self.prior_anchors();
@@ -371,8 +345,8 @@ impl Store {
         let plan = chain::plan_prune(&tx, &self.retentions, newest, &touched)?;
         chain::apply_prune(&self.mac, &tx, &plan, &mut rewrites, &prior)?;
         let updates = chain::anchor_updates(&tx, &touched, &rewrites, false)?;
-        // The pins are shared copy-on-write. Publishing while this write still holds the prior copy of the anchors
-        // would copy the whole set of pins for a prune that drops one pin.
+        // The pins are shared copy-on-write: publishing while this write still holds the prior
+        // snapshot would copy the whole set for a prune that drops one.
         drop(prior);
         let mut anchors = self.anchors.lock().expect("the marks chain anchors are never poisoned");
         tx.commit().context("committing a marks seed")?;
@@ -381,22 +355,21 @@ impl Store {
         Ok(inserted)
     }
 
-    /// Deletes every log-derived bucket. A recovery re-derivation then rebuilds exactly what the verified log proves,
-    /// and nothing that the host wrote into those rows while the node was stopped.
-    ///
-    /// Provider-seeded buckets stay until a log mark replaces them. The chains over them re-link only over the rows
-    /// that this delete removed. The cache draws a new run key and re-tags every surviving row under it. No row from
-    /// before the reset therefore verifies after it, whatever the host captured. Readers are built after recovery, so
-    /// no reader holds the key that the reset replaces.
-    ///
-    /// When the reset is rejected, the store rebuilds the derived cache from nothing.
+    /// Deletes every log-derived bucket, so a recovery re-derivation rebuilds exactly what the
+    /// verified log proves and nothing the host wrote into those rows while the node was stopped;
+    /// provider-seeded buckets stay until a log mark replaces them, and the chains over them
+    /// re-link only over what this delete removed. The cache takes a new run key and every
+    /// survivor is re-tagged under it, so no row from before the reset verifies after it, whatever
+    /// the host captured. Readers are built after recovery, so none holds the key it replaces. A
+    /// refused reset rebuilds the derived cache from nothing.
     /// Error cases:
     /// - the cache file cannot be discarded or reopened
     pub fn reset_log_derived(&mut self) -> anyhow::Result<()> {
         if let Err(e) = self.try_reset_log_derived() {
-            // The cache is derived, never authoritative. A chain that the reset rejects is host-altered state that the
-            // verified log cannot vouch for, and the log and a configured backfill re-derive it. The store therefore
-            // discards the file and starts empty, rather than rejecting the boot on state that can be rebuilt.
+            // The cache is derived, never authoritative: a chain the reset refuses is host-altered
+            // state the verified log cannot vouch for, and the log plus a configured backfill
+            // re-derive it — discard the file and reset empty, rather than refuse the boot on
+            // rebuildable state.
             warn!(alert = "marks_cache_rebuilt", "rebuilding the marks cache after a refused reset: {e:#}");
             let path = self.path.clone();
             store::discard(&path)?;
@@ -406,12 +379,10 @@ impl Store {
         Ok(())
     }
 
-    /// Deletes every log-derived bucket after validating the chains, as `reset.rs` describes.
+    /// Deletes every log-derived bucket, validating the chains first (see `reset.rs`).
     /// Error cases:
-    /// - the transaction fails
-    /// - a stored row fails authentication
-    /// - a chain link points to a bucket that nothing deleted
-    /// - a pair does not match its committed anchor
+    /// - the transaction fails, a stored row fails authentication, a chain link names a bucket
+    ///   nothing deleted, or a pair no longer matches its committed anchor
     fn try_reset_log_derived(&mut self) -> anyhow::Result<()> {
         let prior = self.prior_anchors();
         let tx =
@@ -431,9 +402,9 @@ impl Store {
         Ok(())
     }
 
-    /// Returns the provider backfills completed so far, by market, with the coverage that each one recorded. A
-    /// backfill runs again when the config asks for different depths. It also runs again when the retentions have
-    /// grown past what the recorded backfill could leave behind.
+    /// The provider backfills completed so far, by market, with the coverage each recorded. A
+    /// backfill re-runs when the config asks for different depths or its retentions have grown
+    /// past what the recorded backfill could leave behind.
     /// Error cases:
     /// - the markers cannot be read
     pub fn backfilled(&self) -> anyhow::Result<BTreeMap<MarketId, Coverage>> {
@@ -470,8 +441,8 @@ impl Store {
             .collect()
     }
 
-    /// Records that `market`'s backfill from `venue` for `symbol` completed at `at`, with the coverage `coverage`. The
-    /// coverage holds the depths that the config asked for and the retentions that pruned the seed.
+    /// Records that `market`'s backfill from `venue` for `symbol` completed at `at`, covering
+    /// `coverage` (the depths the config asked for and the retentions that pruned the seed).
     /// Error cases:
     /// - the marker cannot be written
     pub fn mark_backfilled(
@@ -511,7 +482,7 @@ impl Store {
     }
 }
 
-/// Returns the schema that `SCHEMA` creates, as `sqlite_schema` lists it.
+/// What `SCHEMA` creates, as `sqlite_schema` lists it.
 pub(crate) fn expected_schema() -> Vec<SchemaRow> {
     let conn = Connection::open_in_memory().expect("SQLite opens an in-memory database");
     conn.execute_batch(SCHEMA).expect("the marks schema builds");

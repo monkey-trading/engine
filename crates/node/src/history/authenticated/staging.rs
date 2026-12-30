@@ -1,11 +1,4 @@
-//! This module splits one update of the authenticated index into stages of limited size.
-//!
-//! An update's work has no limit, because a command can expire or append any number of events of any size. A
-//! stage collects verified changes in an overlay until the overlay reaches `STAGED_KEYS` keys or `STAGED_BYTES`
-//! bytes. The stage then commits the changes to a private, pending root and starts a new overlay. The last stage
-//! marks the state complete and commits the root that becomes the new head.
-//!
-//! This module does not decide what an update changes. `ingest` builds each update.
+//! Finite overlays commit exact verified updates to private pending roots before one final Head.
 
 use anyhow::Result;
 
@@ -14,17 +7,14 @@ use crate::history::authenticated::model::PAYLOAD_CHUNK_BYTES;
 use crate::history::authenticated::overlay::Overlay;
 use crate::history::authenticated::state::{STATE_KEY, State};
 
-/// The number of keys at which a stage commits, 4,096. The value is a storage preference, not a limit on
-/// commands, payloads, accounts or expiry.
-///
-/// The value exceeds the keys that one update of the history owner's `INDEX_BATCH` commands writes at ten times
-/// launch flow, counting appends and expiry. Such an update is therefore one stage. Each stage is a SQLite
-/// transaction, whose commit runs SQLite's own sync of the database file.
+/// A physical staging preference, not a bound on commands, payloads, accounts, or expiry: more than the
+/// keys an update of the history owner's `INDEX_BATCH` commands writes at ten times launch flow, appending
+/// and expiring, so such an update is one stage. Each stage is a SQLite transaction, whose commit syncs
+/// the database file.
 pub(super) const STAGED_KEYS: usize = 4096;
 
-/// The value bytes at which a stage commits, 32 payload chunks, whatever its number of keys. The count includes
-/// proved old values and staged values. A large event's chunks, written or expired, reach this limit well before
-/// `STAGED_KEYS`.
+/// The value bytes a stage holds before it commits, proved old values and staged ones, whatever its keys:
+/// 32 payload chunks, which a large event's chunks, written or expired, reach well before `STAGED_KEYS`.
 pub(super) const STAGED_BYTES: usize = 32 * PAYLOAD_CHUNK_BYTES;
 
 #[cfg(test)]
@@ -46,20 +36,18 @@ pub(super) struct Staged {
 }
 
 impl Staged {
-    /// Returns a stage that starts at `root` with `state` marked pending. The `Index` holds a lease on the complete
-    /// old root, and the stage holds a lease on its current private root.
+    /// Holds the complete old root through the Index and the current private root through this stage.
     /// Error cases:
-    /// - the lease on the private root is not admitted
+    /// - private-root lease admission fails
     pub fn new(store: &Store, root: &Root, mut state: State) -> Result<Self> {
         state.complete = false;
         let pin = store.lease(root)?;
         Ok(Self { store: store.clone(), root: root.clone(), state, overlay: Overlay::session(store, &pin), _pin: pin })
     }
 
-    /// Commits the stage when its overlay has reached `STAGED_KEYS` keys or `STAGED_BYTES` bytes. The caller
-    /// finishes one small header operation before each call, so each stage's work stays finite.
+    /// Commits after finite work; the caller finishes one small header operation before this check.
     /// Error cases:
-    /// - an update proof, the private commit, the lease or the observer fails
+    /// - any exact update proof, private commit, lease, or observer failure
     pub fn flush_if_full(&mut self, observe: &mut impl FnMut(&Root, StageInfo) -> Result<()>) -> Result<()> {
         if self.overlay.len() >= STAGED_KEYS || self.overlay.held_bytes() >= STAGED_BYTES {
             self.flush(observe)?;
@@ -67,23 +55,18 @@ impl Staged {
         Ok(())
     }
 
-    /// Marks the state complete and commits the last stage, returning its root and state. The caller calls this
-    /// only after every expiry, payload chunk, list rank and queue change has succeeded.
+    /// Marks complete only after all expiry, event chunks, dense ranks and queue changes succeeded.
     /// Error cases:
-    /// - the final durable update fails
-    /// - the complete state is invalid
+    /// - final verified durable update or complete-state validation fails
     pub fn finish(mut self) -> Result<(Root, State)> {
         self.state.complete = true;
         self.flush(&mut |_, _| Ok(()))?;
         Ok((self.root, self.state))
     }
 
-    /// Commits the overlay with the current state written into it, so every stage records its state. A pending
-    /// stage's root is never returned as a head.
+    /// Writes the exact state with every bounded batch; no private root is an output Head.
     /// Error cases:
-    /// - the state's encoding or proof fails
-    /// - the `Store` update, its sync or the lease fails
-    /// - the test observer fails
+    /// - state encoding/proof, Store update/durability, pin, or test observer failure
     fn flush(&mut self, observe: &mut impl FnMut(&Root, StageInfo) -> Result<()>) -> Result<()> {
         self.state.validate()?;
         self.overlay.put(STATE_KEY.to_vec(), &self.state)?;
@@ -93,9 +76,8 @@ impl Staged {
         let info = ();
         let fresh = Overlay::new(&self.store, &self.root);
         let updates = std::mem::replace(&mut self.overlay, fresh).finish();
-        // A pending stage is never a head, so its commit skips the store's sync of the file and its directory. The
-        // complete stage's synced update makes every earlier stage durable with it. A crash before then resumes from
-        // the head the stages started at.
+        // A private stage is never a head: the complete stage's synced update makes it durable with
+        // itself, and a crash before then resumes from the head the stages started at.
         let root = if self.state.complete {
             self.store.update(&self.root, updates)?
         } else {

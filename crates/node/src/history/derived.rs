@@ -1,35 +1,17 @@
-//! This module supplies the rows that a command derives and the log does not carry (`Engine::take_derived`).
-//!
-//! A command derives two kinds of row:
-//!
-//! - A rollover derives one `financing` row for each position. The rollover's logged `financing_applied` event
-//!   covers those rows. Rollovers derive these rows in protocol version `V80` and later.
-//! - A command that pays a strike's settlement derives one `binary_payout` row for each holder it pays. The
-//!   command's logged `binary_settled` event for that strike covers those rows. Commands derive these rows in
-//!   protocol version `V107` and later.
-//!
-//! # Where the rows are stored
-//!
-//! The newest commands' rows stay in memory (`DerivedRows`). The sequencer stores each command's rows as it applies
-//! the command, and recovery's replay seeds them. The history index reads a command's rows from memory. The
-//! financing and payout endpoints also prove an account's rows against the logged roots from memory.
-//!
-//! Memory holds the rows of the newest `RETAINED` commands that derive rows. That is a week of rollovers and
-//! settlements when each expiry is paid by one command. It is less when an expiry's holders take several commands.
-//! An index that falls behind by up to that much still finds the rows in memory. A rotation member's index falls
-//! behind in this way between its turns, and so does an index that restarts.
-//!
-//! The history writes each command's rows to disk as it indexes them (`RowsStore`), and stores them for its
-//! retention. A member's replica does the same as it follows. The endpoints prove an older row from there, and an
-//! index resuming from an older turn finds its rows there.
-//!
-//! The index may read a command back from the log after the command's rows have left memory. It then reads the
-//! rows from that store. Failing that, it replays the log in an engine of its own (`Deriver`). The replay starts
-//! from the newest daily snapshot that the node holds from before the command, or from genesis. A stop ends the replay,
-//! and the replay pages a Warning.
-//!
-//! This module does not store the rows on disk or choose where a replay starts. `derived::store` stores them, and
-//! `derived::start` chooses the start.
+//! The rows a command derives and the log does not carry (`Engine::take_derived`): from `V80` a
+//! rollover's `financing` row per position, which its logged `financing_applied` covers, and from `V107` a
+//! `binary_payout` row per holder a command pays at a strike's settlement, which its logged `binary_settled` for the
+//! strike covers. The newest commands' rows stay in memory (`DerivedRows`): the sequencer keeps each command's as it
+//! applies it, recovery's replay seeds them, the history index takes a command's rows from them, and the financing
+//! and payout reads prove an account's rows against the logged roots from them. They are kept for the newest
+//! `RETAINED` commands that derive rows, a week of rollovers and settlements while each expiry is paid by one command
+//! and less when an expiry's holders take several, so an index that falls behind by up to that, as a rotation
+//! member's does between its turns, or one that restarts, finds them in memory. The history writes each command's
+//! rows to disk as it takes them (`RowsStore`), for its retention, as does a member's replica as it follows, so the
+//! reads prove an older row from there and an index resuming from an older turn finds its rows there.
+//! A command the index reads back from the log once its rows are gone takes them from that store, or
+//! else from a replay of the log of its own (`Deriver`), from the newest daily snapshot before it the node
+//! holds, or from genesis, which a stop ends and which pages a Warning.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -56,17 +38,15 @@ pub(crate) use start::{apply_logged, engine_from, goes_on};
 mod store;
 pub(crate) use store::RowsStore;
 
-/// How many commands' derived rows stay in memory, 16. That covers a week of daily rollovers and daily settlements,
-/// while each expiry is paid by one command.
-///
-/// A rollover's rows take about 21 MB at the launch book's 440k positions. A command that pays binary holders takes
-/// at most 3 MB, because it pays at most `MAX_BINARY_PAYOUTS_PER_COMMAND` holders, 50k.
+/// How many commands' derived rows stay in memory: a week of daily rollovers and daily settlements while each expiry
+/// is paid by one command, about 21 MB a rollover at the launch book's 440k positions and at most 3 MB a command paying
+/// binary holders, which pays at most `MAX_BINARY_PAYOUTS_PER_COMMAND`, 50k.
 pub(crate) const RETAINED: usize = 16;
 
 /// One command's derived rows, shared without a copy.
 pub(crate) type Rows = Arc<DerivedOutput>;
 
-/// One rollover's `financing_applied` event among its command's logged events, and where its rows sit among the
+/// One rollover's `financing_applied` in its command's logged events, and where its rows sit among the
 /// command's derived rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Aggregate {
@@ -74,33 +54,33 @@ pub(crate) struct Aggregate {
     pub index: u32,
     pub at: Millis,
     pub root: B256,
-    /// The index of the aggregate's first row. The aggregate covers `positions` rows from there.
+    /// Its rows: those from `first`, `positions` of them.
     pub first: usize,
     pub positions: usize,
 }
 
-/// One strike's `binary_settled` event among its command's logged events, and where its rows sit among the
-/// command's derived payout rows.
+/// One strike's `binary_settled` in its command's logged events, and where its rows sit among the command's
+/// derived payout rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Settlement {
     /// The event's index among the command's logged events.
     pub index: u32,
     pub market: MarketId,
     pub root: B256,
-    /// The index of the settlement's first payout row. The settlement covers `holders` rows from there.
+    /// Its rows: those from `first`, `holders` of them.
     pub first: usize,
     pub holders: usize,
 }
 
-/// One command's derived rows, and the aggregates and settlements that cover them, in order.
+/// One command's derived rows, and the aggregates and settlements that cover them, in turn.
 #[derive(Clone, Debug)]
 pub(crate) struct Derived {
     pub aggregates: Vec<Aggregate>,
     pub settlements: Vec<Settlement>,
     pub rows: Rows,
-    /// Each aggregate's tree over its rows. The first read that needs the trees builds them.
+    /// Each aggregate's tree over its rows, built by the first read that needs them.
     trees: Arc<OnceLock<Vec<ChargesTree>>>,
-    /// Each settlement's tree over its rows. The first read that needs the trees builds them.
+    /// Each settlement's tree over its rows, likewise.
     payout_trees: Arc<OnceLock<Vec<PayoutsTree>>>,
 }
 
@@ -108,45 +88,40 @@ pub(crate) struct Derived {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct DerivedRows(BTreeMap<u64, Derived>);
 
-/// A command that the history index receives, with its derived rows.
+/// A command the history index takes, with its derived rows.
 #[derive(Clone, Debug)]
 pub(crate) struct Taken {
     pub command: CommandEntry,
     pub derived: Option<Rows>,
 }
 
-/// Finds the derived rows of each command that the history index receives, and stores them. It looks in these places,
-/// in order:
-///
-/// - the rows in memory, while they still hold the command's rows;
-/// - the rows stored on disk;
-/// - a replay of the log, from the newest daily snapshot before the command or from the log's start.
-///
-/// The replay is held while the index reads commands whose rows are gone from memory.
+/// Finds the derived rows of each command the history index takes: from the rows in memory while they
+/// hold the command's, and otherwise from the rows stored on disk, or a replay of the log from the newest
+/// daily snapshot before the command, or from its start, kept while the index reads commands whose rows are
+/// gone. It stores each command's rows.
 pub(crate) struct Deriver {
     kept: watch::Receiver<DerivedRows>,
-    /// The log that a replay reads, and the frontier that the log's writer has published. It is `None` where every
-    /// command's rows stay in memory until the index receives them.
+    /// The log a replay reads, and its writer's published frontier; none where every command's rows
+    /// stay in memory until the index takes them.
     log: Option<(PathBuf, watch::Receiver<Manifest>)>,
     /// The directory of the node's daily snapshots, from which a replay starts.
     snapshots: Option<PathBuf>,
     replay: Option<Replay>,
-    /// Whether the history has stopped. Setting it ends a replay between two entries.
+    /// Set when the history stops, which ends a replay between two entries.
     stop: Arc<AtomicBool>,
-    /// Where each command's rows are written as the index receives them, and read once memory lacks them.
+    /// Where each command's rows are written as the index takes them, and read once memory lacks them.
     store: Option<Arc<RowsStore>>,
-    /// The count of replays that start from the log's start rather than from a snapshot (`full_replays`).
+    /// Counts each replay from the log's start, not a snapshot's (`full_replays`).
     replays: Counter,
-    /// The strikes' questions, collected from each command that the index receives.
+    /// The strikes' questions, taken from each command the index takes.
     terms: Option<Arc<BinaryTerms>>,
 }
 
-/// A guard that sets its flag when dropped. A history task that ends, or is aborted, therefore stops its deriver's
-/// replay.
+/// Sets its flag when dropped: a history task that ends, or is aborted, stops its deriver's replay.
 pub(crate) struct StopOnDrop(pub Arc<AtomicBool>);
 
-/// A replay of the log from a daily snapshot's checkpoint or from the log's start. It applies each command to an
-/// engine of its own.
+/// A replay of the log from a daily snapshot's checkpoint or its start, applying each command to an engine of
+/// its own.
 struct Replay {
     reader: LogReader,
     engine: Engine,
@@ -160,11 +135,11 @@ impl Drop for StopOnDrop {
 }
 
 impl Derived {
-    /// Returns `rows`, the derived rows of the command at `seq`, with the aggregates and settlements in the
-    /// command's logged `events` that cover them. Returns `None` when there are no rows.
+    /// `rows`, the derived rows of the command at `seq`, whose logged `events` cover them; none when
+    /// there are none.
     /// Error cases:
-    /// - the rows are not those that the events' aggregates and settlements cover, which means the engine broke
-    ///   its contract
+    /// - the rows are not those the events' aggregates and settlements cover, which means the engine broke its
+    ///   contract
     pub(crate) fn of(seq: u64, events: &[Event], rows: DerivedOutput) -> anyhow::Result<Option<Self>> {
         let (aggregates, settlements) = (aggregates(events)?, settlements(events)?);
         let covered = counts(&aggregates, &settlements);
@@ -179,22 +154,20 @@ impl Derived {
         }))
     }
 
-    /// Returns the rows that `aggregate`, one of this command's aggregates, covers.
+    /// The rows `aggregate`, one of these, covers.
     pub(crate) fn rows_of(&self, aggregate: &Aggregate) -> &[FinancingRow] {
         &self.rows.financing[aggregate.first..aggregate.first + aggregate.positions]
     }
 
-    /// Returns the rows that `settlement`, one of this command's settlements, covers.
+    /// The rows `settlement`, one of these, covers.
     pub(crate) fn payouts_of(&self, settlement: &Settlement) -> &[BinaryPayoutRow] {
         &self.rows.binary_payouts[settlement.first..settlement.first + settlement.holders]
     }
 
-    /// Returns the derived rows in the same way as `of`, for rows read from where the host can change them. Each
-    /// aggregate's and settlement's tree over its rows must give the root that its event logs. Returns `None` in the
-    /// same case as `of`.
+    /// `of`, for rows from where the host can change them: each aggregate's and settlement's tree over its
+    /// rows gives the root it logs.
     /// Error cases:
-    /// - as for `of`
-    /// - a tree's root is not its event's root
+    /// - as for `of`, or a tree's root is not its event's
     pub(crate) fn checked(seq: u64, events: &[Event], rows: DerivedOutput) -> anyhow::Result<Option<Self>> {
         let Some(derived) = Self::of(seq, events, rows)? else { return Ok(None) };
         for (aggregate, tree) in derived.aggregates.iter().zip(derived.trees()) {
@@ -206,14 +179,13 @@ impl Derived {
         Ok(Some(derived))
     }
 
-    /// Returns each aggregate's tree over its rows, in order. The first call builds the trees, which takes a pass
-    /// over every row.
+    /// Each aggregate's tree over its rows, in turn, built on the first call: a pass over every row.
     pub(crate) fn trees(&self) -> &[ChargesTree] {
         self.trees
             .get_or_init(|| self.aggregates.iter().map(|aggregate| ChargesTree::new(self.rows_of(aggregate))).collect())
     }
 
-    /// Returns each settlement's tree over its rows, in order. The first call builds the trees.
+    /// Each settlement's tree over its rows, in turn, built on the first call.
     pub(crate) fn payout_trees(&self) -> &[PayoutsTree] {
         self.payout_trees.get_or_init(|| {
             self.settlements.iter().map(|settlement| PayoutsTree::new(self.payouts_of(settlement))).collect()
@@ -222,8 +194,7 @@ impl Derived {
 }
 
 impl DerivedRows {
-    /// Stores `derived`, the derived rows of the command at `seq`. The oldest rows are dropped once more than
-    /// `RETAINED` commands' rows are stored.
+    /// Keeps `derived`, the command at `seq`'s, dropping the oldest past `RETAINED`.
     pub(crate) fn keep(&mut self, seq: u64, derived: Derived) {
         self.0.insert(seq, derived);
         while self.0.len() > RETAINED {
@@ -231,15 +202,14 @@ impl DerivedRows {
         }
     }
 
-    /// Returns the derived rows of the command at `seq`, if they are stored.
+    /// The derived rows of the command at `seq`, if kept.
     pub(crate) fn get(&self, seq: u64) -> Option<&Derived> {
         self.0.get(&seq)
     }
 }
 
 impl Deriver {
-    /// Returns a deriver that reads rows from `kept`. It reads the rows that `kept` does not hold from a replay of the
-    /// log in `log`.
+    /// Takes rows from `kept`, and from a replay of the log in `log` once `kept` no longer holds them.
     pub(crate) fn new(kept: watch::Receiver<DerivedRows>, log: Option<(PathBuf, watch::Receiver<Manifest>)>) -> Self {
         Self {
             kept,
@@ -253,17 +223,15 @@ impl Deriver {
         }
     }
 
-    /// Returns this deriver, which also records each command's strike listings in `terms`.
+    /// This deriver, taking each command's strike listings into `terms`.
     pub(crate) fn with_terms(self, terms: Arc<BinaryTerms>) -> Self {
         Self { terms: Some(terms), ..self }
     }
 
-    /// Records the strike listings of `command`, which the index receives next, in the strikes' terms.
-    ///
-    /// The terms may stop short of the command before `command`. The log on the host is then read from where the
-    /// terms stop, for the listings in between. When the terms hold no command yet, they are first seeded with the
-    /// live strikes of the newest daily snapshot before `command`. A listing that cannot be read raises a Warning,
-    /// and the rows that the listing would have described then go without a question.
+    /// Folds `command`, which the index takes next, into the strikes' terms. Where the terms stop short of the
+    /// command before it, the log on the host from there is read for the listings between, from the live strikes of
+    /// the newest daily snapshot before it when the terms hold no command yet. A listing that cannot be read is a
+    /// Warning, and leaves the rows it would have named to go without a question.
     fn observe_terms(&self, command: &CommandEntry) {
         let Some(terms) = &self.terms else { return };
         let seq = command.sequenced.seq;
@@ -300,42 +268,40 @@ impl Deriver {
         terms.fold(seq, command.events.as_deref().unwrap_or_default());
     }
 
-    /// Returns this deriver, whose replays start from the daily snapshots in `dir`, when `dir` is given.
+    /// This deriver, its replays starting from the daily snapshots in `dir`, when given.
     pub(crate) fn with_snapshots(self, dir: Option<PathBuf>) -> Self {
         Self { snapshots: dir, ..self }
     }
 
-    /// Returns the flag that, when set, stops this deriver's replay and the writer's wait for the index's lock.
+    /// The flag whose setting stops this deriver's replay and the writer's wait for the index's lock.
     pub(super) fn stop_flag(&self) -> Arc<AtomicBool> {
         self.stop.clone()
     }
 
-    /// Returns this deriver, whose replay ends once `stop` is set.
+    /// This deriver, its replay ended once `stop` is set.
     pub(crate) fn stopped_by(self, stop: Arc<AtomicBool>) -> Self {
         Self { stop, ..self }
     }
 
-    /// Returns this deriver, which stores each command's rows in `store` and counts each replay in `replays`.
+    /// This deriver, storing each command's rows in `store` and counting each replay in `replays`.
     pub(crate) fn storing(self, store: Arc<RowsStore>, replays: Counter) -> Self {
         Self { store: Some(store), replays, ..self }
     }
 
-    /// Returns a deriver for commands that derive no rows. It stores no rows and reads no log.
+    /// A deriver for commands that derive no rows, which keeps none and reads no log.
     #[cfg(test)]
     pub(crate) fn none() -> Self {
         Self::new(watch::channel(DerivedRows::default()).1, None)
     }
 
-    /// Returns the derived rows of `command`, which the log holds and the history index receives next, and writes them
-    /// to the store. Returns `None` when the command's logged events cover no rows.
-    ///
-    /// Rows gone from memory come from the store when its file gives the logged aggregates. Otherwise they come
-    /// from a replay in an engine of its own. The replay is held only while the index receives commands older than the
-    /// oldest command whose rows are in memory.
+    /// The derived rows of `command`, which the log holds and the history index takes next, written to
+    /// the store: none when its logged events cover none. Rows gone from memory come from the store
+    /// when its file gives the logged aggregates, and otherwise from a replay, an engine of its own,
+    /// kept only while the index takes commands older than the oldest whose rows are in memory.
     /// Error cases:
-    /// - the rows are gone from memory and from the store, and there is no log to replay
-    /// - the replay fails or is stopped (`Replay::rows`)
-    /// - the rows found are not those that the logged aggregates cover
+    /// - its rows are gone from memory and the store, and there is no log to replay, or the replay fails
+    ///   or is stopped (`Replay::rows`)
+    /// - the rows found are not those its logged aggregates cover
     pub(crate) fn rows(&mut self, command: &CommandEntry) -> anyhow::Result<Option<Rows>> {
         self.observe_terms(command);
         let seq = command.sequenced.seq;
@@ -371,8 +337,8 @@ impl Deriver {
         Ok(Some(rows))
     }
 
-    /// Returns `command` with its derived rows (`rows`), for the authenticated history's batch. Returns `None` when
-    /// the history's stop ended a replay of the log, which leaves the command to the next start.
+    /// `command` with its derived rows (`rows`), for the authenticated history's batch; none when the
+    /// history's stop ended a replay of the log, which leaves the command to the next start.
     /// Error cases:
     /// - as for `rows`, unless the history stopped
     pub(crate) fn taken(&mut self, command: &CommandEntry) -> anyhow::Result<Option<Taken>> {
@@ -383,13 +349,7 @@ impl Deriver {
         }
     }
 
-    /// Returns `command`'s rows from the store, when its file gives the aggregates that `command` logs. Returns `None`
-    /// in four cases:
-    ///
-    /// - the node keeps no store;
-    /// - the store holds no rows for `command`;
-    /// - the store's file for `command` cannot be read;
-    /// - the stored rows are not the logged ones.
+    /// `command`'s rows from the store, when its file gives the aggregates `command` logs.
     fn stored(&self, command: &CommandEntry) -> Option<Rows> {
         match self.store.as_ref()?.derived(command) {
             Ok(found) => found.map(|derived| derived.rows),
@@ -401,17 +361,11 @@ impl Deriver {
         }
     }
 
-    /// Returns `command`'s rows from a replay of the log. The replay held from an earlier call is used when both of
-    /// these hold:
-    ///
-    /// - it is behind `command`;
-    /// - it is not behind the newest daily snapshot before `command`.
-    ///
-    /// Otherwise a new replay opens from that snapshot, or from the log's start.
+    /// `command`'s rows from a replay of the log, opened from the newest daily snapshot before it, or from the
+    /// log's start, unless the one kept is behind it and not behind that snapshot.
     /// Error cases:
-    /// - there is no log to replay
-    /// - the replay fails or is stopped (`Replay::rows`), as when it starts before the first segment on this host
-    ///   (`log::NotLocal`)
+    /// - there is no log to replay, or the replay fails or is stopped (`Replay::rows`), as when it starts before
+    ///   the first segment on this host (`log::NotLocal`)
     fn replayed(&mut self, command: &CommandEntry) -> anyhow::Result<DerivedOutput> {
         let seq = command.sequenced.seq;
         let (dir, manifest) = self.log.as_ref().with_context(|| format!("no rows kept for seq {seq}"))?;
@@ -428,8 +382,8 @@ impl Deriver {
                 if from == 0 {
                     self.replays.inc();
                 }
-                // The index reads the same segments. A command before the snapshot that this node started from is
-                // therefore derived from the host's segments, in the same way as the index reads it from them.
+                // The index reads the same segments, so a command before the snapshot this node started from is
+                // derived from the host's segments as the index takes it from them.
                 let reader = LogReader::open(dir, Offset::start_of(from), manifest.clone())?;
                 Replay { reader, engine }
             }
@@ -437,7 +391,7 @@ impl Deriver {
         self.replay.insert(replay).rows(command, &self.stop)
     }
 
-    /// Returns how many changed keys the replay's engine holds, if a replay is held.
+    /// How many changed keys the replay's engine holds, if one is kept.
     #[cfg(test)]
     pub(crate) fn replay_changes(&self) -> Option<usize> {
         self.replay.as_ref().map(|replay| replay.engine.changed_key_count())
@@ -445,12 +399,10 @@ impl Deriver {
 }
 
 impl Replay {
-    /// Applies the log's commands up to and including `command`, and returns the rows that `command` derives.
+    /// Applies the log's commands up to `command`'s, and returns the rows it derives.
     /// Error cases:
-    /// - the log cannot be read
-    /// - the log ends before `command`
-    /// - a command does not apply
-    /// - the command's logged events differ from what the engine gives (`apply_logged`)
+    /// - the log cannot be read, or ends before `command`
+    /// - a command does not apply, or its logged events differ from what the engine gives (`apply_logged`)
     /// - the log holds another command at `command`'s seq
     /// - `stop` is set
     fn rows(&mut self, command: &CommandEntry, stop: &AtomicBool) -> anyhow::Result<DerivedOutput> {
@@ -469,9 +421,9 @@ impl Replay {
     }
 }
 
-/// Returns the events that the history index stores for `command`, in order. The command's logged events come
-/// first. Its derived rows follow, as the `financing` events and then the `binary_payout` events they stand for. A
-/// derived row's index is therefore past every logged event's index.
+/// The events the history index stores for `command`, in order: its logged events, then its derived
+/// rows as the `financing` and then the `binary_payout` events they stand for, so a derived row's index
+/// among them is past every logged event's.
 pub(crate) fn indexed<'a>(
     command: &'a CommandEntry,
     derived: Option<&'a Rows>,
@@ -483,20 +435,20 @@ pub(crate) fn indexed<'a>(
     command.events.iter().flatten().map(Cow::Borrowed).chain(rows)
 }
 
-/// Returns how many rows `events`, one command's logged events, cover, as financing rows and then payout rows.
+/// The rows `events`, one command's logged events, cover: financing rows, then payout rows.
 /// Error cases:
 /// - a count does not fit this machine's words
 pub(crate) fn covered(events: &[Event]) -> anyhow::Result<(usize, usize)> {
     Ok(counts(&aggregates(events)?, &settlements(events)?))
 }
 
-/// Returns how many rows `aggregates` and `settlements` cover.
+/// The rows `aggregates` and `settlements` cover.
 fn counts(aggregates: &[Aggregate], settlements: &[Settlement]) -> (usize, usize) {
     let financing = aggregates.iter().map(|aggregate| aggregate.positions).sum();
     (financing, settlements.iter().map(|settlement| settlement.holders).sum())
 }
 
-/// Returns the settlements among `events`, one command's logged events, with where their rows sit.
+/// The settlements among `events`, one command's logged events, with where their rows sit.
 /// Error cases:
 /// - a count does not fit this machine's words
 fn settlements(events: &[Event]) -> anyhow::Result<Vec<Settlement>> {
@@ -512,7 +464,7 @@ fn settlements(events: &[Event]) -> anyhow::Result<Vec<Settlement>> {
     Ok(out)
 }
 
-/// Returns the aggregates among `events`, one command's logged events, with where their rows sit.
+/// The aggregates among `events`, one command's logged events, with where their rows sit.
 /// Error cases:
 /// - a count does not fit this machine's words
 fn aggregates(events: &[Event]) -> anyhow::Result<Vec<Aggregate>> {
