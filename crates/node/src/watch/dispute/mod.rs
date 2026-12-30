@@ -9,6 +9,9 @@
 //! copy (`crate::dispute::play`), proven with the stand-in prover where one is named, and each challenge settled once
 //! its games have ended.
 //!
+//! The disputes run on a task of their own (`DisputeTask`), so following and judging go on while they replay or wait
+//! for a send. Each poll first brings the states its replays start from up to the copy (`crate::dispute::states`).
+//!
 //! The watcher reads at the latest agreed block, which a reorganisation may still replace: every challenge is read
 //! again until it is settled (`crate::dispute::cursor`), and a challenge or defence it sent counts as made only until a
 //! read at or past the block it landed in shows otherwise. Critical `watch_replay_move_failed` names a game whose move
@@ -17,15 +20,17 @@
 
 mod chain;
 mod reads;
+mod task;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use alloy::primitives::{Address, B256, U256};
 use anyhow::Context;
 use serde::Deserialize;
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::custody::{BlockRef, WatchReader};
 use crate::dispute::alerts::{Alert, MoveAlerts};
@@ -35,8 +40,10 @@ use crate::dispute::contract::{OPEN, SLOTS, challengeOfCall, gameAtCall};
 use crate::dispute::cursor::Cursor;
 use crate::dispute::play::{Deployment, Played, Side};
 use crate::dispute::prove::Prover;
+use crate::dispute::states::{Follower, States, Stopper};
 use crate::watch::availability::Account;
 pub(crate) use chain::{Pinned, Signed};
+pub(crate) use task::{DisputeTask, Poll};
 
 /// How long a move's transaction is waited for.
 const LAND_WAIT: Duration = Duration::from_secs(60);
@@ -63,7 +70,7 @@ pub struct DisputeWatch {
 /// The copy the disputes play from until a poll names the follower's: the opened follower's, `follower`, else the
 /// copy's directory under the data directory `dir`, which `Following::open` opens, so a run whose follower stops before
 /// its first poll still plays the games it holds.
-pub(crate) fn opening_copy(follower: Option<PathBuf>, dir: &std::path::Path) -> PathBuf {
+pub(crate) fn opening_copy(follower: Option<PathBuf>, dir: &Path) -> PathBuf {
     follower.unwrap_or_else(|| dir.join(crate::watch::COPY_DIR))
 }
 
@@ -84,7 +91,7 @@ enum Known {
 /// The watcher's disputes: its account and prover, the game's terms once read, and the challenges it plays.
 pub(crate) struct Disputes {
     /// Shared with each poll's sends, which hold it while the poll updates the rest.
-    account: std::sync::Arc<Account>,
+    account: Arc<Account>,
     contract: Address,
     defend: bool,
     prover: Option<Prover>,
@@ -105,6 +112,15 @@ pub(crate) struct Disputes {
     /// one last seen, from the start the copy's directory. It holds the verified prefix, so the games already held play
     /// on, and a posting the judge found false or a checkpoint to defend is still one the copy reaches.
     copy: PathBuf,
+    /// The states its replays start from, which `follower` stores from the copy.
+    states: Arc<States>,
+    /// The follower of the copy, and the copy it follows. A poll that plays from another copy starts another, which
+    /// goes on from the newest state stored.
+    follower: Option<(PathBuf, Follower)>,
+    /// When the follower last passed over the copy.
+    followed: Option<Instant>,
+    /// Stops a follower's pass under way when the disputes drop, as when the watcher stops.
+    stop: Stopper,
 }
 
 /// The games the watcher plays.
@@ -142,7 +158,7 @@ impl Disputes {
     /// Error cases:
     /// - the key file cannot be read or holds no key, or the prover's cannot
     pub(crate) fn open(section: &DisputeWatch, chain_id: u64, copy: PathBuf) -> anyhow::Result<Self> {
-        let account = std::sync::Arc::new(Account::load(&section.key_file, chain_id).context("dispute.key_file")?);
+        let account = Arc::new(Account::load(&section.key_file, chain_id).context("dispute.key_file")?);
         let prover = section.stand_in_prover_key_file.as_deref().map(crate::dispute::stand_in).transpose()?;
         anyhow::ensure!(
             cfg!(not(feature = "production")) || prover.is_none(),
@@ -162,7 +178,50 @@ impl Disputes {
             reopen: BTreeSet::new(),
             games: Games::default(),
             copy,
+            states: Arc::default(),
+            follower: None,
+            followed: None,
+            stop: Stopper(Arc::default()),
         })
+    }
+
+    /// Brings the states up to the copy at `copy` by one pass of its follower, on a blocking thread. The first pass
+    /// replays the copy from its first command, or from the newest state stored for another copy. A pass that fails is
+    /// logged, and the poll plays from the states stored.
+    async fn follow(&mut self, copy: &Path) {
+        let same = self.follower.as_ref().is_some_and(|(followed, _)| followed == copy);
+        if same && self.followed.is_some_and(|at| at.elapsed() < crate::dispute::states::FOLLOW_EVERY) {
+            return;
+        }
+        self.followed = Some(Instant::now());
+        let follower = match self.follower.take() {
+            Some((followed, follower)) if followed == copy => follower,
+            _ => Follower::new(LogClaims::new(copy).with_states(self.states.clone()), self.states.clone())
+                .stopping_with(self.stop.0.clone()),
+        };
+        let passed = tokio::task::spawn_blocking(move || {
+            let mut follower = follower;
+            let passed = follower.pass();
+            (follower, passed)
+        })
+        .await;
+        match passed {
+            Ok((mut follower, passed)) => {
+                let stalled = follower.failed_enough(&passed);
+                match passed {
+                    Err(e) if stalled => {
+                        warn!(
+                            alert = "replay_states_stalled",
+                            "the replay dispute's states cannot follow the copy: {e:#}"
+                        )
+                    }
+                    Err(e) => debug!("a pass of the replay dispute's states failed: {e:#}"),
+                    Ok(applied) => debug!(applied, "the replay dispute's states follow the copy"),
+                }
+                self.follower = Some((copy.to_owned(), follower));
+            }
+            Err(e) => error!("the replay dispute's state follower stopped: {e}"),
+        }
     }
 
     /// The copy a poll plays from, given `copy`, the follower's while it follows: that one, else the last one seen.
@@ -197,9 +256,10 @@ impl Disputes {
         copy: Option<PathBuf>,
     ) -> anyhow::Result<()> {
         let copy = self.copy_for(copy);
-        let claims = LogClaims::new(&copy);
+        self.follow(&copy).await;
+        let claims = LogClaims::new(&copy).with_states(self.states.clone());
         let reads = Pinned { reader, at, time };
-        let account = std::sync::Arc::clone(&self.account);
+        let account = Arc::clone(&self.account);
         let sends = Signed { reader, account: &account, at, sent: Default::default() };
         let deployment = match self.deployment {
             Some(deployment) => deployment,

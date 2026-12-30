@@ -141,6 +141,10 @@ pages them again.
   does. A recorded replay ran at about 6,300 commands a second on six threads
   ([Restart and recovery](restart-and-recovery.md)). The projected flow is 87 a second, so a watcher
   that has fallen behind catches up many times faster than the log grows.
+- **Memory for the disputes.** With `[dispute]`, the watcher holds three more things beside its
+  copy's replay. The first is a follower's whole engine. The second is up to two engines for the
+  game it plays: a replay and a copy of it. The third is up to 2 GiB of compressed engine states,
+  about 11 MB each at 100,000 accounts.
 - **Measuring the replay.** This command measures it on the launch book:
 
   ```shell
@@ -748,6 +752,17 @@ final block holds it, or until its first move's time has passed. A challenge or 
 watcher sent counts as made until a read of a later block shows that the chain dropped it. The
 watcher then sends it again, and logs that a reorganisation took it.
 
+The watcher plays its disputes separately from following and judging. It therefore goes on following
+and judging while a dispute replays the log or waits for its transaction to land. Its first dispute
+poll after a start replays the copy from its first instruction, and stores the engine's state at
+each checkpoint. Later polls replay only what the copy gained, and each move replays from the newest
+state stored.
+
+A start first replays the whole copy before it follows, and the first dispute poll then replays it
+again. At 6,300 commands a second, each replay of a month of launch flow takes about ten hours.
+Until both end, the watcher sends no challenge, defence or move. A watcher restarted while it holds
+games misses every move due in that time, and loses those games.
+
 - **The challenge.** It names the state root and the command prefix that the watcher's copy reaches
   at the checkpoint's `seq`. The game refuses a challenge outside the checkpoint's challenge window,
   60 minutes at launch. A challenge that the chain refuses, or whose send fails, pages
@@ -1319,6 +1334,24 @@ Warning. The watcher's submitting account holds less ETH than `prove.min_balance
 not be able to pay for a proof. The alert names the `account`. Fund it as step 2 of
 [Set it up](#set-it-up) describes. While the balance is low the watcher reads it at every poll, so the
 alert resolves at the first poll after the account is funded.
+
+### `replay_states_stalled`
+
+Warning. Before each dispute poll, at most every five seconds, the watcher reads its copy from where
+it last read, and stores the engine's state at each checkpoint. Its moves replay from those states.
+Ten reads in a row failed. The message names the reason, such as a segment of the copy that cannot
+be read, or a missing instruction.
+
+Until a read succeeds, each move replays from the newest state stored before it, which falls
+further behind as the copy grows. A move can then come late.
+
+1. Check that `<data_dir>/copy` is readable and that its disk has room.
+2. Check `watch_follow_failed` and the copy's alerts, which say why the copy itself stopped.
+3. Do not restart a watcher that holds games. A restart replays the whole copy twice before the
+   watcher moves again, and loses every game whose move falls due meanwhile, as
+   [Replay disputes](#replay-disputes) describes. Restart it only once its games have ended.
+
+The alert resolves at the next read that succeeds.
 
 ### `watch_stopped`
 

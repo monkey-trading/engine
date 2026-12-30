@@ -254,7 +254,11 @@ impl Side<'_> {
             .claims
             .blocking(move |log| {
                 let (mut engine, prefix, disputed) = log.before(seq)?;
-                stands_at(&engine.state_root(), prefix, &agreed, seq)?;
+                // A copy that does not stand at the agreed claim proves the state it started from wrong.
+                if let Err(e) = stands_at(&engine.state_root(), prefix, &agreed, seq) {
+                    log.forget_command(seq);
+                    return Err(e);
+                }
                 let mut copy = LogClaims::copy(&engine)?;
                 let halt = disputed.halt(&mut engine)?;
                 let claims: Vec<GameClaim> =
@@ -296,7 +300,10 @@ impl Side<'_> {
                 .claims
                 .blocking(move |log| {
                     let (mut engine, prefix, disputed) = log.before(seq)?;
-                    ensure!(prefix == before, "this side's log does not reach the prefix agreed before seq {seq}");
+                    if prefix != before {
+                        log.forget_command(seq);
+                        bail!("this side's log does not reach the prefix agreed before seq {seq}");
+                    }
                     Ok((disputed.input.commitment(), disputed.halt(&mut engine)?))
                 })
                 .await?;
@@ -436,11 +443,16 @@ impl Side<'_> {
                     let (start, end) = (read.remove(0), read.pop().expect("the round's end"));
                     let (start, end) = (GameClaim::from(start), GameClaim::from(end));
                     let forked = challenger && start.second != agreed.second;
-                    ensure!(
-                        start == agreed || forked,
-                        "this side's copy does not stand at the claim agreed after {lo} commands"
-                    );
-                    ensure!(end == own, "this side's copy does not reach its own claim after {hi} commands");
+                    // A check that fails proves the claims or the state they started from wrong, so the next round
+                    // computes them again from the log. A start at the agreed claim proves its state, which stays.
+                    if start != agreed && !forked {
+                        log.forget_round(&positions);
+                        bail!("this side's copy does not stand at the claim agreed after {lo} commands");
+                    }
+                    if end != own {
+                        log.forget_past_start(&positions, start == agreed);
+                        bail!("this side's copy does not reach its own claim after {hi} commands");
+                    }
                     let logged = read.iter().map(|claim| claim.logged).collect();
                     Ok((read.into_iter().map(GameClaim::from).collect(), logged))
                 })
@@ -455,7 +467,10 @@ impl Side<'_> {
                     disputed.claims(&mut engine, &steps)?.into_iter().map(GameClaim::from).collect();
                 let start = claims.remove(0);
                 // Inside the command the game's INIT may name another stamp, so the agreed root is what is checked.
-                ensure!(start.root == agreed.root, "this side's copy does not stand at the root agreed at step {lo}");
+                if start.root != agreed.root {
+                    log.forget_command(seq);
+                    bail!("this side's copy does not stand at the root agreed at step {lo}");
+                }
                 Ok((claims, Vec::new()))
             })
             .await

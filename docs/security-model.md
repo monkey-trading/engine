@@ -3602,6 +3602,35 @@ chain shows sixteen challenges opening their defences and sending their first mo
 minutes. Those four minutes are the time of two landings, one for the defences and one for the
 first moves. The time each move takes to compute comes on top.
 
+Each side stores the engine's state at each checkpoint it passes, as it follows its own copy of the
+log. A replay starts from the newest state stored before the place it needs. A move therefore
+replays at most the instructions between two checkpoints. A round also stores the state at the start
+of its range, and a spare state at each of its points that stands at least 4,096 instructions before
+the next. The game's next round starts at one of those points, so it replays only its own range.
+
+Games of one checkpoint that ask for the same claims compute them once. Games that narrow to one
+instruction replay to it once. Every later round inside that instruction starts from the state
+stored before it.
+
+At most four replays run at once. The states take at most 2 GiB, compressed. Past that, a spare
+that no round has read goes first, then the state used longest ago. A spare never takes the place
+of another state. A replay that needed a state that went starts from an older state or the newest
+daily snapshot that can be read.
+
+A round whose copy does not stand at the agreed claim at its start forgets the claims and the states
+it used. A round that fails only at its end keeps the state at its start, which the agreed claim
+proved. The trading server also checks the root its follower reaches at each of its own checkpoints.
+A root that differs makes it forget every state and follow its log again from the daily snapshot. A
+root that still differs on that pass is false, and the follower follows on past it.
+
+Measured on a log of launch flow on the launch book of 100,000 accounts, with checkpoints 100,000
+instructions apart, a state took 11 MB, compressed. One challenge's first round of claims between
+instructions took 37 seconds, and an opening inside an instruction 77 seconds.
+
+Sixteen challenges of one checkpoint at once took 36 seconds for that round, which they computed
+once, and from 93 to 197 seconds for their openings. Each is far inside the first move's 30 minutes.
+The figures come from a shared 15-core machine that was running other builds.
+
 The challenger must win every game to strike the checkpoint, and the first defence to win ends the
 challenge. The cap bounds the proofs that an honest challenger of a false root must make to four,
 one for each game. The reserved defence means that an open defender who loses on purpose cannot
@@ -3782,13 +3811,18 @@ bond is already higher, up to the escrow's cap. Challenges opened together there
 - The game keeps each move's claims only as a hash, which the next move gives again. A side reads
   the claims and lists the other side posted from the game's logs. It checks them against the hashes
   the game keeps, but it needs an endpoint that serves those logs.
-- Each side computes every claim by replaying its own copy of the log. The trading server starts
-  from its newest daily snapshot that stands early enough, which can be nearly a day of instructions
-  back. Its concurrent games share its cores and memory, so many challenges at once can still make
-  one of its moves late.
-- The watcher replays its copy from the log's first instruction for every claim, and follows and
-  judges nothing while it replays. On a long log one replay can take longer than a move's time, so
-  the watcher can miss its own moves.
+- Each side computes every claim by replaying its own copy of the log from a state it stored. After
+  a start, the trading server's follower replays its log from its newest daily snapshot, storing a
+  state at each checkpoint it passes. Until it passes the checkpoint before a move's range, the move
+  replays from that snapshot, which can be nearly a day of instructions back.
+- The watcher replays its whole copy when it starts, before it follows. Its dispute follower then
+  replays the copy again from its first instruction, at the first dispute poll. At 6,300
+  instructions a second, each replay of a month of launch flow takes about ten hours. Until both
+  end, the watcher sends no challenge, defence or move. It misses every move due before then, and
+  loses those games.
+- A game holds an engine while it computes the claims inside its instruction, beside the four
+  replays that may run at once. Games of many checkpoints at once share the server's cores and
+  memory, so a game's move can still be late.
 - Each move first checks that the copy stands at the claim the game agrees at the round's start, so
   a copy the host changed plays no move.
 - The trading server never raises a transaction's fee. A transaction that the chain keeps waiting

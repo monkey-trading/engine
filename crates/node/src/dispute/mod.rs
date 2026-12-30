@@ -18,6 +18,7 @@ pub(crate) mod defend;
 pub(crate) mod play;
 pub(crate) mod prove;
 mod publish;
+pub(crate) mod states;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -128,9 +129,15 @@ pub(crate) fn spawn(
     let sends = Endpoint::checkpoint(checkpoints, section.relayer, cfg.custody.chain_id)?;
     let prover = section.stand_in_prover_key_file.as_deref().map(stand_in).transpose()?;
     let ids = (cfg.custody.chain_id, vault, section.contract);
-    // Its replays start from its newest daily snapshot early enough, which each round's agreed claim checks.
+    // Each replay starts from the newest state the follower stored, or the newest daily snapshot, before the place it
+    // needs. Each round's agreed claim checks both.
     let snapshots = cfg.daily_snapshots.as_ref().map(|daily| daily.dir.clone());
-    let claims = LogClaims::new(&cfg.node.log_dir).with_snapshots(snapshots);
+    let log = LogClaims::new(&cfg.node.log_dir).with_snapshots(snapshots);
+    let states = Arc::new(states::States::default());
+    let claims = log.clone().with_states(states.clone());
+    tasks.spawn(async move {
+        ("replay_dispute_states", states::Follower::new(log, states).checking_roots().run(states::FOLLOW_EVERY).await)
+    });
     let poll = section.poll_interval;
     let key = held.subscribe();
     let responder = cfg.availability.as_ref().context("[replay_dispute] requires [availability]")?.contract;

@@ -1,0 +1,208 @@
+//! Runs the watcher's disputes on a task of their own. A long replay or a send waiting to land therefore holds neither
+//! following nor judging. The main loop hands the task what each poll found, and the task plays from the newest.
+
+use std::path::PathBuf;
+
+use alloy::primitives::B256;
+use tokio::sync::watch;
+use tracing::warn;
+
+use crate::custody::{BlockRef, WatchReader};
+use crate::watch::dispute::Disputes;
+
+/// What a poll of the main loop found: the agreed block, its time and the final block then, the postings the judge
+/// finds differ, and the copy the follower holds.
+#[derive(Clone, Debug)]
+pub(crate) struct Poll {
+    pub observed: (BlockRef, u64, Option<BlockRef>),
+    pub differs: Vec<(u64, B256)>,
+    pub copy: Option<PathBuf>,
+}
+
+/// What the task runs for each poll: the watcher's disputes with their reader, or a test's stand-in.
+trait Player: Send + 'static {
+    /// Brings the states up to the copy `poll` names, which takes long after a start.
+    fn follow(&mut self, poll: &Poll) -> impl Future<Output = ()> + Send;
+
+    /// Plays `poll`.
+    fn play(&mut self, poll: Poll) -> impl Future<Output = ()> + Send;
+}
+
+/// The watcher's disputes, and the reader they read the chain through.
+struct Watched {
+    disputes: Disputes,
+    reader: WatchReader,
+}
+
+impl Player for Watched {
+    async fn follow(&mut self, poll: &Poll) {
+        let copy = self.disputes.copy_for(poll.copy.clone());
+        self.disputes.follow(&copy).await;
+    }
+
+    async fn play(&mut self, Poll { observed, differs, copy }: Poll) {
+        // The reader admits its providers before it reads, as the main loop's does at each observation.
+        if let Err(e) = self.reader.admit().await {
+            warn!("the replay disputes' custody quorum admits no provider: {e:#}");
+            return;
+        }
+        self.disputes.step(&self.reader, observed, &differs, copy).await;
+    }
+}
+
+/// The handle of the disputes' task.
+pub(crate) struct DisputeTask {
+    polls: watch::Sender<Option<Poll>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl DisputeTask {
+    /// Starts `disputes` on a task of their own, reading the chain through `reader`. The task plays a poll each time
+    /// the main loop hands it one, from the newest one handed, and skips those handed while it played.
+    pub(crate) fn spawn(disputes: Disputes, reader: WatchReader) -> Self {
+        Self::playing(Watched { disputes, reader })
+    }
+
+    /// Starts `player` on a task of its own. After the states follow the copy, which takes long after a start, the
+    /// task plays the newest poll handed meanwhile, whose block and time are the chain's now.
+    fn playing(mut player: impl Player) -> Self {
+        let (polls, mut handed) = watch::channel(None::<Poll>);
+        let task = tokio::spawn(async move {
+            while handed.changed().await.is_ok() {
+                let Some(poll) = handed.borrow_and_update().clone() else { continue };
+                player.follow(&poll).await;
+                let Some(poll) = handed.borrow_and_update().clone() else { continue };
+                player.play(poll).await;
+            }
+        });
+        Self { polls, task }
+    }
+
+    /// Checks that the task still runs.
+    /// Error cases:
+    /// - the task has stopped, as after a panic: no dispute would be played, so the watcher stops
+    pub(crate) fn running(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.task.is_finished(), "the watcher's replay disputes stopped: no dispute is played");
+        Ok(())
+    }
+
+    /// Hands the task what this poll found.
+    /// Error cases:
+    /// - as `running`
+    pub(crate) fn hand(&self, poll: Poll) -> anyhow::Result<()> {
+        self.running()?;
+        self.polls.send_replace(Some(poll));
+        Ok(())
+    }
+}
+
+impl Drop for DisputeTask {
+    /// Ends the task with the watcher: dropping its disputes stops a follower's pass under way, so the process exits.
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tokio::sync::{mpsc, oneshot};
+
+    use super::*;
+
+    /// A long first follow, as after a start, leaves the task to play the newest poll handed meanwhile, and only that.
+    #[tokio::test]
+    async fn a_long_follow_plays_the_newest_poll() {
+        let (started, following) = oneshot::channel();
+        let (release, gate) = oneshot::channel();
+        let (played, mut plays) = mpsc::unbounded_channel();
+        let task = DisputeTask::playing(Slow { first: Some((started, gate)), played });
+        task.hand(poll(1)).unwrap();
+        following.await.unwrap();
+        task.hand(poll(2)).unwrap();
+        task.hand(poll(3)).unwrap();
+        release.send(()).unwrap();
+        assert_eq!(plays.recv().await, Some(3), "the newest poll played");
+        let more = tokio::time::timeout(Duration::from_millis(200), plays.recv()).await;
+        assert!(more.is_err(), "no poll played twice: {more:?}");
+    }
+
+    /// A task that stopped, as after a panic, fails its checks, so the watcher stops.
+    #[tokio::test]
+    async fn a_stopped_task_fails_its_checks() {
+        let task = DisputeTask::playing(Panics);
+        task.running().unwrap();
+        task.hand(poll(1)).unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while task.running().is_ok() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the task stops");
+        assert!(task.hand(poll(2)).is_err());
+    }
+
+    /// Dropping the handle ends the task, and with it the player.
+    #[tokio::test]
+    async fn dropping_the_handle_ends_the_task() {
+        let (held, mut dropped) = mpsc::unbounded_channel::<u64>();
+        let task = DisputeTask::playing(Stalls { _held: held });
+        task.hand(poll(1)).unwrap();
+        drop(task);
+        let ended = tokio::time::timeout(Duration::from_secs(10), dropped.recv()).await;
+        assert_eq!(ended.expect("the player drops"), None);
+    }
+
+    // ── Helpers ──
+
+    /// Returns a poll at the block numbered `time`, at `time`.
+    fn poll(time: u64) -> Poll {
+        Poll { observed: (BlockRef { number: time, hash: B256::ZERO }, time, None), differs: Vec::new(), copy: None }
+    }
+
+    /// A player whose first follow says it started, then waits to be released. It reports the time of each poll it
+    /// plays.
+    struct Slow {
+        first: Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>,
+        played: mpsc::UnboundedSender<u64>,
+    }
+
+    impl Player for Slow {
+        async fn follow(&mut self, _: &Poll) {
+            if let Some((started, gate)) = self.first.take() {
+                started.send(()).unwrap();
+                gate.await.unwrap();
+            }
+        }
+
+        async fn play(&mut self, poll: Poll) {
+            self.played.send(poll.observed.1).unwrap();
+        }
+    }
+
+    /// A player that panics as it follows.
+    struct Panics;
+
+    impl Player for Panics {
+        async fn follow(&mut self, _: &Poll) {
+            panic!("a test player's panic");
+        }
+
+        async fn play(&mut self, _: Poll) {}
+    }
+
+    /// A player whose follow never ends. It holds a sender, which closes once the player drops.
+    struct Stalls {
+        _held: mpsc::UnboundedSender<u64>,
+    }
+
+    impl Player for Stalls {
+        async fn follow(&mut self, _: &Poll) {
+            std::future::pending::<()>().await;
+        }
+
+        async fn play(&mut self, _: Poll) {}
+    }
+}

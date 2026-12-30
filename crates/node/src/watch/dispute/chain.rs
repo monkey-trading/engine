@@ -70,10 +70,14 @@ impl Sends for Signed<'_> {
 }
 
 impl Watcher<'_, WatchReader> {
-    /// The watcher's disputes at this poll: the postings the judge finds differ, played over the copy.
-    pub(in crate::watch) async fn dispute(&mut self) {
-        let (Some(disputes), Some(observed)) = (self.disputes.as_mut(), self.observed) else { return };
-        let reader = &self.chain;
+    /// Hands the watcher's disputes this poll: the postings the judge finds differ, which their task plays over the copy.
+    /// Error cases:
+    /// - the disputes' task has stopped, as after a panic, which stops the watcher
+    pub(in crate::watch) fn dispute(&mut self) -> anyhow::Result<()> {
+        let Some(disputes) = self.disputes.as_ref() else { return Ok(()) };
+        // Checked at every poll, a read of the chain or not, so a stopped task stops the watcher during an outage too.
+        disputes.running()?;
+        let Some(observed) = self.observed else { return Ok(()) };
         let differs: Vec<(u64, B256)> = self
             .open
             .iter()
@@ -83,6 +87,6 @@ impl Watcher<'_, WatchReader> {
             })
             .collect();
         let copy = self.following.follower().map(|follower| follower.log_source().0);
-        disputes.step(reader, observed, &differs, copy).await;
+        disputes.hand(crate::watch::dispute::Poll { observed, differs, copy })
     }
 }
