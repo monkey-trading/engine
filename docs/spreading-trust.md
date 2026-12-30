@@ -7,10 +7,10 @@ describes each stage by the conditions that mark it, rather than by a date.
 
 ## Where the project stands at launch
 
-monkeytrading is built so that a trader can check the trading server's work instead of trusting it.
-The enclave runs published code, and the log is public. A checkpoint is a fingerprint of the whole
-state that the enclave signs. [The security model](security-model.md) states each guarantee and its
-limits.
+monkeytrading is built so that a trader can check the trading server's log, its checkpoints and its
+signed answers instead of trusting them. The enclave runs published code, and the log is public. A
+checkpoint is a fingerprint of the whole state that the enclave signs.
+[The security model](security-model.md) states each guarantee and its limits.
 
 The machinery that lets several independent parties share the remaining trust is built. It consists
 of operator elections, daily turns, fault proofs, replay disputes, parameter votes and watchers. At
@@ -21,15 +21,17 @@ At launch, the launch operator:
 
 - controls every member of the rotation set. The rotation set is the group of operators who take the
   daily turns at running the trading server;
-- holds the stake that decides price challenges and parameter votes. A price challenge is the vote
-  that judges whether a logged price was false;
+- holds the stake that decides price challenges. A price challenge is the vote that judges whether
+  a logged price was false. The launch operator also decides parameter votes, because only the
+  members of the rotation set cast them and it controls every member;
 - holds the multisig that proposes governance changes through the timelock. The timelock is the
   contract that delays each such change by three days at launch. Through it, the multisig installs
   the vault's signing key, approves the release of each operator candidate, and turns rotation on
   or off;
 - holds the guardian role, which is the same multisig. The guardian is the vault's emergency role.
   It can pause withdrawals and distribution claims for seven days, and pause them again as soon as
-  a pause ends. It can also retire the signing key. Both act with no delay;
+  a pause ends. It can also retire the signing key, which stops withdrawals and checkpoints until
+  the timelock installs another. Both act with no delay;
 - runs the project's watchers, on infrastructure that is separate from the operators'. A watcher is
   a separate process that replays the published log and checks every checkpoint against it.
 
@@ -39,7 +41,7 @@ First, the checks in [Verifying the trading server](verifying.md) work as they d
 time. Every trader can replay the log and check each signed answer. If 14 days pass after the
 posting of the latest checkpoint whose challenge window has passed, anyone can start the vault's
 exit. Each account can then claim, within 30 days, what the latest settled checkpoint proves it is
-owed.
+owed. If the vault's USDC falls short, each claim is paid the same fraction of its amount.
 
 The exit protects a trader when checkpoints stop. Checkpoints keep posting while withdrawals are
 paused, so a pause does not bring the exit due.
@@ -49,14 +51,19 @@ proof. At launch, the watchers that the project runs are the launch operator's o
 operationally independent, because they have their own servers and keys. They are not independent in
 control.
 
-Third, a turn ends at the next boundary, so an operator can delay or refuse requests only for as
-long as the draw keeps naming it. No proof covers censorship or delay. With one organisation behind
-every operator, a change of turn does not change who is in control.
+Third, an operator can delay or refuse requests for as long as it stays named. It stays named by
+each day's draw, by a skip, or, when nobody draws the next turn, as the member before it. No proof
+covers censorship or delay. With one organisation behind every operator, a change of turn does not
+change who is in control.
 
 Fourth, a price challenge gives no independent check, because the launch operator's stake decides
 the vote. A trader who relies on the system therefore relies on the launch operator to behave
-honestly. The proofs and the exit limit what a dishonest launch operator could do. They do not
-remove the need for that trust.
+honestly.
+
+The proofs and the exit limit what the trading server's keys alone could do. They do not limit the
+multisig. After the timelock's three days, which is shorter than the 14-day exit period, it can
+install a signing key that signs any state root. They therefore do not remove the need for that
+trust.
 
 ## The three stages
 
@@ -65,8 +72,9 @@ the next as independent parties take up the roles.
 
 ### At launch
 
-The launch operator fills every role, as the previous section describes. The fault proofs, the
-disputes and the watcher software are all in place, ready for other parties to take up the roles.
+The launch operator fills every role, as the previous section describes. The fault proofs and the
+watcher software are in place. The replay dispute game is deployed, and it holds no checkpoint until
+the vault's timelock names it.
 
 ### Shared
 
@@ -76,31 +84,38 @@ The system is shared when these conditions hold:
   organisations with their own keys, servers and stake.
 - At least two independent watchers are running. A watcher that is down looks the same as one that
   is quiet. This stage therefore also needs a way for a watcher to show that it is checking.
-- The launch operator's stake no longer decides price challenges and parameter votes on its own.
-  The aim is for MONKEY emissions to widen the stake over time, as traders earn MONKEY and stake it.
+- The launch operator's stake no longer decides price challenges on its own, and members that it
+  does not control hold more than a third of the rotation set's weight. The aim is for MONKEY
+  emissions to widen the stake over time, as traders earn MONKEY and stake it.
 
-At this stage the launch operator's stake alone no longer decides a vote when the other stakers
-take part. While the launch operator holds the multisig, it can still delist a
-candidate or turn rotation off after the timelock's delay.
+At this stage the launch operator alone no longer decides a price challenge when other stakers vote.
+It also cannot pass a parameter vote without another member.
 
-A watcher that an operator does not control can prove a false checkpoint, or two conflicting
-histories that one operator signed. A turn by another member also changes who is in control of the
-trading server.
+While the launch operator holds the multisig, it can still act through the timelock after its
+delay. It can delist a candidate, turn rotation off, and install a signing key that its own
+candidate registered.
+
+A watcher that an operator does not control can prove two conflicting histories that one operator
+signed, or input counters that the contracts contradict. A checkpoint whose state root alone is
+false can be challenged only once the vault names the replay dispute game. A turn by another member
+also changes who is in control of the trading server.
 
 ### Open
 
 The system is open when these conditions hold:
 
-- The guardian multisig has signers who are independent of the launch operator.
+- The guardian multisig's threshold cannot be met without signers who are independent of the
+  launch operator.
 - The guardian can only pause. Retiring a signing key is left to the strikes of the dispute
   contracts, and to the timelock replacing the key after its delay.
 
-The launch vault fixes its guardian and the guardian's power to retire the signing key. Reaching
-this stage therefore needs a new vault.
+The launch vault fixes the guardian's power to retire the signing key. Reaching this stage
+therefore needs a new vault.
 
-At this stage no emergency power rests with one party. A guardian pause lasts seven days, and the
+At this stage the launch operator cannot pause alone. A guardian pause lasts seven days, and the
 guardian cannot extend a pause while it runs. It can pause again once a pause ends. The timelock,
-after its delay, can hold withdrawals paused until it lifts the pause.
+after its delay, can hold withdrawals paused until it lifts the pause. A strike of the dispute
+contracts also pauses withdrawals until a checkpoint of a later epoch settles.
 
 ## How anyone can take part
 
@@ -120,7 +135,7 @@ requirements.
   [Running a watcher](../ops/runbooks/watcher.md) gives the requirements, the configuration and the
   command, and [Fault proofs](security-model.md#fault-proofs) describes what a proof can show.
 - **Stake and vote.** Anyone who holds MONKEY can stake it and delegate it to a candidate. The
-  stake that a candidate holds sets its weight in elections.
+  stake delegated to a candidate sets its weight in elections.
 
   Once the candidate is in the rotation set, the stake delegated to it when the set was adopted also
   sets its weight in the [parameter votes](security-model.md#parameter-votes) that change the rules.

@@ -6,7 +6,8 @@ This page states what each component of monkeytrading guarantees, and then its k
 a report counts as a new finding. A report that rests only on a limit stated here is not a new
 finding.
 
-At launch, one organisation fills every role that the system is built to share. The page
+At launch, one organisation, the launch operator, fills every role that the system is built to
+share. The page
 [Spreading trust beyond the launch operator](spreading-trust.md) says what that means for a trader.
 It also describes the stages, each marked by conditions rather than dates, by which the project
 intends to share those roles.
