@@ -3,10 +3,10 @@
 //! Margin is shared across an account's positions. When equity falls below the close-out level of
 //! the margin requirement, positions that can trade right now are closed, step by step, until the
 //! account is back above the level; positions in markets that cannot trade wait until they price
-//! again. Under an offset grid (`V81`, the launch rule) each step closes the least that restores the level,
-//! keeping each group together (`portfolio::closeout`). With no grid, and before `V81`, each step closes the position
-//! with the lowest unrealised PnL in USD (`Engine::next_closeout`). A loss beyond the account's balance is written
-//! off against the house once the account is flat.
+//! again. While the parameters name an offset grid (`V81`, the launch rule), each step closes the least
+//! that restores the level, keeping each group together (`portfolio::closeout`). With no grid, and before
+//! `V81`, each step closes the position with the lowest unrealised PnL in USD (`Engine::next_closeout`).
+//! A loss beyond the account's balance is written off against the house once the account is flat.
 //!
 //! A price update checks the accounts holding its market, one account's close-out a unit of a micro-step, and within
 //! it one position or portfolio step a unit (`walk`, `account`). From `V6`, financing and parameter or
