@@ -43,8 +43,10 @@ async fn a_refused_relisting_lists_its_market_afresh_so_the_live_contract_is_exp
     });
     let since = now_ms();
     tokio::time::sleep(TIMEOUT * 4).await;
+    // The last whole second of the four windows, past by now: the record keeps a repeated mid once a second.
     let window = Millis::try_from(TIMEOUT.as_millis()).unwrap();
-    assert!(recorded_from(&record, "F4", since + 3 * window), "the live contract's books were not recorded throughout");
+    let last = Window { from: since + 4 * window - 1_100, to: since + 4 * window - 50 };
+    assert!(recorded_in(&record, "F4", last), "the live contract's books were not recorded throughout");
     let alerts: Vec<Alert> =
         std::iter::from_fn(|| logged.try_recv().ok()).filter(|l| l.contains_key("alert")).collect();
     assert!(alerts.is_empty(), "{alerts:?}");
@@ -85,7 +87,7 @@ async fn a_refused_relisting_that_opens_its_market_has_the_books_of_the_hours_it
     // A second on, the connection has had the engine's hours many times over.
     let after = now_ms() + 1_000;
     let recorded = async {
-        while !recorded_from(&record, "F4", after) {
+        while !recorded_in(&record, "F4", Window { from: after, to: after + 60_000 }) {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     };
@@ -159,10 +161,10 @@ async fn relisted(
     (recorder, record)
 }
 
-/// Whether `record` holds a book of Kraken's `contract` of BTC-USD from `from` on.
-fn recorded_from(record: &Mutex<Record>, contract: &str, from: Millis) -> bool {
+/// Whether `record` holds a book of Kraken's `contract` of BTC-USD read within `window`.
+fn recorded_in(record: &Mutex<Record>, contract: &str, window: Window) -> bool {
     let key = SeriesKey { contract: Some(contract.into()), ..series("kraken") };
-    record.lock().unwrap().seen(&key, Window { from, to: from + 60_000 }, from).is_some()
+    record.lock().unwrap().seen(&key, window, window.from).is_some()
 }
 
 /// A recording sequencer listing `genesis` on `clock`, running: where to send it requests, and listings.
