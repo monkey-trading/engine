@@ -6,7 +6,7 @@
 //! `MarkFold::stage`. The marks task later seeds them with the rest of the member's history. The first answer after
 //! the member's start therefore already holds the depth that the operator it succeeds served.
 //!
-//! This module does not write the cache. The marks task seeds the staged rows once the member's node starts.
+//! This module does not write the cache. `marks::run` seeds the staged rows once the member's node starts.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;

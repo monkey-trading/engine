@@ -25,7 +25,8 @@
 //! anchors the index. A host that deletes, reorders or rolls back the cache while the node runs is therefore rejected
 //! at serve time. The read over the broken span fails before anything is signed.
 //!
-//! This module does not sign the history that the node serves. The API signs each answer at `/v1/markets/{id}/marks`.
+//! This module does not sign the history that the node serves. `api::signing` signs each answer at
+//! `/v1/markets/{id}/marks`.
 
 mod backfill;
 pub(crate) mod fold;

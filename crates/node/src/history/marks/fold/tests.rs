@@ -1,5 +1,5 @@
-//! These tests check that the fold stores each resolution for its own retention, as the cache does. They also check
-//! that the fold combines a bucket's marks in the same way as the cache merges samples.
+//! These tests check that the fold stores each resolution for its own retention, in the same way as the cache. They
+//! also check that the fold combines a bucket's marks in the same way as the cache merges samples.
 
 use super::*;
 

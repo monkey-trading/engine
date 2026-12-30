@@ -134,8 +134,8 @@ fn rewrite(index: &mut Index, changes: Vec<(Vec<u8>, Option<Vec<u8>>)>) {
     index.head.root = root;
 }
 
-/// Returns an index holding one account's six deposits, one a command, so each rank is known for a test that
-/// injects a fault.
+/// Returns an index that holds six deposits of one account, each in a command of its own. Each rank is therefore known
+/// to a test that injects a fault.
 fn ranked_fixture(name: &str) -> (Index, PathBuf) {
     let (mut index, path) = fixture(name, 1_000);
     for seq in 0..6 {

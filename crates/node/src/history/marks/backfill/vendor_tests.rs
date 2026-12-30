@@ -229,8 +229,9 @@ async fn an_answer_with_no_bars_fails_the_market() {
     assert!(format!("{err:#}").contains("returned no bars"), "{err:#}");
 }
 
-/// The requests wait out the plan's rate. At 600 a minute, the paged requests, of which there are at least four, take
-/// at least 100 ms each after the first.
+/// The requests wait out the plan's rate. At 600 a minute, the starts of two requests are at least 100 ms apart. The
+/// paged requests, of which there are at least four, therefore take at least 100 ms for each request after the first,
+/// in total.
 #[tokio::test]
 async fn requests_are_paced_to_the_plans_rate() {
     let (seen, base) = (Seen::default(), Arc::new(Mutex::new(String::new())));

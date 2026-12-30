@@ -5,7 +5,8 @@
 //! fingerprint, and the generation is exposed only when the two agree. The catalog's descriptors separately bind
 //! the raw bytes of the segments, including the prefix of the active file.
 //!
-//! This module does not replay the log. Recovery's read-only pass and the rebuild's writing pass replay it.
+//! This module does not replay the log. `sequencer::snapshots::paired_recovery` runs the read-only pass, and
+//! `sequencer::history_rebuild` runs the writing pass.
 
 use anyhow::{Context, ensure};
 use serde::Serialize;

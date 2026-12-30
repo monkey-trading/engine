@@ -9,7 +9,7 @@
 //! list. Rank keys include the generation, which is unique across the tree. A list that empties and is created
 //! again therefore never reuses the keys of its earlier ranks.
 //!
-//! The expiry queue holds one item (`Queued`) for every event, in the order the index received them. Expiry removes
+//! The expiry queue holds one item (`Queued`) for every event, in the order the index added them. Expiry removes
 //! events from the front of the queue.
 //!
 //! An event's payload is its JSON, stored in chunks of `PAYLOAD_CHUNK_BYTES`. A chunk's key includes the account,

@@ -17,7 +17,8 @@
 //! Startup's validation and the reset each read the file afresh. Nothing carries a snapshot between them, because the
 //! host can rewrite the file in between.
 //!
-//! This module does not write the deleted buckets again. Recovery's replay of the log writes them again.
+//! This module does not write the deleted buckets again. `marks::Seeder` writes them from recovery's replay of the
+//! log.
 
 use std::collections::{BTreeMap, BTreeSet};
 

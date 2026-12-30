@@ -10,9 +10,9 @@
 //! two measurements. This limit is accepted because only seeded buckets carry it.
 //!
 //! The first contract holds the index from its own roll time, so nothing before that time is read. A listing that
-//! wants deeper history lists the earlier contracts, as the production genesis does.
+//! wants deeper history lists the earlier contracts, in the same way as the production genesis.
 //!
-//! This module does not fetch bars. It works on the bars that the backfill has already fetched for each contract.
+//! This module does not fetch bars. `massive` fetches each contract's bars, and `plan` passes them to this module.
 
 use engine_core::Fixed;
 use engine_core::types::Millis;

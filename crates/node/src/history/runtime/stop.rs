@@ -1,7 +1,7 @@
 //! This module stops the history owner. The owner stops on request or when its task is dropped. A drain ends the
 //! owner's input.
 //!
-//! This module does not index the commands left at a stop. The next start indexes them from the log.
+//! This module does not index the commands left at a stop. After the next start, `runtime` indexes them from the log.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,7 +26,8 @@ impl Drop for Stop {
 }
 
 impl Stopper {
-    /// Stops the owner after its current turn. `History::run` then returns without an error.
+    /// Stops the owner at its next check, which falls between two inputs or two updates. `History::run` then returns
+    /// without an error.
     pub(crate) fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
         let _ = self.input.try_send(Input::Stop);

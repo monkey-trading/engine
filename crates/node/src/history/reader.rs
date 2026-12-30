@@ -24,7 +24,7 @@ use crate::history::derived::{DerivedRows, RowsStore};
 use crate::history::{Page, PageQuery, store};
 use crate::snapshot::head::StoreId;
 
-/// The number of pages read at once, 16, each on a blocking thread. The value matches the legacy reader's limit for
+/// The most pages read at once, 16, each on a blocking thread. The value matches the legacy reader's limit for
 /// the node.
 const MAX_READS: usize = 16;
 

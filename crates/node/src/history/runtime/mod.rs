@@ -79,8 +79,9 @@ pub(crate) enum Input {
     Pause(std::sync::mpsc::Receiver<()>),
 }
 
-/// A handle that asks the history owner to stop at the end of its current turn, not in the middle of a
-/// transaction. The commands that the owner has not indexed are indexed from the log after the next start.
+/// A handle that asks the history owner to stop at its next check, never in the middle of a transaction. The owner
+/// checks between two inputs and between two updates, so it can stop part way through a turn. The commands that the
+/// owner has not indexed are indexed from the log after the next start.
 #[derive(Clone)]
 pub(crate) struct Stopper {
     input: mpsc::Sender<Input>,

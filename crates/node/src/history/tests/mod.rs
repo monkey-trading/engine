@@ -430,7 +430,7 @@ fn sample_log() -> Vec<Arc<StreamMsg>> {
     ]
 }
 
-/// Returns a reader of an index that has received `sample_log`.
+/// Returns a reader of an index that holds `sample_log`.
 fn sample_index(name: &str) -> Reader {
     let path = file(&index_dir(name));
     Writer::open(&path, ms(RETENTION)).unwrap().0.write(&sample_log()).unwrap();

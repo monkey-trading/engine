@@ -4,7 +4,7 @@
 //! A capture is normally completed when the owner reaches its checkpoint. When the owner is behind its input, the
 //! capture is completed before its checkpoint instead.
 //!
-//! This module does not collect what a capture holds. The sequencer collects it at the checkpoint.
+//! This module does not collect what a capture holds. `sequencer::snapshots` collects it at the checkpoint.
 
 use std::fmt::Display;
 

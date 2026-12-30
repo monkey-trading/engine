@@ -189,8 +189,8 @@ pub async fn seed_market(
     Ok(seeded)
 }
 
-/// Fetches every backfillable resolution of `market` whole, as `seed_market` does into an empty cache, but writes
-/// nothing.
+/// Fetches every backfillable resolution of `market` whole, in the same way as `seed_market` fetches it for an empty
+/// cache, but writes nothing.
 /// Error cases:
 /// - a page fetch fails
 #[cfg(test)]
@@ -275,8 +275,8 @@ async fn fetch_rows(
             });
         }
         tokio::time::sleep(PAGE_PACE).await;
-        // Service the live samples between pages too, as the run loop does. This call also covers the last page of a
-        // resolution and the pause itself.
+        // Service the live samples between pages too, in the same way as the run loop. This call also covers the last
+        // page of a resolution and the pause itself.
         between()?;
     }
     Ok(rows)

@@ -103,8 +103,8 @@ async fn a_frozen_copy_with_a_row_deleted_or_restored_is_refused() {
 
 /// A frozen copy imports on the root that the freeze found into a cache under another marks key, as after a start
 /// under freshly sealed keys. The import tags its rows under a run nonce that it drew. The imported cache then goes on
-/// accepting marks as the source cache does, and serves its rows again when its file is reopened under the stored
-/// nonce. Anchors that have no `root` field decode with no root. Such anchors accept the copy only under the key that
+/// accepting marks in the same way as the source cache, and serves its rows again when its file is reopened under the
+/// stored nonce. Anchors that have no `root` field decode with no root. Such anchors accept the copy only under the key that
 /// wrote it.
 #[tokio::test]
 async fn a_frozen_copy_imports_under_another_key_on_its_root() {
@@ -126,7 +126,7 @@ async fn a_frozen_copy_imports_under_another_key_on_its_root() {
     assert_eq!(every_page(&imported).await, every_page(&store).await, "the import goes on as the cache does");
 
     // A restart reads the nonce that the import stored and derives its key from it. Every imported and later row must
-    // therefore carry that nonce.
+    // therefore authenticate under the key derived from that nonce.
     let (stored, path) = (nonce(&imported), imported.path().to_owned());
     drop(imported);
     let reopened = Store::open(&path, Retentions::defaults(), [0x24; 32]).unwrap();

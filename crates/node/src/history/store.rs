@@ -74,7 +74,7 @@ const WRITE_ATTEMPT: Duration = Duration::from_millis(250);
 /// How long a write keeps retrying its start while another connection holds the write lock, 300 s. After that, the
 /// write fails and the history owner stops.
 const WRITE_WAIT: Duration = Duration::from_secs(300);
-/// The number of pages read at once, 16, each on its own connection.
+/// The most pages read at once, 16, each on its own connection.
 const MAX_READS: usize = 16;
 
 /// Returns whether SQLite gave up waiting for a lock that another connection holds.

@@ -22,7 +22,7 @@
 //! (`Deriver::observe_terms` reads the log from the last verified command). The host can still roll the file back
 //! to an earlier prefix of itself, which only loses the tail in the same way.
 //!
-//! This module does not settle strikes. The engine settles them and drops their markets.
+//! This module does not settle strikes. `engine_core::binary` settles them and drops their markets.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};

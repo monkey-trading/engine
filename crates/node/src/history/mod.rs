@@ -212,8 +212,8 @@ impl History {
         }
     }
 
-    /// Returns a handle that stops the authenticated owner between two of its turns. Returns `None` for the legacy
-    /// index, which has no such handle.
+    /// Returns a handle that stops the authenticated owner at its next check, which falls between two inputs or two
+    /// updates. Returns `None` for the legacy index, which has no such handle.
     pub(crate) fn stopper(&self) -> Option<runtime::Stopper> {
         match &self.backend {
             Backend::Legacy(_) => None,
