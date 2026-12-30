@@ -8,7 +8,7 @@ use anyhow::Context;
 
 use super::LAND_WAIT;
 use crate::custody::{BlockRef, WatchReader};
-use crate::dispute::chain::{Reads, Sends};
+use crate::dispute::chain::{Due, Reads, Sends};
 use crate::watch::Watcher;
 use crate::watch::availability::Account;
 use crate::watch::availability::chain::AvailabilityChain;
@@ -52,7 +52,8 @@ impl Sends for Signed<'_> {
         self.account.address
     }
 
-    async fn send(&self, to: Address, data: Vec<u8>) -> anyhow::Result<u64> {
+    /// The watcher sends one move at a time, each as its poll reaches it, so a deadline orders nothing here.
+    async fn send(&self, to: Address, data: Vec<u8>, _: Due) -> anyhow::Result<u64> {
         use crate::watch::availability::{Failed, call_counted};
         use std::sync::atomic::Ordering;
         let earlier = (self.at, self.sent.load(Ordering::Relaxed));

@@ -80,7 +80,7 @@ impl Reads for Sessions {
 }
 
 async fn next_at(sessions: &Sessions, opens: bool) -> Next {
-    next(sessions, (PROOFS, SESSION_TIME), (GAME, STATEMENT), opens).await.unwrap()
+    next(sessions, (PROOFS, SESSION_TIME), (GAME, STATEMENT), opens).await.unwrap().0
 }
 
 fn verify(session: u64) -> Next {
@@ -123,6 +123,16 @@ async fn the_first_live_session_decides_once_verified() {
 async fn a_session_past_its_time_is_passed_over() {
     let sessions = Sessions::of(900 + SESSION_TIME, &[900, 950], &[1, 2]);
     assert_eq!(next_at(&sessions, true).await, Next::Decide(U256::from(2)), "the first session's time has passed");
+}
+
+/// A verification or decision is due when its own session ends, which an older session's does before a newer's.
+#[tokio::test]
+async fn a_moves_deadline_is_its_sessions_end() {
+    let next = |sessions: Sessions| async move {
+        next(&sessions, (PROOFS, SESSION_TIME), (GAME, STATEMENT), true).await.unwrap()
+    };
+    assert_eq!(next(Sessions::of(1_000, &[900, 950], &[])).await, (verify(1), 900 + SESSION_TIME));
+    assert_eq!(next(Sessions::of(1_000, &[950], &[1])).await, (Next::Decide(U256::from(1)), 950 + SESSION_TIME));
 }
 
 #[tokio::test]

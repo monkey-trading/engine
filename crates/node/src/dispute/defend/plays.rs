@@ -3,60 +3,32 @@
 //! another replays or a send lands plays at once, and no game waits behind the poll's sends. A task pins its block with
 //! a reader of its own, so tasks wait for no one's read session; as many run at once as there are readers, the openings
 //! first, then the games waiting longest, so more games than readers each get their turn. Their sends go from the one
-//! relayer one at a time (`OneAtATime`), each as its task is ready.
+//! relayer in deadline order, each waiting to land while the next is sent (`DeadlineSends`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use alloy::primitives::{Address, U256};
-use alloy::rpc::types::{Filter, Log};
+use alloy::primitives::U256;
 use alloy::sol_types::SolCall;
 use anyhow::{Context, ensure};
 use tokio::task::{Id, JoinSet};
 use tracing::{error, info};
 
-use crate::dispute::chain::{Reads, Sends};
+use crate::dispute::chain::{Due, Reads, Sends, Submits};
 use crate::dispute::claims::LogClaims;
 use crate::dispute::contract::{SLOTS, defendReservedCall, reservedDigestCall};
+use crate::dispute::defend::DeadlineSends;
 use crate::dispute::play::{Deployment, Played, Side};
 use crate::dispute::prove::Prover;
 use crate::standby_key::chain::StandbyChain;
 use crate::tee::EnclaveKey;
-
-/// One account's sends, made one at a time for the games it plays side by side, as one account's nonces need.
-pub(crate) struct OneAtATime<S> {
-    pub(super) sends: S,
-    turn: tokio::sync::Mutex<()>,
-}
-
-impl<S> OneAtATime<S> {
-    /// Sends through `sends`, one at a time.
-    pub(crate) fn new(sends: S) -> Self {
-        Self { sends, turn: tokio::sync::Mutex::new(()) }
-    }
-}
-
-impl<S: Sends> Sends for OneAtATime<S> {
-    fn sender(&self) -> Address {
-        self.sends.sender()
-    }
-
-    async fn send(&self, to: Address, data: Vec<u8>) -> anyhow::Result<u64> {
-        let _turn = self.turn.lock().await;
-        self.sends.send(to, data).await
-    }
-
-    async fn logs(&self, filter: Filter) -> anyhow::Result<Vec<Log>> {
-        self.sends.logs(filter).await
-    }
-}
 
 /// What a play needs, shared with every play.
 pub(crate) struct Shared<S> {
     pub deployment: Deployment,
     pub claims: Arc<LogClaims>,
     pub prover: Option<Arc<Prover>>,
-    pub sends: Arc<OneAtATime<S>>,
+    pub sends: Arc<DeadlineSends<S>>,
 }
 
 impl<S> Shared<S> {
@@ -111,7 +83,7 @@ impl<C: StandbyChain + Send + 'static> Plays<C> {
     /// Starts the plays of `games`, each a challenge with the block its reserved game's last move landed in, while a
     /// reader is free: those never started first, then those whose last play started earliest, so every game waiting
     /// gets a turn however many there are.
-    pub(crate) fn start_fairly<S: Sends + 'static>(&mut self, mut games: Vec<(u64, Option<u64>)>, shared: &Shared<S>)
+    pub(crate) fn start_fairly<S: Submits + 'static>(&mut self, mut games: Vec<(u64, Option<u64>)>, shared: &Shared<S>)
     where
         for<'a> C::Block<'a>: Send,
     {
@@ -154,7 +126,7 @@ impl<C: StandbyChain + Send + 'static> Plays<C> {
 
     /// Starts challenge `id`'s reserved game's play, `landed` the block its last move landed in, unless work on it is in
     /// flight or no reader is free, when a later poll starts it; whether it started.
-    pub(crate) fn start<S: Sends + 'static>(&mut self, id: u64, landed: Option<u64>, shared: &Shared<S>) -> bool
+    pub(crate) fn start<S: Submits + 'static>(&mut self, id: u64, landed: Option<u64>, shared: &Shared<S>) -> bool
     where
         for<'a> C::Block<'a>: Send,
     {
@@ -171,11 +143,11 @@ impl<C: StandbyChain + Send + 'static> Plays<C> {
         })
     }
 
-    /// Starts the opening of challenge `id`'s reserved defence under `key`, and its play once it opened, unless work on
-    /// it is in flight or no reader is free; whether it started.
-    pub(crate) fn start_opening<S: Sends + 'static>(
+    /// Starts the opening of challenge `id`'s reserved defence under `key`, due by `due`. Its play starts once it opened.
+    /// Nothing starts while work on it is in flight or no reader is free. Returns whether it started.
+    pub(crate) fn start_opening<S: Submits + 'static>(
         &mut self,
-        id: u64,
+        (id, due): (u64, Due),
         key: Arc<EnclaveKey>,
         shared: &Shared<S>,
     ) -> bool
@@ -185,7 +157,7 @@ impl<C: StandbyChain + Send + 'static> Plays<C> {
         let game = id * SLOTS;
         let shared = shared.clone();
         self.launch(id, move |reader: C| async move {
-            let opened = async { open_reserved(&shared, &reader.latest().await?, &key, id).await }.await;
+            let opened = async { open_reserved(&shared, &reader.latest().await?, &key, (id, due)).await }.await;
             // The game is read afresh once it opened, as a play of it reads it; the opening is no move of the game.
             let mut landed = BTreeMap::new();
             let played = match &opened {
@@ -202,7 +174,7 @@ impl<C: StandbyChain + Send + 'static> Plays<C> {
 
     /// Starts the settling pass over `open`, the open challenges, each closed or settled once it can be, unless one is in
     /// flight or no reader is free; whether it started.
-    pub(crate) fn start_settling<S: Sends + 'static>(&mut self, open: Vec<u64>, shared: &Shared<S>) -> bool
+    pub(crate) fn start_settling<S: Submits + 'static>(&mut self, open: Vec<u64>, shared: &Shared<S>) -> bool
     where
         for<'a> C::Block<'a>: Send,
     {
@@ -255,15 +227,16 @@ impl<C: StandbyChain + Send + 'static> Plays<C> {
     }
 }
 
-/// Opens challenge `id`'s reserved defence, its slot empty, from the relayer under `key`, which posts no bond: the block
-/// the defence landed in. The key signs only the digest the node's own terms give, which the game's must match.
+/// Opens challenge `id`'s reserved defence from the relayer under `key`, while its slot is empty. The reserved defence
+/// posts no bond. It must land by `due`, the end of the challenge's first move's time. Returns the block the defence
+/// landed in. The key signs only the digest the node's own terms give, which the game's must match.
 /// Error cases:
 /// - a read fails, the game's digest is another, the key cannot sign, or the send fails or is refused
-pub(crate) async fn open_reserved<S: Sends>(
+pub(crate) async fn open_reserved<S: Submits>(
     shared: &Shared<S>,
     block: &impl Reads,
     key: &EnclaveKey,
-    id: u64,
+    (id, due): (u64, Due),
 ) -> anyhow::Result<u64> {
     let game = shared.deployment.game;
     let relayer = shared.sends.sender();
@@ -275,7 +248,7 @@ pub(crate) async fn open_reserved<S: Sends>(
     let pq = engine_wire::decode_pq_signature(&signed.pq).context("the ML-DSA half")?;
     let call = defendReservedCall { id: U256::from(id), signature, pqSignature: pq.into() };
     // A send returns once its transaction landed and succeeded, which opened the slot for the relayer.
-    let landed = shared.sends.send(game, call.abi_encode()).await.context("opening the reserved defence")?;
+    let landed = shared.sends.send(game, call.abi_encode(), due).await.context("opening the reserved defence")?;
     info!(challenge = id, "opened the reserved defence");
     Ok(landed)
 }

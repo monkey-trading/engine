@@ -3,18 +3,16 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use alloy::primitives::{Address, B256, Bytes, U256};
-use alloy::rpc::types::{Filter, Log};
 use alloy::sol_types::{SolCall, SolValue};
-use anyhow::{bail, ensure};
+use anyhow::bail;
 
 use super::{Defender, reserved_digest};
 use crate::checkpoints::store::checkpointAtCall;
 use crate::dispute::alerts::LOST_REACH;
-use crate::dispute::chain::Sends;
 use crate::dispute::claims::LogClaims;
 use crate::dispute::contract::{
-    ChallengeState, GameHead, GameTail, OPEN, challengeCountCall, challengeOfCall, checkpointSignerCall, closeCall,
-    defendReservedCall, gameAtCall, reservedDigestCall, signerAtEpochCall, signerEpochCall, stage, timeoutCall,
+    ChallengeState, GameHead, GameTail, OPEN, challengeCountCall, challengeOfCall, checkpointSignerCall, gameAtCall,
+    reservedDigestCall, signerAtEpochCall, signerEpochCall, stage,
 };
 use crate::dispute::play::Deployment;
 use crate::standby_key::chain::{AgreedBlock, StandbyChain};
@@ -63,6 +61,8 @@ struct Game {
     current: (u64, Address),
     /// Whether another dispute struck the challenged checkpoint, which the store then reads as never posted.
     struck: bool,
+    /// When each challenge opened, by id, where not at 1,000.
+    opened: std::collections::BTreeMap<u64, u64>,
 }
 
 /// The game every reader reads.
@@ -141,7 +141,10 @@ impl AgreedBlock for Block<'_> {
                     bail!("the challenge read failed");
                 }
                 let status = if self.final_block { game.final_status.unwrap_or(game.status) } else { game.status };
-                ChallengeState { status, seq: 9, epoch: 2, openedAt: 1_000, live: 1, ..Default::default() }.abi_encode()
+                let id = u64::try_from(challengeOfCall::abi_decode(&data)?.id)?;
+                let opened_at = game.opened.get(&id).copied().unwrap_or(1_000);
+                ChallengeState { status, seq: 9, epoch: 2, openedAt: opened_at, live: 1, ..Default::default() }
+                    .abi_encode()
             }
             // A struck checkpoint's every field reads zero.
             checkpointAtCall::SELECTOR if game.struck => vec![0; 13 * 32],
@@ -164,51 +167,6 @@ impl AgreedBlock for Block<'_> {
     }
 }
 
-/// The relayer's sends, refused while `refusing`; a reserved defence that lands takes the slot, in the block after the
-/// latest. Each send takes a moment, and two at once fail the test: one account sends one at a time. The games each
-/// timeout names, in order.
-struct Relayer {
-    chain: Arc<Chain>,
-    refusing: Mutex<bool>,
-    sent: Mutex<u32>,
-    sending: AtomicBool,
-    timeouts: Mutex<Vec<u64>>,
-    /// The challenges closed.
-    closes: Mutex<Vec<u64>>,
-    /// Notified at each timeout sent.
-    moved: tokio::sync::Notify,
-}
-
-impl Sends for Relayer {
-    fn sender(&self) -> Address {
-        RELAYER
-    }
-
-    async fn send(&self, _: Address, data: Vec<u8>) -> anyhow::Result<u64> {
-        assert!(!self.sending.swap(true, Ordering::SeqCst), "two sends at once from one relayer");
-        tokio::time::sleep(Duration::from_millis(5)).await;
-        self.sending.store(false, Ordering::SeqCst);
-        ensure!(!*self.refusing.lock().unwrap(), "the move's transaction 0x01 reverted");
-        if data[..4] == timeoutCall::SELECTOR {
-            self.timeouts.lock().unwrap().push(u64::try_from(timeoutCall::abi_decode(&data)?.game)?);
-            self.moved.notify_one();
-        }
-        if data[..4] == closeCall::SELECTOR {
-            self.closes.lock().unwrap().push(u64::try_from(closeCall::abi_decode(&data)?.id)?);
-        }
-        let mut game = self.chain.0.lock().unwrap();
-        if data[..4] == defendReservedCall::SELECTOR {
-            *self.sent.lock().unwrap() += 1;
-            game.head.defender = RELAYER;
-        }
-        Ok(game.number + 1)
-    }
-
-    async fn logs(&self, _: Filter) -> anyhow::Result<Vec<Log>> {
-        Ok(Vec::new())
-    }
-}
-
 /// The chain as one reader reads it: the defender's poll and each of its plays reads with a reader of its own.
 impl StandbyChain for Reader {
     type Block<'a> = Block<'a>;
@@ -224,6 +182,15 @@ impl StandbyChain for Reader {
 
 /// A defender of one challenge of a checkpoint its key signed, holding the key in the slot it returns.
 fn defender(failing_reads: u32, refusing: bool) -> (Defender<Reader, Relayer>, Arc<Chain>, KeySlot) {
+    defender_reading(failing_reads, refusing, 4)
+}
+
+/// `defender`, with `readers` readers for its plays.
+fn defender_reading(
+    failing_reads: u32,
+    refusing: bool,
+    readers: usize,
+) -> (Defender<Reader, Relayer>, Arc<Chain>, KeySlot) {
     let key = Arc::new(EnclaveKey::generate());
     let signer = Address::from(key.address());
     let head = GameHead::default();
@@ -245,14 +212,13 @@ fn defender(failing_reads: u32, refusing: bool) -> (Defender<Reader, Relayer>, A
         slow,
         current: (2, signer),
         struck,
+        opened: Default::default(),
     };
     let chain = Arc::new(Chain(Mutex::new(game)));
-    let (sent, sending, timeouts, closes) = (Mutex::new(0), AtomicBool::new(false), Mutex::default(), Mutex::default());
-    let (refusing, moved) = (Mutex::new(refusing), tokio::sync::Notify::new());
-    let relayer = Relayer { chain: chain.clone(), refusing, sent, sending, timeouts, closes, moved };
+    let relayer = Relayer::new(&chain, refusing);
     let claims = LogClaims::new(std::path::Path::new("/nonexistent"));
     let (slot, held) = tokio::sync::watch::channel(Some(key));
-    let readers = (0..4).map(|_| Reader::new(&chain, true)).collect();
+    let readers = (0..readers).map(|_| Reader::new(&chain, true)).collect();
     let defender =
         Defender::new((Reader::new(&chain, false), readers), relayer, DEPLOYMENT, held, claims, (None, Duration::ZERO));
     (defender, chain, slot)
@@ -493,3 +459,5 @@ fn lose(chain: &Chain) {
 }
 
 mod plays;
+mod relayer;
+use relayer::Relayer;

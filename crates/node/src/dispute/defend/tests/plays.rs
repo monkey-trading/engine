@@ -55,9 +55,9 @@ async fn each_defence_plays_as_a_task_of_its_own() {
 }
 
 /// Four challenges' defences, playing side by side beside the settling pass, each send their move, and the relayer's
-/// sends never overlap: three of the four readers play at the first poll, the fourth game at the next.
+/// submissions never overlap: three of the four readers play at the first poll, the fourth game at the next.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn four_concurrent_defences_each_move_and_send_one_at_a_time() {
+async fn four_concurrent_defences_each_move_and_submit_one_at_a_time() {
     let (mut defender, chain, _key) = defender(0, false);
     late_challengers(&chain, 4);
     for _ in 0..2 {
@@ -225,4 +225,49 @@ async fn reserved_slots_past_the_first_move_take_no_reader() {
     assert_eq!(*relayer.sent.lock().unwrap(), 0, "no defence opened past the first move's time");
     assert_eq!(*relayer.closes.lock().unwrap(), [1, 2, 3, 4, 5], "every challenge closed");
     assert!(relayer.timeouts.lock().unwrap().contains(&8), "and the held game played");
+}
+
+/// Sixteen challenges at once, on a chain that lands each transaction two minutes after it is sent. One poll opens every
+/// reserved defence. Each is submitted in turn, and all land together rather than one after another.
+#[tokio::test(start_paused = true)]
+async fn sixteen_reserved_defences_land_together_on_a_slow_chain() {
+    let (mut defender, chain, _key) = super::defender_reading(0, false, 16);
+    chain.0.lock().unwrap().count = 16;
+    *defender.shared.sends.sends.lands_after.lock().unwrap() = Duration::from_secs(120);
+    let start = tokio::time::Instant::now();
+    poll(&mut defender).await;
+    assert_eq!(*defender.shared.sends.sends.sent.lock().unwrap(), 16, "every reserved defence opened");
+    let took = start.elapsed();
+    assert!(took < Duration::from_secs(180), "in about the time one transaction takes: {took:?}");
+}
+
+/// Challenges opened at different times. Once a first opening submits, the openings waiting go earliest deadline first.
+/// Each challenge's deadline is the end of its first move's time.
+#[tokio::test(start_paused = true)]
+async fn openings_waiting_to_submit_go_earliest_deadline_first() {
+    let (mut defender, chain, _key) = super::defender_reading(0, false, 4);
+    {
+        let mut game = chain.0.lock().unwrap();
+        game.count = 4;
+        // Deadlines 1,600, 1,500, 1,560 and 1,520: opened at 1,000, 900, 960 and 920, each with 600 seconds to move.
+        game.opened = [(2, 900), (3, 960), (4, 920)].into();
+    }
+    let sends = defender.shared.sends.clone();
+    sends.sends.hold.store(true, std::sync::atomic::Ordering::SeqCst);
+    defender.poll().await.unwrap();
+    // On paused time the sleep ends only once every opening's task is idle: each waits for its turn behind the first,
+    // which waits for its permit.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    sends.sends.held.add_permits(4);
+    defender.settle_plays().await;
+    let openings = sends.sends.openings.lock().unwrap().clone();
+    assert_eq!(openings.len(), 4, "every reserved defence opened");
+    let deadline = |id: u64| match id {
+        2 => 1_500,
+        4 => 1_520,
+        3 => 1_560,
+        _ => 1_600,
+    };
+    let after_first: Vec<u64> = openings[1..].iter().map(|id| deadline(*id)).collect();
+    assert!(after_first.is_sorted(), "after the first, earliest deadline first: {openings:?}");
 }

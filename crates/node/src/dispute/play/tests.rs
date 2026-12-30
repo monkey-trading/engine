@@ -6,10 +6,10 @@ use alloy::sol_types::{SolCall, SolValue};
 use anyhow::bail;
 use engine_core::machine::InputCommitment;
 
-use super::{Deployment, Proving, Side, names_input, proving};
-use crate::dispute::chain::{Reads, Sends};
+use super::{Deployment, Proving, Side, names_input, proof_window, proving};
+use crate::dispute::chain::{Due, Reads, Sends, WHENEVER};
 use crate::dispute::claims::LogClaims;
-use crate::dispute::contract::{ChallengeState, GameClaim, GameState, StepStatement};
+use crate::dispute::contract::{ChallengeState, GameClaim, GameHead, GameState, StepStatement, stage};
 use crate::log::{self, LogEntry};
 
 const DEPLOYMENT: Deployment = Deployment {
@@ -26,12 +26,19 @@ const DEPLOYMENT: Deployment = Deployment {
 #[test]
 fn a_side_proves_past_the_proof_window_until_every_session_could_have_decided() {
     let from = 10_000;
-    assert_eq!(proving(&DEPLOYMENT, from, from), Proving::Prove { opens: true });
-    assert_eq!(proving(&DEPLOYMENT, from, from + 3_599), Proving::Prove { opens: true });
+    // Proving opened at `provingFrom`, whatever the lists' deadline was.
+    let head = GameHead { stage: stage::PROVING, provingFrom: from, due: 1, ..Default::default() };
+    let end = proof_window(&DEPLOYMENT, &GameState { head, ..Default::default() });
+    assert_eq!(end, from + 3_600, "the window from proving's opening");
+    assert_eq!(proving(&DEPLOYMENT, end, from), Proving::Prove { opens: true });
+    assert_eq!(proving(&DEPLOYMENT, end, from + 3_599), Proving::Prove { opens: true });
     // A session opened at the window's last second decides until a session's time past the window.
-    assert_eq!(proving(&DEPLOYMENT, from, from + 3_600), Proving::Prove { opens: false });
-    assert_eq!(proving(&DEPLOYMENT, from, from + 5_399), Proving::Prove { opens: false });
-    assert_eq!(proving(&DEPLOYMENT, from, from + 5_400), Proving::Timeout);
+    assert_eq!(proving(&DEPLOYMENT, end, from + 3_600), Proving::Prove { opens: false });
+    assert_eq!(proving(&DEPLOYMENT, end, from + 5_399), Proving::Prove { opens: false });
+    assert_eq!(proving(&DEPLOYMENT, end, from + 5_400), Proving::Timeout);
+    // A game still at its lists opens its proving at the lists' deadline.
+    let head = GameHead { stage: stage::LISTS, due: from + 7, provingFrom: 1, ..Default::default() };
+    assert_eq!(proof_window(&DEPLOYMENT, &GameState { head, ..Default::default() }), from + 7 + 3_600);
 }
 
 #[test]
@@ -72,7 +79,7 @@ impl Sends for Unread {
         Address::ZERO
     }
 
-    async fn send(&self, _: Address, _: Vec<u8>) -> anyhow::Result<u64> {
+    async fn send(&self, _: Address, _: Vec<u8>, _: Due) -> anyhow::Result<u64> {
         bail!("the statement sends nothing")
     }
 
@@ -150,11 +157,11 @@ enum Record {
 }
 
 /// A challenge of checkpoint 9 with a game still playing, the store's record at its seq, its games by slot, none where
-/// none is given, and the calls the side sends.
+/// none is given, and the calls the side sends, each with its deadline.
 struct Struck {
     record: Record,
     games: Vec<crate::dispute::contract::GameHead>,
-    sent: std::sync::Mutex<Vec<Vec<u8>>>,
+    sent: std::sync::Mutex<Vec<(Vec<u8>, Due)>>,
 }
 
 impl Reads for Struck {
@@ -220,8 +227,8 @@ impl Sends for Struck {
         Address::repeat_byte(0x99)
     }
 
-    async fn send(&self, _: Address, data: Vec<u8>) -> anyhow::Result<u64> {
-        self.sent.lock().unwrap().push(data);
+    async fn send(&self, _: Address, data: Vec<u8>, due: Due) -> anyhow::Result<u64> {
+        self.sent.lock().unwrap().push((data, due));
         Ok(2)
     }
 
@@ -245,7 +252,8 @@ async fn a_challenge_whose_checkpoint_was_struck_is_closed_while_its_games_play(
         assert_eq!(side.settle(&gone, &gone, 3).await.unwrap(), super::Played::Moved("close", 2));
         let sent = gone.sent.lock().unwrap().clone();
         assert_eq!(sent.len(), 1, "one call");
-        assert_eq!(closeCall::abi_decode(&sent[0]).unwrap().id, alloy::primitives::U256::from(3));
+        assert_eq!(closeCall::abi_decode(&sent[0].0).unwrap().id, alloy::primitives::U256::from(3));
+        assert_eq!(sent[0].1, WHENEVER, "a close anyone may send at any time");
     }
 }
 
@@ -269,11 +277,25 @@ async fn a_side_times_out_a_game_its_party_abandoned_while_the_challenge_plays()
     assert_eq!(side.settle(&abandoned, &abandoned, 3).await.unwrap(), super::Played::Moved("timeout", 2));
     let sent = abandoned.sent.lock().unwrap().clone();
     assert_eq!(sent.len(), 1, "one call");
-    assert_eq!(timeoutCall::abi_decode(&sent[0]).unwrap().game, U256::from(14), "the abandoned game timed out");
+    assert_eq!(timeoutCall::abi_decode(&sent[0].0).unwrap().game, U256::from(14), "the abandoned game timed out");
+    assert_eq!(sent[0].1, WHENEVER, "a timeout anyone may send at any time");
     // A stranger's game suspended for a publication is resumed, which plays it on or ends it.
     let games = vec![playing(0x99, 10), GameHead { suspended: true, ..playing(0x77, 2_000) }];
     let suspended = Struck { record: Record::Standing, games, sent: Default::default() };
     assert_eq!(side.settle(&suspended, &suspended, 3).await.unwrap(), super::Played::Moved("resume", 2));
     let sent = suspended.sent.lock().unwrap().clone();
-    assert_eq!(resumeCall::abi_decode(&sent[0]).unwrap().game, U256::from(13), "the suspended game resumed");
+    assert_eq!(resumeCall::abi_decode(&sent[0].0).unwrap().game, U256::from(13), "the suspended game resumed");
+    assert_eq!(sent[0].1, 1_000, "due at once, as the game's clock already runs");
+}
+
+/// A move only this side may make goes by the deadline its caller names, the game's for the move.
+#[tokio::test]
+async fn a_sides_own_move_carries_its_deadline() {
+    use crate::dispute::contract::listCall;
+    let claims = LogClaims::new(std::path::Path::new("/nonexistent"));
+    let side = Side { deployment: DEPLOYMENT, claims: &claims, prover: None, publishes: false };
+    let fake = Struck { record: Record::Standing, games: Vec::new(), sent: Default::default() };
+    let call = listCall { game: alloy::primitives::U256::from(4), entries: Default::default() };
+    assert_eq!(side.own((&fake, 1_234), "list", call).await.unwrap(), super::Played::Moved("list", 2));
+    assert_eq!(fake.sent.lock().unwrap()[0].1, 1_234);
 }

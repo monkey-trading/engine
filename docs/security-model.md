@@ -3539,6 +3539,14 @@ each defence, however many challenges come at once. It opens each defence, plays
 settles the challenges as tasks of their own, up to 16 at once. Openings go first. A further game
 waits for a free place, and the game that has waited longest takes it.
 
+One relayer sends every transaction of the trading server's defences. The transaction whose move is
+due soonest goes first, and each waits to land while the next is sent.
+
+Take a chain that lands a transaction two minutes after it is sent. A test against a simulated
+chain shows sixteen challenges opening their defences and sending their first moves in about four
+minutes. Those four minutes are the time of two landings, one for the defences and one for the
+first moves. The time each move takes to compute comes on top.
+
 The challenger must win every game to strike the checkpoint, and the first defence to win ends the
 challenge. The cap bounds the proofs that an honest challenger of a false root must make to four,
 one for each game. The reserved defence means that an open defender who loses on purpose cannot
@@ -3718,9 +3726,13 @@ bond is already higher, up to the escrow's cap. Challenges opened together there
   the watcher can miss its own moves.
 - Each move first checks that the copy stands at the claim the game agrees at the round's start, so
   a copy the host changed plays no move.
-- The trading server sends from one relayer, one transaction at a time, and waits up to two minutes
-  for each to land. When the chain lands its transactions slowly, a burst of challenges can hold a
-  later opening or move past its time behind the sends before it.
+- The trading server never raises a transaction's fee. A transaction that the chain keeps waiting
+  for its fee holds every later one from the relayer behind it until it lands.
+- A transaction that the chain drops holds the relayer's later transactions behind it. The trading
+  server stops waiting for it once the endpoint no longer knows it, about ten seconds on. If its move
+  is still due, the trading server sends it again at its next poll, at the dropped transaction's
+  nonce, and the transactions behind it then land. If nothing is sent at that nonce, the
+  transactions behind it wait up to six minutes, and their moves are sent again at the next poll.
 - The trading server writes a checkpoint at every interval cap only while nothing withholds its
   signature. A retired signing key, collateral that does not reconcile, or the first reconciliation
   after a restart each pass the cap. So do a crash between an instruction and its checkpoint entry
