@@ -127,12 +127,12 @@ fn ingest_rate_on_a_recorded_log() {
 /// partial update. It prints nothing and saves no head for an unfinished step or probe, and it runs no remaining
 /// probe. The `HISTORY_SCALE_PASSES` item below describes the passes.
 ///
-/// In both phases, the benchmark collects retired versions after each update whose last seq is at least 1,024 past
-/// the seq at which it last collected. Before its first collection, it counts from the first seq the run indexes.
-/// With the default updates of 512 commands, its first collection therefore comes after 1,536 commands. Each
-/// collection makes up to `HISTORY_SCALE_COLLECTION_CALLS` calls, 32 by default, which is the owner's number outside
-/// tests. A value of 0 makes no collection call, but the benchmark still times the head proof after each update that
-/// would have collected.
+/// In both phases, the benchmark collects retired versions after each update whose last seq is at least 1,024 past the
+/// seq at which it last collected. Before its first collection, it counts from the first seq the run indexes. With the
+/// default updates of 512 commands, its first collection therefore comes after 1,536 commands. Each collection makes up
+/// to `HISTORY_SCALE_COLLECTION_CALLS` calls, 32 by default, which is the owner's number outside tests. A value of 0
+/// makes no collection call, but the benchmark still times the head proof after each update at which a collection is
+/// due.
 ///
 /// These variables shape the run:
 ///
@@ -161,8 +161,8 @@ fn ingest_rate_on_a_recorded_log() {
 /// - `HISTORY_SCALE_ROLLOVER_EVERY_MS`, a day by default, is the length of a rollover period, measured on the commands'
 ///   timestamps. Each period starts at a whole multiple of it, counted from timestamp 0, so a one-day period starts at
 ///   midnight UTC. A value of 0 panics at the first command. The first period that a run reads sets the baseline, so it
-///   gets no rows. The rows go on the first command of each later period. Each step prints how many of its updates held
-///   rollover rows, and the time of the longest of those updates.
+///   gets no rows. The rows go on the first command of each later period. Each step and each probe prints how many of
+///   its updates held rollover rows, and the time of the longest of those updates.
 ///
 /// After each step and each probe, the benchmark prints:
 ///
@@ -177,7 +177,7 @@ fn ingest_rate_on_a_recorded_log() {
 /// - the longest collection call and the longest run of calls after one update, in milliseconds;
 /// - the number of rollover updates and the longest of their times, in milliseconds.
 ///
-/// A step or probe that made no collection prints 0 for these figures:
+/// A step or probe in which no collection was due prints 0 for these figures:
 ///
 /// - the retirement receipts still queued;
 /// - the head proof's time;

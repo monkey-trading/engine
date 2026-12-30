@@ -299,7 +299,9 @@ finding is fixed by class before the next round.
   to the owner. The rule also applies to a round in a reopened loop.
 - **A writing Medium is fixed in the PR at any round.** A writing Medium is a Medium that breaks
   plain-writing or readme-writing. It is fixed in the PR in every round, including round 3 and every later
-  round, and it is never filed as an issue.
+  round, and it is never filed as an issue. The one exception is a constant in a rewrite of existing comments
+  whose reason no record holds. It goes to an issue under rule 6 of
+  [code-comments](../../rules/code-comments.md#rewriting-existing-comments).
   - A comment edit in `SubAccount.sol`, `SubAccountFactory.sol`, `ExitVerifier.sol` or `StateTree.sol`
     changes a pinned code hash, so the fix moves that pin too.
   - A round can end the loop when every Medium it accepts is a writing Medium. It must accept no Critical or
