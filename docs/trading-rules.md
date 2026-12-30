@@ -864,8 +864,8 @@ checkpoint. Payments then wait until a checkpoint of the next operator key is se
 trading server signs each unpaid authorisation again.
 
 Withdrawals and USDC distributions proven against checkpoints younger than a day share a cap. It is
-a tenth of the vault's USDC in any 24 hours, counted together with the payments already made against
-young checkpoints in that time. A payment past the cap waits until its checkpoint is a
+a tenth of the sum of the vault's USDC and the payments already made against young checkpoints in
+any 24 hours. A payment past the cap waits until its checkpoint is a
 day old, and is then paid whatever its size.
 
 The payment's authorisation expires minutes after that. The authorisation was signed once the block

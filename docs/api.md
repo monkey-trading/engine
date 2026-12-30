@@ -2088,8 +2088,8 @@ pays it once the challenge window of the checkpoint it proves against has passed
 minutes at launch, counted from the checkpoint's posting.
 
 Withdrawals and distribution claims against checkpoints younger than a day share a cap. At launch
-the cap is a tenth of the vault's USDC plus the payments that already count against the cap, over a
-rolling 24 hours. Each payment counts against it for 24 to 25 hours. A payment past the cap waits until its checkpoint is a day old.
+the cap is a tenth of the sum of the vault's USDC and the payments that already count against it,
+over a rolling 24 hours. Each payment counts against it for 24 to 25 hours. A payment past the cap waits until its checkpoint is a day old.
 
 The vault rejects an early payment with `ChallengeWindowOpen(seq, payableFrom)`. It rejects a
 payment past the cap with `YoungCheckpointCapReached(seq, uncappedFrom)`. Each error names the time
@@ -2576,7 +2576,7 @@ also returns these figures from the server's periodic scans of every account:
 
 - `open_interest`, the value of every client position, long and short;
 - `open_positions`;
-- `markets`, each market's `long`, `short` and `net` client value with position counts.
+- each market's `long`, `short` and `net` client value with position counts, in `markets`.
 
 These figures come from the latest scan, which is at most `api.stats_light_interval` old, and which
 `seq` and `snapshot_ms` date. They are `null` until the first scan.
@@ -3166,7 +3166,7 @@ moved, and at most once every `api.quote_interval`, 100 milliseconds by default.
 `ask` is what a buy pays and `bid` what a sell receives, each a list of steps by size. An order
 takes the price of the first step whose `qty` is at least its own. That price is the worst of two
 things: the average price for an order of the step's whole size, and the same for each step before
-it. It therefore holds for any smaller order. There is a step at the top of each spread band that the
+it. So no smaller order pays more, but for rounding to a unit. There is a step at the top of each spread band that the
 account would reach, and a last step at the largest order that the account can open.
 
 In a knock-out market the quote is the trader's. `ask` is the price of a buy, and `bid` is the price
