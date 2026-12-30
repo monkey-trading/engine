@@ -4,9 +4,9 @@
 //! `ingest_rate_on_a_recorded_log` reads these variables:
 //!
 //! - `HISTORY_BENCH_LOG` is a log directory whose first command is seq 0.
-//! - `HISTORY_BENCH_COMMANDS` is the largest number of its commands to index, 20,000 by default. A shorter log ends
-//!   the read first. A value of 0 indexes the whole log when the log's first entry is a command. Otherwise, a value
-//!   of 0 indexes nothing.
+//! - `HISTORY_BENCH_COMMANDS` is the largest number of its commands to index, 20,000 by default. When the log holds
+//!   fewer commands, the benchmark indexes all of them. A value of 0 indexes the whole log when the log's first entry
+//!   is a command. Otherwise, a value of 0 indexes nothing.
 //! - `HISTORY_BENCH_BATCH` is the number of commands in each update, by default the history owner's
 //!   `INDEX_BATCH`. A value of 0 panics.
 //!
@@ -123,8 +123,9 @@ fn ingest_rate_on_a_recorded_log() {
 ///
 /// An update size of 0 makes each command an update of its own.
 ///
-/// The run stops when the passes run out of commands, even inside a phase. It then indexes no partial update. It
-/// prints nothing and saves no head for an unfinished step or probe, and it runs no remaining probe.
+/// The run stops, even inside a phase, once it has read every command of every pass over the log. It then indexes no
+/// partial update. It prints nothing and saves no head for an unfinished step or probe, and it runs no remaining
+/// probe. The `HISTORY_SCALE_PASSES` item below describes the passes.
 ///
 /// In both phases, the benchmark collects retired versions after each update whose last seq is at least 1,024 past
 /// the seq at which it last collected. Before its first collection, it counts from the first seq the run indexes.
@@ -136,8 +137,8 @@ fn ingest_rate_on_a_recorded_log() {
 ///
 /// - `HISTORY_SCALE_PASSES`, 1 by default, is the number of passes in the combined log, counted from seq 0. A value of
 ///   0 gives one pass. Each pass's seqs and timestamps are moved past the previous pass's, so a short recording can
-///   feed a long run. A resumed run starts at the pass that holds the store's next seq. It indexes nothing when that pass
-///   is past the last one. Every run first reads the whole log once, to count its commands and the span of their
+///   feed a long run. A resumed run starts at the pass that holds the store's next seq. It indexes nothing when that
+///   pass is past the last one. Every run first reads the whole log once, to count its commands and the span of their
 ///   timestamps.
 /// - `HISTORY_SCALE_RETENTION_MS` sets a new store's retention, by default the dev config's. An event expires once the
 ///   newest indexed timestamp is more than the retention past the event's. A value of 0 or less panics when the
@@ -175,8 +176,12 @@ fn ingest_rate_on_a_recorded_log() {
 /// - the longest collection call and the longest run of calls after one update, in milliseconds;
 /// - the number of rollover updates and the longest of their times, in milliseconds.
 ///
-/// A step or probe that made no collection prints 0 for the receipts still queued, for the head proof's time, and for
-/// the longest collection call and the longest run of calls after one update.
+/// A step or probe that made no collection prints 0 for these figures:
+///
+/// - the retirement receipts still queued;
+/// - the head proof's time;
+/// - the longest collection call;
+/// - the longest run of calls after one update.
 ///
 /// After each step and each probe, the benchmark also saves the head beside the store, at the store's path with its
 /// extension replaced by `head.json`. When `HISTORY_SCALE_BREAKDOWN` is set, the benchmark prints at the end of the run

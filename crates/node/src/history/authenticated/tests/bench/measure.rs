@@ -18,7 +18,7 @@ use crate::history::authenticated::Index;
 use crate::history::derived::Rows;
 use crate::log::{CommandEntry, LogEntry, SegmentedLog, Stop};
 
-/// A recorded log read `count` times as one longer log. `commands` is the number of commands in one read of the log.
+/// A recorded log read `count` times as one longer log. `commands` is the number of commands in one reading of the log.
 /// `span` is the time in milliseconds from the log's first timestamp to one past its last. Pass `k` adds `k` times
 /// `commands` to each seq, and `k` times `span` to each timestamp.
 pub(super) struct Passes {
@@ -72,7 +72,7 @@ pub(super) struct Written {
 }
 
 impl Passes {
-    /// Returns the log at `log`, to be read `count` times, or once when `count` is 0. One read of the log first counts
+    /// Returns the log at `log`, to be read `count` times, or once when `count` is 0. A first reading of the log counts
     /// its commands and the span of their timestamps. Panics when the log cannot be read. Also panics when the log
     /// holds no command.
     pub fn of(log: &Path, count: u64) -> Self {
@@ -110,8 +110,8 @@ impl Passes {
 }
 
 impl Rollover {
-    /// Returns `rows` synthetic rows. Row `n` belongs to account `n % 100_000`. Its market is one more than the number
-    /// of whole 100,000s in `n`.
+    /// Returns `rows` synthetic rows. Row `n` belongs to account `n % 100_000`. Row `n`'s market is one more than the
+    /// number of whole 100,000s in `n`.
     pub fn new(rows: usize) -> Self {
         let rows = (0..rows)
             .map(|n| {

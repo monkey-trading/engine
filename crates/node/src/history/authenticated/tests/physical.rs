@@ -97,7 +97,7 @@ fn unrelated_host_rewrite_cannot_be_laundered_by_a_valid_append() {
     match index.ingest(command(1, 1, Some(vec![deposit(A, 3)]))) {
         Ok(()) => {
             // Keeping the old commitment is safe, even when the forged bytes of another account are detected only
-            // later, by a read of that account.
+            // by a later page request for that account.
             assert!(index.page(query(B)).is_err());
             assert_eq!(index.page(query(A)).expect("untampered account").events[0].event, deposit(A, 3));
         }
