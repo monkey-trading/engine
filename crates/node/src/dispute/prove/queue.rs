@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use alloy::primitives::{Address, B256};
+use alloy::primitives::{Address, B256, U256};
 use futures_util::future::BoxFuture;
 use tokio::time::Instant;
 use tracing::{Instrument, error, info, info_span};
@@ -103,6 +103,8 @@ pub(crate) struct Queue {
 #[derive(Default)]
 struct Jobs {
     jobs: BTreeMap<B256, Job>,
+    /// The proofs contract's session that the side has started feeding, by the game and the statement's hash.
+    feeding: BTreeMap<(u64, B256), U256>,
     /// The waiting proofs, by their earliest open deadline, then the order they arrived in.
     waiting: BTreeSet<(u64, u64, B256)>,
     running: usize,
@@ -165,6 +167,18 @@ impl Queue {
         // being made.
         self.start();
         self.jobs.lock().expect("the queue's lock").status(hash)
+    }
+
+    /// Returns the proofs contract's session that the side has started feeding in `game` with the proof of the
+    /// statement hashing to `hash`, if any.
+    pub(crate) fn feeding(&self, game: u64, hash: B256) -> Option<U256> {
+        self.jobs.lock().expect("the queue's lock").feeding.get(&(game, hash)).copied()
+    }
+
+    /// Records that the side feeds the proofs contract's session `session` in `game` with the proof of the statement
+    /// hashing to `hash`. The record goes when the queue forgets the proof.
+    pub(crate) fn feed(&self, game: u64, hash: B256, session: U256) {
+        self.jobs.lock().expect("the queue's lock").feeding.insert((game, hash), session);
     }
 
     /// Returns the run of `proof`, whose statement hashes to `hash`, in the verifier at `verifier` for `program`. The
@@ -302,6 +316,7 @@ impl Jobs {
                 self.waiting.remove(&(first_deadline, arrived, hash));
             }
             runs.lock().expect("the runs' lock").retain(|(of, _, _), _| *of != hash);
+            self.feeding.retain(|(_, of), _| *of != hash);
         }
     }
 }
