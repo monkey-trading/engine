@@ -2937,7 +2937,7 @@ an index: load only the rule whose hint matches the current action.
   an artifact with `ENGINE_PREBUILT=1` instead of each compiling it),
   the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test-rest` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, margin discount, tier limits, volume benefits, portfolio margin, position levels, option marks, marks backfill, binary options, multi-leg orders, guaranteed stops, knock-outs, pre-open window, market cap, senior notes, trailing stops, one-cancels-other orders, spreads, hybrid TLS key exchange, daily snapshots, member snapshot start, snapshot start, disk alerts, history retention, flow report, micro-steps and activation steps, and the watcher's late start), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
   score dev scenario (`dev-toxicity`), the venue load dev scenario (`dev-venue-load`), the node load dev scenario at 10,000 accounts (`dev-load`), the soak dev scenario at 10,000 accounts for nine minutes (`dev-soak`), the recovery dev scenario at 10,000 accounts and twenty-one minutes of flow (`dev-recovery-scale`), the house loss trigger dev scenario (`dev-loss-trigger`), the CME Group feed dev scenario, the US share feeds dev scenario (`dev-share-feeds`), the signed API answers dev scenario and the status notice dev scenario (`dev-signed-api`, both on its `engine-build` artifact), the public certificate dev scenario, the executable quotes dev
-  scenario, the production secrets dev scenario, the on-chain log heads dev scenario, the log watcher dev scenario (`dev-watch`, its late-start leg `dev-watch-late.sh` an engine-node lib test that `dev-scenario-tests` runs, its proof leg `dev-watch-proves.sh` one that `dev-daily-rotation` runs, and its input proofs' `dev-input-proofs.sh` another), the review-delta helper's test, the merge approval gate's test, the `changes` classifier's test (`ci-changes`), the SEV-SNP host scripts' fixture tests (`snp-host`), the prose check and its test (`prose`), the protocol papers' build (`papers`), the release's
+  scenario, the production secrets dev scenario, the on-chain log heads dev scenario, the log watcher dev scenario (`dev-watch`, its late-start leg `dev-watch-late.sh` an engine-node lib test that `dev-scenario-tests` runs, its proof leg `dev-watch-proves.sh` one that `dev-daily-rotation` runs, and its input proofs' `dev-input-proofs.sh` another), the review-delta helper's test, the merge approval gate's test, the `changes` classifier's test (`ci-changes`), the SEV-SNP host scripts' fixture tests (`snp-host`), the prose check and its test (`prose`), the protocol papers' build (`papers`), the documentation site's build, page check and prose check (`docs-site`, area `docs_site`, a fast job), the release's
   dry run (`release-dry-run`, `release-build.yaml` called on a PR or merge group only) and actionlint over every
   workflow with pinned actionlint 1.7.12 and the runner's shellcheck, with `scripts/release-test.sh`
   (`release-checks`), both in the `release` area, the browser verifier
@@ -2963,7 +2963,7 @@ an index: load only the rule whose hint matches the current action.
   need together.
   A draft PR runs only the fast jobs that its areas select. The fast jobs are `fmt`, `file-loc`, `clippy`,
   `test-core`, `test-rest`, `test-production`, `reference-examples`, `reference-logs`, `reference-logs-frozen`,
-  `cargo-deny`, `contracts`, `prose`, `papers` and the script tests (`release-checks`, `review-delta`,
+  `cargo-deny`, `contracts`, `prose`, `papers`, `docs-site` and the script tests (`release-checks`, `review-delta`,
   `merge-approval`, `ci-changes` and `snp-host`). The long jobs skip on a draft. They are every `dev-*` scenario, `engine-build`,
   `image`, `guest`, `wasm-verifier` and `release-dry-run`. The `if` of each long job requires the `changes` job's
   `draft` output not to be true. A PR also starts a run when it is marked ready, on the `ready_for_review` event,
@@ -3117,6 +3117,18 @@ an index: load only the rule whose hint matches the current action.
   to run a watcher. It says what a watcher does and costs, and how its rewards are paid. It shows how to check the
   watcher image a release publishes, write the short config and start the watcher with one command. Keep it in step
   with `image/watcher/Dockerfile`, `crates/node/src/watch/short.rs` and the figures in the watcher runbook.
+  `guest/image/Dockerfile`, `scripts/build-prover-image.sh` and `engine-guest prove`.
+- **site/** — the documentation site for traders and integrators, built with Astro and Starlight. Its pages are
+  Markdown under `src/content/docs/` in three sections: Introduction, How it works (for traders) and How it is
+  built. A topic page runs 200 to 500 words on one topic and links `docs/` for depth. Where a page, `docs/` and the
+  code disagree, the code wins. A pull request that changes a rule or a figure also changes the site pages that
+  state it. The pages name price sources only through the generated price sources table. `scripts/generate.mjs` writes
+  the launch values page, including its price sources table, from `config/production-genesis.toml` on every
+  build. The other pages state their figures in prose and tables, so a reviewer checks them against the genesis and the code.
+  `scripts/check.mjs` holds each page to a title, a description and its word range. A page starts with front
+  matter, so it cannot carry the prose check's marker. CI's `docs-site` job therefore passes each page's path to
+  `scripts/check-prose.py`. The pages follow the readme-writing skill. The dependencies are pinned in
+  `package-lock.json`, and the Node version is pinned in `.node-version`. Nothing deploys the site.
 - **SECURITY.md** — the security policy: the private reporting channels, response times,
   containment, coordinated disclosure, safe harbour, the scope table, the findings that matter
   most, the operator-key rule, out of scope, what counts as a new finding, supported versions and
@@ -3138,6 +3150,10 @@ Run from the repo root:
 - File line cap: `./scripts/check-file-loc.sh` checks each opted-in package's Rust files against the cap on code
   lines. It needs bash, coreutils, find, xargs and awk. Its test, `./scripts/check-file-loc-test.sh`, runs the
   script in a scratch copy of the layout. The test also needs sed.
+- Documentation site, from `site/` with the Node version in `.node-version`: run `npm ci` once. Run `npm run dev` to
+  read the pages locally. Run `npm run build` to write the launch values page and build into `dist/`. Run
+  `npm run check` for the page check and `npm test` to test it. CI's `docs-site` job runs the tests, the build and
+  the check, then the prose check on every page. It builds a second time and requires the two builds to match.
 - Prose check: `python3 -I scripts/check-prose.py [page ...]` (the marked pages, or those named), and its test
   `scripts/check-prose-test.sh` (needs Python 3 and git)
 - Reference logs: `cargo test -p engine-core --test reference_logs` replays them, and

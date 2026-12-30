@@ -53,7 +53,7 @@ core_tests="rust_sources clippy engine_core"
 node_input="clippy test_rest engine_node"
 # Every lane, and every area.
 lanes="clippy test_rest engine_core engine_node"
-every="contracts image agent_scripts merge_approval ci_changes snp_host prose release rust_sources \
+every="contracts image agent_scripts merge_approval ci_changes snp_host prose docs_site release rust_sources \
   reference_logs_frozen cargo_deny $node wasm_verifier stark_verifier papers $lanes"
 
 failed=0
@@ -116,8 +116,11 @@ case_ pull_request "prose" papers/README.md
 case_ pull_request "prose $node_input" ops/runbooks/deploy-and-rollback.md
 case_ pull_request "$every" crates/node/tests/fixtures/README.md
 case_ pull_request "contracts prose" contracts/README.md
-case_ pull_request "prose ci_changes" scripts/check-prose.py
 case_ pull_request "prose" scripts/check-prose-test.sh
+# The documentation site's pages run its build and the prose check, and its generator and lockfile run its build.
+case_ pull_request "docs_site prose" site/src/content/docs/introduction/faq.md
+each pull_request "docs_site" site/package-lock.json site/scripts/generate.mjs
+case_ pull_request "prose ci_changes docs_site" scripts/check-prose.py
 # A file that the comment-only checker proves changes only comments runs its kind's short areas. A Rust file runs the
 # formatting check, the line-cap check, clippy on its crate and the prose check. A Solidity file runs the contracts'
 # tests. A change to one character of code runs the file's usual jobs.
@@ -348,7 +351,9 @@ case_ pull_request "scenario_tests" scripts/dev-flow-report.sh
 case_ pull_request "trace_horizon" scripts/dev-trace-horizon.sh
 # The files outside the crates that both engine-core's and engine-node's tests read run both lanes.
 for launch_input in config/production-genesis.toml research/cap-calibration/data/derived/market_mix.csv; do
-  case_ pull_request "$lanes scenario_tests node_load soak recovery_scale" "$launch_input"
+  # The documentation site generates its launch values page from the production genesis.
+  site=""; [[ $launch_input != config/production-genesis.toml ]] || site=docs_site
+  case_ pull_request "$lanes scenario_tests node_load soak recovery_scale $site" "$launch_input"
   packages pull_request "engine-core engine-node" "engine-node" "$launch_input"
 done
 each pull_request "$node_code node_load soak recovery_scale scenario_tests" crates/node/src/load_scenario/mod.rs \
@@ -604,7 +609,7 @@ done
 # new fast job goes in the `fast` list.
 fast=$(xargs -n1 <<<"fmt file-loc clippy test-core test-rest test-production reference-examples reference-logs
   reference-logs-frozen cargo-deny contracts release-checks review-delta merge-approval ci-changes snp-host prose
-  papers")
+  papers docs-site")
 long=""
 while read -r job; do
   condition=$(yq ".jobs.\"$job\".if" "$wf")
