@@ -33,8 +33,9 @@ the deployment inputs~\citep{src-deployment}.
       log head with its replay. A watcher can prove a conflict, challenge a withheld range of the log, and take part
       in disputes. \\
     Price voter & A staker who decides a challenge to a logged price in a commit-and-reveal vote. \\
-    Price source & Two crypto exchanges for the three crypto markets, one market-data vendor for the foreign-exchange
-      and futures markets, and one consolidated US equities feed for the US shares~\citep{src-genesis}. \\
+    Price source & Coinbase and Kraken for the three crypto markets, Massive's forex and futures feeds for the
+      foreign-exchange, index and commodity markets, and Alpaca's consolidated (SIP) feed for the US
+      shares~\citep{src-genesis}. \\
     Screening source & Gives signed eligibility decisions before an account's first deposit is credited or its first
       order accepted. \\
     \bottomrule
@@ -54,7 +55,8 @@ lists the measurement and the processor models that a verifier accepts.
 
 \paragraph{The host.} The host is the machine and operating system that runs the enclave. It controls the enclave's
 clock, its disks and its network. It cannot read or alter the enclave's memory, under assumption~\ref{as:hardware}.
-Every input the host supplies is checked. Time comes from a strict majority of three Roughtime servers~\citep{roughtime}.
+Every input the host supplies is checked. Time comes from a strict majority of three Roughtime
+servers~\citep{roughtime}, run by int08h, TimeNL and txryan~\citep{src-node-template}.
 The log on disk is checked against its seals, its checkpoints and the heads posted on chain. TLS connections end
 inside the enclave~\citep{src-enclave}.
 

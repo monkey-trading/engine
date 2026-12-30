@@ -23,24 +23,24 @@ Table~\ref{tab:latency} sets the bar beside the recorded runs.
     Order to fill, ms & 5 / 25 / 100 & 6.9 / 19.7 / 31.9 & 14.1 / 67.6 / 398 \\
     Price to timestamp, ms & 1 / 10 / 50 & --- & 0.78 / 5.0 / 22.0 \\
     Stream lag p99, ms & 100 & --- & 56 \\
-    Sequencer busy share & 0.5 & 0.11--0.13 & 0.51 \\
+    Sequencer busy share & 0.5 & 0.13 & 0.51 \\
     \bottomrule
   \end{tabular}
   \caption{The node load scenario at ten times launch flow. The development machine is an Apple M5 Pro with 15
-    cores~\citep{run-load}. The SEV-SNP guest has 8 virtual CPUs on an EPYC 8224P host~\citep{run-snp-guest}.}
+    cores~\citep{results-load}. The SEV-SNP guest has 8 virtual CPUs on an EPYC 8224P host~\citep{results-snp-guest}.}
   \label{tab:latency}
 \end{table}
 
 The development machine meets the bar. The SEV-SNP guest, the machine that production runs on, misses the order-to-fill
 bar at the 99th and 99.9th percentiles. With a different memory allocator, the guest's order-to-fill times fell to
 10.2, 50.1 and 295~ms and its busy share to 0.24, which still misses the bar. In an 8-hour soak at ten times launch
-flow on the guest, every reporting interval failed its latency bars~\citep{run-snp-guest}. Meeting the bar inside the
+flow on the guest, every reporting interval failed its latency bars~\citep{results-snp-guest}. Meeting the bar inside the
 enclave remains open work.
 
 \paragraph{Single commands.} On the launch-scale book, on a continuous-integration runner, a Bitcoin price with
 72,404 holders took 138~ms at the 99th percentile, and a signed order took 404~$\mu$s. The close-out index then removed
 most of a price's cost. On a local machine, the same price fell from 94~ms to 22~$\mu$s at the 99th percentile, and a round
-of one price in every market fell from 1.52~s to 0.56~ms at the median~\citep{run-launch-book}. Table~\ref{tab:mass} shows the events that touch every holder of a market.
+of one price in every market fell from 1.52~s to 0.56~ms at the median~\citep{results-launch-book}. Table~\ref{tab:mass} shows the events that touch every holder of a market.
 
 \begin{table}[ht]
   \centering
@@ -58,8 +58,8 @@ of one price in every market fell from 1.52~s to 0.56~ms at the median~\citep{ru
     Daily rollover & --- & 219 (p99) \\
     \bottomrule
   \end{tabular}
-  \caption{Mass events against the 500~ms bar. The CI column is the faster of two recorded runs~\citep{run-mass-events};
-    the guest ran a static release build with 4 virtual CPUs~\citep{run-snp-guest}.}
+  \caption{Mass events against the 500~ms bar. The CI column is the faster of two recorded runs~\citep{results-mass-events};
+    the guest ran a static release build with 4 virtual CPUs~\citep{results-snp-guest}.}
   \label{tab:mass}
 \end{table}
 
@@ -71,21 +71,22 @@ each settlement step.
 
 The recovery bars are a full replay of 30 days of log in at most 30 minutes, a restart in at most 2 minutes, and a
 handover switch within 1 second. A day of launch flow at 100,000 accounts is about 9.8 million commands and 5.7~GB of
-log~\citep{run-recovery}.
+log~\citep{results-recovery}.
 
 \begin{itemize}
   \item \textbf{Replay rate.} At 100,000 accounts, \texttt{engine replay} replayed launch flow at about 25,100
     commands a second, and ten times launch flow at about 14,600 commands a second~\citep{study-watchers}.
   \item \textbf{Replay in ranges.} On a 15-core machine, an hour of launch flow at 10,000 accounts replayed in 108~s
-    whole, and in 33~s as 8 ranges on 7 jobs, each range starting from a signed daily snapshot~\citep{run-recovery}.
+    whole, and in 33~s as 8 ranges on 7 jobs, each range starting from a signed daily snapshot~\citep{results-recovery}.
   \item \textbf{Restarts on the guest.} From a snapshot minutes old, the guest restarted in 53 to 60~s. From a snapshot
-    1 hour 44 minutes old, it replayed 1.96 million commands in 412~s~\citep{run-snp-guest}.
-  \item \textbf{Handover.} In the daily rotation scenario, switches took 88 to 313~ms, and the incoming member's
-    first command followed the boundary by 1.1 to 2.3~s~\citep{run-recovery}.
+    1 hour 44 minutes old, it replayed 1.96 million commands in 412~s~\citep{results-snp-guest}.
+  \item \textbf{Handover.} In the daily rotation scenario on a CI runner, switches took 88 to 313~ms. The incoming
+    member's first command, which records that it took the turn, followed the boundary by 1.1 to
+    2.3~s~\citep{results-recovery}.
 \end{itemize}
 
 The 30-day bar has no measurement. Projections range from 25 minutes, for a replay in ranges on 20 cores, to 7.9 hours
-for a whole replay on the guest~\citep{src-security-model, run-snp-guest}.
+for a whole replay on the guest~\citep{src-security-model, results-snp-guest}.
 
 \subsection{Proving cost}
 
@@ -111,9 +112,9 @@ window~\citep{src-proving}. Table~\ref{tab:proving} shows the recorded proofs on
 
 At the measured rate of 12,000 to 16,000 cycles a second, a unit at the full budget would take about 4 to 6 hours. No
 unit near that budget has been proven, and no GPU proving time has been measured~\citep{src-proving}. A step's fixed
-cost is 20 to 22 million cycles, of which decoding its input takes 7 million~\citep{study-zkvm}. On the largest state
-the size caps allow, with 2,256 markets, the first unit of a price still took about 1.84 billion cycles, over the
-budget~\citep{run-guest-budget}. Bringing every unit within the budget at the caps remains open work.
+cost is 20 to 22 million cycles, of which decoding its input takes 7 million~\citep{study-zkvm}. The largest state
+the size caps allow lists 256 markets and 2,000 binary option strikes. On that state, the first unit of a price command
+still took 1,837 million cycles, over the budget~\citep{results-guest-cycles}. Bringing every unit within the budget at the caps remains open work.
 
 \subsection{Gas}
 

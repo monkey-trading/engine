@@ -2,8 +2,8 @@
 \label{sec:security}
 
 This section catalogues the attacks on the system. For each attack, it names the attacker, the defence, the
-assumption the defence rests on, and the residual bound that remains. The catalogue draws on the threat
-model~\citep{src-threat-model}, the security model~\citep{src-security-model}, the rogue-operator
+assumption the defence rests on, and the residual bound that remains. The catalogue draws on the security
+model~\citep{src-security-model}, the security policy~\citep{src-security-policy}, the rogue-operator
 study~\citep{study-rogue-operator} and the watcher study~\citep{study-watchers}. Several residual bounds come from
 models rather than measurements, and the text says which. The studies model a launch vault of \$75.9~million.
 
@@ -70,17 +70,18 @@ restarted log, although a client's signed answer still proves the fault.
 may challenge one range of at most 1,000 commands or 1 MiB with a bond of 5,000~USDC, an interim value. The operator
 must publish the range on chain within 2 hours, at a cost of about 16.6 million gas for 1,000 commands, under one
 dollar at Arbitrum One's measured prices~\citep{study-watchers}. A missed deadline strikes the epoch and pays the
-member's self-bond to the challenger. \emph{Gap:} an honest outage can miss the deadline. The decided remedy lets
-every member, standby and watcher answer from its own copy.
+member's self-bond to the challenger. \emph{Gap:} an honest outage can miss the deadline. The contract accepts a
+publication from anyone, but only the operator's own trading server answers a challenge.
 
 \paragraph{Price manipulation.} A lying source, or an operator writing its own quotes, could move a market's price.
 Only venues reached over TLS that ends in the enclave can set a price, and only from a source the listing names. A
-stalled crypto venue moves the index at most about 13~bps before the market loses its price. A staker vote can
+stalled crypto venue, Coinbase or Kraken, moves the index at most about 13~bps before the market loses its price. A staker vote can
 overturn a logged quote that differs from the venue's trades by more than 15~bps for crypto, or 5 to 10~bps for other
 classes, within 30 seconds either side~\citep{src-deployment}. \emph{Residual:} a skew inside the tolerance passes
 every vote. The watcher study estimates that such a skew takes about \$40~million a day from crypto client fills at
-launch flow~\citep{src-security-model}. The 31 markets with one source have no cross-check. \emph{Gaps:} watchers do
-not yet open price challenges, and the decided test of a sustained skew over a window of fills is not yet built.
+launch flow~\citep{src-security-model}. The 31 markets with one source have no cross-check. Massive alone prices the foreign-exchange,
+index and commodity markets, and Alpaca alone prices the US shares. \emph{Gaps:} watchers do
+not open price challenges, and no contract tests a sustained skew over a window of fills.
 
 \paragraph{Front-running, delay and reordering.} An operator who could read orders could trade ahead of them. TLS ends
 inside the enclave, so the host sees only network addresses, and prices are aged on the enclave's monotonic clock.
@@ -93,7 +94,7 @@ alone.
 account, requests expire after 5 minutes, and a censoring operator holds office for one daily turn. The rogue-operator
 study finds that censoring requests to close for 10 seconds loses the operator money on
 average~\citep{study-rogue-operator}. \emph{Gaps:} there is no forced inclusion, and fault proofs do not catch
-censorship. The decided remedies log every refusal and make requests that a majority of members saw binding.
+censorship. A refusal that the API answers before the log leaves no public record.
 
 \paragraph{Denial of service.} A client could exhaust the server's connections or its screening capacity. The server
 allows 32 connections per IP address and 512 in all, and 50 requests a second per address. Each command is capped at
@@ -108,10 +109,10 @@ funds beyond the cap without escaping every watcher. \emph{Residual:} confidenti
 
 \paragraph{Key compromise.} A thief of the operator's admin key can change parameters only within the engine's
 bounds, after a 7-day notice. The close-out level, for example, stays within 50\% of its launch value, and a key
-rotation takes 7 days. A thief of the enclave's signing key can halt payments by forcing a strike. A strike of the
-launch's first epoch leaves no member to promote, so recovery waits for the timelock's 3-day
-delay~\citep{src-security-model}. \emph{Gap:} the decided change that keeps a standby key promotable after its epoch
-is struck is not yet built.
+rotation takes 7 days. A thief of the enclave's signing key can halt payments by forcing a strike. No standby key that
+a struck epoch vouched for can be promoted. The launch's first epoch vouches for every member's standby key, so a
+strike of that epoch leaves no member to promote. Payments then wait for the timelock's 3-day
+delay~\citep{src-security-model}.
 
 \paragraph{Governance capture.} The multisig acts through a 3-day timelock, shorter than the 14-day exit period, so
 clients can leave before a hostile change takes effect. The guardian can pause for at most 7 days. The engine bounds

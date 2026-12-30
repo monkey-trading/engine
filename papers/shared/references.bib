@@ -189,14 +189,6 @@
   year = {2026},
 }
 
-@misc{src-threat-model,
-  title = {Threat model: the defence for each attack and the known gaps},
-  howpublished = {monkeytrading engine issue tracker, issue 2363},
-  year = {2026},
-  url = {https://github.com/monkey-trading/engine/issues/2363},
-  year = {2026},
-}
-
 @misc{src-contracts,
   title = {Custody contracts and their gas snapshots},
   howpublished = {\texttt{contracts/src/} and \texttt{contracts/snapshots/}},
@@ -293,45 +285,40 @@
   year = {2026},
 }
 
-% Measurement runs recorded outside a committed results file. Each note names where the run's figures are recorded.
+% Measurement runs that the papers cite, each committed as a results file that records how it was produced.
 
-@misc{run-launch-book,
-  title = {Launch-book latency runs at 100,000 accounts on 34 markets},
-  howpublished = {Harness \texttt{crates/core/tests/launch\_book\_benchmark.rs}},
-  note = {Figures recorded with pull requests 919 and 940},
+@misc{results-launch-book,
+  title = {Latency of single commands on the launch book},
+  howpublished = {\texttt{papers/results/launch-book.toml}},
   year = {2026},
 }
 
-@misc{run-mass-events,
-  title = {Mass-event latency runs at 100,000 accounts},
-  howpublished = {Harness \texttt{crates/core/tests/mass\_events\_benchmark.rs}},
-  note = {Figures recorded with pull requests 938 and 984},
+@misc{results-mass-events,
+  title = {Latency of commands that act on every holder},
+  howpublished = {\texttt{papers/results/mass-events.toml}},
   year = {2026},
 }
 
-@misc{run-snp-guest,
-  title = {Benchmarks, load test and soak inside an {SEV-SNP} guest on an {EPYC 8224P}},
-  note = {Figures recorded on issue 910, 2 to 3 December 2026},
+@misc{results-snp-guest,
+  title = {Benchmarks, load test, soak and restarts inside an {SEV-SNP} guest on an {EPYC 8224P}},
+  howpublished = {\texttt{papers/results/snp-guest.toml}},
   year = {2026},
 }
 
-@misc{run-load,
-  title = {Node load scenario at full scale on a development machine},
-  howpublished = {Harness \texttt{crates/node/src/load\_scenario/}},
-  note = {Figures recorded with pull request 1035},
+@misc{results-load,
+  title = {The node load scenario at full scale on a development machine},
+  howpublished = {\texttt{papers/results/load-dev-machine.toml}},
   year = {2026},
 }
 
-@misc{run-recovery,
-  title = {Recovery scenario runs},
-  howpublished = {Harness \texttt{crates/node/src/sequencer/recovery\_scale/}},
-  note = {Figures recorded with pull requests 1057, 1135, 1153 and 1166, and on issue 904},
+@misc{results-recovery,
+  title = {Recovery, replay and handover runs},
+  howpublished = {\texttt{papers/results/recovery.toml}},
   year = {2026},
 }
 
-@misc{run-guest-budget,
-  title = {The guest's per-step budget runs},
-  howpublished = {\texttt{guest/budget/} and \texttt{scripts/guest-budget.sh}},
-  note = {Figures recorded with pull requests 2246, 2248, 2266, 2328 and 2360},
+@misc{results-guest-cycles,
+  title = {Cycle counts of the replay dispute guest's units},
+  howpublished = {\texttt{papers/results/guest-cycles.toml}},
   year = {2026},
 }

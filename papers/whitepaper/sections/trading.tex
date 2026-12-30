@@ -20,11 +20,11 @@ USD-JPY and the Japan 225 index, converts its profit and loss at the engine's ow
     \toprule
     Class & Markets & Price sources & Minimum & First margin band & Leverage \\
     \midrule
-    Crypto & 3 & two exchanges & 2 & 1\% (SOL 10\%) & 100$\times$ (SOL 10$\times$) \\
-    Foreign exchange & 4 & one vendor & 1 & 0.5\% & 200$\times$ \\
-    Indices & 4 & one vendor, futures & 1 & 0.5\% & 200$\times$ \\
-    Commodities & 3 & one vendor, futures & 1 & 1\% & 100$\times$ \\
-    US shares & 20 & one consolidated feed & 1 & 10\% & 10$\times$ \\
+    Crypto & 3 & Coinbase, Kraken & 2 & 1\% (SOL 10\%) & 100$\times$ (SOL 10$\times$) \\
+    Foreign exchange & 4 & Massive (forex) & 1 & 0.5\% & 200$\times$ \\
+    Indices & 4 & Massive (futures) & 1 & 0.5\% & 200$\times$ \\
+    Commodities & 3 & Massive (futures) & 1 & 1\% & 100$\times$ \\
+    US shares & 20 & Alpaca (SIP feed) & 1 & 10\% & 10$\times$ \\
     \bottomrule
   \end{tabular}
   \caption{The launch markets by asset class. ``Minimum'' is the number of fresh sources a market needs to have a
@@ -39,6 +39,13 @@ US shares trade from 09:30 to 16:00 New York time, with the exchanges' holidays 
 prices come from front futures contracts. The index of such a market is the front contract's price plus the sum of
 the price gaps at every roll, so a roll does not move the market's price.
 
+\paragraph{Price sources.} Each market's listing names the sources whose quotes the engine accepts, and each
+source's product for the market. The three crypto markets take quotes from Coinbase and Kraken, as BTC-USD and BTC/USD
+for Bitcoin, for example. The four foreign-exchange markets take quotes from Massive's forex feed, and the index and
+commodity markets from Massive's futures feed, under each futures contract's own symbol. The twenty US shares take
+quotes from Alpaca's consolidated (SIP) feed, under their tickers~\citep{src-genesis}. The engine rejects a quote from
+any source that the listing does not name. A change to a market's sources needs a seven-day listing notice or a vote.
+
 \subsection{The index and the mark}
 
 \begin{definition}[Index]
@@ -49,7 +56,7 @@ where the median of an even count is the mean of the two middle values.
 \end{definition}
 
 The divergence limit is 25~basis points (bps) for crypto, 5~bps for foreign exchange and 10~bps for the other classes.
-A basis point is a hundredth of a percent. The two crypto exchanges therefore give the mean of their mids. A market
+A basis point is a hundredth of a percent. Coinbase and Kraken therefore give the mean of their mids. A market
 with one source always has a divergence of zero, so its divergence limit never binds. A market also has no price
 outside its sessions, while its currency's market has no price, and during a pre-open window. A pre-open window lasts
 5 minutes before each session opens, and 30 minutes after the trading server resumes from a log cut back to a
@@ -204,7 +211,8 @@ net exposure past either cap is rejected~\citep{study-launch-caps}.
   \item \textbf{One-cancels-other and multi-leg orders.} Two working orders linked so that one's fill cancels the
     other, and two to ten market orders in distinct markets that fill together or not at all.
   \item \textbf{Binary options.} Daily and weekly yes-or-no contracts on Bitcoin and Ether, settled at the
-    time-weighted mean index over a 30-minute window. Their parameters are proposed and await
+    time-weighted mean index over a 30-minute window. The operator's signed volatility level prices them, and the
+    operator's worker reads it from Deribit's 30-day volatility index. Their parameters are proposed and await
     confirmation~\citep{study-options}.
   \item \textbf{Session keys and sub-accounts.} A browser key that may trade for 24 hours at most, and up to ten
     sub-accounts per wallet that share their owner's tier.
