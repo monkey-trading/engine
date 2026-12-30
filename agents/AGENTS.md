@@ -1444,8 +1444,8 @@ an index: load only the rule whose hint matches the current action.
   feeding a private V23 engine listing the config's genesis markets and the copy's later listings, listed afresh from
   each market's newest listing at the current time when it refuses a relisting or a futures market's front has rolled
   off (`recorder/sequencer.rs`), the feeds sending
-  every configured symbol's quotes whatever that engine's listing says of it, and expecting none it does not take to
-  quote, with no listing alert for them (`Held::send_held`, `VenueFeed::sends`), whose quotes it records by venue time
+  every configured symbol's quotes whatever that engine's listing or hours say of it, and expecting none it does not
+  take to quote, with no listing alert for them (`Held::send_held`, `VenueFeed::sends`), whose quotes it records by venue time
   as each second's lowest and highest mid for `retention` and each book at its exact time for the last ten minutes,
   a window holding only the books read within it, both ends included, and an older one read from the seconds wholly inside it (`recorder/`, `record.rs`), a config refused at load when no
   connection opens or an opened venue has no `[quotes.sources]` section; it reads each `Prices` command of its checked
@@ -1458,9 +1458,10 @@ an index: load only the rule whose hint matches the current action.
   fails checking nothing and three in a row paging Warning `watch_quote_rules_unread`; a quote outside, a suspect,
   keeps its asset class, is judged again from its record and history when the current rule set changes, and is checked
   again on the venue's published history through `engine vote`'s adapters once the agreed block passes the window by
-  `PUBLICATION_MARGIN_MS`, each read a task beside the polls, one in flight a venue, for up to 10 minutes, the
+  `PUBLICATION_MARGIN_MS`, each read a task beside the polls, one in flight a venue, bounded by its requests' own timeouts and page caps, the
   never-tried furthest outside first and then the one tried longest ago, its verdict taken at collection
-  (`checker/history.rs`), no suspect ended under a class the current copy no longer gives (`Checker::decided`); a
+  (`checker/history.rs`), no suspect ended under a class the current copy no longer gives (`Checker::decided`), a decision that waits on the
+  copy kept as `Progress.ends` and taken before any history work; a
   suspect is covered only by a checkpoint whose seq, root and
   command prefix the watcher's judge found matching its copy (`Fields::Unauthenticated` counting), the judge's
   agreements and the postings it holds but has not agreed (`unagreed`, `Verdict::Missing` included, never covering)
@@ -1481,9 +1482,10 @@ an index: load only the rule whose hint matches the current action.
   before the send and nothing sent where either changed, the vote's challenge count saved before the broadcast so a
   restart or an unbroadcast send that lost the challenge looks for it 64 ids a poll from a saved cursor, sending
   nothing until it reaches the vote's count (`checker/send.rs`), at most one challenge's
-  transactions a poll, none while one it sent is unresolved (no two at one nonce), and none while another challenge
-  of the checkpoint is open, a broadcast the providers refuse (`BroadcastRefused`) paging the refusal with their
-  reasons, a send whose landing is not read
+  transactions a poll, each signed transaction kept in `nonces.json` before its broadcast and sent again every 30 s,
+  none sent while the agreed block's mined nonce has not passed a kept one (`quotes/nonces.rs`), and none while another challenge
+  of the checkpoint is open, a broadcast every provider refuses (`BroadcastRefused`, an answer saying nothing of the transaction counted as none)
+  paging the refusal with their reasons, an approval's too, a send whose landing is not read
   counted and waited for ten minutes, a mined revert (`account::Reverted`) counting nothing, followed while open once
   the chain shows it, ended by a vote that resolves or closes it (its id kept), and challenged again only if a
   reorganisation undoes it; Warning `watch_quote_challenge_refused` by market and source while the chain would refuse

@@ -735,8 +735,9 @@ minutes after the window ends, once the venue has published that history.
 
 The watcher reads at most one history from each venue at a time, at the request rate that the venue
 allows, such as 100 requests a minute for Massive. It reads the venues at once, so a venue whose
-history fails holds back no other venue's quotes. Each read runs beside the polls for up to ten
-minutes, so no poll waits for one. A read in progress does not survive a restart.
+history fails holds back no other venue's quotes. Each read runs beside the polls, so no poll waits
+for one. A read ends within about 35 minutes, since each request has 30 seconds and a read makes at
+most 65 requests. A read in progress does not survive a restart.
 
 A quote outside both ranges is false. The watcher logs `the logged quote is false` for it, and
 pages `watch_quote_false` for its market and source. When the config has a `[quotes.challenger]`
@@ -779,9 +780,11 @@ The second check makes a false challenge less likely, but it cannot make a chall
 - Just before it sends a challenge, the watcher reads the current rule set and the covering
   checkpoint again at the latest block. If either has changed since the quote was judged, it sends
   nothing, and judges the quote again at the next poll.
-- The watcher sends at most one challenge in each poll. It writes down the nonce of each transaction
-  it signs, and sends nothing more until the chain has used that nonce. No two of its transactions
-  therefore share a nonce, and no checkpoint is challenged while an earlier transaction waits.
+- The watcher sends at most one challenge in each poll. It writes each transaction it signs to
+  `<data_dir>/nonces.json` before it broadcasts it, and sends nothing more until the chain has used
+  that transaction's nonce. No two of its transactions therefore share a nonce, and no checkpoint is
+  challenged while an earlier transaction waits. The watcher sends a waiting transaction again
+  every 30 seconds.
 - Before it sends a challenge, the watcher also writes down how many challenges the vote holds. The
   watcher may restart, or fail to broadcast, before it records whether its challenge landed. It then
   looks for the challenge among those that the vote opened after that count.
@@ -804,7 +807,8 @@ The second check makes a false challenge less likely, but it cannot make a chall
 - The watcher lets a false quote go once a checkpoint that the vault holds over it is past its
   challenge window, whether or not the watcher agreed that checkpoint.
 - The watcher keeps the quotes that wait for their second check in `<data_dir>/quotes.json`. The
-  file also records whether each quote was paged or challenged. After a restart, the watcher checks
+  file also records whether each quote was paged or challenged, and any decision to let a quote go
+  that waits for the copy to be checked. After a restart, the watcher checks
   each kept quote again and challenges no quote a second time. It pages the false quotes again,
   which the alert routing counts as the same episode.
 - The watcher keeps at most 64 such quotes for each market and source, and 10,000 in all. Past a
@@ -946,13 +950,13 @@ current time. Its connections therefore treat those symbols as the trading serve
 
 **Metrics.** These metrics are kept by market:
 
-- `engine_watch_quotes_checked_total` counts the quotes checked.
+- `engine_watch_quote_checked_total` counts the quotes checked.
 - `engine_watch_quote_difference_bps` holds how far each quote lay from the book that the record
   holds at its time.
 - `engine_watch_quote_largest_difference_bps` is the largest such distance since the start.
 - `engine_watch_quote_challenges_total` counts the challenges sent.
 
-`engine_watch_quotes_unchecked_total` counts the quotes that could not be checked, by market and
+`engine_watch_quote_unchecked_total` counts the quotes that could not be checked, by market and
 source.
 
 ## Alerts
