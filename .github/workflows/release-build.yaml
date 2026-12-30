@@ -2,10 +2,10 @@ name: Release build
 
 # Builds and checks a release's files, and publishes nothing: release.yaml calls it for a tag and for a
 # dry run, and CI calls it as a dry run on a pull request or merge group in its `release` area. It
-# builds the production image, the browser verifier and the replay dispute's guest twice each, on separate
-# runners, through the same actions CI's own builds use, and fails if any pair differs by a byte. It then
-# writes the configurations, release.toml, which pins the guest's program hash, and the release notes into
-# the `release` artifact.
+# builds three things twice each, on separate runners, through the same actions CI's own builds use: the production
+# image, the browser verifier, and the replay dispute's guest with the prover image that holds it. It fails if any
+# pair differs by a byte. It then writes the configurations, release.toml and the release notes into the `release`
+# artifact. release.toml pins the guest's program hash and the prover image's digest.
 #
 # With `tag`, the commit must be the tag's, of `main`, with a passing ci.yaml run that ran every job
 # (a push to main, the nightly run or a manual run), and the configurations must carry no marker. A
@@ -123,7 +123,7 @@ jobs:
           prefix: release-wasm-verifier
 
   # The second build runs from another checkout path, with a space in it, as the browser verifier's does: the
-  # guest's ELF and its program hash must not depend on where the checkout is.
+  # guest's ELF, its program hash and the prover image must not depend on where the checkout is.
   guest:
     name: guest (${{ matrix.run }})
     needs: gate
@@ -203,7 +203,8 @@ jobs:
           if [[ -n "$TAG" ]]; then final=(--final); fi
           if [[ "$PRERELEASE" == true ]]; then final+=(--staging); fi
           python3 -I scripts/release-files.py "${final[@]}" --guest "$files/engine-guest" \
-            --guest-program "$(cat "$files/engine-guest.program")" "$NAME" "$files/measurement.json" "$files"
+            --guest-program "$(cat "$files/engine-guest.program")" --prover-image "$(cat "$files/engine-prover.digest")" \
+            "$NAME" "$files/measurement.json" "$files"
 
           previous=$(git tag --merged "$SHA^" --list 'v*' --sort=-v:refname \
             | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
@@ -220,6 +221,9 @@ jobs:
             if [[ -n "$TAG" ]]; then echo "Each file carries a GitHub artifact attestation."; fi
             echo
             echo "Launch digest: \`0x$(jq -r .launch_digest "$files/measurement.json")\`"
+            echo
+            echo "Prover image: \`$(cat "$files/engine-prover.digest")\`, in the OCI archive \`engine-prover.tar\`. It proves"
+            echo "a step of a replay dispute with the release's guest."
             echo
             echo "| File | SHA-256 |"
             echo "| --- | --- |"

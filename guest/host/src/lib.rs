@@ -1,12 +1,16 @@
-//! The `engine-guest` tool's commands, which run the replay dispute's SP1 guest (`guest/program`) on the CPU.
+//! The `engine-guest` tool's commands, which run the replay dispute's SP1 guest (`guest/program`).
 //!
 //! - `program <elf>` prints the program hash a release records for the guest: its verifying key's hash as SP1's
 //!   verifiers take a program's key (`HashableKey::bytes32`).
 //! - `execute <elf> <input>...` runs the guest on each step's input without proving, one JSON line each with its
 //!   cycles and statement, and holds the statement to the one a side computed natively, `<input>.statement` beside
 //!   the input, where there is one.
-//! - `prove <elf> <input> <proof>` proves a step, compressed, verifies the proof and saves it. SP1's prover reads its
-//!   worker settings from the environment (`SP1_WORKER_*`).
+//! - `prove <elf> <input> <proof> --program <hash>` proves a step, compressed, verifies the proof and saves it, with
+//!   the statement's bytes beside it at `<proof>.statement`. `--program` is the program hash that the release record,
+//!   the `ReleasePrograms` contract, stores for the input's release. Before any prover starts, `prove` rejects a guest
+//!   whose program hash differs. With `--release`, it also rejects, before any prover starts, an input whose binding
+//!   specifies a release other than the given one. It proves on SP1's CPU prover, or with `--gpu` on SP1's CUDA prover.
+//!   SP1's CPU prover reads its worker settings from the environment (`SP1_WORKER_*`).
 //! - `verify <elf> <proof> --program <hash>` verifies a proof under the guest whose program hash the release records,
 //!   refusing an ELF whose hash is another's, and prints the statement; `--release` holds the statement to the
 //!   checkpoint's release and `--statement` to a statement computed natively.
@@ -16,7 +20,7 @@ use std::time::Instant;
 
 use anyhow::{Context, bail, ensure};
 use engine_core::eip712::B256;
-use engine_core::guest::Statement;
+use engine_core::guest::{GuestInput, Statement};
 use sp1_sdk::blocking::{LightProver, ProveRequest, Prover, ProverClient};
 use sp1_sdk::{Elf, HashableKey, ProvingKey, SP1ProofWithPublicValues, SP1Stdin, SP1VerifyingKey};
 
@@ -89,19 +93,52 @@ fn judged(public: &[u8], expected: Option<&[u8]>) -> (String, Option<String>) {
     }
 }
 
-/// Proves the step `input` holds, compressed, verifies the proof and saves it to `out`, printing one JSON line.
+/// Makes a compressed proof of the step that `input` holds, verifies the proof and saves it to `out`. Writes the
+/// statement's bytes to `<out>.statement`, and prints one JSON line. `program` is the program hash that the release
+/// record stores for the input's release. When `release` is given, it is the release that the disputed checkpoint
+/// binds. Both are checked before any prover starts, so a wrong guest or a wrong input costs no proving time. With
+/// `gpu`, SP1's CUDA prover proves, on an NVIDIA GPU. Otherwise SP1's CPU prover proves.
 /// Error cases:
-/// - the input cannot be read, the guest refuses it, or the proof does not verify or save
-pub fn prove(elf: Elf, input: &Path, out: &Path) -> anyhow::Result<()> {
-    let prover = ProverClient::builder().cpu().build();
+/// - the guest's program hash is not `program`, so a proof under that guest would be of another release's guest
+/// - the input cannot be read, does not decode, or specifies a release other than `release`
+/// - the prover does not start, the guest refuses the input, or the proof does not verify or save
+pub fn prove(
+    elf: Elf,
+    input: &Path,
+    out: &Path,
+    program: B256,
+    release: Option<B256>,
+    gpu: bool,
+) -> anyhow::Result<()> {
+    held_to_program(program_hash(&verifying_key(&elf)?), program)?;
+    let bytes = std::fs::read(input).with_context(|| format!("reading {}", input.display()))?;
+    if let Some(release) = release {
+        input_held_to_release(&bytes, release)?;
+    }
+    if gpu {
+        prove_on(ProverClient::builder().cuda().build(), elf, input, bytes, out)
+    } else {
+        prove_on(ProverClient::builder().cpu().build(), elf, input, bytes, out)
+    }
+}
+
+/// Proves the step whose input is `bytes`, read from `input`, on `prover`, as `prove` describes.
+/// Error cases:
+/// - the guest does not set up, refuses the input, or the proof does not verify or save
+fn prove_on<P: Prover>(prover: P, elf: Elf, input: &Path, bytes: Vec<u8>, out: &Path) -> anyhow::Result<()> {
     let began = Instant::now();
-    let pk = prover.setup(elf).context("setting the guest up")?;
+    let pk = prover.setup(elf).map_err(|e| anyhow::anyhow!("setting the guest up: {e}"))?;
     let setup_s = began.elapsed().as_secs_f64();
     let began = Instant::now();
-    let proof = prover.prove(&pk, stdin(input)?).compressed().run().context("proving the step")?;
+    let mut stdin = SP1Stdin::new();
+    stdin.write_vec(bytes);
+    let proof = prover.prove(&pk, stdin).compressed().run().map_err(|e| anyhow::anyhow!("proving the step: {e}"))?;
     let prove_s = began.elapsed().as_secs_f64();
     prover.verify(&proof, pk.verifying_key(), None).context("verifying the proof just made")?;
     proof.save(out).context("saving the proof")?;
+    let statement_path = PathBuf::from(format!("{}.statement", out.display()));
+    std::fs::write(&statement_path, proof.public_values.as_slice())
+        .with_context(|| format!("writing {}", statement_path.display()))?;
     let statement = Statement::decode(proof.public_values.as_slice())?;
     println!(
         "{{\"input\":{},\"program\":\"{}\",\"setup_s\":{setup_s:.1},\"prove_s\":{prove_s:.1},\"proof_bytes\":{},\"statement\":{}}}",
@@ -110,6 +147,18 @@ pub fn prove(elf: Elf, input: &Path, out: &Path) -> anyhow::Result<()> {
         std::fs::metadata(out)?.len(),
         describe(&statement),
     );
+    Ok(())
+}
+
+/// Checks that the binding of the step input `bytes` specifies `release`, the release that the disputed checkpoint
+/// binds. The guest copies the binding's release into its statement unchanged, so the proof's statement names the
+/// same release.
+/// Error cases:
+/// - the bytes do not decode as a step's input
+/// - the input's binding specifies another release
+fn input_held_to_release(bytes: &[u8], release: B256) -> anyhow::Result<()> {
+    let named = GuestInput::decode(bytes).context("the input does not decode as a step's input")?.binding.release;
+    ensure!(named == release, "the input names release {named}, the checkpoint binds {release}");
     Ok(())
 }
 
@@ -232,6 +281,25 @@ mod tests {
         let unlike = held_to_checkpoint(&bytes, Some(release), Some(&[0; 18 * 32])).unwrap_err();
         assert!(unlike.to_string().contains("computed natively"), "{unlike}");
         assert!(held_to_checkpoint(b"no statement", None, None).is_err());
+    }
+
+    #[test]
+    fn an_input_is_held_to_the_release_the_checkpoint_binds() {
+        use engine_core::guest::Binding;
+        let release = B256::repeat_byte(5);
+        let input = GuestInput {
+            binding: Binding { release, ..Binding::default() },
+            lists: [Vec::new(), Vec::new()],
+            command: b"a command".to_vec(),
+            seal: None,
+            witness: b"a witness".to_vec(),
+        }
+        .encode();
+        assert!(input_held_to_release(&input, release).is_ok());
+        let other = input_held_to_release(&input, B256::repeat_byte(6)).unwrap_err();
+        assert!(other.to_string().contains("the checkpoint binds"), "{other}");
+        let garbage = input_held_to_release(b"no input", release).unwrap_err();
+        assert!(garbage.to_string().contains("does not decode as a step's input"), "{garbage}");
     }
 
     #[test]

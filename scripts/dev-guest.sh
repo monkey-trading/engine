@@ -6,9 +6,12 @@
 #      binds that release;
 #   3. `engine guest-inputs` writes the guest's input for the first micro-step of each kind of the log, each beside its
 #      statement computed natively, and the guest runs on each in SP1's executor to that statement; the guest is
-#      refused under another release's program;
+#      refused under another release's program. `prove` rejects another release's program before any prover starts.
+#      It also rejects, before any prover starts, an input that specifies another release;
 #   4. the guest proves the three micro-steps the dev node names, an order's dispatch, a price's and the unit that
-#      halts the order, each verified natively under the program hash and the release the checkpoint binds;
+#      halts the order, under the program hash and the release that the checkpoint binds. Each proof's statement file,
+#      which `prove` writes beside the proof, must equal the native statement. Each proof is then verified natively
+#      under the program hash and the release;
 #   5. a proof checked against another release's program, or against another release, is refused.
 # GUEST_PROOF_DIR keeps the proofs, each `<seq>-<unit>-<kind>.proof` beside its input and statement, with the ELF and
 # its program hash. With GUEST_PROVE=0 it runs the guest on every input but proves none (steps 4 and 5): a compressed
@@ -52,6 +55,18 @@ if "$host" verify "$elf" "$work/no.proof" --program "$other_program" 2> "$work/r
   echo "the guest verified under another release's program" >&2; exit 1
 fi
 grep -q "not $other_program, the one the release records" "$work/refused" || { cat "$work/refused"; exit 1; }
+# `prove` checks the program and the input's release before any prover starts, so its refusals need no proof either.
+kinds=("$work"/inputs/*.input)
+if "$host" prove "$elf" "${kinds[0]}" "$work/no.proof" --program "$other_program" 2> "$work/refused"; then
+  echo "the guest proved under another release's program" >&2; exit 1
+fi
+grep -q "not $other_program, the one the release records" "$work/refused" || { cat "$work/refused"; exit 1; }
+other_release="0x$(printf '%064x' 2)"
+if "$host" prove "$elf" "${kinds[0]}" "$work/no.proof" --program "$program" --release "$other_release" \
+  2> "$work/refused"; then
+  echo "the guest proved an input of another release" >&2; exit 1
+fi
+grep -q "the checkpoint binds $other_release" "$work/refused" || { cat "$work/refused"; exit 1; }
 
 if [[ "$prove" == 0 ]]; then
   echo "PASS: the guest ran every kind of micro-step of a dev node's log to its native statement"
@@ -73,7 +88,8 @@ inputs=("$work"/named/*.input)
 proved=()
 for input in "${inputs[@]}"; do
   proof="${input%.input}.proof"
-  "$host" prove "$elf" "$input" "$proof"
+  "$host" prove "$elf" "$input" "$proof" --program "$program" --release "$release"
+  cmp "$proof.statement" "$input.statement" || { echo "the proof of $input states other than its native statement" >&2; exit 1; }
   "$host" verify "$elf" "$proof" --program "$program" --release "$release" --statement "$input.statement"
   proved+=("$proof")
 done
@@ -90,7 +106,6 @@ if "$host" verify "$elf" "${proved[0]}" --program "$other_program" 2> "$work/ref
   echo "a proof verified under another release's program" >&2; exit 1
 fi
 grep -q "not $other_program, the one the release records" "$work/refused" || { cat "$work/refused"; exit 1; }
-other_release="0x$(printf '%064x' 2)"
 if "$host" verify "$elf" "${proved[0]}" --program "$program" --release "$other_release" 2> "$work/refused"; then
   echo "a proof verified for a checkpoint of another release" >&2; exit 1
 fi

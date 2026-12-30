@@ -64,6 +64,7 @@ host_target="${GUEST_HOST_TARGET_DIR:-$root/target/guest-host}"
 ./scripts/build-guest-host.sh "$host_target"
 host="$host_target/release/engine-guest"
 elf="$out/guest/engine-guest"
+program="$("$host" program "$elf")"
 
 echo "==> 2. the inputs, on a launch book of $accounts accounts"
 GUEST_BUDGET_DIR="$out/inputs" GUEST_BUDGET_ACCOUNTS="$accounts" \
@@ -120,7 +121,7 @@ if [[ "$prove" != 0 ]]; then
     echo "--- $name"
     proof="$out/proof"
     timing="$out/time"
-    proved="$(/usr/bin/time -v -o "$timing" "$host" prove "$elf" "$out/inputs/$name" "$proof")"
+    proved="$(/usr/bin/time -v -o "$timing" "$host" prove "$elf" "$out/inputs/$name" "$proof" --program "$program")"
     echo "$proved"
     wall="$(seconds "$(sed -n 's/.*Elapsed (wall clock) time.*: //p' "$timing")")"
     cpu="$(awk -F': ' '/User time|System time/ { t += $2 } END { print t }' "$timing")"
@@ -128,7 +129,7 @@ if [[ "$prove" != 0 ]]; then
     jq -cn --arg input "$name" --argjson wall "$wall" --argjson cpu "$cpu" --argjson peak "$peak" --argjson p "$proved" \
       '{input: $input, prove_wall_s: $wall, cpu_s: $cpu, peak_kib: $peak, prove_s: $p.prove_s, proof_bytes: $p.proof_bytes}' \
       >>"$proofs"
-    rm -f "$proof" "$timing"
+    rm -f "$proof" "$proof.statement" "$timing"
   done
 fi
 

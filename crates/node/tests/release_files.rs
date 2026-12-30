@@ -10,7 +10,8 @@
 //! code as `contracts/test/fixtures/sub_account_code.json` holds it. The script refuses a measurement of the
 //! dev image or without Secure TSC, configurations of one vault whose CPU models differ, a configuration
 //! pinning other sub-account code, and a tag whose configurations still carry a marker. Every manifest names the
-//! release's replay dispute guest, its program hash and its ELF's SHA-256, and a malformed program hash is refused.
+//! release's replay dispute guest, its program hash, its ELF's SHA-256 and the prover image's digest, and a malformed
+//! program hash or image digest is refused.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -40,6 +41,8 @@ const CODE: &str = "contracts/test/fixtures/sub_account_code.json";
 const PROGRAM: &str = "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 /// The guest's ELF the release workflow passes.
 const GUEST_ELF: &[u8] = b"\x7fELF the guest";
+/// The prover image's digest the release workflow passes, as `scripts/build-prover-image.sh` prints it.
+const PROVER_IMAGE: &str = "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
 /// A production image's measurement.json, as `scripts/build-image.sh` writes it.
 const MEASUREMENT: &str = r#"{
   "cmdline": "console=ttyS0 ip=dhcp panic=-1 no-kvmclock",
@@ -68,6 +71,7 @@ fn each_release_config_loads_and_the_manifest_pins_it() {
         let guest = manifest.guest.expect("the release's guest");
         assert_eq!(format!("0x{}", hex::encode(guest.program)), PROGRAM);
         assert_eq!(guest.elf_sha256, <[u8; 32]>::from(sha2::Sha256::digest(GUEST_ELF)));
+        assert_eq!(format!("sha256:{}", hex::encode(guest.prover_image)), PROVER_IMAGE);
     }
     let pinned: usize = manifests.iter().map(|manifest| manifest.config_hashes.len()).sum();
     assert_eq!(pinned, environments().len(), "each configuration is in one manifest");
@@ -288,12 +292,19 @@ fn the_script_refuses_a_malformed_name_or_field_and_a_repository_without_product
     let not_hex = MEASUREMENT.replace(r#""policy": "0x30000""#, r#""policy": "0xzz""#);
     refused(release_files_measured(root, &scratch("policy"), &[], &not_hex), "policy is not hex");
     let program = |program: &str, label: &str| {
-        let out = scratch(label);
-        refused(release_files_with(root, &out, &[], MEASUREMENT, "v0.1.0", program), "the guest's program hash")
+        let written = release_files_with(root, &scratch(label), &[], MEASUREMENT, "v0.1.0", program, PROVER_IMAGE);
+        refused(written, "the guest's program hash")
     };
     program(&PROGRAM[..65], "program-short");
     program(&PROGRAM.to_uppercase().replacen("0X", "0x", 1), "program-upper");
     program(&PROGRAM[2..], "program-bare");
+    let image = |image: &str, label: &str| {
+        let written = release_files_with(root, &scratch(label), &[], MEASUREMENT, "v0.1.0", PROGRAM, image);
+        refused(written, "the prover image's digest")
+    };
+    image(&PROVER_IMAGE[..70], "image-short");
+    image(&PROVER_IMAGE.to_uppercase().replacen("SHA256", "sha256", 1), "image-upper");
+    image(&PROVER_IMAGE.replacen("sha256:", "0x", 1), "image-hex");
 
     let bare = scratch("bare");
     write(&bare, "config/release/staging.toml", &read("config/release/staging.toml"));
@@ -336,10 +347,18 @@ fn release_files_measured(repo: &Path, out: &Path, flags: &[&str], measurement: 
 }
 
 fn release_files_named(repo: &Path, out: &Path, flags: &[&str], measurement: &str, name: &str) -> Output {
-    release_files_with(repo, out, flags, measurement, name, PROGRAM)
+    release_files_with(repo, out, flags, measurement, name, PROGRAM, PROVER_IMAGE)
 }
 
-fn release_files_with(repo: &Path, out: &Path, flags: &[&str], measurement: &str, name: &str, program: &str) -> Output {
+fn release_files_with(
+    repo: &Path,
+    out: &Path,
+    flags: &[&str],
+    measurement: &str,
+    name: &str,
+    program: &str,
+    prover_image: &str,
+) -> Output {
     let measured = out.with_extension("measurement.json");
     fs::write(&measured, measurement).unwrap();
     let guest = out.with_extension("engine-guest");
@@ -354,6 +373,8 @@ fn release_files_with(repo: &Path, out: &Path, flags: &[&str], measurement: &str
         .arg(&guest)
         .arg("--guest-program")
         .arg(program)
+        .arg("--prover-image")
+        .arg(prover_image)
         .arg(name)
         .arg(&measured)
         .arg(out)

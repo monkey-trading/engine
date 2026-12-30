@@ -283,7 +283,8 @@ them as a GitHub release. Its files are these:
 | `engine_verify_bg.wasm`, `engine_verify.js`, `engine_verify.d.ts`, `engine_verify_bg.wasm.d.ts`, `package.json` | The browser verifier's npm package, which `scripts/build-wasm-verifier.sh` builds |
 | `engine-verify.SHA256SUMS` | The SHA-256 of the browser verifier's files |
 | `engine-guest`, `engine-guest.program` | The replay dispute's guest, which `scripts/build-guest.sh` builds, and its program hash, which `engine-guest program` prints ([guest/README.md](../guest/README.md)) |
-| `engine-guest.SHA256SUMS` | The SHA-256 of the guest and its program hash |
+| `engine-prover.tar`, `engine-prover.digest` | The prover image, which proves a step of a replay dispute with the guest, as an OCI archive that `scripts/build-prover-image.sh` builds, and the image's digest ([Proving a replay dispute's step](../docs/proving.md)) |
+| `engine-guest.SHA256SUMS` | The SHA-256 of the guest, its program hash, the prover image's archive and the image's digest |
 | `production.toml`, `staging.toml`, `staging-b.toml`, `staging-c.toml` | The configuration of each deployment and operator. Each is a file in [config/release/](../config/release), followed by `config/benchmark-publishers.toml` and `config/production-genesis.toml`. |
 | `release.toml` | The manifest that `engine verify-attestation` checks a production attestation against |
 | `release-staging.toml` | The manifest for staging's configurations, whose CPU floor is lower than production's |
@@ -359,10 +360,10 @@ is not supported.
    that is not on `main`, and a commit without a passing CI run of the kind that step 2 names. If it
    rejected the tag only because that CI run had not finished, wait for the run to pass. Then re-run
    the workflow run that the tag started.
-7. The workflow then builds the production image, the browser verifier and the replay dispute's
-   guest twice each, on separate runners, and stops if any pair differs by a byte. It writes the
-   configurations and the manifest, and gives every file a GitHub artifact attestation. It creates a
-   draft release whose notes list the commits since the previous tag.
+7. The workflow then builds the production image, the browser verifier, and the replay dispute's
+   guest with its prover image, twice each, on separate runners. It stops if any pair differs by a
+   byte. It writes the configurations and the manifest, and gives every file a GitHub artifact
+   attestation. It creates a draft release whose notes list the commits since the previous tag.
 8. Review the draft, and publish it.
 
 CI runs the same dry run on every pull request that changes the release's workflows, or the script
@@ -400,8 +401,8 @@ gh attestation verify vmlinuz --repo monkey-trading/engine --deny-self-hosted-ru
 
 `<version>` is the release's number, such as `0.1.0`. The same command checks any other file of the
 release. `sha256sum -c SHA256SUMS`, `sha256sum -c engine-verify.SHA256SUMS` and
-`sha256sum -c engine-guest.SHA256SUMS` check the image, the browser verifier and the guest against
-their sums. A tag runs its own commit's release workflow, so also
+`sha256sum -c engine-guest.SHA256SUMS` check the image, the browser verifier, and the guest with
+its prover image against their sums. A tag runs its own commit's release workflow, so also
 check, in a clone, that the tag's commit is on `main`:
 
 ```shell
@@ -426,9 +427,13 @@ A build of the browser verifier from the tag on another x86_64 Linux machine, wi
 `scripts/build-wasm-verifier.sh`, must produce `engine-verify.SHA256SUMS`.
 
 A build of the guest from the tag on such a machine, with `scripts/build-guest.sh`, must produce the
-same `engine-guest`. `engine-guest program` must then print the hash in `engine-guest.program`.
-The `[guest]` table of `release.toml` names that program hash and the guest's SHA-256. The timelock
-records the same hash for the release in the operator registry's `ReleasePrograms` contract.
+same `engine-guest`. `engine-guest program` must then print the hash in `engine-guest.program`. In a
+checkout of the tag, `scripts/build-prover-image.sh` on that `engine-guest` must then write the
+digest in `engine-prover.digest`.
+
+The `[guest]` table of `release.toml` names the program hash, the guest's SHA-256 and the prover
+image's digest. The timelock records the same program hash for the release in the operator
+registry's `ReleasePrograms` contract.
 
 Each configuration's hash in `release.toml` is that of its files at the tag, for example:
 

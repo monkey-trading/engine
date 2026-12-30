@@ -1,8 +1,10 @@
 name: Build the replay dispute guest
 description: >-
-  Builds the replay dispute's SP1 guest from the checkout at `path` with scripts/build-guest.sh, and its program hash
-  with the guest host's `engine-guest program`, into out/guest under that checkout, with SHA256SUMS over both, and
-  uploads it as an artifact. CI and the release build it the same way.
+  Builds the replay dispute's SP1 guest from the checkout at `path` with scripts/build-guest.sh, its program hash with
+  the guest host's `engine-guest program`, and the prover image that holds the guest with
+  scripts/build-prover-image.sh, into out/guest under that checkout. It writes SHA256SUMS over the guest, its program
+  hash, the image's archive and the image's digest, and uploads the five files as an artifact. CI and the release build
+  them the same way.
 inputs:
   artifact:
     description: The name of the artifact that holds the guest.
@@ -29,8 +31,16 @@ runs:
         set -euo pipefail
         ./scripts/build-guest-host.sh target/guest-host
         target/guest-host/release/engine-guest program out/guest/engine-guest > out/guest/engine-guest.program
-        (cd out/guest && sha256sum engine-guest engine-guest.program > SHA256SUMS)
-        cat out/guest/engine-guest.program out/guest/SHA256SUMS
+    # The prover image's builder pulls its bases from Docker Hub through the daemon's mirror.
+    - uses: ./.github/actions/docker-mirror
+    - name: Build the prover image
+      shell: bash
+      working-directory: ${{ inputs.path }}
+      run: |
+        set -euo pipefail
+        ./scripts/build-prover-image.sh out/guest/engine-guest out/guest
+        (cd out/guest && sha256sum engine-guest engine-guest.program engine-prover.tar engine-prover.digest > SHA256SUMS)
+        cat out/guest/engine-guest.program out/guest/engine-prover.digest out/guest/SHA256SUMS
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: ${{ inputs.artifact }}
