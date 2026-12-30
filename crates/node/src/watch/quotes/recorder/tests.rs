@@ -2,6 +2,7 @@
 //! leaves unopened, and the listings its engine takes, a refused relisting's and a rolled-off front's in `listings`.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use alloy::primitives::Address;
@@ -89,6 +90,35 @@ async fn a_connection_records_each_book_by_its_venue_time_and_one_without_a_key_
     assert_eq!(seen.at, Some(mid("200.5")));
     assert_eq!((seen.lo, seen.hi), (mid("200.5"), mid("200.5")));
     assert_eq!(record.lock().unwrap().latest(&series("kraken")), Some(ts.div_euclid(1_000) * 1_000 + 999));
+    assert!(recorder.running());
+}
+
+/// A venue whose book stands sends it once. The connection sends it again at each answered ping, stamped at the ping
+/// (`feeds::venue::standing`), and the record keeps it once in each later second, so a window that starts after the
+/// venue sent the book still holds it, though the record counts no book read before a window.
+#[tokio::test]
+async fn a_quiet_venues_book_reaches_the_windows_after_it_was_read() {
+    let (listener, url) = listen().await;
+    let clock: Arc<dyn Clock> = Arc::new(crate::clock::SystemClock);
+    let (record, markets) = (record(), dev_config().genesis.markets);
+    let recorder = Recorder::open(venues(&url), markets, &Delivered::default(), record.clone(), clock).unwrap();
+    let (ws, _) = accept(&listener).await;
+    let read = now_ms();
+    let (book, sent) = (kraken_book("BTC/USD", "200", "201", read), AtomicBool::new(false));
+    let heartbeat = r#"{"channel":"heartbeat"}"#.to_owned();
+    let _venue =
+        stream(ws, move || vec![if sent.swap(true, Ordering::SeqCst) { heartbeat.clone() } else { book.clone() }]);
+    let window = Window { from: read + 1_500, to: read + 4_000 };
+    let seen = async {
+        loop {
+            if let Some(seen) = record.lock().unwrap().seen(&series("kraken"), window, window.from) {
+                return seen;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let seen = tokio::time::timeout(WAIT, seen).await.expect("the standing book reached the window");
+    assert_eq!((seen.lo, seen.hi), (mid("200.5"), mid("200.5")));
     assert!(recorder.running());
 }
 

@@ -33,14 +33,27 @@ fn a_recent_window_holds_exactly_the_books_shown_within_it_and_the_book_before_a
 
 #[test]
 fn a_book_just_outside_either_edge_of_a_window_is_not_in_its_range() {
-    // The window of a quote at 100.500 s runs to 130.500 s: a book at 130.900 s lies outside it, as one at 70.400 s
-    // does at its start, though both lie in the window's edge seconds.
+    // The window of a quote at 100.500 s runs from 70.500 s to 130.500 s: books at 70.400 s and 130.900 s lie outside
+    // it, though both lie in the window's edge seconds, and books at either end lie inside it.
     let books = [(69_000, "98"), (70_400, "97"), (70_600, "100"), (100_500, "100"), (130_500, "100"), (130_900, "101")];
     let record = record_of(3_600_000, &books);
     let seen = record.seen(&key(), Window { from: 70_500, to: 130_500 }, 100_500).unwrap();
-    assert_eq!((seen.lo, seen.hi), (mid("97"), mid("100")), "the book standing at the start, 97, counts; 101 not");
-    let seen = record.seen(&key(), Window { from: 70_600, to: 130_500 }, 100_500).unwrap();
-    assert_eq!((seen.lo, seen.hi), (mid("100"), mid("100")), "a book replaced at the window's start does not count");
+    assert_eq!((seen.lo, seen.hi), (mid("100"), mid("100")), "neither 97 nor 101 counts");
+    let seen = record.seen(&key(), Window { from: 70_400, to: 130_900 }, 100_500).unwrap();
+    assert_eq!((seen.lo, seen.hi), (mid("97"), mid("101")), "a book read at either end counts");
+}
+
+#[test]
+fn a_book_read_just_before_a_window_does_not_stand_in_it() {
+    // The connection read 100 at 70.400 s, dropped, and read 101 from 70.600 s on, so it missed the move to 101 that
+    // came before the window from 70.500 s: what it read within the window is 101 alone, and a forged 100 lies outside.
+    let books: Vec<(Millis, &str)> =
+        std::iter::once((70_400, "100")).chain((0..60).map(|n| (70_600 + n * 1_000, "101"))).collect();
+    let record = record_of(3_600_000, &books);
+    let seen = record.seen(&key(), Window { from: 70_500, to: 130_500 }, 100_500).unwrap();
+    assert_eq!((seen.lo, seen.hi, seen.at), (mid("101"), mid("101"), Some(mid("101"))));
+    let seen = record.seen(&key(), Window { from: 70_500, to: 70_550 }, 70_520);
+    assert_eq!(seen, None, "a window the connection read nothing in holds nothing, not the book before it");
 }
 
 #[test]

@@ -1,11 +1,13 @@
 //! The watcher's own record of each source's books: every quote its venue connections read, kept as the least and
 //! greatest mid in each second of venue time for as long as the retention says, and, for the last ten minutes, as each
-//! book at its exact time. A logged quote is compared with the range this record holds around its time, which is never
-//! wider than the books the source showed within its window: past the exact books, only the seconds wholly within the
-//! window count, and the record names no book at the quote's time.
+//! book at its exact time. A logged quote is compared with the range this record holds around its time, which holds only
+//! books the connection read within its window, so it is never wider than what the source showed there: a book read
+//! before the window does not stand in it, since the connection may have dropped since and missed a move; past the
+//! exact books, only the seconds wholly within the window count, and the record names no book at the quote's time. A
+//! quiet venue's book still reaches a window, as the feeds send it again at each answered ping
+//! (`feeds::venue::standing`) and the record keeps a repeated mid once in each later second.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::ops::Bound::{Excluded, Included};
 
 use engine_core::fixed::Fixed;
 use engine_core::types::{MarketId, Millis};
@@ -48,13 +50,13 @@ struct Series {
 /// What the record holds of a series within a window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Seen {
-    /// The least and greatest book the source showed in the window: exactly within it while the record holds its
-    /// books at their exact times, and otherwise in the seconds wholly within it, so narrower than the window's books
-    /// at worst.
+    /// The least and greatest book the connection read within the window, both ends included: each book at its exact
+    /// time while the record holds them, and otherwise the seconds wholly within it, so narrower than the window's
+    /// books at worst. A book read before the window does not count.
     pub lo: Fixed,
     pub hi: Fixed,
-    /// The book the source showed at the quote's time, read before it within the window; none when the record holds no
-    /// book before it, or holds only the window's seconds, which cannot say which book stood then.
+    /// The book the source showed at the quote's time: the latest read within the window at or before it; none when the
+    /// window holds none, or the record holds only the window's seconds, which cannot say which book stood then.
     pub at: Option<Fixed>,
 }
 
@@ -68,20 +70,21 @@ pub(crate) struct Record {
 }
 
 impl Series {
-    /// What the series' exact books hold of `window` and at `at`; none unless they hold every book of the window.
+    /// What the series' exact books read within `window` hold of it and at `at`; none unless they hold every book of the
+    /// window.
     fn exact(&self, window: Window, at: Millis) -> Option<Option<Seen>> {
         let (first, _) = self.books.first_key_value()?;
         if self.pruned && *first > window.from {
             return None;
         }
-        // The book standing at the window's start counts only if the connection read it within the second before.
-        let fresh = |ts: Millis| ts >= window.from.saturating_sub(SECOND_MS);
-        let standing = self.books.range(..=window.from).next_back().filter(|(ts, _)| fresh(**ts));
-        let within = self.books.range((Excluded(window.from), Included(window.to)));
-        let mids: Vec<Fixed> = standing.into_iter().chain(within).map(|(_, mid)| *mid).collect();
-        let (Some(lo), Some(hi)) = (mids.iter().min(), mids.iter().max()) else { return Some(None) };
-        let book = self.books.range(..=at.min(window.to)).next_back().filter(|(ts, _)| fresh(**ts));
-        Some(Some(Seen { lo: *lo, hi: *hi, at: book.map(|(_, mid)| *mid) }))
+        if window.from > window.to {
+            return Some(None);
+        }
+        let mut mids = self.books.range(window.from..=window.to).map(|(_, mid)| *mid);
+        let Some(earliest) = mids.next() else { return Some(None) };
+        let (lo, hi) = mids.fold((earliest, earliest), |(lo, hi), mid| (lo.min(mid), hi.max(mid)));
+        let book = self.books.range(window.from..=at.clamp(window.from, window.to)).next_back();
+        Some(Some(Seen { lo, hi, at: book.map(|(_, mid)| *mid) }))
     }
 
     /// What the series' seconds wholly within `window` hold of it, with no book at the quote's time; none when the
