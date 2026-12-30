@@ -3,7 +3,8 @@
 //! record of its source within the window; the second, only for a quote the first finds outside, compares it with the
 //! venue's published history, read as `engine vote` reads it, once that history is published. A quote both find
 //! outside is false: the watcher pages it and, with a challenger, challenges it. A suspect keeps the asset class it was
-//! judged under, so a later rule set judges it again by that class (`rebase`).
+//! judged under, so a later rule set judges it again by that class (`rebase`), until the checked copy that holds its
+//! quote gives its market another, under which it is judged again (`reclass`).
 
 use engine_core::fixed::Fixed;
 use engine_core::types::{AssetClass, Millis};
@@ -90,9 +91,9 @@ pub(crate) struct Progress {
     pub covered: Option<CheckpointId>,
     /// The id of the challenge of it a read last showed open, by which a vote's end is told from a challenge undone.
     pub challenge: Option<u64>,
-    /// The vote's count of challenges at the latest block right before the watcher sent its challenge of it, kept
-    /// until a read finds that challenge's id, so a challenge sent before a restart that lost its landing is found
-    /// among those after it.
+    /// The vote's count of challenges at the latest block right before the watcher sent its challenge of it, moved on
+    /// to the last id each read looked through, kept until a read finds that challenge's id or has looked through every
+    /// id the vote counts, so a challenge sent before a restart that lost its landing is found among those after it.
     pub challenges_before: Option<u64>,
     /// When the watcher's own challenge of it landed, by the agreed block's time in seconds, until a read shows it.
     pub landed: Option<u64>,
@@ -114,15 +115,16 @@ pub(crate) enum Second {
     Unjudged(&'static str),
 }
 
-/// What a rule set other than a suspect's own makes of it.
+/// What a rule set other than a suspect's own, or another asset class, makes of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Rebased {
     /// Its window and tolerance are those it already had.
     Unchanged,
-    /// Its window or tolerance moved, and the record, where it holds a book of the new window, still puts it outside:
-    /// the published history judges it again, and it is no longer paged or refused until both checks find it false.
+    /// Its window, tolerance or class moved, and the record, where it holds a book of the new window, still puts it
+    /// outside: the published history judges it again, and it is no longer paged or refused until both checks find it
+    /// false.
     Moved,
-    /// The record puts it within the new rule set's tolerance.
+    /// The record puts it within the new tolerance.
     Inside,
 }
 
@@ -224,9 +226,24 @@ pub(crate) fn rebase(record: &Record, suspect: &mut Suspect, rules: &Rules) -> R
     if window == suspect.window() && tolerance_bps == suspect.tolerance_bps {
         return Rebased::Unchanged;
     }
+    rejudge(record, suspect, (window, tolerance_bps))
+}
+
+/// Moves `suspect` onto `class`, the asset class the checked copy that holds its quote now gives its market at its seq:
+/// its tolerance rebuilt by `rules`, its own rule set's, and judged again as a suspect `rebase` moves is.
+pub(crate) fn reclass(record: &Record, suspect: &mut Suspect, rules: &Rules, class: AssetClass) -> Rebased {
+    suspect.class = class;
+    let tolerance_bps = rules.tolerance(class);
+    rejudge(record, suspect, (suspect.window(), tolerance_bps))
+}
+
+/// Gives `suspect` `window` and `tolerance_bps`, withdraws what the checks found of it, and judges it again on
+/// `record` where it holds a book of the window.
+fn rejudge(record: &Record, suspect: &mut Suspect, (window, tolerance_bps): (Window, u16)) -> Rebased {
     (suspect.window_from, suspect.window_to, suspect.tolerance_bps) = (window.from, window.to, tolerance_bps);
-    // The verdicts of the old rule set no longer stand: the current one's checks must find the quote false again.
+    // The old verdicts no longer stand: the checks must find the quote false again.
     (suspect.progress.history, suspect.progress.paged, suspect.progress.refused) = (None, false, false);
+    let ts = Millis::try_from(suspect.ts).unwrap_or(Millis::MAX);
     let Ok(mid) = suspect.mid.parse::<Fixed>() else { return Rebased::Moved };
     let Some(seen) = record.seen(&suspect.key(), window, ts) else { return Rebased::Moved };
     if judge(mid, (seen.lo, seen.hi), tolerance_bps).0 != Answer::Outside {
@@ -234,6 +251,16 @@ pub(crate) fn rebase(record: &Record, suspect: &mut Suspect, rules: &Rules) -> R
     }
     suspect.record = (seen.lo.to_string(), seen.hi.to_string());
     Rebased::Moved
+}
+
+/// How far outside the record's range, as the first check saw it, `suspect`'s quote lies, in whole basis points of the
+/// nearer end; none, as one that does not parse, counts as at the edge.
+pub(crate) fn outside_bps(suspect: &Suspect) -> i64 {
+    let parse = |text: &str| text.parse::<Fixed>().ok();
+    match (parse(&suspect.mid), parse(&suspect.record.0), parse(&suspect.record.1)) {
+        (Some(mid), Some(lo), Some(hi)) => judge(mid, (lo, hi), 0).1,
+        _ => 0,
+    }
 }
 
 /// The second check of `suspect` on the published history `sources` reads, for the product `venues` gives the source.

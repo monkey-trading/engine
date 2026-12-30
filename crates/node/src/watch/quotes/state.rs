@@ -1,8 +1,8 @@
 //! What the quote check keeps between runs in `quotes.json`: the quotes the watcher's record found outside their
 //! tolerance and has not yet settled, each with what has become of it (whether it is paged, the checkpoint that covers
 //! it, its challenge, when its published history was last asked for), and each source it does not record that a logged
-//! quote named lately, so a restart challenges no quote again, raises again what an earlier run left open and resolves
-//! what it no longer finds. A restart still reads the copy's command at a quote's seq again before it pages or
+//! quote named lately, with the quotes counted under `other` (`unchecked`), so a restart challenges no quote again,
+//! raises again what an earlier run left open and resolves what it no longer finds. A restart still reads the copy's command at a quote's seq again before it pages or
 //! challenges the quote. The checkpoints the judge found are kept apart, in `judged.json` (`judged`).
 
 use std::path::{Path, PathBuf};
@@ -22,6 +22,10 @@ pub(crate) struct Kept {
     pub suspects: Vec<Suspect>,
     #[serde(default)]
     pub unrecorded: Vec<Unrecorded>,
+    /// The quotes the watcher cannot check counted under `other`, when a logged quote last was, and when their
+    /// warning resolved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unrecorded_other: Option<Unchecked>,
 }
 
 /// A source the watcher does not record that a logged quote of a market named, and when it last did, by the watcher's
@@ -34,6 +38,16 @@ pub(crate) struct Unrecorded {
     pub source: String,
     pub last_ms: Millis,
     /// When its warning resolved, by the watcher's clock; none while it stands.
+    #[serde(default)]
+    pub resolved_ms: Option<Millis>,
+}
+
+/// When a logged quote the watcher cannot check last came, by the watcher's clock, and when the warning of it resolved,
+/// none while it stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Unchecked {
+    pub last_ms: Millis,
     #[serde(default)]
     pub resolved_ms: Option<Millis>,
 }

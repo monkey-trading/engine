@@ -1,11 +1,13 @@
 //! Each poll's reads of the suspects' published histories: of the suspects whose history is published and not yet read,
-//! one a venue, the one asked for least lately by the watcher's clock, those never asked for before any, so whatever
-//! the other reads do, each due suspect of a venue is read within one poll for each of that venue's due; the venues
-//! read at once, under one deadline of `HISTORY_WAIT` for them all, so a poll waits that long at most. One read a venue
-//! keeps a venue's pace its own: a read the venue's adapter allows finishes within the deadline, where reads sharing
-//! the pace would each run past it and start again at every poll. A suspect whose history no venue reads is judged at
-//! once, as reading nothing.
+//! one a venue, the one asked for least lately by the watcher's clock, those never asked for before any and, among
+//! those, the one furthest outside the record first, so whatever the other reads do, each due suspect of a venue is
+//! read within one poll for each of that venue's due, and a quote far outside is not held behind a run of nearer ones;
+//! the venues read at once, under one deadline of `HISTORY_WAIT` for them all, so a poll waits that long at most. One
+//! read a venue keeps a venue's pace its own: a read the venue's adapter allows finishes within the deadline, where
+//! reads sharing the pace would each run past it and start again at every poll. A suspect whose history no venue reads
+//! is judged at once, as reading nothing.
 
+use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::time::Duration;
 
@@ -33,7 +35,10 @@ impl Checker {
         let mut due: Vec<usize> = (0..suspects.len())
             .filter(|at| suspects[*at].progress.history.is_none() && now_ms >= suspects[*at].published_at())
             .collect();
-        due.sort_by_key(|at| (suspects[*at].progress.history_tried_ms, *at));
+        due.sort_by_cached_key(|at| {
+            let tried = suspects[*at].progress.history_tried_ms;
+            (tried, tried.is_none().then(|| Reverse(check::outside_bps(&suspects[*at]))), *at)
+        });
         let mut venues = BTreeSet::new();
         due.retain(|at| self.venue_of(&suspects[*at]).is_none_or(|venue| venues.insert(venue)));
         let tried = self.clock.now_ms();

@@ -41,16 +41,15 @@ pub(crate) use crate::watch::quotes::recorder::Recorder;
 mod state;
 use crate::watch::quotes::state::KeptFile;
 mod tail;
-use crate::watch::quotes::tail::Tail;
+mod unchecked;
 mod waiting;
 
 /// The bytes of the copy one poll reads at most.
 const READ_BUDGET: u64 = 64 << 20;
 
-/// The quote check: the connections that fill its record, its read of the copy, and the check itself.
+/// The quote check: the connections that fill its record, and the check itself, which reads the copy.
 pub(crate) struct Watch {
     recorder: Recorder,
-    tail: Tail,
     checker: Checker,
 }
 
@@ -162,7 +161,7 @@ impl Watch {
             "the watcher checks the log's venue quotes"
         );
         let parts = Parts { vote: section.price_vote, copy, venues, record, sources, clock, challenger, kept };
-        Ok(Self { recorder, tail: Tail::default(), checker: Checker::open(parts)? })
+        Ok(Self { recorder, checker: Checker::open(parts)? })
     }
 
     /// Counts in `metrics` from now on: the registry the watcher serves.
@@ -182,11 +181,9 @@ impl Watch {
         judged: &mut Judged,
     ) -> anyhow::Result<()> {
         anyhow::ensure!(self.recorder.running(), "a venue connection of the quote check ended");
-        let read = self.tail.read(self.checker.copy(), READ_BUDGET)?;
-        for spec in read.listings {
+        for spec in self.checker.read(READ_BUDGET)? {
             self.recorder.listed(spec);
         }
-        self.checker.queue(read.quotes);
         self.checker.poll(chain, observed, judged).await
     }
 }

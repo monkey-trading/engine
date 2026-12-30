@@ -222,3 +222,43 @@ async fn a_challenge_sent_before_a_restart_that_lost_its_landing_is_found_and_no
     let progress = &again.suspects[0].progress;
     assert_eq!((progress.challenge, progress.challenges_before, progress.taken_since), (Some(1), None, Some(NOW)));
 }
+
+#[tokio::test]
+async fn a_challenge_whose_broadcast_failed_keeps_its_count_and_is_found_rather_than_sent_again() {
+    let dir = data_dir("watch-quotes-unbroadcast");
+    let fake = Fake::holding(&[5]);
+    *fake.broadcast_fails.lock().unwrap() = true;
+    let mut checker = checker(&dir, true);
+    checker.suspects.push(judged(3, true));
+    poll(&mut checker, &fake, &[5]).await;
+    assert_eq!(fake.challenged(), [3], "a provider took it, though none answered");
+    let progress = &checker.suspects[0].progress;
+    assert_eq!((progress.challenges_before, progress.landed), (Some(0), None), "its count kept");
+    *fake.broadcast_fails.lock().unwrap() = false;
+    poll(&mut checker, &fake, &[]).await;
+    assert_eq!(fake.challenged(), [3], "found open, not sent again");
+    assert_eq!(checker.suspects[0].progress.challenge, Some(1));
+}
+
+#[tokio::test]
+async fn a_challenge_lost_by_a_restart_is_looked_for_past_the_first_ids_and_none_sent_meanwhile() {
+    let dir = data_dir("watch-quotes-searched");
+    let fake = Fake::holding(&[5]);
+    let sent = Progress { challenges_before: Some(0), ..judged(3, true).progress };
+    let suspect = Suspect { progress: sent, ..judged(3, true) };
+    // Sixty-four other challenges landed after the count was read, then the watcher's, whose vote ended inconclusive.
+    *fake.ids.lock().unwrap() = 70;
+    fake.ended.lock().unwrap().insert(65, (Fake::subject_of(&suspect), RESOLVED));
+    let mut checker = checker(&dir, true);
+    checker.suspects.push(suspect);
+    poll(&mut checker, &fake, &[5]).await;
+    assert!(fake.sent.lock().unwrap().is_empty(), "nothing sent while ids are left to look through");
+    assert_eq!(checker.suspects[0].progress.challenges_before, Some(64), "the search's place");
+    let kept = KeptFile::in_dir(&dir).load().unwrap();
+    assert_eq!(kept.suspects[0].progress.challenges_before, Some(64), "kept across a restart");
+    poll(&mut checker, &fake, &[]).await;
+    assert!(fake.sent.lock().unwrap().is_empty(), "nor once it is found");
+    let progress = &checker.suspects[0].progress;
+    assert_eq!((progress.challenge, progress.challenges_before), (Some(65), None));
+    assert_eq!(progress.taken_since, Some(NOW));
+}

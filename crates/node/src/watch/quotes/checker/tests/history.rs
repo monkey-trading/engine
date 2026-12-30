@@ -1,5 +1,6 @@
 //! The published histories read in turn, one a venue a poll: reads that keep failing ahead of a suspect leave it its
-//! turn, and a venue's longest read finishes at its production pace while another venue is read beside it.
+//! turn, one far outside the record is read ahead of a flood of quotes near its edge and takes the place of one of
+//! them past the cap, and a venue's longest read finishes at its production pace while another venue is read beside it.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -8,9 +9,12 @@ use axum::Json;
 use axum::extract::Query;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::get;
+use engine_core::price::SourceQuote;
 use serde_json::json;
 
 use super::*;
+use crate::metrics::SourceLabel;
+use crate::test_support::capture_alerts_and_resolutions;
 use crate::vote::{MassiveSource, PublicSource};
 
 /// The pages of Massive's quotes the stand-in serves, past the 14 four reads sharing its pace could each reach in 30 s.
@@ -84,6 +88,50 @@ async fn a_suspect_due_its_history_is_read_within_a_poll_for_each_due_of_its_ven
     assert!(failing.into_iter().all(|suspect| suspect.progress.history_tried_ms.is_some()), "each tried in turn");
     poll(&mut checker, &fake, &[]).await;
     assert_eq!(history(&checker), Some(("100".into(), "100".into())), "read in the fifth poll");
+}
+
+#[tokio::test]
+async fn a_quote_far_outside_takes_a_near_ones_place_and_its_history_is_asked_for_first() {
+    let (_guard, mut alerts, mut resolutions) = capture_alerts_and_resolutions();
+    let dir = data_dir("watch-quotes-history-flood");
+    let sources = SourcesSection { coinbase: Some(PublicSource { base_url: coinbase().await }), ..Default::default() };
+    let mut checker = checker_reading(&dir, false, &sources);
+    let quote = |mid| SourceQuote { source: "coinbase".into(), mid: fixed(mid), ts: TS, contract: None };
+    let logged = |seq, mid| (Logged { seq, stamp: TS, market: BTC, quote: quote(mid) }, Some(AssetClass::Crypto));
+    // A flood of quotes just past the tolerance fills the market and source's suspects; one far outside follows, then
+    // one more near the edge.
+    let far = 100 + MAX_PER_SOURCE as u64;
+    checker.queue((100..far).map(|seq| logged(seq, "102.4")).chain([logged(far, "110"), logged(far + 1, "102.4")]));
+    let fake = Fake::holding(&[]);
+    poll(&mut checker, &fake, &[]).await;
+    assert_eq!(checker.suspects.len(), MAX_PER_SOURCE);
+    assert!(checker.suspects.iter().any(|suspect| suspect.seq == far), "the far one kept");
+    let tried = checker.suspects.iter().filter(|suspect| suspect.progress.history_tried_ms.is_some());
+    assert_eq!(tried.map(|suspect| suspect.seq).collect::<Vec<_>>(), [far], "and its history asked for first");
+    let coinbase = SourceLabel { market: BTC.to_string(), source: "coinbase".into() };
+    let unchecked = checker.metrics.unchecked.get_or_create(&coinbase).get();
+    assert_eq!(unchecked, 2, "the near one whose place it took, and the last near one");
+    let dropped: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok())
+        .filter(|alert| alert["alert"] == "watch_quotes_dropped")
+        .collect();
+    assert_eq!(dropped.len(), 1, "{dropped:?}");
+    assert_eq!((dropped[0]["market"].as_str(), dropped[0]["source"].as_str()), ("1", "coinbase"));
+    assert!(dropped[0]["message"].starts_with("2 quotes from coinbase for market 1"), "{}", dropped[0]["message"]);
+    poll(&mut checker, &fake, &[]).await;
+    assert_eq!(resolved(&mut resolutions, "watch_quotes_dropped").len(), 1, "a poll that drops none resolves it");
+}
+
+#[tokio::test]
+async fn among_suspects_never_asked_for_the_one_furthest_outside_is_asked_for_first() {
+    let dir = data_dir("watch-quotes-history-furthest");
+    let sources = SourcesSection { coinbase: Some(PublicSource { base_url: coinbase().await }), ..Default::default() };
+    let mut checker = checker_reading(&dir, false, &sources);
+    let unread = |seq, mid: &str| Suspect { seq, mid: mid.into(), progress: Progress::default(), ..judged(3, false) };
+    checker.suspects.extend((10..20).map(|seq| unread(seq, "102.4")));
+    checker.suspects.push(unread(20, "110"));
+    poll(&mut checker, &Fake::holding(&[]), &[]).await;
+    let tried = checker.suspects.iter().filter(|suspect| suspect.progress.history_tried_ms.is_some());
+    assert_eq!(tried.map(|suspect| suspect.seq).collect::<Vec<_>>(), [20]);
 }
 
 #[tokio::test]

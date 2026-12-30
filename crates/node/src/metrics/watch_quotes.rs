@@ -1,6 +1,5 @@
 //! The log watcher's metrics for its check of the trading server's venue quotes (`watch::quotes`), by market.
 
-use engine_core::types::MarketId;
 use prometheus_client::encoding::EncodeLabelSet;
 use prometheus_client::metrics::counter::Counter;
 use prometheus_client::metrics::family::Family;
@@ -13,10 +12,11 @@ use crate::metrics::MarketLabel;
 /// The basis points a checked quote's distance is counted in.
 const DIFFERENCE_BUCKETS: [f64; 10] = [1.0, 2.0, 5.0, 10.0, 15.0, 20.0, 50.0, 100.0, 200.0, 500.0];
 
-/// A market and the venue a quote of it named.
+/// A market and the venue a quote of it named, or `other` for either where the watcher bounds them
+/// (`watch::quotes::unchecked`).
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 pub struct SourceLabel {
-    pub market: MarketId,
+    pub market: String,
     pub source: String,
 }
 
@@ -52,9 +52,10 @@ impl WatchQuoteMetrics {
         );
         r.register(
             "watch_quotes_unchecked",
-            "Venue quotes the log holds that the watcher could not compare, by market and source: a source it does \
-             not record, no book of it in the quote's window, no listing that gives the market an asset class, a \
-             time the engine refuses, or a quote let go past the most that wait",
+            "Venue quotes the log holds that the watcher could not compare, by market and source, those of sources \
+             it neither records nor names one by one under other: a source it does not record, no book of it in the \
+             quote's window, no listing that gives the market an asset class, a time the engine refuses, or a quote \
+             let go past the most that wait or the most suspects kept",
             self.unchecked.clone(),
         );
         r.register(

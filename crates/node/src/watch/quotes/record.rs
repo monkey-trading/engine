@@ -3,9 +3,11 @@
 //! book at its exact time. A logged quote is compared with the range this record holds around its time, which holds only
 //! books the connection read within its window, so it is never wider than what the source showed there: a book read
 //! before the window does not stand in it, since the connection may have dropped since and missed a move; past the
-//! exact books, only the seconds wholly within the window count, and the record names no book at the quote's time. A
-//! quiet venue's book still reaches a window, as the feeds send it again at each answered ping
-//! (`feeds::venue::standing`) and the record keeps a repeated mid once in each later second.
+//! exact books, only the seconds wholly within the window count, and the record names no book at the quote's time. The
+//! feeds send a quiet venue's book again at each answered ping for `MAX_BOOK_SILENCE` (5 s) after it was read
+//! (`feeds::venue::standing`), and the record keeps a repeated mid once in each later second, so the book reaches a
+//! window that starts within that span. A series quiet past it holds no book in a later window, and its quotes there
+//! count unchecked: the venue published nothing there either, so no vote could find them outside.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -122,6 +124,11 @@ impl Record {
     /// Whether a connection quotes `key`.
     pub(crate) fn records(&self, key: &SeriesKey) -> bool {
         self.declared.contains(key)
+    }
+
+    /// Whether a connection quotes a series of `market`.
+    pub(crate) fn declares(&self, market: MarketId) -> bool {
+        self.declared.iter().any(|key| key.market == market)
     }
 
     /// Takes `mid`, read for `key` at venue time `ts`, and drops what the series holds past its retention.

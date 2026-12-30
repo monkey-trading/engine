@@ -17,7 +17,7 @@ use crate::vote::chain::{
     CLOSED, OPEN, RESOLVED, VoteChain, challengeCountCall, challengeOfCall, escrowCall, rulesOfCall, storeCall,
 };
 use crate::vote::decide::Named;
-use crate::watch::availability::account::{Failed, Reverted, call_counted};
+use crate::watch::availability::account::{Failed, Reverted, Unbroadcast, call_counted};
 use crate::watch::availability::chain::AvailabilityChain;
 use crate::watch::prove::account::Account;
 use crate::watch::quotes::check::Rules;
@@ -27,7 +27,7 @@ use crate::watch::quotes::judged::CheckpointId;
 const LAND_WAIT: Duration = Duration::from_secs(60);
 /// The escrow's kind of a price bond.
 const PRICE: u8 = 1;
-/// The most challenge ids after the count kept before a send that a read looks through for the challenge sent.
+/// The most challenge ids one read looks through for a challenge the watcher sent.
 const MAX_SEARCHED: u64 = 64;
 
 // The calls and views of `contracts/src/PriceVote.sol`, its escrow, the checkpoint store and USDC that the challenger
@@ -72,6 +72,9 @@ pub(crate) enum Challenged {
     /// The challenge of this id ended, as named, without deciding the quote: inconclusive, or closed once another
     /// dispute struck its checkpoint.
     Ended(u64, &'static str),
+    /// None of the ids after the count kept before the watcher's send, through this one, is the challenge it sent, and
+    /// the vote counts more: it may be among them.
+    Searching(u64),
 }
 
 /// What a challenge's preparation came to.
@@ -94,6 +97,8 @@ pub(crate) enum Opened {
     Sent(String),
     /// The challenge was mined and reverted, as said.
     Reverted(String),
+    /// Its broadcast failed, as said, though a provider may have taken it.
+    Unbroadcast(String),
 }
 
 /// The store's checkpoints as one poll reads them at its agreed block, each read once.
@@ -198,8 +203,9 @@ pub(crate) async fn store(chain: &impl AvailabilityChain, at: BlockRef, vote: Ad
 }
 
 /// Whether the quote `named` is challenged in `epoch` on `vote`, at the agreed block `at`, and how the challenge of it
-/// ended once none is open: the one of id `known`, last seen open, or with none known, one after the count `before`
-/// the watcher kept right before it sent its own, looked for among the `MAX_SEARCHED` ids after it.
+/// ended once none is open: the one of id `known`, last seen open, or with none known, one after `before`, the count
+/// the watcher kept right before it sent its own or the last id an earlier read looked through, looked for among the
+/// `MAX_SEARCHED` ids after it, and `Challenged::Searching` while the vote counts more.
 /// Error cases:
 /// - a read fails
 pub(crate) async fn challenged(
@@ -217,15 +223,17 @@ pub(crate) async fn challenged(
     if view(chain, at, vote, decidedCall { subject }).await? {
         return Ok(Challenged::Decided);
     }
-    let ids = match (known, before) {
-        (Some(id), _) => id..=id,
+    let (ids, more) = match (known, before) {
+        (Some(id), _) => (id..=id, false),
         (None, Some(before)) => {
             let count = view(chain, at, vote, challengeCountCall {}).await?;
             let count = u64::try_from(count).context("a challenge count past u64")?;
-            before.saturating_add(1)..=count.min(before.saturating_add(MAX_SEARCHED))
+            let last = count.min(before.saturating_add(MAX_SEARCHED));
+            (before.saturating_add(1)..=last, last < count)
         }
         (None, None) => return Ok(Challenged::No),
     };
+    let last = *ids.end();
     for id in ids {
         // An id a reorganisation freed may name another quote's challenge since: only one of this subject is the one.
         let opening = view(chain, at, vote, challengeOfCall { id: U256::from(id) }).await?.opening;
@@ -239,7 +247,7 @@ pub(crate) async fn challenged(
             _ => {}
         }
     }
-    Ok(Challenged::No)
+    Ok(if more { Challenged::Searching(last) } else { Challenged::No })
 }
 
 /// Prepares the challenge of the quote `named` in the checkpoint `checkpoint` from `account`: approves the bond to
@@ -308,6 +316,7 @@ pub(crate) async fn send_challenge(
         Ok(()) => Opened::Landed,
         Err(Failed::Sent(e)) if e.is::<Reverted>() => Opened::Reverted(format!("{e:#}")),
         Err(Failed::Sent(e)) => Opened::Sent(format!("{e:#}")),
+        Err(Failed::Unsent(e)) if e.is::<Unbroadcast>() => Opened::Unbroadcast(format!("{e:#}")),
         Err(Failed::Unsent(e)) => return Err(e.context("opening the challenge")),
     })
 }
