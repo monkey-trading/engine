@@ -23,7 +23,8 @@
 # Tectonic is pinned for Linux on x86_64 and macOS on Apple silicon only. A release builds its papers on Linux.
 #
 # `--update-lock` empties the cache, builds every paper, and writes papers/bundle.lock from the files that the build
-# read. Review the lock's diff before committing it, because each line of the lock makes a bundle file trusted.
+# read. It fails and leaves the lock as it is when a file the lock pins has another SHA-256. Review the lock's diff
+# before committing it, because each line of the lock makes a bundle file trusted.
 #
 # Needs bash, curl, tar, git and sha256sum or shasum. The out-dir must be new or empty.
 #

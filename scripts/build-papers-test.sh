@@ -3,7 +3,8 @@
 #
 # The first cases run `scripts/check-papers-bundle.sh` on bundle caches built in a temporary directory. They check that
 # a cache matching the lock passes, and that an altered file, an unlisted file, a directory for another digest and an
-# empty cache each fail. They also check that `--write` writes a lock that then passes.
+# empty cache each fail. They also check that `--write` writes a lock that then passes, and that it rejects an altered
+# pinned file and leaves the lock as it is.
 #
 # The last cases run `scripts/build-papers.sh` from a copy of the scripts in a temporary tree. A stub `curl` serves an
 # archive whose SHA-256 is wrong, which the build must reject. A stub Tectonic writes known bundle files and PDFs, so
@@ -12,6 +13,7 @@
 # - a cache holding a stale file from an earlier build is emptied, and the build passes on the fresh cache;
 # - an unlisted file fails the build, on a fresh cache, and on a warm one after the build empties it and builds again;
 # - a pinned file with another SHA-256 fails the build, without the advice to rewrite the lock;
+# - `--update-lock` fails on a pinned file with another SHA-256, and leaves the lock as it is;
 # - `--update-lock` empties a warm cache, and writes the lock from the files that the stub read.
 #
 # Prints one line per case and exits 1 if any case fails. Runs on Linux on x86_64 and macOS on Apple silicon, the
@@ -54,6 +56,10 @@ printf '%s  never-read.sty\n' "$(printf 'x' | sha256 | cut -d' ' -f1)" >> "$lock
 expect "a file the lock lists but the build did not read passes" 0 "" "$check" "$data" "$digest" "$lock"
 printf 'altered\n' > "$data/$digest/a.sty"
 expect "an altered file fails with its own status" 2 "do not rewrite the lock" "$check" "$data" "$digest" "$lock"
+before=$(cat "$lock")
+expect "--write rejects an altered file" 2 "do not rewrite the lock" "$check" --write "$data" "$digest" "$lock"
+if [[ "$(cat "$lock")" == "$before" ]]; then pass "--write leaves the lock as it is"; else
+  fail "--write leaves the lock as it is"; fi
 printf 'one\n' > "$data/$digest/a.sty"
 printf 'three\n' > "$data/$digest/extra.sty"
 expect "an unlisted file fails" 1 "missing from $lock" "$check" "$data" "$digest" "$lock"
@@ -143,6 +149,14 @@ expect "a pinned file with another SHA-256 fails the build" 1 "do not rewrite th
   "$tree/scripts/build-papers.sh" "$tmp/out-altered"
 if ! grep -qF -- "--update-lock" "$tmp/out"; then pass "an altered file's failure does not advise --update-lock"; else
   fail "an altered file's failure does not advise --update-lock"; fi
+altered_lock=$(cat "$tree/papers/bundle.lock")
+expect "--update-lock fails on a pinned file with another SHA-256" 2 "do not rewrite the lock" \
+  env STUB_EXTRA=1 "$tree/scripts/build-papers.sh" --update-lock "$tmp/out-update-altered"
+if [[ "$(cat "$tree/papers/bundle.lock")" == "$altered_lock" ]]; then
+  pass "--update-lock leaves the lock as it is"
+else
+  fail "--update-lock leaves the lock as it is"
+fi
 printf '%s\n' "$good_lock" > "$tree/papers/bundle.lock"
 
 mkdir -p "$tree/target/papers/cache/bundles/data/$pinned_digest"
