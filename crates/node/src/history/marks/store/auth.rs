@@ -1,6 +1,21 @@
-//! Row authentication for the marks cache: the coverage a backfill recorded, the HMAC that
-//! binds every stored row to the enclave key that wrote it, and the chained-index head that
-//! anchors each market/resolution chain at recovery re-derivation.
+//! This module defines how the marks cache authenticates its rows.
+//!
+//! Each row carries a tag, the first 16 bytes of an HMAC-SHA256 over the row's stored fields. The HMAC's key is the
+//! run key, which is derived from the enclave's marks key and the file's run nonce. A row that the host rewrote, or
+//! copied from another file or an earlier run, therefore fails verification.
+//!
+//! The rows of one market and resolution form a chain, as `chain` describes. The store holds each chain's committed
+//! anchor in memory. A committed anchor is the bucket and tag of the chain's floor and of its head. Every page read
+//! checks them.
+//!
+//! The module holds:
+//!
+//! - the coverage that a backfill recorded;
+//! - the HMAC that binds every stored row to the enclave key that wrote it;
+//! - the chained-index head that anchors each market and resolution chain at recovery re-derivation.
+//!
+//! This module does not read or write rows. `merge`, `chain`, `import`, `frozen` and `reader` use the tags that this
+//! module defines.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -10,39 +25,37 @@ use engine_core::types::{MarketId, Millis};
 use crate::history::marks::Resolution;
 use crate::history::marks::store::chain::ChainUpdates;
 
-/// What one backfill recorded as its coverage: the depths the config asked for and the retentions
-/// that pruned the seed. A later config that asks for more re-runs the backfill.
+/// The coverage that one backfill recorded. It holds the depths the config asked for and the retentions that pruned
+/// the seed. A later config that asks for more runs the backfill again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Coverage {
     pub depths: (Millis, Millis, Millis),
     pub retentions: (Millis, Millis, Millis, Option<Millis>),
 }
 
-/// One chain's committed end: a bucket's window start and its authentication tag, as anchored in
-/// memory and advanced by every write.
+/// One committed end of a chain, its floor or its head. It holds the bucket's window start and the bucket's tag, as
+/// anchored in memory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ChainHead {
     pub bucket: Millis,
     pub tag: [u8; 16],
 }
 
-/// One pair's committed chain anchor: its floor and its head, both as written by this node's
-/// writes. A file whose floor or head differs from the anchor is a rollback or a deletion the
-/// reader refuses; what changed between them is bound by the per-row links.
+/// One pair's committed chain anchor, which holds the pair's floor and head as this node's writes left them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ChainAnchor {
     pub floor: ChainHead,
     pub head: ChainHead,
 }
 
-/// One cache file's run nonce: random bytes drawn when the file is created, and again by the recovery
-/// reset, and kept inside it, so the next run can verify the rows it imports. It is public: the key
-/// is derived from it and the enclave's marks key (see `run_mac`).
+/// One cache file's run nonce, 16 random bytes stored inside the file. The nonce is drawn when the file is created, by
+/// the recovery reset, and by a frozen import. The next run reads it to verify the rows it imports. The nonce
+/// need not be secret, because the run key also needs the enclave's marks key, as `run_mac` describes.
 pub(crate) type Epoch = [u8; 16];
 
-/// The authenticator of one cache file: an HMAC under a key derived from the enclave's marks key
-/// and the file's `epoch`. A row captured from another file, or from an earlier run's file, does
-/// not verify here, so the host cannot put one back in a running cache.
+/// Returns the authenticator of one cache file, an HMAC under the run key. The run key is derived from the enclave's
+/// marks key and the file's `epoch`. A row captured from another file, or from an earlier run's file, does not verify
+/// under it. The host therefore cannot put such a row back into a running cache.
 pub(crate) fn run_mac(mac_key: &[u8; 32], epoch: &Epoch) -> hmac::Hmac<sha2::Sha256> {
     use hmac::Mac;
     let mut derive = <hmac::Hmac<sha2::Sha256> as hmac::digest::KeyInit>::new_from_slice(mac_key)
@@ -53,17 +66,20 @@ pub(crate) fn run_mac(mac_key: &[u8; 32], epoch: &Epoch) -> hmac::Hmac<sha2::Sha
     <hmac::Hmac<sha2::Sha256> as hmac::digest::KeyInit>::new_from_slice(&key).expect("HMAC takes a key of any length")
 }
 
-/// The rows of one pair a write rewrote after a row was written above them, or re-linked at any
-/// time, by bucket and tag as committed: a successor binds its predecessor's tag as written with
-/// it, and a window's closing row vouches for the span it closes by its link, so for these rows
-/// the committed tag is the only version a read or a write accepts.
+/// The pinned rows of one pair, as bucket and committed tag. A write pins a row that it rewrote after a row was
+/// written above it. A seed or a merge also pins a successor that it re-linked, and a prune pins its new floor. The
+/// recovery reset re-binds every row and leaves no pin.
+///
+/// A successor binds the tag that its predecessor carried when the successor was written. A window's closing row
+/// vouches, through its link, for the span it closes. For a pinned row, the committed tag is therefore the only
+/// version that a read or a write accepts.
 pub(crate) type Pins = BTreeMap<Millis, [u8; 16]>;
 
-/// The buckets a write rewrote in place, per pair, whose tags `anchor_updates` reads at commit.
+/// The buckets that a write rewrote in place, by pair. `anchor_updates` reads their tags at commit.
 pub(crate) type Rewrites = BTreeMap<(MarketId, Resolution), BTreeSet<Millis>>;
 
-/// What one write commits for a pair: its anchor, the tags of the rows it rewrote, and
-/// whether it re-bound the whole pair, which clears its pins.
+/// What one write commits for a pair. It holds the pair's anchor, the tags of the rows the write rewrote, and whether
+/// the write re-bound the whole pair. A write that re-bound the whole pair clears the pair's pins.
 #[derive(Debug, Clone)]
 pub(crate) struct PairCommit {
     pub anchor: ChainAnchor,
@@ -71,10 +87,10 @@ pub(crate) struct PairCommit {
     pub rebound: bool,
 }
 
-/// The committed state of every (market, resolution) pair, established at recovery re-derivation
-/// and advanced by every write, atomically with its commit. The store and its readers share one:
-/// the writer merges in the pairs a transaction touched, a reader checks one pair's floor and head,
-/// and the rows pinned inside or at them, before serving a page.
+/// The committed state of every market and resolution pair. Recovery re-derivation establishes it.
+///
+/// The store and its readers share one value. The writer merges in the pairs that a transaction touched. Before a
+/// reader serves a page, it checks one pair's floor and head.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ChainAnchors {
     anchors: BTreeMap<(MarketId, Resolution), ChainAnchor>,
@@ -82,17 +98,17 @@ pub(crate) struct ChainAnchors {
 }
 
 impl ChainAnchors {
-    /// The committed floor and head of `pair`, if it holds rows.
+    /// Returns the committed floor and head of `pair`. Returns `None` when the pair holds no rows.
     pub(crate) fn get(&self, pair: &(MarketId, Resolution)) -> Option<&ChainAnchor> {
         self.anchors.get(pair)
     }
 
-    /// The pairs that hold rows.
+    /// Returns the pairs that hold rows.
     pub(crate) fn keys(&self) -> impl Iterator<Item = &(MarketId, Resolution)> {
         self.anchors.keys()
     }
 
-    /// Every committed anchor, by pair.
+    /// Returns every committed anchor, by pair.
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&(MarketId, Resolution), &ChainAnchor)> {
         self.anchors.iter()
     }
@@ -102,15 +118,14 @@ impl ChainAnchors {
         self.anchors.insert(pair, anchor);
     }
 
-    /// The rows pinned for `pair`: shared, so a reader holds the set it checked a page
-    /// against while the writer moves on.
+    /// Returns the rows pinned for `pair`. The set is shared, so a reader holds the set it checked a page against
+    /// while the writer advances.
     pub(crate) fn pins(&self, pair: (MarketId, Resolution)) -> Arc<Pins> {
         self.pins.get(&pair).cloned().unwrap_or_default()
     }
 
-    /// Merges a transaction's commits: `Some` replaces the pair's anchor and pins what it
-    /// rewrote, `None` removes a pair whose every bucket the transaction deleted. Pins below the
-    /// floor go; the set is copied only when it changes.
+    /// Merges a transaction's commits. `Some` replaces the pair's anchor and pins the rows the transaction rewrote.
+    /// `None` removes a pair whose every bucket the transaction deleted. Pins below the floor are removed.
     pub(crate) fn apply(&mut self, updates: ChainUpdates) {
         for (pair, commit) in updates {
             let Some(commit) = commit else {
@@ -136,9 +151,9 @@ impl ChainAnchors {
     }
 }
 
-/// The row fields a tag covers: the OHLC, provenance, the chained index's predecessor bucket, and
-/// the tag that predecessor carried when this row was written, as stored. `prev` and `prev_tag`
-/// are `None` for the chain's floor row.
+/// The fields of a row that its tag covers, as stored. They are the OHLC prices, the provenance, the predecessor
+/// bucket in the chained index, and the tag that the predecessor carried when this row was written. `prev` and
+/// `prev_tag` are `None` for the chain's floor row.
 pub(crate) struct Row<'a> {
     pub open: &'a str,
     pub high: &'a str,
@@ -149,9 +164,9 @@ pub(crate) struct Row<'a> {
     pub prev_tag: Option<[u8; 16]>,
 }
 
-/// The authentication tag of one row: the first half of an HMAC of every stored field under the
-/// cache file's run key (see `run_mac`), so a row the host rewrote, or captured from another file
-/// or an earlier run, fails verification.
+/// Returns the tag of one row, the first half of an HMAC of every stored field under the cache file's run key. The
+/// run key comes from `run_mac`. A row that the host rewrote, or captured from another file or an earlier run,
+/// therefore fails verification.
 pub(crate) fn tag(
     mac: &hmac::Hmac<sha2::Sha256>,
     market: MarketId,

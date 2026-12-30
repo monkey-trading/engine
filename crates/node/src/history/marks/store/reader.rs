@@ -1,6 +1,11 @@
-//! Reading pages of the marks cache: one bounded window per request, every row's authentication
-//! tag and chained-index link verified against the committed chain heads before it is served, so
-//! a host that deletes, reorders, or rolls the cache back is refused mid-run, at serve time.
+//! This module reads pages of the marks cache, one bounded window for each request.
+//!
+//! Before the reader serves a page, it verifies each row's tag under the run key. It verifies each row's link against
+//! the row below it. It also verifies the ends of the pair's chain against the committed chain anchors. A host that
+//! deletes, reorders or rolls back the cache while the node runs is therefore rejected when the node serves a page.
+//!
+//! This module does not sign the pages. `api::signing` signs the answers that `api::marks` serves, and leaves an
+//! answer unsigned in the cases that it describes.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,10 +26,11 @@ use crate::history::marks::store::{
 use crate::history::marks::{MarkEntry, MarksPage, Provenance, Resolution};
 use crate::history::store::{self as store, read_only};
 
-/// The row just below a window: the predecessor the window's first row must name.
+/// The query for the row just below a window. The window's first row must link to that row.
 const BELOW: &str = "SELECT bucket, open, high, low, close, provenance, prev_bucket, tag, prev_tag FROM marks
     WHERE market = :market AND resolution = :resolution AND bucket < :from ORDER BY bucket DESC LIMIT 1";
-/// The row just above a window: the successor whose link must name the window's last row.
+/// The query for the row just above a window. When the page ends the window, that row's link must point to the page's
+/// last row, or to the row below an empty window.
 const ABOVE: &str = "SELECT bucket, open, high, low, close, provenance, prev_bucket, tag, prev_tag FROM marks
     WHERE market = :market AND resolution = :resolution AND bucket > :to ORDER BY bucket ASC LIMIT 1";
 
@@ -33,20 +39,20 @@ const ABOVE: &str = "SELECT bucket, open, high, low, close, provenance, prev_buc
 pub struct Reader {
     path: PathBuf,
     permits: Arc<Semaphore>,
-    /// Verifies each row's authentication tag; the same key the writer derived it with.
+    /// The authenticator that verifies each row's tag, under the same key that the writer derived the tag with.
     mac: hmac::Hmac<sha2::Sha256>,
-    /// What `SCHEMA` creates, which every read checks the file against.
+    /// The schema that `SCHEMA` creates. Every read checks the file against it.
     schema: Arc<[SchemaRow]>,
-    /// The committed chain heads, shared with the writer: a page is served only against the
-    /// head the store advanced, so a rolled-back file fails before any entry leaves.
+    /// The committed chain anchors, shared with the writer. A page is served only against the head that the store
+    /// advanced, so a rolled-back file fails before any entry leaves.
     anchors: Arc<Mutex<ChainAnchors>>,
-    /// Whether the cache holds the history it serves, which its store sets (`Store::catch_up`).
+    /// Whether the cache holds the history it serves. The cache's store sets the flag in `Store::catch_up`.
     ready: Arc<AtomicBool>,
 }
 impl Reader {
-    /// A reader of the cache at `path`, authenticating rows with `mac` and checking chains
-    /// against `anchors`, on its own read-only connections; the store keeps writing for the task
-    /// that owns it.
+    /// Returns a reader of the cache at `path`, which authenticates rows with `mac` and checks chains against
+    /// `anchors`. The reader uses its own read-only connections, while the store goes on writing for the task that
+    /// owns it.
     pub(super) fn new(
         path: PathBuf,
         mac: hmac::Hmac<sha2::Sha256>,
@@ -63,21 +69,24 @@ impl Reader {
         }
     }
 
-    /// Whether the cache holds the history it serves: a member's start serves none until its store
-    /// has taken the member's earlier history, after its first command.
+    /// Returns whether the cache holds the history it serves. After a member's start, the cache serves nothing until
+    /// its store has imported the member's earlier history, which happens when the catch-up succeeds.
     pub fn ready(&self) -> bool {
         self.ready.load(Ordering::Acquire)
     }
 
-    /// One page of `market`'s marks at `resolution`, oldest first, over the inclusive window
-    /// [`from`, `to`], at most `limit` entries plus the lookahead that decides `next`; `max_limit`
-    /// is the response cap the page documents. Every row's tag and chain link is verified, and
-    /// the pair's chain head checked against the committed anchors, before anything is served. It
-    /// is read on a blocking thread holding one of `MAX_READS` permits, which it keeps until the
-    /// read ends even if the request is dropped.
+    /// Returns one page of `market`'s marks at `resolution`, oldest first, over the inclusive window [`from`, `to`].
+    ///
+    /// The page holds at most `limit` entries. The read fetches one more entry as a lookahead, which decides `next`.
+    /// `max_limit` is the response cap that the page documents. Before anything is served, the reader verifies every
+    /// row's tag and chain link, and checks the pair's chain head against the committed anchors. The page is read on a
+    /// blocking thread that holds one of `MAX_READS` permits. The thread holds the permit until the read ends, even if
+    /// the request is dropped.
     /// Error cases:
-    /// - the cache cannot be opened or read, holds another schema, holds a row that does not
-    ///   parse, or its chain fails verification
+    /// - the cache cannot be opened or read
+    /// - the cache holds another schema
+    /// - the cache holds a row that does not parse
+    /// - the cache's chain fails verification
     pub async fn page(
         &self,
         market: MarketId,
@@ -99,9 +108,9 @@ impl Reader {
     }
 }
 
-/// The stale-anchor race: a commit published between one attempt's snapshot and its anchor
-/// read, so the two belong to different commits. `read_page` re-synchronizes with a fresh
-/// snapshot and anchor; a mismatch that survives the retries is a rollback.
+/// The error for the stale-anchor race. In that race, a commit is published between one attempt's snapshot and its
+/// read of the anchor, so the two belong to different commits. `read_page` re-synchronizes with a fresh snapshot and
+/// anchor.
 #[derive(Debug)]
 pub(crate) struct StaleAnchor;
 
@@ -113,10 +122,12 @@ impl std::fmt::Display for StaleAnchor {
 
 impl std::error::Error for StaleAnchor {}
 
-/// Reads one page from the cache at `path`, once it holds exactly `schema`.
+/// Reads one page from the cache at `path`, after checking that the cache holds exactly `schema`.
 /// Error cases:
-/// - the cache cannot be opened or read, holds another schema, holds a row that does not parse,
-///   or its chain fails verification
+/// - the cache cannot be opened or read
+/// - the cache holds another schema
+/// - the cache holds a row that does not parse
+/// - the cache's chain fails verification
 pub(super) fn read_page(
     path: &Path,
     schema: &[SchemaRow],
@@ -127,9 +138,9 @@ pub(super) fn read_page(
     read_page_with(path, schema, mac, anchors, query, &mut |_| {})
 }
 
-/// `read_page`, calling `after_snapshot` with the attempt's number (from 0) once the attempt holds
-/// its snapshot and before it reads the committed anchor: the window a racing commit lands in,
-/// which a test fills with a real commit.
+/// Reads one page in the same way as `read_page`, and calls `after_snapshot` with the attempt's number, counted from 0.
+/// The call comes once the attempt holds its snapshot and before it reads the committed anchor. That interval is where
+/// a racing commit lands, and a test fills it with a real commit.
 /// Error cases:
 /// - as for `read_page`
 pub(super) fn read_page_with(
@@ -140,10 +151,9 @@ pub(super) fn read_page_with(
     query: &PageQuery,
     after_snapshot: &mut dyn FnMut(usize),
 ) -> anyhow::Result<MarksPage> {
-    // A commit publishes its anchors atomically, so a mismatch still means one commit landed
-    // inside an attempt's window between its snapshot and its anchor read: re-synchronize, twice
-    // if needed, with a fresh snapshot and a fresh anchor each time, before a mismatch is a
-    // rollback.
+    // A commit publishes its anchors atomically. A mismatch can still mean that one commit landed between an attempt's
+    // snapshot and its read of the anchor. The reader therefore re-synchronizes, twice if needed, with a fresh
+    // snapshot and a fresh anchor each time, before it treats a mismatch as a rollback.
     for attempt in 0..2 {
         match read_page_once(path, schema, mac, anchors, query, true, &mut || after_snapshot(attempt)) {
             Err(e) if e.downcast_ref::<StaleAnchor>().is_some() => {}
@@ -153,14 +163,15 @@ pub(super) fn read_page_with(
     read_page_once(path, schema, mac, anchors, query, false, &mut || after_snapshot(2))
 }
 
-/// One attempt at `read_page`, on one snapshot of the file. With `allow_stale`, an anchor and
-/// snapshot from different commits reports the stale-anchor race so the caller can re-
-/// synchronize; otherwise a mismatch is a rollback. `after_snapshot` runs once the snapshot is
-/// held.
+/// Makes one attempt at `read_page`, on one snapshot of the file. `after_snapshot` runs once the snapshot is held.
+/// With `allow_stale` set, an anchor and a snapshot from different commits report the stale-anchor race, so that the
+/// caller can re-synchronize.
 /// Error cases:
-/// - the cache cannot be opened or read, holds another schema, holds a row that does not parse,
-///   or its chain fails verification; with `allow_stale`, a raced commit reports the stale-anchor
-///   race
+/// - the cache cannot be opened or read
+/// - the cache holds another schema
+/// - the cache holds a row that does not parse
+/// - the cache's chain fails verification
+/// - with `allow_stale` set, a raced commit reports the stale-anchor race
 pub(crate) fn read_page_once(
     path: &Path,
     schema: &[SchemaRow],
@@ -180,8 +191,8 @@ pub(crate) fn read_page_once(
         let committed = anchors.lock().expect("the marks chain anchors are never poisoned");
         (committed.get(&(market, resolution)).copied(), committed.pins((market, resolution)))
     };
-    // A row the write path rewrote under a row above it is accepted at its committed tag only: an
-    // older authentic version is a replay, or, on a snapshot older than the anchors, a raced commit.
+    // A row that the write path rewrote under a row above it is accepted only at its committed tag. An older authentic
+    // version is a replay. On a snapshot older than the anchors, it can also be a raced commit.
     let pinned = |bucket: Millis, stored: &[u8; 16]| -> anyhow::Result<()> {
         if pins.get(&bucket).is_some_and(|committed| committed != stored) {
             if allow_stale {
@@ -199,8 +210,8 @@ pub(crate) fn read_page_once(
                  (SELECT bucket FROM marks WHERE market = :market AND resolution = :resolution ORDER BY bucket DESC LIMIT 1),
                  (SELECT tag FROM marks WHERE market = :market AND resolution = :resolution ORDER BY bucket DESC LIMIT 1)",
             params![i64::from(market), resolution as i64],
-            // A malformed tag (the host can write any BLOB the loose schema accepts) fails the
-            // read like any other corruption; it never panics the node.
+            // The host can write any BLOB that the loose schema accepts. A malformed tag therefore fails the read like
+            // any other corruption, and it never panics the node.
             |row| {
                 let floor: Option<(Millis, [u8; 16])> = row.get::<_, Option<Millis>>(0)?.zip(row.get(1)?);
                 let head: Option<(Millis, [u8; 16])> = row.get::<_, Option<Millis>>(2)?.zip(row.get(3)?);
@@ -213,10 +224,8 @@ pub(crate) fn read_page_once(
         .context("reading the marks chain ends")?;
     match (anchor, ends) {
         (Some(anchor), Some(ends)) => {
-            // A commit publishes its anchors atomically, so a file state and an anchor from
-            // different commits differ only by a commit landing inside this attempt's window —
-            // the shape both a race and a rollback take. Re-synchronize before calling a
-            // mismatch a rollback.
+            // A commit publishes its anchors atomically. A race and a rollback can both leave the file and the anchor
+            // in different states, so re-synchronize before treating a mismatch as a rollback.
             if anchor != ends && allow_stale {
                 return Err(StaleAnchor.into());
             }
@@ -225,8 +234,8 @@ pub(crate) fn read_page_once(
                 "the {market} {resolution:?} marks were rolled back: the file's chain floor or head does not match the committed anchor"
             );
         }
-        // Pair creation and removal publish atomically with a commit too, so these shapes are a
-        // race on a stale-tolerant attempt and tampering on the last one, as with a mismatch.
+        // Creating and removing a pair also publish atomically with a commit. As with a mismatch, these shapes are
+        // reported as a stale anchor on an attempt that tolerates staleness, and rejected on the last attempt.
         (Some(_), None) if allow_stale => return Err(StaleAnchor.into()),
         (None, Some(_)) if allow_stale => return Err(StaleAnchor.into()),
         (Some(_), None) => {
@@ -253,7 +262,7 @@ pub(crate) fn read_page_once(
         verify_row(mac, market, resolution, above).context("reading above the marks window")?;
         pinned(above.bucket, &above.tag)?;
     }
-    // One more than the page, to learn whether a newer page follows.
+    // Fetch one more row than the page holds, to learn whether a newer page follows.
     let fetched = i64::try_from(limit).context("page limit")?.saturating_add(1);
     let mut stmt = conn.prepare(WINDOW).context("preparing a marks page")?;
     let rows = stmt
@@ -286,8 +295,8 @@ pub(crate) fn read_page_once(
             );
             ensure!(stored == expected, "a stored mark at {ts} fails authentication");
             pinned(ts, &stored)?;
-            // The chain link must name the bucket actually below the row, so a deletion or a
-            // reorder breaks the page that spans it, and a floor row chains from nothing.
+            // The chain link must point to the bucket actually below the row. A deletion or a reorder therefore breaks
+            // the page that spans it, and a floor row links to nothing.
             ensure!(
                 prev == previous.map(|below| below.0),
                 "a stored mark at {ts} breaks the chain: its link does not name the bucket below it"
@@ -315,11 +324,10 @@ pub(crate) fn read_page_once(
     } else {
         None
     };
-    // The successor above the window closes the span this read vouches for: its link must name
-    // the window's last row, or the row below an empty window, so a deletion just above `to` is
-    // refused by the same read. A truncated page already verified its lookahead row in the loop
-    // above; the rows it did not fetch are the next page's to vouch for, so the row above `to`
-    // may name one of them.
+    // The successor above the window closes the span that this read vouches for. Its link must point to the window's
+    // last row, or to the row below an empty window, so the same read rejects a deletion just above `to`. A truncated
+    // page already verified its lookahead row in the loop above. The rows that it did not fetch are for the next page
+    // to vouch for, so the row above `to` may point to one of them.
     if next.is_none()
         && let Some(above) = &above
     {
@@ -337,9 +345,9 @@ pub(crate) fn read_page_once(
     Ok(MarksPage { market, resolution: resolution.as_str(), entries, next, max_limit })
 }
 
-/// Whether a row's recorded tag of the row below it is the tag that row carries now. A row the
-/// write path rewrote under a row above it is pinned instead, at its committed tag, and the row
-/// above keeps the tag it recorded then. The floor records nothing.
+/// Returns whether the tag a row recorded for the row below it is the tag that the row below carries at present. A
+/// row that the write path rewrote under a row above it is pinned instead, at its committed tag. The row above then
+/// still holds the tag it recorded earlier. The floor records nothing.
 fn binds(pins: &Pins, below: Option<(Millis, [u8; 16])>, recorded: Option<[u8; 16]>) -> bool {
     match below {
         None => recorded.is_none(),
