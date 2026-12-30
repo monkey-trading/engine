@@ -228,14 +228,16 @@ async fn read_body(response: reqwest::Response, span: &str) -> anyhow::Result<Ve
     Ok(body)
 }
 
-/// Returns `text` as one path segment, after checking that it is not empty and holds only letters, digits, `-`, `_`,
-/// `.` and `:`. A text made only of dots passes the check, and URL parsing then resolves it.
+/// Returns `text` as one path segment, after checking that it holds only letters, digits, `-`, `_`, `.` and `:`, and a
+/// character other than a dot. URL parsing resolves `.` and `..` as steps through the path, and an empty segment
+/// doubles a slash.
 /// Error cases:
-/// - `text` is empty
+/// - `text` is empty or holds only dots
 /// - `text` holds a character outside letters, digits, `-`, `_`, `.` and `:`
 pub(super) fn segment(text: &str) -> anyhow::Result<&str> {
     ensure!(
-        !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':')),
+        text.chars().any(|c| c != '.')
+            && text.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':')),
         "the symbol {text:?} is not one safe path segment"
     );
     Ok(text)

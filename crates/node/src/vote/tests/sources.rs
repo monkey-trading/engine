@@ -78,6 +78,15 @@ fn public(base_url: &str) -> Option<PublicSource> {
     Some(PublicSource { base_url: base_url.to_owned() })
 }
 
+/// A symbol that is empty or holds only dots is rejected, since URL parsing would move the request to another path.
+#[test]
+fn a_symbol_of_dots_or_nothing_is_rejected() {
+    for symbol in ["", ".", "..", "..."] {
+        assert!(crate::vote::sources::segment(symbol).is_err(), "{symbol:?}");
+    }
+    assert!(crate::vote::sources::segment("BTC-USD").is_ok() && crate::vote::sources::segment("C:EURUSD").is_ok());
+}
+
 #[tokio::test]
 async fn coinbase_trades_split_a_full_page_until_every_trade_in_the_window_is_read() {
     // Prices rise with time, so a page of only the newest trades would miss the window's lowest price.
