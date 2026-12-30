@@ -46,7 +46,7 @@ monkeytrading has not launched and holds no real funds.
 | Enclave | The image builds reproducibly, and boots and attests on an AMD EPYC 8224P test host with SEV-SNP, AMD's confidential-computing hardware. Key handovers and secret delivery have not yet run on that hardware |
 
 At launch, one organisation controls every operator, runs the project's watchers, and holds the
-majority of the stake and the guardian multisig. The page
+majority of the stake and the multisig that governs the vault and acts as its guardian. The page
 [Spreading trust beyond the launch operator](docs/spreading-trust.md) says what that means for a
 trader, and describes the direction that the project intends to take.
 
