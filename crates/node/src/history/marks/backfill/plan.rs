@@ -175,8 +175,9 @@ async fn futures(
 ) -> anyhow::Result<Vec<Candle>> {
     let roll = listing.roll.as_ref().context("the futures market's listing is unknown")?;
     // Read the contracts from the window's start to `now`, because a roll after the window moves the adjustment that
-    // applies to the window's bars. The history uses only the window's own bars. For every roll up to `now`, both
-    // contracts' bars are also fetched over `GAP_LOOKBACK_MS` before the roll, to measure its gap.
+    // applies to the window's bars. The history uses only the window's own bars. For every roll after the window's
+    // start, up to `now`, both contracts' bars are also fetched over `GAP_LOOKBACK_MS` before the roll, to measure its
+    // gap.
     let (segments, mut parts) = (roll::segments(roll, from, now.max(end)), Vec::new());
     for segment in &segments {
         let window = (segment.from.max(from), segment.to.min(end));

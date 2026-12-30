@@ -30,7 +30,10 @@ const ATTEMPTS: usize = 3;
 /// Returns the engine that a replay starts from, which is the engine at the checkpoint of the newest snapshot
 /// listed in `snapshots` that `fits`. Each snapshot that does not load raises a warning.
 ///
-/// The engine is empty, before genesis, when no snapshot fits or when none of the newest `ATTEMPTS` that fit loads.
+/// The engine is empty, which is the state before genesis, in two cases:
+///
+/// - no snapshot fits;
+/// - none of the newest `ATTEMPTS` snapshots that fit loads.
 pub(crate) fn engine_from(snapshots: Option<&Path>, fits: impl Fn(&Listed) -> bool) -> Engine {
     let Some(dir) = snapshots else { return Engine::new() };
     for listing in newest(dir, fits) {
@@ -65,8 +68,10 @@ pub(crate) fn newest(dir: &Path, fits: impl Fn(&Listed) -> bool) -> Vec<Listed> 
 /// Returns whether a replay whose engine stands at `at` goes on to the command at `seq`. An `at` of `None` means
 /// the engine is before genesis.
 ///
-/// The replay goes on when its engine is before `seq`, and the newest snapshot in `snapshots` before `seq`, if any,
-/// is not past the engine.
+/// The replay goes on when both of these hold:
+///
+/// - its engine is before `seq`;
+/// - the newest snapshot in `snapshots` before `seq` is not past the engine, or there is no such snapshot.
 pub(crate) fn goes_on(at: Option<u64>, seq: u64, snapshots: Option<&Path>) -> bool {
     let newest = snapshots.and_then(|dir| newest(dir, |listing| listing.seq < seq).into_iter().next());
     at < Some(seq) && newest.is_none_or(|listing| Some(listing.seq) <= at)

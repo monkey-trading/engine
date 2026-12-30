@@ -34,9 +34,12 @@ pub struct Lacking {
     pub depth: Millis,
     /// The ranges, newest first.
     pub ranges: Vec<(Millis, Millis)>,
-    /// Whether the provider is expected to answer with bars. Bars are expected when the fetch is the market's first,
-    /// or when the stretch is the whole depth. An answer with no bars then shows a plan or a ticker that the provider
-    /// does not serve.
+    /// Whether the provider is expected to answer with bars. Bars are expected in two cases:
+    ///
+    /// - the fetch is the market's first;
+    /// - the stretch is the whole depth.
+    ///
+    /// An answer with no bars then shows a plan or a ticker that the provider does not serve.
     pub expects_bars: bool,
 }
 

@@ -206,7 +206,8 @@ fn stage_commands(
 /// Error cases:
 /// - the queue item is missing or invalid
 /// - the queue item's two lists share a generation
-/// - a list's metadata, generation or rank is missing or does not match
+/// - a list's metadata or rank is missing
+/// - a list's generation does not match the queue item's
 /// - the two lists hold different headers
 fn queued(overlay: &mut Overlay, old: &State, ordinal: u64) -> Result<(Queued, Row)> {
     ensure!(old.queue_lo <= ordinal && ordinal < old.queue_hi, "queue ordinal outside old interval");

@@ -50,7 +50,8 @@ async fn the_catch_up_drops_no_live_sample_while_it_merges_a_large_fold() {
         live,
         catch_up,
     ));
-    // Send twice the queue's size while the merge runs, unless the merge ends first, and twice the queue's size after.
+    // Send twice the queue's size of samples, counting those sent while the merge runs. Twice the queue's size more
+    // follow once the merge has ended.
     let (mut sent, mut while_catching_up) = (0_i64, 0);
     while sent < 2 * run::QUEUE as i64 {
         // A free slot means that the task has received a sample. A send stuck behind a task that receives none

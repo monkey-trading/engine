@@ -239,7 +239,8 @@ impl History {
 
 impl LegacyHistory {
     /// Records `tip`, the last command in the log that recovery replayed. `HistoryCheck` saw the same pass over the
-    /// log. Readers are let in once the index has indexed that command, or at once when it already has.
+    /// log. Readers are let in once the index has indexed that command. An index that has already indexed it lets them
+    /// in at once.
     pub fn catch_up_to(&mut self, tip: Option<u64>) {
         self.ready_at = tip.filter(|tip| *tip >= self.resume_at.seq);
         if self.ready_at.is_none() {

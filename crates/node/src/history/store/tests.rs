@@ -10,8 +10,8 @@ use engine_core::types::AccountId;
 use crate::log::LogEntry;
 use crate::test_support::{assert_a_dropped_read_keeps_its_permit, scratch_dir};
 
-/// A schema that the host altered is rejected when the writer opens the file and when a reader opens it later. No
-/// trigger, view or index that the host added therefore runs.
+/// A schema that the host altered is rejected by the writer as it opens the file, and by a reader that opens it
+/// later. No trigger, view or index that the host added therefore runs.
 #[tokio::test]
 async fn a_schema_this_code_did_not_create_is_refused_by_the_writer_and_every_read() {
     let alterations = [

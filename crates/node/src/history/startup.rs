@@ -3,7 +3,8 @@
 //! A startup plan holds only data that was read without writing and then verified. Nothing is written until the
 //! node's external preflight has ended.
 //!
-//! This module does not plan the recovery. `preflight` plans it without writing anything.
+//! This module does not build the startup plan. `sequencer::snapshots::paired_recovery` builds it from data that it
+//! reads without writing and verifies. `preflight` carries the plan until writes are allowed.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -58,8 +59,10 @@ pub(crate) enum Catalog {
 pub(crate) enum Resume {
     /// The newest signed head. The replayed log holds everything that the head covers.
     Tip(Box<VerifiedCatalogHead>),
-    /// The paired cache's own boundary. It is used when no head verifies, or when the log lost a tail that a head
-    /// covered.
+    /// The paired cache's own boundary. It is used in two cases:
+    ///
+    /// - no head verifies;
+    /// - the log lost a tail that a head covered.
     Boundary(CatalogRoot),
 }
 

@@ -10,8 +10,8 @@ use crate::snapshot::head;
 
 impl Actor {
     /// Returns whether `CERTIFY_COMMANDS` commands have been indexed since `certified_seq`, the seq of the last head
-    /// that the owner certified in this process. While `certified_seq` is unset, as after every start, it returns true
-    /// once the index holds any command.
+    /// that the owner certified in this process. `certified_seq` is unset after every start. Until it is set, any
+    /// command in the index makes the function return true.
     pub(super) fn certification_due(&self) -> bool {
         self.current
             .index
@@ -21,8 +21,8 @@ impl Actor {
     }
 
     /// Returns whether `CERTIFY_COMMANDS` commands have been indexed since collection last became idle or stopped
-    /// making progress. While `collected_seq` is unset, as after every start, it returns true once the index holds
-    /// any command. A captured checkpoint signs a head but does not collect.
+    /// making progress. `collected_seq` is unset after every start. Until it is set, any command in the index makes the
+    /// function return true. A captured checkpoint signs a head but does not collect.
     pub(super) fn collection_due(&self) -> bool {
         self.current
             .index

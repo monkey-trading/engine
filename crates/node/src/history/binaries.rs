@@ -202,7 +202,7 @@ impl BinaryTerms {
     }
 
     /// Drops the questions of strikes that expired before the newest expiry less the retention and the lead. Rewrites
-    /// the file when any question was dropped.
+    /// the file when any question was dropped. It also rewrites the file when `rewrite` is set.
     fn forget_old(&self, rewrite: bool) {
         let mut inner = self.inner.lock().expect("the terms are never poisoned");
         let kept = inner.questions.len();

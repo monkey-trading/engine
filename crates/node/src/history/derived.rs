@@ -15,7 +15,7 @@
 //! financing and payout endpoints also prove an account's rows against the logged roots from memory.
 //!
 //! Memory holds the rows of the newest `RETAINED` commands that derive rows. That is a week of rollovers and
-//! settlements while each expiry is paid by one command, and less when an expiry's holders take several commands.
+//! settlements when each expiry is paid by one command. It is less when an expiry's holders take several commands.
 //! An index that falls behind by up to that much still finds the rows in memory. A rotation member's index falls
 //! behind in this way between its turns, and so does an index that restarts.
 //!

@@ -78,8 +78,8 @@ impl Generation {
         Arc::new(Self { store, valid: AtomicBool::new(true) })
     }
 
-    /// Returns whether the generation is valid. Once damage is detected, it returns false until the owner replaces
-    /// the generation with verified rebuilt data.
+    /// Returns whether the generation is valid. It returns false once damage is detected. The owner then replaces the
+    /// generation with verified rebuilt data.
     pub(super) fn valid(&self) -> bool {
         self.valid.load(Ordering::Acquire)
     }
@@ -108,7 +108,8 @@ impl Published {
 
 impl Reader {
     /// Returns a reader of the legacy index at `path`, which serves pages once `ready` is set. The constructor
-    /// preserves the legacy reader's public signature and its eager integrity check.
+    /// preserves the legacy reader's public signature. The legacy index's integrity is checked once at startup, by
+    /// `store::Writer::open_with`.
     pub fn new(path: PathBuf, ready: watch::Receiver<bool>) -> Self {
         Self {
             backend: Backend::Legacy(store::Reader::new(path, ready)),

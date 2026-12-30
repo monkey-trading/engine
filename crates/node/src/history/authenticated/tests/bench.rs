@@ -10,8 +10,8 @@
 //!
 //! The benchmark collects retired versions once the last indexed seq is 1,024 past its last collection's. With the
 //! default batches, its first collection therefore comes after 1,536 commands. The owner instead collects in its first
-//! turn after a start in which the index holds any command. If collection is still progressing after 32 calls, the
-//! benchmark stops collecting until another 1,024 commands are indexed. The owner instead leaves collection due and
+//! turn after a start in which the index holds any command. The benchmark stops collecting after 32 calls, even while
+//! collection still progresses, and collects again 1,024 commands later. The owner instead leaves collection due and
 //! continues it in its next turn. It prints the elapsed time every 10,000 commands. At the end, it prints the head's
 //! root. Two builds with the same stage and batch sizes must print the same root for one log, because those sizes set
 //! the store's versions and retirement receipts.
@@ -97,8 +97,10 @@ fn ingest_rate_on_a_recorded_log() {
 /// - It then indexes `HISTORY_SCALE_PROBE` commands, 10,240 by default, in updates of each size in
 ///   `HISTORY_SCALE_BATCHES`, by default 8, 32, 128 and 512.
 ///
-/// In both phases, every 1,024 commands, it collects retired versions in up to `HISTORY_SCALE_COLLECTION_CALLS`
-/// calls, 32 by default, which is the owner's number.
+/// In both phases, the benchmark collects retired versions after each update whose last seq is 1,024 or more past its
+/// last collection's. With a fresh store and the default updates of 512 commands, its first collection therefore
+/// comes after 1,536 commands. Each collection makes up to `HISTORY_SCALE_COLLECTION_CALLS` calls, 32 by default,
+/// which is the owner's number.
 ///
 /// These variables shape the run:
 ///

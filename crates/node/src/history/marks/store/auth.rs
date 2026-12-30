@@ -68,8 +68,10 @@ pub(crate) fn run_mac(mac_key: &[u8; 32], epoch: &Epoch) -> hmac::Hmac<sha2::Sha
     <hmac::Hmac<sha2::Sha256> as hmac::digest::KeyInit>::new_from_slice(&key).expect("HMAC takes a key of any length")
 }
 
-/// The pinned rows of one pair, as bucket and committed tag. A row is pinned when a write rewrote it after a row was
-/// written above it, or when a write re-linked it at any time.
+/// The pinned rows of one pair, as bucket and committed tag. A row is pinned in two cases:
+///
+/// - a write rewrote it after a row was written above it;
+/// - a write re-linked it, at any time.
 ///
 /// A successor binds the tag that its predecessor carried when the successor was written. A window's closing row
 /// vouches, through its link, for the span it closes. For a pinned row, the committed tag is therefore the only

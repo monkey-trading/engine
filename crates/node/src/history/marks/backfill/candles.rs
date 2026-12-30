@@ -66,7 +66,7 @@ impl Candles {
     ///
     /// The endpoint answers with at most the `MAX_CANDLES` most recent candles, so wider windows are split into
     /// pages, as `windows` describes. The function calls `between` after every body chunk. When `service` is given,
-    /// it also calls `between` at least every `service` while the body arrives slowly. One slow request therefore
+    /// it also calls `between` at least every `service` during a slow body. One slow request therefore
     /// cannot stall a caller's own deadline, such as the marks task's live-sample flush, for the request's whole
     /// length.
     /// Error cases:

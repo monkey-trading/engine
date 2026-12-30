@@ -198,7 +198,8 @@ impl RowsStore {
 
     /// Derives rows in the same way as `derive_through`, except where the engine starts. When `now` is given, the
     /// engine starts at the newest daily snapshot timestamped more than the retention before `now`, rather than before
-    /// `through`'s command. `now` is the timestamp of the log's newest command.
+    /// `through`'s command. `now` is the timestamp of the log's newest command. When `now` is `None`, the engine starts
+    /// at genesis.
     ///
     /// The rows of the commands before that snapshot are past the retention. A copy of the log that the local window
     /// trimmed also holds the log from that snapshot on (`archive::window::Floors`), not from an earlier one.
