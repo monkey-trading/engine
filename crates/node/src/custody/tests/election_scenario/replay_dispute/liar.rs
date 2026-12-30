@@ -145,7 +145,7 @@ impl Liar {
 
     /// Sends `call` to the game, reading a refusal as the move made.
     async fn attempt<C: SolCall + Send>(&self, what: &'static str, call: C) -> anyhow::Result<Played> {
-        match self.sends.send(self.deployment.game, call.abi_encode()).await {
+        match self.sends.send(self.deployment.game, call.abi_encode(), crate::dispute::chain::WHENEVER).await {
             Ok(block) => Ok(Played::Moved(what, block)),
             Err(e) if refused(&e) => Ok(Played::Waiting),
             Err(e) => Err(e.context(format!("the liar's {what}"))),

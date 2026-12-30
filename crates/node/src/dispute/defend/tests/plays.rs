@@ -226,3 +226,17 @@ async fn reserved_slots_past_the_first_move_take_no_reader() {
     assert_eq!(*relayer.closes.lock().unwrap(), [1, 2, 3, 4, 5], "every challenge closed");
     assert!(relayer.timeouts.lock().unwrap().contains(&8), "and the held game played");
 }
+
+/// Sixteen challenges at once, on a chain that lands each transaction two minutes after it is sent: one poll opens
+/// every reserved defence, each submitted in turn and all landing together, not one after another.
+#[tokio::test(start_paused = true)]
+async fn sixteen_reserved_defences_land_together_on_a_slow_chain() {
+    let (mut defender, chain, _key) = super::defender_reading(0, false, 16);
+    chain.0.lock().unwrap().count = 16;
+    *defender.shared.sends.sends.lands_after.lock().unwrap() = Duration::from_secs(120);
+    let start = tokio::time::Instant::now();
+    poll(&mut defender).await;
+    assert_eq!(*defender.shared.sends.sends.sent.lock().unwrap(), 16, "every reserved defence opened");
+    let took = start.elapsed();
+    assert!(took < Duration::from_secs(180), "in about the time one transaction takes: {took:?}");
+}

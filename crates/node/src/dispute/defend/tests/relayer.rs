@@ -1,0 +1,93 @@
+//! The defender tests' relayer: its submissions act on the fake chain at once, and each lands `lands_after` later.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use alloy::primitives::{Address, B256};
+use alloy::rpc::types::{Filter, Log};
+use alloy::sol_types::SolCall;
+
+use super::{Chain, RELAYER};
+use crate::dispute::chain::{Refusal, Submits};
+use crate::dispute::contract::{closeCall, defendReservedCall, timeoutCall};
+
+/// The relayer's sends, refused while `refusing`; a reserved defence takes its challenge's slot, and each send lands in
+/// the block after the latest, `lands_after` after it was submitted. Each submission takes a moment, and two at once
+/// fail the test: one account submits one at a time. The games each timeout names, in order.
+pub(super) struct Relayer {
+    pub chain: Arc<Chain>,
+    pub refusing: Mutex<bool>,
+    /// The reserved defences opened.
+    pub sent: Mutex<u32>,
+    pub sending: AtomicBool,
+    pub timeouts: Mutex<Vec<u64>>,
+    /// The challenges closed.
+    pub closes: Mutex<Vec<u64>>,
+    /// Notified at each timeout sent.
+    pub moved: tokio::sync::Notify,
+    pub lands_after: Mutex<Duration>,
+}
+
+impl Relayer {
+    /// A relayer on `chain`, refusing every send while `refusing`.
+    pub(super) fn new(chain: &Arc<Chain>, refusing: bool) -> Self {
+        Self {
+            chain: chain.clone(),
+            refusing: Mutex::new(refusing),
+            sent: Mutex::new(0),
+            sending: AtomicBool::new(false),
+            timeouts: Mutex::default(),
+            closes: Mutex::default(),
+            moved: tokio::sync::Notify::new(),
+            lands_after: Mutex::default(),
+        }
+    }
+}
+
+impl Submits for Relayer {
+    fn sender(&self) -> Address {
+        RELAYER
+    }
+
+    async fn pending_nonce(&self) -> anyhow::Result<u64> {
+        Ok(0)
+    }
+
+    async fn submit(&self, _: Address, data: Vec<u8>, _: Option<u64>) -> anyhow::Result<B256> {
+        assert!(!self.sending.swap(true, Ordering::SeqCst), "two submissions at once from one relayer");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        self.sending.store(false, Ordering::SeqCst);
+        if *self.refusing.lock().unwrap() {
+            return Err(Refusal("the move's transaction 0x01 reverted".to_owned()).into());
+        }
+        if data[..4] == timeoutCall::SELECTOR {
+            self.timeouts.lock().unwrap().push(u64::try_from(timeoutCall::abi_decode(&data)?.game)?);
+            self.moved.notify_one();
+        }
+        if data[..4] == closeCall::SELECTOR {
+            self.closes.lock().unwrap().push(u64::try_from(closeCall::abi_decode(&data)?.id)?);
+        }
+        if data[..4] == defendReservedCall::SELECTOR {
+            let id = u64::try_from(defendReservedCall::abi_decode(&data)?.id)?;
+            *self.sent.lock().unwrap() += 1;
+            let mut game = self.chain.0.lock().unwrap();
+            // Challenge 1's reserved game, 4, is the head the fake reads; the others' are kept by game.
+            match id {
+                1 => game.head.defender = RELAYER,
+                _ => game.heads.entry(id * 4).or_default().defender = RELAYER,
+            }
+        }
+        Ok(B256::ZERO)
+    }
+
+    async fn landed(&self, _: B256) -> anyhow::Result<u64> {
+        let lands_after = *self.lands_after.lock().unwrap();
+        tokio::time::sleep(lands_after).await;
+        Ok(self.chain.0.lock().unwrap().number + 1)
+    }
+
+    async fn logs(&self, _: Filter) -> anyhow::Result<Vec<Log>> {
+        Ok(Vec::new())
+    }
+}

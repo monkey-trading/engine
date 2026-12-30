@@ -72,7 +72,7 @@ impl Sends for Unread {
         Address::ZERO
     }
 
-    async fn send(&self, _: Address, _: Vec<u8>) -> anyhow::Result<u64> {
+    async fn send(&self, _: Address, _: Vec<u8>, _: crate::dispute::chain::Due) -> anyhow::Result<u64> {
         bail!("the statement sends nothing")
     }
 
@@ -220,7 +220,7 @@ impl Sends for Struck {
         Address::repeat_byte(0x99)
     }
 
-    async fn send(&self, _: Address, data: Vec<u8>) -> anyhow::Result<u64> {
+    async fn send(&self, _: Address, data: Vec<u8>, _: crate::dispute::chain::Due) -> anyhow::Result<u64> {
         self.sent.lock().unwrap().push(data);
         Ok(2)
     }

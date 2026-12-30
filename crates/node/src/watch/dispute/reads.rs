@@ -9,7 +9,7 @@ use super::{Disputes, Known, Pinned, Posting, READS_PER_POLL, Signed};
 use crate::checkpoints::store::{checkpointAtCall, payableFromCall};
 use crate::custody::{BlockRef, WatchReader};
 use crate::dispute::alerts::in_lost_reach;
-use crate::dispute::chain::{Reads, Sends};
+use crate::dispute::chain::{Reads, Sends, WHENEVER};
 use crate::dispute::claims::LogClaims;
 use crate::dispute::contract::{
     ChallengeState, GameClaim, OPEN, SLOTS, allowanceCall, approveCall, challengeCall, challengeCountCall,
@@ -259,7 +259,7 @@ impl Disputes {
         // The call names the posting judged, so one the store holds at `seq` by the time it runs is refused.
         let (_, epoch, posted_at) = posting;
         let call = challengeCall { seq, epoch, postedAt: posted_at, claim };
-        match sends.send(self.contract, call.abi_encode()).await {
+        match sends.send(self.contract, call.abi_encode(), WHENEVER).await {
             Ok(landed) => {
                 // The next poll's read of the challenges finds it as this account's.
                 error!(alert = "watch_replay_challenged", seq, posted_root = %root, "challenged a checkpoint the replay does not reach");
@@ -309,7 +309,7 @@ impl Disputes {
         self.approve(reads, sends).await?;
         // The call names the posting checked, so another challenge a reorganisation puts at `id` is refused.
         let call = defendCall { id: U256::from(id), seq, epoch: challenge.epoch, postedAt: challenge.postedAt };
-        match sends.send(self.contract, call.abi_encode()).await {
+        match sends.send(self.contract, call.abi_encode(), WHENEVER).await {
             Ok(landed) => {
                 self.games.mine.insert(id, Some(landed));
                 info!(challenge = id, seq, "defending a checkpoint the replay reaches");
@@ -325,7 +325,7 @@ impl Disputes {
         let allowance = reads.view(usdc, allowanceCall { owner: self.account.address, spender: self.contract }).await?;
         if allowance < U256::from(u128::MAX) {
             let approve = approveCall { spender: self.contract, amount: U256::MAX };
-            sends.send(usdc, approve.abi_encode()).await.context("approving the game for bonds")?;
+            sends.send(usdc, approve.abi_encode(), WHENEVER).await.context("approving the game for bonds")?;
         }
         Ok(())
     }

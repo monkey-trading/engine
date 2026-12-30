@@ -12,10 +12,10 @@ use anyhow::Context;
 use k256::ecdsa::SigningKey;
 use tracing::info;
 
-use crate::dispute::chain::{Reads, Sends, refused};
+use crate::dispute::chain::{Due, Reads, Sends, refused};
 use crate::dispute::contract::{
     ChallengeState, GameState, decideCall, openSessionCall, proofDigestCall, sessionAtCall, sessionCountOfCall,
-    sessionOfCall, stepCall, verifiedCall,
+    sessionOfCall, stage, stepCall, verifiedCall,
 };
 use crate::dispute::play::{Played, Side};
 
@@ -61,21 +61,27 @@ impl Prover {
         let statement = self.kept(game, bound, side.statement(reads, sends, game, state, challenge)).await?;
         let proofs = side.deployment.proofs;
         let sessions = (proofs, side.deployment.session_time);
+        // A session opens by the proof window's end, and each session is verified and decided within its time, so by
+        // that end and a session's time at the latest.
+        let proving_from = if state.stage == stage::LISTS { state.due } else { state.provingFrom };
+        let opens_by = proving_from.saturating_add(side.deployment.proof_window);
+        let verified_by = opens_by.saturating_add(side.deployment.session_time);
         match next(reads, sessions, (game, keccak256(&statement)), opens).await? {
             Next::Wait => Ok(Played::Waiting),
             Next::Open => {
                 info!(game, step = state.lo, "opening a verification session of the last step");
                 let call = openSessionCall { game: U256::from(game), statement: statement.into() };
-                send(sends, proofs, "open session", call).await
+                send((sends, opens_by), proofs, "open session", call).await
             }
             Next::Verify { verifier, session } => {
                 let digest = reads.view(verifier, proofDigestCall { session }).await?;
                 let signature = self.sign(digest)?;
-                send(sends, verifier, "verify", stepCall { session, signature }).await
+                send((sends, verified_by), verifier, "verify", stepCall { session, signature }).await
             }
             Next::Decide(session) => {
                 info!(game, session = %session, "deciding the game by its verified proof");
-                send(sends, proofs, "decide", decideCall { session, statement: statement.into() }).await
+                let call = decideCall { session, statement: statement.into() };
+                send((sends, verified_by), proofs, "decide", call).await
             }
         }
     }
@@ -172,14 +178,14 @@ async fn next(
     Ok(Next::Verify { verifier: session.verifier, session: session.verifierSession })
 }
 
-/// Sends `call` to `to`, reading a refusal as the move already made.
+/// Sends `call` to `to` by `due`, reading a refusal as the move already made.
 async fn send<C: SolCall + Send>(
-    sends: &impl Sends,
+    (sends, due): (&impl Sends, Due),
     to: Address,
     what: &'static str,
     call: C,
 ) -> anyhow::Result<Played> {
-    match sends.send(to, call.abi_encode()).await {
+    match sends.send(to, call.abi_encode(), due).await {
         Ok(block) => Ok(Played::Moved(what, block)),
         Err(e) if refused(&e) => Ok(Played::Waiting),
         Err(e) => Err(e.context(format!("sending {what}"))),

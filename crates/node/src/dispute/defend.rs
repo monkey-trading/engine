@@ -29,7 +29,7 @@ use tokio::time::{MissedTickBehavior, interval};
 use tracing::{debug, error, info, warn};
 
 use crate::dispute::alerts::{Alert, MoveAlerts, in_lost_reach};
-use crate::dispute::chain::{Reads, Sends};
+use crate::dispute::chain::{Reads, Sends, Submits};
 use crate::dispute::claims::LogClaims;
 use crate::dispute::contract::{
     GameState, OPEN, SLOTS, challengeCountCall, challengeOfCall, checkpointSignerCall, gameAtCall, signerAtEpochCall,
@@ -40,9 +40,11 @@ use crate::dispute::play::{Deployment, Played, Side};
 use crate::dispute::prove::Prover;
 use crate::standby_key::chain::StandbyChain;
 use crate::tee::EnclaveKey;
-use plays::{Did, OneAtATime, Play, Plays, Shared};
+use plays::{Did, Play, Plays, Shared};
+pub(crate) use sends::DeadlineSends;
 
 mod plays;
+mod sends;
 
 /// The most new challenges one poll reads.
 const NEW_PER_POLL: u64 = 64;
@@ -149,7 +151,7 @@ impl Watched {
     }
 }
 
-impl<C: StandbyChain + Send + 'static, S: Sends + 'static> Defender<C, S>
+impl<C: StandbyChain + Send + 'static, S: Submits + 'static> Defender<C, S>
 where
     for<'a> C::Block<'a>: Send,
 {
@@ -163,7 +165,7 @@ where
         claims: LogClaims,
         (prover, poll_interval): (Option<Prover>, Duration),
     ) -> Self {
-        let (claims, prover, sends) = (Arc::new(claims), prover.map(Arc::new), Arc::new(OneAtATime::new(sends)));
+        let (claims, prover, sends) = (Arc::new(claims), prover.map(Arc::new), Arc::new(DeadlineSends::new(sends)));
         Self {
             chain,
             key,
@@ -307,7 +309,11 @@ where
                     if landed.is_some() {
                         warn!(challenge = id, "a reorganisation took the reserved defence: opening it again");
                     }
-                    openings.push((id, key.clone()));
+                    openings.push((
+                        id,
+                        challenge.openedAt.saturating_add(self.shared.deployment.move_time),
+                        key.clone(),
+                    ));
                 }
             }
             if holds {
@@ -318,8 +324,8 @@ where
         // Each opening, each defence's play and the settling pass are tasks of their own, which this poll starts and
         // never waits for, so a game that comes due while another replays or a send lands plays at once; what a task
         // did is taken at the poll after it finishes. An opening that opened plays at once in its own task.
-        for (id, key) in openings {
-            self.plays.start_opening(id, key, &self.shared);
+        for (id, due, key) in openings {
+            self.plays.start_opening((id, due), key, &self.shared);
         }
         // The settling pass before the plays, so plays that wait never keep it from closing what another dispute struck
         // or ending what a party abandoned.

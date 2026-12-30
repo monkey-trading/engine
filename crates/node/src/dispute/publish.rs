@@ -44,7 +44,8 @@ impl Side<'_> {
         let overrun = crate::availability::command::overruns(&bytes, from);
         let mut landed = None;
         for call in calls {
-            landed = Some(sends.send(contract, call.abi_encode()).await.context("publishing the requested command")?);
+            let sent = sends.send(contract, call.abi_encode(), request.dueAt).await;
+            landed = Some(sent.context("publishing the requested command")?);
         }
         if overrun {
             warn!(

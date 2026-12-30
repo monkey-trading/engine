@@ -26,9 +26,17 @@ const LOOKBACK: u64 = 500_000;
 const LOG_WINDOW: u64 = 10_000;
 /// What a call's gas limit adds to its estimate.
 const GAS_MARGIN_DIVISOR: u64 = 4;
-/// How long a sent transaction is waited for, and how often its receipt is asked for.
-const RECEIPT_WAIT: Duration = Duration::from_secs(120);
+/// How long a sent transaction is waited for, and how often its receipt is asked for. The wait covers a transaction
+/// that lands slowly, a few minutes on a congested chain, well inside a move's time.
+const RECEIPT_WAIT: Duration = Duration::from_secs(360);
 const RECEIPT_POLL: Duration = Duration::from_millis(500);
+
+/// The Unix time a send's move must land by: its game's deadline for the move, or `WHENEVER` for a move with none,
+/// which anyone may make at any time.
+pub(crate) type Due = u64;
+
+/// The deadline of a move with none: it goes after every move that has one.
+pub(crate) const WHENEVER: Due = u64::MAX;
 
 /// What a side reads of the chain at one agreed block.
 pub(crate) trait Reads: Send + Sync {
@@ -64,10 +72,43 @@ pub(crate) trait Sends: Send + Sync {
     fn sender(&self) -> Address;
 
     /// Sends `data` to `to` from the side's account and waits for it to land, returning the block it landed in: what it
-    /// did shows in a read at that block or later, so an earlier read says nothing of it.
+    /// did shows in a read at that block or later, so an earlier read says nothing of it. The move must land by `due`;
+    /// a side whose sends queue sends the earliest due first.
     /// Error cases:
     /// - the estimate shows the chain would refuse it, the send fails, it reverts, or it does not land in time
-    fn send(&self, to: Address, data: Vec<u8>) -> impl Future<Output = anyhow::Result<u64>> + Send;
+    fn send(&self, to: Address, data: Vec<u8>, due: Due) -> impl Future<Output = anyhow::Result<u64>> + Send;
+
+    /// The logs `filter` selects.
+    /// Error cases:
+    /// - the read fails or times out
+    fn logs(&self, filter: Filter) -> impl Future<Output = anyhow::Result<Vec<Log>>> + Send;
+}
+
+/// An account's transactions in two steps, a submission and the wait for it to land, so the next can be submitted while
+/// the last waits (`defend::DeadlineSends`).
+pub(crate) trait Submits: Send + Sync {
+    /// The account the transactions come from.
+    fn sender(&self) -> Address;
+
+    /// The account's next nonce, counting the transactions waiting to land as the endpoint sees them.
+    /// Error cases:
+    /// - the read fails or times out
+    fn pending_nonce(&self) -> impl Future<Output = anyhow::Result<u64>> + Send;
+
+    /// Estimates `data` to `to` and sends it at `nonce`, or at the nonce the endpoint gives with none: its hash.
+    /// Error cases:
+    /// - the estimate shows the chain would refuse it (`Refusal`), or the send fails
+    fn submit(
+        &self,
+        to: Address,
+        data: Vec<u8>,
+        nonce: Option<u64>,
+    ) -> impl Future<Output = anyhow::Result<B256>> + Send;
+
+    /// Waits for the transaction `hash` to land: the block it landed in.
+    /// Error cases:
+    /// - it reverts (`Refusal`), it does not land in time, or a read fails
+    fn landed(&self, hash: B256) -> impl Future<Output = anyhow::Result<u64>> + Send;
 
     /// The logs `filter` selects.
     /// Error cases:
@@ -134,18 +175,35 @@ impl Endpoint {
     }
 }
 
-impl Sends for Endpoint {
+impl Submits for Endpoint {
     fn sender(&self) -> Address {
         self.sender
     }
 
-    async fn send(&self, to: Address, data: Vec<u8>) -> anyhow::Result<u64> {
+    async fn pending_nonce(&self) -> anyhow::Result<u64> {
+        let count: U64 = self
+            .bounded("nonce read", self.client.request("eth_getTransactionCount", (self.sender, "pending")))
+            .await?;
+        Ok(count.to())
+    }
+
+    async fn submit(&self, to: Address, data: Vec<u8>, nonce: Option<u64>) -> anyhow::Result<B256> {
         let tx = TransactionRequest::default().to(to).from(self.sender).input(data.into());
         let tx = TransactionRequest { chain_id: Some(self.chain_id), ..tx };
-        let estimate: U64 = self.bounded("estimate", self.client.request("eth_estimateGas", (tx.clone(),))).await?;
+        let estimate: U64 = match self.bounded("estimate", self.client.request("eth_estimateGas", (tx.clone(),))).await
+        {
+            Ok(estimate) => estimate,
+            // An estimate that reverts is the chain refusing the move, before any nonce is taken.
+            Err(e) if refused(&e) => return Err(Refusal(format!("{e:#}")).into()),
+            Err(e) => return Err(e),
+        };
         let estimate: u64 = estimate.to();
-        let tx = TransactionRequest { gas: Some(estimate.saturating_add(estimate / GAS_MARGIN_DIVISOR)), ..tx };
-        let hash: B256 = self.bounded("send", self.client.request("eth_sendTransaction", (tx,))).await?;
+        let gas = Some(estimate.saturating_add(estimate / GAS_MARGIN_DIVISOR));
+        let tx = TransactionRequest { gas, nonce, ..tx };
+        self.bounded("send", self.client.request("eth_sendTransaction", (tx,))).await
+    }
+
+    async fn landed(&self, hash: B256) -> anyhow::Result<u64> {
         let waited = Instant::now();
         loop {
             let receipt: Option<TransactionReceipt> =
@@ -161,6 +219,23 @@ impl Sends for Endpoint {
 
     async fn logs(&self, filter: Filter) -> anyhow::Result<Vec<Log>> {
         self.bounded("log read", self.client.request("eth_getLogs", (filter,))).await
+    }
+}
+
+/// Each move sent at the nonce the endpoint gives and waited for until it lands, as a development chain's other sides
+/// send theirs.
+impl Sends for Endpoint {
+    fn sender(&self) -> Address {
+        self.sender
+    }
+
+    async fn send(&self, to: Address, data: Vec<u8>, _: Due) -> anyhow::Result<u64> {
+        let hash = self.submit(to, data, None).await?;
+        self.landed(hash).await
+    }
+
+    async fn logs(&self, filter: Filter) -> anyhow::Result<Vec<Log>> {
+        Submits::logs(self, filter).await
     }
 }
 
@@ -278,7 +353,7 @@ mod tests {
             Address::ZERO
         }
 
-        async fn send(&self, _: Address, _: Vec<u8>) -> anyhow::Result<u64> {
+        async fn send(&self, _: Address, _: Vec<u8>, _: super::Due) -> anyhow::Result<u64> {
             anyhow::bail!("sends nothing")
         }
 
@@ -328,7 +403,7 @@ mod tests {
         )
         .unwrap();
         let endpoint = super::Endpoint::checkpoint(&section, Address::repeat_byte(1), 1).unwrap();
-        let error = endpoint.logs(Filter::new()).await.unwrap_err().to_string();
+        let error = super::Submits::logs(&endpoint, Filter::new()).await.unwrap_err().to_string();
         assert!(error.contains("<redacted>") && !error.contains("FAKE"), "{error}");
     }
 }
