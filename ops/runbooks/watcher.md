@@ -807,10 +807,10 @@ The second check makes a false challenge less likely, but it cannot make a chall
 - The watcher lets a false quote go once a checkpoint that the vault holds over it is past its
   challenge window, whether or not the watcher agreed that checkpoint.
 - The watcher keeps the quotes that wait for their second check in `<data_dir>/quotes.json`. The
-  file also records whether each quote was paged or challenged, and any decision to let a quote go
-  that waits for the copy to be checked. After a restart, the watcher checks
-  each kept quote again and challenges no quote a second time. It pages the false quotes again,
-  which the alert routing counts as the same episode.
+  file also records whether each quote was paged or challenged. It also records each decision to
+  let a quote go while that decision waits for the copy to be checked.
+- After a restart, the watcher checks each kept quote again and challenges no quote a second time.
+  It pages the false quotes again, which the alert routing counts as the same episode.
 - The watcher keeps at most 64 such quotes for each market and source, and 10,000 in all. Past a
   limit, a new quote further outside the record takes the place of a kept one. The kept quote that
   gives up its place is the one nearest the record's range among those that may give it up. A quote
