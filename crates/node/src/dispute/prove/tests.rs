@@ -155,7 +155,8 @@ async fn past_the_proof_window_a_session_opened_inside_it_still_proves_and_none_
 
 /// A side that must keep time for a whole feed feeds the oldest session with that much time left, not an older one
 /// about to expire. With none, it opens its own while the window is open, and past the window it feeds the oldest live
-/// session. The oldest live session still decides once it has verified, however little time it has left.
+/// session. The oldest live session still decides once it has verified, however little time it has left. The oldest
+/// session with time for a feed decides once it has verified, while an older live session has not.
 #[tokio::test]
 async fn a_feed_goes_to_the_oldest_session_with_time_for_it_or_to_a_new_one() {
     let keep = SESSION_TIME / 4;
@@ -163,6 +164,8 @@ async fn a_feed_goes_to_the_oldest_session_with_time_for_it_or_to_a_new_one() {
     let sessions = Sessions::of(4_400, &[900, 2_900], &[]);
     assert_eq!(next_keeping(&sessions, true, keep).await, verify(2), "the session with time for a feed");
     assert_eq!(next_keeping(&Sessions::of(4_400, &[900, 2_900], &[1]), true, keep).await, Next::Decide(U256::from(1)));
+    let newer = Sessions::of(4_400, &[900, 2_900], &[2]);
+    assert_eq!(next_keeping(&newer, true, keep).await, Next::Decide(U256::from(2)), "the newer session verified first");
     let late = Sessions::of(4_400, &[900, 1_000], &[]);
     assert_eq!(next_keeping(&late, true, keep).await, Next::Open, "only sessions about to expire, so a new one");
     assert_eq!(next_keeping(&late, false, keep).await, verify(1), "past the window, the oldest live one");
