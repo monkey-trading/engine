@@ -5,10 +5,12 @@
 //! transaction to land while the next send submits. A burst of challenges therefore lands in about the time one
 //! transaction takes, not in that time for each.
 //!
-//! Each send reads the endpoint's `pending` count in its turn. Its nonce is the first one from that count that no
-//! transaction of this process still waits on (`flying`). Two sends therefore never share a nonce, even while the count
-//! has not yet seen the transactions in flight. A transaction the chain drops leaves its nonce free, and the count then
-//! gives that nonce to the next send. A refused estimate takes no nonce.
+//! Each send reads the endpoint's `pending` count in its turn. Its nonce is the first one from the larger of that count
+//! and the queue's `floor` that no transaction of this process still waits on (`flying`). Two sends therefore never
+//! share a nonce, even while the count has not yet seen the transactions in flight. The floor is one more than the
+//! highest nonce whose transaction landed, whether it succeeded or reverted. It keeps a landed nonce from being given
+//! again when an endpoint's count lags behind what has landed. A transaction the chain drops leaves its nonce free, and
+//! the count then gives that nonce to the next send. A refused estimate takes no nonce.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -41,12 +43,17 @@ struct Queue {
     submitting: bool,
     /// The nonces of this process's transactions that still wait to land.
     flying: BTreeSet<u64>,
+    /// One more than the highest nonce of this process's transactions that landed, whether they succeeded or reverted.
+    floor: u64,
 }
 
 impl Queue {
-    /// Returns the first nonce from `from` that no transaction of this process waits on.
+    /// Returns the first nonce from `from`, or from the floor when that is higher, that no transaction of this process
+    /// waits on.
     fn free_from(&self, from: u64) -> u64 {
-        (from..).find(|nonce| !self.flying.contains(nonce)).expect("fewer transactions in flight than nonces")
+        (from.max(self.floor)..)
+            .find(|nonce| !self.flying.contains(nonce))
+            .expect("fewer transactions in flight than nonces")
     }
 }
 
@@ -115,7 +122,8 @@ struct Turn {
 }
 
 impl Turn {
-    /// Returns the first nonce from `counted` that no transaction in flight holds. `counted` is the endpoint's count.
+    /// Returns the first nonce from `counted` that no transaction in flight holds and that has not landed. `counted` is
+    /// the endpoint's count.
     fn nonce(&self, counted: u64) -> u64 {
         lock(&self.queue).free_from(counted)
     }
@@ -139,6 +147,17 @@ impl Drop for Turn {
 struct Flying {
     queue: Arc<Mutex<Queue>>,
     nonce: u64,
+}
+
+impl Flying {
+    /// Ends the wait. When the transaction landed, the floor moves past its nonce before the guard frees it, so no send
+    /// sees the nonce free and uncounted.
+    fn end(self, landed: bool) {
+        if landed {
+            let mut queue = lock(&self.queue);
+            queue.floor = queue.floor.max(self.nonce + 1);
+        }
+    }
 }
 
 impl Drop for Flying {
@@ -169,7 +188,12 @@ impl<S: Submits> Sends for DeadlineSends<S> {
         if matches!(&landed, Err(e) if !e.chain().any(|cause| cause.is::<Refusal>())) {
             debug!(nonce = flying.nonce, %hash, "a replay dispute transaction did not land: its nonce is free again");
         }
-        drop(flying);
+        // A revert is a landing. A wait that ended another way did not land, and its nonce is free again.
+        let did_land = match &landed {
+            Ok(_) => true,
+            Err(e) => e.chain().any(|cause| cause.is::<Refusal>()),
+        };
+        flying.end(did_land);
         landed
     }
 

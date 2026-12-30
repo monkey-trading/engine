@@ -35,6 +35,8 @@ struct Fake {
     taken: Mutex<std::collections::BTreeSet<u64>>,
     landed: Mutex<std::collections::BTreeSet<u64>>,
     lags: std::sync::atomic::AtomicBool,
+    /// When set, the count answers this nonce whatever has landed, as an endpoint a block behind would.
+    stuck: Mutex<Option<u64>>,
     ordered: std::sync::atomic::AtomicBool,
     counted: Mutex<u32>,
     /// Each submission in turn: its data's first byte and its nonce.
@@ -51,6 +53,7 @@ impl Fake {
             taken: Mutex::new((0..pending).collect()),
             landed: Mutex::new((0..pending).collect()),
             lags: std::sync::atomic::AtomicBool::new(false),
+            stuck: Mutex::new(None),
             ordered: std::sync::atomic::AtomicBool::new(false),
             counted: Mutex::new(0),
             submitted: Mutex::new(Vec::new()),
@@ -72,6 +75,9 @@ impl Submits for Arc<Fake> {
 
     async fn pending_nonce(&self) -> anyhow::Result<u64> {
         *self.counted.lock().unwrap() += 1;
+        if let Some(stuck) = *self.stuck.lock().unwrap() {
+            return Ok(stuck);
+        }
         let counted = match self.lags.load(std::sync::atomic::Ordering::SeqCst) {
             true => self.landed.lock().unwrap().clone(),
             false => self.taken.lock().unwrap().clone(),
@@ -286,6 +292,26 @@ async fn a_count_that_lags_the_transactions_in_flight_is_skipped_past_them() {
     send(&sends, 3, 10).await.unwrap();
     slow.await.unwrap().unwrap();
     assert_eq!(fake.submitted(), [(SLOW, Some(0)), (UNSENT, Some(1)), (3, Some(1))], "nonce 0 still in flight");
+}
+
+/// An endpoint whose count answers at or below a nonce that has landed. The next send starts past every nonce that
+/// landed, whether its transaction succeeded or reverted, and a dropped transaction's nonce stays free.
+#[tokio::test(start_paused = true)]
+async fn a_count_that_lags_a_landed_nonce_does_not_give_it_again() {
+    let fake = Fake::new(0, Duration::from_secs(5), false);
+    *fake.stuck.lock().unwrap() = Some(0);
+    let sends = DeadlineSends::new(fake.clone());
+    send(&sends, 1, 10).await.unwrap();
+    send(&sends, 2, 10).await.unwrap();
+    assert!(send(&sends, REVERTS, 10).await.is_err());
+    send(&sends, 3, 10).await.unwrap();
+    assert!(send(&sends, DROPPED, 10).await.is_err());
+    send(&sends, 4, 10).await.unwrap();
+    assert_eq!(
+        fake.submitted(),
+        [(1, Some(0)), (2, Some(1)), (REVERTS, Some(2)), (3, Some(3)), (DROPPED, Some(4)), (4, Some(4))],
+        "past each landed nonce, reverted or not, and the dropped one taken again"
+    );
 }
 
 /// A send dropped while it waits gives up its place, and one dropped while it submits gives up its turn. Neither keeps
