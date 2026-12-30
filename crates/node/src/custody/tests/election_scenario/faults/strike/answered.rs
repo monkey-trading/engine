@@ -4,7 +4,8 @@
 //! last seq. The client hands the answer to a watcher configured to prove, in its file of answers, after a line whose
 //! ML-DSA half another answer's signature replaced. The watcher passes that line over, and proves the answer against
 //! the head `LogHeads` holds at the seq: it commits, strikes, and pages `watch_proof_submitted`. The vault strikes
-//! epoch 2 and pauses, and the member's whole self-bond is the reward.
+//! epoch 2 and pauses. The strike slashes the member's whole self-bond. The fault proof burns half of the bond and
+//! keeps the rest as the reward.
 
 use std::time::Duration;
 
@@ -94,7 +95,7 @@ async fn dev_scenario_a_watcher_strikes_with_an_answer_a_client_hands_it() {
     let kinds = [proven.kindA, proven.kindB];
     assert!(kinds.contains(&4), "an answer is one of the artefacts: kinds {kinds:?}");
     assert!(proven.hybrid && proven.member == member, "the answer and the head name the member");
-    assert_eq!((proven.recipient, proven.taken), (recipient, bond), "the member's whole self-bond is the reward");
+    assert_eq!((proven.recipient, proven.taken), (recipient, bond), "the strike slashed the member's whole self-bond");
     assert!(chain.view(store, epochStruckCall { epoch: 2 }).await, "epoch 2 is struck");
     assert!(chain.view(store, strikePausedCall {}).await, "payments pause");
     assert_eq!(logs.critical("watch_proof_failed"), 0, "no proof failed: {}", logs.text());

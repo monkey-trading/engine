@@ -1642,7 +1642,7 @@ an index: load only the rule whose hint matches the current action.
   digest does, 64 KiB chunks through the SHA-256 precompile, each publisher on a track of its own, framing checked
   (`{"seq":N,"ts":`, a closing `}`); a standing publication pays the publisher each call's canonical encoding at
   `gasRate` and the named member the rest, and a deadline missed, or a standing publication with a framing failure,
-  strikes the epoch (`store.strike`), returns the bond and slashes the named member's self-bond to the challenger; every
+  strikes the epoch (`store.strike`), returns the bond and slashes the named member's self-bond; every
   settlement of a checkpoint the vault no longer holds closes the challenge and returns its bond (`test/Availability.t.sol`, `AvailabilityMember.t.sol`, and `AvailabilityVector.t.sol` over
   `test/fixtures/availability-range.json`, which `engine-node`'s `availability::range` tests write and check).
   From #1696 `src/PriceVote.sol`, a dispute contract, takes a challenge bonded with the escrow's price bond of one
@@ -1654,8 +1654,8 @@ an index: load only the rule whose hint matches the current action.
   weighted by `Staking.weightAt` at the Arbitrum block before the challenge, each commitment reserving `slashBps` of its
   weight (`Staking.reserve`) and counting the weight that reservation covers, each holding shares of the voter's one
   reservation so a self-bond slash's cut falls on its commitments alike in any settling order; from the reveal's end `resolve` upholds
-  with quorum and an outside majority (the epoch struck, the bond returned, the named member's self-bond to the
-  challenger and, while paused, a promotion; a self-bond slash failing with no reason reverts), rejects on an inside
+  with quorum and an outside majority (the epoch struck, the bond returned, the named member's self-bond slashed
+  and, while paused, a promotion; a self-bond slash failing with no reason reverts), rejects on an inside
   majority (the bond forfeited to the inside voters) and is otherwise inconclusive (with quorum the escrow's
   inconclusive share to every revealed voter; without quorum no one is paid, the share going to the vault, booked as
   surplus, so a challenge costs at least the forfeit whoever opens it); `settle` slashes losers `slashBps` and unrevealed commitments 1% into a pool
@@ -1940,7 +1940,9 @@ an index: load only the rule whose hint matches the current action.
   with an ML-DSA half, so a frame no chain point signs strikes and pays nothing (`test/FaultProofAnswers.t.sol`, and
   `test/SignedAnswerVector.t.sol` over `test/fixtures/signed-answer-v2.json`, which the node's
   `api/signing_v2_tests.rs` writes). The reward, its commitment, settlement and the promotion are
-  `src/StrikeReward.sol`, which `InputProof` shares.
+  `src/StrikeReward.sol`, which `InputProof` shares. `src/BondBurn.sol` burns a share of every self-bond a dispute
+  contract slashes, and its documentation gives the rule and its limits (`test/BondBurn.t.sol`).
+  `production-deployment.toml`'s `[bond_burn]` sets the share.
   `src/SeedSchedule.sol` fixes each operator turn's seed epoch, for the `turnLength` fixed at deployment (a day
   in production; a divisor of a day of at least five minutes for a development stack, whose turns `OperatorSchedule`
   takes from its receiver)
@@ -2714,8 +2716,8 @@ an index: load only the rule whose hint matches the current action.
   `faults/strike/watched.rs` on the strike scenario's stage with rotation on and bonded members: a watcher with
   `[prove]` over a copy of the node's log warns `watch_balance_low` until funded, keeps the head `LogHeads` holds,
   commits against a checkpoint forged with epoch 2's key in the block after its posting and strikes in the block
-  after that, the vault strikes and pauses, a copier of the submitted proof is paid nothing, and the watcher's
-  recipient holds the member's whole self-bond once the window has passed;
+  after that, the vault strikes and pauses, a copier of the submitted proof is paid nothing, and, once the window has
+  passed, the watcher's recipient holds the half of the member's self-bond that is not burned;
   `dev-input-proofs.sh`, the engine-node lib test `custody/tests/election_scenario/inputs.rs`, each leg on an Anvil of
   its own whose vault names `InputProof` (the scenario chain's, at the least lag, an hour) beside `FaultProof`: a node
   whose mock enclave signs counts its inputs and posts checkpoints, and with the custody quorum's proxies paused
@@ -2892,7 +2894,9 @@ an index: load only the rule whose hint matches the current action.
   #1683 sizes them, and `InputProof`'s allowed lag, an interim 12 hours until #1683 sets it, with a test that holds
   each to the decision
   and to the contracts' limits, and the deploy runbook's `init-emissions`, `init-staking`, rotation contract, input
-  proof and bond escrow deployments, and both runbooks' vaults naming the input proof, to the file.
+  proof and bond escrow deployments, and both runbooks' vaults naming the input proof, to the file. It also holds the
+  share of a slashed self-bond that the dispute contracts burn (`[bond_burn]`), which
+  `crates/node/tests/production_deployment/bond_burn.rs` checks.
 - **.github/workflows/** — `ci.yaml`: fmt, the file line cap, clippy (and of the node with its `ledger` feature, on libudev), tests in parallel jobs, `engine-core`'s in `scripts/test-core.sh`'s groups (`test-core`, a matrix with a timeout at least 1.7 times each group's median time on `main`, so a typical run takes at most 60% of it, and at least 1.4 times its longest) and every other crate's whose lane runs (`test-rest`), and the node's
   production-build tests, the reference-log examples' tests, the reference-log replay and
   invariant tests on x86_64 and aarch64 Linux, the unchanged-reference-log check, `cargo-deny` (also over the guest's two

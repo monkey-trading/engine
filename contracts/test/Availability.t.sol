@@ -2,6 +2,7 @@
 pragma solidity 0.8.36;
 
 import {Availability} from "../src/Availability.sol";
+import {BondBurn} from "../src/BondBurn.sol";
 import {BondEscrow} from "../src/BondEscrow.sol";
 import {CheckpointHolds} from "../src/CheckpointHolds.sol";
 import {CheckpointStore} from "../src/CheckpointStore.sol";
@@ -10,6 +11,7 @@ import {AvailabilityTest} from "./helpers/AvailabilityTest.sol";
 import {TEST_PQ_KEY} from "./mocks/MockPqVerifier.sol";
 import {CHALLENGE_WINDOW} from "./helpers/CheckpointSigning.sol";
 import {RangeBuilder} from "./helpers/RangeBuilder.sol";
+import {BOND_BURN_BPS} from "./helpers/BondBurnTerms.sol";
 
 /// Availability challenges: a bonded challenge holds a checkpoint and every later one; anyone answers it by publishing
 /// the range's command entries in as many transactions as it takes, which the contract rehashes against the
@@ -613,24 +615,40 @@ contract AvailabilityChallengeTest is AvailabilityTest {
     function test_theConstructorRefusesAnotherVaultsEscrow() public {
         BondEscrow foreign = new BondEscrow(usdc, makeAddr("another vault"), BOND, BOND, BOND, 2_000, 8, 30 days);
         vm.expectRevert(Availability.WrongVault.selector);
-        new Availability(vault, foreign, DEADLINE, GAS_RATE);
+        new Availability(vault, foreign, DEADLINE, GAS_RATE, BOND_BURN_BPS);
     }
 
     function test_theConstructorRefusesADeadlineUnderAMinute() public {
         vm.expectRevert(abi.encodeWithSelector(Availability.InvalidDeadline.selector, uint64(59)));
-        new Availability(vault, escrow, 59, GAS_RATE);
+        new Availability(vault, escrow, 59, GAS_RATE, BOND_BURN_BPS);
     }
 
     function test_theConstructorRefusesADeadlineOverSevenDays() public {
         vm.expectRevert(abi.encodeWithSelector(Availability.InvalidDeadline.selector, uint64(7 days + 1)));
-        new Availability(vault, escrow, 7 days + 1, GAS_RATE);
+        new Availability(vault, escrow, 7 days + 1, GAS_RATE, BOND_BURN_BPS);
+    }
+
+    function test_theConstructorTakesABurnShareFromOneToOneShortOfTheWhole() public {
+        assertEq(availability.bondBurnBps(), BOND_BURN_BPS);
+        assertEq(new Availability(vault, escrow, DEADLINE, GAS_RATE, 1).bondBurnBps(), 1);
+        assertEq(new Availability(vault, escrow, DEADLINE, GAS_RATE, 9_999).bondBurnBps(), 9_999);
+    }
+
+    function test_theConstructorRefusesABurnShareOfZero() public {
+        vm.expectRevert(abi.encodeWithSelector(BondBurn.InvalidBondBurn.selector, 0));
+        new Availability(vault, escrow, DEADLINE, GAS_RATE, 0);
+    }
+
+    function test_theConstructorRefusesABurnShareOfTheWholeBond() public {
+        vm.expectRevert(abi.encodeWithSelector(BondBurn.InvalidBondBurn.selector, 10_000));
+        new Availability(vault, escrow, DEADLINE, GAS_RATE, 10_000);
     }
 
     function test_theConstructorRefusesAVaultWithNoHolds() public {
         Vault bare = _vaultWithNoHolds();
         BondEscrow bareEscrow = new BondEscrow(usdc, address(bare), BOND, BOND, BOND, 2_000, 8, 30 days);
         vm.expectRevert(Availability.NoHolds.selector);
-        new Availability(bare, bareEscrow, DEADLINE, GAS_RATE);
+        new Availability(bare, bareEscrow, DEADLINE, GAS_RATE, BOND_BURN_BPS);
     }
 
     function test_theHoldsRefuseAVaultWhoseStoreNamesOtherHolds() public {

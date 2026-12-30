@@ -40,7 +40,8 @@ import {Vault} from "./Vault.sol";
 /// frame carries its ML-DSA-65 half only when a chain point signs it, and a seal carries ECDSA alone.
 /// @notice A strike whose artefacts all carry both halves pays, once per epoch. The first such proof of an epoch from a
 /// recipient committed to it in an earlier block (`commit`) slashes the whole self-bond of the member the artefacts'
-/// turn assignments name into this contract, through `Staking.slashBond`, as the epoch's reward. The reward goes to the
+/// turn assignments name into this contract, through `Staking.slashBond`. This contract burns `bondBurnBps` of the
+/// bond and keeps the rest as the epoch's reward. The reward goes to the
 /// recipient of the earliest commitment among the epoch's paying proofs that name that member, submitted until the
 /// vault's challenge window has passed since the first, and `settle` pays it from then. An artefact names the member
 /// of the assignment at the turn and position it signs, if that assignment held office under the epoch; one that did
@@ -119,10 +120,12 @@ contract FaultProof is StrikeReward, InputRecords {
     /// `signerEpoch`, signed two heads under it naming different links at `seq`.
     event FaultProven(address indexed member, uint64 indexed turn, uint16 position, uint64 signerEpoch, uint64 seq);
     /// @notice `prover` proved that signer epoch `epoch`'s key signed two histories at `seq`, in artefacts of kinds
-    /// `kindA` and `kindB`, which struck the epoch. `hybrid` when both carry both halves; `member` is the one member
-    /// their assignments name, zero for none; `recipient` is the recipient this proof made the epoch's reward go to,
-    /// zero when it did not; `taken` is the MONKEY of `member`'s self-bond this proof slashed into the reward, zero but
-    /// for the epoch's first paying proof.
+    /// `kindA` and `kindB`, which struck the epoch. `hybrid` is true when both artefacts carry both halves. `member` is
+    /// the one member that their assignments identify. It is the zero address when they identify no single member. It
+    /// is also the zero address when `hybrid` is false. `recipient` is the recipient that this proof made the epoch's
+    /// reward go to. It is the zero address when this proof did not win the reward for its recipient. `taken` is the
+    /// MONKEY this proof slashed from `member`'s self-bond. It is zero for every proof except the epoch's first paying
+    /// proof. `bondBurnBps` of `taken` is burned, and the rest is the reward.
     event EquivocationProven(
         uint64 indexed epoch,
         uint64 seq,
@@ -147,7 +150,9 @@ contract FaultProof is StrikeReward, InputRecords {
     /// @notice `answerDigest` was asked for a kind that is neither an answer nor a frame.
     error NotAnAnswer(Kind kind);
 
-    constructor(Vault vault_) StrikeReward(vault_) {}
+    /// @param vault_ The vault whose signer history and checkpoints the proofs are checked against.
+    /// @param bondBurnBps_ The share of each slashed self-bond to burn, in basis points, from 1 to 9,999.
+    constructor(Vault vault_, uint16 bondBurnBps_) StrikeReward(vault_, bondBurnBps_) {}
 
     /// @notice Proves the fault `a` and `b` show under `epoch`, and returns the member it names.
     /// @dev Reverts unless the heads name one seq with different links (`NotConflicting`) and one turn,
@@ -197,7 +202,8 @@ contract FaultProof is StrikeReward, InputRecords {
     /// which anyone may call again if it cannot yet.
     /// @return epoch The signer epoch struck.
     /// @return member The member the artefacts name, zero for none.
-    /// @return taken The MONKEY this proof slashed into the epoch's reward.
+    /// @return taken The MONKEY this proof slashed from the member's self-bond. `bondBurnBps` of it is burned, and the
+    /// rest is the epoch's reward.
     /// @dev Reverts unless each artefact decodes as its kind, each artefact's ECDSA half recovers the vault's signer of
     /// its epoch (`InvalidSigner`), both name one epoch and seq and conflict there (`NotConflicting`), each
     /// checkpoint's and head's ML-DSA-65 half, and each answer's and frame's that has one, verifies under the epoch's

@@ -60,15 +60,18 @@ import {Vault} from "./Vault.sol";
 /// paid the challenger's forfeited bond less the escrow's inconclusive share, which is house capital: the rest meets
 /// its cost, as no measure of proving cost exists on chain, and a challenger that defends its own challenge and wins it
 /// pays at least that share, which doubles with the replay bond's multiplier. When the challenger wins every game, the
-/// checkpoint's signer epoch is struck, the challenger's bond returns, and the member the checkpoint names loses its
-/// whole self-bond to the challenger. When no defence won but a game ended with no verified proof, or with both claims
-/// false, the challenge is inconclusive: the hold ends and the checkpoint stands. Every inconclusive forfeit is house
-/// capital: the escrow's inconclusive share of the challenger's bond, the same share of the bond of each defence that
-/// reached the proof with no verified proof, and the whole bond of a defence whose claim and the challenger's were both
-/// false. So a member that challenges its own checkpoint and lets it go inconclusive pays those shares, whichever side
-/// it takes. House capital is paid to the vault and booked there (`Vault.bookSurplus`), or, once the vault's exit has
-/// started and it books nothing more, to the vault's governance, which the exit pays the house's remainder to. The
-/// guardian's pause and its retirement of the signer stay the backstop where a proof cannot decide.
+/// checkpoint's signer epoch is struck and the challenger's bond returns. The member that the checkpoint identifies
+/// loses its whole self-bond. `bondBurnBps` of the self-bond is burned (`BondBurn`), and the challenger is paid the
+/// rest. Suppose that no defence won. The challenge is then inconclusive if any of its games ended with no verified
+/// proof. It is also inconclusive if any of its games ended with both claims false. The hold then ends, and the
+/// checkpoint stands. Every inconclusive forfeit is house capital. The forfeits are the escrow's inconclusive share of
+/// the challenger's bond and the same share of the bond of each defence that reached the proof with no verified proof.
+/// They also include the whole bond of a defence whose claim and the challenger's were both false. So a member that
+/// challenges its own checkpoint and lets it go inconclusive pays those shares, whichever side it takes. House capital
+/// is paid to the vault and booked there (`Vault.bookSurplus`). Once the vault's exit has started, the vault books
+/// nothing more. House capital then goes to the vault's governance. The governance also chooses where the exit's house
+/// remainder goes, through `Vault.releaseHouseRemainder`. The guardian's pause and its retirement of the signer stay
+/// the backstop where a proof cannot decide.
 /// @notice A game that ends, or a publication that resumes one, once the vault no longer holds the checkpoint as
 /// challenged, another dispute having struck it, pays none of this: the challenge closes with every bond and deposit
 /// returned.

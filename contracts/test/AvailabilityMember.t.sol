@@ -2,6 +2,7 @@
 pragma solidity 0.8.36;
 
 import {Availability} from "../src/Availability.sol";
+import {BondBurn} from "../src/BondBurn.sol";
 import {BondEscrow} from "../src/BondEscrow.sol";
 import {CheckpointHolds} from "../src/CheckpointHolds.sol";
 import {CheckpointStore} from "../src/CheckpointStore.sol";
@@ -10,11 +11,13 @@ import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {LivenessTest} from "./helpers/LivenessTest.sol";
 import {checkpointDigestOf, nextCheckpoint} from "./helpers/CheckpointSigning.sol";
 import {RangeBuilder} from "./helpers/RangeBuilder.sol";
+import {BOND_BURN_BPS} from "./helpers/BondBurnTerms.sol";
 
-/// Availability challenges of a checkpoint whose turn assignment names a member that held office under its epoch: a
-/// range left unpublished past its deadline slashes the member's whole self-bond to the challenger and promotes the next
-/// member at once, refusing a strike whose slash fails with no reason, and a published range pays the member the
-/// forfeited bond beyond the publisher's gas.
+/// Availability challenges of a checkpoint whose turn assignment names a member that held office under its epoch. A
+/// range left unpublished past its deadline slashes the member's whole self-bond. The availability contract burns half
+/// of the bond, pays the rest to the challenger and promotes the next member at once. A strike whose slash fails with
+/// no reason is refused. A member that challenges its own range wins back only half its bond. A published range pays
+/// the member the forfeited bond beyond the publisher's gas.
 contract AvailabilityMemberTest is LivenessTest {
     uint256 internal constant BOND = 5_000e6;
     uint64 internal constant DEADLINE = 2 hours;
@@ -42,7 +45,7 @@ contract AvailabilityMemberTest is LivenessTest {
         MockUSDC usdc = MockUSDC(address(vault.usdc()));
         escrow = new BondEscrow(usdc, address(vault), BOND, 25_000e6, 25_000e6, 2_000, 8, 30 days);
         vm.prank(availabilityDeployer);
-        availability = new Availability(vault, escrow, DEADLINE, GAS_RATE);
+        availability = new Availability(vault, escrow, DEADLINE, GAS_RATE, BOND_BURN_BPS);
         usdc.mint(challenger, 10 * BOND);
         vm.prank(challenger);
         usdc.approve(address(availability), type(uint256).max);
@@ -51,7 +54,7 @@ contract AvailabilityMemberTest is LivenessTest {
         _beat();
     }
 
-    function test_aMissedDeadlineSlashesTheNamedMembersSelfBondToTheChallengerAndPromotes() public {
+    function test_aMissedDeadlineBurnsHalfTheNamedMembersSelfBondPaysTheChallengerTheRestAndPromotes() public {
         // A liveness promotion first, so the members' standby keys rest on an epoch the strike leaves.
         _lapse();
         schedule.promote();
@@ -64,10 +67,14 @@ contract AvailabilityMemberTest is LivenessTest {
         assertEq(bond, MIN_BOND);
         vm.warp(block.timestamp + DEADLINE);
         vm.expectEmit(address(availability));
+        emit BondBurn.BondBurned(member, bond / 2);
+        vm.expectEmit(address(availability));
         emit Availability.ChallengeWon(id, 2, false, member, bond);
         availability.strike(id);
         assertEq(staking.lockedBond(member), 0, "the whole bond");
-        assertEq(monkey.balanceOf(challenger), bond, "slashed to the challenger");
+        assertEq(monkey.balanceOf(BondBurn.BURN_ADDRESS), bond / 2, "half burned");
+        assertEq(monkey.balanceOf(challenger), bond / 2, "the rest paid to the challenger");
+        assertEq(monkey.balanceOf(address(availability)), 0, "nothing kept");
         assertEq(escrow.claimable(challenger), BOND, "and its bond returned");
         assertFalse(store.hasCheckpointAt(20));
         assertEq(vault.signerEpoch(), 3, "the next member promoted in the strike");
@@ -111,7 +118,26 @@ contract AvailabilityMemberTest is LivenessTest {
         availability.strike(id);
         assertFalse(store.hasCheckpointAt(20));
         assertEq(staking.lockedBond(alice), 0, "the whole bond");
-        assertEq(monkey.balanceOf(challenger), MIN_BOND, "slashed to the challenger");
+        assertEq(monkey.balanceOf(challenger), MIN_BOND / 2, "half paid to the challenger");
+    }
+
+    /// @notice A member can challenge its own range before it withholds one. It still loses half its self-bond,
+    /// because the strike burns half and pays it only the rest.
+    function test_aMemberThatChallengesItsOwnRangeWinsBackOnlyHalfItsSelfBond() public {
+        _postCurrent(20);
+        MockUSDC usdc = MockUSDC(address(vault.usdc()));
+        usdc.mint(alice, BOND);
+        vm.prank(alice);
+        usdc.approve(address(availability), BOND);
+        vm.prank(alice);
+        uint256 id = availability.challenge(20, 0);
+        uint256 before = monkey.balanceOf(alice);
+        vm.warp(block.timestamp + DEADLINE);
+        availability.strike(id);
+        assertEq(staking.lockedBond(alice), 0, "the whole bond slashed");
+        assertEq(monkey.balanceOf(alice) - before, MIN_BOND / 2, "only half of it back");
+        assertEq(monkey.balanceOf(BondBurn.BURN_ADDRESS), MIN_BOND / 2, "the other half burned");
+        assertEq(escrow.claimable(alice), BOND, "its challenge bond returned");
     }
 
     /// @notice A self-bond slash that fails with no reason reverts the strike, while one the staking contract refuses

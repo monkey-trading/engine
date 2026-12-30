@@ -28,6 +28,7 @@ import {
 import {CommandBuilder} from "./CommandBuilder.sol";
 import {RangeBuilder} from "./RangeBuilder.sol";
 import {Vaults} from "./Vaults.sol";
+import {BOND_BURN_BPS} from "./BondBurnTerms.sol";
 
 /// @notice A vault naming its holds, Availability, a dispute contract the tests act as and the replay dispute game at
 /// the interim values, a stand-in verifier and program record, and a log whose commands' prefixes chain from genesis.
@@ -81,7 +82,7 @@ abstract contract ReplayDisputeTest is AvailabilityTest {
         vault = _vaultNaming(disputes, CheckpointHolds(vm.computeCreateAddress(address(this), nonce + 1)));
         holds = new CheckpointHolds(vault);
         escrow = new BondEscrow(usdc, address(vault), BOND, 25_000e6, REPLAY_BOND, FORFEIT_BPS, 8, 30 days);
-        availability = new Availability(vault, escrow, DEADLINE, GAS_RATE);
+        availability = new Availability(vault, escrow, DEADLINE, GAS_RATE, BOND_BURN_BPS);
         programs = new ReleaseProgramsStandIn();
         uint64[3] memory times = [MOVE, PROOF_WINDOW, SESSION];
         ext = new ReplayDisputeExtension(vault, escrow, availability, GENESIS, times, WEIGHT);

@@ -11,6 +11,7 @@ import {GovernanceTest} from "./helpers/GovernanceTest.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {checkpointTerms} from "./helpers/CheckpointSigning.sol";
 import {Vaults} from "./helpers/Vaults.sol";
+import {BOND_BURN_BPS} from "./helpers/BondBurnTerms.sol";
 
 /// @notice Stands in for the schedule the vector's heads bind: turn 20765 names `CANDIDATE` at position 0 in
 ///         generation 9 on release 0x…72, under a 60 s heartbeat with a 30 s tolerance, from a boundary before the
@@ -131,7 +132,7 @@ contract LogHeadsHybridVectorTest is MlDsa65Harness, GovernanceTest {
         assertEq(target.signerEpoch(), vm.parseJsonUint(vector, ".epoch"));
         heads = new LogHeads(target);
         schedule.setLogHeads(heads);
-        faults = new FaultProof(target);
+        faults = new FaultProof(target, BOND_BURN_BPS);
     }
 
     function test_aV1HeadsMlDsaHalfIsBoundAndVerifiesOnlyAsSigned() public {

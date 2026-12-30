@@ -170,6 +170,14 @@ inconclusive_forfeit_bps = 2000 # 20%
 max_multiple = 8 # each bond reaches at most eight times its base
 halving_period = 2592000 # 30 days
 
+# The share of every slashed self-bond that is burned, whoever proves the fault, in basis points. `FaultProof`'s,
+# `InputProof`'s, `Availability`'s and `PriceVote`'s constructors accept it as their last argument, and the replay
+# dispute game reads `Availability`'s. Each contract accepts 1 to 9,999, and nothing changes the share once it is
+# deployed. Half is an interim value until the watcher calibration study, `research/watcher-calibration/`, sets the
+# share.
+[bond_burn]
+bps = 5000 # half
+
 # `Availability`'s constructor (deploy-and-rollback.md, "Deploy the holds and availability challenges"), after the launch
 # vault and the bond escrow: the seconds from a challenge's opening by which its range must be published, and the USDC
 # base units a lost bond pays its publisher per byte of its publication's calldata. The deadline is #1675's interim

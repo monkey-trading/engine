@@ -5,7 +5,7 @@ use std::fs;
 
 use serde::Deserialize;
 
-use super::{DAY, MOVE, RUNBOOK, USDC, inputs};
+use super::{DAY, MOVE, RUNBOOK, USDC, command, inputs};
 
 /// `Availability`'s deadline, in seconds from a challenge's opening, and the USDC base units a lost bond pays its
 /// publisher per byte of calldata.
@@ -42,14 +42,12 @@ fn the_availability_contract_accepts_its_values_and_its_gas_pay_stays_inside_the
 
 #[test]
 fn the_runbooks_availability_deployment_carries_the_inputs() {
-    let Availability { deadline, gas_rate } = inputs().availability;
-    let args = format!("--constructor-args $VAULT $BOND_ESCROW {deadline} {gas_rate}");
+    let inputs = inputs();
+    let (Availability { deadline, gas_rate }, burn) = (inputs.availability, inputs.bond_burn.bps());
+    let args = format!("--constructor-args $VAULT $BOND_ESCROW {deadline} {gas_rate} {burn}");
     let runbook = fs::read_to_string(RUNBOOK).unwrap();
-    let line = runbook
-        .lines()
-        .find(|line| line.contains("Availability.sol:Availability"))
-        .expect("the runbook deploys the availability contract");
-    assert!(line.trim().ends_with(&args), "the runbook's availability deployment lacks `{args}`");
+    let line = command(&runbook, "Availability.sol:Availability");
+    assert!(line.ends_with(&args), "the runbook's availability deployment lacks `{args}`");
     assert!(
         runbook
             .lines()

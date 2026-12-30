@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.36;
 
+import {BondBurn} from "../src/BondBurn.sol";
 import {BondEscrow} from "../src/BondEscrow.sol";
 import {CheckpointHolds} from "../src/CheckpointHolds.sol";
 import {CheckpointStore} from "../src/CheckpointStore.sol";
@@ -10,11 +11,13 @@ import {PriceVote} from "../src/PriceVote.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {LivenessTest} from "./helpers/LivenessTest.sol";
 import {checkpointDigestOf, nextCheckpoint} from "./helpers/CheckpointSigning.sol";
+import {BOND_BURN_BPS} from "./helpers/BondBurnTerms.sol";
 
-/// Price challenges of a checkpoint whose turn assignment names a member that held office under its epoch: an upheld
-/// vote slashes the member's whole self-bond to the challenger and promotes the next member at once, keeping gas for the
-/// promotion and refusing a self-bond slash that fails with no reason, and a vote without quorum pays the member nothing:
-/// its forfeit goes to the vault, so a member's challenge of its own checkpoint costs the forfeit.
+/// Price challenges of a checkpoint whose turn assignment names a member that held office under its epoch. An upheld
+/// vote slashes the member's whole self-bond. The price vote burns half of the bond, pays the rest to the challenger
+/// and promotes the next member at once. It keeps gas for the promotion and refuses a self-bond slash that fails with
+/// no reason. A member that challenges its own quote wins back only half its bond. A vote without quorum pays the
+/// member nothing: its forfeit goes to the vault, so a member's challenge of its own checkpoint costs the forfeit.
 contract PriceVoteMemberTest is LivenessTest {
     uint256 internal constant PRICE_BOND = 25_000e6;
     uint64 internal constant PERIOD = 1 hours;
@@ -42,7 +45,12 @@ contract PriceVoteMemberTest is LivenessTest {
         rules.toleranceBps = [uint16(5), 10, 10, 10, 10, 10, 10, 15];
         vm.prank(voteDeployer);
         priceVote = new PriceVote(
-            vault, escrow, PriceVote.Terms(PERIOD, PERIOD, 2_000, 1_000), PriceVote.RuleBounds(1, 300, 500), rules
+            vault,
+            escrow,
+            PriceVote.Terms(PERIOD, PERIOD, 2_000, 1_000),
+            PriceVote.RuleBounds(1, 300, 500),
+            rules,
+            BOND_BURN_BPS
         );
         usdc.mint(challenger, 10 * PRICE_BOND);
         vm.prank(challenger);
@@ -54,7 +62,7 @@ contract PriceVoteMemberTest is LivenessTest {
         _beat();
     }
 
-    function test_anUpheldVoteSlashesTheNamedMembersSelfBondToTheChallengerAndPromotes() public {
+    function test_anUpheldVoteBurnsHalfTheNamedMembersSelfBondPaysTheChallengerTheRestAndPromotes() public {
         // A liveness promotion first, so the members' standby keys rest on an epoch the strike leaves.
         _lapse();
         schedule.promote();
@@ -70,11 +78,14 @@ contract PriceVoteMemberTest is LivenessTest {
         _reveal(id, voter, PriceVote.Answer.Outside);
         vm.warp(block.timestamp + PERIOD);
         vm.expectEmit(address(priceVote));
+        emit BondBurn.BondBurned(member, bond / 2);
+        vm.expectEmit(address(priceVote));
         emit PriceVote.Resolved(id, PriceVote.Outcome.Upheld, true, 1_000_000e18, 0, 0, 0, member, bond);
         priceVote.resolve(id);
         assertEq(priceVote.challengeOf(id).member, member);
         assertEq(staking.lockedBond(member), 0, "the whole bond");
-        assertEq(monkey.balanceOf(challenger), bond, "slashed to the challenger");
+        assertEq(monkey.balanceOf(BondBurn.BURN_ADDRESS), bond / 2, "half burned");
+        assertEq(monkey.balanceOf(challenger), bond / 2, "the rest paid to the challenger");
         assertEq(escrow.claimable(challenger), PRICE_BOND, "and its bond returned");
         assertFalse(store.hasCheckpointAt(20));
         assertEq(vault.signerEpoch(), 3, "the next member promoted in the strike");
@@ -120,6 +131,18 @@ contract PriceVoteMemberTest is LivenessTest {
         assertEq(usdc.balanceOf(alice), memberUsdc, "the member recovers nothing");
         assertEq(escrow.claimable(alice), 0);
         assertEq(monkey.balanceOf(alice), memberMonkey);
+    }
+
+    /// @notice A member can challenge its own quote from a second address and have it upheld. It still loses half its
+    /// self-bond, because the strike burns half and pays the second address only the rest.
+    function test_aMemberThatChallengesItsOwnQuoteWinsBackOnlyHalfItsSelfBond() public {
+        // The member's second address is the challenger.
+        uint256 memberMonkey = monkey.balanceOf(alice) + monkey.balanceOf(challenger);
+        priceVote.resolve(_upheldVote());
+        assertEq(staking.lockedBond(alice), 0, "the whole bond slashed");
+        uint256 back = monkey.balanceOf(alice) + monkey.balanceOf(challenger) - memberMonkey;
+        assertEq(back, MIN_BOND / 2, "only half of it back");
+        assertEq(monkey.balanceOf(BondBurn.BURN_ADDRESS), MIN_BOND / 2, "the other half burned");
     }
 
     /// @notice An upheld strike that pauses the vault keeps gas for its promotion: with less left, the resolution

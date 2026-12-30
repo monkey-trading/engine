@@ -423,8 +423,9 @@ costs least an hour, which stretches the longest holds by about 1%:
 ### Watchers' rewards
 
 A watcher earns only from collateral slashed in the dispute it wins (`model/watchers.py`). That
-collateral is the struck member's self-bond, a losing defender's bond, and a price dispute's losing
-bonds and voters' slash. Its costs, from the rewards decision's estimates, are these:
+collateral is the half of the struck member's self-bond that is not burned, a losing defender's
+bond, and a price dispute's losing bonds and voters' slash. Its costs, from the rewards decision's
+estimates, are these:
 
 - a server at $150 to $300 a month, and chain providers at $50;
 - Massive, TraderMade and Alpaca at $100 a month each, for the non-crypto classes;
@@ -432,17 +433,21 @@ bonds and voters' slash. Its costs, from the rewards decision's estimates, are t
 
 That is $10,150 a year for a crypto-only watcher, and $15,550 for one of every class.
 
+The deployment burns half of every slashed self-bond, and the prover collects the other half. The
+model counts the whole self-bond as the reward, so the table's last column is twice the model's
+figure.
+
 | Watcher | Faults a year | Watchers racing | Break-even reward a fault | Self-bond at $0.01 a MONKEY |
 |---|---|---|---|---|
 | Every class | 0 | any | never | never |
-| Every class | 0.1 | 3 | $466k | 46.7M MONKEY |
-| Every class | 1 | 3 | $46.7k | 4.7M MONKEY |
-| Every class | 1 | 10 | $156k | 15.6M MONKEY |
-| Crypto only | 1 | 3 | $30.5k | 3.0M MONKEY |
+| Every class | 0.1 | 3 | $466k | 93.3M MONKEY |
+| Every class | 1 | 3 | $46.7k | 9.3M MONKEY |
+| Every class | 1 | 10 | $156k | 31.1M MONKEY |
+| Crypto only | 1 | 3 | $30.5k | 6.1M MONKEY |
 
 - Take a rotation member at the minimum self-bond, 0.1% of MONKEY's maximum supply or 5.26M MONKEY.
   The bond pays a watcher of every class racing two others at one fault a year once MONKEY is worth
-  $0.009. It pays at a fault a decade once MONKEY is worth $0.09.
+  $0.018. It pays at a fault a decade once MONKEY is worth $0.18.
 - The first operator has no self-bond, so a fault it signs pays its prover nothing, and with no
   faults no watcher earns. The operator therefore funds the launch's watchers. The window's bound
   needs two that it does not control, since its own watcher counts for nothing against an attack it
@@ -454,8 +459,9 @@ That is $10,150 a year for a crypto-only watcher, and $15,550 for one of every c
   $209,400 a year for the operator's own watcher and the two independent ones. At a cap of 4 times
   it is $116,400, and at 2 times $69,900.
 - A manufactured fault takes only what its dispute slashes. A thief holding a member's key that
-  proves the member's fault collects the member's self-bond. The operator proving its own fault
-  collects nothing. No reserve pays rewards, so no reserve cap or per-close credit is needed.
+  proves the member's fault collects the half of the member's self-bond that is not burned. The
+  operator proving its own fault collects nothing. No reserve pays rewards, so no reserve cap or
+  per-close credit is needed.
 
 ### The vote
 

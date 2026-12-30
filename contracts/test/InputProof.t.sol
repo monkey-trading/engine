@@ -4,6 +4,7 @@ pragma solidity 0.8.36;
 import {CheckpointStore} from "../src/CheckpointStore.sol";
 import {FaultProof} from "../src/FaultProof.sol";
 import {GovernanceRecord} from "../src/GovernanceRecord.sol";
+import {BondBurn} from "../src/BondBurn.sol";
 import {InputProof} from "../src/InputProof.sol";
 import {DepositInputs} from "../src/DepositInputs.sol";
 import {InputRecords} from "../src/InputRecords.sol";
@@ -13,13 +14,15 @@ import {StrikeReward} from "../src/StrikeReward.sol";
 import {LivenessTest} from "./helpers/LivenessTest.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {nextCheckpoint, signCheckpoint} from "./helpers/CheckpointSigning.sol";
+import {BOND_BURN_BPS} from "./helpers/BondBurnTerms.sol";
 
 /// `InputProof`: a checkpoint the vault holds, whose counters contradict a source's own records, counts fewer of a
 /// source's events than an earlier held checkpoint, or leaves out an event older than the allowed lag, is struck on
-/// one call and pays its turn's member's self-bond to the earliest committed recipient, a stored digest of zero committing
-/// six zero counters; honest counters, an old count with its true hash, an event within the lag, counters the stored
-/// digest does not commit, a struck or unposted checkpoint, and a source that does not resolve or count prove nothing; a strike that pauses the vault keeps
-/// gas for its promotion and promotes.
+/// one call. A stored digest of zero commits six zero counters. The strike slashes its turn's member's self-bond. The
+/// input proof burns half of the bond and pays the rest to the earliest committed recipient. Honest counters, an old
+/// count with its true hash, an event within the lag, counters the stored digest does not commit, a struck or unposted
+/// checkpoint, and a source that does not resolve or count prove nothing. A strike that pauses the vault keeps gas for
+/// its promotion and promotes.
 contract InputProofTest is LivenessTest {
     using InputProofCounters for InputProof.InputCounter[6];
 
@@ -40,7 +43,7 @@ contract InputProofTest is LivenessTest {
     function _deploy(bool recorded) internal {
         _deployLiveness();
         store = vault.checkpointStore();
-        proof = new InputProof(vault, LAG);
+        proof = new InputProof(vault, LAG, BOND_BURN_BPS);
         _govern(address(store), abi.encodeCall(CheckpointStore.addDisputeContract, (address(proof))));
         vote = new ParameterVote(schedule, 3 days, 1 hours);
         if (recorded) {
@@ -59,13 +62,23 @@ contract InputProofTest is LivenessTest {
 
     // ── Construction ──
 
+    function test_theBurnShareRunsFromOneBasisPointToOneShortOfTheWhole() public {
+        assertEq(proof.bondBurnBps(), BOND_BURN_BPS);
+        vm.expectRevert(abi.encodeWithSelector(BondBurn.InvalidBondBurn.selector, 0));
+        new InputProof(vault, LAG, 0);
+        vm.expectRevert(abi.encodeWithSelector(BondBurn.InvalidBondBurn.selector, 10_000));
+        new InputProof(vault, LAG, 10_000);
+        assertEq(new InputProof(vault, LAG, 1).bondBurnBps(), 1);
+        assertEq(new InputProof(vault, LAG, 9_999).bondBurnBps(), 9_999);
+    }
+
     function test_theAllowedLagIsBoundedFromAnHourToAWeek() public {
         vm.expectRevert(abi.encodeWithSelector(InputProof.InvalidAllowedLag.selector, uint64(1 hours - 1)));
-        new InputProof(vault, 1 hours - 1);
+        new InputProof(vault, 1 hours - 1, BOND_BURN_BPS);
         vm.expectRevert(abi.encodeWithSelector(InputProof.InvalidAllowedLag.selector, uint64(7 days + 1)));
-        new InputProof(vault, 7 days + 1);
-        assertEq(new InputProof(vault, 1 hours).allowedLag(), 1 hours);
-        assertEq(new InputProof(vault, 7 days).allowedLag(), 7 days);
+        new InputProof(vault, 7 days + 1, BOND_BURN_BPS);
+        assertEq(new InputProof(vault, 1 hours, BOND_BURN_BPS).allowedLag(), 1 hours);
+        assertEq(new InputProof(vault, 7 days, BOND_BURN_BPS).allowedLag(), 7 days);
     }
 
     /// The digest is `engine.inputs.v1`, then each source's count as 8 bytes big-endian and its hash, 256 bytes.
@@ -127,7 +140,8 @@ contract InputProofTest is LivenessTest {
         assertTrue(store.epochStruck(1));
         assertFalse(store.hasCheckpointAt(seq), "the checkpoint inside its window is refused");
         assertEq(staking.lockedBond(alice), 0, "her whole bond");
-        assertEq(monkey.balanceOf(address(proof)), MIN_BOND, "held as the epoch's reward");
+        assertEq(monkey.balanceOf(BondBurn.BURN_ADDRESS), MIN_BOND / 2, "half burned");
+        assertEq(monkey.balanceOf(address(proof)), MIN_BOND / 2, "the rest held as the epoch's reward");
         (address recipient,,, uint64 settlesAt,,) = proof.rewards(1);
         assertEq(recipient, payee);
         assertEq(settlesAt, block.timestamp + store.challengeWindow());
@@ -135,9 +149,9 @@ contract InputProofTest is LivenessTest {
         proof.settle(1);
         vm.warp(settlesAt);
         vm.expectEmit(address(proof));
-        emit StrikeReward.RewardPaid(1, payee, MIN_BOND);
+        emit StrikeReward.RewardPaid(1, payee, MIN_BOND / 2);
         proof.settle(1);
-        assertEq(monkey.balanceOf(payee), MIN_BOND);
+        assertEq(monkey.balanceOf(payee), MIN_BOND / 2);
         vm.expectRevert(abi.encodeWithSelector(StrikeReward.AlreadyPaid.selector, uint64(1)));
         proof.settle(1);
     }
@@ -507,7 +521,7 @@ contract InputProofTest is LivenessTest {
     }
 
     function test_onlyAContractTheVaultNamesStrikes() public {
-        InputProof unnamed = new InputProof(vault, LAG);
+        InputProof unnamed = new InputProof(vault, LAG, BOND_BURN_BPS);
         InputProof.InputCounter[6] memory counters = _honest();
         uint8 source = proof.STAKING();
         ++counters[source].count;
@@ -552,7 +566,7 @@ contract InputProofTest is LivenessTest {
         assertEq(taken, MIN_BOND);
         assertEq(staking.lockedBond(alice), 0);
         assertEq(_settle(1), payee);
-        assertEq(monkey.balanceOf(payee), MIN_BOND);
+        assertEq(monkey.balanceOf(payee), MIN_BOND / 2, "the bond less its burned half");
     }
 
     /// A front-run fall keeps both its checkpoints, the earlier one too, which the strike refuses with the later.

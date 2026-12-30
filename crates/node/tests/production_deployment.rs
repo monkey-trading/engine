@@ -7,6 +7,9 @@
 //! replay dispute game's interim terms and the checkpoint store's interval cap; the contracts would accept them, and
 //! the deploy runbook's commands carry them, record the vote and the fault proof in the schedule's governance record,
 //! and name the replay dispute game with its verifier.
+//!
+//! The file also holds the share of a slashed self-bond that the dispute contracts burn, which the `bond_burn` tests
+//! check.
 
 use std::fs;
 
@@ -21,6 +24,8 @@ const MOVE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../ops/runbooks/vaul
 
 #[path = "production_deployment/availability.rs"]
 mod availability;
+#[path = "production_deployment/bond_burn.rs"]
+mod bond_burn;
 #[path = "production_deployment/bond_escrow.rs"]
 mod bond_escrow;
 #[path = "production_deployment/input_proof.rs"]
@@ -30,6 +35,7 @@ mod price_vote;
 #[path = "production_deployment/replay_dispute.rs"]
 mod replay_dispute;
 use availability::Availability;
+use bond_burn::BondBurn;
 use bond_escrow::BondEscrow;
 use input_proof::InputProof;
 use price_vote::PriceVote;
@@ -48,6 +54,7 @@ struct Inputs {
     schedule: Schedule,
     parameter_vote: ParameterVote,
     bond_escrow: BondEscrow,
+    bond_burn: BondBurn,
     availability: Availability,
     input_proof: InputProof,
     price_vote: PriceVote,
@@ -209,6 +216,25 @@ fn text() -> String {
 
 fn inputs() -> Inputs {
     toml::from_str(&text()).unwrap()
+}
+
+/// Returns the command in `page` whose first line contains `needle`, with each line that a trailing `\` continues
+/// joined to it by one space. Panics when no line contains `needle` or the last line still continues.
+fn command(page: &str, needle: &str) -> String {
+    let mut joined = String::new();
+    for line in page.lines().skip_while(|line| !line.contains(needle)) {
+        match line.trim().strip_suffix('\\') {
+            Some(head) => {
+                joined.push_str(head.trim_end());
+                joined.push(' ');
+            }
+            None => {
+                joined.push_str(line.trim());
+                return joined;
+            }
+        }
+    }
+    panic!("no complete command contains {needle}");
 }
 
 #[test]
