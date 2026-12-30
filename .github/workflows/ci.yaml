@@ -271,9 +271,10 @@ jobs:
   # group's longest run, as a loaded runner or a cold cache has taken half as long again as a typical run.
   # The figures are from the push runs on `main` since the replay group was split off, the only ones that share
   # these groups' shape: `state` took 31, 42 and 42 minutes, `replay` 19, 23 and 27, `trading` 30, 30 and 31 and
-  # `custody` 21, 29 and 29. The witness tests (about 3.5 minutes) then moved to `trading` and the guest tests
-  # (about 8.5) to `custody`, which leaves `state` at about 30 minutes, `trading` at 34 and `custody` at 38, so the
-  # timeouts below are at least 1.7 times those medians and 1.4 times the longest.
+  # `custody` 21, 29 and 29. Moving the witness tests (about 3.5 minutes) to `trading` and the guest tests (about 8.5)
+  # to `custody` should leave `state` at about 30 minutes, `trading` at 34 and `custody` at 38, before the time to
+  # compile the moved tests. Those are projections, so the timeouts below keep a margin over 1.7 times them and over
+  # 1.4 times the longest run, and the first runs on `main` after the move should replace them with measured times.
   test-core:
     name: test-core (${{ matrix.group }})
     needs: changes
@@ -284,8 +285,8 @@ jobs:
         include:
           - { group: state, timeout: 60 }
           - { group: replay, timeout: 55 }
-          - { group: trading, timeout: 60 }
-          - { group: custody, timeout: 65 }
+          - { group: trading, timeout: 65 }
+          - { group: custody, timeout: 70 }
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.timeout }}
     steps:

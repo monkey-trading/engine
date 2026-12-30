@@ -13,8 +13,8 @@ groups="state replay trading custody"
 patterns() {
   case "$1" in
     # The state tree, the command machinery and the latency benchmarks. This group also runs the library's unit and doc
-    # tests and the examples. The witness and guest tests, its longest, run in `trading` and `custody` to balance the
-    # groups' times.
+    # tests and the examples. Two of its longer test binaries, `witness` and `guest`, run in `trading` and `custody`
+    # to balance the groups' times.
     state)
       echo "root_* state_root invariants protocol micro_steps resumable_walks resumable_custody
         activation_steps guest_budget step_statement_vector read_classes batch_equivalence batch_max_input
