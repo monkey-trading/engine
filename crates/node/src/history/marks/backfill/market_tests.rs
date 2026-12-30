@@ -1,5 +1,5 @@
-//! A futures market's roll-adjusted history, the aggregation of bars into buckets and the choice of a market's
-//! provider, against the stand-ins' shapes in `vendor_tests`.
+//! These tests check a futures market's roll-adjusted history, the aggregation of bars into buckets, and the choice
+//! of a market's provider. They run against the stand-ins' shapes in `vendor_tests`.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -21,8 +21,9 @@ use crate::history::marks::store::Store;
 use crate::history::marks::{Provenance, Resolution, Retentions};
 use crate::test_support::scratch_dir;
 
-/// A Massive futures stand-in: ESH7 trades 10 below ESM7, ESM7 spikes at 15:45 (`roll_at` plus fifteen minutes), and
-/// ESH7 spikes after the roll, when it no longer holds the index. Minutes in `closed` have no bar.
+/// Returns a router for a Massive futures stand-in. ESH7 trades 10 below ESM7. ESM7 spikes fifteen minutes after
+/// `roll_at`. ESH7 spikes twenty minutes after `roll_at`, after the roll, once ESM7 holds the index. Minutes in
+/// `closed` have no bar.
 fn futures_app(seen: Seen, roll_at: i64, closed: Option<(i64, i64)>) -> axum::Router {
     let minute_value = move |ticker: &str, t: i64| -> i64 {
         let idx = (t - roll_at) / MINUTE;
@@ -59,8 +60,8 @@ fn futures_app(seen: Seen, roll_at: i64, closed: Option<(i64, i64)>) -> axum::Ro
         .with_state(seen)
 }
 
-/// The history of a futures market follows its rolls: each contract's minute bars for the time it held the index,
-/// shifted to the engine's adjustment, and the cache serves it as seeded.
+/// The history of a futures market follows its rolls. It uses the contracts' minute bars, shifted to the engine's
+/// adjustment. The cache serves the history as seeded.
 #[tokio::test]
 async fn futures_history_follows_the_roll_and_is_labelled_seeded() {
     // The roll is at 15:30.
@@ -87,14 +88,16 @@ async fn futures_history_follows_the_roll_and_is_labelled_seeded() {
     let reader = store.reader();
     let minutes = reader.page(20, Resolution::M1, i64::MIN, i64::MAX, 1000, 1000).await.unwrap();
     let close_at = |ts: i64| minutes.entries.iter().find(|e| e.ts == ts).map(|e| e.close).unwrap();
-    // After the roll: ESM7's own price plus the adjustment. Before it: ESH7's, less the gap of -10 off the adjustment.
+    // After the roll, the close is ESM7's own price plus the adjustment. Before the roll, it is ESH7's price plus the
+    // adjustment less the gap of -10.
     assert_eq!(
         close_at(NOW - 5 * MINUTE),
         fixed("50010") + fixed(&((NOW - 5 * MINUTE - roll_at) / MINUTE).to_string()) + fixed("2")
     );
     assert_eq!(close_at(roll_at - MINUTE), fixed("50000") - fixed("1") + fixed("2") + fixed("10"));
 
-    // The hour that holds the roll takes ESH7's half hour and ESM7's, spike included, from minute bars.
+    // The hour that holds the roll is built from ESH7's half hour and ESM7's half hour of minute bars, including the
+    // spike.
     let hours = reader.page(20, Resolution::H1, i64::MIN, i64::MAX, 1000, 1000).await.unwrap();
     let hour = hours.entries.iter().find(|e| e.ts == roll_at - 30 * MINUTE).expect("the hour of the roll");
     assert_eq!(
@@ -206,8 +209,7 @@ fn hours_build_a_utc_day_from_first_open_to_last_close() {
     assert!(aggregate(7, Resolution::D1, DAY, vec![hour(2 * DAY, "1", "1", "1", "1")]).is_empty(), "past now");
 }
 
-/// A share falls to Alpaca where its key is held and to Massive's stock bars where it is not; crypto
-/// stays with Coinbase, and a vendor with no section or key maps nothing.
+/// Crypto stays with Coinbase, and a vendor with no section or key maps nothing.
 #[test]
 fn a_share_takes_alpaca_while_its_key_is_held_and_massive_otherwise() {
     use crate::config::{
@@ -271,8 +273,8 @@ fn a_share_takes_alpaca_while_its_key_is_held_and_massive_otherwise() {
     assert_eq!(nothing.keys().copied().collect::<Vec<_>>(), [1], "only Coinbase's crypto needs no key");
 }
 
-/// A stretch before the cache's oldest bucket that ends before a later roll is shifted by the adjustment less that roll's
-/// gap, as a fetch to the present is, not by the adjustment in force now.
+/// A stretch before the cache's oldest bucket that ends before a later roll is shifted by the adjustment less that
+/// roll's gap. A fetch to the present shifts it in the same way. The current adjustment alone does not shift it.
 #[tokio::test]
 async fn a_stretch_before_a_later_roll_is_shifted_by_the_rolls_after_it() {
     let roll_at = NOW - 50 * MINUTE;
@@ -299,7 +301,8 @@ async fn a_stretch_before_a_later_roll_is_shifted_by_the_rolls_after_it() {
         low: price,
         close: price,
     };
-    // The minutes from an hour before the roll to now are held, and the hours and days the depths ask for.
+    // The cache holds the minutes from an hour before the roll to `NOW`. It holds the hours from the hour that holds
+    // sixty minutes before `NOW`. It also holds the days that the 1d depth asks for.
     let oldest = roll_at - HOUR;
     let mut held: Vec<_> = buckets(oldest, NOW, MINUTE).map(|ts| seed(Resolution::M1, ts)).collect();
     let oldest_hour = Resolution::H1.bucket(NOW - 60 * MINUTE);
@@ -311,12 +314,13 @@ async fn a_stretch_before_a_later_roll_is_shifted_by_the_rolls_after_it() {
     assert!(seed_market(&providers, &src, 20, (&cfg, &listing), NOW, &mut store, &mut live).await.unwrap() > 0);
     let minutes = store.reader().page(20, Resolution::M1, i64::MIN, i64::MAX, 1000, 1000).await.unwrap();
     let close_at = |ts: i64| minutes.entries.iter().find(|e| e.ts == ts).map(|e| e.close).unwrap();
-    // ESH7's close four hours before the roll, less 240 minutes of its drift, shifted as a fetch to now shifts it.
+    // ESH7's close four hours before the roll is its price less 240 minutes of drift, shifted in the same way as a
+    // fetch to `NOW` shifts it.
     assert_eq!(close_at(roll_at - 4 * HOUR), fixed("50000") - fixed("240") + fixed("2") + fixed("10"));
     // The bucket just below the oldest held is whole.
     assert!(minutes.entries.iter().any(|e| e.ts == oldest - MINUTE));
-    // The hour just below the oldest held hour is built from its sixty minutes, not its first: ESH7's drift is a unit a
-    // minute, so it opens at its first minute's price and closes at its last's.
+    // The hour just below the oldest held hour is built from its sixty minutes, not from its first minute. ESH7 drifts
+    // by one unit a minute, so the hour opens at its first minute's price and closes at its last minute's price.
     let hours = store.reader().page(20, Resolution::H1, i64::MIN, i64::MAX, 1000, 1000).await.unwrap();
     let below = hours.entries.iter().find(|e| e.ts == oldest_hour - HOUR).expect("the hour just below the oldest held");
     let at =

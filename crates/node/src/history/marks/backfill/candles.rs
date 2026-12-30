@@ -1,4 +1,8 @@
-//! Coinbase's public candles: the REST client, its page windows and its wire rows, which need no key.
+//! This module reads Coinbase's public candles, which need no key. It holds the REST client, its page windows and the
+//! parser of its wire rows. The backfill reads these candles for the crypto markets that Coinbase's connection
+//! quotes.
+//!
+//! This module does not decide which stretches to fetch. `gaps` plans them.
 
 use std::time::Duration;
 
@@ -14,19 +18,20 @@ use serde_json::Value;
 use crate::history::marks::backfill::Candle;
 use crate::history::marks::backfill::vendor::serviced;
 
-/// The most candles the endpoint returns for one request.
+/// The most candles that the endpoint returns for one request, 300.
 const MAX_CANDLES: Millis = 300;
 /// How long one candles request may take, 10 seconds. The time includes setting up the connection and reading the
 /// whole body. A page of 300 one-minute candles is about 18 KB. It arrived in about a quarter of a second from a
 /// development machine. The timeout allows a slow venue about forty times that. A request that times out fails the
 /// market's backfill, which is tried again five minutes later.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
-/// The most bytes one candles response may carry: 300 rows of six numbers never approach it.
+/// The most bytes that one candles response may carry, 256 KiB. A response of 300 rows of six numbers never comes
+/// near this limit.
 const MAX_RESPONSE_BYTES: u64 = 256 * 1024;
-/// The pace between page requests, under the venue's public rate limit.
+/// The pause between page requests, 200 milliseconds, which stays under the venue's public rate limit.
 pub(super) const PAGE_PACE: Duration = Duration::from_millis(200);
-/// The most pages one resolution's backfill fetches, so a misconfigured depth cannot loop
-/// unbounded; the default depths need at most a few hundred.
+/// The most pages that one resolution's backfill fetches, 1,000, so that a misconfigured depth cannot loop without
+/// limit. The default depths need at most a few hundred pages.
 pub(super) const MAX_PAGES: usize = 1_000;
 
 /// The public candles client for one venue endpoint.
@@ -46,7 +51,7 @@ impl Candles {
             .collect::<Result<Vec<_>, _>>()
             .context("loading candles TLS roots")?;
         let mut headers = HeaderMap::new();
-        // The venue refuses a request without one (HTTP 400), and the client sends none by default.
+        // The venue rejects a request without a user agent with HTTP 400, and the client sends none by default.
         headers
             .insert(USER_AGENT, HeaderValue::from_static(concat!("monkeytrading-engine/", env!("CARGO_PKG_VERSION"))));
         let http = Client::builder()
@@ -61,14 +66,20 @@ impl Candles {
         Ok(Self { http, base_url: base_url.trim_end_matches('/').to_owned() })
     }
 
-    /// The candles whose buckets start in [`start`, `end`], newest first, at `granularity`
-    /// seconds. The endpoint answers at most the `MAX_CANDLES` most recent; wider windows page
-    /// (see `windows`). Calls `between` after every body chunk, and at least every `service` while
-    /// the body trickles when one is given: one slow request cannot stall a caller's own deadline
-    /// (the marks task's live-sample flush) for the request's whole length.
+    /// Returns the candles whose buckets start in [`start`, `end`], newest first, at `granularity` seconds.
+    ///
+    /// The endpoint answers with at most the `MAX_CANDLES` most recent candles, so wider windows are split into
+    /// pages, as `windows` describes. The function calls `between` after every body chunk. When `service` is given,
+    /// it also calls `between` at least every `service` during a slow body. The same `service` argument makes it call
+    /// `between` at least every `vendor::SERVICE` while it waits for the response's headers. A slow body therefore
+    /// cannot stall a caller's own deadline, such as the marks task's live-sample flush, for the body's whole length.
     /// Error cases:
-    /// - the request times out or fails, the status is not success, the body exceeds the byte
-    ///   bound, or a row does not parse; `between` failing fails the fetch with its error
+    /// - the request times out or fails
+    /// - the status is not success
+    /// - the body exceeds the byte limit
+    /// - the body is not UTF-8
+    /// - a row does not parse
+    /// - `between` fails, which fails the fetch with its error
     pub async fn fetch_with(
         &self,
         product: &str,
@@ -78,7 +89,8 @@ impl Candles {
         service: Option<Duration>,
         mut between: impl FnMut() -> anyhow::Result<()>,
     ) -> anyhow::Result<Vec<Candle>> {
-        // A symbol never carries path or query characters: it is one path segment of the request.
+        // The product holds only letters, digits, `-`, `_` and `.`, so it carries no `/`, `?` or `#`. A product made
+        // only of dots passes, and URL parsing then resolves it.
         ensure!(
             product.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')),
             "the product {product:?} is not one safe path segment"
@@ -98,9 +110,9 @@ impl Candles {
         .with_context(|| format!("fetching candles for {span}"))?
         .error_for_status()
         .with_context(|| format!("fetching candles for {span}"))?;
-        // Read incrementally under the byte bound, so a hostile or broken endpoint cannot grow
-        // the response without limit, and service the caller on progress and on the interval: a
-        // body that stalls between chunks never delays it past `service`.
+        // Read the body incrementally under the byte limit, so a hostile or broken endpoint cannot grow the response
+        // without limit. Service the caller on progress and on the interval, so a body that stalls between chunks
+        // never delays the caller past `service`.
         let mut body = Vec::new();
         let mut chunks = response.bytes_stream();
         let append = |body: &mut Vec<u8>, chunk: &[u8]| -> anyhow::Result<()> {
@@ -142,20 +154,22 @@ impl Candles {
     }
 }
 
-/// The request windows, newest first, that cover the `depth_ms` before `now` at `granularity_ms` a bucket width.
+/// Returns the request windows, newest first, for the `depth_ms` before `now`, with buckets `granularity_ms` wide.
 #[cfg(test)]
 pub fn windows(now: Millis, depth_ms: Millis, granularity_ms: Millis) -> Vec<(Millis, Millis)> {
     windows_between(now.saturating_sub(depth_ms), now, granularity_ms)
 }
 
-/// The request windows, newest first, that cover [`oldest`, `newest`] at `granularity_ms` a bucket width: each asks for
-/// the `MAX_CANDLES` buckets ending at its end, and the next ends one bucket before the previous one's oldest.
+/// Returns the request windows, newest first, for [`oldest`, `newest`], with buckets `granularity_ms` wide.
+/// Each window asks for at most the `MAX_CANDLES` buckets ending at its end. The next window ends one bucket before
+/// the previous window's oldest bucket.
 pub fn windows_between(oldest: Millis, newest: Millis, granularity_ms: Millis) -> Vec<(Millis, Millis)> {
     let step = MAX_CANDLES * granularity_ms;
     let mut windows = Vec::new();
     let mut end = newest;
-    // One past the page bound, so a depth over it is visible to the caller's refusal rather than
-    // truncated; a depth near Millis' range cannot loop past it or underflow.
+    // Produce up to one window past the page limit, so that the caller sees a depth over the limit and rejects it,
+    // rather than the depth being truncated. A depth near the range of `Millis` cannot loop past the limit or
+    // underflow.
     while end >= oldest && windows.len() <= MAX_PAGES {
         let start = (end - (MAX_CANDLES - 1) * granularity_ms).max(oldest);
         windows.push((start, end));
@@ -164,17 +178,23 @@ pub fn windows_between(oldest: Millis, newest: Millis, granularity_ms: Millis) -
     windows
 }
 
-/// Turns the venue's JSON — `[time, low, high, open, close, volume]` rows, newest first, prices
-/// as numbers or strings — into candles. A malformed row is refused rather than guessed at.
+/// Converts the venue's JSON into candles. The JSON holds `[time, low, high, open, close, volume]` rows, newest
+/// first, with prices as numbers or strings. The volume column is not read. A malformed row is rejected rather than
+/// guessed at.
 /// Error cases:
-/// - the text is not a JSON array of six-element rows, an element is neither a number nor a
-///   string, a price does not parse or is outside the valid input range, or a time is negative
+/// - the text is not a JSON array of six-element rows
+/// - a time is not an integer
+/// - a time is negative
+/// - a time overflows milliseconds
+/// - a price is neither a number nor a string
+/// - a price does not parse
+/// - a price is outside the valid input range
 pub fn parse_candles(text: &str) -> anyhow::Result<Vec<Candle>> {
     let rows: Vec<Value> = serde_json::from_str(text).context("the candles are not a JSON array")?;
     rows.iter().map(candle).collect()
 }
 
-/// One parsed row of `parse_candles`.
+/// Parses one row for `parse_candles`.
 /// Error cases:
 /// - as for `parse_candles`
 fn candle(row: &Value) -> anyhow::Result<Candle> {
@@ -192,16 +212,19 @@ fn candle(row: &Value) -> anyhow::Result<Candle> {
     })
 }
 
-/// A price a provider sends as a JSON number or string, read exactly to the engine's precision.
+/// Reads a price that a provider sends as a JSON number or string. A string is read exactly to the engine's
+/// precision. A fractional number is converted through `f64` and rounded to nine decimals, so digits past `f64`'s
+/// precision are lost. A string with more than nine decimals does not parse.
 /// Error cases:
-/// - it is neither, does not parse, or is outside the valid input range
+/// - the value is neither a number nor a string
+/// - the value does not parse
+/// - the value is outside the valid input range
 pub(super) fn price(value: &Value) -> anyhow::Result<Fixed> {
     let owned;
     let text: &str = match value {
         Value::String(text) => text,
-        // `Number::to_string` renders small magnitudes in exponent notation, which the fixed
-        // parser rejects; nine fractional digits is exactly its precision, so a plain decimal
-        // conversion loses nothing it could keep.
+        // `Number::to_string` renders small magnitudes in exponent notation, which the fixed-point parser rejects.
+        // Nine fractional digits is exactly the parser's precision. The conversion keeps only what the `f64` held.
         Value::Number(number) if number.as_f64().is_some_and(|f| f != f.trunc()) => {
             owned = format!("{:.9}", number.as_f64().expect("checked above"));
             &owned
@@ -217,7 +240,7 @@ pub(super) fn price(value: &Value) -> anyhow::Result<Fixed> {
     Ok(price)
 }
 
-/// `ts` as the RFC 3339 UTC second the candles endpoint takes.
+/// Returns `ts` as the RFC 3339 UTC second that the candles endpoint accepts.
 fn rfc3339(ts: Millis) -> String {
     DateTime::<Utc>::from_timestamp_millis(ts)
         .expect("millisecond timestamps build")
