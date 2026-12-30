@@ -314,7 +314,8 @@ impl Unit {
     /// The list an honest side posts, widened as `witness::Builder::prove` widens it to what the step needs, from
     /// `whole`, the engine `Disputed::unit` left at the step.
     /// Error cases:
-    /// - the step from the list's witness is refused, as for a custody change or an activation's walk
+    /// - the step from the list's witness is rejected, for example for an activation's walk, or for a custody change in
+    ///   protocol versions up to `V118`
     pub(crate) fn honest_list(&self, whole: &Engine, disputed: &Disputed) -> anyhow::Result<Vec<Listed>> {
         let lists = [self.list.clone(), Vec::new()];
         let (witness, _) = Builder::new(whole)

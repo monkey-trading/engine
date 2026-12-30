@@ -83,6 +83,7 @@ impl<'a> Builder<'a> {
             peaks: keep.peaks.clone(),
             weight: GivenWeight::next(engine, continuation),
             filled: GivenFilled::new(engine, continuation, &keep.accounts),
+            terms: engine.custody_indexes.as_ref().and(tree.exit_terms_proof(version)).map(|proof| proof.terms),
         };
         let encoding = engine.witness_encoding(&keep);
         let markets: std::sync::Arc<[u8]> = crate::witness::markets::encode(engine, &keep.peaks).into();
@@ -120,7 +121,8 @@ impl<'a> Builder<'a> {
     /// gives every bet, peak and markout its unit reads (`honest_lists`), so the step never ends on one it left out.
     /// Error cases:
     /// - the step refuses the witness for anything but a key off its part's paths or an account it reads unlisted, as
-    ///   for a point read or a set its lists leave out, an activation's unit or a custody change
+    ///   for a point read or a set its lists leave out, an activation's unit or a custody change in protocol versions
+    ///   up to `V118`
     pub fn prove(
         &self,
         continuation: &Continuation,
@@ -231,8 +233,15 @@ fn whole_set(engine: &Engine, collection: &str, accounts: &mut BTreeSet<AccountI
         "staking_refs" => keep.staking_refs.extend((*engine.staking_refs).iter().cloned()),
         "deposits" => keep.deposits.extend((*engine.deposits).keys().cloned()),
         "legacy_deposits" => keep.legacy_deposits.extend((*engine.legacy_deposits).keys().cloned()),
-        "held_deposits" => keep.held_deposits.extend((*engine.held_deposits).keys().cloned()),
-        "pending_deposits" => keep.pending_deposits.extend((*engine.pending_deposits).keys().cloned()),
+        // The witness gives each held or pending deposit with its receipt, on which the deposit's leaf depends.
+        "held_deposits" => {
+            keep.held_deposits.extend((*engine.held_deposits).keys().cloned());
+            keep.deposits.extend((*engine.held_deposits).keys().cloned());
+        }
+        "pending_deposits" => {
+            keep.pending_deposits.extend((*engine.pending_deposits).keys().cloned());
+            keep.deposits.extend((*engine.pending_deposits).keys().cloned());
+        }
         "awards" => keep.awards.extend((*engine.awards).keys()),
         "note_queue" => keep.note_queue.extend(
             engine.notes.as_ref().map(|notes| (*notes.queue).keys().copied().collect::<Vec<_>>()).unwrap_or_default(),
@@ -306,8 +315,13 @@ fn point(keep: &mut Keep, collection: &str, key: &str) {
         "deposits" => keep.deposits.extend(text()),
         "deposit_transactions" => keep.deposit_transactions.extend(text()),
         "legacy_deposits" => keep.legacy_deposits.extend(text()),
-        "held_deposits" => keep.held_deposits.extend(text()),
-        "pending_deposits" => keep.pending_deposits.extend(text()),
+        // A held or pending deposit's leaf depends on whether its receipt is recorded, so the receipt goes with it.
+        "held_deposits" | "pending_deposits" => {
+            let deposits =
+                if collection == "held_deposits" { &mut keep.held_deposits } else { &mut keep.pending_deposits };
+            deposits.extend(text());
+            keep.deposits.extend(text());
+        }
         "withdrawal_queue" => keep.withdrawal_queue.extend(number()),
         "withdrawal_approvals" => keep.withdrawal_approvals.extend(serde_json::from_str::<B256>(key).ok()),
         "awards" => keep.awards.extend(number()),

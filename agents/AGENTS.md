@@ -440,8 +440,8 @@ an index: load only the rule whose hint matches the current action.
   checks the part against the claim's root, every leaf the given engine encodes and every leaf the closure, the
   markets and the lists need, runs `Engine::step`, checks each read against its kind's classes (`witness/classes.rs`:
   whole, address-keyed, market-keyed, point lookup, walked, contiguous queue, emptiness by committed count, scan),
-  writes the changes into the part, refuses a custody change (from `V119` one to the receipt coverage, a legacy
-  count or the exit terms, the withdrawal queue's tickets and head and the custody state leaf given and written, until #1874), a unit of an
+  writes the changes into the part, the exit terms among them (`witness/terms.rs`), refuses a custody change while
+  the root commits no custody indexes (`WitnessError::Custody`), a unit of an
   activation's walks (`WitnessError::Activation`: no root before `V116` bounds an account's orders or markouts, the
   owner's decision on #1868, `V114`'s relayout, which an activation from before it runs first, and `V119`'s custody
   build), custody indexes that do not match the version (`V119`) and an entry no leaf binds (a position at a binary or the notes' market, a bet elsewhere, levels or open
@@ -451,7 +451,8 @@ an index: load only the rule whose hint matches the current action.
   the list an honest side posts from a unit's reads, with the peaks of each market read; the activation writes each
   account's count leaf one account a unit (`Engine::write_next_counts`), its cursor in the remaining state; the notes
   queue's tail is read at the ticket before the next; `tests/witness.rs` (every unit from its witness, padded lists,
-  omissions, forged witnesses refused by kind, the activation refused), `tests/read_classes.rs` and
+  omissions, forged witnesses refused by kind, the activation refused), `tests/resumable_custody/witness.rs` (every
+  custody unit from its witness, custody omissions, forged exit terms), `tests/read_classes.rs` and
   `mass_events_benchmark`'s `every_mass_event_reads_only_as_its_kinds_classes_allow` (every read's mode within its
   kind's classes) and `every_unit_of_every_mass_event_proves_from_its_witness` (on 100 accounts,
   `common::reads::prove_units`), and
@@ -480,8 +481,8 @@ an index: load only the rule whose hint matches the current action.
   claim, and `examples/guest_inputs.rs` writes each kind's input of a reference log for CI's guest job; `tests/guest_budget.rs`
   (ignored; `tests/guest_budget/`) writes the inputs of the guest's per-step budget, a state with the most markets at every size
   cap and the most binary strikes, two families on it, and each kind's first unit and the unit of each kind that reads
-  the most entries on the launch book (`Selection::Sampled`, which passes over a custody change and an activation's
-  walk); the guest does not bound a posted list's length, which the dispute game's bound sets. `impl Engine` is split by area (`engine/mod.rs`
+  the most entries on the launch book (`Selection::Sampled`, which passes over the units a step refuses); the guest does
+  not bound a posted list's length, which the dispute game's bound sets. `impl Engine` is split by area (`engine/mod.rs`
   for state and dispatch with house NAV and exposure caps in `engine/house.rs`, per-market state in
   `engine/market.rs`, `marks.rs`, `execution/`,
   `markouts.rs`, `closeout/` with, from any version, the derived close-out index in `closeout_index/` (a check site
@@ -2373,7 +2374,8 @@ an index: load only the rule whose hint matches the current action.
   5,000 receipts above the finalised frontier under `V118` restarts onto the latest version, whose activation builds the
   indexes one receipt a unit, a credit, a reversal and a replacement read only their own receipts by the read tracker's
   record, a frontier advance and a reorganisation apply, `engine replay --micro-steps` and a whole replay reach the log's
-  roots; then on Anvil a node held at `V118` takes deposits, restarts onto the latest version over them, and its API's exit
+  roots, and `engine replay --micro-steps --witness` proves every unit after the activation; then on Anvil a node held
+  at `V118` takes deposits, restarts onto the latest version over them, and its API's exit
   proof verifies against the vault's `previewClaim`;
   `dev-storage-alerts.sh`, the disk alerts on real files in a temporary directory: `disk_space_low` for a volume
   past a free-share threshold above its free space, the stores' bytes and the volume's space as metrics, and
@@ -3247,9 +3249,10 @@ Run from the repo root:
 - The guest's per-step budget (`guest/README.md`): `scripts/guest-budget.sh [out dir]` on the SEV-SNP host builds the guest, writes the
   inputs with `cargo test --release -p engine-core --test guest_budget -- --ignored --nocapture` (`GUEST_BUDGET_DIR`,
   `GUEST_BUDGET_ACCOUNTS`, `GUEST_BUDGET_SCALE`), executes and proves each, and prints a table against the budget
-- Committed custody indexes dev scenario: `./scripts/dev-custody-indexes.sh` (needs Cargo, Forge, Anvil and installed
-  Soldeer dependencies; a dev node's activation over 5,000 receipts above the frontier and custody commands reading their
-  own receipts, then an Anvil node's activation over its deposits and its API's exit proof against `previewClaim`)
+- Committed custody indexes dev scenario: `./scripts/dev-custody-indexes.sh`. A dev node activates the custody indexes
+  over 5,000 receipts above the frontier, and its custody commands read only their own receipts and prove from their
+  witnesses. An Anvil node then activates them over its deposits, and its API's exit proof is checked against
+  `previewClaim`. The scenario needs Cargo, Forge, Anvil and installed Soldeer dependencies.
 - Log local window dev scenario: `./scripts/dev-log-window.sh` (needs only Cargo; a dev node with a six-hour window, which
   only a development build takes, writes days of flow on accelerated sequenced time and keeps on its host the window and no
   more than a day past it; with the bucket's stand-in down for a day nothing leaves and `archive_upload_lagging` fires; a

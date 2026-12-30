@@ -4,7 +4,7 @@
 //! first, as the staking close's first unit only starts the walk its later units take, so each kind's costliest unit by
 //! its reads stands beside its first. Each case runs on a book of its own, as the mass events' do, and everything
 //! before its command is applied whole; only the command is run unit by unit, once to find those units and once for
-//! their inputs (`Selection::Sampled`, which passes over a custody change and an activation's walk).
+//! their inputs (`Selection::Sampled`, which passes over the units a step rejects).
 //!
 //! A binary expiry's settlement is left out: its units are the cheapest of the kinds, and its book needs days of
 //! sequenced time on 360,000 holdings.

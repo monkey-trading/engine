@@ -2731,15 +2731,15 @@ witness gives all of that account's pending markouts once the step reads the acc
 
 | Class | What the step requires | Kinds of leaf |
 |---|---|---|
-| Given whole | the leaf, or every member of the set | the remaining state, the exit terms, pending corporate actions, the operator, vote and binary records in leaves of their own |
+| Given whole | the leaf, or every member of the set | the remaining state, the exit terms, the custody state, pending corporate actions, the operator, vote and binary records in leaves of their own |
 | Keyed by an address | every leaf of each listed address and its family, given or proven absent | accounts and every entry keyed by an account |
 | Keyed by a market | every listed market's leaves | markets, markout spreads |
-| Looked up by key | each key the step reads, proven present or absent | credited and staking references, receipts and their transactions, legacy principal, approvals, corporate references, a market's trailing-stop peaks, a corporate action's captured holders as a capture writes them and a payment or removal takes them |
+| Looked up by key | each key the step reads, proven present or absent | credited and staking references, receipts and their transactions, legacy principal, approvals, corporate references, a market's trailing-stop peaks, a corporate action's captured holders as a capture writes them and a payment or removal takes them, the custody indexes' entries but the withdrawal tickets |
 | Given whole by group | every member of each group the step reads, as many as the group's own leaf counts | a corporate action's captured holders, if a step reads them all at once |
-| Walked | each member the step reads is one a list names | accounts, period results, stakes, note holdings, working orders and holders per market, holders per strike, the withdrawal queue's head, a corporate action's captured holders |
-| Contiguous queue | the entries read at the queue's ends or by position | pending markouts, queued note redemptions, awards |
+| Walked | each member the step reads is one a list names | accounts, period results, stakes, note holdings, working orders and holders per market, holders per strike, the withdrawal queue's head, a corporate action's captured holders, pending and held deposits, the custody indexes' receipts, missing runs and recorded principals |
+| Contiguous queue | the entries read at the queue's ends or by position | pending markouts, queued note redemptions, awards, the withdrawal queue's tickets |
 | Emptiness by a committed count | the set's size, from the remaining-state leaf or a market's leaf | every set a step counts or tests for emptiness |
-| Scan | every member | receipts, which the activations of V26 and V77 scan, and staking references, which the activation of V27 scans |
+| Scan | every member | receipts, which the activations of V26 and V77 and the recording of the input counters scan, and staking references, which the activation of V27 scans |
 
 The exit terms are a single leaf, which contains every figure that the section on
 [the exit terms](#the-exit-terms) lists.
@@ -2887,6 +2887,60 @@ Every market is in every witness, so the next market is the same.
 Each step takes the request at the head of the withdrawal queue. The honest list names that
 request's key. For each listed key below it, the witness proves that no request exists. The union
 therefore yields the same request. The step reads the request's account by address.
+
+#### Custody instructions
+
+Under protocol version V119 and later, the state root commits the custody indexes. The indexes hold
+these entries:
+
+- each live receipt above the finalised frontier;
+- the live receipts at each vault deposit id;
+- the receipts that are still pending;
+- each transaction's terminal hold, and its count of legacy credits;
+- each run of vault deposit ids that no live receipt holds, called a missing run;
+- the principal recorded at each such id;
+- each queued withdrawal's ticket, and the ticket at the queue's head.
+
+A custody instruction reads each entry by its key, or finds one with a search over a range of keys.
+The frontier count is the deposit count at the finalised frontier. A frontier's advance takes the
+live receipt in the lowest block, one receipt per step. It then forgets each missing run and
+recorded principal below its new frontier count.
+
+The exit terms' refresh seeks the missing runs and recorded principals from the frontier count. It
+also seeks the highest vault deposit id that a live receipt holds. A reorganisation reads each
+move's receipts by key, and seeks the missing run before an id.
+
+Each search takes the least or the greatest entry in its range, and the step records the entry that
+it finds. The honest list names that entry's key. Every entry that the witness gives is proven
+present, so none lies nearer than the true entry. The union therefore finds the same entry. When the
+search finds none, no genuine entry lies in the range.
+
+The root commits no count of a custody index's entries, so no witness can show it gives every
+entry. No custody instruction reads a whole index. The step rejects a read of every entry of an
+index once the read covers an entry that the witness gives.
+
+Recording the input counters reads every receipt above the finalised frontier. The step then
+requires the witness to give every receipt, against the count that the remaining-state leaf commits.
+
+A credit's repayment walks the deposits kept against its account, which the account's
+reversed-deposit leaf counts. The witness gives all of them once the step reads the account.
+
+The exit terms hold the total principal of the pending deposits and of the held deposits. A witness
+need give only the deposits that the step reads, so the step cannot add these totals up again. The
+witness gives the exit terms that the claim's root holds, and the step checks them against their
+leaf.
+
+For each pending or held deposit that the step wrote, it adds the new principal and takes away the
+old one. The step wrote each such deposit by its key, so the witness proves the old one present or
+absent. The deposit cursor, the listed missing ids, the unlisted principal and the receipt principal
+come from the custody state. The frontier count comes from the remaining state. Every witness gives
+both whole.
+
+A pending or held deposit's leaf depends on whether its receipt is recorded. For each such deposit
+that the step changed, the step requires the witness to prove the receipt present or absent.
+
+The step rejects a read of a held deposit, or of a queued withdrawal, whose leaf the witness gives
+as the other kind's entry. A read of a held deposit is also decided by the deposit's record leaf.
 
 #### Note payments
 
@@ -3044,13 +3098,20 @@ and every step of each mass event's own commands on a book of 100 accounts. They
 operator's change to a market whose holders no list names. They also run every step of commands
 that reach a small horizon, including each step back to a restore point.
 
+Under protocol version V119 and later, the tests run every step of custody instructions. These are
+credits, a reversal, a replacement, a frontier's advance, a reorganisation and a repayment of a
+write-off.
+
 Every step of every reference log of protocol version V116 and later also runs through the guest's
 own input, natively. In each one, the statement must reach the claim that the whole log reaches.
 
 Further tests pad the lists with genuine accounts below and above the true members, with addresses
 that hold no account, and with whole families. Others forge one part of an honest witness at a time,
-such as a leaf, a balance, a committed size or an entry that no leaf covers. The step must reject
-each forgery with the error that names it.
+such as a leaf, a balance, a committed size, the exit terms or an entry that no leaf covers. The step
+must reject each forgery with the error that names it.
+
+A witness that leaves out a receipt, a pending or held deposit or an entry of the custody indexes
+that it gives must be rejected, or reach the same claim.
 
 ### Known limits
 
@@ -3064,11 +3125,12 @@ each forgery with the error that names it.
   guest refuses its state, cannot be proven.
 - The superset property is a property of the engine's code, not of the root. The tests above check
   it for every kind of step, but they cannot cover every state.
-- A step that changes custody state is rejected, because a witness cannot yet show that the index
-  entries a custody instruction walks are all the entries there are. A step that only moves the
-  withdrawal queue is not rejected. Under protocol versions up to V118, the exit terms at every root
-  read every receipt above the finalised frontier. No step that changes custody state can therefore
-  be proven there.
+- Under protocol versions up to V118, the exit terms at every root read every receipt above the
+  finalised frontier. A step there that changes custody state or the finalised frontier is
+  rejected. A step that only moves the withdrawal queue is not rejected.
+- The root commits no count of a custody index's entries. A step that reads every entry of an index
+  is rejected once the read covers an entry that the witness gives. An instruction that needs such a
+  read needs a committed count first.
 - A step of a command under protocol versions up to V115 is rejected, because the root that it
   starts from commits to no count. A dispute over a command in that part of a log cannot be settled
   from a witness.

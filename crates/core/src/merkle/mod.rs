@@ -95,6 +95,7 @@ mod reversed;
 pub use reversed::reversed_deposits_key;
 // From `V91`, each pending and held deposit's record.
 mod records;
+pub(crate) use records::held_record_key;
 // From `V94`, each sub-account's owner.
 mod sub_accounts;
 pub use sub_accounts::sub_account_key;

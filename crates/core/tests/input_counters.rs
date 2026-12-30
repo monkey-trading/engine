@@ -1,7 +1,7 @@
 //! From `V121`, the input counters through `Engine::apply`: the node's `InitInputCounters`, each counted source's
 //! mirrored commands moving its counter over the record its contract keeps only at the next index, the vault's counter
 //! at each finalised custody frontier, one deposit id a unit, the inputs digest, and a scan frontier stamped no later
-//! than its command.
+//! than its command. A witness of the vault counter gives every receipt the root holds (`witness`).
 
 mod common;
 
@@ -15,6 +15,8 @@ mod stepping;
 mod support;
 #[path = "input_counters/vault.rs"]
 mod vault;
+#[path = "input_counters/witness.rs"]
+mod witness;
 
 use alloy_primitives::{B256, b256, keccak256};
 use common::micro::replay_both_ways;
