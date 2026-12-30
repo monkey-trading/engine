@@ -773,23 +773,22 @@ The second check makes a false challenge less likely, but it cannot make a chall
   commands have not reached the copy. Only an agreed checkpoint covers a quote. Any of them lets a
   quote go once the checkpoint is past its challenge window.
 - The watcher keeps a checkpoint in `judged.json` for at most a day. The watcher drops a checkpoint
-  past its window sooner, once the checkpoint holds no kept quote. It writes the file before it records that its
-  walk of the chain has passed the checkpoint. A quote found false after its checkpoint left the
-  chain's recent events can therefore still be challenged in it.
+  past its window sooner, once the checkpoint holds no kept quote. It writes the file before it
+  records that its walk of the chain has passed the checkpoint. A quote found false after its
+  checkpoint left the chain's recent events can therefore still be challenged in it.
 - Just before it sends a challenge, the watcher reads the current rule set and the covering
   checkpoint again at the latest block. If either has changed since the quote was judged, it sends
   nothing, and judges the quote again at the next poll.
-- The watcher sends at most one challenge in each poll. It sends no new challenge while one it sent
-  earlier has not yet shown on chain or been found, so no two of its transactions share a nonce.
-- Before it sends a challenge, the watcher writes down how many
-  challenges the vote holds. The watcher may restart, or fail to broadcast, before it records
-  whether its challenge landed. It then looks for the challenge among those that the vote opened
-  after that count.
+- The watcher sends at most one challenge in each poll. It writes down the nonce of each transaction
+  it signs, and sends nothing more until the chain has used that nonce. No two of its transactions
+  therefore share a nonce, and no checkpoint is challenged while an earlier transaction waits.
+- Before it sends a challenge, the watcher also writes down how many challenges the vote holds. The
+  watcher may restart, or fail to broadcast, before it records whether its challenge landed. It then
+  looks for the challenge among those that the vote opened after that count.
 - The watcher looks through 64 of those challenges in each poll. It sends no second challenge of
   the quote until it has looked through them all.
-- A challenge whose landing cannot be read is counted as sent. The watcher then waits ten minutes
-  for it to show on chain before it challenges another quote in the same checkpoint. Quotes in other
-  checkpoints are still challenged.
+- A challenge whose landing cannot be read is counted as sent. The watcher waits up to ten minutes
+  for it to show on chain before it challenges the same quote again.
 - A challenge that reverts is not counted. The watcher logs the revert, and tries again at the next
   poll.
 - While one challenge of a checkpoint is open, the other false quotes in that checkpoint wait. One
@@ -814,7 +813,7 @@ The second check makes a false challenge less likely, but it cannot make a chall
   may not give up its place once both checks find it false, or once a challenge of it is sent or
   seen on chain.
 - The quote that gives up its place, or a new quote no further out, counts as unchecked, and the
-  watcher pages `watch_quotes_dropped`. A quote both checks found false keeps its place.
+  watcher pages `watch_quotes_dropped`.
 - Among the quotes whose history has not been tried yet, the one furthest outside the record is read
   first.
 - At its first poll after a start, the watcher resolves the quote alerts of every market and source
@@ -835,9 +834,9 @@ The second check makes a false challenge less likely, but it cannot make a chall
   window that a venue sent no update in therefore counts as unchecked. The venue published nothing
   in that window either, so a vote could not judge such a quote.
 - The record keeps each book at its exact time for ten minutes. For an older quote, it keeps each
-  second's lowest and highest mid, and uses only the seconds that lie wholly inside the window. That
-  range is narrower, so more of those quotes go on to the history check. Such a quote adds nothing to
-  the distance metrics.
+  second's lowest and highest mid, and uses only the seconds that lie wholly inside the window.
+  That range is narrower, so more of those quotes go on to the history check. Such a quote adds
+  nothing to the distance metrics.
 - A quote stamped more than a second after its command's time is counted as unchecked at once. The
   trading server's engine refuses such a quote.
 - The record starts empty at each start, so the watcher checks only the quotes logged after it
@@ -871,7 +870,7 @@ node_config = "/etc/engine-watch/production.toml"   # the release's published no
 retention = "2h"                                     # how long each source's books are kept
 
 [quotes.keys]
-massive_api_key = "/etc/engine-watch/massive.key"   # under the secret name the node config's connection names
+massive_api_key = "/etc/engine-watch/massive.key"   # named as the node config's connection names it
 alpaca_key_id = "/etc/engine-watch/alpaca-key-id"
 alpaca_secret_key = "/etc/engine-watch/alpaca-secret-key"
 
@@ -1490,15 +1489,15 @@ Set `RPC`, `PRICE_VOTE`, `USDC` and `ESCROW` as [`watch_quote_false`](#watch_quo
    [`watch_quote_false`](#watch_quote_false) finds it. Compare the time with `date +%s`. The watcher
    tries again at each poll.
 
-**How to tell it is resolved.** The alert resolves once the watcher's challenge lands, once the chain
-shows each quote challenged by any account, or once the watcher lets the quotes go.
+**How to tell it is resolved.** The alert resolves once the watcher's challenge lands, once the
+chain shows each quote challenged by any account, or once the watcher lets the quotes go.
 
 ### `watch_quote_rules_unread`
 
 Warning. The watcher has not read the current rule set of the `PriceVote` contract that the
-`contract` field names for three polls in a row. Until it reads it, the watcher checks and challenges
-no quote. The quotes wait, and the watcher checks them once it reads the rule set. The message gives
-the read's error.
+`contract` field names for three polls in a row. Until it reads it, the watcher checks and
+challenges no quote. The quotes wait, and the watcher checks them once it reads the rule set. The
+message gives the read's error.
 
 Set `RPC` as [`watch_quote_false`](#watch_quote_false) describes.
 
