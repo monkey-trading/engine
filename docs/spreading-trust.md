@@ -30,8 +30,9 @@ At launch, the launch operator:
   or off;
 - holds the guardian role, which is the same multisig. The guardian is the vault's emergency role.
   It can pause withdrawals and distribution claims for seven days, and pause them again as soon as
-  a pause ends. It can also retire the signing key, which stops withdrawals, checkpoints and claims
-  until the timelock installs another. Both act with no delay;
+  a pause ends. It can also retire the signing key, which stops withdrawals and checkpoints until
+  the timelock installs another key, and claims until that key's first checkpoint settles. Both
+  act with no delay;
 - runs the project's watchers, on infrastructure that is separate from the operators'. A watcher is
   a separate process that replays the published log and checks every checkpoint against it.
 
@@ -56,9 +57,8 @@ control.
 
 Third, an operator can delay or refuse requests for as long as it stays named. It stays named by
 each day's draw, by a skip or a promotion, or, when nobody draws the next turn, as the member before
-it. No proof
-covers censorship or delay. With one organisation behind every operator, a change of turn does not
-change who is in control.
+it. No proof covers censorship or delay. With one organisation behind every operator, a change of
+turn does not change who is in control.
 
 Fourth, a price challenge gives no independent check, because the launch operator's stake decides
 the vote. A trader who relies on the system therefore relies on the launch operator to behave
@@ -66,8 +66,9 @@ honestly.
 
 The proofs and the exit limit what the trading server's keys alone could do. They do not limit the
 multisig. After the timelock's three days, which is shorter than the 14-day exit period, it can
-install a signing key that signs any state root. They therefore do not remove the need for that
-trust.
+install a signing key that signs any state root. It can also name a dispute contract of its choice,
+which can take any staker's staked MONKEY. The proofs and the exit therefore do not remove the need
+for that trust.
 
 ## The three stages
 
@@ -88,18 +89,25 @@ The system is shared when these conditions hold:
   organisations with their own keys, servers and stake.
 - At least two independent watchers are running. A watcher that is down looks the same as one that
   is quiet. This stage therefore also needs a way for a watcher to show that it is checking.
-- The launch operator's stake no longer decides price challenges on its own, and members that it
-  does not control hold more than a third of the rotation set's weight. The aim is for MONKEY
+- Stakers that the launch operator does not control hold more stake than it does, and at least 20%
+  of all staked MONKEY. Members that it does not control also hold more than a third of the rotation
+  set's weight. The aim is for MONKEY
   emissions to widen the stake over time, as traders earn MONKEY and stake it.
 
-At this stage a price challenge goes against the launch operator's vote when the stakers that it
-does not control reveal more weight than it does. While parameter votes govern, the launch operator
-also cannot pass one without another member.
+At this stage a price challenge is upheld when the revealed weight reaches 20% of all staked MONKEY.
+More than half of that weight must also say that the price was outside its tolerance. Stakers that the launch
+operator does not control can meet both conditions without its vote, and against it. While
+parameter votes govern, the launch operator also cannot pass one without the vote of a member that
+it does not control.
 
 While the launch operator holds the multisig, it can still act through the timelock after its
-delay. It can delist a candidate and turn rotation off. Once the drawn turns have ended, it can
-install an operator of its choice. That operator's instructions then change the parameters in place
-of votes, and the multisig can install a signing key that signs any state root.
+delay. It can delist a candidate and turn rotation off. While one of its own members holds the turn,
+it can install a signing key that the member registered, and that key can sign any state root. It
+can also name a dispute contract of its choice, which can take any staker's staked MONKEY.
+
+Once the drawn turns have ended, the multisig can also install an operator of its choice. That
+operator's instructions then change the parameters in place of votes, within the same limits and
+notices.
 
 A watcher that an operator does not control can prove two conflicting histories that one operator
 signed, or input counters that the contracts contradict. A checkpoint whose state root alone is
