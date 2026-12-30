@@ -55,7 +55,7 @@ pub(crate) struct HotIndexes {
     pub(crate) orders_left_out: bool,
     /// The record of a witness builder's trial, or `None` outside one. The indexes take the record from the accounts'
     /// orders. It records each read of a market's resting orders and of an account's pending markouts. It also records
-    /// each query, at a market, of an index built from the accounts (`hot_indexes::decided`, `account::Probe`).
+    /// the market of each query of an index built from the accounts (`hot_indexes::decided`, `account::Probe`).
     pub(crate) probe: Option<Probe>,
     /// The accounts whose positions a micro-step's witness left out, at least one position each. No market's holder set
     /// contains these accounts, so a walk of every holder visits them from this set (`Engine::next_holder`). The set is

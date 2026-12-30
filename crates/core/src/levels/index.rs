@@ -168,8 +168,8 @@ impl Engine {
             .collect();
         // A witness builder's trial records none of the rebuild's reads. The rebuild keys only the levels given, and
         // reads each one's position in the same market, which a witness gives beside its levels (`witness::entries`).
-        // The final witness therefore decides every read the rebuild makes, without giving an entry that the unit
-        // itself does not read.
+        // The final witness therefore decides every read the rebuild makes. The pause keeps the trial from recording
+        // an entry for the rebuild alone.
         let probe = self.hot_indexes.as_ref().and_then(|indexes| indexes.probe.clone());
         let rebuild = |engine: &mut Self| {
             held.into_iter().for_each(|(account, market)| engine.key_levels(account, market));

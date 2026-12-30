@@ -53,8 +53,9 @@ pub struct Keep {
     /// at the market of each of its own positions, bets, open times and levels that `entries` contains. Its orders are
     /// those that `entries` contains, or all of them in the cases that `witness::entries` gives.
     pub whole_accounts: BTreeSet<AccountId>,
-    /// The markets at which every account given in part has its entries decided, given or proven absent. The unit
-    /// queries an index built from the accounts at each of these markets (`hot_indexes::decided`).
+    /// The markets at which every account given in part has its entries decided. An entry is decided when the witness
+    /// gives it or proves it absent. At each of these markets, the unit queries an index built from the accounts
+    /// (`hot_indexes::decided`).
     pub decided: BTreeSet<MarketId>,
     /// The entries of accounts given in part a unit reads by key: the account, the kind and the key.
     pub entries: BTreeSet<(AccountId, crate::account::EntryKind, u64)>,
