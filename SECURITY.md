@@ -161,9 +161,24 @@ of this policy use these terms:
 - **Reservation.** A dispute contract can reserve stake for a dispute. The reservation sets that
   stake aside, so that a slash can take it.
 - **Self-bond.** A self-bond is the stake that an operator candidate locks on itself.
-- **Fault.** A fault is the signing of two log heads that name two different histories of the log
-  at the same sequence number. One operator's enclave signs both, in one daily turn and under one
-  release. `FaultProof.sol` proves a fault on chain.
+- **Fault.** A fault is the signing of two artefacts of one signer epoch, at one sequence number,
+  that cannot both be true. A signer epoch is the span in which one signing key is in force.
+  `FaultProof.sol` proves a fault on chain, and it accepts five kinds of artefact:
+  - a signed checkpoint, whether or not it was posted to the vault;
+  - a log head, in version 1 or version 2;
+  - a command seal, which is the enclave's signature over a command's link in the log;
+  - an answer of the trading server, in version 2;
+  - a stream frame of the trading server, in version 2.
+
+  Two artefacts conflict when they name a different state root, a different command prefix or a
+  different seal link. A seal is never compared with a prefix. A conflict strikes the signer epoch,
+  which can pause the vault's withdrawals until a later epoch's checkpoint passes its window.
+
+  A proof can also pay a reward. It pays when both artefacts carry both signature halves, the
+  classical and the post-quantum, and name one member. The prover must also have committed to the
+  proof, naming a recipient, in an earlier block. The reward is the member's self-bond, paid once for
+  each epoch. A proof that includes a seal, or an artefact with no post-quantum half, such as a
+  stream frame that no chain point signs, strikes the epoch and pays nothing.
 
 Commands, configuration keys and output call a running trading server a node.
 
