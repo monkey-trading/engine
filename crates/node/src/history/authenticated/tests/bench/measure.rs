@@ -64,8 +64,8 @@ pub(super) struct Writes {
     value_bytes: u64,
 }
 
-/// A read-only connection to the store's file, separate from the store's own connection. The benchmark reads it
-/// between the store's writes.
+/// A read-only connection to the store's file, separate from the store's own connection. The benchmark queries the
+/// store's file through it between the store's writes.
 pub(super) struct Written {
     conn: Connection,
     namespace: [u8; 32],
