@@ -152,7 +152,7 @@ async fn relisted(
     ))
     .unwrap();
     let (record, clock) = (record(), Arc::new(crate::clock::SystemClock) as Arc<dyn Clock>);
-    let recorder = Recorder::open(section, vec![genesis], &Delivered::default(), record.clone(), clock).unwrap();
+    let recorder = Recorder::open(section, vec![genesis], &Keys::default(), record.clone(), clock).unwrap();
     recorder.listed(relisting);
     let afresh =
         |line: &Alert| line.get("message").is_some_and(|message| message.contains("lists every market afresh"));

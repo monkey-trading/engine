@@ -156,11 +156,19 @@ impl VaultRpc {
         Ok((price.to(), priority))
     }
 
-    /// Sends the signed transaction `raw`, returning the hash the endpoint names for it.
+    /// Sends the signed transaction `raw`: the hash the endpoint names for it, or the reason the endpoint answered with
+    /// in refusing it.
     /// Error cases:
-    /// - the endpoint refuses it, or the request fails or times out
-    pub(crate) async fn send_raw(&self, raw: &Bytes) -> anyhow::Result<B256> {
-        self.deadline("eth_sendRawTransaction", self.client.request("eth_sendRawTransaction", (raw,))).await
+    /// - the request fails other than by the endpoint's refusal, or times out
+    pub(crate) async fn send_raw(&self, raw: &Bytes) -> anyhow::Result<Result<B256, String>> {
+        self.deadline("eth_sendRawTransaction", async {
+            match self.client.request::<_, B256>("eth_sendRawTransaction", (raw,)).await {
+                Ok(hash) => Ok(Ok(hash)),
+                Err(RpcError::ErrorResp(payload)) => Ok(Err(self.scrub(&payload.message))),
+                Err(error) => Err(error),
+            }
+        })
+        .await
     }
 
     /// The receipt of transaction `hash`, none while it has not landed.

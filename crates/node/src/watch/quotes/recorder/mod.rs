@@ -22,7 +22,7 @@ use crate::clock::Clock;
 use crate::config::{VenueConnection, VenuesSection};
 use crate::feeds::status::FeedStatus;
 use crate::feeds::venue::{self, Credentials, Held, Timing};
-use crate::node::secrets::Delivered;
+use crate::watch::quotes::recorder::config::Keys;
 use crate::watch::quotes::recorder::sequencer::Sequencer;
 use crate::watch::quotes::{QuotesSection, Record, SeriesKey};
 
@@ -68,8 +68,8 @@ impl Recorder {
         record: Arc<Mutex<Record>>,
         clock: Arc<dyn Clock>,
     ) -> anyhow::Result<Self> {
-        let delivered = config::delivered(section)?;
-        Self::open(venues, markets, &delivered, record, clock)
+        let keys = config::keys(section)?;
+        Self::open(venues, markets, &keys, record, clock)
     }
 
     /// `start`, over the connections and markets already read and the keys already loaded.
@@ -79,7 +79,7 @@ impl Recorder {
     fn open(
         venues: VenuesSection,
         markets: Vec<MarketSpec>,
-        delivered: &Delivered,
+        keys: &Keys,
         record: Arc<Mutex<Record>>,
         clock: Arc<dyn Clock>,
     ) -> anyhow::Result<Self> {
@@ -93,7 +93,7 @@ impl Recorder {
         let (status, mut unopened) = (FeedStatus::default(), Vec::new());
         for (index, conn) in venues.connections.into_iter().enumerate() {
             let name = conn.venue.name();
-            let credentials = match credentials(&conn, delivered, &tls, timing.timeout) {
+            let credentials = match credentials(&conn, keys, &tls, timing.timeout) {
                 Ok(credentials) => credentials,
                 Err(reason) => {
                     warn!(venue = name, url = %conn.url, %reason, "no key for this connection, so none of its sources is recorded");
@@ -153,26 +153,37 @@ impl Drop for Recorder {
     }
 }
 
-/// `conn`'s credentials from the keys the watcher holds, decided by the node's own rules.
+/// `conn`'s credentials from the keys the watcher holds, decided by the node's own rules: a variable the connection
+/// names is read from the watcher's keys under its name, never from the environment.
 /// Error cases:
-/// - the connection names a delivered secret the watcher was not given, or its credentials cannot be built
+/// - the connection names a delivered secret or a variable the watcher was not given, or its credentials cannot be
+///   built
 fn credentials(
     conn: &VenueConnection,
-    delivered: &Delivered,
+    keys: &Keys,
     tls: &rustls::ClientConfig,
     timeout: Duration,
 ) -> anyhow::Result<Credentials> {
     // A missing API key reads as a public connection to `credentials_with`, which a vendor would refuse.
-    anyhow::ensure!(!delivered.withholds(conn), "a key the connection names is not given");
-    delivered.credentials_with(conn, tls, timeout, |var| std::env::var(var).ok())
+    let given = !keys.delivered.withholds(conn) && variables(conn).all(|var| keys.variables.contains_key(var));
+    anyhow::ensure!(given, "a key the connection names is not given");
+    keys.delivered.credentials_with(conn, tls, timeout, |var| keys.variables.get(var).cloned())
 }
 
 /// The venue of each connection in `venues` that opens under the keys `section` gives: one naming no key, or only
-/// keys `section.keys` holds.
+/// keys `section.keys` holds, a variable it names under that variable's name.
 pub(in crate::watch::quotes) fn opening(section: &QuotesSection, venues: &VenuesSection) -> Vec<&'static str> {
-    let given =
-        |conn: &&VenueConnection| conn.secret_fields().all(|(_, name)| section.keys.contains_key(&name.to_string()));
+    let given = |conn: &&VenueConnection| {
+        conn.secret_fields().all(|(_, name)| section.keys.contains_key(&name.to_string()))
+            && variables(conn).all(|var| section.keys.contains_key(var))
+    };
     venues.connections.iter().filter(given).map(|conn| conn.venue.name()).collect()
+}
+
+/// The environment variables `conn` names for its keys, which the watcher reads from its own keys alone.
+fn variables(conn: &VenueConnection) -> impl Iterator<Item = &String> {
+    let pair = conn.key_pair.iter().flat_map(|pair| pair.key_id_env.iter().chain(pair.secret_key_env.iter()));
+    conn.api_key_env.iter().chain(pair)
 }
 
 #[cfg(test)]

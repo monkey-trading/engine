@@ -1,5 +1,6 @@
 //! What the recorder reads of the trading server's node config and of the watcher's own key files.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{Context, bail};
@@ -35,22 +36,40 @@ pub(in crate::watch::quotes) fn read_node_config(path: &Path) -> anyhow::Result<
     Ok((venues, genesis.genesis.map(|genesis| genesis.markets).unwrap_or_default()))
 }
 
-/// The secrets `section.keys` names, each the trimmed contents of its file, as a delivered bundle holds them. No value
-/// is logged or put in an error.
+/// The watcher's own vendor keys: those named as the node's delivered secrets are, and every key by its name, which
+/// stands in for an environment variable a connection names, so the watcher never reads a key from its environment.
+#[derive(Default)]
+pub(in crate::watch::quotes) struct Keys {
+    pub delivered: Delivered,
+    pub variables: BTreeMap<String, String>,
+}
+
+/// The keys `section.keys` names, each the trimmed contents of its file: a legal secret name's as a delivered bundle
+/// holds it, and every one under its name, as an environment variable a connection names would hold it. No value is
+/// logged or put in an error.
 /// Error cases:
-/// - a name is not a legal secret name, or its file cannot be read or holds no legal value
-pub(super) fn delivered(section: &QuotesSection) -> anyhow::Result<Delivered> {
-    let mut delivered = Delivered::default();
+/// - a name is neither a legal secret name nor an environment variable's, or its file cannot be read or holds no legal
+///   value
+pub(super) fn keys(section: &QuotesSection) -> anyhow::Result<Keys> {
+    let mut keys = Keys::default();
     for (name, path) in &section.keys {
-        let Ok(secret) = SecretName::try_from(name.clone()) else {
-            bail!("quotes.keys.{name} is not a legal secret name");
-        };
+        let secret = SecretName::try_from(name.clone()).ok();
+        let variable = name.bytes().next().is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        if secret.is_none() && !variable {
+            bail!("quotes.keys.{name} is neither a legal secret name nor an environment variable's name");
+        }
         let text =
             std::fs::read_to_string(path).with_context(|| format!("reading the key file of quotes.keys.{name}"))?;
-        let value: SecretValue =
-            serde_json::from_value(serde_json::Value::String(text.trim().to_owned())).context("a key reads as text")?;
-        value.check(&secret)?;
-        delivered.values.insert(secret, value);
+        let text = text.trim().to_owned();
+        anyhow::ensure!(!text.is_empty(), "the key file of quotes.keys.{name} is empty");
+        if let Some(secret) = secret {
+            let value: SecretValue =
+                serde_json::from_value(serde_json::Value::String(text.clone())).context("a key reads as text")?;
+            value.check(&secret)?;
+            keys.delivered.values.insert(secret, value);
+        }
+        keys.variables.insert(name.clone(), text);
     }
-    Ok(delivered)
+    Ok(keys)
 }

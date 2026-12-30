@@ -21,7 +21,7 @@ use crate::watch::quotes::challenge::{self, Challenged, Checkpoints, Posting};
 use crate::watch::quotes::check::{self, Progress, Rebased, Rules, Suspect};
 use crate::watch::quotes::checker::Checker;
 use crate::watch::quotes::checker::copied::Copied;
-use crate::watch::quotes::checker::suspects::Quoted;
+use crate::watch::quotes::checker::suspects::{Quoted, quoted};
 use crate::watch::quotes::judged::Judged;
 
 /// How long a suspect stays once a read showed it challenged, decided or its challenge ended, in seconds of the agreed
@@ -53,6 +53,18 @@ pub(super) struct Round {
     pub ready: Option<(Quoted, u64)>,
     /// The current rule set, every suspect's own once its step has moved it onto it.
     pub rules: Rules,
+    /// The suspects whose challenge the watcher sent is unresolved, waiting to show on chain or looked for, while any
+    /// of which no challenge goes out, so none takes a nonce an unresolved one may hold.
+    pub pending: BTreeSet<Quoted>,
+}
+
+impl Round {
+    /// Takes `suspect` out of the pending once its challenge is resolved.
+    pub fn settled(&mut self, suspect: &Suspect) {
+        if !unresolved(suspect) {
+            self.pending.remove(&quoted(suspect));
+        }
+    }
 }
 
 impl Checker {
@@ -71,8 +83,9 @@ impl Checker {
     ) -> anyhow::Result<Option<Checkpoints>> {
         let Some(store) = self.store else { return Ok(None) };
         let checkpoints = Checkpoints::at(observed.0, observed.1, store);
-        let (busy, ready) = (BTreeSet::new(), None);
-        let mut round = Round { observed, checkpoints, busy, tried: false, sent: 0, ready, rules: rules.clone() };
+        let (busy, pending) = (BTreeSet::new(), BTreeSet::new());
+        let (tried, sent, ready, rules_held) = (false, 0, None, rules.clone());
+        let mut round = Round { observed, checkpoints, busy, tried, sent, ready, rules: rules_held, pending };
         // Each suspect keeps its place. Only one whose step kept it goes on to its challenge; one whose step failed waits
         // for the next poll.
         let suspects = self.suspects.take();
@@ -89,7 +102,7 @@ impl Checker {
                 Err(e) => kept.extend(settled(suspect, Err(e)).map(|suspect| (place, suspect))),
             }
         }
-        let steps = self.histories(&mut going, observed.1).await;
+        let steps = self.histories(&mut going, (observed.1, rules)).await;
         for ((place, mut suspect), step) in places.into_iter().zip(going).zip(steps) {
             let fate = match step {
                 None => self.after_history(&mut suspect, rules),
@@ -101,6 +114,13 @@ impl Checker {
             }
         }
         stepped.sort_by_key(|(place, _)| *place);
+        // A refusal stands only as this poll's challenge steps read it, and an unresolved challenge holds back every other.
+        for (_, suspect) in kept.iter_mut().chain(stepped.iter_mut()) {
+            suspect.progress.refused = false;
+            if unresolved(suspect) {
+                round.pending.insert(quoted(suspect));
+            }
+        }
         for (place, mut suspect) in stepped {
             let fate = self.challenge(chain, &mut round, &mut suspect).await;
             kept.extend(settled(suspect, fate).map(|suspect| (place, suspect)));
@@ -112,6 +132,8 @@ impl Checker {
             self.send(chain, &mut round, ready).await?;
         }
         self.forget_reads();
+        let suspects = &self.suspects;
+        self.reading.retain(|_, reading| suspects.contains(&reading.quote));
         Ok(Some(round.checkpoints))
     }
 
@@ -119,7 +141,7 @@ impl Checker {
     /// Error cases:
     /// - the chain cannot be read
     async fn before_history(
-        &self,
+        &mut self,
         chain: &impl AvailabilityChain,
         (rules, judged): (&Rules, &Judged),
         round: &mut Round,
@@ -136,7 +158,7 @@ impl Checker {
             Rebased::Unchanged => {}
             Rebased::Inside => {
                 let how = format!("under rule set {} the quote lies within the watcher's record", rules.version);
-                return Ok(Some(Fate::End(how)));
+                return Ok(Some(self.decided(suspect, rules, how)?));
             }
             Rebased::Moved => info!(
                 seq = suspect.seq,
@@ -300,6 +322,11 @@ async fn cover(
     Ok(posting)
 }
 
+/// Whether `suspect`'s challenge the watcher sent is unresolved: waiting to show on chain, or looked for.
+fn unresolved(suspect: &Suspect) -> bool {
+    suspect.progress.landed.is_some() || suspect.progress.challenges_before.is_some()
+}
+
 /// What a suspect's step may change that the kept file holds: its progress, its rule set, its class and its tolerance.
 type Judging = (Progress, u64, AssetClass, u16);
 
@@ -309,12 +336,12 @@ fn judging(suspect: &Suspect) -> Judging {
 }
 
 /// Marks `suspect` challenged, decided or its challenge ended in the checkpoint at `checkpoint`, by the challenge of id
-/// `id` where the read names one, as a read at `time` shows it, which ends its page and refusal; when the chain first
-/// showed it so.
+/// `id` where the read names one, as a read at `time` shows it, which ends its page and refusal and any search for the
+/// challenge the watcher sent, since the chain shows the quote's challenge; when the chain first showed it so.
 pub(super) fn taken(suspect: &mut Suspect, (checkpoint, id): (u64, Option<u64>), time: u64) -> u64 {
-    suspect.progress.landed = None;
+    (suspect.progress.landed, suspect.progress.challenges_before) = (None, None);
     if id.is_some() {
-        (suspect.progress.challenge, suspect.progress.challenges_before) = (id, None);
+        suspect.progress.challenge = id;
     }
     (suspect.progress.paged, suspect.progress.refused) = (false, false);
     if let Some(since) = suspect.progress.taken_since {

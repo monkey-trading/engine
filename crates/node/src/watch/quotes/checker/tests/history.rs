@@ -1,6 +1,8 @@
-//! The published histories read in turn, one a venue a poll: reads that keep failing ahead of a suspect leave it its
-//! turn, one far outside the record is read ahead of a flood of quotes near its edge and takes the place of one of
-//! them past the cap, and a venue's longest read finishes at its production pace while another venue is read beside it.
+//! The published histories read in turn, one a venue at a time on tasks of their own: reads that keep failing ahead of
+//! a suspect leave it its turn, one far outside the record is read ahead of a flood of quotes near its edge and takes
+//! the place of one of them past the cap, a venue's longest read finishes at its production pace while another venue is
+//! read beside it, a read longer than a poll goes on across polls, and a history that would let a suspect go under a
+//! class the copy no longer gives it waits for that class.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -17,7 +19,7 @@ use crate::metrics::SourceLabel;
 use crate::test_support::capture_alerts_and_resolutions;
 use crate::vote::{MassiveSource, PublicSource};
 
-/// The pages of Massive's quotes the stand-in serves, past the 14 four reads sharing its pace could each reach in 30 s.
+/// The pages of Massive's quotes the stand-in serves.
 const PAGES: usize = 15;
 
 /// Coinbase's stand-in: its trades of a window that ends before `TS` plus 40 s fail to read, and those of a later one
@@ -79,15 +81,22 @@ async fn a_suspect_due_its_history_is_read_within_a_poll_for_each_due_of_its_ven
     let fake = Fake::holding(&[]);
     let history =
         |checker: &Checker| checker.suspects.iter().find(|suspect| suspect.seq == 14).unwrap().progress.history.clone();
-    for _ in 0..4 {
-        poll(&mut checker, &fake, &[]).await;
+    // Each poll takes the read the one before started and starts the next.
+    for _ in 0..5 {
+        poll_read(&mut checker, &fake).await;
     }
-    assert_eq!(history(&checker), None, "one read of the venue a poll, each of the four ahead of it once");
+    assert_eq!(history(&checker), None, "one read of the venue at a time, each of the four ahead of it once");
     let failing = checker.suspects.iter().filter(|suspect| suspect.seq < 14);
     assert!(failing.clone().all(|suspect| suspect.progress.history.is_none()), "the others fail to read");
     assert!(failing.into_iter().all(|suspect| suspect.progress.history_tried_ms.is_some()), "each tried in turn");
     poll(&mut checker, &fake, &[]).await;
-    assert_eq!(history(&checker), Some(("100".into(), "100".into())), "read in the fifth poll");
+    assert_eq!(history(&checker), Some(("100".into(), "100".into())), "its read, started fifth, taken");
+}
+
+/// One poll, then a wait for the reads it started, so the next poll takes them.
+async fn poll_read(checker: &mut Checker, fake: &Fake) {
+    poll(checker, fake, &[]).await;
+    checker.reads_finished().await;
 }
 
 #[tokio::test]
@@ -162,12 +171,93 @@ async fn a_venues_long_read_finishes_at_its_pace_and_another_venue_is_read_besid
     let btc =
         Suspect { seq: 32, ts: TS as u64 + 20_000, window_from: window.0, window_to: window.1, ..judged(3, false) };
     checker.suspects.push(Suspect { progress: Progress::default(), ..btc });
-    let started = Instant::now();
-    poll(&mut checker, &Fake::holding(&[]), &[]).await;
+    let (started, fake) = (Instant::now(), Fake::holding(&[]));
+    poll(&mut checker, &fake, &[]).await;
+    assert!(started.elapsed() < Duration::from_secs(2), "the poll waits on no read: {:?}", started.elapsed());
+    let progress = |checker: &Checker, seq: u64| {
+        checker.suspects.iter().find(|suspect| suspect.seq == seq).unwrap().progress.clone()
+    };
+    assert_eq!(progress(&checker, 31).history_tried_ms, None, "Massive's second read waits for its first");
+    checker.reads_finished().await;
     let took = started.elapsed();
-    let progress = |seq: u64| checker.suspects.iter().find(|suspect| suspect.seq == seq).unwrap().progress.clone();
-    assert_eq!(progress(30).history, Some(("1.0842".into(), "1.0842".into())), "all {PAGES} pages read");
+    poll(&mut checker, &fake, &[]).await;
+    assert_eq!(progress(&checker, 30).history, Some(("1.0842".into(), "1.0842".into())), "all {PAGES} pages read");
     assert!(took >= Duration::from_millis(600 * (PAGES as u64 - 1)), "at Massive's pace: {took:?}");
-    assert_eq!(progress(31).history_tried_ms, None, "Massive's second read waits for the next poll");
-    assert_eq!(progress(32).history, Some(("100".into(), "100".into())), "Coinbase read in the same poll");
+    assert_eq!(progress(&checker, 32).history, Some(("100".into(), "100".into())), "Coinbase read beside it");
+    assert!(progress(&checker, 31).history_tried_ms.is_some(), "Massive's second read starts once its first is in");
+}
+
+/// Coinbase's stand-in for a test of its own: every window's trades are one trade at `price`, 20 s past `TS`, given
+/// once `open` says so.
+async fn coinbase_at(price: &'static str, open: tokio::sync::watch::Receiver<bool>) -> String {
+    let app = axum::Router::new()
+        .route(
+            "/api/v3/brokerage/market/products/{product}/ticker",
+            get(move || {
+                let mut open = open.clone();
+                async move {
+                    open.wait_for(|open| *open).await.unwrap();
+                    let time = chrono::DateTime::from_timestamp_millis(TS + 20_000).unwrap().to_rfc3339();
+                    Json(json!({"trades": [{"trade_id": "1", "price": price, "size": "1", "time": time}]}))
+                }
+            }),
+        )
+        .route("/api/v3/brokerage/market/products/{product}/candles", get(|| async { Json(json!({"candles": []})) }));
+    serve(app).await
+}
+
+#[tokio::test]
+async fn a_read_longer_than_a_poll_goes_on_across_polls_and_its_verdict_is_taken() {
+    let dir = data_dir("watch-quotes-history-slow");
+    let (open, held) = tokio::sync::watch::channel(false);
+    let sources = SourcesSection {
+        coinbase: Some(PublicSource { base_url: coinbase_at("100", held).await }),
+        ..Default::default()
+    };
+    let mut checker = checker_reading(&dir, false, &sources);
+    checker.suspects.push(Suspect { progress: Progress::default(), ..judged(3, false) });
+    let fake = Fake::holding(&[]);
+    let started = Instant::now();
+    poll(&mut checker, &fake, &[]).await;
+    poll(&mut checker, &fake, &[]).await;
+    assert!(started.elapsed() < Duration::from_secs(2), "no poll waits on the read: {:?}", started.elapsed());
+    let tried = checker.suspects[0].progress.history_tried_ms;
+    assert_eq!((tried.is_some(), &checker.suspects[0].progress.history), (true, &None), "in flight across both");
+    open.send(true).unwrap();
+    checker.reads_finished().await;
+    poll(&mut checker, &fake, &[]).await;
+    let progress = &checker.suspects[0].progress;
+    assert_eq!(progress.history, Some(("100".into(), "100".into())), "its verdict taken");
+    assert_eq!(progress.history_tried_ms, tried, "from the one read, not started again");
+    assert!(progress.paged);
+}
+
+#[tokio::test]
+async fn a_history_that_would_let_a_suspect_go_under_a_class_the_copy_no_longer_gives_waits_for_its_class() {
+    let dir = data_dir("watch-quotes-history-reclassed");
+    // The copy, replaced, lists BTC as a share and holds the same quote.
+    let quotes = QUOTES.iter().map(|(seq, mid)| prices(*seq, BTC, &[("coinbase", mid, TS, None)]));
+    let entries: Vec<_> = std::iter::once(listing(1, BTC, AssetClass::Equity)).chain(quotes).collect();
+    write_segment(&dir.join("copy"), 1, &entries);
+    mark_checked(&dir.join("copy"));
+    let (_open, held) = tokio::sync::watch::channel(true);
+    // The published trades lie 13.7 bps from the quote at 102.5: inside crypto's 15 bps, outside a share's 10.
+    let base_url = coinbase_at("102.36", held).await;
+    let mut checker = checker_reading(
+        &dir,
+        false,
+        &SourcesSection { coinbase: Some(PublicSource { base_url }), ..Default::default() },
+    );
+    checker.suspects.push(Suspect { progress: Progress::default(), ..judged(3, false) });
+    let fake = Fake::holding(&[]);
+    poll_read(&mut checker, &fake).await;
+    poll(&mut checker, &fake, &[]).await;
+    let suspect = &checker.suspects[0];
+    assert_eq!((suspect.class, suspect.tolerance_bps), (AssetClass::Equity, 10), "kept, judged again as a share");
+    assert_eq!(suspect.progress.history, None);
+    checker.reads_finished().await;
+    poll_read(&mut checker, &fake).await;
+    poll(&mut checker, &fake, &[]).await;
+    let progress = &checker.suspects[0].progress;
+    assert!(progress.history.is_some() && progress.paged, "false under the share's tolerance: {progress:?}");
 }

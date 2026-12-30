@@ -10,7 +10,7 @@ use anyhow::{Context, anyhow, bail};
 
 use crate::custody::BlockRef;
 use crate::watch::WatchConfig;
-use crate::watch::availability::chain::AvailabilityChain;
+use crate::watch::availability::chain::{AvailabilityChain, BroadcastRefused};
 use crate::watch::prove::account::{Account, Gas};
 
 /// How often a sent transaction's receipt is asked for.
@@ -23,9 +23,9 @@ const MAX_LIMIT: u64 = 32_000_000;
 #[derive(Debug)]
 pub(crate) struct Reverted(pub B256);
 
-/// A transaction whose broadcast every provider refused or did not answer, the context of a `Failed::Unsent`: a
+/// A transaction whose broadcast no provider took or refused, as none answered, the context of a `Failed::Unsent`: a
 /// provider that did not answer may have taken it, so a caller that must not send it twice tells it from a refusal
-/// before the broadcast.
+/// (`BroadcastRefused`, which goes as it is).
 #[derive(Debug)]
 pub(crate) struct Unbroadcast(pub B256);
 
@@ -95,7 +95,10 @@ pub(crate) async fn call_counted(
     let (price, priority) = chain.fees().await.map_err(Failed::Unsent)?;
     let limit = gas.saturating_add(gas / 4).min(MAX_LIMIT);
     let sent = account.sign(nonce, Gas::at(price, priority, limit), to, input);
-    chain.send(&sent.raw).await.map_err(|e| Failed::Unsent(e.context(Unbroadcast(sent.hash))))?;
+    chain.send(&sent.raw).await.map_err(|e| match e.is::<BroadcastRefused>() {
+        true => Failed::Unsent(e),
+        false => Failed::Unsent(e.context(Unbroadcast(sent.hash))),
+    })?;
     let until = tokio::time::Instant::now() + wait;
     loop {
         match chain.landed(sent.hash).await.map_err(Failed::Sent)? {

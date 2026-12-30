@@ -18,7 +18,7 @@ use crate::vote::chain::{
 };
 use crate::vote::decide::Named;
 use crate::watch::availability::account::{Failed, Reverted, Unbroadcast, call_counted};
-use crate::watch::availability::chain::AvailabilityChain;
+use crate::watch::availability::chain::{AvailabilityChain, BroadcastRefused};
 use crate::watch::prove::account::Account;
 use crate::watch::quotes::check::Rules;
 use crate::watch::quotes::judged::CheckpointId;
@@ -97,8 +97,10 @@ pub(crate) enum Opened {
     Sent(String),
     /// The challenge was mined and reverted, as said.
     Reverted(String),
-    /// Its broadcast failed, as said, though a provider may have taken it.
+    /// Its broadcast no provider answered, as said, though one may have taken it.
     Unbroadcast(String),
+    /// The providers refused its broadcast, for the reasons given.
+    Refused(String),
 }
 
 /// The store's checkpoints as one poll reads them at its agreed block, each read once.
@@ -317,6 +319,7 @@ pub(crate) async fn send_challenge(
         Err(Failed::Sent(e)) if e.is::<Reverted>() => Opened::Reverted(format!("{e:#}")),
         Err(Failed::Sent(e)) => Opened::Sent(format!("{e:#}")),
         Err(Failed::Unsent(e)) if e.is::<Unbroadcast>() => Opened::Unbroadcast(format!("{e:#}")),
+        Err(Failed::Unsent(e)) if e.is::<BroadcastRefused>() => Opened::Refused(format!("{e:#}")),
         Err(Failed::Unsent(e)) => return Err(e.context("opening the challenge")),
     })
 }
