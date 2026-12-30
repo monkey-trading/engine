@@ -867,9 +867,10 @@ If they are not published within the deadline, two hours at launch, the vault re
 checkpoint. Payments then wait until a checkpoint of the next operator key is settled, and the
 trading server signs each unpaid authorisation again.
 
-Withdrawals and USDC distributions proven against checkpoints younger than a day share a cap of a
-tenth of the vault's USDC in any 24 hours. A payment past the cap waits until its checkpoint is a
-day old, and is then paid whatever its size.
+Withdrawals and USDC distributions proven against checkpoints younger than a day share a cap. It is
+a tenth of the sum of the vault's USDC and the payments already made against young checkpoints in
+any 24 hours. A payment past the cap waits until its checkpoint is a day old, and is then paid
+whatever its size.
 
 The payment's authorisation expires minutes after that. The authorisation was signed once the block
 that posted its checkpoint was final on Ethereum, and it is valid for 24 hours. Once it has expired,
@@ -1074,7 +1075,8 @@ year. This boost is separate from the tier's MONKEY weighting.
   at the boost of the tier you hold then. The coupon is owed before anything is distributed to
   stakers, the operator or bug bounty awards.
 - **Losses.** Your notes lose value only once the house's own equity is gone. That equity is the
-  house's net asset value less what the notes are worth. The notes then share what is left of the
+  house's net asset value less what the notes are worth. Neither counts a deposit of the house's
+  own that the chain has not finalised. The notes then share what is left of the
   house's net asset value in proportion to their claims, and recover with it.
 - **Capacity.** The notes' claims can be at most k times the house's own equity, where k is a
   multiple that a vote sets. The notes are closed at launch, because k is zero until a vote raises
@@ -1087,7 +1089,8 @@ year. This boost is separate from the tier's MONKEY weighting.
   subscribe again until the request is paid. A request falls due 28 days after you make it, which is
   the redemption notice. A request never falls due before the request queued ahead of it.
 - **Redemption value.** A due redemption is paid into your cash at the notes' value on the day it is
-  paid. Requests are paid in the order they were made, while the house's cash covers them.
+  paid. Requests are paid in the order they were made, while the house's cash covers them,
+  not counting its deposits that the chain has not finalised.
 - **Redeeming everything.** Asking for at least your claim as shown redeems all of it, with the
   coupon that it earns while it waits. Coupon that has not been added to your claim by the time
   the redemption is paid is not paid.
