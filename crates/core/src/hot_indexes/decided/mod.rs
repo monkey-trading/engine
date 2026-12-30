@@ -2,18 +2,22 @@
 //!
 //! Several indexes are built from the accounts given: a market's holders, a strike's holders, and the level and trail
 //! indexes. A witness may give an account in part (`witness::entries`). An index is then complete for a market only
-//! when every account given in part has its entries there decided, given or proven absent.
+//! when every account given in part has its entries there decided. An entry is decided when the witness gives it or
+//! proves it absent.
 //!
-//! A query of an index is a read in a step whose result depends on which accounts the index holds at one market. Each
-//! query first calls `Engine::require_decided` for that market. The call ends the step with `Missing::IndexUndecided`
-//! while an account given in part has an entry undecided there. A witness builder's trial records the market instead,
-//! and the witness it then builds decides every account's entries there.
+//! Apart from the two reads below, a query of an index is any read whose result depends on which other accounts the
+//! index holds at one market. Each query first calls `Engine::require_decided` for that market. The call ends the step
+//! with `Missing::IndexUndecided` while an account given in part has an entry undecided there. A witness builder's
+//! trial records the market instead, and the witness it then builds decides every account's entries there.
 //!
-//! Two kinds of read of these indexes make no such call. A walk of every account that holds a position reads every
-//! market's holders, but needs only their union. It also visits each account whose positions the witness left out,
-//! which the count in the account's leaf shows (`HotIndexes::positions_left_out`). A read of one account's own place in
-//! an index follows a read of that account's entry at the market. That read ends the step if the witness left the
-//! entry out.
+//! The two reads that are not queries make no such call. The first is the walk of every account that holds a position.
+//! It reads every market's holders, and also visits each account that has positions the witness left out
+//! (`HotIndexes::positions_left_out`). The account's leaf counts its positions, so the step knows which accounts those
+//! are. Together they are every account given that has a position. A read of only some markets' holders has no such
+//! guarantee, so it is a query.
+//!
+//! The second is a read of one account's own place in an index at a market. It follows a read of that account's entry
+//! at the same market. The read of the entry ends the step if the witness left the entry out.
 //!
 //! The live engine gives every account whole, so the check finds no account to look at and costs nothing.
 

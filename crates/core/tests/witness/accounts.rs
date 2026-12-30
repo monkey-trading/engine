@@ -71,9 +71,9 @@ fn an_account_a_unit_reads_none_of_is_given_without_its_entries_and_forging_what
 }
 
 /// The first witness that the honest lists give, before the builder's trial, leaves out each account's entries that
-/// no record of reads contains. A unit that reads such an entry or a market's resting orders ends the step, and so
-/// does a unit that queries an index at a market where an entry is undecided. Each such end identifies what the unit
-/// read. The builder's trial finds each, and every unit then proves from the witness it builds.
+/// no record of reads contains. A unit that reads such an entry or a market's resting orders ends the step. So does a
+/// unit that queries an index at a market where an entry is undecided. Each such end identifies what the unit read.
+/// The builder's trial finds each, and every unit then proves from the witness it builds.
 #[test]
 fn a_unit_that_reads_an_entry_a_book_or_an_index_left_out_ends_naming_it() {
     let (h, _) = family_session(ProtocolVersion::LATEST);

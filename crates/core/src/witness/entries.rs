@@ -6,8 +6,8 @@
 //!
 //! - the market of each of the account's own positions, bets, open times and levels that the unit reads, for that
 //!   account alone;
-//! - each market where the unit queries an index built from the accounts, for every account given in part. A query
-//!   is a read whose result depends on which accounts the index holds at one market (`hot_indexes::decided`).
+//! - each market where the unit queries an index built from the accounts, for every account given in part
+//!   (`hot_indexes::decided` defines a query).
 //!
 //! The witness gives the orders that the unit looks up by id in the account's orders. It gives all of the account's
 //! orders when the unit reads a market's resting orders. It also gives all of them when the unit looks up, in the

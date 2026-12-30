@@ -2650,16 +2650,20 @@ Several of a step's indexes come from the accounts given: a market's holders, a 
 and the indexes of levels and trailing stops. Such an index is complete for a market only when every
 account given in part has its entries there given or proven absent.
 
-A query of one of these indexes is a read whose result depends on which accounts the index holds at
-one market. Before each query, the step checks every account given in part. If any of them may hold
-an entry at that market that the witness left out, the step ends with no claim.
+Apart from the two reads below, a query of one of these indexes is any read whose result depends on
+which other accounts the index holds at one market. Before each query, the step checks every account
+given in part. If any of them may hold an entry at that market that the witness left out, the step
+ends with no claim.
 
-Two kinds of read of these indexes make no such check. A walk of every account that holds a
-position reads every market's holders, but needs only their union. It also visits each account
-whose positions the witness left out, which the account's leaf counts.
+The two reads that are not queries make no such check. The first is the walk of every account that
+holds a position. It reads every market's holders, and also visits each account that has positions
+the witness left out. The account's leaf counts its positions, so the step knows which accounts
+those are. Together they are every account given that has a position.
 
-A read of one account's own place in an index follows a read of that account's entry at the
-market. That read ends the step if the witness left the entry out.
+A read of only some markets' holders has no such guarantee, so it is a query. The second read that
+is not a query is a read of one account's own place in an index at a market. It follows a read of
+that account's entry at the same market. The read of the entry ends the step if the witness left the
+entry out.
 
 At each market where a step queries one of these indexes, the honest witness gives every entry there
 of each account given in part, or proves it absent. Here an entry is a position, a bet, an opening
