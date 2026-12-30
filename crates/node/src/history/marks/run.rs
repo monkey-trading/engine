@@ -20,7 +20,16 @@ use crate::history::marks::store::{Coverage, Store};
 use crate::history::marks::{Freeze, MarkSample, Report};
 use crate::sequencer::{Query, Request};
 
-/// Samples buffered before one write.
+/// How many samples the task buffers before one write, 512. The one-second flush (`FLUSH_EVERY`) writes first unless
+/// samples arrive faster than 512 a second. This limit therefore sets a write's size only in a burst. The task
+/// receives no samples while it writes, and the channel holds `QUEUE` samples, 4,096. A write drops no sample unless
+/// more arrive during it than the channel has free when it starts.
+///
+/// No measurement sets 512. It is a choice between two costs. A smaller batch shortens the pause in a burst, and a
+/// larger one costs a little less a sample. The marks store's bench (`observe_cost_per_sample` in
+/// `marks/store/tests/bench.rs`) was run with its `BATCH` set to each size on a heavily loaded development machine. It
+/// measured about 39 microseconds a sample at 256, 32 at 512 and 28 at 1,024. A write of 512 samples there took about
+/// 16 milliseconds. Only the ratios between these figures carry over to another machine.
 pub(crate) const BATCH: usize = 512;
 /// How many samples the sequencer may have in flight; over it, a sample is dropped, never the
 /// sequencer delayed.
@@ -29,7 +38,11 @@ pub(crate) const QUEUE: usize = 4096;
 pub(crate) const FLUSH_EVERY: Duration = Duration::from_secs(1);
 /// How often a due backfill is attempted, one market at a time.
 const BACKFILL_EVERY: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(10) };
-/// How long after a failed backfill the market is retried.
+/// How long after a failed backfill the market is retried, 300 seconds. Each failure logs `marks_backfill_failed`, so
+/// the alert is logged at most once every five minutes for each market. The alert router pages once while the
+/// failures repeat within its quiet period, which is 15 minutes in production (`episode_quiet`). A retry under that
+/// period therefore pages once for a market that keeps failing. A plan's per-minute rate limit (HTTP 429) has also
+/// refilled several times by the retry. The alerts runbook states this wait.
 const RETRY_AFTER: Duration = Duration::from_secs(300);
 
 /// The live-sample plumbing the task owns: the queue's receiver, the write buffer, and the daily snapshots'

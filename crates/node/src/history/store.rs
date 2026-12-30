@@ -57,16 +57,29 @@ const PAGE_OF_KIND: &str = "SELECT seq, idx, ts, event FROM events INDEXED BY ev
     WHERE account = :account AND kind = :kind
         AND (seq, idx) < (:before_seq, :before_idx) AND (seq, idx) > (:after_seq, :after_idx)
     ORDER BY seq DESC, idx DESC LIMIT :limit";
-/// Most commands written in one transaction.
+/// The most commands written in one transaction, 1,024. It equals `QUEUE` in `mod.rs`, the commands that the feed
+/// queues for the writer. One write can therefore receive all of a full queue. At the projected launch flow of 87
+/// commands a second (`ops/runbooks/sev-snp-host.md`), a write receives the few commands that arrived since the last
+/// one. This limit therefore applies only while the index catches up with the log. Each transaction also checks the
+/// schema, writes the progress row and deletes the pruned events. A larger limit would spread that work over more
+/// commands. It would also delay a stop, which the writer checks between writes.
 const WRITE_BATCH: usize = 1024;
-/// How long a connection waits on another's lock before it fails.
+/// How long a connection waits for another connection's lock before it fails, 5 seconds. This is the wait that
+/// rusqlite sets on every connection it opens. The code sets the wait itself so that a change in rusqlite does not
+/// change it. With the write-ahead log, readers and the writer do not wait for each other. A wait therefore comes only
+/// from rarer locks, such as the recovery of the write-ahead log after a crash. A page read that waits longer fails,
+/// so its client gets an error instead of a request that hangs. The writer waits this long only while it opens the
+/// index, and then retries in shorter waits (`WRITE_ATTEMPT`). Marks pages are read with this wait too.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long one attempt to start a write waits on the lock, which bounds how soon a stop is seen.
 const WRITE_ATTEMPT: Duration = Duration::from_millis(250);
 /// How long a write retries its start while another connection holds the write lock, past which the
 /// write fails and the history owner stops.
 const WRITE_WAIT: Duration = Duration::from_secs(300);
-/// Pages read at once, each on its own connection.
+/// The most pages read at once, 16, each on its own connection. A read past it waits for a permit and does not fail.
+/// No measurement sets this value. It limits the blocking threads and SQLite connections that page reads hold. At
+/// SQLite's default page cache of about 2 MB a connection, it also limits their page caches to about 32 MB. A lower
+/// value would queue more requests under load, and a higher one would let reads hold more threads and memory.
 const MAX_READS: usize = 16;
 
 /// Whether SQLite gave up on a lock held by another connection.

@@ -229,7 +229,12 @@ pub(crate) struct Seeder {
     reset_done: Rc<Cell<bool>>,
 }
 
-/// How many samples `Seeder` buffers before one flush.
+/// How many samples `Seeder` buffers before one flush, 1,024. Recovery's replay can give the seeder millions of
+/// samples, so a write for each batch spreads each transaction's fixed cost over many samples. The marks store's
+/// bench (`observe_cost_per_sample` in `marks/store/tests/bench.rs`) was run with its `BATCH` set to each size on a
+/// heavily loaded development machine. It measured about 32 microseconds a sample at 512, 28 at 1,024 and 28 at
+/// 4,096. A larger batch therefore saves almost nothing. Only the replay waits on the seeder's writes, so the seeder
+/// can use a larger batch than the live task (`BATCH` in `run.rs`).
 const BATCH: usize = 1024;
 
 impl Seeder {

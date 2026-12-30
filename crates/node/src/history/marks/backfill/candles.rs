@@ -16,7 +16,10 @@ use crate::history::marks::backfill::vendor::serviced;
 
 /// The most candles the endpoint returns for one request.
 const MAX_CANDLES: Millis = 300;
-/// How long one candles request waits.
+/// How long one candles request may take, 10 seconds. The time includes setting up the connection and reading the
+/// whole body. A page of 300 one-minute candles is about 18 KB. It arrived in about a quarter of a second from a
+/// development machine. The timeout allows a slow venue about forty times that. A request that times out fails the
+/// market's backfill, which is tried again five minutes later.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// The most bytes one candles response may carry: 300 rows of six numbers never approach it.
 const MAX_RESPONSE_BYTES: u64 = 256 * 1024;
