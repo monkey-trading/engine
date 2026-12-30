@@ -1447,7 +1447,7 @@ an index: load only the rule whose hint matches the current action.
   every configured symbol's quotes whatever that engine's listing says of it, and expecting none it does not take to
   quote, with no listing alert for them (`Held::send_held`, `VenueFeed::sends`), whose quotes it records by venue time
   as each second's lowest and highest mid for `retention` and each book at its exact time for the last ten minutes,
-  an older window read from the seconds wholly inside it (`recorder/`, `record.rs`), a config refused at load when no
+  a window holding only the books read within it, both ends included, and an older one read from the seconds wholly inside it (`recorder/`, `record.rs`), a config refused at load when no
   connection opens or an opened venue has no `[quotes.sources]` section; it reads each `Prices` command of its checked
   copy from the copy's end at its start, the listings before it found by a thread's scan that parses only lines naming
   a listing, a quote whose class only that scan gives waiting for it (`tail.rs`, `tail/scan.rs`), each quote waiting by
