@@ -890,6 +890,28 @@ payouts endpoint, `GET /v1/accounts/{address}/payouts`, gives two times for each
 are the end of its checkpoint's challenge window, `payable_from`, and the time at which that
 checkpoint is a day old, `uncapped_from`.
 
+Withdrawals can also be paused. The vault's governance is a multisig that acts through a timelock, a
+contract that carries out each of the multisig's decisions at least three days after it is
+scheduled. The guardian is the same multisig acting without that delay. Two pauses are possible:
+
+- The guardian can pause withdrawals for seven days. It cannot extend a pause that applies, and the
+  vault counts each guardian pause.
+- The timelock can pause withdrawals with no end, until it lifts the pause. Lifting it also ends a
+  guardian pause. By pausing withdrawals itself, the timelock can hold them past a guardian pause's
+  end.
+
+A pause stops withdrawals and USDC distribution claims. It does not stop deposits, MONKEY claims or
+the exit, although the timelock can pause deposits separately. A withdrawal submitted during a pause
+is rejected, and the vault does not mark it as paid.
+
+An authorisation signed before a pause can therefore still be submitted once the pause ends, while
+it is valid. A pause does not extend its 24 hours. From the first block that shows a pause, the
+trading server signs no authorisation. It signs again only once a final block shows that the pause
+has ended.
+
+An authorisation that expires during the pause is signed again when its account asks, once the pause
+has ended. The new authorisation is valid for 24 hours from its signing.
+
 If the enclave stops posting checkpoints, the vault stops accepting deposits after one day. Once the
 latest checkpoint past its challenge window was posted 14 days ago, anyone can start the vault's
 exit. The exit takes the latest checkpoint past its challenge window, unless a challenge holds that
