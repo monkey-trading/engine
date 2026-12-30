@@ -1,7 +1,7 @@
 //! The alerts, raised at every poll while what raised them stands: by market and source, again after a restart; a page
 //! the copy no longer bears out let go without a challenger; a poll that cannot read the rule set checking and
-//! challenging nothing, warned of once three polls in a row have not read it; and a start resolving what an earlier run
-//! may have left open.
+//! challenging nothing, warned of once three polls in a row have not read it, and ending every refusal; and a start
+//! resolving what an earlier run may have left open.
 
 use engine_core::price::SourceQuote;
 
@@ -198,4 +198,23 @@ async fn a_refusal_kept_from_an_earlier_run_ends_where_no_challenge_is_tried() {
     assert!(!checker.suspects[0].progress.refused, "no refusal read");
     assert!(!raised(&mut alerts, "alert").contains(&"watch_quote_challenge_refused".to_owned()));
     assert_eq!(resolved(&mut resolutions, "watch_quote_challenge_refused").len(), 1);
+}
+
+#[tokio::test]
+async fn a_refusal_ends_at_a_poll_that_cannot_read_the_rule_set() {
+    let (_guard, _alerts, mut resolutions) = capture_alerts_and_resolutions();
+    let dir = data_dir("watch-quotes-refusal-unread-rules");
+    let fake = Fake::holding(&[5]);
+    *fake.refuses.lock().unwrap() = true;
+    let mut checker = checker(&dir, true);
+    checker.suspects.push(judged(3, true));
+    poll(&mut checker, &fake, &[5]).await;
+    assert!(checker.suspects[0].progress.refused);
+    // The challenger is funded, and the rule set then fails to read.
+    *fake.refuses.lock().unwrap() = false;
+    *fake.rules_fail.lock().unwrap() = true;
+    poll(&mut checker, &fake, &[]).await;
+    assert!(!checker.suspects[0].progress.refused, "no refusal read at this poll");
+    assert_eq!(resolved(&mut resolutions, "watch_quote_challenge_refused").len(), 1, "its warning ends");
+    assert!(!KeptFile::in_dir(&dir).load().unwrap().suspects[0].progress.refused, "and the kept file says so");
 }

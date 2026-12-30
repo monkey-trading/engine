@@ -167,7 +167,8 @@ fn credentials(
     // A missing API key reads as a public connection to `credentials_with`, which a vendor would refuse.
     let given = !keys.delivered.withholds(conn) && variables(conn).all(|var| keys.variables.contains_key(var));
     anyhow::ensure!(given, "a key the connection names is not given");
-    keys.delivered.credentials_with(conn, tls, timeout, |var| keys.variables.get(var).cloned())
+    keys.delivered
+        .credentials_with(conn, tls, timeout, |var| keys.variables.get(var).map(|value| value.expose().to_owned()))
 }
 
 /// The venue of each connection in `venues` that opens under the keys `section` gives: one naming no key, or only

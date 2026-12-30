@@ -10,6 +10,7 @@ use alloy::primitives::{Address, B256, U256};
 use alloy::sol;
 use alloy::sol_types::SolCall;
 use anyhow::Context;
+use tracing::warn;
 
 use crate::checkpoints::store::{checkpointAtCall, parentOfCall, payableFromCall};
 use crate::custody::BlockRef;
@@ -17,11 +18,12 @@ use crate::vote::chain::{
     CLOSED, OPEN, RESOLVED, VoteChain, challengeCountCall, challengeOfCall, escrowCall, rulesOfCall, storeCall,
 };
 use crate::vote::decide::Named;
-use crate::watch::availability::account::{Failed, Reverted, Unbroadcast, call_counted};
+use crate::watch::availability::account::{Failed, Reverted, Unbroadcast, broadcast, sign_call};
 use crate::watch::availability::chain::{AvailabilityChain, BroadcastRefused};
 use crate::watch::prove::account::Account;
 use crate::watch::quotes::check::Rules;
 use crate::watch::quotes::judged::CheckpointId;
+use crate::watch::quotes::nonces::Nonces;
 
 /// How long a challenger's call is waited for.
 const LAND_WAIT: Duration = Duration::from_secs(60);
@@ -84,6 +86,8 @@ pub(crate) enum Prepared {
     Ready { challenges: u64 },
     /// The chain would refuse it: the challenger's USDC and the bond, for the page.
     Refused { balance: U256, bond: U256 },
+    /// Every provider refused the broadcast of the bond's approval, for the reasons given, for the page.
+    ApprovalRefused(String),
     /// It may not go out, as the latest block no longer holds what the quote was judged by, as said.
     Changed(String),
 }
@@ -254,15 +258,15 @@ pub(crate) async fn challenged(
 
 /// Prepares the challenge of the quote `named` in the checkpoint `checkpoint` from `account`: approves the bond to
 /// `vote` when the allowance falls short, at the nonce voted at the agreed block `at` and the calls `sent` counts as
-/// gone out since, which counts the approval, landed or not; then reads, at the latest agreed block, that it still
-/// holds the rule set `rules`, the version the quote was judged under, and the checkpoint as named, and the vote's
-/// count of challenges, which the caller keeps before it sends.
+/// gone out since, which counts the approval, landed or not, kept in `nonces` before it goes out; then reads, at the
+/// latest agreed block, that it still holds the rule set `rules`, the version the quote was judged under, and the
+/// checkpoint as named, and the vote's count of challenges, which the caller keeps before it sends.
 /// Error cases:
-/// - a read or the approval fails
+/// - a read or the approval fails, but for an approval every provider refuses (`Prepared::ApprovalRefused`)
 pub(crate) async fn prepare(
     chain: &impl VoteChain,
     (at, sent): (BlockRef, &mut u64),
-    (vote, account): (Address, &Account),
+    (vote, account, nonces): (Address, &Account, &mut Nonces),
     (checkpoint, rules): (CheckpointId, u64),
     named: &Named,
 ) -> anyhow::Result<Prepared> {
@@ -272,10 +276,13 @@ pub(crate) async fn prepare(
     let allowance = view(chain, at, usdc, allowanceCall { owner: account.address, spender: vote }).await?;
     if allowance < bond {
         let approval = approveCall { spender: vote, amount: bond }.abi_encode();
-        send(chain, (at, &mut *sent), account, usdc, approval)
-            .await
-            .map_err(Failed::into_error)
-            .context("approving the bond")?;
+        match send(chain, (at, &mut *sent), (account, nonces), usdc, approval).await {
+            Ok(()) => {}
+            Err(Failed::Unsent(e)) if e.is::<BroadcastRefused>() => {
+                return Ok(Prepared::ApprovalRefused(format!("approving the bond: {e:#}")));
+            }
+            Err(e) => return Err(e.into_error().context("approving the bond")),
+        }
     }
     let call = challengeCall { checkpointSeq: checkpoint.seq, quote: quote_name(named) }.abi_encode();
     if chain.estimate(account.address, vote, call.into()).await?.is_none() {
@@ -303,18 +310,19 @@ pub(crate) async fn prepare(
 }
 
 /// Sends the challenge of the quote `named` in the checkpoint at `checkpoint` from `account` to `vote`, at the nonce
-/// voted at `at` and the calls `sent` counts as gone out since, which counts this one once it went out.
+/// voted at `at` and the calls `sent` counts as gone out since, which counts this one once it went out, kept in
+/// `nonces` before it goes out.
 /// Error cases:
 /// - it fails before it went out
 pub(crate) async fn send_challenge(
     chain: &impl AvailabilityChain,
     (at, sent): (BlockRef, &mut u64),
-    (vote, account): (Address, &Account),
+    (vote, account, nonces): (Address, &Account, &mut Nonces),
     checkpoint: u64,
     named: &Named,
 ) -> anyhow::Result<Opened> {
     let call = challengeCall { checkpointSeq: checkpoint, quote: quote_name(named) }.abi_encode();
-    Ok(match send(chain, (at, sent), account, vote, call).await {
+    Ok(match send(chain, (at, sent), (account, nonces), vote, call).await {
         Ok(()) => Opened::Landed,
         Err(Failed::Sent(e)) if e.is::<Reverted>() => Opened::Reverted(format!("{e:#}")),
         Err(Failed::Sent(e)) => Opened::Sent(format!("{e:#}")),
@@ -324,20 +332,30 @@ pub(crate) async fn send_challenge(
     })
 }
 
-/// Sends `input` to `to` from `account` at the nonce voted at `at` and `sent` more, counting it in `sent` once it went
-/// out, whether it then lands or not.
+/// Sends `input` to `to` from `account` at the nonce voted at `at` and `sent` more, kept in `nonces` once signed and
+/// before it goes out, and let go there only where every provider refuses it; counts it in `sent` once it went out,
+/// whether it then lands or not.
 /// Error cases:
-/// - as `call_counted`'s
+/// - as `call_counted`'s, and the transaction cannot be kept, which sends nothing
 async fn send(
     chain: &impl AvailabilityChain,
     (at, sent): (BlockRef, &mut u64),
-    account: &Account,
+    (account, nonces): (&Account, &mut Nonces),
     to: Address,
     input: Vec<u8>,
 ) -> Result<(), Failed> {
-    let outcome = call_counted(account, chain, (at, *sent), to, input.into(), LAND_WAIT).await;
-    if matches!(outcome, Ok(()) | Err(Failed::Sent(_))) {
-        *sent += 1;
+    let signed = sign_call(account, chain, (at, *sent), to, input.into()).await.map_err(Failed::Unsent)?;
+    nonces.keep(account.address, &signed).map_err(|e| Failed::Unsent(e.context("keeping the transaction")))?;
+    let outcome = broadcast(chain, &signed, LAND_WAIT).await;
+    match &outcome {
+        Ok(()) | Err(Failed::Sent(_)) => *sent += 1,
+        // A transaction every provider refused holds no nonce.
+        Err(Failed::Unsent(e)) if e.is::<BroadcastRefused>() => {
+            if let Err(e) = nonces.forget(signed.hash) {
+                warn!(hash = %signed.hash, "the challenger's refused transaction is still kept on disk: {e:#}");
+            }
+        }
+        Err(Failed::Unsent(_)) => {}
     }
     outcome
 }

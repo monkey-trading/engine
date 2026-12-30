@@ -43,8 +43,16 @@ pub(super) struct Fake {
     pub(super) refuses: Mutex<bool>,
     /// Whether a challenge sent lands without the chain showing it, as an agreed block behind its landing shows.
     pub(super) ignores: Mutex<bool>,
-    /// Whether every provider fails to answer a broadcast it takes all the same.
+    /// Whether every provider fails to answer a broadcast it takes all the same, and whether to one it drops.
     pub(super) broadcast_fails: Mutex<bool>,
+    pub(super) drops: Mutex<bool>,
+    /// Whether the agreed block leaves out the calls sent since this was set, as one behind their landing does.
+    pub(super) unmined: Mutex<bool>,
+    /// Whether the store's next read waits until the read is dropped.
+    pub(super) stalls: Mutex<bool>,
+    /// The hashes of the transactions sent, and how many broadcasts sent one again.
+    pub(super) known: Mutex<BTreeSet<B256>>,
+    pub(super) again: Mutex<usize>,
     /// The reason every provider refuses a broadcast with, while one is named.
     pub(super) refuses_broadcast: Mutex<Option<String>>,
     /// Each call sent: its target, its nonce and its input.
@@ -78,6 +86,11 @@ impl Default for Fake {
             refuses: Mutex::new(false),
             ignores: Mutex::new(false),
             broadcast_fails: Mutex::new(false),
+            drops: Mutex::new(false),
+            unmined: Mutex::new(false),
+            stalls: Mutex::new(false),
+            known: Mutex::new(BTreeSet::new()),
+            again: Mutex::new(0),
             refuses_broadcast: Mutex::new(None),
             sent: Mutex::new(Vec::new()),
             mined: Mutex::new(0),
@@ -96,9 +109,11 @@ impl Fake {
         fake
     }
 
-    /// A new agreed block, counting every call sent so far.
+    /// A new agreed block, counting every call sent so far, unless the agreed block leaves them out (`unmined`).
     pub(super) fn mine(&self) {
-        *self.mined.lock().unwrap() = self.sent.lock().unwrap().len() as u64;
+        if !*self.unmined.lock().unwrap() {
+            *self.mined.lock().unwrap() = self.sent.lock().unwrap().len() as u64;
+        }
     }
 
     /// The subject of `quote` in `epoch`.
@@ -152,7 +167,16 @@ impl Fake {
     }
 
     /// The store's views at `at`.
-    pub(super) fn store_view(&self, at: BlockRef, data: &[u8]) -> anyhow::Result<Bytes> {
+    pub(super) async fn store_view(&self, at: BlockRef, data: &[u8]) -> anyhow::Result<Bytes> {
+        let stalls = std::mem::replace(&mut *self.stalls.lock().unwrap(), false);
+        if stalls {
+            std::future::pending::<()>().await;
+        }
+        self.held_view(at, data)
+    }
+
+    /// The store's views at `at`, as it holds its checkpoints.
+    fn held_view(&self, at: BlockRef, data: &[u8]) -> anyhow::Result<Bytes> {
         let checkpoints = self.checkpoints.lock().unwrap();
         let out = if let Ok(call) = hasCheckpointAtCall::abi_decode(data) {
             anyhow::ensure!(!self.fails_once.lock().unwrap().remove(&call.seq), "no quorum on the store's checkpoint");
@@ -220,7 +244,7 @@ impl AvailabilityChain for Fake {
             self.decided.lock().unwrap().contains(&call.subject).abi_encode()
         } else {
             assert_eq!(to, vault_store(), "a view of the vault's store");
-            return self.store_view(at, &data);
+            return self.store_view(at, &data).await;
         };
         Ok(out.into())
     }
@@ -250,6 +274,11 @@ impl AvailabilityChain for Fake {
         if let Some(reason) = self.refuses_broadcast.lock().unwrap().clone() {
             return Err(anyhow::Error::new(crate::watch::availability::chain::BroadcastRefused(reason)));
         }
+        anyhow::ensure!(!*self.drops.lock().unwrap(), "no provider answered the broadcast, and none took it");
+        if !self.known.lock().unwrap().insert(keccak256(raw)) {
+            *self.again.lock().unwrap() += 1;
+            return Ok(());
+        }
         let TxEnvelope::Eip1559(signed) = TxEnvelope::decode_2718(&mut raw.as_ref())? else { anyhow::bail!("1559") };
         let (to, nonce, input) =
             (signed.tx().to.to().copied().expect("a call"), signed.tx().nonce(), signed.tx().input.clone());
@@ -274,9 +303,9 @@ impl AvailabilityChain for Fake {
         Ok(())
     }
 
-    async fn landed(&self, _: B256) -> anyhow::Result<Option<bool>> {
+    async fn landed(&self, hash: B256) -> anyhow::Result<Option<bool>> {
         anyhow::ensure!(!*self.receipts_fail.lock().unwrap(), "no provider gives the receipt");
-        Ok(Some(!*self.reverts.lock().unwrap()))
+        Ok(self.known.lock().unwrap().contains(&hash).then(|| !*self.reverts.lock().unwrap()))
     }
 }
 

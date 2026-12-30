@@ -1,6 +1,6 @@
 //! The venue task's silent and stale symbols on paused time: when a stale run alerts and resolves,
 //! when a resubscription is due, how a failed reconnect of an outage is logged, and what a feed that
-//! sends every symbol expects to quote.
+//! sends every symbol expects to quote and sends.
 
 use engine_core::command::Command;
 use engine_core::price::SourceQuote;
@@ -11,6 +11,7 @@ use crate::clock::now_ms;
 use crate::config::{Venue, VenueSymbol};
 use crate::feeds::status::SymbolState;
 use crate::feeds::tests::fake::{WAIT, fast};
+use crate::feeds::tests::rwa_support::around_the_clock;
 use crate::feeds::venue::confirm::Confirmation;
 use crate::feeds::venue::tests::kraken_feed;
 use crate::test_support::{Alert, capture_alerts, capture_alerts_and_resolutions, capture_field};
@@ -171,6 +172,21 @@ async fn a_feed_that_sends_every_symbol_expects_none_its_engine_does_not_take() 
     feed.send_held = false;
     assert!(emit_both(&mut feed, &mut rx).await.is_empty(), "the node's feed sent a symbol its engine does not take");
     assert!(feed.expects_quotes(now_ms()), "the node's feed does not count a symbol its engine does not list");
+}
+
+/// A feed that sends every symbol sends the quotes of a market its engine's hours hold closed, which the watcher's
+/// record takes and its engine refuses; the node's feed holds them back.
+#[tokio::test(start_paused = true)]
+async fn a_feed_that_sends_every_symbol_sends_the_quotes_of_a_market_its_hours_hold_closed() {
+    let window = Duration::from_millis(300);
+    let (mut feed, mut rx) = sequencing_feed(&[(1, "BTC/USD"), (2, "ETH/USD")], window);
+    let now = now_ms();
+    feed.schedules = Arc::new(BTreeMap::from([(2, around_the_clock(Some((now - 3_600_000, now + 3_600_000))))]));
+    feed.send_held = true;
+    assert_eq!(emit_both(&mut feed, &mut rx).await, [1, 2], "the closed market's quote held back");
+    feed.send_held = false;
+    tokio::time::advance(window).await;
+    assert!(!emit_both(&mut feed, &mut rx).await.contains(&2), "the node's feed sent a closed market's quote");
 }
 
 // ── Helpers ──

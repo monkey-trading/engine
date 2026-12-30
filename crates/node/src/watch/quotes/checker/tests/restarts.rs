@@ -256,3 +256,55 @@ async fn a_source_forgotten_a_day_after_its_warning_resolves_takes_its_label_out
     assert!(checker.metrics.unchecked.get(&venue).is_none(), "the label goes with the source");
     assert!(KeptFile::in_dir(&dir).load().unwrap().unrecorded.is_empty());
 }
+
+#[tokio::test]
+async fn a_suspect_found_before_a_run_stops_on_a_checkpoint_read_is_kept_across_the_restart() {
+    let dir = data_dir("watch-quotes-found-kept");
+    let fake = Fake::holding(&[5]);
+    let mut first = checker(&dir, false);
+    let quote = SourceQuote { source: "coinbase".into(), mid: fixed("102.5"), ts: TS, contract: None };
+    first.queue([(Logged { seq: 3, stamp: TS, market: BTC, quote }, Some(AssetClass::Crypto))]);
+    first.read_listings();
+    let mut found = Judged::open(&dir).unwrap();
+    found.note((5, root(5)), Judgment::Agrees { prefix: prefix(5) }, NOW);
+    // The read of the checkpoint over the new suspect waits, and the run stops there.
+    *fake.stalls.lock().unwrap() = true;
+    let stopped =
+        tokio::time::timeout(std::time::Duration::from_millis(300), first.poll(&fake, (AT, NOW), &mut found)).await;
+    assert!(stopped.is_err(), "the poll waits on the read");
+    drop(first);
+    let again = checker(&dir, false);
+    let seqs: Vec<u64> = again.suspects.iter().map(|suspect| suspect.seq).collect();
+    assert_eq!(seqs, [3], "the quote the first check found outside is kept, though the copy's read is past it");
+}
+
+#[tokio::test]
+async fn a_source_forgotten_keeps_its_label_while_a_series_the_watcher_records_shares_its_market_and_source() {
+    let dir = data_dir("watch-quotes-unrecorded-shared-label");
+    let clock = Arc::new(TestClock::at(TS + 40_000));
+    let sources = Sources::open(&crate::vote::SourcesSection::default()).unwrap();
+    let mut checker = checker_clocked(&dir, false, sources, clock.clone());
+    // A contract of Coinbase's BTC the record does not hold, then a quote of the series it holds with no book near it.
+    let quote = |contract: Option<&str>, ts| SourceQuote {
+        source: "coinbase".into(),
+        mid: fixed("101"),
+        ts,
+        contract: contract.map(str::to_owned),
+    };
+    let logged = |seq, quote| (Logged { seq, stamp: TS, market: BTC, quote }, Some(AssetClass::Crypto));
+    checker.queue([logged(100, quote(Some("BTC-0326"), TS)), logged(101, quote(None, TS - 7_200_000))]);
+    let fake = Fake::holding(&[]);
+    poll(&mut checker, &fake, &[]).await;
+    let coinbase = label(BTC, "coinbase");
+    assert_eq!(checker.metrics.unchecked.get(&coinbase).map(|counter| counter.get()), Some(2), "one label for both");
+    clock.advance(std::time::Duration::from_millis(600_001));
+    poll(&mut checker, &fake, &[]).await;
+    clock.advance(std::time::Duration::from_millis(86_400_001));
+    poll(&mut checker, &fake, &[]).await;
+    assert!(KeptFile::in_dir(&dir).load().unwrap().unrecorded.is_empty(), "the source not recorded is forgotten");
+    assert_eq!(
+        checker.metrics.unchecked.get(&coinbase).map(|counter| counter.get()),
+        Some(2),
+        "the recorded series keeps the label and its count"
+    );
+}

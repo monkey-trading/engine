@@ -103,6 +103,10 @@ pub(crate) struct Progress {
     pub taken_since: Option<u64>,
     /// Whether the watcher has warned that no checkpoint has covered it for an hour.
     pub uncovered_warned: bool,
+    /// Why a check under its class found it should end, while the copy could not yet say its class: it ends so once
+    /// the copy gives that class, and goes no further meanwhile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ends: Option<String>,
 }
 
 /// What the second check found of a suspect.

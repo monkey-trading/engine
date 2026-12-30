@@ -30,11 +30,11 @@ pub struct Held {
     /// Each market's sources, as the engine last held them, which the feed holds its symbols to before the engine
     /// first answers and again as it goes live (`sources`); empty for none known.
     pub listings: watch::Receiver<Arc<Listings>>,
-    /// Whether the feed sends the quotes of every symbol, those the engine does not take included, which the node's feeds
-    /// hold back: its market unlisted, its source or contract not named, or its contract not taken now. Such a symbol is
-    /// still not expected to quote, so it is never silent, stale or resubscribed, and what holds it back is logged at
-    /// debug, not alerted. The watcher's recorder sets it, whose engine's listing says nothing of what the trading server
-    /// prices from.
+    /// Whether the feed sends the quotes of every symbol, those the engine does not take included, which the node's
+    /// feeds hold back: its market unlisted, its source or contract not named, or its contract not taken now; and those
+    /// of a market its engine's hours hold closed. Such a symbol is still not expected to quote, so it is never silent,
+    /// stale or resubscribed, and what holds it back is logged at debug, not alerted. The watcher's recorder sets it,
+    /// whose engine's listing and hours say nothing of what the trading server prices from.
     pub send_held: bool,
 }
 

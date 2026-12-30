@@ -173,7 +173,7 @@ struct VenueFeed {
     /// next: held back like `held_back`, without an alert.
     idle: BTreeSet<String>,
     /// Whether the feed sends the quotes of every symbol, those `held_back` and `idle` name included, which are still
-    /// not expected to quote (`Held::send_held`).
+    /// not expected to quote, and those of a market `schedules` holds closed (`Held::send_held`).
     send_held: bool,
     /// Each market's trading hours, as the engine last confirmed them.
     schedules: Arc<BTreeMap<MarketId, Schedule>>,

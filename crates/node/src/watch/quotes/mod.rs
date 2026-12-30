@@ -33,7 +33,9 @@ mod config;
 pub use crate::watch::quotes::config::QuotesSection;
 mod judged;
 use crate::watch::quotes::judged::Judged;
+mod nonces;
 pub(crate) use crate::watch::quotes::judged::Judgment;
+use crate::watch::quotes::nonces::Nonces;
 mod record;
 pub(crate) use crate::watch::quotes::record::{Record, SeriesKey};
 mod recorder;
@@ -144,7 +146,7 @@ impl Ground {
 impl Watch {
     /// The check `section` describes within `cfg`: its connections opened, what it kept taken back.
     /// Error cases:
-    /// - the node config, a key file or the kept file cannot be read, or the history's clients cannot be built
+    /// - the node config, a key file or a kept file cannot be read, or the history's clients cannot be built
     /// - the challenger's key file cannot be read, or names another section's account (`config::account`)
     pub(crate) fn open(cfg: &WatchConfig, section: &QuotesSection) -> anyhow::Result<Self> {
         let challenger = section.challenger.as_ref().map(|c| config::account(cfg, c)).transpose()?;
@@ -153,14 +155,14 @@ impl Watch {
         let record = Arc::new(Mutex::new(Record::new(retention)));
         let recorder = Recorder::start(section, (venues.clone(), markets), record.clone(), clock.clone())?;
         let sources = Sources::open(&section.sources).context("quotes.sources")?;
-        let kept = KeptFile::in_dir(&cfg.data_dir);
+        let (kept, nonces) = (KeptFile::in_dir(&cfg.data_dir), Nonces::open(&cfg.data_dir)?);
         info!(
             price_vote = %section.price_vote,
             challenger = ?challenger.as_ref().map(|account| account.address),
             unopened = ?recorder.unopened(),
             "the watcher checks the log's venue quotes"
         );
-        let parts = Parts { vote: section.price_vote, copy, venues, record, sources, clock, challenger, kept };
+        let parts = Parts { vote: section.price_vote, copy, venues, record, sources, clock, challenger, kept, nonces };
         Ok(Self { recorder, checker: Checker::open(parts)? })
     }
 

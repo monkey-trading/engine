@@ -1,8 +1,9 @@
 //! The challenges: the bond approved first, a refusal warned of and resolved, one challenge a poll and one a checkpoint
 //! at a time, one the chain does not show waited for, one the chain no longer shows made again, one whose vote ended
 //! without deciding the quote let go, none sent once the latest block holds another rule set or checkpoint, one counted
-//! once it went out, one that reverted counting and holding back nothing, and one sent before a restart that lost its
-//! landing found among the challenges after the count kept before it, and not sent again.
+//! once it went out, one that reverted counting and holding back nothing, one sent before a restart that lost its
+//! landing found among the challenges after the count kept before it, and not sent again, and nothing new sent while a
+//! transaction the challenger signed may still hold its nonce, whatever the vote shows.
 
 use super::*;
 use crate::test_support::capture_alerts_and_resolutions;
@@ -264,19 +265,96 @@ async fn a_challenge_lost_by_a_restart_is_looked_for_past_the_first_ids_and_none
 }
 
 #[tokio::test]
-async fn a_challenge_waiting_to_show_holds_back_one_in_another_checkpoint_until_it_shows() {
+async fn a_challenge_whose_nonce_the_agreed_block_has_not_passed_holds_back_every_other() {
     let dir = data_dir("watch-quotes-nonce-held");
     let fake = Fake::holding(&[5, 8]);
-    *fake.ignores.lock().unwrap() = true;
+    // The challenge lands, but the agreed block is behind its landing.
+    (*fake.ignores.lock().unwrap(), *fake.unmined.lock().unwrap()) = (true, true);
     let mut checker = checker(&dir, true);
     checker.suspects.extend([judged(3, true), judged(7, true)]);
     poll(&mut checker, &fake, &[5, 8]).await;
     assert_eq!(fake.challenged(), [3], "one a poll");
+    let kept: Vec<u64> = Nonces::open(&dir).unwrap().kept().iter().map(|sent| sent.nonce).collect();
+    assert_eq!(kept, [0], "its nonce kept across a restart");
     poll(&mut checker, &fake, &[]).await;
-    assert_eq!(fake.challenged(), [3], "none while the first, at the nonce it took, has yet to show");
+    assert_eq!(fake.challenged(), [3], "none while the first, at the nonce it took, may still hold it");
+    *fake.unmined.lock().unwrap() = false;
+    poll(&mut checker, &fake, &[]).await;
+    assert_eq!(fake.challenged(), [3, 7], "the second goes once the agreed block passes the first's nonce");
+    assert!(checker.nonces.kept().len() == 1 && checker.nonces.kept()[0].nonce == 1, "the first's let go");
+}
+
+#[tokio::test]
+async fn a_rivals_challenge_of_the_same_quote_holds_its_nonce_until_the_agreed_block_passes_it() {
+    let dir = data_dir("watch-quotes-nonce-rival");
+    let fake = Fake::holding(&[5, 8]);
+    (*fake.ignores.lock().unwrap(), *fake.unmined.lock().unwrap()) = (true, true);
+    let mut checker = checker(&dir, true);
+    checker.suspects.extend([judged(3, true), judged(7, true)]);
+    poll(&mut checker, &fake, &[5, 8]).await;
+    assert_eq!(fake.challenged(), [3]);
+    // Another account's challenge of the same quote shows first, while the watcher's may still take its nonce.
     fake.open_of(&judged(3, true));
     poll(&mut checker, &fake, &[]).await;
-    assert_eq!(fake.challenged(), [3, 7], "the second goes once the first shows");
+    let progress = &checker.suspects[0].progress;
+    assert_eq!((progress.taken_since, progress.landed, progress.challenges_before), (Some(NOW), None, None));
+    assert_eq!(fake.challenged(), [3], "the rival's challenge takes the quote, not the nonce");
+    *fake.unmined.lock().unwrap() = false;
+    poll(&mut checker, &fake, &[]).await;
+    assert_eq!(fake.challenged(), [3, 7], "the second goes once the agreed block passes the first's nonce");
+}
+
+#[tokio::test]
+async fn an_unbroadcast_challenge_behind_a_rivals_busy_checkpoint_holds_others_back_only_while_its_nonce_is_unmined() {
+    let dir = data_dir("watch-quotes-nonce-unbroadcast");
+    let fake = Fake::holding(&[5, 8]);
+    *fake.drops.lock().unwrap() = true;
+    let clock = Arc::new(TestClock::at(TS + 40_000));
+    let mut checker = checker_clocked(&dir, true, Sources::open(&SourcesSection::default()).unwrap(), clock.clone());
+    checker.suspects.extend([judged(4, true), judged(7, true)]);
+    poll(&mut checker, &fake, &[5, 8]).await;
+    assert!(fake.challenged().is_empty(), "no provider took the challenge of 4, nor answered");
+    assert_eq!(checker.suspects[0].progress.challenges_before, Some(0), "its count kept");
+    // Another account's challenge of the quote at 3, in the same checkpoint, makes it busy before 4's search runs.
+    checker.suspects.push(judged(3, true));
+    fake.open_of(&judged(3, true));
+    poll(&mut checker, &fake, &[]).await;
+    assert!(fake.challenged().is_empty(), "nothing new while the first's nonce may be held");
+    // The providers take it once it is sent again, and the agreed block after shows its nonce mined.
+    *fake.drops.lock().unwrap() = false;
+    clock.advance(std::time::Duration::from_secs(30));
+    poll(&mut checker, &fake, &[]).await;
+    assert_eq!(fake.challenged(), [4], "sent again, unchanged");
+    poll(&mut checker, &fake, &[]).await;
+    assert_eq!(fake.challenged(), [4, 7], "the quote in another checkpoint goes once the nonce is mined");
+    assert!(checker.suspects.iter().any(|suspect| suspect.seq == 4), "4 itself still waits behind the busy checkpoint");
+}
+
+#[tokio::test]
+async fn an_approval_the_providers_refuse_is_paged_and_one_left_unanswered_holds_its_nonce() {
+    let (_guard, mut alerts, _resolutions) = capture_alerts_and_resolutions();
+    let dir = data_dir("watch-quotes-approval-refused");
+    let fake = Fake::holding(&[5]);
+    *fake.allowance.lock().unwrap() = U256::ZERO;
+    *fake.refuses_broadcast.lock().unwrap() = Some("insufficient funds for gas * price + value".into());
+    let mut checker = checker(&dir, true);
+    checker.suspects.push(judged(3, true));
+    poll(&mut checker, &fake, &[5]).await;
+    assert!(checker.suspects[0].progress.refused, "refused as its challenge is");
+    let warned: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok())
+        .filter(|alert| alert["alert"] == "watch_quote_challenge_refused")
+        .collect();
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert!(warned[0]["message"].contains("approving the bond"), "{}", warned[0]["message"]);
+    assert!(checker.nonces.kept().is_empty(), "a refused approval holds no nonce");
+    *fake.refuses_broadcast.lock().unwrap() = None;
+    *fake.drops.lock().unwrap() = true;
+    poll(&mut checker, &fake, &[5]).await;
+    assert_eq!(checker.nonces.kept().len(), 1, "one left unanswered is kept, as it may have gone out");
+    assert!(!checker.suspects[0].progress.refused, "and is no refusal");
+    *fake.drops.lock().unwrap() = false;
+    poll(&mut checker, &fake, &[5]).await;
+    assert!(fake.sent.lock().unwrap().is_empty(), "nothing new while its nonce may be held");
 }
 
 #[tokio::test]

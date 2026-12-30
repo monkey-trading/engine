@@ -124,6 +124,15 @@ impl Suspects {
         }
     }
 
+    /// Withdraws every suspect's refusal, which does not rank it; whether one was refused.
+    pub(super) fn withdraw_refusals(&mut self) -> bool {
+        let mut withdrawn = false;
+        for suspect in self.by_quote.values_mut() {
+            withdrawn |= std::mem::replace(&mut suspect.progress.refused, false);
+        }
+        withdrawn
+    }
+
     /// Every suspect, as the kept file holds them.
     pub(super) fn listed(&self) -> Vec<Suspect> {
         self.by_quote.values().cloned().collect()

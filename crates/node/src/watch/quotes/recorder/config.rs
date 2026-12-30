@@ -38,10 +38,11 @@ pub(in crate::watch::quotes) fn read_node_config(path: &Path) -> anyhow::Result<
 
 /// The watcher's own vendor keys: those named as the node's delivered secrets are, and every key by its name, which
 /// stands in for an environment variable a connection names, so the watcher never reads a key from its environment.
+/// Each is held as the delivered secrets hold theirs, hidden from `Debug` and `Display`.
 #[derive(Default)]
 pub(in crate::watch::quotes) struct Keys {
     pub delivered: Delivered,
-    pub variables: BTreeMap<String, String>,
+    pub variables: BTreeMap<String, SecretValue>,
 }
 
 /// The keys `section.keys` names, each the trimmed contents of its file: a legal secret name's as a delivered bundle
@@ -63,13 +64,13 @@ pub(super) fn keys(section: &QuotesSection) -> anyhow::Result<Keys> {
             std::fs::read_to_string(path).with_context(|| format!("reading the key file of quotes.keys.{name}"))?;
         let text = text.trim().to_owned();
         anyhow::ensure!(!text.is_empty(), "the key file of quotes.keys.{name} is empty");
+        let value: SecretValue =
+            serde_json::from_value(serde_json::Value::String(text)).context("a key reads as text")?;
         if let Some(secret) = secret {
-            let value: SecretValue =
-                serde_json::from_value(serde_json::Value::String(text.clone())).context("a key reads as text")?;
             value.check(&secret)?;
-            keys.delivered.values.insert(secret, value);
+            keys.delivered.values.insert(secret, value.clone());
         }
-        keys.variables.insert(name.clone(), text);
+        keys.variables.insert(name.clone(), value);
     }
     Ok(keys)
 }
