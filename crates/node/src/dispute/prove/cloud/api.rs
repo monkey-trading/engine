@@ -74,6 +74,19 @@ pub(super) enum Inserted {
     NotCreated(String),
 }
 
+/// An object that holds more bytes than its download's limit. It stays too large however often it is read, so a proof
+/// whose object is too large is proved again rather than read again.
+#[derive(Debug)]
+pub(super) struct TooLarge(String);
+
+impl std::fmt::Display for TooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for TooLarge {}
+
 /// An instance that a list found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Listed {
@@ -263,18 +276,32 @@ impl Api {
 
     /// Returns the bucket's object `name`, of at most `limit` bytes, or none when there is no such object.
     /// Error cases:
-    /// - the call fails, or the object holds more than `limit` bytes
+    /// - the call fails
+    /// - the object holds more than `limit` bytes, as `TooLarge`
     pub(super) async fn download(&self, name: &str, limit: usize) -> anyhow::Result<Option<Vec<u8>>> {
         let url = format!("{}/storage/v1/b/{}/o/{}?alt=media", self.endpoints.storage, self.bucket, encode(name));
         let token = self.key.token(&self.client).await?;
-        let response =
+        let mut response =
             self.client.get(&url).bearer_auth(token).send().await.with_context(|| format!("downloading {name}"))?;
         let status = response.status();
         if status == StatusCode::NOT_FOUND {
             return Ok(None);
         }
-        let bytes = crate::standby::read_bounded(response, limit, name).await?;
-        ensure!(status.is_success(), "downloading {name} answered {status}: {}", String::from_utf8_lossy(&bytes));
+        if !status.is_success() {
+            let bytes = crate::standby::read_bounded(response, MAX_JSON, name).await.unwrap_or_default();
+            bail!("downloading {name} answered {status}: {}", String::from_utf8_lossy(&bytes));
+        }
+        let too_large = || TooLarge(format!("the object {name} holds more than {limit} bytes"));
+        if response.content_length().is_some_and(|declared| declared > limit as u64) {
+            return Err(too_large().into());
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.with_context(|| format!("downloading {name}"))? {
+            if bytes.len().saturating_add(chunk.len()) > limit {
+                return Err(too_large().into());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
         Ok(Some(bytes))
     }
 

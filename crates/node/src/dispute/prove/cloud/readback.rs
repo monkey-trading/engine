@@ -4,7 +4,7 @@ use std::path::Path;
 
 use anyhow::{Context, ensure};
 
-use crate::dispute::prove::cloud::api::{Api, MAX_OBJECT};
+use crate::dispute::prove::cloud::api::{Api, MAX_OBJECT, TooLarge};
 use crate::dispute::prove::cloud::{Cloud, retried};
 use crate::dispute::prove::parts::Proof;
 
@@ -26,27 +26,36 @@ impl Cloud {
     /// them. The parts go into a directory beside the parts' own, which replaces it only once every part is written.
     /// Each download is tried up to `ATTEMPTS` times.
     /// Error cases:
-    /// - a part is missing or larger than the parts' limit, or the parts do not read, as `Missing`
+    /// - a part is missing or larger than its download's limit, or the parts do not read, as `Missing`
     /// - a download fails, or a file cannot be written
     pub(super) async fn read_back(&self, api: &Api, own: &str, dir: &Path) -> anyhow::Result<Proof> {
         let (parts, staged) = (dir.join("parts"), dir.join("parts.partial"));
         let _ = tokio::fs::remove_dir_all(&staged).await;
         tokio::fs::create_dir_all(&staged).await.with_context(|| format!("creating {}", staged.display()))?;
         let meta_object = format!("{own}/parts/meta.json");
-        let meta = retried(|| api.download(&meta_object, 64 * 1024)).await?;
+        let meta = retried(|| api.download(&meta_object, 64 * 1024)).await.map_err(unreadable)?;
         let meta = meta.ok_or_else(|| Missing(format!("no object {meta_object}")))?;
         tokio::fs::write(staged.join("meta.json"), &meta).await?;
         let names: PartNames =
             serde_json::from_slice(&meta).map_err(|_| Missing("the parts' meta.json does not decode".to_owned()))?;
         for file in names.files().map_err(|e| Missing(format!("{e:#}")))? {
             let object = format!("{own}/parts/{file}");
-            let bytes = retried(|| api.download(&object, MAX_OBJECT)).await?;
+            let bytes = retried(|| api.download(&object, MAX_OBJECT)).await.map_err(unreadable)?;
             let bytes = bytes.ok_or_else(|| Missing(format!("no object {object}")))?;
             tokio::fs::write(staged.join(&file), bytes).await?;
         }
         let _ = tokio::fs::remove_dir_all(&parts).await;
         tokio::fs::rename(&staged, &parts).await.with_context(|| format!("moving {}", staged.display()))?;
         Ok(read_parts(&parts).await.map_err(|e| Missing(format!("the parts do not read: {e:#}")))?)
+    }
+}
+
+/// Returns `e` as `Missing` when it is an object over its download's limit, which no read can make readable, and as it
+/// is otherwise.
+fn unreadable(e: anyhow::Error) -> anyhow::Error {
+    match e.is::<TooLarge>() {
+        true => Missing(format!("{e:#}")).into(),
+        false => e,
     }
 }
 

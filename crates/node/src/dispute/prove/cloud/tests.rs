@@ -383,3 +383,23 @@ async fn a_moved_limit_holds_until_it_passes() {
     tokio::time::sleep(Duration::from_secs(598)).await;
     assert!(waiting.is_finished(), "the moved limit passes");
 }
+
+/// An earlier instance's proof whose objects are over their download's limits cannot be read back, however often it is
+/// read. The step is proved again on a new instance, both when a part is too large and when the `done` object is.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_earlier_proof_whose_objects_are_too_large_is_proved_again() {
+    let Cloudy { stand_in, cloud, dir, .. } = cloudy("cloud-prover-too-large", scripted).await;
+    stand_in.reject(GPU, 2);
+    let step = fixture_step(b"the step's input");
+    let earlier = "engine-prover-earlier";
+    stand_in.put_object("proofs", &object_name("done"), earlier.as_bytes());
+    stand_in.put_object("proofs", &object_name(&format!("{earlier}/parts/meta.json")), &vec![b' '; 65 * 1024]);
+    cloud.prove(Arc::clone(&step), PROGRAM, limit(60)).await.unwrap();
+    assert_eq!(stand_in.insertions().len(), 2, "a part over its limit: proved on a new instance");
+    std::fs::remove_dir_all(dir.join("work")).unwrap();
+    stand_in.put_object("proofs", &object_name("done"), &vec![b'a'; MAX_MARKER + 1]);
+    cloud.prove(step, PROGRAM, limit(60)).await.unwrap();
+    assert_eq!(stand_in.insertions().len(), 4, "a done object over its limit: proved on a new instance");
+    until_none_running(&stand_in).await;
+    std::fs::remove_dir_all(&dir).unwrap();
+}

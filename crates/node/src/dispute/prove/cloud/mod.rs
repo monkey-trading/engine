@@ -54,7 +54,7 @@ pub(crate) use api::Endpoints;
 
 use crate::config::{CloudCredentials, CloudProver, Placement, Values};
 use crate::dispute::prove::Step;
-use crate::dispute::prove::cloud::api::{Api, Inserted, InstanceState, MAX_OBJECT};
+use crate::dispute::prove::cloud::api::{Api, Inserted, InstanceState, MAX_OBJECT, TooLarge};
 use crate::dispute::prove::cloud::auth::ServiceKey;
 use crate::dispute::prove::cloud::instance::Running;
 use crate::dispute::prove::cloud::readback::{Missing, read_parts};
@@ -253,7 +253,15 @@ impl Cloud {
         statement: &[u8],
     ) -> anyhow::Result<Option<Proof>> {
         let done = format!("{objects}/done");
-        let Some(named) = retried(|| api.download(&done, MAX_MARKER)).await? else { return Ok(None) };
+        let named = match retried(|| api.download(&done, MAX_MARKER)).await {
+            Ok(named) => named,
+            Err(e) if e.is::<TooLarge>() => {
+                warn!(objects, "the proof's done object is too large to hold a name, so the step is proved again");
+                return Ok(None);
+            }
+            Err(e) => return Err(e),
+        };
+        let Some(named) = named else { return Ok(None) };
         let Some(name) = instance_name(&named) else {
             warn!(objects, "the proof's done object holds no instance's name, so the step is proved again");
             return Ok(None);
@@ -458,15 +466,17 @@ async fn past(mut limit: Limit) {
     }
 }
 
-/// Runs `call` up to `ATTEMPTS` times, `RETRY_WAIT` apart, and returns its first success.
+/// Runs `call` up to `ATTEMPTS` times, `RETRY_WAIT` apart, and returns its first success. An object over its download's
+/// limit is not read again.
 /// Error cases:
 /// - every attempt fails, with the last attempt's error
+/// - an attempt finds an object over its limit, as `TooLarge`
 async fn retried<T, F: Future<Output = anyhow::Result<T>>>(mut call: impl FnMut() -> F) -> anyhow::Result<T> {
     let mut attempt = 1;
     loop {
         match call().await {
             Ok(value) => return Ok(value),
-            Err(e) if attempt >= ATTEMPTS => return Err(e),
+            Err(e) if attempt >= ATTEMPTS || e.is::<TooLarge>() => return Err(e),
             Err(_) => {
                 attempt += 1;
                 tokio::time::sleep(RETRY_WAIT).await;
