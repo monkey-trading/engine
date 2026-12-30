@@ -115,3 +115,37 @@ async fn the_copy_is_read_again_before_a_suspect_is_paged_or_challenged() {
     assert_eq!(resolved(&mut resolutions, "watch_quote_false").len(), 1, "the page ends");
     assert!(fake.sent.lock().unwrap().is_empty(), "the paged one not challenged");
 }
+
+#[tokio::test]
+async fn a_copy_that_gives_the_market_another_class_judges_the_suspect_again_under_its_tolerance() {
+    let (_guard, mut alerts, mut resolutions) = capture_alerts_and_resolutions();
+    let dir = data_dir("watch-quotes-reclassed");
+    let fake = Fake::holding(&[5]);
+    let mut checker = checker(&dir, true);
+    checker.suspects.push(judged(3, true));
+    // No checkpoint covers it yet, so the page stands and nothing is challenged.
+    poll(&mut checker, &fake, &[]).await;
+    assert_eq!(raised(&mut alerts, "alert"), ["watch_quote_false"]);
+    // The copy is replaced by one holding the same quote, its market listed as a share, as after a promotion; the
+    // checkpoint over the quote is then agreed.
+    let quotes = QUOTES.iter().map(|(seq, mid)| prices(*seq, BTC, &[("coinbase", mid, TS, None)]));
+    let entries: Vec<_> = std::iter::once(listing(1, BTC, AssetClass::Equity)).chain(quotes).collect();
+    write_segment(&dir.join("copy"), 1, &entries);
+    mark_checked(&dir.join("copy"));
+    poll(&mut checker, &fake, &[5]).await;
+    let suspect = &checker.suspects[0];
+    let progress = &suspect.progress;
+    assert_eq!((suspect.class, suspect.tolerance_bps), (AssetClass::Equity, 10), "under the share's tolerance");
+    assert_eq!((progress.paged, &progress.history), (false, &None), "judged again from its published history");
+    assert!(fake.sent.lock().unwrap().is_empty(), "not challenged under the class the copy no longer gives");
+    assert!(raised(&mut alerts, "alert").is_empty());
+    assert_eq!(resolved(&mut resolutions, "watch_quote_false").len(), 1, "its page ends");
+    // A start over that copy holds a kept suspect to it too: the first read after the start judges it again.
+    let file = KeptFile::in_dir(&dir);
+    file.save(&Kept { suspects: vec![judged(3, true)], ..Kept::default() }).unwrap();
+    let mut again = super::checker(&dir, true);
+    poll(&mut again, &fake, &[]).await;
+    let suspect = &again.suspects[0];
+    assert_eq!((suspect.class, suspect.progress.paged), (AssetClass::Equity, false), "judged again after the start");
+    assert!(fake.sent.lock().unwrap().is_empty());
+}

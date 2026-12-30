@@ -7,28 +7,25 @@
 //! source while one of its quotes is false, both checks finding it outside, and no challenge has taken it. Warning
 //! `watch_quote_challenge_refused` is raised for each market and source while the chain would refuse the watcher's
 //! challenge of one of its false quotes. Warning `watch_quote_rules_unread` is raised while the price vote's rule set
-//! has not read for `RULES_UNREAD_POLLS` polls in a row. Warning `watch_source_unchecked` is raised for each market and
-//! source the log names that the watcher does not record; once resolved, the source is kept for a day, and the first
-//! poll after a start logs its resolution again.
+//! has not read for `RULES_UNREAD_POLLS` polls in a row. Warning `watch_quotes_dropped` is raised for each market and
+//! source at every poll that lets quotes of it outside the record go unchecked past the suspects' caps. Warning
+//! `watch_source_unchecked`, for each market and source the log names that the watcher does not record, is the sweep's
+//! of the sources not recorded (`unchecked`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use alloy::primitives::{Address, U256};
-use engine_core::types::{MarketId, Millis};
+use engine_core::types::MarketId;
 use tracing::{error, info, warn};
 
 use crate::watch::quotes::check::{Progress, Suspect};
-use crate::watch::quotes::checker::Suspects;
+use crate::watch::quotes::checker::{MAX_PER_SOURCE, MAX_SUSPECTS, Suspects};
 
-/// How long a source the watcher does not record stays paged after its last unchecked quote.
-pub(crate) const UNRECORDED_QUIET_MS: Millis = 600_000;
-/// How long a source whose warning resolved is kept, so a start logs its resolution again.
-const RESOLVED_FOR_MS: Millis = 86_400_000;
 /// The polls in a row the price vote's rule set may go unread before the watcher warns.
 pub(crate) const RULES_UNREAD_POLLS: u32 = 3;
 
-/// A market and a source, which key the false quotes' alerts.
-type Key = (MarketId, String);
+/// A market and a source, which key the quote alerts.
+pub(crate) type Key = (MarketId, String);
 
 /// The suspects of one key an alert stands for: the earliest and latest seq, how many, and the latest.
 struct Span<'a> {
@@ -37,26 +34,18 @@ struct Span<'a> {
     latest: &'a Suspect,
 }
 
-/// A source the watcher does not record that a logged quote named: when one last did, by the watcher's clock, and
-/// when its warning resolved, none while it stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Unchecked {
-    pub last_ms: Millis,
-    pub resolved_ms: Option<Millis>,
-}
-
 /// The alerts the check holds open, and what it says in them.
 #[derive(Default)]
 pub(crate) struct Alerts {
     /// Whether the first poll took the alerts that may stand from an earlier run.
     started: bool,
-    /// Whether a poll has taken the sources not recorded since the start.
-    unrecorded_taken: bool,
     /// Whether a read of the rule set has succeeded since the start.
     rules_read: bool,
-    /// The keys `watch_quote_false` and `watch_quote_challenge_refused` stood for at the last poll.
+    /// The keys `watch_quote_false`, `watch_quote_challenge_refused` and `watch_quotes_dropped` stood for at the last
+    /// poll.
     paged: BTreeSet<Key>,
     refused: BTreeSet<Key>,
+    dropped: BTreeSet<Key>,
     /// The challenger's USDC and the bond at each key's last refusal this run, in USDC base units.
     refusals: BTreeMap<Key, (U256, U256)>,
     /// The polls in a row the rule set has not read.
@@ -73,7 +62,35 @@ impl Alerts {
                 |holds: fn(&Progress) -> bool| spans(suspects, holds).into_keys().chain(declared.iter().cloned());
             self.paged = kept(|progress| progress.paged).collect();
             self.refused = kept(|progress| progress.refused).collect();
+            self.dropped = declared;
         }
+    }
+
+    /// Raises `watch_quotes_dropped` for each market and source of `dropped`, with how many quotes of it outside the
+    /// record the poll let go unchecked past the suspects' caps, and resolves each the last poll raised that it does
+    /// not name.
+    pub(crate) fn dropped(&mut self, dropped: BTreeMap<Key, usize>) {
+        for ((market, source), count) in &dropped {
+            warn!(
+                alert = "watch_quotes_dropped",
+                market,
+                source,
+                "{count} quotes from {source} for market {market} that lie outside the watcher's record were let go \
+                 unchecked, past the most suspects kept, {MAX_PER_SOURCE} of a market and source and {MAX_SUSPECTS} in \
+                 all: a false quote among them is neither paged nor challenged"
+            );
+        }
+        let dropped: BTreeSet<Key> = dropped.into_keys().collect();
+        for (market, source) in self.dropped.difference(&dropped) {
+            info!(
+                alert_resolved = "watch_quotes_dropped",
+                market,
+                source,
+                "no quote from {source} for market {market} that lies outside the watcher's record is let go past the \
+                 most suspects kept"
+            );
+        }
+        self.dropped = dropped;
     }
 
     /// Marks `suspect` refused: the chain would refuse the watcher's challenge of it, its challenger holding `balance`
@@ -162,47 +179,6 @@ pub(crate) fn page(suspect: &mut Suspect) {
         suspect.tolerance_bps
     );
     suspect.progress.paged = true;
-}
-
-impl Alerts {
-    /// Warns of each source of `sources` the watcher does not record that a logged quote named in the last
-    /// `UNRECORDED_QUIET_MS` by `now`, and resolves those quiet longer; logs again, the first time after a start, the
-    /// resolution of each resolved since; and forgets those resolved a day before. Gives whether `sources` changed.
-    pub(crate) fn unrecorded(&mut self, sources: &mut BTreeMap<Key, Unchecked>, now: Millis) -> bool {
-        let first = !std::mem::replace(&mut self.unrecorded_taken, true);
-        let mut changed = false;
-        sources.retain(|(market, source), unchecked| match unchecked.resolved_ms {
-            None if now.saturating_sub(unchecked.last_ms) > UNRECORDED_QUIET_MS => {
-                info!(alert_resolved = "watch_source_unchecked", market, source, "no unchecked quote from the source");
-                unchecked.resolved_ms = Some(now);
-                changed = true;
-                true
-            }
-            None => {
-                warn!(
-                    alert = "watch_source_unchecked",
-                    market,
-                    source,
-                    "the log holds quotes from a source the watcher does not record, which it cannot check"
-                );
-                true
-            }
-            Some(resolved) if now.saturating_sub(resolved) > RESOLVED_FOR_MS => {
-                changed = true;
-                false
-            }
-            Some(_) => {
-                if first {
-                    info!(
-                        alert_resolved = "watch_source_unchecked",
-                        market, source, "no unchecked quote from the source"
-                    );
-                }
-                true
-            }
-        });
-        changed
-    }
 }
 
 /// The suspects whose progress `holds`, by market and source.

@@ -11,11 +11,12 @@
 //! 3. for `WATCH_HONEST_MINUTES` minutes (an hour by default) both stand-ins feed the truth while it moves, and the
 //!    watcher pages no false quote and opens no challenge, and its largest distance stays inside the tolerance;
 //! 4. the node's stand-in alone sends BTC-USD books 40 bps above the truth for a moment, standing in for a forged
-//!    quote, while the published trades keep the true price: the watcher finds the logged quote outside its record;
+//!    quote, while the published trades keep the true price, and the node logs one forged quote or more (the feed may
+//!    send a standing book again before the truth resumes): the watcher finds a logged forged quote outside its record;
 //!    the node then stops and the watcher restarts over a copy of its log, so its judge agrees the checkpoint that
-//!    holds the quote, in which alone the quote check challenges; it finds the quote outside the published trades
-//!    too, pages `watch_quote_false` for BTC-USD's Kraken quotes, and challenges it, bonded, on the price vote, naming
-//!    the quote and that checkpoint; nothing else is challenged;
+//!    holds the quotes, in which alone the quote check challenges; it finds a forged quote outside the published
+//!    trades too, pages `watch_quote_false` for BTC-USD's Kraken quotes naming a forged seq, and challenges it, bonded,
+//!    on the price vote, naming the quote and a checkpoint over it; nothing but forged quotes is challenged;
 //! 5. the stakers each find the quote outside, the vote upholds it, the checkpoint's epoch is struck and the signer
 //!    retired, and the watcher's bond returns to its credit; and the node's log replays to its roots.
 
@@ -203,12 +204,17 @@ async fn dev_scenario_a_watcher_challenges_a_false_quote_and_stakers_uphold_it()
     let forged: Vec<_> =
         kraken_quotes(&node.dir).into_iter().filter(|quote| quote.market == 1 && quote.mid > truth * 1.003).collect();
     let recent: Vec<_> = kraken_quotes(&node.dir).into_iter().filter(|quote| quote.market == 1).rev().take(8).collect();
-    assert_eq!(forged.len(), 1, "the node logged one forged quote, the truth being {truth}: {forged:?}, of {recent:?}");
-    let forged = forged.into_iter().next().expect("a forged quote");
-    println!("    the node logged BTC-USD at {} from Kraken at seq {}; the truth is {truth}", forged.mid, forged.seq);
-    let checkpoint = super::covering(&chain, &mut node, forged.seq).await;
-    wait_for("the watcher's record to find the forged quote outside", async {
-        while !kept(&data, ("quotes.json", "suspects"), &["seq"]).contains(&forged.seq) {
+    assert!(!forged.is_empty(), "the node logged a forged quote, the truth being {truth}: of {recent:?}");
+    let seqs: Vec<u64> = forged.iter().map(|quote| quote.seq).collect();
+    let last = forged.last().expect("a forged quote");
+    println!(
+        "    the node logged {} forged BTC-USD quotes from Kraken, at seqs {seqs:?}, the last at {}; the truth is {truth}",
+        forged.len(),
+        last.mid
+    );
+    let checkpoint = super::covering(&chain, &mut node, last.seq).await;
+    wait_for("the watcher's record to find a forged quote outside", async {
+        while !kept(&data, ("quotes.json", "suspects"), &["seq"]).iter().any(|seq| seqs.contains(seq)) {
             pump(&mut watcher).await;
             collect(&mut alerts, &mut seen);
             assert!(!feed.is_finished(), "the node's feed ended");
@@ -240,7 +246,8 @@ async fn dev_scenario_a_watcher_challenges_a_false_quote_and_stakers_uphold_it()
     })
     .await;
     // The publication margin is read on the chain's clock, which may be behind the node's.
-    let published = u64::try_from((forged.ts + 30_000 + 300_000) / 1_000).expect("a time");
+    let latest = forged.iter().map(|quote| quote.ts).max().expect("a forged quote");
+    let published = u64::try_from((latest + 30_000 + 300_000) / 1_000).expect("a time");
     if chain.latest_timestamp().await < published {
         chain.mine_at(published).await;
     }
@@ -256,24 +263,30 @@ async fn dev_scenario_a_watcher_challenges_a_false_quote_and_stakers_uphold_it()
     pump(&mut watcher).await;
     collect(&mut alerts, &mut seen);
     let ids = challenges(&chain, vote).await;
-    assert_eq!(ids.len(), 1, "only the forged quote is challenged");
+    // A checkpoint holds one challenge at a time; forged quotes in two checkpoints may each take one.
+    for id in &ids {
+        let opened = challenge_of(&chain, vote, *id).await;
+        assert!(seqs.contains(&opened.quote.seq), "only forged quotes are challenged: {:?}", opened.quote);
+    }
     let id = ids[0];
     let opened = challenge_of(&chain, vote, id).await;
     assert_eq!(opened.opening.challenger, challenger, "the watcher's account opened it");
-    assert_eq!(opened.opening.checkpointSeq, checkpoint, "in the checkpoint that holds the quote");
     let named = &opened.quote;
-    assert_eq!((named.seq, named.market, named.source.as_str()), (forged.seq, 1, "kraken"), "naming the quote");
-    assert_eq!(named.mid.parse::<f64>().expect("a mid"), forged.mid, "at the mid the log holds");
+    let quote = forged.iter().find(|quote| quote.seq == named.seq).expect("a forged quote");
+    let checkpoint = opened.opening.checkpointSeq;
+    assert!(checkpoint >= named.seq, "in a checkpoint over it");
+    assert_eq!((named.market, named.source.as_str()), (1, "kraken"), "naming the quote");
+    assert_eq!(named.mid.parse::<f64>().expect("a mid"), quote.mid, "at the mid the log holds");
     let pages: Vec<_> = seen.iter().filter(|alert| alert["alert"] == "watch_quote_false").collect();
-    assert_eq!(pages.len(), 1, "one page, raised at every poll: {pages:?}");
-    assert_eq!(
-        (pages[0]["market"].as_str(), pages[0]["source"].as_str()),
-        ("1", "kraken"),
-        "for BTC-USD's Kraken quotes"
-    );
-    assert!(pages[0]["message"].contains(&format!("at seq {},", forged.seq)), "naming the quote's seq: {pages:?}");
+    assert!(!pages.is_empty(), "the false quote paged");
+    for page in &pages {
+        assert_eq!((page["market"].as_str(), page["source"].as_str()), ("1", "kraken"), "for BTC-USD's Kraken quotes");
+        let names = |seq: &u64| page["message"].contains(&format!("at seq {seq},"));
+        assert!(seqs.iter().any(names), "naming a forged quote's seq: {page:?}");
+    }
     assert!(!seen.iter().any(|alert| alert["alert"] == "watch_quote_challenge_refused"), "the chain took it");
-    assert_eq!(metrics.challenges.get_or_create(&MarketLabel { market: 1 }).get(), 1, "counted");
+    let counted = metrics.challenges.get_or_create(&MarketLabel { market: 1 }).get();
+    assert_eq!(counted, ids.len() as u64, "each counted");
     assert_eq!(chain.view(contracts.holds, super::holdsAtCall { seq: checkpoint }).await, U256::from(1), "the hold");
     let resolved = std::iter::from_fn(|| resolutions.try_recv().ok()).any(|resolution| {
         (resolution["alert_resolved"].as_str(), resolution["market"].as_str()) == ("watch_quote_false", "1")
@@ -283,7 +296,7 @@ async fn dev_scenario_a_watcher_challenges_a_false_quote_and_stakers_uphold_it()
         "PASS: the node's quote of {} at seq {} lay outside the watcher's record and Kraken's published trades; the \
          watcher paged watch_quote_false and challenged it as challenge {id} in the checkpoint at {checkpoint}, which the \
          vault holds",
-        forged.mid, forged.seq
+        quote.mid, named.seq
     );
 
     // 5. The stakers each find the quote outside, and the vote upholds it.

@@ -95,7 +95,8 @@ fn a_copy_cut_back_below_the_read_takes_nothing_twice_and_finds_its_listings_aga
 
 /// The quotes logged after the start are taken at once while a scan reads the segments before it: one whose market
 /// only the scan's listings name waits for it and is then taken with that market's class, one whose market the read
-/// itself listed goes at once, and the listings go out in log order.
+/// itself listed goes at once, and the listings go out in log order. The check is told a market's class at a seq only
+/// once the scan has reported and the read has passed the seq, and only of the copy read.
 #[test]
 fn a_quote_of_a_market_listed_before_the_start_waits_for_the_scan_and_takes_its_class() {
     let dir = scratch_dir("watch-quotes-tail-scan").join("copy");
@@ -119,6 +120,8 @@ fn a_quote_of_a_market_listed_before_the_start_waits_for_the_scan_and_takes_its_
     let read = tail.read(&dir, u64::MAX).unwrap();
     assert_eq!(classed(&read), [(6, Some(AssetClass::Index))], "only the quote whose class the read knows goes");
     assert!(read.listings.is_empty(), "a listing went ahead of the scan's");
+    let generation = checked(&dir).unwrap().expect("a checked copy");
+    assert_eq!(tail.class_of(generation, BTC, 3), None, "the check is told no class while the scan runs");
 
     release.send(()).unwrap();
     tail.await_scan();
@@ -127,6 +130,12 @@ fn a_quote_of_a_market_listed_before_the_start_waits_for_the_scan_and_takes_its_
     assert_eq!(read.listings.iter().map(|spec| spec.id).collect::<Vec<_>>(), [BTC, EUR, US500]);
     write_segment(&dir, 7, &[prices(7, EUR, &[("massive", "1.1", TS, None)])]);
     assert_eq!(classed(&tail.read(&dir, u64::MAX).unwrap()), [(7, Some(AssetClass::Fx))], "the scan's class, at once");
+    assert_eq!(tail.class_of(generation, BTC, 3), Some(Some(AssetClass::Crypto)), "the scan's class, to the check");
+    assert_eq!(tail.class_of(generation, US500, 4), Some(None), "no listing at or before the seq");
+    assert_eq!(tail.class_of(generation, BTC, 8), None, "past the last command read");
+    check_afresh(&dir);
+    let fresh = checked(&dir).unwrap().expect("a checked copy");
+    assert_eq!(tail.class_of(fresh, BTC, 3), None, "a copy the read has not read");
 }
 
 /// Past the cap on the quotes that wait for the scan, the soonest due is let go with no class, and the rest wait.

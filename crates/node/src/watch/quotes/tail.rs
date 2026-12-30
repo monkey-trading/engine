@@ -5,7 +5,9 @@
 //! itself, and a scan of the segments before it on a thread of its own finds theirs (`scan`). So the quotes logged
 //! after the start are taken at once: one whose market's class only the scan can give waits until it reports, at most
 //! `MAX_WAITING` of them, and the scan's listings go out ahead of the read's. A copy checked afresh, set aside or cut
-//! back is read again from where it is then, its scan started again.
+//! back is read again from where it is then, its scan started again. The check reads from it the class a copy gives a
+//! market at a seq once the scan has reported and the read has passed the seq (`class_of`), so a suspect is held to the
+//! class the voters read in the copy that holds its quote.
 
 mod scan;
 
@@ -29,6 +31,8 @@ use crate::watch::quotes::waiting::{Pending, Waiting};
 
 /// The marker a `Prices` command's line holds: a line holding no marker this read takes is not parsed whole.
 const PRICES: &[u8] = b"\"type\":\"prices\"";
+/// The marker a command's line holds, by which a read finds the last command it took.
+const COMMAND: &[u8] = b"\"entry\":\"command\"";
 
 /// Each market's asset class, each from the seq of the applied listing that set it.
 type Classes = BTreeMap<MarketId, Vec<(u64, AssetClass)>>;
@@ -62,6 +66,8 @@ pub(crate) struct Tail {
     /// The place of the copy's end at the read's start, by segment and offset: quotes before it are not taken, since the
     /// record holds nothing that old.
     quotes_from: (u64, u64),
+    /// The seq of the last command the read took, past which it knows no listing.
+    through: Option<u64>,
     /// The classes the listings this read took set.
     classes: Classes,
     /// The scan of the segments before the read's first, until it reports.
@@ -140,7 +146,7 @@ impl Tail {
     fn reset(&mut self) -> Vec<Pending> {
         let let_go = self.waiting.take_due(|_| true).into_iter().map(|(logged, _)| (logged, None)).collect();
         (self.generation, self.segment, self.offset, self.quotes_from) = (None, 0, 0, (0, 0));
-        (self.scan, self.held, self.dropped) = (None, Vec::new(), 0);
+        (self.scan, self.held, self.dropped, self.through) = (None, Vec::new(), 0, None);
         self.classes.clear();
         self.before.clear();
         let_go
@@ -159,6 +165,7 @@ impl Tail {
             _ => return Ok(false),
         };
         let (mut left, quotes_from) = (budget, self.quotes_from);
+        let mut last_command = Vec::new();
         for (at, (first, path)) in segments.iter().enumerate().skip(start) {
             let from = if at == start && *first == self.segment { self.offset } else { 0 };
             let mut offset = from;
@@ -166,12 +173,22 @@ impl Tail {
                 let past_start = (*first, offset) >= quotes_from;
                 offset += line.len() as u64;
                 self.take(line, past_start, read)?;
+                if holds(line, COMMAND) {
+                    last_command.clear();
+                    last_command.extend_from_slice(line);
+                }
                 left = left.saturating_sub(line.len() as u64);
                 Ok(if left == 0 { ControlFlow::Break(()) } else { ControlFlow::Continue(()) })
             })?;
             (self.segment, self.offset) = (*first, end);
             if left == 0 {
                 break;
+            }
+        }
+        if !last_command.is_empty() {
+            let head: LineHead = serde_json::from_slice(&last_command).context("a line of the copy does not parse")?;
+            if let (true, Some(seq)) = (head.entry == "command", head.seq) {
+                self.through = Some(seq);
             }
         }
         Ok(true)
@@ -253,6 +270,14 @@ impl Tail {
     /// did.
     fn class_at(&self, market: MarketId, seq: u64) -> Option<AssetClass> {
         class_in(&self.classes, market, seq).or_else(|| class_in(&self.before, market, seq))
+    }
+
+    /// The asset class the checked copy marked as `generation` gives `market` at `seq`, as the voters read it, with
+    /// none inside when no listing at or before the seq gives the market one; none at all while the read cannot say:
+    /// it reads another copy, the scan of the segments before its first has not reported, or it has not passed the seq.
+    pub(crate) fn class_of(&self, generation: Generation, market: MarketId, seq: u64) -> Option<Option<AssetClass>> {
+        let passed = seq < self.quotes_from.0 || self.through.is_some_and(|through| through >= seq);
+        (self.generation == Some(generation) && self.scan.is_none() && passed).then(|| self.class_at(market, seq))
     }
 
     /// What the next scan waits on before it reads: nothing outside a test.

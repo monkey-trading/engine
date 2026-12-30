@@ -93,11 +93,12 @@ async fn a_connection_records_each_book_by_its_venue_time_and_one_without_a_key_
     assert!(recorder.running());
 }
 
-/// A venue whose book stands sends it once. The connection sends it again at each answered ping, stamped at the ping
-/// (`feeds::venue::standing`), and the record keeps it once in each later second, so a window that starts after the
-/// venue sent the book still holds it, though the record counts no book read before a window.
+/// A venue whose book stands sends it once. The connection sends it again at each answered ping, stamped at the ping,
+/// for `MAX_BOOK_SILENCE` (5 s) after it was read (`feeds::venue::standing`), and the record keeps it once in each later
+/// second, so a window that starts within that span after the venue sent the book still holds it, though the record
+/// counts no book read before a window.
 #[tokio::test]
-async fn a_quiet_venues_book_reaches_the_windows_after_it_was_read() {
+async fn a_quiet_venues_book_reaches_a_window_within_the_re_dating_span() {
     let (listener, url) = listen().await;
     let clock: Arc<dyn Clock> = Arc::new(crate::clock::SystemClock);
     let (record, markets) = (record(), dev_config().genesis.markets);

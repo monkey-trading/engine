@@ -116,7 +116,7 @@ async fn a_start_resolves_what_an_earlier_run_may_have_left_open_once() {
     // An earlier run resolved okx's warning a minute ago, and may have stopped before the router took the resolution.
     let resolved_at = Some(TS + 40_000 - 60_000);
     let okx = Unrecorded { market: BTC, source: "okx".into(), last_ms: TS - 600_000, resolved_ms: resolved_at };
-    KeptFile::in_dir(&dir).save(&Kept { suspects: Vec::new(), unrecorded: vec![okx] }).unwrap();
+    KeptFile::in_dir(&dir).save(&Kept { unrecorded: vec![okx], ..Kept::default() }).unwrap();
     let mut checker = checker(&dir, false);
     poll(&mut checker, &fake, &[]).await;
     let ended: Vec<(String, String)> = std::iter::from_fn(|| resolutions.try_recv().ok())
@@ -129,6 +129,7 @@ async fn a_start_resolves_what_an_earlier_run_may_have_left_open_once() {
         ("watch_quote_rules_unread", VOTE.to_string()),
         ("watch_quote_false", "coinbase".to_owned()),
         ("watch_quote_challenge_refused", "coinbase".to_owned()),
+        ("watch_quotes_dropped", "coinbase".to_owned()),
         ("watch_source_unchecked", "okx".to_owned()),
     ]
     .map(|(name, named)| (name.to_owned(), named));
@@ -158,4 +159,26 @@ async fn a_rule_set_that_moves_a_paged_quotes_window_withdraws_its_page_until_bo
     assert_eq!((progress.paged, progress.refused, &progress.history), (false, false, &None), "its verdicts withdrawn");
     assert!(raised(&mut alerts, "alert").is_empty(), "not paged under rule set 2 before its checks find it false");
     assert_eq!(resolved(&mut resolutions, "watch_quote_false").len(), 1, "the page ends");
+}
+
+#[tokio::test]
+async fn a_refused_quote_waiting_behind_a_busy_checkpoint_is_no_longer_refused() {
+    let (_guard, mut alerts, mut resolutions) = capture_alerts_and_resolutions();
+    let dir = data_dir("watch-quotes-refusal-waits");
+    let fake = Fake::holding(&[5]);
+    *fake.refuses.lock().unwrap() = true;
+    let mut checker = checker(&dir, true);
+    checker.suspects.push(judged(3, true));
+    poll(&mut checker, &fake, &[5]).await;
+    assert!(checker.suspects[0].progress.refused);
+    assert!(raised(&mut alerts, "alert").contains(&"watch_quote_challenge_refused".to_owned()));
+    // Another account has challenged a quote of the same checkpoint, so the refused one waits behind it.
+    let taken = Progress { taken_since: Some(NOW), covered: Some(id(5)), ..judged(4, false).progress };
+    let other = Suspect { progress: taken, ..judged(4, false) };
+    fake.open_of(&other);
+    checker.suspects.push(other);
+    poll(&mut checker, &fake, &[]).await;
+    assert!(!checker.suspects[0].progress.refused, "no refusal read at this poll");
+    assert!(fake.sent.lock().unwrap().is_empty(), "nothing sent while the checkpoint is busy");
+    assert_eq!(resolved(&mut resolutions, "watch_quote_challenge_refused").len(), 1, "its warning ends");
 }

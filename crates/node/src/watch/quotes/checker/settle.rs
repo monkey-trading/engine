@@ -10,6 +10,7 @@
 
 use std::collections::BTreeSet;
 
+use engine_core::types::AssetClass;
 use tracing::{info, warn};
 
 use crate::custody::BlockRef;
@@ -50,6 +51,8 @@ pub(super) struct Round {
     pub sent: u64,
     /// The challenge prepared, by its quote and its checkpoint's seq, which goes out once every suspect is back.
     pub ready: Option<(Quoted, u64)>,
+    /// The current rule set, every suspect's own once its step has moved it onto it.
+    pub rules: Rules,
 }
 
 impl Checker {
@@ -68,11 +71,12 @@ impl Checker {
     ) -> anyhow::Result<Option<Checkpoints>> {
         let Some(store) = self.store else { return Ok(None) };
         let checkpoints = Checkpoints::at(observed.0, observed.1, store);
-        let mut round = Round { observed, checkpoints, busy: BTreeSet::new(), tried: false, sent: 0, ready: None };
+        let (busy, ready) = (BTreeSet::new(), None);
+        let mut round = Round { observed, checkpoints, busy, tried: false, sent: 0, ready, rules: rules.clone() };
         // Each suspect keeps its place. Only one whose step kept it goes on to its challenge; one whose step failed waits
         // for the next poll.
         let suspects = self.suspects.take();
-        let before: Vec<(Progress, u64)> = suspects.iter().map(|s| (s.progress.clone(), s.rules_version)).collect();
+        let before: Vec<Judging> = suspects.iter().map(judging).collect();
         let (mut kept, mut stepped, mut going, mut places) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for (place, mut suspect) in suspects.into_iter().enumerate() {
             match self.before_history(chain, (rules, judged), &mut round, &mut suspect).await {
@@ -88,7 +92,7 @@ impl Checker {
         let steps = self.histories(&mut going, observed.1).await;
         for ((place, mut suspect), step) in places.into_iter().zip(going).zip(steps) {
             let fate = match step {
-                None => self.after_history(&mut suspect),
+                None => self.after_history(&mut suspect, rules),
                 Some(fate) => fate,
             };
             match fate {
@@ -101,9 +105,7 @@ impl Checker {
             let fate = self.challenge(chain, &mut round, &mut suspect).await;
             kept.extend(settled(suspect, fate).map(|suspect| (place, suspect)));
         }
-        let changed = |(place, suspect): &(usize, Suspect)| {
-            (&suspect.progress, suspect.rules_version) != (&before[*place].0, before[*place].1)
-        };
+        let changed = |(place, suspect): &(usize, Suspect)| judging(suspect) != before[*place];
         self.dirty |= kept.len() != before.len() || kept.iter().any(changed);
         self.suspects.restore(kept.into_iter().map(|(_, suspect)| suspect));
         if let Some(ready) = round.ready.take() {
@@ -159,14 +161,14 @@ impl Checker {
     /// unless a challenge has taken it, and paged once the copy, read again, holds it.
     /// Error cases:
     /// - the copy cannot be read
-    fn after_history(&mut self, suspect: &mut Suspect) -> anyhow::Result<Fate> {
+    fn after_history(&mut self, suspect: &mut Suspect, rules: &Rules) -> anyhow::Result<Fate> {
         if suspect.progress.taken_since.is_some() || suspect.progress.landed.is_some() {
             return Ok(Fate::Keep);
         }
-        match self.copied(suspect, !suspect.progress.paged)? {
-            Copied::Other => return Ok(Fate::End(other_command(suspect))),
+        match self.copied(suspect, !suspect.progress.paged, rules)? {
+            Copied::Gone(how) => return Ok(Fate::End(how)),
             Copied::Holds if !suspect.progress.paged => alerts::page(suspect),
-            Copied::Holds | Copied::Waits => {}
+            Copied::Holds | Copied::Waits | Copied::Reclassed => {}
         }
         Ok(Fate::Keep)
     }
@@ -218,6 +220,12 @@ impl Checker {
                 } else {
                     Fate::Keep
                 }))
+            }
+            // The challenge the watcher sent may be among the ids not yet looked through.
+            Challenged::Searching(last) => {
+                suspect.progress.challenges_before = Some(last);
+                round.busy.insert(posting.seq);
+                Ok(Some(Fate::Keep))
             }
             Challenged::No => {
                 if let Some(landed) = suspect.progress.landed.take() {
@@ -292,9 +300,12 @@ async fn cover(
     Ok(posting)
 }
 
-/// Why a suspect the checked copy no longer holds is let go.
-pub(super) fn other_command(suspect: &Suspect) -> String {
-    format!("the checked copy's command {} holds no such quote", suspect.seq)
+/// What a suspect's step may change that the kept file holds: its progress, its rule set, its class and its tolerance.
+type Judging = (Progress, u64, AssetClass, u16);
+
+/// `suspect`'s `Judging`.
+fn judging(suspect: &Suspect) -> Judging {
+    (suspect.progress.clone(), suspect.rules_version, suspect.class, suspect.tolerance_bps)
 }
 
 /// Marks `suspect` challenged, decided or its challenge ended in the checkpoint at `checkpoint`, by the challenge of id

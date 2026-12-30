@@ -1,7 +1,7 @@
-//! The quote check's work at each poll, apart from the connections that fill its record and the read of the copy that
-//! finds its quotes: each quote waits until its window has closed (`waiting`), the first check compares it with the
-//! record, and each quote outside is followed until it settles (`settle`), in a checkpoint the watcher's judge agreed
-//! (`judged`). The current rule set comes from `PriceVote`, which must judge the vault's own checkpoints, and a poll that
+//! The quote check's work at each poll, apart from the connections that fill its record: the read of the copy finds
+//! its quotes and the classes its listings give (`tail`), each quote waits until its window has closed (`waiting`),
+//! the first check compares it with the record, and each quote outside is followed until it settles (`settle`), in a
+//! checkpoint the watcher's judge agreed (`judged`); a quote it cannot check is counted within bounds (`unchecked`). The current rule set comes from `PriceVote`, which must judge the vault's own checkpoints, and a poll that
 //! cannot read it checks and challenges nothing; what the check keeps between runs is in `quotes.json` (`state`).
 
 mod copied;
@@ -9,16 +9,17 @@ mod history;
 mod send;
 mod settle;
 mod suspects;
-pub(crate) use crate::watch::quotes::checker::suspects::Suspects;
-use crate::watch::quotes::checker::suspects::{Added, MAX_PER_SOURCE, MAX_SUSPECTS, Quoted};
+use crate::watch::quotes::checker::suspects::{Added, Quoted};
+pub(crate) use crate::watch::quotes::checker::suspects::{MAX_PER_SOURCE, MAX_SUSPECTS, Suspects};
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use alloy::primitives::Address;
 use anyhow::ensure;
-use engine_core::types::{AccountId, MarketId, Millis};
+use engine_core::market::MarketSpec;
+use engine_core::types::{AccountId, AssetClass, MarketId, Millis};
 use tracing::{debug, info, warn};
 
 use crate::clock::Clock;
@@ -30,14 +31,15 @@ use crate::vote::copy::Generation;
 use crate::vote::sources::Sources;
 use crate::watch::availability::chain::AvailabilityChain;
 use crate::watch::prove::account::Account;
-use crate::watch::quotes::alerts::{Alerts, Unchecked};
+use crate::watch::quotes::alerts::{Alerts, Key};
 use crate::watch::quotes::challenge;
 use crate::watch::quotes::challenge::Posting;
 use crate::watch::quotes::check::{self, First, Rules};
 use crate::watch::quotes::judged::Judged;
 use crate::watch::quotes::record::Record;
-use crate::watch::quotes::state::{Kept, KeptFile, Unrecorded};
-use crate::watch::quotes::tail::Logged;
+use crate::watch::quotes::state::{Kept, KeptFile};
+use crate::watch::quotes::tail::{Logged, Tail};
+use crate::watch::quotes::unchecked::Unrecorded;
 use crate::watch::quotes::waiting::{Pending, Waiting};
 
 /// How long past a quote's window the watcher waits for its connections' books before it checks the quote.
@@ -58,8 +60,9 @@ pub(crate) struct Parts {
 /// The check's state.
 pub(crate) struct Checker {
     vote: Address,
-    /// The watcher's checked copy of the log.
+    /// The watcher's checked copy of the log, and the read of it.
     copy: PathBuf,
+    tail: Tail,
     venues: VenuesSection,
     /// The connections' quotes come into the record on the recording sequencer's task while the poll reads it here, so
     /// the two share it behind a lock, each holding it for one quote at a time.
@@ -79,8 +82,10 @@ pub(crate) struct Checker {
     kept: KeptFile,
     /// Whether the suspects or the sources not recorded changed since the kept file was last written.
     dirty: bool,
-    /// Each source the watcher does not record that a logged quote named, by market, with when it last did.
-    unrecorded: BTreeMap<(MarketId, String), Unchecked>,
+    /// The sources the watcher does not record that logged quotes named.
+    unrecorded: Unrecorded,
+    /// How many quotes outside the record the poll let go past the suspects' caps, by market and source.
+    dropped: BTreeMap<Key, usize>,
     /// The largest distance checked so far, by market.
     largest: BTreeMap<MarketId, i64>,
 }
@@ -91,17 +96,11 @@ impl Checker {
     /// - the kept file cannot be read or does not parse
     pub(crate) fn open(parts: Parts) -> anyhow::Result<Self> {
         let saved = parts.kept.load()?;
-        let unrecorded = saved
-            .unrecorded
-            .iter()
-            .map(|source| {
-                let unchecked = Unchecked { last_ms: source.last_ms, resolved_ms: source.resolved_ms };
-                ((source.market, source.source.clone()), unchecked)
-            })
-            .collect();
+        let unrecorded = Unrecorded::of(&saved.unrecorded, saved.unrecorded_other);
         Ok(Self {
             vote: parts.vote,
             copy: parts.copy,
+            tail: Tail::default(),
             venues: parts.venues,
             record: parts.record,
             sources: parts.sources,
@@ -116,13 +115,32 @@ impl Checker {
             kept: parts.kept,
             dirty: false,
             unrecorded,
+            dropped: BTreeMap::new(),
             largest: BTreeMap::new(),
         })
     }
 
     /// The watcher's checked copy of the log.
-    pub(crate) fn copy(&self) -> &Path {
+    #[cfg(test)]
+    pub(crate) fn copy(&self) -> &std::path::Path {
         &self.copy
+    }
+
+    /// Reads the checked copy on from where the last read stopped, within `budget` bytes, and takes its quotes to wait
+    /// for their windows; gives the listings it applied, which the record's connections follow.
+    /// Error cases:
+    /// - the copy cannot be read, a line does not parse, or the scan of its listings failed
+    pub(crate) fn read(&mut self, budget: u64) -> anyhow::Result<Vec<MarketSpec>> {
+        let read = self.tail.read(&self.copy, budget)?;
+        self.queue(read.quotes);
+        Ok(read.listings)
+    }
+
+    /// Reads the checked copy on for its listings alone, as the watcher's read does before each poll; a test queues the
+    /// quotes it checks itself.
+    #[cfg(test)]
+    pub(crate) fn read_listings(&mut self) {
+        self.tail.read(&self.copy, u64::MAX).expect("the copy reads");
     }
 
     /// Counts in `metrics` from now on: the registry the watcher serves.
@@ -194,7 +212,8 @@ impl Checker {
         };
         judged.prune(read.as_ref(), observed.1, holds);
         self.alerts.assert(&self.suspects);
-        self.dirty |= self.alerts.unrecorded(&mut self.unrecorded, self.clock.now_ms());
+        self.alerts.dropped(std::mem::take(&mut self.dropped));
+        self.dirty |= self.unrecorded.sweep(self.clock.now_ms());
         self.save()
     }
 
@@ -238,57 +257,68 @@ impl Checker {
         let now = self.clock.now_ms();
         let due = self.waiting.take_due(|ts| now >= rules.window(ts).to.saturating_add(SETTLE_MS));
         let record = self.record.clone();
-        let mut let_go = 0_usize;
         for (logged, class) in due {
             let first = check::first(&record.lock().expect("the record's lock"), &logged, class, rules, found_at);
-            let_go += usize::from(self.count(&logged, first, now));
-        }
-        if let_go > 0 {
-            warn!(
-                "{let_go} logged quotes outside the watcher's record were let go unchecked: the most suspects kept \
-                 are {MAX_PER_SOURCE} of a market and source and {MAX_SUSPECTS} in all"
-            );
+            self.count(&logged, class, first, now);
         }
     }
 
-    /// Counts what the first check of `logged` found at `now`, and keeps a suspect not already kept; gives whether a
-    /// suspect was let go, past the cap, and counted unchecked.
-    fn count(&mut self, logged: &Logged, first: First, now: Millis) -> bool {
+    /// Counts what the first check of `logged`, its market's class `class`, found at `now`, and keeps a suspect not
+    /// already kept, past a cap in the place of one nearer the record's edge; the quote let go past a cap is counted
+    /// unchecked and dropped.
+    fn count(&mut self, logged: &Logged, class: Option<AssetClass>, first: First, now: Millis) {
         let difference = match first {
             First::Unrecorded => {
-                self.unchecked(logged);
-                let key = (logged.market, logged.quote.source.clone());
-                self.unrecorded.insert(key, Unchecked { last_ms: now, resolved_ms: None });
+                let market = logged.market;
+                let known = class.is_some() || self.record.lock().expect("the record's lock").declares(market);
+                let label = self.unrecorded.note((market, &logged.quote.source), known, now);
+                self.metrics.unchecked.get_or_create(&label).inc();
                 self.dirty = true;
-                return false;
+                return;
             }
             First::NoBook | First::NoClass => {
                 debug!(seq = logged.seq, market = logged.market, source = logged.quote.source, "unchecked: {first:?}");
                 self.unchecked(logged);
-                return false;
+                return;
             }
             First::Inside { difference_bps } => difference_bps,
             First::Outside { difference_bps, suspect } => {
                 let (seq, market, source, mid) =
                     (suspect.seq, suspect.market, suspect.source.clone(), suspect.mid.clone());
                 let record = suspect.record.clone();
-                match self.suspects.add(*suspect) {
-                    Added::New => {
-                        self.dirty = true;
-                        info!(
-                            seq,
-                            market,
-                            source,
-                            mid,
-                            record = ?record,
-                            "a logged quote lies outside the watcher's own record of its source: it is checked on the \
-                             source's published history once that is published"
-                        );
-                    }
-                    Added::Known => {}
+                let displaced = match self.suspects.add(*suspect) {
+                    Added::Known => None,
                     Added::Full => {
                         self.unchecked(logged);
-                        return true;
+                        *self.dropped.entry((logged.market, logged.quote.source.clone())).or_default() += 1;
+                        return;
+                    }
+                    Added::New => Some(None),
+                    Added::Displaced(nearer) => Some(Some(nearer)),
+                };
+                if let Some(displaced) = displaced {
+                    self.dirty = true;
+                    info!(
+                        seq,
+                        market,
+                        source,
+                        mid,
+                        record = ?record,
+                        "a logged quote lies outside the watcher's own record of its source: it is checked on the \
+                         source's published history once that is published"
+                    );
+                    if let Some(nearer) = displaced {
+                        info!(
+                            seq = nearer.seq,
+                            market = nearer.market,
+                            source = nearer.source,
+                            "a quote nearer the watcher's record gives up its place among the suspects kept to one \
+                             further outside, and is let go unchecked"
+                        );
+                        let key = (nearer.market, nearer.source.clone());
+                        let label = self.unrecorded.label((key.0, &key.1), true);
+                        self.metrics.unchecked.get_or_create(&label).inc();
+                        *self.dropped.entry(key).or_default() += 1;
                     }
                 }
                 difference_bps
@@ -296,7 +326,7 @@ impl Checker {
         };
         let market = MarketLabel { market: logged.market };
         self.metrics.checked.get_or_create(&market).inc();
-        let Some(distance) = difference.map(i64::saturating_abs) else { return false };
+        let Some(distance) = difference.map(i64::saturating_abs) else { return };
         #[expect(clippy::cast_precision_loss, reason = "a distance in basis points, far inside f64's integers")]
         self.metrics.difference_bps.get_or_create(&market).observe(distance as f64);
         let largest = self.largest.entry(logged.market).or_default();
@@ -304,13 +334,13 @@ impl Checker {
             *largest = distance;
             self.metrics.largest_difference_bps.get_or_create(&market).set(distance);
         }
-        false
     }
 
-    /// Counts `logged` unchecked.
+    /// Counts `logged` unchecked, under its market and source where those are bounded, else `other` (`unchecked`).
     fn unchecked(&self, logged: &Logged) {
-        let source = SourceLabel { market: logged.market, source: logged.quote.source.clone() };
-        self.metrics.unchecked.get_or_create(&source).inc();
+        let recorded = self.record.lock().expect("the record's lock").records(&check::key_of(logged));
+        let label: SourceLabel = self.unrecorded.label((logged.market, &logged.quote.source), recorded);
+        self.metrics.unchecked.get_or_create(&label).inc();
     }
 
     /// Keeps the suspects and the sources not recorded, when they changed since the file was last written.
@@ -320,18 +350,8 @@ impl Checker {
         if !self.dirty {
             return Ok(());
         }
-        let unrecorded = self.unrecorded.iter();
-        let kept = Kept {
-            suspects: self.suspects.listed(),
-            unrecorded: unrecorded
-                .map(|((market, source), unchecked)| Unrecorded {
-                    market: *market,
-                    source: source.clone(),
-                    last_ms: unchecked.last_ms,
-                    resolved_ms: unchecked.resolved_ms,
-                })
-                .collect(),
-        };
+        let (unrecorded, unrecorded_other) = self.unrecorded.kept();
+        let kept = Kept { suspects: self.suspects.listed(), unrecorded, unrecorded_other };
         self.kept.save(&kept)?;
         self.dirty = false;
         Ok(())

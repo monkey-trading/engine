@@ -23,6 +23,12 @@ const MAX_LIMIT: u64 = 32_000_000;
 #[derive(Debug)]
 pub(crate) struct Reverted(pub B256);
 
+/// A transaction whose broadcast every provider refused or did not answer, the context of a `Failed::Unsent`: a
+/// provider that did not answer may have taken it, so a caller that must not send it twice tells it from a refusal
+/// before the broadcast.
+#[derive(Debug)]
+pub(crate) struct Unbroadcast(pub B256);
+
 /// Why a call failed: before its transaction went out, which takes no nonce, or after, which takes the nonce it was
 /// signed at whether it reverted or has not landed yet.
 #[derive(Debug)]
@@ -38,6 +44,12 @@ impl std::fmt::Display for Reverted {
 }
 
 impl std::error::Error for Reverted {}
+
+impl std::fmt::Display for Unbroadcast {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "broadcasting transaction {}", self.0)
+    }
+}
 
 impl Failed {
     /// The error, whichever side of the send it came from.
@@ -83,7 +95,7 @@ pub(crate) async fn call_counted(
     let (price, priority) = chain.fees().await.map_err(Failed::Unsent)?;
     let limit = gas.saturating_add(gas / 4).min(MAX_LIMIT);
     let sent = account.sign(nonce, Gas::at(price, priority, limit), to, input);
-    chain.send(&sent.raw).await.map_err(Failed::Unsent)?;
+    chain.send(&sent.raw).await.map_err(|e| Failed::Unsent(e.context(Unbroadcast(sent.hash))))?;
     let until = tokio::time::Instant::now() + wait;
     loop {
         match chain.landed(sent.hash).await.map_err(Failed::Sent)? {
