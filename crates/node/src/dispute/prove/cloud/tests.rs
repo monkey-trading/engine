@@ -383,3 +383,17 @@ async fn a_moved_limit_holds_until_it_passes() {
     tokio::time::sleep(Duration::from_secs(598)).await;
     assert!(waiting.is_finished(), "the moved limit passes");
 }
+
+/// The sweep checks each listed instance's prefix itself, so another side's instance that the list returns despite its
+/// filter is left alone.
+#[tokio::test]
+async fn the_sweep_leaves_another_sides_instance_that_the_list_returns() {
+    let Cloudy { stand_in, cloud, dir, .. } = cloudy("cloud-prover-sweep-label", |_| Runner::Idle).await;
+    stand_in.leave_instance("zone-a", "watcher-0123456789abcdef", "watcher", "00000000");
+    stand_in.leave_instance("zone-a", "engine-prover-left-by-an-earlier-run", PREFIX, "00000000");
+    stand_in.ignore_filter();
+    let api = cloud.inner.api.as_ref().unwrap();
+    assert_eq!(cloud.sweep_once(api).await.unwrap(), 1, "the side's own earlier instance");
+    assert_eq!(stand_in.instances(), ["watcher-0123456789abcdef"], "another side's instance is left alone");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

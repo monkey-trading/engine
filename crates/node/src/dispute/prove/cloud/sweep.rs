@@ -49,7 +49,8 @@ impl Cloud {
         let owned = lock(&inner.owned).clone();
         let (mut deleted, mut failures) = (0, Vec::new());
         for instance in &listed {
-            if instance.run == inner.run && owned.contains(&instance.name) {
+            // Only the cloud applies the list's filter, so an instance of another side's prefix is passed over here too.
+            if instance.prefix != inner.prefix || (instance.run == inner.run && owned.contains(&instance.name)) {
                 continue;
             }
             match api.delete(&instance.zone, &instance.name).await {
