@@ -45,29 +45,57 @@ contract AvailabilityChallengeTest is AvailabilityTest {
 
     function test_aChallengeNeedsACheckpointTheVaultHoldsInsideItsWindow() public {
         _post(30);
+        uint256 bond = _bond();
         vm.prank(challenger);
         vm.expectRevert(abi.encodeWithSelector(Availability.NotChallengeable.selector, uint64(31)));
-        availability.challenge(31, 0);
+        availability.challenge(31, 0, bond);
         vm.warp(block.timestamp + CHALLENGE_WINDOW);
         vm.prank(challenger);
         vm.expectRevert(abi.encodeWithSelector(Availability.NotChallengeable.selector, uint64(30)));
-        availability.challenge(30, 0);
+        availability.challenge(30, 0, bond);
     }
 
     function test_oneChallengeOfARangeIsOpenAtATimeAndAPublishedRangeIsNeverChallengedAgain() public {
         _post(30);
         uint256 id = _challenge(30, 1);
+        uint256 bond = _bond();
         vm.prank(challenger);
         vm.expectRevert(abi.encodeWithSelector(Availability.AlreadyChallenged.selector, id));
-        availability.challenge(30, 1);
+        availability.challenge(30, 1, bond);
         // Another range of the same checkpoint is another subject.
         uint256 other = _challenge(30, 2);
         assertEq(holds.holdsAt(30), 2);
         _answer(id, 30, 1);
+        bond = _bond();
         vm.prank(challenger);
         vm.expectRevert(abi.encodeWithSelector(Availability.RangePublished.selector, uint64(30), uint32(1)));
-        availability.challenge(30, 1);
+        availability.challenge(30, 1, bond);
         assertEq(other, id + 1);
+    }
+
+    /// @notice A challenger reads the availability bond. An earlier challenge's range is then published, and that
+    /// challenge is lost. The loss doubles the bond before the challenger's challenge lands. The contract rejects the
+    /// challenge, though the challenger's allowance covers the doubled bond. The challenger keeps its USDC. A challenge
+    /// with a maximum above the doubled bond opens, and pays the doubled bond alone.
+    function test_aChallengeIsRejectedWhenTheBondRoseAboveItsChallengersMaximum() public {
+        _post(30);
+        uint256 lost = _challenge(30, 1);
+        uint256 bond = _bond();
+        assertEq(bond, BOND);
+        _answer(lost, 30, 1);
+        assertEq(usdc.allowance(challenger, address(availability)), type(uint256).max);
+        uint256 balance = usdc.balanceOf(challenger);
+        vm.prank(challenger);
+        vm.expectRevert(abi.encodeWithSelector(Availability.BondAboveMax.selector, 2 * BOND, BOND));
+        availability.challenge(30, 2, bond);
+        assertEq(usdc.balanceOf(challenger), balance, "the challenger keeps its USDC");
+        assertEq(availability.challengeCount(), 1, "nothing opened");
+        assertEq(availability.openChallenge(_subject(30, 2)), 0);
+        assertEq(holds.holdsAt(30), 0, "nothing held");
+        vm.prank(challenger);
+        availability.challenge(30, 2, 4 * BOND);
+        assertEq(usdc.balanceOf(challenger), balance - 2 * BOND, "it pays the bond, not the most it named");
+        assertEq(holds.holdsAt(30), 1);
     }
 
     // ── Holds ──

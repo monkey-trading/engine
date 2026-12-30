@@ -45,9 +45,10 @@ contract ReplayDisputeExtension is ReplayDisputeState {
     /// of the lists. A command whose publication Availability already holds is read at once; otherwise the caller posts
     /// the availability bond in force as a deposit, approving this contract for it first, and every clock of the game
     /// waits for the publication.
+    /// @param maxDeposit The most that the caller pays as the deposit, in USDC base units.
     /// @dev Reverts unless a side asks between the defender's I and proving, not past its move's due time and not
-    /// asked already.
-    function request(uint256 game) external delegated {
+    /// asked already. Reverts `BondAboveMax` when the deposit it would take is above `maxDeposit`.
+    function request(uint256 game, uint256 maxDeposit) external delegated {
         Game storage g = _playing(game);
         if (g.stage != Stage.Steps && g.stage != Stage.Lists) revert WrongStage(game, g.stage);
         if (msg.sender != g.defender && msg.sender != challenges[game / SLOTS].challenger) revert NotYourMove(game);
@@ -67,6 +68,7 @@ contract ReplayDisputeExtension is ReplayDisputeState {
         }
         if (verdict == Availability.Verdict.Matched) return;
         uint256 deposit = escrow.bondOf(BondEscrow.Kind.Availability);
+        if (deposit > maxDeposit) revert BondAboveMax(deposit, maxDeposit);
         usdc.safeTransferFrom(msg.sender, address(this), deposit);
         (g.request, g.requester, g.deposit, g.suspended) = (id, msg.sender, deposit, true);
         g.remaining = g.due - uint64(block.timestamp);

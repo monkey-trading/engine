@@ -164,9 +164,10 @@ contract ReplayDisputeMemberTest is LivenessTest {
         (uint8 v, bytes32 r, bytes32 s_) = vm.sign(_signerKey(), checkpointDigestOf(address(vault), c));
         store.postCheckpoint(c, abi.encodePacked(r, s_, v), UNCHECKED_PQ);
         CheckpointStore.Stored memory record = store.checkpointAt(SEQ);
+        uint256 bond = escrow.bondOf(BondEscrow.Kind.Replay);
         vm.prank(from);
         id = game.challenge(
-            SEQ, record.epoch, record.postedAt, ReplayDisputeState.Claim(keccak256("another root"), c.prefix)
+            SEQ, record.epoch, record.postedAt, ReplayDisputeState.Claim(keccak256("another root"), c.prefix), bond
         );
     }
 }

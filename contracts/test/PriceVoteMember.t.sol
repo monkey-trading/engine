@@ -293,8 +293,9 @@ contract PriceVoteMemberTest is LivenessTest {
     function _challenge() internal returns (uint256 id) {
         ARB.setBlockNumber(ARB.arbBlockNumber() + 1);
         PriceVote.Quote memory quote = PriceVote.Quote(20, 1, "coinbase", "97012.25", uint64(block.timestamp), "");
+        (uint256 rules, uint256 bond) = (priceVote.rulesVersion(), escrow.bondOf(BondEscrow.Kind.Price));
         vm.prank(challenger);
-        id = priceVote.challenge(20, quote);
+        id = priceVote.challenge(20, quote, rules, bond);
     }
 
     function _commit(uint256 id, address account, PriceVote.Answer answer) internal {

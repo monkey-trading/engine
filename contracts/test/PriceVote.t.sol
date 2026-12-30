@@ -79,13 +79,14 @@ contract PriceVoteChallengeTest is PriceVoteTest {
     function test_aChallengeNeedsACheckpointTheVaultHoldsInsideItsWindow() public {
         _post(10);
         PriceVote.Quote memory quote = _quote(5);
+        (uint256 rules, uint256 bond) = _current();
         vm.prank(challenger);
         vm.expectRevert(abi.encodeWithSelector(PriceVote.NotChallengeable.selector, uint64(11)));
-        priceVote.challenge(11, quote);
+        priceVote.challenge(11, quote, rules, bond);
         vm.warp(block.timestamp + CHALLENGE_WINDOW);
         vm.prank(challenger);
         vm.expectRevert(abi.encodeWithSelector(PriceVote.NotChallengeable.selector, uint64(10)));
-        priceVote.challenge(10, quote);
+        priceVote.challenge(10, quote, rules, bond);
     }
 
     /// @notice The quote's command lies in the checkpoint's own range: after its parent, up to its own seq; with no
@@ -131,9 +132,10 @@ contract PriceVoteChallengeTest is PriceVoteTest {
         _post(10);
         PriceVote.Quote memory quote = _quote(5);
         uint256 id = _challenge(10, quote);
+        (uint256 rules, uint256 bond) = _current();
         vm.prank(challenger);
         vm.expectRevert(abi.encodeWithSelector(PriceVote.AlreadyChallenged.selector, id));
-        priceVote.challenge(10, quote);
+        priceVote.challenge(10, quote, rules, bond);
         quote.mid = "1";
         assertEq(_challenge(10, quote), id + 1);
         quote.ts = 1;
@@ -189,9 +191,10 @@ contract PriceVoteChallengeTest is PriceVoteTest {
         bytes32 subject = priceVote.challengeOf(id).subject;
         assertTrue(priceVote.decided(subject));
         assertEq(priceVote.openChallenge(subject), 0);
+        (uint256 rules, uint256 bond) = _current();
         vm.prank(challenger);
         vm.expectRevert(abi.encodeWithSelector(PriceVote.AlreadyDecided.selector, subject));
-        priceVote.challenge(10, quote);
+        priceVote.challenge(10, quote, rules, bond);
     }
 
     /// @notice A quote decided under one signer epoch blocks nothing in a history posted under a later epoch after a
@@ -224,9 +227,37 @@ contract PriceVoteChallengeTest is PriceVoteTest {
     function test_aChallengeNeedsTheVaultToNameARegistry() public {
         (PriceVote bare, uint64 seq) = _bareStack();
         PriceVote.Quote memory quote = _quote(seq);
+        uint256 rules = bare.rulesVersion();
         vm.prank(challenger);
         vm.expectRevert(PriceVote.NoRegistry.selector);
-        bare.challenge(seq, quote);
+        bare.challenge(seq, quote, rules, PRICE_BOND);
+    }
+
+    /// @notice Stakers vote to reject an earlier challenge, and the challenger then reads the price bond. The
+    /// resolution of the earlier challenge lands next. That challenge's loss doubles the price bond. The challenger's
+    /// challenge lands after that. The contract rejects the challenge, though the challenger's allowance covers the
+    /// doubled bond. The challenger keeps its USDC. A challenge with a maximum above the doubled bond opens, and pays
+    /// the doubled bond alone.
+    function test_aChallengeIsRejectedWhenTheBondRoseAboveItsChallengersMaximum() public {
+        uint256 lost = _postAndChallenge(10);
+        _vote(lost, [INSIDE, OUTSIDE, INSIDE, NONE]);
+        _post(20);
+        PriceVote.Quote memory quote = _quote(20);
+        (uint256 rules, uint256 bond) = _current();
+        assertEq(bond, PRICE_BOND);
+        priceVote.resolve(lost);
+        assertEq(usdc.allowance(challenger, address(priceVote)), type(uint256).max);
+        uint256 balance = usdc.balanceOf(challenger);
+        vm.prank(challenger);
+        vm.expectRevert(abi.encodeWithSelector(PriceVote.BondAboveMax.selector, 2 * PRICE_BOND, PRICE_BOND));
+        priceVote.challenge(20, quote, rules, bond);
+        assertEq(usdc.balanceOf(challenger), balance, "the challenger keeps its USDC");
+        assertEq(priceVote.challengeCount(), 1, "nothing opened");
+        assertEq(holds.holdsAt(20), 0, "nothing held");
+        vm.prank(challenger);
+        uint256 id = priceVote.challenge(20, quote, rules, 4 * PRICE_BOND);
+        assertEq(priceVote.challengeOf(id).bond, 2 * PRICE_BOND);
+        assertEq(usdc.balanceOf(challenger), balance - 2 * PRICE_BOND, "it pays the bond, not the most it named");
     }
 
     // ── Committing ──
@@ -990,15 +1021,17 @@ contract PriceVoteChallengeTest is PriceVoteTest {
 
     function _expectNotInRange(uint64 checkpointSeq, uint64 seq) internal {
         PriceVote.Quote memory quote = _quote(seq);
+        (uint256 rules, uint256 bond) = _current();
         vm.prank(challenger);
         vm.expectRevert(abi.encodeWithSelector(PriceVote.NotInRange.selector, checkpointSeq, seq));
-        priceVote.challenge(checkpointSeq, quote);
+        priceVote.challenge(checkpointSeq, quote, rules, bond);
     }
 
     function _expectInvalidQuote(PriceVote.Quote memory quote) internal {
+        (uint256 rules, uint256 bond) = _current();
         vm.prank(challenger);
         vm.expectRevert(PriceVote.InvalidQuote.selector);
-        priceVote.challenge(10, quote);
+        priceVote.challenge(10, quote, rules, bond);
     }
 
     function _expectMismatch(uint256 id, PriceVote.Answer answer, bytes32 salt) internal {

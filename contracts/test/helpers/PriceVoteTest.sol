@@ -119,10 +119,17 @@ abstract contract PriceVoteTest is RegistryTest {
         return PriceVote.Quote(seq, 1, "coinbase", "97012.25", uint64(block.timestamp * 1000), "");
     }
 
-    /// @dev Opens a challenge of `quote` in checkpoint `checkpointSeq` as the challenger.
+    /// @dev Opens a challenge of `quote` in checkpoint `checkpointSeq` as the challenger. The challenge specifies the
+    /// current rule set version and price bond, in the same way as a challenger that has just read them.
     function _challenge(uint64 checkpointSeq, PriceVote.Quote memory quote) internal returns (uint256 id) {
+        (uint256 rules, uint256 bond) = _current();
         vm.prank(challenger);
-        id = priceVote.challenge(checkpointSeq, quote);
+        id = priceVote.challenge(checkpointSeq, quote, rules, bond);
+    }
+
+    /// @dev Returns the current rule set version and price bond, which a challenger reads before it challenges.
+    function _current() internal view returns (uint256 rules, uint256 bond) {
+        (rules, bond) = (priceVote.rulesVersion(), escrow.bondOf(BondEscrow.Kind.Price));
     }
 
     /// @dev Posts the checkpoint at `seq` and challenges the quote in its last command.

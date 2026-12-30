@@ -156,7 +156,7 @@ contract AvailabilityMemberTest is LivenessTest {
         vm.prank(alice);
         usdc.approve(address(availability), BOND);
         vm.prank(alice);
-        uint256 id = availability.challenge(20, 0);
+        uint256 id = availability.challenge(20, 0, BOND);
         uint256 before = monkey.balanceOf(alice);
         vm.warp(block.timestamp + DEADLINE);
         availability.strike(id);
@@ -198,8 +198,9 @@ contract AvailabilityMemberTest is LivenessTest {
     }
 
     function _challenge() internal returns (uint256 id) {
+        uint256 bond = escrow.bondOf(BondEscrow.Kind.Availability);
         vm.prank(challenger);
-        id = availability.challenge(20, 0);
+        id = availability.challenge(20, 0, bond);
     }
 
     /// @dev Posts the first checkpoint, at `seq`, over a log of tick commands, signed by the vault's signer under the

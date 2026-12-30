@@ -16,11 +16,11 @@ use engine_core::witness::Listed;
 use tracing::{debug, info, warn};
 
 use crate::checkpoints::store::checkpointAtCall;
-use crate::dispute::chain::{Reads, Sends, WHENEVER, posted_claims, posted_list};
+use crate::dispute::chain::{Reads, Sends, WHENEVER, bond_of, posted_claims, posted_list};
 use crate::dispute::claims::LogClaims;
 use crate::dispute::contract::{
     ChallengeState, GameClaim, GameState, OPEN, Opening, SLOTS, Statement, answerCall, challengeOfCall, closeCall,
-    gameAtCall, horizonLevelsCall, listCall, openCall, outcome, pointsCall, postCall, requestCall, resumeCall,
+    gameAtCall, horizonLevelsCall, kind, listCall, openCall, outcome, pointsCall, postCall, requestCall, resumeCall,
     settleCall, stage, timeoutCall,
 };
 use crate::dispute::prove::Prover;
@@ -310,7 +310,9 @@ impl Side<'_> {
                     challenge = challenge.seq,
                     "the defender's I is not this log's command: asking for it"
                 );
-                return self.own((sends, state.due), "request", requestCall { game: U256::from(game) }).await;
+                let deposit = bond_of(reads, self.deployment.game, kind::AVAILABILITY).await?;
+                let call = requestCall { game: U256::from(game), maxDeposit: deposit };
+                return self.own((sends, state.due), "request", call).await;
             }
             halt = digest;
         }

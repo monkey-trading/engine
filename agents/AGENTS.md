@@ -1747,12 +1747,12 @@ an index: load only the rule whose hint matches the current action.
   `src/ReplayDispute.sol` is the replay dispute game, deployed unnamed by the vault (so it cannot bond, hold or strike)
   until the timelock names it with `addDisputeContract` and sets `ReplayProofs`' verifier (`IStepVerifier.sol`, whose
   sessions each keep the verifier they opened with) and program record (`IReleasePrograms.sol`): a bonded challenge of a
-  checkpoint in its window with the challenger's (root, prefix), holding it, `challenge(seq, epoch, postedAt, claim)`
+  checkpoint in its window with the challenger's (root, prefix), holding it, `challenge(seq, epoch, postedAt, claim, maxBond)`
   naming the posting its caller judged and refused `PostingChanged` once the store holds another at the seq; up to four
   defences, the reserved one authorized by both halves of the signer pair of the checkpoint's epoch (`signerAtEpoch`,
   `signerPqAtEpoch`), or for an ended epoch's checkpoint of the signer in force (`checkpointSigner`, not retired),
   over `reservedDigest`, and three open within the first move's time (#2172),
-  `defend(id, seq, epoch, postedAt)` refused `NotTheChallenge` unless challenge `id` holds that posting, each open one
+  `defend(id, seq, epoch, postedAt, maxBond)` refused `NotTheChallenge` unless challenge `id` holds that posting, each open one
   bonded with the replay bond held by the game and the reserved one with none, the named member's self-bond behind it,
   so its key holder pays only gas for any number of concurrent challenges; per defence a 16-way dissection over the
   commands from

@@ -22,6 +22,9 @@ import {Vault} from "./Vault.sol";
 /// checkpoint's range is open at a time, and a range once published is never challenged again.
 /// @notice The bond is the availability bond in force, read from the bond escrow, which raises it after each lost
 /// challenge and lowers it back over time; this contract keeps no counter of its own.
+/// @notice Each challenge specifies `maxBond`, the most that its challenger pays as the bond. The contract rejects a
+/// challenge when the bond is above `maxBond` at the time the challenge lands. A challenger therefore never pays more
+/// than it agreed to.
 /// @notice Anyone answers a challenge by publishing the range on chain: first its two endpoint points with their paths
 /// against the points root, beside the paths of the root's first point, the parent checkpoint's, and its last, the
 /// checkpoint's own seq and prefix (`bound`), so no tree but the checkpoint's own answers; an index past the last range
@@ -304,6 +307,9 @@ contract Availability {
     error NotChallengeable(uint64 seq);
     error RangePublished(uint64 seq, uint32 index);
     error AlreadyChallenged(uint256 id);
+    /// @notice The availability bond is above the most that the challenger pays. `bond` is the availability bond and
+    /// `maxBond` is the challenger's maximum, both in USDC base units.
+    error BondAboveMax(uint256 bond, uint256 maxBond);
     error NotOpen(uint256 id);
     error DeadlinePassed(uint256 id, uint64 dueAt);
     error DeadlineNotPassed(uint256 id, uint64 dueAt);
@@ -347,12 +353,20 @@ contract Availability {
     /// @notice Bonds a challenge of checkpoint `seq`'s range from point `index` to point `index + 1`, holding the
     /// checkpoint and every later one until it resolves. The caller pays the availability bond in force, approving this
     /// contract for it first, and is paid back on a win.
+    /// @param maxBond The most that the caller pays as the bond, in USDC base units. The contract rejects the challenge
+    /// when the availability bond is above this amount.
     /// @return id The challenge's id.
-    /// @dev Reverts `NotChallengeable` unless the vault holds the checkpoint inside its window, `RangePublished` once the
-    /// range has been published, and `AlreadyChallenged` while a challenge of it is open.
+    /// @dev Reverts with:
+    /// - `BondAboveMax` when the availability bond is above `maxBond`;
+    /// - `NotChallengeable` unless the vault holds the checkpoint inside its window;
+    /// - `RangePublished` once the range has been published;
+    /// - `AlreadyChallenged` while a challenge of the range is open.
+    ///
     /// A hold is kept by seq (`CheckpointHolds`), so an open challenge of a struck posting delays the settlement of one
     /// posted again at its seq until anyone calls `close`, which costs liveness only.
-    function challenge(uint64 seq, uint32 index) external returns (uint256 id) {
+    function challenge(uint64 seq, uint32 index, uint256 maxBond) external returns (uint256 id) {
+        uint256 amount = escrow.bondOf(BondEscrow.Kind.Availability);
+        if (amount > maxBond) revert BondAboveMax(amount, maxBond);
         CheckpointStore.Stored memory record = store.checkpointAt(seq);
         if (record.signer == address(0) || store.payableFrom(seq) <= block.timestamp) revert NotChallengeable(seq);
         bytes32 subject = subjectOf(seq, record.epoch, record.postedAt, record.points, index);
@@ -365,7 +379,6 @@ contract Availability {
         (c.challenger, c.seq, c.index, c.status) = (msg.sender, seq, index, Status.Open);
         (c.dueAt, c.postedAt, c.epoch) = (uint64(block.timestamp) + deadline, record.postedAt, record.epoch);
         (c.turn, c.position, c.points) = (record.turn, record.position, record.points);
-        uint256 amount = escrow.bondOf(BondEscrow.Kind.Availability);
         usdc.safeTransferFrom(msg.sender, address(this), amount);
         usdc.forceApprove(address(escrow), amount);
         (uint256 bondId,) = escrow.post(BondEscrow.Kind.Availability, msg.sender);

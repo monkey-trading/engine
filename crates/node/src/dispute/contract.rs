@@ -161,16 +161,21 @@ sol! {
     function horizonLevels() external view returns (uint8);
     function genesisRoot() external view returns (bytes32);
     function availability() external view returns (address);
+    function escrow() external view returns (address);
     function claimable(address recipient) external view returns (uint256);
 
-    function challenge(uint64 seq, uint64 epoch, uint64 postedAt, GameClaim claim) external returns (uint256 id);
-    function defend(uint256 id, uint64 seq, uint64 epoch, uint64 postedAt) external returns (uint256 game);
+    function challenge(uint64 seq, uint64 epoch, uint64 postedAt, GameClaim claim, uint256 maxBond)
+        external
+        returns (uint256 id);
+    function defend(uint256 id, uint64 seq, uint64 epoch, uint64 postedAt, uint256 maxBond)
+        external
+        returns (uint256 game);
     function defendReserved(uint256 id, bytes signature, bytes pqSignature) external returns (uint256 game);
     function post(uint256 game, GameClaim[] claims) external;
     function answer(uint256 game, GameClaim[] theirs, GameClaim[] mine, bytes32 halt) external;
     function open(uint256 game, Opening opening, GameClaim[] claims) external;
     function list(uint256 game, bytes entries) external;
-    function request(uint256 game) external;
+    function request(uint256 game, uint256 maxDeposit) external;
     function resume(uint256 game) external;
     function timeout(uint256 game) external;
     function settle(uint256 id) external;
@@ -194,6 +199,7 @@ sol! {
     function parentOf(uint64 seq) external view returns (bool hasParent, uint64 parentSeq, bytes32 parentPrefix);
     function checkpointRoots(uint64 seq) external view returns (bytes32);
 
+    function bondOf(uint8 kind) external view returns (uint256);
     function approve(address spender, uint256 amount) external returns (bool);
     function allowance(address owner, address spender) external view returns (uint256);
 }
@@ -234,6 +240,14 @@ pub(crate) mod outcome {
     pub const CHALLENGER_WON: u8 = 1;
     pub const DEFENDER_WON: u8 = 2;
     pub const BOTH_LOST: u8 = 4;
+}
+
+/// Holds the numbers of the escrow's kinds of bond, as `BondEscrow.Kind` numbers them.
+pub(crate) mod kind {
+    /// The availability bond, which a request for a command's publication posts as its deposit.
+    pub const AVAILABILITY: u8 = 0;
+    /// The replay bond, which a challenge and an open defence post.
+    pub const REPLAY: u8 = 2;
 }
 
 /// A challenge that is open: `ReplayDisputeState.Status.Open`.

@@ -58,6 +58,12 @@ struct Fake {
     refuses: Mutex<bool>,
     /// The challenger's allowance, set by an approval.
     allowance: Mutex<U256>,
+    /// The availability bond that views read at the agreed block. It is `BOND` unless a test sets it.
+    bond: Mutex<Option<U256>>,
+    /// The availability bond at the chain's head. The fake rejects a challenge whose `maxBond` is below this bond, both
+    /// when it estimates the challenge and when the challenge is sent. A test sets it to model a lost challenge that
+    /// raised the bond after the agreed block. While it is unset, it equals the bond that views read.
+    head_bond: Mutex<Option<U256>>,
     /// Whether a challenge sent lands without taking effect, as a receipt the providers' views contradict would show it.
     ignores: Mutex<bool>,
     /// Whether the agreed receipt reports every transaction reverted.
@@ -96,7 +102,7 @@ impl AvailabilityChain for Fake {
         } else if usdcCall::abi_decode(&data).is_ok() {
             USDC.abi_encode()
         } else if bondOfCall::abi_decode(&data).is_ok() {
-            U256::from(BOND).abi_encode()
+            self.bond().abi_encode()
         } else if allowanceCall::abi_decode(&data).is_ok() {
             self.allowance.lock().unwrap().abi_encode()
         } else if balanceOfCall::abi_decode(&data).is_ok() {
@@ -126,7 +132,8 @@ impl AvailabilityChain for Fake {
     }
 
     async fn estimate(&self, _: Address, to: Address, data: Bytes) -> anyhow::Result<Option<u64>> {
-        let refused = to == CONTRACT && challengeCall::abi_decode(&data).is_ok() && *self.refuses.lock().unwrap();
+        let refused = to == CONTRACT
+            && challengeCall::abi_decode(&data).is_ok_and(|call| *self.refuses.lock().unwrap() || !self.pays(&call));
         Ok((!refused).then_some(100_000))
     }
 
@@ -150,6 +157,7 @@ impl AvailabilityChain for Fake {
             self.challenges.lock().unwrap()[call.id.to::<usize>() - 1].status = 5;
         } else if let Ok(call) = challengeCall::abi_decode(&input)
             && !*self.ignores.lock().unwrap()
+            && self.pays(&call)
         {
             let record = self.records.lock().unwrap()[&call.seq].clone();
             let mut challenges = self.challenges.lock().unwrap();
@@ -185,6 +193,16 @@ impl Fake {
             fake.records.lock().unwrap().insert(seq, record);
         }
         fake
+    }
+
+    /// Returns the availability bond that views read.
+    fn bond(&self) -> U256 {
+        self.bond.lock().unwrap().unwrap_or(U256::from(BOND))
+    }
+
+    /// Returns whether `call` sets `maxBond` to at least the bond at the chain's head, which the contract requires.
+    fn pays(&self, call: &challengeCall) -> bool {
+        call.maxBond >= self.head_bond.lock().unwrap().unwrap_or_else(|| self.bond())
     }
 
     /// The checkpoint store's reads: a record, the latest settled checkpoint, a parent and the window.

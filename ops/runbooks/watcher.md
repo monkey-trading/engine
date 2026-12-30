@@ -590,9 +590,17 @@ window whose instructions the copy lacks and no published range holds. It does s
 by default, from the checkpoint's posting and from the poll that first found the copy short. It
 challenges the first range the copy lacks, and never one its copy holds.
 
-The challenger account approves the bond in force, $5,000 at launch and at most $40,000, and opens
-the challenge, from its own key. The watcher opens one challenge at a time. It pages
-`watch_range_challenged` only once a majority of the custody providers shows the challenge open.
+The challenger account approves the current bond, $5,000 at launch and at most $40,000, from its
+own key. It then opens the challenge, with that bond as the challenge's maximum. Another challenge
+can be lost just before the watcher's challenge lands, which raises the bond above that maximum.
+The chain then rejects the watcher's challenge and takes no USDC.
+
+When the providers' estimate shows the rejection, the watcher sends no challenge and reads the bond
+again at its next poll. When the challenge was already sent, it reverts and costs its gas. The
+watcher then challenges again once three polls show that the challenge did not open.
+
+The watcher opens one challenge at a time. It pages `watch_range_challenged` only once a majority
+of the custody providers shows the challenge open.
 
 The watcher strikes its challenge once the deadline passes unanswered. It closes its challenge once
 another dispute strikes the checkpoint, and so gets its bond back.
@@ -779,6 +787,11 @@ paid its gas from the challenger's deposit.
 Before its first bond, the watcher approves the game to take the account's USDC for every bond.
 Each challenge and each open defence posts the replay bond that the bond escrow currently sets. The
 bond is 25,000 USDC at launch, and at most 200,000 USDC.
+
+Each challenge, open defence and request for an instruction's publication specifies the bond or
+deposit that the watcher has just read as the most it pays. When a lost challenge raises the bond
+before the call lands, the game rejects the call and takes no USDC. The watcher reads the bond again
+and sends the call again at a later poll.
 
 A production build holds no prover, so the watcher does not prove a game's last step. Anyone may
 prove it within the proof window, 6 hours at launch. With no proof, the game ends inconclusive and
@@ -1126,7 +1139,12 @@ until the challenge is struck once its deadline passes, which the watcher does i
 
 Warning. The chain refuses the watcher's challenge of a range that no open or published challenge
 holds. The `seq` and `index` fields name the checkpoint and the range, and `bond` and `balance` give
-the bond in force and the challenger's USDC, in base units.
+the bond that the watcher read and the challenger's USDC, in base units.
+
+The alert also fires when the bond rose after the watcher read it, as when another challenge was
+lost just before. The watcher then reads the new bond at its next poll. Nothing needs doing once
+`watch_range_challenged` follows. If the challenger cannot pay the new bond, the alert fires again
+with the new bond in `bond`. Follow the steps below in that case.
 
 1. Pay out any credit that the bond escrow holds for the challenger with
    `BondEscrow.claim(<challenger>)`. Then fund the account with USDC for the capped bond, and with

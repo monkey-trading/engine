@@ -50,15 +50,15 @@ contract ReplayDisputeGameTest is ReplayDisputeTest {
         ReplayDisputeState.Claim memory own = _commandClaim(false, SEQ + 1);
         vm.prank(challenger);
         vm.expectRevert(ReplayDisputeState.SameClaim.selector);
-        game.challenge(SEQ, record.epoch, record.postedAt, own);
+        game.challenge(SEQ, record.epoch, record.postedAt, own, ANY_BOND);
         vm.prank(challenger);
         vm.expectRevert(abi.encodeWithSelector(ReplayDisputeState.NotChallengeable.selector, uint64(SEQ + 1)));
-        game.challenge(SEQ + 1, record.epoch, record.postedAt, own);
+        game.challenge(SEQ + 1, record.epoch, record.postedAt, own, ANY_BOND);
         ReplayDisputeState.Claim memory other = _commandClaim(true, SEQ + 1);
         vm.warp(block.timestamp + CHALLENGE_WINDOW);
         vm.prank(challenger);
         vm.expectRevert(abi.encodeWithSelector(ReplayDisputeState.NotChallengeable.selector, uint64(SEQ)));
-        game.challenge(SEQ, record.epoch + 1, record.postedAt, other);
+        game.challenge(SEQ, record.epoch + 1, record.postedAt, other, ANY_BOND);
     }
 
     /// @notice A challenge names the posting its caller judged, and is refused, taking no bond, once the vault holds
@@ -72,23 +72,23 @@ contract ReplayDisputeGameTest is ReplayDisputeTest {
         for (uint256 i; i < others.length; ++i) {
             vm.prank(challenger);
             vm.expectRevert(abi.encodeWithSelector(ReplayDisputeState.PostingChanged.selector, SEQ));
-            game.challenge(SEQ, others[i][0], others[i][1], claim);
+            game.challenge(SEQ, others[i][0], others[i][1], claim, ANY_BOND);
         }
         // The posting is refused before the claim is compared with it.
         ReplayDisputeState.Claim memory own = ReplayDisputeState.Claim(judged.root, judged.prefix);
         vm.prank(challenger);
         vm.expectRevert(abi.encodeWithSelector(ReplayDisputeState.PostingChanged.selector, SEQ));
-        game.challenge(SEQ, judged.epoch + 1, judged.postedAt, own);
+        game.challenge(SEQ, judged.epoch + 1, judged.postedAt, own, ANY_BOND);
         _postAgain();
         uint256 before = usdc.balanceOf(challenger);
         vm.prank(challenger);
         vm.expectRevert(abi.encodeWithSelector(ReplayDisputeState.PostingChanged.selector, SEQ));
-        game.challenge(SEQ, judged.epoch, judged.postedAt, claim);
+        game.challenge(SEQ, judged.epoch, judged.postedAt, claim, ANY_BOND);
         assertEq(usdc.balanceOf(challenger), before, "no bond taken");
         assertEq(game.challengeCount(), 0);
         CheckpointStore.Stored memory again = store.checkpointAt(SEQ);
         vm.prank(challenger);
-        uint256 id = game.challenge(SEQ, again.epoch, again.postedAt, claim);
+        uint256 id = game.challenge(SEQ, again.epoch, again.postedAt, claim, ANY_BOND);
         assertEq(ext.challengeOf(id).epoch, again.epoch);
     }
 
@@ -104,7 +104,32 @@ contract ReplayDisputeGameTest is ReplayDisputeTest {
         CheckpointStore.Stored memory record = store.checkpointAt(SEQ);
         vm.prank(challenger);
         vm.expectRevert(abi.encodeWithSelector(BondEscrow.NotDisputeContract.selector, address(unnamed)));
-        unnamed.challenge(SEQ, record.epoch, record.postedAt, claim);
+        unnamed.challenge(SEQ, record.epoch, record.postedAt, claim, ANY_BOND);
+    }
+
+    /// @notice A challenger reads the replay bond, then the bond doubles before the challenger's challenge lands. The
+    /// contract rejects the challenge, though the challenger's allowance covers the doubled bond, and nothing changes. A
+    /// challenge that specifies the bond in force opens.
+    function test_aChallengeIsRejectedWhenTheReplayBondRoseAboveItsMaximum() public {
+        _postDisputed(SEQ);
+        CheckpointStore.Stored memory record = store.checkpointAt(SEQ);
+        ReplayDisputeState.Claim memory claim = _commandClaim(true, SEQ + 1);
+        uint256 bond = escrow.bondOf(BondEscrow.Kind.Replay);
+        assertEq(bond, REPLAY_BOND);
+        vm.mockCall(
+            address(escrow), abi.encodeCall(BondEscrow.bondOf, (BondEscrow.Kind.Replay)), abi.encode(2 * REPLAY_BOND)
+        );
+        uint256 balance = usdc.balanceOf(challenger);
+        vm.prank(challenger);
+        vm.expectRevert(abi.encodeWithSelector(ReplayDisputeState.BondAboveMax.selector, 2 * REPLAY_BOND, bond));
+        game.challenge(SEQ, record.epoch, record.postedAt, claim, bond);
+        assertEq(usdc.balanceOf(challenger), balance, "the challenger keeps its USDC");
+        assertEq(ext.challengeCount(), 0, "nothing opened");
+        assertEq(holds.holdsAt(SEQ), 0, "nothing held");
+        vm.clearMockedCalls();
+        vm.prank(challenger);
+        game.challenge(SEQ, record.epoch, record.postedAt, claim, bond);
+        assertEq(usdc.balanceOf(challenger), balance - REPLAY_BOND);
     }
 
     // ── Defences ──
@@ -118,14 +143,14 @@ contract ReplayDisputeGameTest is ReplayDisputeTest {
         ReplayDisputeState.Challenge memory c = ext.challengeOf(id);
         vm.prank(sham);
         vm.expectRevert(abi.encodeWithSelector(ReplayDisputeState.SlotTaken.selector, id, uint256(4)));
-        game.defend(id, c.seq, c.epoch, c.postedAt);
+        game.defend(id, c.seq, c.epoch, c.postedAt, ANY_BOND);
         assertEq(usdc.balanceOf(address(game)), 3 * REPLAY_BOND);
         // The reserved slot is still open to the signer's authorization.
         assertEq(_defendReserved(id, operator), game.gameOf(id, 0));
         assertEq(ext.challengeOf(id).live, 4);
         vm.prank(sham);
         vm.expectRevert(abi.encodeWithSelector(ReplayDisputeState.NotOpen.selector, uint256(99)));
-        game.defend(99, c.seq, c.epoch, c.postedAt);
+        game.defend(99, c.seq, c.epoch, c.postedAt, ANY_BOND);
     }
 
     function test_theReservedDefenceNeedsTheCheckpointSignersAuthorization() public {
@@ -146,6 +171,28 @@ contract ReplayDisputeGameTest is ReplayDisputeTest {
         game.defendReserved(id, abi.encodePacked(r, s, v), "");
     }
 
+    /// @notice A defender reads the replay bond, then the bond doubles before the defence lands. The contract rejects
+    /// the defence, and the slot stays open. A defence that specifies the bond in force opens.
+    function test_aDefenceIsRejectedWhenTheReplayBondRoseAboveItsMaximum() public {
+        _postDisputed(SEQ);
+        uint256 id = _challengeReplay(SEQ);
+        ReplayDisputeState.Challenge memory c = ext.challengeOf(id);
+        uint256 bond = escrow.bondOf(BondEscrow.Kind.Replay);
+        vm.mockCall(
+            address(escrow), abi.encodeCall(BondEscrow.bondOf, (BondEscrow.Kind.Replay)), abi.encode(2 * REPLAY_BOND)
+        );
+        uint256 balance = usdc.balanceOf(sham);
+        vm.prank(sham);
+        vm.expectRevert(abi.encodeWithSelector(ReplayDisputeState.BondAboveMax.selector, 2 * REPLAY_BOND, bond));
+        game.defend(id, c.seq, c.epoch, c.postedAt, bond);
+        assertEq(usdc.balanceOf(sham), balance, "the defender keeps its USDC");
+        assertEq(ext.challengeOf(id).defences, 0, "the slot stays open");
+        vm.clearMockedCalls();
+        vm.prank(sham);
+        assertEq(game.defend(id, c.seq, c.epoch, c.postedAt, bond), game.gameOf(id, 1));
+        assertEq(usdc.balanceOf(sham), balance - REPLAY_BOND);
+    }
+
     function test_noDefenceOpensAfterTheFirstMove() public {
         _postDisputed(SEQ);
         uint256 id = _challengeReplay(SEQ);
@@ -153,7 +200,7 @@ contract ReplayDisputeGameTest is ReplayDisputeTest {
         ReplayDisputeState.Challenge memory c = ext.challengeOf(id);
         vm.prank(sham);
         vm.expectRevert(abi.encodeWithSelector(ReplayDisputeState.DefencesClosed.selector, id));
-        game.defend(id, c.seq, c.epoch, c.postedAt);
+        game.defend(id, c.seq, c.epoch, c.postedAt, ANY_BOND);
     }
 
     /// @notice A defence names the posting its caller judged, and is refused, taking no bond, unless the challenge holds
@@ -171,7 +218,7 @@ contract ReplayDisputeGameTest is ReplayDisputeTest {
         for (uint256 i; i < others.length; ++i) {
             vm.prank(sham);
             vm.expectRevert(abi.encodeWithSelector(ReplayDisputeState.NotTheChallenge.selector, first));
-            game.defend(first, others[i][0], others[i][1], others[i][2]);
+            game.defend(first, others[i][0], others[i][1], others[i][2], ANY_BOND);
         }
         // The posting the defender judged is now the second challenge's; the first id holds the struck one.
         _postAgain();
@@ -180,12 +227,12 @@ contract ReplayDisputeGameTest is ReplayDisputeTest {
         uint256 before = usdc.balanceOf(sham);
         vm.prank(sham);
         vm.expectRevert(abi.encodeWithSelector(ReplayDisputeState.NotTheChallenge.selector, first));
-        game.defend(first, current.seq, current.epoch, current.postedAt);
+        game.defend(first, current.seq, current.epoch, current.postedAt, ANY_BOND);
         assertEq(usdc.balanceOf(sham), before, "no bond taken");
         assertEq(ext.challengeOf(first).defences, 0);
         uint256 expected = game.gameOf(second, 1);
         vm.prank(sham);
-        uint256 g = game.defend(second, current.seq, current.epoch, current.postedAt);
+        uint256 g = game.defend(second, current.seq, current.epoch, current.postedAt, ANY_BOND);
         assertEq(g, expected);
     }
 
@@ -320,7 +367,7 @@ contract ReplayDisputeGameTest is ReplayDisputeTest {
         assertEq(uint8(ext.gameAt(g[1]).outcome), uint8(ReplayDisputeState.Outcome.ChallengerWon), "a long seal");
         assertEq(uint8(ext.gameAt(g[2]).stage), uint8(ReplayDisputeState.Stage.Steps), "the longest seal is taken");
         vm.prank(challenger);
-        ext.request(g[2]);
+        ext.request(g[2], ANY_BOND);
         ReplayDisputeState.Game memory asked = ext.gameAt(g[2]);
         assertTrue(asked.suspended, "and its command asked for");
         assertEq(availability.commandOf(asked.request).input.sealLength, availability.MAX_SEAL_BYTES());
@@ -698,7 +745,7 @@ contract ReplayDisputeGameTest is ReplayDisputeTest {
         uint64 due = ext.gameAt(g).due;
         vm.warp(due - 10 minutes);
         vm.prank(challenger);
-        ext.request(g);
+        ext.request(g, ANY_BOND);
         ReplayDisputeState.Game memory state = ext.gameAt(g);
         assertTrue(state.suspended);
         assertEq(state.remaining, 10 minutes);
@@ -722,6 +769,31 @@ contract ReplayDisputeGameTest is ReplayDisputeTest {
         assertEq(ext.claimable(challenger), BOND - gas);
     }
 
+    /// @notice A side reads the availability bond, then the bond doubles before its request for the publication lands.
+    /// The contract rejects the request, and the game is neither suspended nor marked as asked. A request that specifies
+    /// the deposit in force suspends the game.
+    function test_aRequestIsRejectedWhenTheDepositRoseAboveItsMaximum() public {
+        _postDisputed(SEQ);
+        uint256 g = _defend(_challengeReplay(SEQ), defender);
+        _toLists(g);
+        uint256 deposit = escrow.bondOf(BondEscrow.Kind.Availability);
+        vm.mockCall(
+            address(escrow), abi.encodeCall(BondEscrow.bondOf, (BondEscrow.Kind.Availability)), abi.encode(2 * deposit)
+        );
+        uint256 balance = usdc.balanceOf(challenger);
+        vm.prank(challenger);
+        vm.expectRevert(abi.encodeWithSelector(ReplayDisputeState.BondAboveMax.selector, 2 * deposit, deposit));
+        ext.request(g, deposit);
+        assertEq(usdc.balanceOf(challenger), balance, "the side keeps its USDC");
+        assertFalse(ext.gameAt(g).requested, "not asked");
+        assertFalse(ext.gameAt(g).suspended, "not suspended");
+        vm.clearMockedCalls();
+        vm.prank(challenger);
+        ext.request(g, deposit);
+        assertTrue(ext.gameAt(g).suspended);
+        assertEq(usdc.balanceOf(challenger), balance - deposit);
+    }
+
     function test_aPublicationContradictingILosesForTheDefender() public {
         _postDisputed(SEQ);
         uint256 g = _defend(_challengeReplay(SEQ), defender);
@@ -733,7 +805,7 @@ contract ReplayDisputeGameTest is ReplayDisputeTest {
         vm.prank(defender);
         game.open(g, opening, _claimsAt(false, _topPoints(), false));
         vm.prank(challenger);
-        ext.request(g);
+        ext.request(g, ANY_BOND);
         bytes memory entry = CommandBuilder.entry(_command(falseFrom - 1), CommandBuilder.SEAL);
         uint256 request = ext.gameAt(g).request;
         vm.prank(publisher);
@@ -752,7 +824,7 @@ contract ReplayDisputeGameTest is ReplayDisputeTest {
         uint256 g = _defend(id, defender);
         _toLists(g);
         vm.prank(challenger);
-        ext.request(g);
+        ext.request(g, ANY_BOND);
         uint256 request = ext.gameAt(g).request;
         vm.expectRevert(abi.encodeWithSelector(ReplayDisputeState.PublicationPending.selector, g));
         ext.resume(g);
@@ -795,7 +867,7 @@ contract ReplayDisputeGameTest is ReplayDisputeTest {
             assertEq(ext.gameAt(g).commandSeq, falseFrom - 1);
             assertTrue(ext.gameAt(g).defenderPrefix != _prefix(falseFrom), "a prefix no honest log holds");
             vm.prank(challenger);
-            ext.request(g);
+            ext.request(g, ANY_BOND);
             if (answered == 1) {
                 vm.prank(challenger);
                 availability.publishCommand(ext.gameAt(g).request, CommandBuilder.chunks(_shamEntry(), 0, 1), "");
@@ -830,7 +902,7 @@ contract ReplayDisputeGameTest is ReplayDisputeTest {
         uint256 g = _defend(id, defender);
         _toLists(g);
         vm.prank(challenger);
-        ext.request(g);
+        ext.request(g, ANY_BOND);
         ReplayDisputeState.Game memory state = ext.gameAt(g);
         bytes memory entry = CommandBuilder.entry(_command(state.commandSeq), CommandBuilder.SEAL);
         vm.prank(publisher);
@@ -852,10 +924,10 @@ contract ReplayDisputeGameTest is ReplayDisputeTest {
         uint256 g = _defend(_challengeReplay(SEQ), defender);
         _toLists(g);
         vm.prank(challenger);
-        ext.request(g);
+        ext.request(g, ANY_BOND);
         vm.prank(defender);
         vm.expectRevert(abi.encodeWithSelector(ReplayDisputeState.AlreadyRequested.selector, g));
-        ext.request(g);
+        ext.request(g, ANY_BOND);
     }
 
     // ── Another dispute's strike ──
@@ -935,7 +1007,7 @@ contract ReplayDisputeGameTest is ReplayDisputeTest {
         uint256 g = _defend(id, defender);
         _toLists(g);
         vm.prank(challenger);
-        ext.request(g);
+        ext.request(g, ANY_BOND);
         _strikeElsewhere();
         ext.close(id);
         assertEq(uint8(ext.challengeOf(id).status), uint8(ReplayDisputeState.Status.Closed));
@@ -984,7 +1056,7 @@ contract ReplayDisputeGameTest is ReplayDisputeTest {
         uint256 g1 = _defend(first, defender);
         _toLists(g1);
         vm.prank(challenger);
-        ext.request(g1);
+        ext.request(g1, ANY_BOND);
         uint256 old = ext.gameAt(g1).request;
         _postAgain();
         uint256 second = _challengeReplay(SEQ);
@@ -992,7 +1064,7 @@ contract ReplayDisputeGameTest is ReplayDisputeTest {
         _toLists(g2);
         assertEq(ext.gameAt(g2).commandSeq, ext.gameAt(g1).commandSeq, "the same command");
         vm.prank(challenger);
-        ext.request(g2);
+        ext.request(g2, ANY_BOND);
         uint256 fresh = ext.gameAt(g2).request;
         assertTrue(fresh != old, "a request of its own");
         availability.close(old);

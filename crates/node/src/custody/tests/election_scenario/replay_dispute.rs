@@ -219,7 +219,8 @@ async fn dev_scenario_a_false_root_is_struck_and_honest_roots_stand() {
     let id = u64::try_from(chain.view(dispute.game, challengeCountCall {}).await).unwrap();
     let opened = challenge(&chain, dispute, id).await;
     assert_eq!((opened.challenger, opened.seq), (watcher.address, close), "the watcher's challenge");
-    let call = defendCall { id: U256::from(id), seq: opened.seq, epoch: opened.epoch, postedAt: opened.postedAt };
+    let (seq, epoch, posted_at) = (opened.seq, opened.epoch, opened.postedAt);
+    let call = defendCall { id: U256::from(id), seq, epoch, postedAt: posted_at, maxBond: bond };
     chain.send(liar_c, dispute.game, call.abi_encode()).await;
     let game = defence_of(&chain, dispute, id, liar_c).await;
     // A second liar defends too, forking the command prefix past the parent onto commands it could publish.
@@ -301,7 +302,9 @@ async fn challenge_honest(chain: &Chain, dispute: Deployed, liar: &Liar, seq: u6
     let record = chain.view(store, crate::checkpoints::store::checkpointAtCall { seq }).await;
     assert_eq!(honest.root, record.root, "the replay reaches the root posted at its seq");
     let claim = GameClaim { root: false_word(b"challenge", seq), second: honest.prefix };
-    let call = challengeCall { seq, epoch: record.epoch, postedAt: record.postedAt, claim };
+    let escrow = chain.view(dispute.game, crate::dispute::contract::escrowCall {}).await;
+    let bond = chain.view(escrow, bondOfCall { kind: REPLAY }).await;
+    let call = challengeCall { seq, epoch: record.epoch, postedAt: record.postedAt, claim, maxBond: bond };
     chain.send(liar.address(), dispute.game, call.abi_encode()).await;
     u64::try_from(chain.view(dispute.game, challengeCountCall {}).await).unwrap()
 }
