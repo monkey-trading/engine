@@ -457,10 +457,12 @@ touches a live system, but a tag and a published release need the owner's approv
    ```
 
    The dry run builds the image, the browser verifier, the replay dispute's guest and the protocol
-   papers twice each, compares the builds, and writes the configurations and `release.toml`. It publishes nothing. The
-   run passes when it succeeds and reports no warning. A warning names what would reject the tag,
-   such as a marker left in a configuration. The run's summary shows the manifest and the release
-   notes, and its `release` artifact holds the files.
+   papers twice each, compares the builds, and writes the configurations and `release.toml`. It
+   publishes nothing.
+
+   The run passes when it succeeds and reports no warning. A warning names what would reject the
+   tag, such as a marker left in a configuration. The run's summary shows the manifest and the
+   release notes, and its `release` artifact holds the files.
 
 4. **Tag the commit.** The owner must approve the tag and its version, `v<MAJOR>.<MINOR>.<PATCH>`,
    starting at `v0.1.0`:

@@ -65,8 +65,8 @@ expect "a missing cache fails" 1 "read no file" "$check" "$tmp/none" "$digest" "
 mkdir -p "$tmp/empty/$digest"
 expect "an empty cache fails" 1 "read no file" "$check" "$tmp/empty" "$digest" "$lock"
 
-# The last cases copy the build's scripts into a tree of their own, so that the build's target/ and papers/ are the
-# test's.
+# The last cases copy the build's scripts into a temporary tree. The build then uses the tree's `target/` and
+# `papers/`, and never the repository's cache or lock.
 tree="$tmp/tree"
 mkdir -p "$tree/scripts" "$tree/image" "$tree/papers/shared" "$tree/papers/whitepaper" "$tree/papers/specification"
 cp "$root/scripts/build-papers.sh" "$root/scripts/check-papers-bundle.sh" "$tree/scripts/"
@@ -91,7 +91,8 @@ if [[ ! -e "$tree/target/papers/tectonic/tectonic" ]]; then pass "the rejected a
   fail "the rejected archive is not unpacked"; fi
 
 # This stub Tectonic is installed as if downloaded. It stores `a.sty` under the pinned digest in its cache. When
-# STUB_EXTRA is set, it also stores `extra.sty` there. It writes the PDF that its input names.
+# `STUB_EXTRA` is set, it also stores `extra.sty` there. It writes each PDF under its input file's name, in the
+# directory that `--outdir` gives.
 mkdir -p "$tree/target/papers/tectonic"
 cat > "$tree/target/papers/tectonic/tectonic" <<'EOF'
 #!/usr/bin/env bash

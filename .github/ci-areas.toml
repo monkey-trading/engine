@@ -1265,8 +1265,12 @@ paths = ["scripts/dev-*"]
 areas = ["@scenarios"]
 
 [[rules]]
-# Each of these areas runs downloads under image/retry: the image's build, the ACME scenario's test CA, the actionlint
-# that the release's checks run, the guest's toolchain and prover image, and the papers' build's TeX engine.
+# These areas run downloads under `image/retry`:
+# - `image`, in the image's build;
+# - `acme`, for the ACME scenario's test CA;
+# - `release`, for the actionlint that the release's checks run;
+# - `guest`, for the guest's toolchain and its prover image's build;
+# - `papers`, for the TeX engine that builds the papers.
 paths = ["image/retry"]
 areas = ["image", "acme", "release", "guest", "papers"]
 

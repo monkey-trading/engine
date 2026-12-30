@@ -366,8 +366,9 @@ is not supported.
    the workflow run that the tag started.
 7. The workflow then builds the production image, the browser verifier, the replay dispute's guest
    with its prover image, and the protocol papers, twice each, on separate runners. It stops if any
-   pair differs by a byte. It writes the configurations and the manifest, and gives every file a GitHub artifact
-   attestation. It creates a draft release whose notes list the commits since the previous tag.
+   pair differs by a byte. It writes the configurations and the manifest, and gives every file a
+   GitHub artifact attestation. It creates a draft release whose notes list the commits since the
+   previous tag.
 8. Review the draft, and publish it.
 
 CI runs the same dry run on every pull request that changes the release's workflows, or the script
@@ -386,8 +387,8 @@ these differences:
   and in `config/production-genesis.toml`, which every configuration appends.
 - The release holds the image, `measurement.json`, the browser verifier, the guest with its prover
   image, the protocol papers and their sums, each with an attestation. It also holds the three
-  staging configurations and `release-staging.toml`. It holds no
-  `production.toml` and no `release.toml`.
+  staging configurations and `release-staging.toml`. It holds no `production.toml` and no
+  `release.toml`.
 - GitHub marks the draft as a pre-release, so it is never shown as the latest release.
 
 Staging runs a pre-release as it runs a release, and `gh attestation verify` checks its files as
