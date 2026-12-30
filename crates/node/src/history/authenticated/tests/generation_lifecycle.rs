@@ -21,8 +21,8 @@ use crate::snapshot::pins::Pins;
 fn failed_first_private_ingest_replaces_live_actor_owners_and_preserves_cancelled_actual_reader() -> Result<()> {
     let dir = LifecycleDir::new()?;
     let mut manager = Manager::initialize_new_after_preflight(&dir.path)?;
-    // No signed complete head exists yet. The view that readers see is the empty head, which is complete and
-    // which no version of the tree stores.
+    // No signed complete head exists yet. Readers see the empty head. The empty head is complete, and no version of
+    // the tree stores it.
     let references = Rc::new(RefCell::new(BTreeSet::<StoreId>::new()));
     let mut verify =
         |_locators: &[StoreId]| Ok(VerifiedReferences::from_verified_certificates(references.borrow().iter().copied()));

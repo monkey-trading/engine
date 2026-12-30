@@ -21,9 +21,10 @@ const HANG: std::time::Duration = std::time::Duration::from_secs(600);
 /// the sequencer's live samples. While the backlog is written after the catch-up, the task receives every later
 /// sample. No sample is dropped, and every sample is written.
 ///
-/// The sender sends only as the task receives samples from the queue. The test models a sequencer whose rate stays
-/// below what its disk writes. A sender that outpaced a slow disk would drop samples by design, as `run` describes,
-/// whatever `caught_up` does.
+/// Once the queue holds `run::QUEUE` samples, the sender sends only as the task receives samples from the queue.
+/// The test models a sequencer whose rate stays below what its disk writes. A sender that outpaced a slow disk would
+/// drop samples by design, as `run` describes. Those drops would happen whatever `run::caught_up` does. That
+/// function merges the catch-up while the task receives live samples.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_catch_up_drops_no_live_sample_while_it_merges_a_large_fold() {
     // One-second buckets stay for ten days, so however many samples a run sends, none expires.
@@ -54,8 +55,9 @@ async fn the_catch_up_drops_no_live_sample_while_it_merges_a_large_fold() {
     // follow once the merge has ended.
     let (mut sent, mut while_catching_up) = (0_i64, 0);
     while sent < 2 * run::QUEUE as i64 {
-        // A free slot means that the task has received a sample. A send stuck behind a task that receives none
-        // therefore ends only once the merge has ended, and it is not counted as sent during the merge.
+        // Once the queue holds `run::QUEUE` samples, a free slot means that the task has received one. From then on,
+        // a send stuck behind a task that receives none ends only once the merge has ended. That send is then not
+        // counted as sent during the merge.
         let slot = tx.reserve().await.expect("the task takes samples");
         while_catching_up += i64::from(!reader.ready());
         slot.send(Report::Sample((5, base + 86_400_000 + sent * 1_000, mark(sent))));

@@ -34,8 +34,8 @@ A change that rewrites comments already in the tree, and leaves the code as it i
    the branches and callers that it covers first. A script may find where one is missing, but it never writes one.
 4. A fix for a review finding is a rewrite too. Check it against the code before pushing it, including the code's
    failure paths.
-5. Keep each change to between 15 and 20 files. A reviewer reads a small change completely. In a large change, a
-   file can pass several rounds of review without being read closely.
+5. Split a directory's rewrite into changes that each rewrite the comments of at most 20 files. A reviewer reads a
+   small change completely. In a large change, a file can pass several rounds of review without being read closely.
 6. Never invent a reason for a value. When nothing records why a constant has its value, list it in an issue. File
    one issue for each area that holds such constants.
 

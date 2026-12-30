@@ -41,9 +41,9 @@ async fn live_marks_reach_the_cache_and_flush_when_the_sequencer_stops() {
     assert!(seconds.entries.iter().all(|entry| entry.provenance == Provenance::LogDerived));
 }
 
-/// A daily snapshot's freeze is a barrier in the reports, however long the task held them, as a backfill or a
-/// catch-up holds them. The freeze's frozen copy holds the marks received before it and none received after. The
-/// marks received after it reach the cache once the copy is written.
+/// A daily snapshot's freeze is a barrier in the reports, whatever time the task held them for. A backfill or a
+/// catch-up makes the task hold the reports. The freeze's frozen copy holds the marks received before it and none
+/// received after. The marks received after it reach the cache once the copy is written.
 #[tokio::test]
 async fn a_freeze_copies_the_marks_before_it_and_none_after() {
     use crate::history::marks::{Freeze, Report};

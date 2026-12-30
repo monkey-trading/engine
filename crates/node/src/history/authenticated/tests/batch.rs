@@ -96,10 +96,10 @@ fn a_batch_without_account_events_is_one_durable_commit() {
     assert_eq!(index.head().last_command.map(|c| c.seq), Some(500));
 }
 
-/// The history owner's update of `INDEX_BATCH` commands fits in one stage, so it commits no private stage before
-/// its complete one. The update holds three account events in every five commands, each for a different account,
-/// and expires as many events as it appends. For comparison, the recovery benchmark's log of ten times launch flow
-/// has 0.57 account events a command.
+/// An update of `INDEX_BATCH` commands, the history owner's update size, fits in one stage when three in every five
+/// commands hold an account event, each for a different account. It then commits no private stage before its
+/// complete one. It expires every event of the update before it, about as many events as it appends. For comparison,
+/// the recovery benchmark's log of ten times launch flow has 0.57 account events a command.
 #[test]
 fn an_owners_update_of_three_events_in_five_commands_is_one_stage() {
     let (mut index, _) = fixture("batch-one-stage", 1_000);

@@ -26,8 +26,8 @@ pub(super) struct Passes {
     pub span: Millis,
 }
 
-/// A rollover's synthetic financing rows, one for each position. There are `rows` positions, spread over 100,000
-/// accounts.
+/// A rollover's synthetic financing rows, one for each position. `Rollover::new` gives each row's account and
+/// market.
 pub(super) struct Rollover(Rows);
 
 /// The time one step of `ingest_and_collection_at_scale` took, and the work it did.
@@ -69,8 +69,8 @@ pub(super) struct Written {
 }
 
 impl Passes {
-    /// Returns the log at `log`, to be read `count` times. One read of the log first counts its commands and the
-    /// span of their timestamps.
+    /// Returns the log at `log`, to be read `count` times, or once when `count` is 0. One read of the log first
+    /// counts its commands and the span of their timestamps.
     pub fn of(log: &Path, count: u64) -> Self {
         let (mut commands, mut first, mut last) = (0u64, None, 0);
         SegmentedLog::open(log, |entry| {
@@ -185,7 +185,8 @@ impl Written {
         Self { conn, namespace }
     }
 
-    /// Returns what the versions after `after`, up to and including `upto`, wrote. It counts their nodes, and each
+    /// Returns what the versions after `after`, up to and including `upto`, wrote. When `after` is `None`, the count
+    /// starts at the first version. When `upto` is `None`, nothing is counted. It counts the versions' nodes, and each
     /// value written beside the leaf node that the write gives it at the same version.
     pub fn between(&self, after: Option<u64>, upto: Option<u64>) -> Writes {
         let (after, upto) = (after.map_or(-1, |v| v as i64), upto.map_or(-1, |v| v as i64));

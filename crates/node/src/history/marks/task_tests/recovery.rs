@@ -1,6 +1,6 @@
 //! This test checks recovery seeding. The replay's marks sink fills the cache from a short log. Seeding the same log
-//! again through a fresh cache gives the same series, because the cache is derived, and either the log or the
-//! provider rebuilds it.
+//! again through a fresh cache gives the same series, because the cache holds derived data. Either the log or the
+//! provider rebuilds that data.
 
 use std::cell::RefCell;
 use std::rc::Rc;
