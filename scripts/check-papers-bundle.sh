@@ -6,8 +6,9 @@
 # check fails in each of these cases:
 #
 # - The data directory holds a directory for another digest. The bundle's URL then served another bundle, whose files
-#   the lock does not cover.
-# - The directory for the expected digest is missing or empty. Tectonic then read no file from the bundle.
+#   the lock does not cover. The script exits 3.
+# - The directory for the expected digest is missing or empty. Tectonic then read no file from the bundle. The script
+#   exits 3.
 # - A file in that directory is missing from the lock. The script exits 1, since a new package's files need a new lock.
 # - A file in that directory has another SHA-256 than the lock gives it. The TeX Live 2022 bundle never changes, so the
 #   bundle or the cache served other content for a pinned file. The script exits 2, and a new lock is not the fix.
@@ -40,13 +41,13 @@ shopt -s nullglob dotglob
 for found in "$data"/*/; do
   if [[ "$(basename "$found")" != "$digest" ]]; then
     echo "check-papers-bundle: the bundle's URL served a bundle with digest $(basename "$found"), not $digest" >&2
-    exit 1
+    exit 3
   fi
 done
 files=("$data/$digest"/*)
 if (( ${#files[@]} == 0 )); then
   echo "check-papers-bundle: Tectonic read no file from the bundle with digest $digest" >&2
-  exit 1
+  exit 3
 fi
 
 # Each file read from the bundle, with its SHA-256, in the form that sha256sum writes, sorted by name.

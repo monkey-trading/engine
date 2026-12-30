@@ -2,9 +2,9 @@
 # Tests the input checks of the protocol papers' build, with no network and no TeX engine.
 #
 # The first cases run `scripts/check-papers-bundle.sh` on bundle caches built in a temporary directory. They check that
-# a cache matching the lock passes, and that an altered file, an unlisted file, a directory for another digest and an
-# empty cache each fail. They also check that `--write` writes a lock that then passes, and that it rejects an altered
-# pinned file and leaves the lock as it is.
+# a cache matching the lock passes, and that `--write` writes a lock that then passes. They check the status with which
+# each of these fails: an altered file, an unlisted file, a directory for another digest and an empty cache. They also
+# check that `--write` rejects an altered pinned file and leaves the lock as it is.
 #
 # The last cases run `scripts/build-papers.sh` from a copy of the scripts in a temporary tree. A stub `curl` serves an
 # archive whose SHA-256 is wrong, which the build must reject. A stub Tectonic writes known bundle files and PDFs, so
@@ -14,6 +14,7 @@
 # - an unlisted file fails the build, on a fresh cache, and on a warm one after the build empties it and builds again;
 # - a pinned file with another SHA-256 fails the build, without the advice to rewrite the lock;
 # - `--update-lock` fails on a pinned file with another SHA-256, and leaves the lock as it is;
+# - a bundle with another digest fails the build, without the advice to rewrite the lock;
 # - `--update-lock` empties a warm cache, and writes the lock from the files that the stub read.
 #
 # Prints one line per case and exits 1 if any case fails. Runs on Linux on x86_64 and macOS on Apple silicon, the
@@ -65,11 +66,12 @@ printf 'three\n' > "$data/$digest/extra.sty"
 expect "an unlisted file fails" 1 "missing from $lock" "$check" "$data" "$digest" "$lock"
 rm "$data/$digest/extra.sty"
 mkdir "$data/d2"
-expect "a directory for another digest fails" 1 "digest d2, not d1" "$check" "$data" "$digest" "$lock"
+expect "a directory for another digest fails with its own status" 3 "digest d2, not d1" \
+  "$check" "$data" "$digest" "$lock"
 rmdir "$data/d2"
-expect "a missing cache fails" 1 "read no file" "$check" "$tmp/none" "$digest" "$lock"
+expect "a missing cache fails with its own status" 3 "read no file" "$check" "$tmp/none" "$digest" "$lock"
 mkdir -p "$tmp/empty/$digest"
-expect "an empty cache fails" 1 "read no file" "$check" "$tmp/empty" "$digest" "$lock"
+expect "an empty cache fails with its own status" 3 "read no file" "$check" "$tmp/empty" "$digest" "$lock"
 
 # The last cases copy the build's scripts into a temporary tree. The build then uses the tree's `target/` and
 # `papers/`, and never the repository's cache or lock.
@@ -133,8 +135,13 @@ if (cd "$tmp/out-stale" && sha256 -c SHA256SUMS > /dev/null); then pass "the bui
 
 expect "an unlisted file on a warm cache fails the build after it is built again" 1 "built again" \
   env STUB_EXTRA=1 "$tree/scripts/build-papers.sh" "$tmp/out-warm"
-if grep -qF -- "--update-lock" "$tmp/out"; then pass "the warm cache's failure advises --update-lock"; else
-  fail "the warm cache's failure advises --update-lock"; fi
+advice=$(grep -nF -- "--update-lock" "$tmp/out" | cut -d: -f1)
+again=$(grep -nF "built again" "$tmp/out" | cut -d: -f1)
+if [[ "$advice" =~ ^[0-9]+$ && "$again" =~ ^[0-9]+$ ]] && (( advice > again )); then
+  pass "the warm cache's failure advises --update-lock once, after it builds again"
+else
+  fail "the warm cache's failure advises --update-lock once, after it builds again"
+fi
 
 rm -rf "$tree/target/papers/cache"
 expect "an unlisted file on a fresh cache fails the build" 1 "--update-lock" \
@@ -158,6 +165,12 @@ else
   fail "--update-lock leaves the lock as it is"
 fi
 printf '%s\n' "$good_lock" > "$tree/papers/bundle.lock"
+
+rm -rf "$tree/target/papers/cache"
+expect "a bundle with another digest fails the build" 1 "not $pinned_digest" \
+  env STUB_DIGEST=other "$tree/scripts/build-papers.sh" "$tmp/out-digest"
+if ! grep -qF -- "--update-lock" "$tmp/out"; then pass "another digest's failure does not advise --update-lock"; else
+  fail "another digest's failure does not advise --update-lock"; fi
 
 mkdir -p "$tree/target/papers/cache/bundles/data/$pinned_digest"
 printf 'old\n' > "$tree/target/papers/cache/bundles/data/$pinned_digest/stale.sty"
