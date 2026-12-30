@@ -59,6 +59,30 @@ contract PriceVoteRulesTest is PriceVoteTest {
         assertEq(priceVote.challengeOf(afterwards).rulesVersion, 2);
     }
 
+    /// @notice A challenger reads rule set version 1, then the timelock's version 2 lands before the challenger's
+    /// challenge. The contract rejects the challenge, and the challenger keeps its USDC. A challenge that specifies
+    /// version 2 opens, and version 2 judges it.
+    function test_aChallengeIsRejectedWhenItsRuleSetIsNoLongerCurrent() public {
+        _post(10);
+        PriceVote.Quote memory quote = _quote(10);
+        (uint256 rules, uint256 bond) = _current();
+        assertEq(rules, 1);
+        PriceVote.Rules memory wider = _rules();
+        wider.toleranceBps[7] = 50;
+        vm.prank(address(governance));
+        priceVote.setRules(wider);
+        uint256 balance = usdc.balanceOf(challenger);
+        vm.prank(challenger);
+        vm.expectRevert(abi.encodeWithSelector(PriceVote.RulesChanged.selector, 1, 2));
+        priceVote.challenge(10, quote, rules, bond);
+        assertEq(usdc.balanceOf(challenger), balance, "the challenger keeps its USDC");
+        assertEq(priceVote.challengeCount(), 0, "nothing opened");
+        assertEq(holds.holdsAt(10), 0, "nothing held");
+        vm.prank(challenger);
+        uint256 id = priceVote.challenge(10, quote, 2, bond);
+        assertEq(priceVote.challengeOf(id).rulesVersion, 2);
+    }
+
     /// @notice A set at the bounds' edges is taken.
     function test_aRuleSetAtTheBoundsIsTaken() public {
         PriceVote.Rules memory rules;
@@ -109,9 +133,10 @@ contract PriceVoteRulesTest is PriceVoteTest {
     function test_theGasOfEachStepOfAVote() public {
         _post(10);
         PriceVote.Quote memory quote = _quote(10);
+        (uint256 rules, uint256 bond) = _current();
         vm.prank(challenger);
         uint256 before = gasleft();
-        uint256 id = priceVote.challenge(10, quote);
+        uint256 id = priceVote.challenge(10, quote, rules, bond);
         vm.snapshotValue("PriceVote", "challenge", before - gasleft());
         bytes32 commitment = priceVote.commitmentOf(id, ann, INSIDE, _salt(id, ann));
         vm.prank(ann);

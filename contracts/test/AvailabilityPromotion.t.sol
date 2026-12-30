@@ -49,8 +49,9 @@ contract AvailabilityPromotionTest is MemberLimitTest {
 
         address late = _atTheMemberLimit();
         _postCurrent(20);
+        uint256 bond = escrow.bondOf(BondEscrow.Kind.Availability);
         vm.prank(challenger);
-        uint256 id = availability.challenge(20, 0);
+        uint256 id = availability.challenge(20, 0, bond);
         vm.warp(block.timestamp + DEADLINE);
         bytes memory strike = abi.encodeCall(Availability.strike, (id));
 

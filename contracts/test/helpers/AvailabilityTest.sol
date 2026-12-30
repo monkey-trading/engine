@@ -189,10 +189,17 @@ abstract contract AvailabilityTest is GovernanceTest {
         return availability.subjectOf(seq, record.epoch, record.postedAt, record.points, index);
     }
 
-    /// @dev Opens a challenge of checkpoint `seq`'s range `index` as the challenger.
+    /// @dev Opens a challenge of checkpoint `seq`'s range `index` as the challenger. The challenge's maximum bond is the
+    /// current availability bond, in the same way as a challenger that has just read the bond.
     function _challenge(uint64 seq, uint32 index) internal returns (uint256 id) {
+        uint256 bond = _bond();
         vm.prank(challenger);
-        id = availability.challenge(seq, index);
+        id = availability.challenge(seq, index, bond);
+    }
+
+    /// @dev Returns the current availability bond, which a challenger reads before it challenges.
+    function _bond() internal view returns (uint256) {
+        return escrow.bondOf(BondEscrow.Kind.Availability);
     }
 
     /// @dev The entries of checkpoint `seq`'s range `index`.

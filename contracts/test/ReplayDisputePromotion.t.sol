@@ -43,9 +43,10 @@ contract ReplayDisputePromotionTest is MemberLimitTest {
         address late = _atTheMemberLimit();
         bytes32 prefix = _postCurrent(SEQ);
         CheckpointStore.Stored memory record = store.checkpointAt(SEQ);
+        uint256 bond = escrow.bondOf(BondEscrow.Kind.Replay);
         vm.prank(challenger);
         uint256 id = game.challenge(
-            SEQ, record.epoch, record.postedAt, ReplayDisputeState.Claim(keccak256("another root"), prefix)
+            SEQ, record.epoch, record.postedAt, ReplayDisputeState.Claim(keccak256("another root"), prefix), bond
         );
         // No one defends: once the defences' time has passed, the settlement strikes.
         vm.warp(block.timestamp + MOVE);

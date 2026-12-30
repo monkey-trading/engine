@@ -24,6 +24,10 @@ import {Vault} from "./Vault.sol";
 /// @notice Each call that takes a bond names the posting its caller judged, the checkpoint's seq, signer epoch and
 /// posting time, and is refused once that posting is not the one it would bond against: a reorganisation that
 /// replaces a posting or a challenge before the call lands takes no bond for what the caller never saw.
+/// @notice Each call that takes a bond or a deposit also specifies the most that its caller pays: `maxBond` for
+/// `challenge` and `defend`, and `maxDeposit` for `request`. The call reverts when the bond or deposit is above that
+/// maximum at the time the call lands. A caller therefore never pays more than it agreed to, whatever the bond escrow's
+/// multiplier does in the meantime.
 /// @notice A challenge takes up to four defences, each its own game between the challenger and that defender: one
 /// reserved for whoever the checkpoint's signer authorizes, the member the checkpoint names or the operator its signer
 /// serves (`defendReserved`), and three for anyone (`defend`), each opened within the first move's time. Each open
@@ -145,11 +149,19 @@ contract ReplayDispute is ReplayDisputeState {
     /// bond in force, approving this contract for it first.
     /// @param epoch The signer epoch the challenged posting was signed under, as the caller read it.
     /// @param postedAt When the challenged posting was posted, as the caller read it.
+    /// @param maxBond The most that the caller pays as the bond, in USDC base units.
     /// @return id The challenge's id.
-    /// @dev Reverts `NotChallengeable` unless the vault holds the checkpoint inside its window, `PostingChanged` unless
-    /// the posting it holds at `seq` has `epoch` and `postedAt`, and `SameClaim` for the checkpoint's own root and
-    /// prefix.
-    function challenge(uint64 seq, uint64 epoch, uint64 postedAt, Claim calldata claim) external returns (uint256 id) {
+    /// @dev Reverts with:
+    /// - `BondAboveMax` when the replay bond is above `maxBond`;
+    /// - `NotChallengeable` unless the vault holds the checkpoint inside its window;
+    /// - `PostingChanged` unless the posting it holds at `seq` has `epoch` and `postedAt`;
+    /// - `SameClaim` for the checkpoint's own root and prefix.
+    function challenge(uint64 seq, uint64 epoch, uint64 postedAt, Claim calldata claim, uint256 maxBond)
+        external
+        returns (uint256 id)
+    {
+        uint256 amount = escrow.bondOf(BondEscrow.Kind.Replay);
+        if (amount > maxBond) revert BondAboveMax(amount, maxBond);
         CheckpointStore.Stored memory record = store.checkpointAt(seq);
         if (record.signer == address(0) || store.payableFrom(seq) <= block.timestamp) revert NotChallengeable(seq);
         if (record.epoch != epoch || record.postedAt != postedAt) revert PostingChanged(seq);
@@ -165,7 +177,6 @@ contract ReplayDispute is ReplayDisputeState {
         (bool hasParent, uint64 parentSeq, bytes32 parentPrefix) = store.parentOf(seq);
         if (hasParent) (c.start, c.origin) = (parentSeq + 1, Claim(store.checkpointRoots(parentSeq), parentPrefix));
         else c.origin = Claim(genesisRoot, 0);
-        uint256 amount = escrow.bondOf(BondEscrow.Kind.Replay);
         usdc.safeTransferFrom(msg.sender, address(this), amount);
         usdc.forceApprove(address(escrow), amount);
         (c.bond,) = escrow.post(BondEscrow.Kind.Replay, msg.sender);
@@ -176,16 +187,24 @@ contract ReplayDispute is ReplayDisputeState {
     /// @notice Opens a defence of challenge `id` in one of its open slots, the caller its defender, within the first
     /// move's time. The caller names the posting the challenge holds, the checkpoint's `seq`, signer `epoch` and
     /// `postedAt`, as it judged them, and pays the replay bond in force, approving this contract for it first.
+    /// @param maxBond The most that the caller pays as the bond, in USDC base units.
     /// @return game The defence's game.
-    /// @dev Reverts `NotOpen` unless the challenge is open, `DefencesClosed` past the first move's time,
-    /// `NotTheChallenge` unless challenge `id` holds that posting, and `SlotTaken` with every open slot taken.
-    function defend(uint256 id, uint64 seq, uint64 epoch, uint64 postedAt) external returns (uint256 game) {
+    /// @dev Reverts with:
+    /// - `NotOpen` unless the challenge is open;
+    /// - `DefencesClosed` past the first move's time;
+    /// - `NotTheChallenge` unless challenge `id` holds that posting;
+    /// - `SlotTaken` with every open slot taken;
+    /// - `BondAboveMax` when the replay bond is above `maxBond`.
+    function defend(uint256 id, uint64 seq, uint64 epoch, uint64 postedAt, uint256 maxBond)
+        external
+        returns (uint256 game)
+    {
         Challenge storage c = _openChallenge(id);
         if (c.seq != seq || c.epoch != epoch || c.postedAt != postedAt) revert NotTheChallenge(id);
         uint256 slot = RESERVED + 1;
         while (slot < SLOTS && c.defences & (1 << slot) != 0) ++slot;
         if (slot == SLOTS) revert SlotTaken(id, slot);
-        return _defend(id, c, slot);
+        return _defend(id, c, slot, maxBond);
     }
 
     /// @notice Opens challenge `id`'s reserved defence, the caller its defender, within the first move's time: the
@@ -216,7 +235,7 @@ contract ReplayDispute is ReplayDisputeState {
                 revert NotAuthorized();
             }
         }
-        return _defend(id, c, RESERVED);
+        return _defend(id, c, RESERVED, 0);
     }
 
     /// @dev Whether `signer`, recovered from a digest's ECDSA half, and `pqSignature` are signer epoch `epoch`'s pair's
@@ -423,11 +442,13 @@ contract ReplayDispute is ReplayDisputeState {
         if (block.timestamp >= uint256(c.openedAt) + moveTime) revert DefencesClosed(id);
     }
 
-    /// @dev Opens challenge `id`'s defence in `slot`, taking the replay bond in force from the caller.
-    function _defend(uint256 id, Challenge storage c, uint256 slot) private returns (uint256 game) {
+    /// @dev Opens challenge `id`'s defence in `slot`, taking the replay bond in force from the caller. Reverts
+    /// `BondAboveMax` when that bond is above `maxBond`.
+    function _defend(uint256 id, Challenge storage c, uint256 slot, uint256 maxBond) private returns (uint256 game) {
         game = gameOf(id, slot);
         // The reserved defence posts no bond: the named member's self-bond, which a strike slashes, stands behind it.
         uint256 amount = slot == RESERVED ? 0 : escrow.bondOf(BondEscrow.Kind.Replay);
+        if (amount > maxBond) revert BondAboveMax(amount, maxBond);
         if (amount != 0) usdc.safeTransferFrom(msg.sender, address(this), amount);
         c.defences |= uint8(1 << slot);
         ++c.live;

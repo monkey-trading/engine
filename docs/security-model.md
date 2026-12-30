@@ -3332,7 +3332,8 @@ which its copy lacks too. Once that challenge is answered, it challenges the ran
 holds the end of what its copy lacks.
 
 It opens one challenge at a time, when most of its custody providers find the call succeeds, at the
-nonce a majority of them report. It counts a challenge as opened only once a majority shows it open.
+nonce a majority of them report. The challenge's maximum bond is the current bond, as most of the
+providers report it. The watcher counts a challenge as opened only once a majority shows it open.
 It strikes its challenge once the deadline passes unanswered, and closes it once another dispute
 strikes the checkpoint.
 
@@ -3346,6 +3347,10 @@ Known limits:
   sequence number, `{"seq":<sequence number>,"ts":`, and close its object. An entry that is well
   framed but does not parse as an instruction passes this check. Such an entry is left to whoever
   replays the published range.
+- Another challenge can be lost just before the watcher's challenge lands, which raises the bond
+  above the watcher's maximum. The chain then rejects the watcher's challenge, and the rejection
+  costs the watcher only the gas of the transactions that it sent. At a later poll, the watcher
+  reads the raised bond and challenges again with that bond as its maximum.
 - A member and a challenger acting together can raise the availability bond's multiplier at the cost
   of gas only, up to its cap of eight times the base bond. The challenger's lost bond goes back to
   the member, less the publisher's gas. A watcher should therefore hold the capped bond, $40,000 at
@@ -3454,6 +3459,12 @@ is its divergence limit. The contract keeps the rule as numbered sets. Only the 
 set, and only within bounds that the deployment fixes. Each challenge is judged by the set that
 applied when it opened, so a change of rule never reaches a vote already under way.
 
+A challenge also specifies the rule set that its challenger read, and the most that the challenger
+pays as its bond. The contract rejects the challenge when another rule set applies by the time the
+challenge lands. The contract also rejects the challenge when the bond is higher than the
+challenger's maximum. A challenger is therefore never judged by a rule set that it did not read, and
+never pays more than it agreed to.
+
 A voter answers inside when no quote at that sequence number matches every field that the
 challenge names. The mid must match as the log writes it. Such a challenge names no logged price. A
 log that voters cannot get makes the answer inconclusive, since proving that is the availability
@@ -3505,6 +3516,10 @@ nothing, since the voters decide.
 **Known limits:**
 
 - One honest watcher must notice a false quote and challenge it within the checkpoint's window.
+- A new rule set, or the settlement of a lost challenge that raises the bond, can land just before a
+  challenge. The contract then rejects the challenge, and the challenger loses only its gas. The
+  challenger must read the rule set and the bond again, and challenge again within the checkpoint's
+  window.
 - The stake that votes decides, and a quorum must take part. At launch, the launch operator's
   stake share decides these votes.
 - Commit and reveal hide each answer until the reveal. They do not stop a staker from selling its
@@ -3565,6 +3580,11 @@ names a posting other than its challenge's.
 A defence does not read the store. Within the first move's 30 minutes, while one of the four defences is
 free, a defence can still open after its checkpoint is struck, until someone closes the challenge.
 A defence that posted a bond gets it back when the challenge closes.
+
+A challenge and an open defence also specify the most that their caller pays as the bond. The game
+rejects either call when the current replay bond is higher by the time the call lands. A caller
+therefore never pays more than it agreed to. The watcher sets each maximum to the bond that it read
+at the latest block its custody providers agree on.
 
 Another checkpoint at the same sequence number and epoch would need that epoch's key to sign twice,
 which a fault proof strikes. The struck checkpoint's challenges then close with every bond returned.
@@ -3678,6 +3698,10 @@ disputed instruction to be published on chain. The side that asks posts a deposi
 current availability bond, which the game holds. Every clock of the game stops until the
 publication is answered, then resumes with the time it had left.
 
+The request specifies the most that the side pays as the deposit. The game rejects the request when
+the current availability bond is higher by the time the request lands. The watcher sets that maximum
+to the availability bond that it read at the latest block its custody providers agree on.
+
 The publication has three outcomes:
 
 - If the publication matches the defender's input commitment, the deposit pays the publisher's gas
@@ -3745,6 +3769,12 @@ bond is already higher, up to the escrow's cap. Challenges opened together there
 - Only the account that opened the reserved defence can move it. If that member's process stops for
   longer than a move's time, the reserved defence loses its game, and the member that holds the
   turn cannot take it over. Only the open defences can then keep an honest checkpoint standing.
+- The settlement of another challenge can raise the bond above a call's maximum just before a
+  challenge, a defence or a request lands. The game then rejects that call. The rejection costs the
+  side that sent the call only the gas.
+- A side whose call the game rejected must read the bond again before it resends the call. A resent
+  challenge must land inside the checkpoint's challenge window, and a resent open defence inside the
+  first move's time. A resent request must land before the game's pending move is due.
 - Each side reads the game at the latest block that its custody providers agree on, which the chain
   can still replace. It reads each challenge again until the chain's final block holds it or its
   first move's time has passed. A reorganisation deeper than that can hide a challenge from a
@@ -6729,6 +6759,11 @@ Each kind of dispute has a base bond fixed at deployment. The kinds are availabi
 replay. The current bond is the base bond times a multiplier for that kind, shared by every
 challenger. A challenge posts the current bond when it opens, and keeps that amount.
 
+Every challenge, open defence and publication request that posts a bond or a deposit also
+specifies the most that its caller pays. The dispute contract rejects the call when the current
+bond is higher. A bond that rises after the caller read it therefore never takes more than the
+caller agreed to pay.
+
 When a challenge is lost or inconclusive, the multiplier becomes twice the one at which it was
 posted. The exception is when the current multiplier is already higher. Either way, its 30-day
 halving period restarts. The multiplier halves after each 30 days with no lost or inconclusive
@@ -6743,8 +6778,10 @@ deployment.
 
 Known limits:
 
-- A challenger's approval of a dispute contract lets that contract take up to the approved amount. A
-  challenger should therefore approve only the bond that it posts.
+- A challenger's approval of a dispute contract lets that contract take up to the approved amount.
+  A call to the availability, price or replay dispute contract takes no more than the maximum that
+  the call specifies. A challenger should approve only the bond that it posts to any dispute
+  contract without such a maximum.
 - A bond whose dispute contract never settles it, and a forfeit that it never pays out, stay in the
   escrow. Nothing else can move them.
 - Whoever loses challenges raises the bond that every challenger of that kind pays, for 30 days a

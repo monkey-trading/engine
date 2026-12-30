@@ -211,6 +211,9 @@ abstract contract ReplayDisputeState {
     error PostingChanged(uint64 seq);
     /// @notice Challenge `id` does not hold the posting the caller named.
     error NotTheChallenge(uint256 id);
+    /// @notice The bond or deposit is above the most that the caller pays. `bond` is the bond or deposit and `maxBond` is
+    /// the caller's maximum, both in USDC base units.
+    error BondAboveMax(uint256 bond, uint256 maxBond);
     error SameClaim();
     error NotOpen(uint256 id);
     error DefencesClosed(uint256 id);

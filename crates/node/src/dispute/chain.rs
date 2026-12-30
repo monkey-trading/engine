@@ -264,6 +264,17 @@ impl Sends for Endpoint {
     }
 }
 
+/// Returns the current bond of `kind` (`crate::dispute::contract::kind`), in USDC base units, from the escrow of the
+/// replay game at `contract`, read at the block that `reads` is pinned to. A call that posts a bond or a deposit
+/// specifies this amount as the most it pays. The game therefore rejects the call when the bond rises before the call
+/// lands.
+/// Error cases:
+/// - a read fails
+pub(crate) async fn bond_of(reads: &impl Reads, contract: Address, kind: u8) -> anyhow::Result<U256> {
+    let escrow = reads.view(contract, crate::dispute::contract::escrowCall {}).await?;
+    reads.view(escrow, crate::dispute::contract::bondOfCall { kind }).await
+}
+
 /// The claims the defender of `game` posted last, as the `ClaimsPosted` log at or before block `at` carries them,
 /// checked against `posted`, the hash the game keeps.
 /// Error cases:

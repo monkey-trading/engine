@@ -27,6 +27,10 @@ import {Vault} from "./Vault.sol";
 /// nothing a challenge of the logged quote does.
 /// @notice The bond is the price bond in force, read from the bond escrow, which raises it after each lost or
 /// inconclusive challenge and lowers it back over time.
+/// @notice Each challenge specifies the rule set version that its challenger read, and `maxBond`, the most that the
+/// challenger pays as the bond. The contract rejects a challenge whose rule set version is no longer current when the
+/// challenge lands. The contract also rejects a challenge when the bond is above `maxBond`. A challenger is therefore
+/// never judged by a rule set that it did not read, and never pays more than it agreed to.
 /// @notice Stakers judge whether the quote lay outside the tolerance of its asset class around the market's reference
 /// prices within the reference window, by the rule set in force when the challenge opened (`rulesOf`). Each commits a
 /// hidden answer, then reveals it: outside, inside or inconclusive. A staker's weight is its stake and pending unstake at
@@ -302,6 +306,11 @@ contract PriceVote {
     error UnknownRules(uint256 version);
     /// @notice The vault names no operator registry, so no staking contract weighs a vote.
     error NoRegistry();
+    /// @notice The challenge specifies rule set version `expected`, but the current version is `current`.
+    error RulesChanged(uint256 expected, uint256 current);
+    /// @notice The price bond is above the most that the challenger pays. `bond` is the price bond and `maxBond` is the
+    /// challenger's maximum, both in USDC base units.
+    error BondAboveMax(uint256 bond, uint256 maxBond);
     /// @notice The vault does not hold checkpoint `seq` inside its challenge window.
     error NotChallengeable(uint64 seq);
     /// @notice Command `seq` is not in checkpoint `checkpointSeq`'s range.
@@ -393,13 +402,29 @@ contract PriceVote {
     /// records, holding the checkpoint and every later one until it resolves. The caller pays the price bond in force,
     /// approving this contract for it first. It is paid the whole bond back when the challenge is upheld or closed, the
     /// bond less the escrow's inconclusive share when the vote is inconclusive, and nothing when it is rejected.
+    /// @param expectedRules The rule set version that the caller read. The contract rejects the challenge unless this
+    /// version is current when the call lands.
+    /// @param maxBond The most that the caller pays as the bond, in USDC base units. The contract rejects the challenge
+    /// when the price bond is above this amount.
     /// @return id The challenge's id.
-    /// @dev Reverts `NotChallengeable` unless the vault holds the checkpoint inside its window, `NotInRange` unless the
-    /// quote's seq is after the checkpoint's parent and at most its own, `InvalidQuote` for a source of 1 to 32 bytes, a
-    /// contract code of up to 32 or a mid of 1 to 64 it does not have, `AlreadyDecided` once the quote was upheld or
-    /// rejected under the checkpoint's signer epoch, `AlreadyChallenged` while a challenge of it is open, and
-    /// `NoRegistry` while the vault names no registry.
-    function challenge(uint64 checkpointSeq, Quote calldata quote) external returns (uint256 id) {
+    /// @dev Reverts with:
+    /// - `RulesChanged` when the current rule set version is not `expectedRules`;
+    /// - `BondAboveMax` when the price bond is above `maxBond`;
+    /// - `NotChallengeable` unless the vault holds the checkpoint inside its window;
+    /// - `NotInRange` unless the quote's seq is after the checkpoint's parent and at most its own;
+    /// - `InvalidQuote` unless the quote has a source of 1 to 32 bytes, a contract code of at most 32 bytes and a mid of
+    ///   1 to 64 bytes;
+    /// - `AlreadyDecided` once the quote was upheld or rejected under the checkpoint's signer epoch;
+    /// - `AlreadyChallenged` while a challenge of the quote is open;
+    /// - `NoRegistry` while the vault names no registry.
+    function challenge(uint64 checkpointSeq, Quote calldata quote, uint256 expectedRules, uint256 maxBond)
+        external
+        returns (uint256 id)
+    {
+        uint256 version = rulesVersion;
+        if (expectedRules != version) revert RulesChanged(expectedRules, version);
+        uint256 amount = escrow.bondOf(BondEscrow.Kind.Price);
+        if (amount > maxBond) revert BondAboveMax(amount, maxBond);
         (CheckpointStore.Stored memory record, bytes32 subject) = _admit(checkpointSeq, quote);
         OperatorRegistry registry = vault.registry();
         if (address(registry) == address(0)) revert NoRegistry();
@@ -411,8 +436,7 @@ contract PriceVote {
         uint64 snapshot = uint64(_blockNumber() - 1);
         (c.staking, c.snapshotBlock, c.totalWeight) = (staking, snapshot, staking.totalWeightAt(snapshot));
         uint64 commitEnds = uint64(block.timestamp) + commitPeriod;
-        (c.commitEnds, c.revealEnds, c.rulesVersion) = (commitEnds, commitEnds + revealPeriod, rulesVersion);
-        uint256 amount = escrow.bondOf(BondEscrow.Kind.Price);
+        (c.commitEnds, c.revealEnds, c.rulesVersion) = (commitEnds, commitEnds + revealPeriod, version);
         usdc.safeTransferFrom(msg.sender, address(this), amount);
         usdc.forceApprove(address(escrow), amount);
         (c.bondId,) = escrow.post(BondEscrow.Kind.Price, msg.sender);

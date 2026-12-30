@@ -149,8 +149,9 @@ async fn dev_scenario_a_challenged_range_is_published_and_an_unanswered_one_stri
     assert_eq!(paid, U256::from(super::chain::availability::BOND), "gas and, with no member named, the rest");
     println!("PASS: the node published the range in {transactions} transactions and the hold ended");
 
-    // 4. A second challenge of the same range is refused.
-    let call = challengeCall { seq: later, index: 0 }.abi_encode();
+    // 4. A second challenge of the same range is rejected, though it specifies the current bond.
+    let bond = chain.view(contracts.escrow, bondOfCall { kind: 0 }).await;
+    let call = challengeCall { seq: later, index: 0, maxBond: bond }.abi_encode();
     let reverted = chain.reverted(watcher.address, contracts.availability, call).await;
     assert_eq!(reverted.as_ref(), RangePublished { seq: later, index: 0 }.abi_encode().as_slice());
     println!("PASS: a second challenge of the published range is refused");

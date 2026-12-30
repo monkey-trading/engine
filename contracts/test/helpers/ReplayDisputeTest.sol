@@ -42,6 +42,8 @@ abstract contract ReplayDisputeTest is AvailabilityTest {
     uint8 internal constant LEVELS = 8;
     uint64 internal constant HORIZON = uint64(1) << 32;
     uint256 internal constant REPLAY_BOND = 25_000e6;
+    /// @dev A maximum bond that every bond and deposit meets, for the calls of tests that check something else.
+    uint256 internal constant ANY_BOND = type(uint256).max;
     uint256 internal constant FORFEIT_BPS = 2_000;
     uint256 internal constant PROVER_KEY = 0xabcd;
     uint64 internal constant TS = 1_800_000_000_000;
@@ -187,18 +189,22 @@ abstract contract ReplayDisputeTest is AvailabilityTest {
     // ── Playing ──
 
     /// @dev Opens a challenge of checkpoint `seq` with the challenger's world's claim, naming the posting the store holds.
+    /// The challenge's maximum bond is the current replay bond, in the same way as a challenger that has just read it.
     function _challengeReplay(uint64 seq) internal returns (uint256 id) {
         ReplayDisputeState.Claim memory claim = _commandClaim(!defenderLies, seq + 1);
         CheckpointStore.Stored memory record = store.checkpointAt(seq);
+        uint256 bond = escrow.bondOf(BondEscrow.Kind.Replay);
         vm.prank(challenger);
-        id = game.challenge(seq, record.epoch, record.postedAt, claim);
+        id = game.challenge(seq, record.epoch, record.postedAt, claim, bond);
     }
 
-    /// @dev Opens an open defence of challenge `id` as `who`, naming the posting the challenge holds.
+    /// @dev Opens an open defence of challenge `id` as `who`, naming the posting the challenge holds. The defence's
+    /// maximum bond is the current replay bond.
     function _defend(uint256 id, address who) internal returns (uint256 g) {
         ReplayDisputeState.Challenge memory c = ext.challengeOf(id);
+        uint256 bond = escrow.bondOf(BondEscrow.Kind.Replay);
         vm.prank(who);
-        g = game.defend(id, c.seq, c.epoch, c.postedAt);
+        g = game.defend(id, c.seq, c.epoch, c.postedAt, bond);
     }
 
     /// @dev The claims at `points`, in the false world when `lying`, commands' when `commands` and steps' otherwise.

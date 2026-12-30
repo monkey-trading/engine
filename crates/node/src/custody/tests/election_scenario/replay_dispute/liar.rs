@@ -10,11 +10,11 @@ use anyhow::Context;
 use engine_core::types::AccountId;
 use engine_core::witness::Listed;
 
-use crate::dispute::chain::{Endpoint, Reads, Sends, posted_claims, refused};
+use crate::dispute::chain::{Endpoint, Reads, Sends, bond_of, posted_claims, refused};
 use crate::dispute::claims::LogClaims;
 use crate::dispute::contract::{
-    GameClaim, GameState, OPEN, Opening, SLOTS, answerCall, challengeOfCall, gameAtCall, horizonLevelsCall, listCall,
-    openCall, pointsCall, postCall, requestCall, resumeCall, stage,
+    GameClaim, GameState, OPEN, Opening, SLOTS, answerCall, challengeOfCall, gameAtCall, horizonLevelsCall, kind,
+    listCall, openCall, pointsCall, postCall, requestCall, resumeCall, stage,
 };
 use crate::dispute::play::{Deployment, Played, Side, top_points};
 
@@ -68,7 +68,8 @@ impl Liar {
             stage::OPENING if defender => self.open(reads, game, &state).await,
             stage::COMMANDS | stage::STEPS if challenger && challengers_move => {
                 if state.stage == stage::STEPS && self.contest && !state.requested {
-                    return self.attempt("request", requestCall { game: id }).await;
+                    let deposit = bond_of(reads, contract, kind::AVAILABILITY).await?;
+                    return self.attempt("request", requestCall { game: id, maxDeposit: deposit }).await;
                 }
                 let points = reads.view(contract, pointsCall { game: id }).await?;
                 let theirs = posted_claims(&self.sends, contract, game, reads.number(), state.tail.posted).await?;

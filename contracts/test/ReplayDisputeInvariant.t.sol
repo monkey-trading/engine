@@ -3,6 +3,7 @@ pragma solidity 0.8.36;
 
 import {Test} from "forge-std/Test.sol";
 
+import {BondEscrow} from "../src/BondEscrow.sol";
 import {CheckpointStore} from "../src/CheckpointStore.sol";
 import {ReplayDispute} from "../src/ReplayDispute.sol";
 import {ReplayDisputeExtension} from "../src/ReplayDisputeExtension.sol";
@@ -35,8 +36,11 @@ contract ReplayDisputeHandler is Test {
         if (!suite.signing()) return;
         uint64 seq = suite.postNext();
         CheckpointStore.Stored memory record = game.store().checkpointAt(seq);
+        uint256 bond = game.escrow().bondOf(BondEscrow.Kind.Replay);
         vm.prank(actors[who % 3]);
-        game.challenge(seq, record.epoch, record.postedAt, ReplayDisputeState.Claim(keccak256(abi.encode(seq)), 0));
+        game.challenge(
+            seq, record.epoch, record.postedAt, ReplayDisputeState.Claim(keccak256(abi.encode(seq)), 0), bond
+        );
         ++challenges;
     }
 
@@ -46,8 +50,9 @@ contract ReplayDisputeHandler is Test {
         ReplayDisputeState.Challenge memory c = ext.challengeOf(id);
         if (c.status != ReplayDisputeState.Status.Open || block.timestamp >= c.openedAt + 30 minutes) return;
         if (c.defences & 0x0e == 0x0e) return;
+        uint256 bond = game.escrow().bondOf(BondEscrow.Kind.Replay);
         vm.prank(actors[who % 3]);
-        games.push(game.defend(id, c.seq, c.epoch, c.postedAt));
+        games.push(game.defend(id, c.seq, c.epoch, c.postedAt, bond));
     }
 
     function move(uint256 which, uint256 part) external {
