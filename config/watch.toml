@@ -119,7 +119,8 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # [dispute]
 # contract = "0x..."
 # A file holding the account's private key in hex, funded with ether for gas and USDC for the replay bonds: an account
-# apart from `[prove]`'s, `[availability.challenger]`'s and `[vote]`'s.
+# apart from `[prove]`'s and `[availability.challenger]`'s, which the watcher refuses to share, and `[vote]`'s, which
+# the voter refuses.
 # key_file = "data/watch-dispute.key"
 # Whether to defend a challenge of a checkpoint whose root the copy reaches.
 # defend = false
