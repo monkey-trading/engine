@@ -18,6 +18,7 @@ mod fixture;
 mod gaps;
 mod gaps_anchor;
 mod gaps_counted;
+mod gaps_fallback;
 mod gaps_unproved;
 mod pq;
 mod ranges;

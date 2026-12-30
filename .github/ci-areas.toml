@@ -240,6 +240,11 @@ paths = [
 areas = ["contracts"]
 
 [[rules]]
+# The replay dispute game's INIT vectors, which the contracts' tests and the micro-steps scenario's engine-core test read.
+paths = ["crates/core/tests/fixtures/replay_init.json"]
+areas = ["contracts", "scenario_tests"]
+
+[[rules]]
 # The hybrid signature vector too, whose ML-DSA key the log heads and watch scenarios' vaults take.
 paths = ["contracts/test/fixtures/hybrid.json"]
 areas = ["contracts", "log_heads", "watch"]
@@ -1045,7 +1050,7 @@ paths = [
   "scripts/dev-daily-rotation.sh", "scripts/dev-parameter-votes.sh", "scripts/dev-liveness.sh",
   "scripts/dev-operator-faults.sh", "scripts/dev-bounty-awards.sh", "scripts/dev-vault-move.sh",
   "scripts/dev-watch-proves.sh",
-  "scripts/dev-availability.sh", "scripts/dev-price-vote.sh",
+  "scripts/dev-availability.sh", "scripts/dev-price-vote.sh", "scripts/dev-replay-dispute.sh",
   "scripts/dev-watch-proves.sh", "scripts/dev-input-proofs.sh",
 ]
 areas = ["daily_rotation"]

@@ -260,7 +260,7 @@ impl<C: VoteChain> Voter<C> {
         if !matches!(called, Err(Failed::Unsent(_))) {
             poll.sent += 1;
         }
-        called.map_err(Failed::into_error)
+        called.map(|_| ()).map_err(Failed::into_error)
     }
 
     /// Reads the account's balance when due, at every poll while low, and warns while it is below the minimum.

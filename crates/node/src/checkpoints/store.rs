@@ -46,8 +46,10 @@ sol! {
         uint64 postedAt;
     }
     function checkpointAt(uint64 seq) external view returns (StoredCheckpoint memory);
+    function checkpointSignerAt(uint64 seq) external view returns (address);
     function checkpointStore() external view returns (address);
     function stampTolerance() external view returns (uint64);
+    function maxInterval() external view returns (uint64);
     function challengeWindow() external view returns (uint64);
     function youngCapBps() external view returns (uint16);
     function youngFor() external view returns (uint64);

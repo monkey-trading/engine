@@ -76,7 +76,7 @@ impl RecoveryBase {
 }
 
 impl RecoveryContext {
-    /// Checks required concrete work and its exact signed parent chain before restoring replay.
+    /// Checks required concrete work and its signed parent chains before restoring replay.
     /// Error cases:
     /// - context, signatures, deployment, or checkpoint accounting disagree
     pub(crate) fn validate(&self, checkpoint: &Checkpoint, domain: CheckpointDomain) -> anyhow::Result<()> {
@@ -95,13 +95,15 @@ impl RecoveryContext {
         ensure!(self.checkpoint_signers.contains(&signer), "snapshot checkpoint signer is missing");
         ensure!(self.unsigned.is_empty(), "snapshot checkpoint precedes unsigned withdrawals");
         ensure!(self.logs_events, "snapshot does not record the event-logging transition");
-        let mut parent = self.base.parent();
+        // Each checkpoint extends the base or one before it: the main chain, or the fallback chain beside it.
+        let mut parents: Vec<CheckpointParent> = self.base.parent().into_iter().collect();
         for work in &self.work {
             signature::verify_domain(&work.checkpoint, domain)?;
             ensure!(work.checkpoint.signer.parse::<AccountId>()? == signer, "snapshot work signer mismatch");
-            ensure!(parent.is_some() && work.checkpoint.parent == parent, "snapshot work parent mismatch");
+            let extends = work.checkpoint.parent.is_some_and(|parent| parents.contains(&parent));
+            ensure!(extends, "snapshot work parent mismatch");
             ensure!(work.checkpoint.seq <= checkpoint.seq, "snapshot work extends beyond engine state");
-            parent = Some(CheckpointParent {
+            parents.push(CheckpointParent {
                 has_checkpoint: true,
                 seq: work.checkpoint.seq,
                 root: work.checkpoint.root.parse()?,

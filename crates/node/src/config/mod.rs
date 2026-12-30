@@ -38,11 +38,11 @@ mod access;
 mod availability;
 mod price_vote;
 pub use self::{access::AccessSection, availability::AvailabilitySection, price_vote::PriceVoteSection};
+mod replay_dispute;
+pub use replay_dispute::ReplayDisputeSection;
 mod archive;
-pub use archive::ArchiveSection;
 mod daily_snapshots;
-pub use daily_snapshots::DailySnapshotsSection;
-pub use standby::StandbySection;
+pub use self::{archive::ArchiveSection, daily_snapshots::DailySnapshotsSection, standby::StandbySection};
 mod custody;
 mod standby;
 pub(crate) use custody::check_providers;
@@ -66,8 +66,7 @@ pub use api::{ApiSection, RateLimit};
 mod api_defaults;
 use api_defaults::MIN_OPERATORS_INTERVAL;
 mod checkpoints;
-pub use checkpoints::CheckpointSection;
-pub use checkpoints::{LivenessSection, LogHeadsSection};
+pub use checkpoints::{CheckpointSection, LivenessSection, LogHeadsSection};
 pub(crate) use checkpoints::{default_liveness_read_interval, ether};
 mod seed_relay;
 pub use seed_relay::SeedRelaySection;
@@ -147,6 +146,7 @@ pub struct NodeConfig {
     pub liveness: Option<LivenessSection>,
     pub availability: Option<AvailabilitySection>,
     pub price_vote: Option<PriceVoteSection>,
+    pub replay_dispute: Option<ReplayDisputeSection>,
     pub feeds: FeedsSection,
     pub time: TimeSection,
     pub history: HistorySection,

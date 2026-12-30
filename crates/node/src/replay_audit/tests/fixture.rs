@@ -39,9 +39,15 @@ pub(super) struct Chain {
     pub(super) checkpoint_pages: Arc<Mutex<Vec<Vec<u64>>>>,
     /// What the checkpoint store keeps at a seq; none where it keeps nothing.
     pub(super) stored: Arc<Mutex<BTreeMap<u64, crate::checkpoints::store::StoredCheckpoint>>>,
+    /// The checkpoint store's interval cap; none where it has none.
+    pub(super) max_interval: Option<u64>,
 }
 
 impl CheckpointChain for Chain {
+    fn max_interval(&self) -> Option<u64> {
+        self.max_interval
+    }
+
     fn reserved_checkpoint(&self) -> anyhow::Result<Option<Checkpoint>> {
         panic!("audit must never consult a posting journal")
     }
@@ -210,6 +216,7 @@ impl Fixture {
             ]))),
             checkpoint_pages: Default::default(),
             stored: Default::default(),
+            max_interval: None,
         };
         // The retired key sealed the commands up to its checkpoint, and the current one those after it.
         seal(&mut entries, domain, |seq| if seq <= first.seq { &old } else { &current });

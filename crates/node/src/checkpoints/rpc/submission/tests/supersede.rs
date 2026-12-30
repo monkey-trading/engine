@@ -40,6 +40,36 @@ async fn a_stale_checkpoint_is_superseded_before_a_send_and_its_nonce_goes_to_th
     assert!(record.get("superseded").is_none(), "the next reservation is live");
 }
 
+/// The store's interval cap, production's.
+const MAX_INTERVAL: u64 = 1 << 20;
+
+/// The store takes a checkpoint covering exactly its interval cap however old its stamp, so a stale link of a backlog's
+/// chain is sent, never superseded, while one a command short of the cap is superseded. A store with no cap, whose
+/// `maxInterval` reverts, takes no stale checkpoint, the link included.
+#[tokio::test]
+async fn a_stale_checkpoint_of_a_full_interval_is_sent_not_superseded() {
+    let dir = scratch_dir("submission-superseded-interval");
+    fs::create_dir_all(&dir).unwrap();
+    let server = Server::start(&dir).await;
+    let chain = rpc(&server.url, &dir).with_max_interval(Some(MAX_INTERVAL));
+    let stale = (CHAIN_TIME - STAMP_TOLERANCE - 1) * 1000;
+    // With no parent, a checkpoint covers the commands from seq zero on.
+    let short = signed(MAX_INTERVAL - 2, CheckpointParent::default(), stale, 1);
+    assert!(chain.post(&short).await.unwrap_err().is::<Superseded>(), "a command short of the cap");
+    let link = signed(MAX_INTERVAL - 1, CheckpointParent::default(), stale, 1);
+    chain.post(&link).await.unwrap();
+    let sent = server.state.lock().unwrap().sent.clone();
+    assert_eq!((sent.len(), sent[0]["nonce"].as_str()), (1, Some("0x7")), "the link takes the superseded one's nonce");
+    assert!(read_record(&dir).get("superseded").is_none(), "the link's reservation is live");
+
+    let dir = scratch_dir("submission-superseded-uncapped");
+    fs::create_dir_all(&dir).unwrap();
+    let server = Server::start(&dir).await;
+    let uncapped = rpc(&server.url, &dir).with_max_interval(None);
+    assert!(uncapped.post(&link).await.unwrap_err().is::<Superseded>(), "a store with no cap");
+    assert!(server.state.lock().unwrap().sent.is_empty());
+}
+
 /// A retried post that finds its reservation already marked superseded makes the mark durable before it releases the
 /// work: a reservation that cannot be synced is an error, not `Superseded`, and nothing is released until it can.
 #[tokio::test]

@@ -28,6 +28,7 @@ pub(super) use availability::Deployed as AvailabilityContracts;
 mod disputes;
 use availability::Disputes;
 pub(super) use disputes::INPUT_LAG_SECS;
+pub(super) mod dispute;
 pub(super) mod price_vote;
 mod proxies;
 pub(super) use proxies::proxies;
@@ -83,6 +84,11 @@ pub(super) struct Chain {
     /// The vault's holds, bond escrow, availability contract and log heads, on a chain started with
     /// `start_with_availability`, and its price vote, on one started with `start_with_price_vote`.
     pub(super) availability: Option<AvailabilityContracts>,
+    /// Whether a node over this chain writes a long stretch of commands, its segments at a seat's length.
+    pub(super) long_log: bool,
+    /// The store's interval cap on a chain started with `start_with_interval_cap`, which a node over it reads through
+    /// the custody quorum; any other chain's is `MAX_INTERVAL`, past every scenario's log, and a node takes none.
+    pub(super) interval_cap: Option<u64>,
     salts: u64,
 }
 
@@ -91,7 +97,8 @@ impl Chain {
     /// the timelock, the vault with its MONKEY, and the registry, with `deployer_key`'s pair, its address and its
     /// ML-DSA-65 twin (`PqKey::twin`), the operator in effect.
     pub(super) async fn start(enclave: &EnclaveKey, deployer_key: &k256::ecdsa::SigningKey) -> Self {
-        Self::launch(enclave, deployer_key, (DEPLOYER_DIGEST, FinalityTag::Latest), (1, Disputes::FaultProof)).await
+        Self::launch(enclave, deployer_key, (DEPLOYER_DIGEST, FinalityTag::Latest), (1, Disputes::FaultProof, None))
+            .await
     }
 
     /// `start`, with a vault whose checkpoint store's challenge window is `window` seconds, for a scenario that
@@ -101,8 +108,8 @@ impl Chain {
         deployer_key: &k256::ecdsa::SigningKey,
         window: u64,
     ) -> Self {
-        Self::launch(enclave, deployer_key, (DEPLOYER_DIGEST, FinalityTag::Latest), (window, Disputes::FaultProof))
-            .await
+        let store = (window, Disputes::FaultProof, None);
+        Self::launch(enclave, deployer_key, (DEPLOYER_DIGEST, FinalityTag::Latest), store).await
     }
 
     /// `start_with_window`, with a vault that names its holds and an availability contract over a bond escrow among
@@ -112,8 +119,8 @@ impl Chain {
         deployer_key: &k256::ecdsa::SigningKey,
         window: u64,
     ) -> Self {
-        Self::launch(enclave, deployer_key, (DEPLOYER_DIGEST, FinalityTag::Latest), (window, Disputes::Availability))
-            .await
+        let store = (window, Disputes::Availability, None);
+        Self::launch(enclave, deployer_key, (DEPLOYER_DIGEST, FinalityTag::Latest), store).await
     }
 
     /// `start_with_availability`, with a price vote over the same bond escrow among the vault's dispute contracts too
@@ -123,7 +130,8 @@ impl Chain {
         deployer_key: &k256::ecdsa::SigningKey,
         window: u64,
     ) -> Self {
-        Self::launch(enclave, deployer_key, (DEPLOYER_DIGEST, FinalityTag::Latest), (window, Disputes::PriceVote)).await
+        Self::launch(enclave, deployer_key, (DEPLOYER_DIGEST, FinalityTag::Latest), (window, Disputes::PriceVote, None))
+            .await
     }
 
     /// `start`, with `operator_key` the operator in effect running the release `digest`, and Anvil
@@ -134,14 +142,14 @@ impl Chain {
         operator_key: &k256::ecdsa::SigningKey,
         digest: [u8; 48],
     ) -> Self {
-        Self::launch(enclave, operator_key, (digest, FinalityTag::Finalized), (1, Disputes::FaultProof)).await
+        Self::launch(enclave, operator_key, (digest, FinalityTag::Finalized), (1, Disputes::FaultProof, None)).await
     }
 
     async fn launch(
         enclave: &EnclaveKey,
         deployer_key: &k256::ecdsa::SigningKey,
         (digest, release_tag): ([u8; 48], FinalityTag),
-        (window, disputes): (u64, Disputes),
+        (window, disputes, interval_cap): (u64, Disputes, Option<u64>),
     ) -> Self {
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         // One slot per epoch: Anvil's finalized block is two below its head.
@@ -174,13 +182,12 @@ impl Chain {
         let (signer_pq, pq_verifier, key_store) =
             crate::checkpoints::scenario::deploy_pq_with_store(&provider, from, enclave.pq_public_key()).await;
         let signer = Address::from(enclave.address());
-        let (tolerance, _, cap, young, _) =
-            crate::test_support::checkpoint_terms(crate::test_support::WARPED_STAMP_TOLERANCE);
+        let (tolerance, _, cap, young, _, max_interval) = dispute::checkpoint_terms(interval_cap);
         // The dispute contracts name the vault the deployment after them makes, which names them: the fault proof and
         // the input proof take the two nonces before the vault's, and the availability plan follows the vault.
         let nonce: U64 = provider.request("eth_getTransactionCount", (from, "pending")).await.unwrap();
         let plan = availability::Plan::at(disputes, from, nonce.to::<u64>() + 1);
-        let terms = (tolerance, window, cap, young, plan.holds);
+        let terms = (tolerance, window, cap, young, plan.holds, interval_cap.unwrap_or(max_interval));
         let (vault_at, fault_proof, input_proof) = disputes::deploy_disputes(&provider, from).await;
         let verifiers = (pq_verifier, crate::checkpoints::scenario::exit_verifier_blueprint(&provider).await);
         let mut disputes = plan.disputes(fault_proof);
@@ -220,6 +227,8 @@ impl Chain {
             carry: None,
             hybrid_operator: false,
             availability,
+            long_log: false,
+            interval_cap,
             salts: 0,
         };
         chain.monkey = chain.view(minter, monkeyCall {}).await;

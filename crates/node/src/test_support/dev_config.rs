@@ -66,6 +66,7 @@ pub fn sequencer_config(dir: &Path, manifest: watch::Sender<Manifest>) -> Sequen
         approval_registry: None,
         times_registry: None,
         checkpoint_parent: Default::default(),
+        checkpoint_max_interval: None,
         // A fresh vault's first signer epoch.
         signer_epoch: 1,
         checkpoints: None,

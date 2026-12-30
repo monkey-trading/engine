@@ -3,9 +3,10 @@
 //! 2026-11-01) for the operator registry's parameters and bounds, and on
 //! #1175 for the operator schedule's and the parameter vote's, and on #1675 for the bond escrow's interim
 //! bonds and the availability contract's interim deadline, with an interim gas rate beside them until #1683 sizes
-//! them, and on #1677 for the price vote's terms, with #2129's reference window and tolerances, the contracts would
-//! accept them, and the deploy runbook's commands carry them, and record the vote and the
-//! fault proof in the schedule's governance record.
+//! them, and on #1677 for the price vote's terms, with #2129's reference window and tolerances, and for #1698 the
+//! replay dispute game's interim terms and the checkpoint store's interval cap; the contracts would accept them, and
+//! the deploy runbook's commands carry them, record the vote and the fault proof in the schedule's governance record,
+//! and name the replay dispute game with its verifier.
 
 use std::fs;
 
@@ -22,14 +23,17 @@ const MOVE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../ops/runbooks/vaul
 mod availability;
 #[path = "production_deployment/bond_escrow.rs"]
 mod bond_escrow;
-#[path = "production_deployment/price_vote.rs"]
-mod price_vote;
-use availability::Availability;
-use bond_escrow::BondEscrow;
 #[path = "production_deployment/input_proof.rs"]
 mod input_proof;
+#[path = "production_deployment/price_vote.rs"]
+mod price_vote;
+#[path = "production_deployment/replay_dispute.rs"]
+mod replay_dispute;
+use availability::Availability;
+use bond_escrow::BondEscrow;
 use input_proof::InputProof;
 use price_vote::PriceVote;
+use replay_dispute::{MAX_INTERVAL, ReplayDispute};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,6 +51,7 @@ struct Inputs {
     availability: Availability,
     input_proof: InputProof,
     price_vote: PriceVote,
+    replay_dispute: ReplayDispute,
     pq_stack: PqStack,
 }
 
@@ -66,6 +71,7 @@ struct Vault {
     challenge_window: u64,
     young_cap_bps: u64,
     young_for: u64,
+    max_interval: u64,
 }
 
 #[derive(Deserialize)]
@@ -325,6 +331,7 @@ fn the_contracts_accept_the_values() {
         "young past the window, a week at most"
     );
     assert!(vault.exit_period > vault.challenge_window, "the vault takes an exit period past the window");
+    assert!((1..=MAX_INTERVAL).contains(&vault.max_interval), "the store takes an interval cap of 1 to 16^5");
     // The budget the engine accepts, whose token cap `2 x PERIODS_PER_HALVING x budget` fits a u128 and
     // gives the budget back, as the node's check reads it from the minter.
     assert!((1..=MAX_PERIOD_BUDGET).contains(&minter.period_budget.0));
@@ -333,6 +340,17 @@ fn the_contracts_accept_the_values() {
     assert_eq!(cap, 5_256_000_000 * 10u128.pow(18), "the decided maximum supply");
     // `Staking`'s two values fit the engine's: whole milliseconds the engine takes as epoch and cooldown.
     assert!(staking.epoch.checked_mul(1000).is_some() && staking.cooldown.checked_mul(1000).is_some());
+}
+
+/// Both runbooks' vault deployments pass the checkpoint store the file's terms, with the holds' planned address.
+#[test]
+fn the_runbooks_vault_deployments_carry_the_checkpoint_stores_terms() {
+    let Vault { stamp_tolerance, challenge_window, young_cap_bps, young_for, max_interval, .. } = inputs().vault;
+    let terms = format!("({stamp_tolerance},{challenge_window},{young_cap_bps},{young_for},$HOLDS,{max_interval})");
+    for path in [RUNBOOK, MOVE] {
+        let runbook = fs::read_to_string(path).unwrap();
+        assert!(runbook.contains(&format!("`{terms}`")), "{path} lacks the store's terms `{terms}`");
+    }
 }
 
 #[test]

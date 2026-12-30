@@ -24,8 +24,12 @@ use crate::test_support::{capture_alerts, scratch_dir};
 
 mod answers;
 mod challenges;
+mod commands;
 mod reads;
 mod standing;
+mod values;
+
+use values::{challenge_of, record};
 
 const CONTRACT: Address = Address::repeat_byte(0xaa);
 const ESCROW: Address = Address::repeat_byte(0xe5);
@@ -165,8 +169,8 @@ impl AvailabilityChain for Fake {
         Ok(())
     }
 
-    async fn landed(&self, _: B256) -> anyhow::Result<Option<bool>> {
-        Ok(Some(!*self.reverts.lock().unwrap()))
+    async fn landed(&self, _: B256) -> anyhow::Result<Option<(bool, u64)>> {
+        Ok(Some((!*self.reverts.lock().unwrap(), 1)))
     }
 }
 
@@ -214,8 +218,7 @@ async fn a_published_range_is_read_back_kept_and_held() {
     let own = OwnLog::write("watch-availability-read-back");
     let fake = Fake::holding(&own);
     publish(&fake, &own, 1);
-    let ranges = Ranges::default();
-    let dir = scratch_dir("watch-availability-kept");
+    let (ranges, dir) = (Ranges::default(), scratch_dir("watch-availability-kept"));
     let mut watch = Watch::open(&section(None), &dir, 31_337, ranges.clone()).unwrap();
     watch.step(&fake, (AT, 1_000_000), &[], Some(&copy(&own, None))).await;
     let range = own.range(1);
@@ -454,47 +457,8 @@ fn challenger() -> Address {
 }
 
 /// A challenge's subject.
-fn subject(challenge: &Challenge) -> B256 {
-    subject_of(challenge.seq, (challenge.epoch, challenge.postedAt), B256::from(challenge.points.0), challenge.index)
-}
-
-/// A record the vault does not hold.
-fn record() -> StoredCheckpoint {
-    StoredCheckpoint {
-        root: B256::ZERO,
-        prefix: B256::ZERO,
-        inputs: B256::ZERO,
-        sealLink: B256::ZERO,
-        points: B256::ZERO,
-        release: B256::ZERO,
-        signer: Address::ZERO,
-        epoch: 0,
-        position: 0,
-        stamp: 0,
-        turn: 0,
-        generation: 0,
-        postedAt: 0,
-    }
-}
-
-/// A challenge of checkpoint `seq` with nothing else set.
-fn challenge_of(seq: u64) -> Challenge {
-    Challenge {
-        challenger: Address::ZERO,
-        seq,
-        index: 0,
-        dueAt: 0,
-        postedAt: 0,
-        epoch: 1,
-        position: 0,
-        status: 0,
-        bounded: false,
-        turn: 0,
-        firstSeq: 0,
-        endSeq: 0,
-        bond: U256::from(1),
-        points: FixedBytes::ZERO,
-        startPrefix: FixedBytes::ZERO,
-        endPrefix: FixedBytes::ZERO,
-    }
+fn subject(c: &Challenge) -> B256 {
+    let range = subject_of(c.seq, (c.epoch, c.postedAt), B256::from(c.points.0), c.index);
+    // A command request is keyed by its command's subject, which names no range.
+    if c.command { alloy::primitives::keccak256(range) } else { range }
 }

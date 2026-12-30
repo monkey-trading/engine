@@ -54,6 +54,9 @@ pub struct WatchConfig {
     /// The `Availability` contract whose published ranges the copy is held to, and, with a challenger, the ranges the
     /// watcher challenges; none when absent.
     pub availability: Option<crate::watch::availability::AvailabilityWatch>,
+    /// The `ReplayDispute` game, in which the watcher challenges each root its replay does not reach and, with
+    /// `defend`, defends each it does; none when absent.
+    pub dispute: Option<crate::watch::dispute::DisputeWatch>,
     /// The price voter's account and sources, which `engine vote` acts on and both processes check at load; none when
     /// absent.
     #[serde(default)]

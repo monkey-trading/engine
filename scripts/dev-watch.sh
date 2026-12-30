@@ -167,7 +167,7 @@ mock_pq_id="$(deploy_pq_key "$(key 6)" "$(mock_enclave_pq_key)")" || fail "deplo
 # The blueprint the vault creates its exit verifier from.
 deploy_exit_verifier_blueprint "$(key 6)"
 vault="$(create src/Vault.sol:Vault --constructor-args "$usdc" "$mock_enclave" "$mock_pq_id" "$pq_verifier" "$exit_verifier_blueprint" \
-  "$governance" 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 "(2592000,2592000,2592000)" "(900,1,10000,86400,0x0000000000000000000000000000000000000000)" "[]")"
+  "$governance" 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 "(2592000,2592000,2592000)" "(900,1,10000,86400,0x0000000000000000000000000000000000000000,1048576)" "[]")"
 # The MONKEY period budget, 1 MONKEY, and the emission schedule's start, the chain's time now, are development values.
 minter="$(create src/MonkeyMinter.sol:MonkeyMinter --constructor-args "$governance" 1000000000000000000 \
   "$(cast block latest --field timestamp --rpc-url "$rpc")")"

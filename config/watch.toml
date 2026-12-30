@@ -113,6 +113,16 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # apart from `[prove]`'s, which the watcher refuses to share.
 # key_file = "data/watch-challenger.key"
 
+# The deployment's `ReplayDispute` game, in which the watcher challenges each checkpoint whose root its replay does not
+# reach and, with `defend`, defends each challenge of one it reaches: optional, and absent here, where the dev deployment
+# has none.
+# [dispute]
+# contract = "0x..."
+# A file holding the account's private key in hex, funded with ether for gas and USDC for the replay bonds: an account
+# apart from `[prove]`'s, `[availability.challenger]`'s and `[vote]`'s.
+# key_file = "data/watch-dispute.key"
+# Whether to defend a challenge of a checkpoint whose root the copy reaches.
+# defend = false
 # The price voter, `engine vote --config config/watch.toml --allow-mock`: a process of its own beside `engine watch`.
 # Both check this section as they load the file, so neither starts on a `[vote]` the voter would refuse, but only the
 # voter acts on it. It votes a MONKEY staker's stake in the `PriceVote` contract's challenges, judging each
@@ -123,7 +133,7 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # The deployment's `PriceVote` contract.
 # contract = "0x0000000000000000000000000000000000000000"
 # A file holding the staker's own private key in hex: the account whose stake votes, funded with ether for gas, apart
-# from `[prove]`'s and `[availability.challenger]`'s accounts, which the voter refuses to share.
+# from `[prove]`'s, `[availability.challenger]`'s and `[dispute]`'s accounts, which the voter refuses to share.
 # key_file = "data/vote.key"
 # The release's node config, as the release wrote it: its `[feeds.venues]` connections name each venue's product for
 # each market and contract. Only its `[feeds]` section is read.

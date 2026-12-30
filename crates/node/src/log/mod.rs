@@ -203,6 +203,17 @@ impl<'de> Deserialize<'de> for Offset {
     }
 }
 
+impl CheckpointParent {
+    /// The commands a checkpoint at `seq` over this parent covers, as the vault's checkpoint store counts them: those
+    /// after the parent's seq, or from seq zero on with no parent; `None` for a seq at or before the parent's.
+    pub fn interval_to(self, seq: u64) -> Option<u64> {
+        match self.has_checkpoint {
+            true => seq.checked_sub(self.seq).filter(|interval| *interval > 0),
+            false => seq.checked_add(1),
+        }
+    }
+}
+
 impl Offset {
     /// The first message of `seq`.
     pub fn start_of(seq: u64) -> Self {

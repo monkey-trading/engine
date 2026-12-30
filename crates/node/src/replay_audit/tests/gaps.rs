@@ -37,7 +37,7 @@ fn seqs(entries: &[LogEntry]) -> Vec<u64> {
 }
 
 /// `entries` without anything at the seqs `first` through `last`.
-fn without(entries: &[LogEntry], (first, last): (u64, u64)) -> Vec<LogEntry> {
+pub(super) fn without(entries: &[LogEntry], (first, last): (u64, u64)) -> Vec<LogEntry> {
     let at = seqs(entries);
     entries.iter().zip(at).filter(|(_, seq)| !(first..=last).contains(seq)).map(|(entry, _)| entry.clone()).collect()
 }
@@ -371,7 +371,7 @@ async fn a_replacement_checkpoint_may_name_the_one_a_gaps_edge_proved() {
 
 /// The fixture's log, replayed through its last checkpoint, with each parent of `parents` named in turn by a checkpoint
 /// over a new tick, and its seals.
-fn with_checkpoints_naming(fixture: &mut Fixture, parents: &[CheckpointParent]) {
+pub(super) fn with_checkpoints_naming(fixture: &mut Fixture, parents: &[CheckpointParent]) {
     let mut engine = crate::sequencer::replay_path_with_authorities(
         &fixture.path,
         fixture.domain,

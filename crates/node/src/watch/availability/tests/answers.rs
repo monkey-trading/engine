@@ -200,3 +200,16 @@ async fn a_change_to_an_older_outcome_sets_no_stop_again() {
     watch.step(&fake, (AT, 5_302), &postings, Some(&copy(&own, Some(1150)))).await;
     assert_eq!(watch.answered_at, None, "the older outcome's change sets no stop");
 }
+
+/// A transaction a provider took uses its nonce even when it reverts, so the poll's next call signs at the nonce after
+/// it, never at one already used.
+#[tokio::test]
+async fn a_reverted_call_counts_against_the_polls_nonce() {
+    let fake = Fake::default();
+    *fake.reverts.lock().unwrap() = true;
+    let account = Account::from_key(k256::ecdsa::SigningKey::from_slice(&CHALLENGER_KEY).unwrap(), 31_337);
+    let called =
+        crate::watch::availability::call_counted(&account, &fake, (AT, 0), CONTRACT, vec![1].into(), Duration::ZERO);
+    let Err(crate::watch::availability::Failed::Sent(e)) = called.await else { panic!("a revert after the send") };
+    assert!(crate::dispute::chain::refused(&e), "the revert is a refusal, after the send that used its nonce");
+}

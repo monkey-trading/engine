@@ -147,7 +147,7 @@ async fn run_member(
     let (archive, handed) = tokio::sync::watch::channel(None);
     let delivered = Delivered { archive: Some(archive), ..Default::default() };
     let keys = crate::node::KeyStart { mock_launch_digest: Some(DIGEST), ..Default::default() };
-    let kept = Arc::default();
+    let (kept, held) = (Arc::default(), crate::dispute::defend::KeyHeld::default());
     let mut chain_read = false;
     let mut running = Box::pin(crate::node::serve_node(
         &cfg,
@@ -155,7 +155,7 @@ async fn run_member(
         Arc::new(crate::clock::SystemClock),
         &mut routing,
         None,
-        (&keys, &kept),
+        (&keys, &kept, &held),
         &delivered,
         &mut chain_read,
         Some(Box::new(start)),
@@ -264,8 +264,7 @@ async fn read_member(cfg: &NodeConfig, signer: AccountId, follower: &Follower) -
     Ready::read(cfg, &start, &Metrics::new(), (signer, None), follower.replica(), (&turn, 0), sample).await.err()
 }
 
-/// `cfg` with its custody providers on a stand-in whose staking contract holds `epoch_secs` and the
-/// genesis's cooldown.
+/// `cfg` with its custody providers on a stand-in whose staking contract holds `epoch_secs` and the genesis's cooldown.
 async fn served_by_contract(mut cfg: NodeConfig, epoch_secs: u64) -> NodeConfig {
     let evm = cfg.custody.evm.as_mut().unwrap();
     let staking = evm.staking.as_ref().expect("a staking contract").contract;
@@ -300,11 +299,11 @@ async fn a_start_that_is_not_a_members_checks_its_genesis_staking_config_against
         store: None,
         archive: None,
     };
-    let (keys, kept) = (crate::node::KeyStart::default(), Arc::default());
+    let (keys, kept, held) = (crate::node::KeyStart::default(), Arc::default(), Default::default());
     let mut chain_read = false;
-    let (clock, read) = (Arc::new(crate::clock::SystemClock), &mut chain_read);
+    let (clock, read, start) = (Arc::new(crate::clock::SystemClock), &mut chain_read, (&keys, &kept, &held));
     let serving =
-        crate::node::serve_node(&cfg, metrics, clock, &mut routing, None, (&keys, &kept), &delivered, read, None, None);
+        crate::node::serve_node(&cfg, metrics, clock, &mut routing, None, start, &delivered, read, None, None);
     let outcome = tokio::time::timeout(Duration::from_secs(60), serving).await.expect("the start refused, not served");
     let Err(err) = outcome else { panic!("a start whose staking contract cannot be read served") };
     assert!(format!("{err:#}").contains("the config's genesis: cannot read the staking contract"), "{err:#}");
@@ -492,6 +491,7 @@ fn setup(cfg: &NodeConfig, data: &std::path::Path, anchor: &crate::log::Checkpoi
         observation: Observation { view: View::Finalized, state, lifecycle: None },
         parent,
         posted_seq: Some(anchor.seq),
+        max_interval: Some(crate::test_support::MAX_INTERVAL),
         registry_operator: None,
         input_lag: None,
     }

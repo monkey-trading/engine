@@ -117,6 +117,8 @@ pub(crate) struct CheckpointRpc {
     submissions: Option<SubmissionStore>,
     /// The custody providers' view of the relayer's balance, when its gas is watched.
     balances: Option<BalanceQuorum>,
+    /// The store's interval cap, as the start read it through the custody quorum; `None` for a store with none.
+    max_interval: Option<u64>,
 }
 
 /// Why a standby takes over: the vault's latest accepted checkpoint — the anchor the published
@@ -186,12 +188,20 @@ impl CheckpointRpc {
             confirmations,
             submissions: None,
             balances: None,
+            max_interval: None,
         })
     }
 
     /// Watches the relayer's balance through the custody providers.
     pub(crate) fn with_balance_quorum(mut self, balances: BalanceQuorum) -> Self {
         self.balances = Some(balances);
+        self
+    }
+
+    /// Takes the store's interval cap, `None` for a store with none, which decides whether a stale checkpoint is
+    /// refused for good (`supersede`).
+    pub(crate) fn with_max_interval(mut self, max_interval: Option<u64>) -> Self {
+        self.max_interval = max_interval;
         self
     }
 

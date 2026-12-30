@@ -4,7 +4,9 @@
 //! finality delay however fast they are signed. One signed sooner only waits its turn, covering
 //! nothing that arrived after it, while one signed when its parent is final covers everything up
 //! to then. So at most one is on its way: the cadence follows the chain, and an approval waits for
-//! the one on its way and its own, however many approvals arrive meanwhile.
+//! the one on its way and its own, however many approvals arrive meanwhile. Only a checkpoint that
+//! closes an interval, on the main chain or the fallback chain, or follows a move onto another
+//! parent, is never held (`interval`, `chains`).
 
 use std::time::Instant;
 

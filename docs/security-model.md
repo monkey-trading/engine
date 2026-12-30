@@ -1015,13 +1015,27 @@ chain.
 The vault counts each signing key that it installs as a new signer epoch. The trading server posts
 each checkpoint to the vault's checkpoint store. The store keeps every field that the enclave signs
 for each sequence number, with the signing key and the block time of the post. The store rejects a
-checkpoint in three cases:
+checkpoint in four cases:
 
 - its epoch is not the vault's current signer epoch;
+- it covers more instructions than the store's interval cap, counted from its parent or, with no
+  parent, from the log's first instruction. The cap is 1,048,576 (16 to the fifth power) at launch.
+  It is set when the vault is deployed, and limited to between one and that many;
 - its timestamp is earlier than its parent's;
 - its timestamp lies more than the store's tolerance from the block's time, either way. The
   tolerance is 15 minutes at launch. It is set when the vault is deployed, and limited to between a
-  minute and 30 days.
+  minute and 30 days. A checkpoint that covers exactly the interval cap may carry a timestamp older
+  than the tolerance, but no later one.
+
+The cap keeps the instructions between two checkpoints to five rounds of a replay dispute's 16-way
+split, as [The replay dispute game](#the-replay-dispute-game) describes. The trading server writes a
+checkpoint after every interval cap's worth of instructions, whether it can post it or not.
+
+After a posting delay, it posts the checkpoints it wrote as a chain, oldest first. Each full link is
+exempt from the tolerance, and the newest link meets it. While a signed checkpoint is not yet final,
+the trading server also writes links counted from the last final checkpoint. If that signed
+checkpoint goes stale before it posts, the chain from the last final checkpoint posts instead,
+except in the cases listed under the replay dispute game's known limits.
 
 ### Seals
 
@@ -2238,23 +2252,34 @@ replay dispute. A replay checks the turn and position. The vault stores the rele
 as signed, and neither a replay nor the checkpoint store checks them. The schedule's revisions of
 the assignment are the record to compare them with.
 
-The vault's checkpoint store rejects a checkpoint whose timestamp is more than its tolerance from
-the block's time, earlier or later. The tolerance is 15 minutes at launch. A checkpoint therefore
-cannot claim a time that the chain contradicts. The store also rejects a timestamp earlier than its
-parent's, and an epoch that is not the vault's current one.
+The vault's checkpoint store rejects a checkpoint whose timestamp is more than its tolerance ahead
+of the block's time. It also rejects one more than its tolerance behind, unless the checkpoint
+covers exactly the interval cap. The tolerance is 15 minutes at launch. A checkpoint therefore
+cannot claim a time more than the tolerance later than the chain's, and only a full interval can
+claim one more than the tolerance earlier.
+
+The store also rejects a timestamp earlier than its parent's, and an epoch that is not the vault's
+current one.
 
 The limit applies to the last command's timestamp only. The timestamps of earlier commands are known
 only to be no later than it.
 
-The vault may reject a checkpoint for good, because the finalized block's time is past its timestamp
-by more than the tolerance, or because its epoch has passed. Such a checkpoint is superseded. The
-trading server records that durably before anything else. It drops the checkpoint and every
-checkpoint signed past it, and raises the Warning `checkpoint_superseded`.
+The vault may reject a checkpoint for good. Either its epoch has passed, or the finalized block's
+time is past its timestamp by more than the tolerance and it covers less than the interval cap. Such
+a checkpoint is superseded. The trading server records that durably before anything else. It drops
+the checkpoint and every checkpoint signed over it, and raises the Warning `checkpoint_superseded`.
 
-The trading server's next checkpoint is signed over the same parent, and a restart never posts the
-superseded one again. A checkpoint is superseded only once a finalized block shows that the vault
-can no longer take it. Supersession is therefore recorded one finality delay after the checkpoint's
-timestamp falls outside the tolerance.
+The trading server then signs its next checkpoint over the superseded checkpoint's parent, with one
+exception. The superseded checkpoint may follow the last final checkpoint directly, or through
+checkpoints that each cover exactly the interval cap. The next is then signed over the newest link
+of the chain counted from its parent, if there is one, as
+[Checks against the vault](#checks-against-the-vault) describes.
+
+A restart never posts the superseded checkpoint again.
+
+A checkpoint is superseded only once a finalized block shows that the vault can no longer take it.
+Supersession is therefore recorded one finality delay after the checkpoint's timestamp falls
+outside the tolerance.
 
 `engine replay` checks these fields of each such checkpoint against its replay:
 
@@ -2447,11 +2472,12 @@ Known limits:
   [Fault proofs](#fault-proofs) describes.
 - An availability challenge holds payments only while a range of a checkpoint's instructions is
   unpublished.
-- No contract holds a checkpoint's payments by itself when its state root disagrees with a replay of
-  the true log. No two signed artefacts contradict such a root, so no fault proof can strike it.
-- Within the window, only the guardian stops a checkpoint with a false state root from paying, by
-  its pause or by retiring the signing key. The guardian's pause stops withdrawals and distribution
-  claims only.
+- The vault does not name the replay dispute game. No contract therefore holds a checkpoint's
+  payments by itself when its state root disagrees with a replay of the true log. No two signed
+  artefacts contradict such a root, so no fault proof can strike it.
+- Within the window, only the guardian therefore stops a checkpoint with a false state root from
+  paying, by its pause or by retiring the signing key. The guardian's pause stops withdrawals and
+  distribution claims only.
 - `MonkeyMinter` reads `claimRoot`, which the guardian's pause leaves open. Only retiring the
   signing key also stops MONKEY claims against a checkpoint with a false state root.
 - A hold that ends in the checkpoint's favour before the checkpoint is a day old leaves its payments
@@ -2465,9 +2491,11 @@ Known limits:
 
 ## Replay disputes
 
-No dispute contract runs a replay dispute. The engine's code makes the checks that one step of such
-a dispute needs, and each release builds a guest that proves one step. A contract verifies the proof
-that decides a step, as [The step proof's verifier](#the-step-proofs-verifier) describes.
+The replay dispute game runs a replay dispute on chain, as
+[The replay dispute game](#the-replay-dispute-game) describes. The engine's code makes the checks
+that one step of such a dispute needs, and each release builds a guest that proves one step.
+A contract verifies the proof that decides a step, as
+[The step proof's verifier](#the-step-proofs-verifier) describes.
 
 A replay dispute settles a checkpoint whose root the published commands do not produce. The two
 sides narrow their disagreement to one command, and then to one step inside that command. A
@@ -3017,12 +3045,14 @@ each forgery with the error that names it.
 
 ### Known limits
 
-- No dispute contract runs this step. The engine's code, `engine replay --micro-steps --witness` and
-  the guest run the step and its checks.
+- The vault does not name the replay dispute game when it is deployed, so no dispute runs this step
+  on chain. The engine's code, `engine replay --micro-steps --witness` and the guest run the step and
+  its checks.
 - A compressed proof of one step needs about 28 GiB of memory, with one prover worker of each kind.
-- The release that a checkpoint names is stored as signed. Nothing on chain checks it against the
-  release that held the signing key. A checkpoint that names a release with no recorded program, or
-  a release whose guest refuses its state, cannot be proven under its own release.
+- The release that a checkpoint names is stored as signed. The replay dispute game judges a
+  checkpoint under the program of the release the vault named current when it was posted, not the
+  one it names. A checkpoint posted under a release with no recorded program, or a release whose
+  guest refuses its state, cannot be proven.
 - The superset property is a property of the engine's code, not of the root. The tests above check
   it for every kind of step, but they cannot cover every state.
 - A step that changes custody state is rejected, because a witness cannot yet show that the index
@@ -3390,6 +3420,249 @@ nothing, since the voters decide.
   strikes its epoch and ends its turn, but pays its self-bond back to it as the challenger.
   [Availability challenges](#holds-and-availability-challenges) and [fault proofs](#fault-proofs)
   pay the self-bond back in the same way.
+
+## The replay dispute game
+
+The replay dispute game settles a challenge of a checkpoint whose state root the published
+instructions do not produce. The vault's timelock names the game only once the zero-knowledge
+program that proves one step and its verifier on chain are deployed, and a prover of that program
+runs. An unnamed game can neither take a bond, hold a checkpoint nor strike one.
+
+### Challenges and defences
+
+Anyone may challenge a checkpoint inside its window. The challenger posts the current replay bond,
+which the bond escrow holds, and names the state root and instruction prefix it says the
+checkpoint's instructions reach. The challenge holds the checkpoint and every later one until it
+ends. Several challenges may hold one checkpoint, and each ends on its own.
+
+A challenge takes at most four defences, each a separate game between the challenger and that
+defender. Every defence opens within the first move's 30 minutes:
+
+- One defence is reserved for whoever the checkpoint's signing key authorizes with both halves of
+  its signature. For a checkpoint of an epoch that has ended, as a promotion ends one, the current
+  signing key authorizes it instead. A checkpoint thus keeps its defence when its key has left with
+  its member. It posts no bond. The self-bond of the member the checkpoint names, which a strike
+  takes, stands behind it.
+- Three defences are open to anyone. Each posts the current replay bond, which the game holds
+  itself. A watcher whose replay reaches the checkpoint's root and instruction prefix, from a parent
+  whose root and prefix it reaches too, may take one.
+
+A challenge and an open defence each name the posting that their caller judged: its sequence
+number, signing epoch and posting time. The game refuses a challenge once the store holds another
+posting there, as after a reorganisation, and a defence that names another posting than its
+challenge's. A defence of a challenge whose checkpoint was struck and posted again still opens, and
+its bond comes back when the challenge closes.
+
+Another checkpoint at the same sequence number and epoch would need that epoch's key to sign twice,
+which a fault proof strikes. The struck checkpoint's challenges then close with every bond returned.
+
+The trading server uses the reserved defence to defend its own checkpoints, and pays only gas for
+each defence, however many challenges come at once. It opens each defence, plays each game and
+settles the challenges as tasks of their own, up to 16 at once. Openings go first. A further game
+waits for a free place, and the game that has waited longest takes it.
+
+The challenger must win every game to strike the checkpoint, and the first defence to win ends the
+challenge. The cap bounds the proofs that an honest challenger of a false root must make to four,
+one for each game. The reserved defence means that an open defender who loses on purpose cannot
+strike an honest root.
+
+While a challenge's games play, the trading server and the watcher each end any game of it that
+they are not party to, once that game's move is past due. Anyone may do so. A game that its party
+abandons therefore holds the checkpoint no longer than its own deadline.
+
+The trading server that holds the turn opens the reserved defence from an account of its own.
+Its key signs only the digest that its own configuration gives for the game, the challenge and that
+account, whatever the custody providers answer. Only that account can move the game. The trading
+server plays each defence it opened for as long as its process runs, also after it hands the turn
+to the next member. The member that holds the turn then leaves that defence to it.
+
+A watcher's copy stops at the first entry whose events a replay does not compute, and the watcher
+pages `watch_replay_refused`. The guardian's pause and its retirement of the signing key answer such
+a log. From then on the watcher judges no newly posted checkpoint, even one its copy reaches. It
+plays on the games it holds from that copy, challenges each checkpoint it found false before the
+copy stopped, and defends a checkpoint the copy reaches.
+
+### The rounds
+
+Each game splits its range 16 ways a round. The checkpoint's parent, whose root and prefix both
+sides take as agreed, starts the range of instructions, and the checkpoint ends it. In each round:
+
+1. The defender posts 15 claims, a state root and an instruction prefix each, at evenly spaced
+   points of the range.
+2. The challenger posts the same 15 claims again with 15 of its own.
+3. The game keeps the first sub-range where the two sides' claims differ.
+
+The interval cap keeps this to five rounds. Each move has 30 minutes from the move before it, and a
+side that misses its move loses. The defender's first move is due 30 minutes after the challenge,
+however late its defence opened.
+
+With one instruction left, the defender posts that instruction's input commitment, its seal, its
+timestamp and the digest its log entry hashes to. The digest must extend the agreed prefix to the
+prefix the defender claimed.
+
+A challenger takes as its own any defender claim whose prefix is not its log's prefix at that
+point. A defender that forks the prefix onto another instruction is therefore never disputed at the
+fork. Every range the game keeps from there ends at a prefix of the challenger's log, or at the
+checkpoint's own prefix. No instruction's digest extends a forked prefix to either. Such a
+defender cannot open the instruction it narrows to, and loses when its time runs out.
+
+A prefix over the events that the log's entries carry is not a fork. A defender whose log carries
+events that a replay does not compute is disputed at the first such instruction. The proof then
+decides the digest against it.
+
+The availability contract can publish an instruction of at most 16 MiB with a seal of at most 503
+bytes. A defender that names a longer instruction or a longer seal loses the game, because no one
+could publish that instruction.
+
+When both are within those limits, the rounds go on over the instruction's steps:
+
+- Step 0's claim is the agreed state root and the hash of the instruction's first step, which the
+  game computes on chain from the input commitment.
+- The last step's claim is each side's state root and digest.
+- Every claim between is a state root and the hash of the instruction's continuation.
+
+Eight rounds reach one step. Both sides then post, within one move, the accounts and keys that the
+step reads. A side that posts nothing has posted an empty list. The game rejects a list of more than
+150 entries when it is posted.
+
+### Proof and verdict
+
+Anyone may then open a verification session of the step's proof within six hours. A session that
+verifies within an hour of its opening decides the game, and the first to verify decides first.
+
+The proof must come from the program of the release that the vault named as current when the
+checkpoint was posted. The store records that release with each checkpoint. Neither a later upgrade
+nor the release that the checkpoint's turn names changes which program judges the checkpoint.
+
+The proof's verdict ends the game:
+
+- A malformed instruction loses for the defender, who posted the input commitment.
+- A list that weighs more than 150 accounts and keys, once closed over account families, loses for
+  its side. Two such lists lose for both.
+- Otherwise, the side whose claim after the step equals the proof's wins. A proof that matches
+  neither side's claim loses for both.
+
+With no verified proof by the deadlines, the game is inconclusive. An inconclusive challenge leaves
+the checkpoint standing. The guardian's pause and its retirement of the signing key remain the
+backstop wherever no proof can decide.
+
+Concurrent games that reach a proof compete for the defender's prover. A reserved game left with no
+proof is inconclusive, and an inconclusive game never strikes. Contention for the prover therefore
+costs the challengers their inconclusive shares, and cannot strike an honest root.
+
+### The instruction's publication
+
+From the end of the rounds over instructions until proving opens, either side may ask once for the
+disputed instruction to be published on chain. The side that asks posts a deposit equal to the
+current availability bond, which the game holds. Every clock of the game stops until the
+publication is answered, then resumes with the time it had left.
+
+The publication has three outcomes:
+
+- If the publication matches the defender's input commitment, the deposit pays the publisher's gas
+  at the availability contract's rate. The rest returns to the side that asked.
+- If the publication contradicts the defender's input commitment, the defender loses the game, and
+  the deposit returns. A published log entry whose framing fails counts as a contradiction.
+- If nothing is published by the deadline, the defender loses the game, because the defender posted
+  an input commitment that it did not back. The deposit returns.
+
+The trading server's availability responder publishes each instruction that its defences open with,
+and a watcher publishes the instruction that its own defence opened with. A request names one
+posting of the checkpoint, so a checkpoint posted again at the same sequence number under a later
+signing key shares no request with the earlier one.
+
+A request strikes nothing by itself. The request names the prefixes that one defender posted, and a
+defender that loses on purpose can post prefixes that no honest log holds. A contradicting or
+missing publication therefore ends only that defender's game. The challenger must still win every
+other game, including the reserved defence.
+
+### Payouts
+
+The bonds of each game are paid as follows:
+
+- A defence that loses pays its bond to the challenger.
+- A defence that wins takes back its own bond and is paid the challenger's bond, less the escrow's
+  inconclusive share, which is house capital. The rest stands in for its cost, because nothing on
+  chain measures what a proof costs to make.
+- The reserved defence posted no bond, so it pays, takes back and forfeits none of its own.
+- When the challenger wins every game, the checkpoint's signing epoch is struck and the challenger's
+  bond returns. The member the checkpoint names loses its whole self-bond to the challenger.
+
+Another dispute can strike the checkpoint before a game ends. That game then pays out nothing. The
+challenge closes instead, and every bond and deposit returns to the side that posted it.
+
+The vault books every inconclusive forfeit as house capital, as a surplus:
+
+- the escrow's inconclusive share of the challenger's bond;
+- the same share of the bond of each defence that reached the proof with no verified proof;
+- the whole bond of a defence whose claim and the challenger's were both false.
+
+Once the vault's exit has started, the vault books nothing more. The game then pays house capital
+to the vault's governance, which the exit pays the house's remainder to.
+
+A challenger that defends its own challenge from a second address therefore pays at least the
+escrow's inconclusive share of its bond. It pays that share when its own defence wins. It pays both
+shares when it defends from an open slot and lets the challenge go inconclusive.
+
+Each such challenge, once it settles, sets the replay bond to twice the bond it posted, unless the
+bond is already higher, up to the escrow's cap. Challenges opened together therefore double it once.
+
+### Known limits
+
+- The game settles disputes over logs written under protocol version V116 or later. A step under an
+  earlier version cannot be proven, as [Replay disputes](#replay-disputes) describes. The game does
+  not check a log's version on chain. The launch log starts at the latest version.
+- The game judges a checkpoint's root over the instructions that its own prefix commits to. A
+  checkpoint whose prefix names another history than the published log is judged over that history,
+  which its signer can publish. A fault proof strikes such a checkpoint where a signed log head or
+  instruction seal of its epoch names the published log at the same sequence number.
+- The member that holds the signing key opens the reserved defence, and the key moves with each
+  turn of the epoch. For a checkpoint of an earlier turn, the member that holds the key now opens
+  it, not the member the checkpoint names. If that member does not open it, or loses its game, a
+  strike takes the self-bond of the member the checkpoint names.
+- Only the account that opened the reserved defence can move it. If that member's process stops for
+  longer than a move's time, the reserved defence loses its game, and the member that holds the
+  turn cannot take it over. Only the open defences can then keep an honest checkpoint standing.
+- Each side reads the game at the latest block that its custody providers agree on, which the chain
+  can still replace. It reads each challenge again until the chain's final block holds it or its
+  first move's time has passed. A reorganisation deeper than that can hide a challenge from a
+  defender.
+- The game keeps each move's claims only as a hash, which the next move gives again. A side reads
+  the claims and lists the other side posted from the game's logs. It checks them against the hashes
+  the game keeps, but it needs an endpoint that serves those logs.
+- Each side computes every claim by replaying its own copy of the log. The trading server starts
+  from its newest daily snapshot that stands early enough, which can be nearly a day of instructions
+  back. Its concurrent games share its cores and memory, so many challenges at once can still make
+  one of its moves late.
+- The watcher replays its copy from the log's first instruction for every claim, and follows and
+  judges nothing while it replays. On a long log one replay can take longer than a move's time, so
+  the watcher can miss its own moves.
+- Each move first checks that the copy stands at the claim the game agrees at the round's start, so
+  a copy the host changed plays no move.
+- The trading server sends from one relayer, one transaction at a time, and waits up to two minutes
+  for each to land. When the chain lands its transactions slowly, a burst of challenges can hold a
+  later opening or move past its time behind the sends before it.
+- The trading server writes a checkpoint at every interval cap only while nothing withholds its
+  signature. A retired signing key, collateral that does not reconcile, or the first reconciliation
+  after a restart each pass the cap. So do a crash between an instruction and its checkpoint entry
+  and a hold while the input proof could strike the checkpoint. The store then refuses every later
+  checkpoint.
+- After the guardian retires the signing key, the first checkpoint that a new key posts covers
+  everything sequenced during the retirement. The store refuses it once that passes the interval
+  cap.
+- The chain counted from the last final checkpoint falls behind for good once a second checkpoint
+  covering less than the interval cap is signed before the first is final. If the first then goes
+  stale, the next checkpoint passes the cap.
+- After the trading server moves onto that chain, its next checkpoint marks the move. When an
+  interval closes before that checkpoint is written, a restart reads the move as a link of the
+  chain, and goes on from the chain it had left.
+- A promotion installs a new signing epoch, so the store refuses every checkpoint the outgoing key
+  signed and did not post. When more than the interval cap went unposted before the promotion, the
+  promoted key's first checkpoint over the vault's latest passes the cap, and the store refuses it.
+- A step that the witness rejects, as listed in [Replay disputes](#replay-disputes), cannot be
+  proven. A dispute that narrows to such a step ends inconclusive.
+- Neither the trading server nor the watcher proves a step. While no prover of the release's program
+  runs, a game that reaches its proof ends inconclusive and strikes nothing.
 
 ## Sub-accounts
 
@@ -6356,6 +6629,10 @@ account that proves conflicts. An `[availability.challenger]` section names the 
 account that challenges ranges of the log. That account approves a challenge's bond, challenges a
 range, and strikes or closes its own challenge once that challenge can no longer be answered.
 
+A `[dispute]` section names the key file of an account that challenges checkpoints on the replay
+dispute game and plays their games. With `defend` set, it defends checkpoints too, as
+[The replay dispute game](#the-replay-dispute-game) describes. Each account differs from the others.
+
 The watcher follows the current operator's signed stream and public archive into a copy of the
 log, as a standby does. Where neither serves a range published on chain, the copy takes the range,
 as [Holds and availability challenges](#holds-and-availability-challenges) describes.
@@ -6514,9 +6791,11 @@ section's `min_balance`.
 
 Known limits:
 
-- The watcher opens no price or replay challenge. With an `[availability.challenger]` section, it
+- The watcher opens no price challenge. With an `[availability.challenger]` section, it
   challenges a range of the log that the operator has not served, and bonds that challenge, as
-  [Holds and availability challenges](#holds-and-availability-challenges) describes.
+  [Holds and availability challenges](#holds-and-availability-challenges) describes. With a
+  `[dispute]` section, it challenges a checkpoint whose root its replay does not reach, and bonds
+  that challenge, as [The replay dispute game](#the-replay-dispute-game) describes.
 - An alert that the watcher does not prove is acted on only as fast as the person who reads it. That
   person can submit a proof or a challenge, or ask the guardian to pause withdrawals and retire the
   signing key.

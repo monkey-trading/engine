@@ -12,6 +12,8 @@ mod comments;
 mod common;
 #[path = "micro_steps/corporate.rs"]
 mod corporate;
+#[path = "micro_steps/dispute_init.rs"]
+mod dispute_init;
 #[path = "micro_steps/emissions.rs"]
 mod emissions;
 #[path = "micro_steps/filled.rs"]

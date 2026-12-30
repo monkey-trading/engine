@@ -383,8 +383,8 @@ impl AvailabilityChain for Fake {
         Ok(())
     }
 
-    async fn landed(&self, _: B256) -> anyhow::Result<Option<bool>> {
-        Ok(*self.receipt.lock().unwrap())
+    async fn landed(&self, _: B256) -> anyhow::Result<Option<(bool, u64)>> {
+        Ok(self.receipt.lock().unwrap().map(|status| (status, AT.number + 1)))
     }
 }
 

@@ -1120,7 +1120,8 @@ an index: load only the rule whose hint matches the current action.
   transaction, resuming from the relayer's track on chain and never over a call that may still land (`pieces.rs`,
   `chain.rs`), a start's read reaching back a page a poll to the first challenge past its deadline, Warning
   `availability_challenged` for every open challenge and Critical `availability_unanswered` past half the deadline for
-  one its log holds or cannot read; `published.rs` reads a range back from its publish calls, keeps it with its posting
+  one its log holds or cannot read, a command request in its own words (nothing is struck) and none for one whose
+  prefixes its log's entry does not join (`alerts.rs`, `tests/commands.rs`); `published.rs` reads a range back from its publish calls, keeps it with its posting
   and checks a log against kept ranges, `engine replay --published`), the price vote watch (`price_challenges.rs`,
   `[price_vote]`: `PriceVote`'s challenges read through the custody quorum, a start's read reaching back over every
   challenge a page a poll, Warning `price_challenged` for every open one, resolved once it ends or a reorganisation undoes it,
@@ -1158,10 +1159,27 @@ an index: load only the rule whose hint matches the current action.
   checkpoint whose points cannot be computed withheld under Critical `checkpoint_points_unavailable`, and
   their root; `tee/digests.rs`) and checked in replay against the replay's prefix, points, stamp, seal link, epoch and
   assignment, and with `--custody-config` against the store's stored fields (`sequencer/replay/checkpoint.rs`), a
-  checkpoint the vault refuses for good (a stamp or an epoch past) superseded durably in the nonce reservation, the
-  worker dropping it and every one signed past it under Warning `checkpoint_superseded`, the next signed over the
-  same parent (`checkpoints/rpc/submission/supersede.rs`, `checkpoints/supersede.rs`), at most one signed checkpoint on its way to
-  finality at a time (`sequencer/checkpoints/hold_back.rs`), from V121 each signing the engine's inputs digest and held
+  checkpoint the vault refuses for good (a stamp past, but for one covering exactly the store's interval cap, or an epoch
+  past) superseded durably in the nonce reservation, the
+  worker dropping it and every one signed over it under Warning `checkpoint_superseded`, the next signed over the
+  same parent or, for the first main checkpoint after `Chains::secure`, the fallback chain's newest link when there
+  is one (`checkpoints/rpc/submission/supersede.rs`, `checkpoints/supersede.rs`), at most one signed checkpoint on its way to
+  finality at a time (`sequencer/checkpoints/hold_back.rs`) but for a checkpoint every `maxInterval` commands after
+  its parent, the cap the start reads from the store through the custody quorum, none for a store whose `maxInterval()`
+  the providers agree reverts, a failed read tried again (`custody/store_cap.rs`), signed whatever is on its way and
+  kept in the gate, oldest first, while the posting queue is full, so a posting delay's backlog posts as a chain of
+  full intervals (`sequencer/checkpoints/interval.rs`), and, while the first checkpoint past the last one the store must
+  take covers fewer commands, a fallback chain of such links counted from that one, which the main chain moves onto
+  when that checkpoint is superseded or a link is final, and which is dropped once that checkpoint is final, the
+  worker posting the chain the final checkpoint is on and dropping, as it arrives, a checkpoint no chain from that one
+  reaches (`checkpoints/supersede.rs`, `sequencer/checkpoints/chains.rs`, a recovery sorting the log's
+  checkpoints into the two in `sequencer/recovery/chains.rs`, and the custody audit's replay, given the store's cap,
+  taking a checkpoint of exactly the cap over an earlier one as a fallback link that supersedes no checkpoint a gap's
+  edge proved, `Replay::hold_to_cap`); the limits #2192 and #2057 close are in `interval.rs`,
+  and the fallback chain's two that #2192 closes, a second checkpoint covering fewer commands than the cap leaving it
+  behind for good and a move onto it that an interval closes before its next checkpoint reading as a fallback link at
+  a restart, in `chains.rs` and `recovery/chains.rs`,
+  from V121 each signing the engine's inputs digest and held
   while the carried stakes are mirrored again or the log records no counters and, with `[checkpoints] input_proof`,
   whose allowed lag the setup reads, until the input proof's sources are read and while one counts and the log does
   not count it from the configured contract, and while a counted source may hold an event older than the lag less 10 minutes
@@ -1447,8 +1465,25 @@ an index: load only the rule whose hint matches the current action.
   challenge unanswered at the deadline and closing it once another dispute struck the checkpoint, and after an answer
   challenging nothing more until its copy moves unless the copy holds the answered range, every challenge read again
   until two hours past its deadline, a start refused on a challenger account that is `[prove]`'s
-  (`watch/availability/`); `ops/runbooks/watcher.md`, and its replay pace on the launch book in
-  `sequencer/recovery_scale/watch_bench.rs`.
+  (`watch/availability/`); with `[dispute]` (`watch/dispute/`, from #1698) it challenges, once a read back of every
+  challenge shows none of its own for the posting (seq, signer epoch and posting time), each posting it judges
+  `watch_root_mismatch` inside its window from a key of its own (held apart from `[prove]`'s and
+  `[availability.challenger]`'s, `apart`) with the root and prefix its copy reaches there, once the copy stands at the
+  parent's root and prefix, the game's origin, a child of a false checkpoint waiting for the parent's challenge (Critical
+  `watch_replay_challenged`), with `defend` defends a challenge of a root and prefix its copy reaches from an origin it
+  agrees with in an open slot while half the first move is left, publishing the command its defence opened with when
+  the challenger asks (`dispute/publish.rs`), its challenge and defence naming the posting judged so a reorganisation's
+  swap is refused, and plays every game it is a side of one move a poll through `crate::dispute::play`, one
+  challenge's or posting's failure logged and the poll going on, Warning `watch_replay_challenge_failed` for a challenge
+  that does not land, a failed or refused defence read again while an open slot is free and a defence a read past its
+  landing block does not show opened again, an ended challenge let go once a final block holds its end, Critical
+  `watch_replay_move_failed` for a move refused at two reads in a row, missed, or not computed for a quarter of a move
+  and `watch_replay_game_lost`, once, for
+  a game that ended against it, its challenge ended or not (`dispute/alerts.rs`), every transaction a provider took
+  counted against the poll's nonce (`call_counted`), the logs it checks against the game's hashes read from
+  every provider that answers (`WatchReader::logs`), proving with a stand-in prover where one is named, which a
+  `production` build refuses;
+  `ops/runbooks/watcher.md`, and its replay pace on the launch book in `sequencer/recovery_scale/watch_bench.rs`.
   `engine vote` (`vote/`, #1696) is a staker's voter in `PriceVote`'s challenges, a process of its own on the watcher's
   config (`[vote]`, which both processes check at load and only it acts on) and outside the enclave: at one agreed
   block a poll (`vote/chain.rs`, `custody/watch_reader/vote.rs`) it decides each open challenge from the watcher's
@@ -1479,6 +1514,69 @@ an index: load only the rule whose hint matches the current action.
   `vote_abstained` and `vote_balance_low`, each episode an earlier run left open ended by what ends it in this one;
   its tests use a fake contract and loopback venue stand-ins
   (`vote/tests/`); `ops/runbooks/watcher.md`'s "Price challenges" runs it.
+  From #1698 the replay dispute game's sides (`dispute/`): every claim from the side's own log by replay from its first
+  command, or from the newest daily snapshot early enough where the side has `[daily_snapshots]`, on a blocking thread
+  (`claims.rs`, `LogClaims::blocking`: the (root, prefix) after a number of commands, the prefix extended over the events the replay
+  computes; a command's (root, continuation hash) after its micro-steps by `Engine::step`, HALT's digest, the honest list
+  of the last step widened as `witness::Builder::prove` widens it, and the outcome from the two posted lists), one move
+  a poll (`play.rs`: each round's claims only once the copy stands at the claim the game agrees at the round's start and,
+  between commands, reaches the side's own at its end, so a copy the host changed plays no move; posts, answers with
+  the defender's claims read back from their `ClaimsPosted` log, in windows of `LOG_WINDOW` blocks newest first, and
+  checked against the game's hash, taking as its own every defender claim whose prefix is neither its replay's nor the
+  one over its entries' logged events (`CommandClaim::logged`) so a forked prefix narrows to a command no digest opens
+  while a false-events log is disputed at its first false entry (`answer_claims`), posted lists read as the guest
+  reads them (`read_list`, `engine_core::guest::posted_list`), the opening with I,
+  seal, stamp and HALT's d, a publication request when the defender's I, its root, length and seal, is not the log's
+  command (`names_input`), a step from the game's INIT whose stamp is not the command's proven malformed, lists,
+  timeouts, resumption and settlement, a proof's sessions decided within their time after the proof window
+  (`proving`), a refused move anyone may make read as made, one only the side makes reported (`Played::Refused`, a
+  refusal typed `chain::Refusal` or naming a revert), as is its own move come due unmade (`Played::Missed`) and a game
+  another caller ended against it (`Played::Lost`), a game read again only at or past the block the side's last move in
+  it landed in (`play_after`, `Sends::send` returning the landing block)), every challenge read again at each poll
+  until final or past its first move (`cursor.rs`), each settling pass ending, while a game plays, every game of the
+  challenge the side is no party to whose move is past due and resuming those whose publication ended (`Side::keep`),
+  so an abandoned game holds nothing, the proof through `ReplayProofs` with a stand-in prover in
+  development (#2272 runs the release's prover outside the enclave, which makes a proof real and names the game; until
+  then a game that reaches its proof ends inconclusive), in the game's oldest live session of its statement, found by halving the statement's list, its
+  statement kept by game while everything it binds stands (`prove.rs`, `binding`, `sessionCountOf`, `sessionAt`), and
+  the contracts' ABI with the step statement
+  (`contract.rs`, `ReplayDisputeState.Game` read as two structs, more fields than a tuple takes); the trading server's
+  defence of its own checkpoints (`defend.rs`, `[replay_dispute]`, which requires `[availability]` to publish its
+  commands, `config/replay_dispute.rs`: a process task, so a defence a member opened plays on after it hands its turn
+  over, opening defences under the key each run that serves holds in `KeyHeld`: each challenge of a checkpoint that
+  key signed under the challenged epoch (`signerAtEpoch`), or of an ended epoch's while it is the signer in force
+  (`signed`), Warning `replay_challenged` while the run holds it, its
+  reserved defence authorized by `sign_hybrid` over the digest the node computes from its terms
+  (`reserved_digest`), which the game's `reservedDigest` must match, from a relayer of its own for gas alone, the
+  reserved defence posting no bond,
+  the slot read at every poll and opened again once a read at or past its landing block shows it empty, tried again
+  at each poll under Critical `replay_defence_failed`, another holder of the key's relayer in it paging nothing; every
+  defence its relayer holds played from its log whoever holds the turn, so one whose opener stops past a move's time
+  loses, which no other holder can take over until #2238, and an earlier turn's checkpoint's reserved defence opened
+  only by the member holding the key now while a strike slashes the member the checkpoint names, which #2238 also
+  closes (the named member opening or taking over its own checkpoints' with its registry admin key pair); each game's
+  play, each reserved defence's opening (which plays the game once it opens) and the settling pass a task of its own,
+  which a poll starts and never waits for, with a reader of its own, at most `PLAYS_AT_ONCE`, openings first
+  (`defend/plays.rs`, `Did`), the relayer's sends one at a time, each waiting to land (`OneAtATime`), which #2278 orders
+  by deadline or pipelines, each move replaying from the newest daily snapshot (an
+  engine copied, not replayed twice, where a step needs two, `LogClaims::copy`), which #2260 bounds to one interval and
+  shares across a checkpoint's games; a move refused or missed under Critical
+  `replay_move_failed`, a lost defence under Critical `replay_defence_lost` once, a loss within a week of its
+  challenge found at a start included);
+  `engine watch`'s part (`watch/dispute/`: a posting counted challenged once its challenge lands and until a read past
+  its landing block shows none, a restart's read of the challenges taking back the games it defends, and the games it
+  holds played from the copy last seen once following stops, the copy's directory from the start (`opening_copy`), a
+  posting the judge found false or a checkpoint to defend still one the copy reaches, and no posting judged once
+  following stops; every claim replayed from the copy's first command inline in the watcher's loop, which #2260 moves
+  to a verified daily snapshot and a task of its own); a command
+  publication counting the entry's chunks or more, as a chunk landed twice leaves it, ended with one whole zero chunk
+  the contract discards and published again (`availability::command::overruns`); the dispute endpoint's errors
+  redacted of its URL's credentials; and the
+  availability responder publishing a game's command
+  request of its own checkpoint (`availability/command.rs`, one 64 KiB chunk a call, the last call giving the end of
+  the chunk before it only where the last chunk cannot hold the seal's ending). The interval cap's limits with no fix here: a withheld boundary,
+  a restart's first reconciliation, unvalidated collateral or a crash between a boundary command and its checkpoint
+  passes the cap (#2192), and a retirement's first new checkpoint covers the whole retirement (#2057).
   `sequencer/alerts/` tests benchmark retirement, scalar fallback, and webhook recovery;
   `sequencer/legacy/tests/activated.rs` checks custody recovery, approval funding prefixes and restart;
   `api/benchmark_tests/retention.rs` checks failed publisher refreshes across restart/calendar changes;
@@ -1498,7 +1596,9 @@ an index: load only the rule whose hint matches the current action.
   stores increasing state checkpoints whose signed parents match its latest commitment, authorized by the vault's
   attestation-verified enclave signer, each as `engine.checkpoint.v3`: the root and the log's command prefix, the
   last command's stamp, which it holds within its tolerance of block time, the epoch, the assignment, the seal link
-  and a root over the prefix points, every field kept per seq with the signer and the posting time (`checkpointAt`);
+  and a root over the prefix points, every field kept per seq with the signer and the posting time (`checkpointAt`),
+  and beside them, outside `Stored`, the vault's `currentRelease()` at the posting (`postedRelease`, zero where the
+  registry refuses the read with a reason, a seq posted again included);
   the vault forwards `latestSeq`, `latestRoot`, `hasCheckpoint` and `lastCheckpointAt`. From #1688 the store also holds
   the challenge window and the cap, constructor terms within bounds (`CheckpointStore.Terms`: a window of 1 s to 12 h,
   a share of 1 to 10,000 bps of the vault's USDC, a young age past the window and at most 7 days; production's 60
@@ -1523,7 +1623,10 @@ an index: load only the rule whose hint matches the current action.
   checkpoint is settled once past its window with no hold on it or an earlier one (`src/CheckpointHolds.sol`, no admin,
   deployed after the vault at the address its store's `Terms.holds` names, zero for a vault no challenge holds): only a
   settled checkpoint pays (`spend`, `claimRoot`, `CheckpointHeld`), lifts a strike's pause or is the exit's, and a strike
-  refuses only unsettled ones (`test/Holds.t.sol`). `src/Availability.sol`, a dispute contract, takes a bonded challenge
+  refuses only unsettled ones (`test/Holds.t.sol`). From #1698 the store's `Terms.maxInterval` caps the commands a
+  checkpoint covers after its parent, or from seq 0 inclusive with none (16^5 in production, at most `MAX_INTERVAL`),
+  `IntervalTooLong` past it, and a checkpoint of exactly the cap is exempt from the stale-stamp bound, so a backlog posts
+  as a chain of full links (`test/IntervalCap.t.sol`). `src/Availability.sol`, a dispute contract, takes a bonded challenge
   of one range of a checkpoint's points inside its window (one open a range, a published range never again), holds the
   checkpoint, and takes the range's publication from anyone: `bound` proves its endpoint points against the points root
   beside the root's first point, the parent posting's (`CheckpointStore.parentOf`), and its last, the checkpoint's own
@@ -1628,7 +1731,51 @@ an index: load only the rule whose hint matches the current action.
   `maxMultiple` (a power of two, at most 2^64), restarting the halving clock at every such settlement, and that fall by
   one at each `halvingPeriod` since (owner, 2026-12-17, on #1689), so bonds open at once raise it once
   (`test/BondEscrow.t.sol`, `BondEscrowMultiplier.t.sol`, `BondEscrowFuzz.t.sol`, `BondEscrowInvariant.t.sol`,
-  `BondEscrowSlashing.t.sol`, the stand-ins `test/mocks/TestBondDispute.sol` and `SenderFeeToken.sol`). `src/InputRecords.sol`, which it, the registry, the schedule, the
+  `BondEscrowSlashing.t.sol`, the stand-ins `test/mocks/TestBondDispute.sol` and `SenderFeeToken.sol`). From #1698
+  `src/ReplayDispute.sol` is the replay dispute game, deployed unnamed by the vault (so it cannot bond, hold or strike)
+  until the timelock names it with `addDisputeContract` and sets `ReplayProofs`' verifier (`IStepVerifier.sol`, whose
+  sessions each keep the verifier they opened with) and program record (`IReleasePrograms.sol`): a bonded challenge of a
+  checkpoint in its window with the challenger's (root, prefix), holding it, `challenge(seq, epoch, postedAt, claim)`
+  naming the posting its caller judged and refused `PostingChanged` once the store holds another at the seq; up to four
+  defences, the reserved one authorized by both halves of the signer pair of the checkpoint's epoch (`signerAtEpoch`,
+  `signerPqAtEpoch`), or for an ended epoch's checkpoint of the signer in force (`checkpointSigner`, not retired),
+  over `reservedDigest`, and three open within the first move's time (#2172),
+  `defend(id, seq, epoch, postedAt)` refused `NotTheChallenge` unless challenge `id` holds that posting, each open one
+  bonded with the replay bond held by the game and the reserved one with none, the named member's self-bond behind it,
+  so its key holder pays only gas for any number of concurrent challenges; per defence a 16-way dissection over the
+  commands from
+  the parent's agreed claim (the defender posts 15 claims by hash, the challenger gives them again with its own), then,
+  with one command left, the defender's I, seal, stamp and HALT's d (`extend(prefix before, d)` its claimed prefix,
+  checked with the SHA-256 precompile; a command over Availability's `MAX_COMMAND_BYTES` or a seal over its
+  `MAX_SEAL_BYTES` losing the game), INIT's continuation hash computed on chain (`src/ReplayInit.sol`, held to
+  `crates/core/tests/fixtures/replay_init.json`) and 8 rounds over `16^horizonLevels` micro-steps, the claim at the top
+  (root, d); the lists in one move, each a JSON array of at most `maxListWeight` top-level entries, counted by a
+  depth-, string- and escape-aware scan as it is posted (`ListTooLong`); sessions with the verifier through
+  `src/ReplayProofs.sol` deciding within their hour by the `StepStatement` (`IStepVerifier.sol`: #1878's fields with
+  `postHalt` and `malformed`) under the guest program of the challenge's release, the store's `postedRelease` for the
+  checkpoint and not its assignment's release or the release current at the challenge, each game's sessions
+  listed by the keccak256 of the statement they bind, oldest first (`sessionCountOf`, `sessionAt`; `SessionOpened`
+  indexes it), so a prover reads only its own statement's; a publication request of the disputed command
+  through `Availability.requestCommand` with a deposit of the availability bond, a request shared by games of one
+  posting only before its deadline, one past it closing for a fresh one, every clock suspended until `resume`,
+  where one contradicting I or none by the deadline loses only that game for the defender, the request striking
+  nothing, as its prefixes are only that defence's; timeouts, settlement, closes, and payouts (a lost defence's bond to
+  the challenger, a winning defence the challenger's bond less the escrow's inconclusive share, which with every
+  inconclusive forfeit is house capital booked by `bookSurplus`, paid to the vault's governance once the exit has
+  started (`_toHouse`), so a challenger defending its own challenge pays at least that share, doubling with the
+  multiplier), a game that ends, or a publication that resumes one, once the checkpoint no longer stands as challenged
+  closing the challenge with every bond and deposit returned. It settles logs from `V116` on, which it
+  does not check on chain; the launch log starts at the latest version. Its rarer calls
+  run in `src/ReplayDisputeExtension.sol`, deployed first and delegated to over the storage `src/ReplayDisputeState.sol`
+  gives both, for EIP-170 (`test/ReplayDispute.t.sol`, `ReplayDisputeInvariant.t.sol`, `ReplayInit.t.sol`,
+  `ReplayDisputePromotion.t.sol`, a pausing strike's promotion at the member limit within `PROMOTION_GAS`, the
+  stand-ins `test/mocks/StepVerifierStandIn.sol` and `ReleaseProgramsStandIn.sol`). `Availability.requestCommand`, for
+  a dispute contract holding the checkpoint, and `publishCommand` publish one command in 64 KiB chunks and record
+  whether its entry matches the request's I (`answered`, read at once by a later request of the same posting: the subject names the checkpoint's seq, epoch,
+  `postedAt` and points), an entry whose framing fails
+  contradicting it, the ending call giving the chunk before's `TAIL` bytes only where its last chunk cannot hold the
+  seal's ending and every other call none; a request never strikes, `strike` closing one past its deadline
+  (`test/AvailabilityCommand.t.sol`). `src/InputRecords.sol`, which it, the registry, the schedule, the
   parameter vote, the fault proof contract and the vault's `DepositInputs` inherit, counts and hashes the events the engine mirrors from each, with
   each event's block time (`inputCount`, `inputHashAt`, `inputTimeAt`; `test/InputRecords.t.sol` and
   `test/InputRecordsGovernance.t.sol` against `crates/core/tests/fixtures/input_records.json`, computed with `cast`). `src/InputProof.sol` (#1693), a dispute contract
@@ -2476,6 +2623,21 @@ an index: load only the rule whose hint matches the current action.
   less the forfeit, which the vault books as house capital, and no voter is paid; a quote two stand-ins contradict is
   upheld by their 80%, striking the epoch, retiring the signer, returning the bond and slashing the inside voter 10%,
   which the node mirrors and the outside voters claim pro rata; and the node's log replays;
+  `dev-replay-dispute.sh`, the replay dispute scenario on Anvil (`custody/tests/election_scenario/replay_dispute.rs`):
+  the timelock names the game with the stand-in verifier and program record; a liar challenges a dev node's honest
+  checkpoint, the node's reserved defence plays it, on past the end of the run that opened it, to the last
+  micro-step, no one proves it and the game is inconclusive, the checkpoint standing and a fifth of the challenger's
+  bond booked as house capital, the reserved defence having posted none; a liar asks for another honest checkpoint's command to be published, the node's responder publishes
+  it through Availability while the clocks wait, and the node proves the last micro-step and takes the liar's bond
+  less the house's share; then the node's relayer runs dry while it sequences more than 16^4 commands and closes a
+  MONKEY period, a checkpoint signed with its key over the log's prefix with a false root at the close is posted, the
+  watcher's dispute part challenges it, a liar defends it through five
+  rounds of commands and eight inside the close with a padded list, two verification sessions open, the first
+  decides, and the checkpoint is struck with its signer; then, on a vault whose store's cap is 64 commands
+  (`replay_dispute/cap.rs`), the node's relayer cannot pay through three caps of commands, the main chain of full
+  links posts across a restart and no fallback link does, a second outage outlasts the stamp tolerance of a
+  checkpoint covering fewer than the cap, which the store refuses while the fallback chain posts and a withdrawal pays
+  after it, and checkpoints signed with the node's key pass at the cap and are refused one command past it;
   `dev-bounty-awards.sh`, the bug bounty awards scenario on the parameter votes scenario's Anvil stack, from
   `V89`: a High and a Low award pass on `ParameterVote` and apply seven warped days on, a second vote for the High
   award passes and is refused when it applies, while the operator's
@@ -3435,6 +3597,9 @@ Run from the repo root:
   vault that names its holds and a `PriceVote`, three stakers' voters against loopback Coinbase stand-ins, and a
   rejected, an inconclusive and an upheld challenge with their payouts and slash, then the node's log replayed; under a
   minute once built; CI runs it in the daily rotation job)
+- Replay dispute dev scenario: `./scripts/dev-replay-dispute.sh` (the same requirements; a dev node, its defender and
+  responder, the watcher's dispute part and stand-in liars playing the game on Anvil with the stand-in prover; CI runs
+  it in the daily rotation job)
 - Daily rotation dev scenario: `./scripts/dev-daily-rotation.sh` (the same requirements; the
   operator-share harness's in-process nodes on a test clock, against a custody Anvil finalising two
   blocks behind its head and the seed relay fixture's stand-in Ethereum; three members following the

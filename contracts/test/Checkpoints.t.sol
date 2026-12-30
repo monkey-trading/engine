@@ -5,7 +5,7 @@ import {CheckpointStore} from "../src/CheckpointStore.sol";
 import {Vault} from "../src/Vault.sol";
 import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
-import {checkpointTerms, nextCheckpoint, signCheckpoint, newVault} from "./helpers/CheckpointSigning.sol";
+import {MAX_INTERVAL, checkpointTerms, nextCheckpoint, signCheckpoint, newVault} from "./helpers/CheckpointSigning.sol";
 import {PqVerifier} from "../src/PqVerifier.sol";
 import {Vaults} from "./helpers/Vaults.sol";
 
@@ -34,8 +34,8 @@ contract CheckpointsTest is GovernanceTest {
     }
 
     function testFuzzOnlyIncreasingSignedCheckpoints(uint64 seq, bytes32 root) public {
-        // Below the largest seq and the one before it: the store refuses the largest.
-        seq = uint64(bound(seq, 0, type(uint64).max - 2));
+        // A first checkpoint covers its seq and every command before it, which the store's interval cap bounds.
+        seq = uint64(bound(seq, 0, MAX_INTERVAL - 1));
         CheckpointStore.Checkpoint memory first = checkpoint(seq, root, false, 0, 0);
         store.postCheckpoint(first, sign(vault, first, KEY), "");
         assertEq(vault.latestSeq(), seq);

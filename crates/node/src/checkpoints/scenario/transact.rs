@@ -13,7 +13,7 @@ use tokio::time::sleep;
 /// a later transaction arrives, so a receipt wait can last its whole bound. A transaction this size
 /// shares a block with any other scenario transaction, and still covers the largest deployment, the
 /// vault's, which deposits the code of its checkpoint store, exit verifier and deposit counter too.
-const SCENARIO_GAS: u64 = 13_000_000;
+const SCENARIO_GAS: u64 = 14_000_000;
 
 /// Sends through Anvil's unlocked account and polls its receipt under the scenario deadline, which
 /// bounds a hang on a loaded runner, not a transaction Anvil leaves unmined (see `SCENARIO_GAS`).

@@ -26,6 +26,7 @@ pub use config::NodeConfig;
 pub mod ct_watch;
 mod custody;
 mod daily_snapshots;
+mod dispute;
 pub use daily_snapshots::{LocalSnapshots, PublishedSnapshots};
 mod episodes;
 pub mod exit;

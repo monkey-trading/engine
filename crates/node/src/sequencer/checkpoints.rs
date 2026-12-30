@@ -70,6 +70,15 @@ pub(super) struct Gate {
     pub times: crate::sequencer::payouts::PayoutTimes,
     /// The hold of the input counters in force (`inputs`).
     inputs_held: Option<inputs::InputsHeld>,
+    /// The most commands a checkpoint covers after its parent's that the vault's checkpoint store takes; `None` with
+    /// no store, or one deployed before the cap. The checkpoint that reaches it is never held back or deferred
+    /// (`interval`).
+    pub max_interval: Option<u64>,
+    /// Signed checkpoints, durable in the log, that the worker's full queue could not take, oldest first: each goes to
+    /// it as room frees, before any later one.
+    pub unqueued: std::collections::VecDeque<Work>,
+    /// The main chain's safe point and the fallback chain beside it (`chains`).
+    pub chains: chains::Chains,
 }
 
 /// Why signing is withheld. Each is its own alert episode, keyed by the cause alone: the sequence
@@ -157,6 +166,9 @@ impl Gate {
             deferred_posts: 0,
             times: Default::default(),
             inputs_held: None,
+            max_interval: None,
+            unqueued: Default::default(),
+            chains: chains::Chains::new(parent),
         }
     }
 
@@ -216,34 +228,44 @@ impl Sequencer {
     }
 
     /// Logs and publishes a signed state root for the last applied seq, unless the gate withholds
-    /// it or the posting queue is full. What must not wait uses this: a handover's final checkpoint,
-    /// the drain's, and those of required commands. From protocol `V9` the root rehashes only what
-    /// changed since the previous checkpoint, and API proofs are taken against it.
+    /// it or the posting queue is full, which defers only a checkpoint that does not close an interval
+    /// (`interval`). What must not wait uses this: a handover's final checkpoint, the drain's, and
+    /// those of required commands. From protocol `V9` the root rehashes only what changed since the
+    /// previous checkpoint, and API proofs are taken against it.
     /// Error cases:
     /// - no command has applied, or the log cannot be written
     pub(super) fn checkpoint(&mut self) -> anyhow::Result<()> {
         self.attempt_checkpoint(false)
     }
 
-    /// `checkpoint`, held back while the last signed one is not yet final (see `Gate::holds_back`):
-    /// the periodic cadence and what an approval needs. A later attempt covers what this one would
-    /// have: the next multiple of `checkpoint_every`, or `prove_loaded` on the next custody evidence.
+    /// `checkpoint`, held back while the last signed one is not yet final (see `Gate::holds_back`),
+    /// unless it closes an interval: the periodic cadence, the interval's, and what an approval needs.
+    /// A later attempt covers what a held one would have: the next multiple of `checkpoint_every`, or
+    /// `prove_loaded` on the next custody evidence.
     /// Error cases:
     /// - as `checkpoint`, or the checkpoint work registry is poisoned
     pub(super) fn paced_checkpoint(&mut self) -> anyhow::Result<()> {
         self.attempt_checkpoint(true)
     }
 
-    /// Attempts a checkpoint, held back if `paced`. A held attempt still runs the gate's withholding
-    /// checks, so their alerts and the handover's `signing` view stay current. While a detected log
-    /// rollback freezes sequencing, every checkpoint path — scheduled, approval-driven, required —
-    /// is a logged no-op: what a checkpoint would attest must not stand as healthy history.
+    /// Attempts a checkpoint, held back if `paced` and it closes no interval. Each attempt first hands
+    /// the worker what waits in the gate while its queue has room. A held attempt still runs the gate's
+    /// withholding checks, so their alerts and the handover's `signing` view stay current; one that
+    /// withholds the checkpoint closing an interval leaves the next over the same parent past the
+    /// store's cap (`interval`, #2192). A fallback link and the checkpoint after a move onto another
+    /// parent are not held either (`chains`). While a detected log rollback freezes sequencing, every
+    /// checkpoint path — scheduled, approval-driven, required — is a logged no-op: what a checkpoint
+    /// would attest must not stand as healthy history.
     /// Error cases:
     /// - as `paced_checkpoint`
     fn attempt_checkpoint(&mut self, paced: bool) -> anyhow::Result<()> {
         if self.frozen() {
             debug!("no checkpoint signed: sequencing is frozen after a detected log rollback");
             return Ok(());
+        }
+        // Room the worker freed since the last attempt goes first to what waits in the gate.
+        if let Some(gate) = &mut self.gate {
+            gate.send_unqueued();
         }
         let seq = self.engine.last_seq().context("checkpoint before any command")?;
         // After a crash in a segment's rotation no segment takes it until the next command; a later attempt covers it.
@@ -259,9 +281,16 @@ impl Sequencer {
         if self.gate.as_ref().is_some_and(|gate| gate.parent.has_checkpoint && gate.parent.seq == seq) {
             return Ok(());
         }
+        // No later checkpoint over the same parent can take the place of one that closes an interval, the fallback
+        // chain's link included, nor may a move onto another parent wait (`chains`).
+        let closes_interval = self.gate.as_ref().is_some_and(|gate| gate.closes_interval(seq));
+        let fallback = !closes_interval && self.gate.as_ref().is_some_and(|gate| gate.fallback_due(seq));
+        let marker = self.gate.as_ref().is_some_and(|gate| gate.chains.marker_due);
+        let paced = paced && !closes_interval && !fallback && !marker;
         if let Some(gate) = &mut self.gate {
             // The vault accepts no checkpoint until a signer is installed, and the one signed then
-            // carries the whole state, so a long retirement leaves no backlog to post one by one.
+            // carries the whole state, so a long retirement leaves no backlog to post one by one; past
+            // the store's interval cap the store refuses that one (#2057).
             if gate.retired {
                 gate.withheld.insert(Withheld::SignerRetired);
                 warn!(
@@ -330,10 +359,13 @@ impl Sequencer {
             return Ok(());
         }
         // The worker finalizes one checkpoint at a time, so a full queue defers the next checkpoint
-        // instead of stopping the sequencer; unproved approvals wait for the next one that fits.
-        if let Some(gate) = &mut self.gate
+        // instead of stopping the sequencer, unless it closes an interval, which then waits in the gate;
+        // unproved approvals wait for the next one that fits.
+        if !closes_interval
+            && !fallback
+            && let Some(gate) = &mut self.gate
             && !gate.sink.is_closed()
-            && gate.sink.capacity() <= gate.deferred_posts
+            && (!gate.unqueued.is_empty() || gate.sink.capacity() <= gate.deferred_posts)
         {
             gate.note_queue_full(seq);
             return Ok(());
@@ -341,7 +373,8 @@ impl Sequencer {
         let Some(root) = self.sealed_root(seq)? else { return Ok(()) };
         // Points that cannot be computed withhold the checkpoint, which the next paced one retries, rather than stop the
         // sequencer.
-        let signed = match self.checkpoint_signatures(seq, &root) {
+        let parent = self.gate.as_ref().map(|gate| if fallback { gate.chains.tip() } else { gate.parent });
+        let signed = match self.checkpoint_signatures(seq, &root, parent) {
             Err(e) if e.downcast_ref::<sign::PointsUnavailable>().is_some() => {
                 if let Some(gate) = &mut self.gate {
                     gate.withhold(Withheld::Points);
@@ -370,7 +403,7 @@ impl Sequencer {
         }
         let sign::Signed { signature, pq_signature, v3 } = signed;
         let cp = Checkpoint {
-            parent: self.gate.as_ref().map(|gate| gate.parent),
+            parent,
             seq,
             root: format!("0x{}", hex::encode(root)),
             signature,
@@ -387,11 +420,21 @@ impl Sequencer {
             self.roots.releases.push((seq, root.into()));
         }
         self.command_link = crate::log::command_seal::checkpoint_link(&cp)?;
-        self.capture_payout_proofs(seq, root.into())?;
+        // An approval is proved on the main chain alone.
+        if !fallback {
+            self.capture_payout_proofs(seq, root.into())?;
+        }
         if self.gate.is_some() {
             self.publish_checkpoint(&cp)?;
             if let Some(gate) = &mut self.gate {
-                gate.parent = crate::log::CheckpointParent { has_checkpoint: true, seq, root: root.into() };
+                let signed = crate::log::CheckpointParent { has_checkpoint: true, seq, root: root.into() };
+                if fallback {
+                    gate.chains.fallback.push(signed);
+                } else {
+                    gate.chains.extend_main(gate.parent, signed, gate.max_interval.unwrap_or(0));
+                    gate.chains.marker_due = false;
+                    gate.parent = signed;
+                }
                 gate.note_queued(seq);
             }
         }
@@ -401,41 +444,46 @@ impl Sequencer {
         self.snapshot_signers.insert(AccountId(self.key.address()));
         self.progress.genesis.checkpoint();
         self.progress.checkpoints += 1;
-        self.store_snapshot(cp, offset)?;
+        // A cache or a daily snapshot, and a log check, stand on the main chain.
+        if !fallback {
+            self.store_snapshot(cp, offset)?;
+        }
         (self.last_checkpoint, self.dedup_checkpoint_seq) = (Some(seq), Some(seq));
-        self.log_check_checkpointed(seq, root);
+        if !fallback {
+            self.log_check_checkpointed(seq, root);
+        }
         self.metrics.last_checkpoint_seconds.set(self.last_ts as f64 / 1000.0);
         Ok(())
     }
 
-    /// Queues a durable checkpoint; bounded backpressure stops the node instead of losing work.
+    /// Queues a durable checkpoint for the worker, behind those the gate keeps while its queue is full.
     /// Error cases:
-    /// - the checkpoint worker is unavailable or its bounded queue is full
+    /// - the checkpoint gate is absent, or the checkpoint work registry is poisoned
     #[tracing::instrument(skip_all, fields(checkpoint_seq = checkpoint.seq))]
-    pub(super) fn queue_checkpoint(&self, checkpoint: Checkpoint) -> anyhow::Result<()> {
-        let seq = checkpoint.seq;
-        let gate = self.gate.as_ref().context("checkpoint gate is absent")?;
+    pub(super) fn queue_checkpoint(&mut self, checkpoint: Checkpoint) -> anyhow::Result<()> {
+        let work = Work::capture(checkpoint, self.accounting, &self.engine);
+        let gate = self.gate.as_mut().context("checkpoint gate is absent")?;
         if gate.sink.is_closed() {
             warn!(alert = "checkpoint_post_failed", "checkpoint worker stopped; durable checkpoint awaits restart");
             return Ok(());
         }
-        let work = Work::capture(checkpoint, self.accounting, &self.engine);
         if let Some(registry) = &gate.registry {
             registry
                 .lock()
                 .map_err(|_| anyhow::anyhow!("checkpoint work registry is poisoned"))?
                 .insert(work.checkpoint.seq, work.clone());
         }
-        gate.sink
-            .try_send(work)
-            .map_err(|_| anyhow::anyhow!("checkpoint {seq}: checkpoint worker unavailable or queue full"))
+        gate.send_in_order(work);
+        Ok(())
     }
 }
 
+pub(super) mod chains;
 mod handover;
 pub(crate) use handover::HandoverGate;
 mod hold_back;
 mod inputs;
+mod interval;
 pub(super) mod publish;
 mod sign;
 mod status;

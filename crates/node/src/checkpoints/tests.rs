@@ -20,6 +20,7 @@ mod relayer_gas;
 mod struck;
 
 mod collateral;
+mod late_link;
 mod orphaned;
 mod supersede;
 mod torn;

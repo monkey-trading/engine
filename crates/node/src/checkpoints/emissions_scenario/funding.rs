@@ -33,9 +33,9 @@ pub(super) fn vault_args(
     guardian: Address,
 ) -> Vec<u8> {
     let ((signer, signer_pq, pq_verifier), exit) = (signer, crate::test_support::DEV_EXIT_SCHEDULE);
-    let (tolerance, _, cap, young, holds) =
+    let (tolerance, _, cap, young, holds, max_interval) =
         crate::test_support::checkpoint_terms(crate::test_support::DEV_STAMP_TOLERANCE);
-    let terms = (tolerance, crate::test_support::CLAIM_SCENARIO_WINDOW, cap, young, holds);
+    let terms = (tolerance, crate::test_support::CLAIM_SCENARIO_WINDOW, cap, young, holds, max_interval);
     let disputes: Vec<Address> = Vec::new();
     (usdc, signer, signer_pq, pq_verifier, blueprint, governance, guardian, exit.0, exit.1, exit.2, terms, disputes)
         .abi_encode_params()

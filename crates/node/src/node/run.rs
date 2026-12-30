@@ -2,9 +2,9 @@
 //! rotation-set member, the wait for each holding between runs (`member`). Beside them run the
 //! process's own tasks, one each for its life, while a member follows as well as while it holds a
 //! turn: the metrics listener, bound once, the disk watcher, the seed relayer with `[seed_relay]`, and
-//! with `[archive]` the log archive's uploader, beside it the log's local window with `local_window`, and, with
-//! `[daily_snapshots]`, the daily snapshots' uploader; any of them
-//! stopping ends the process.
+//! with `[archive]` the log archive's uploader, beside it the log's local window with `local_window`, with
+//! `[daily_snapshots]`, the daily snapshots' uploader, and with `[replay_dispute]` the defence of its checkpoints,
+//! which plays a defence a member opened after it hands over; any of them stopping ends the process.
 
 use std::sync::Arc;
 
@@ -76,6 +76,9 @@ pub(crate) async fn run_with_cpu(
     if let Some(uploader) = crate::daily_snapshots::SnapshotUploader::for_config(&cfg, &delivered.values, &metrics)? {
         process.spawn(async move { ("daily snapshot uploader", uploader.run().await) });
     }
+    // Each run that serves holds its key here, under which the defender opens reserved defences.
+    let held = crate::dispute::defend::KeyHeld::default();
+    crate::dispute::spawn(&cfg, &held, &mut process)?;
     let sends = Arc::new(crate::liveness::fallback::Sends::default());
     if let Some(fixer) = crate::liveness::fallback::Fixer::for_config(&cfg, sends.clone())? {
         process.spawn(async move { ("fallback fixer", fixer.run().await) });
@@ -133,7 +136,7 @@ pub(crate) async fn run_with_cpu(
             async |replica, handed| {
                 let chain_read = &mut chain_read;
                 let (metrics, clock) = (metrics.clone(), clock.clone());
-                let start = (&start, &kept);
+                let start = (&start, &kept, &held);
                 // On the heap, as the node's own future: no frame of the start holds the future of its callee.
                 Box::pin(serve_node(
                     &cfg,

@@ -30,6 +30,15 @@ const SEG_2: &str = "00000000000000000002.jsonl";
 const SEG_4: &str = "00000000000000000004.jsonl";
 
 #[test]
+fn a_checkpoints_interval_counts_the_commands_after_its_parent_or_from_seq_zero_with_none() {
+    let parent = CheckpointParent { has_checkpoint: true, seq: 10, root: Default::default() };
+    assert_eq!(parent.interval_to(26), Some(16));
+    assert_eq!(parent.interval_to(10), None, "at the parent's seq");
+    assert_eq!(parent.interval_to(9), None, "before it");
+    assert_eq!(CheckpointParent::default().interval_to(15), Some(16), "seq zero is the first command");
+}
+
+#[test]
 fn offsets_read_and_write_as_seq_colon_index_and_order_by_seq_then_index() {
     let offset: Offset = "12:3".parse().unwrap();
     assert_eq!(offset, Offset { seq: 12, index: 3 });

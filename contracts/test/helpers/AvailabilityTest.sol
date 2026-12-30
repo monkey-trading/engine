@@ -11,6 +11,7 @@ import {TEST_PQ_KEY, acceptingPqVerifier} from "../mocks/MockPqVerifier.sol";
 import {GovernanceTest} from "./GovernanceTest.sol";
 import {
     CHALLENGE_WINDOW,
+    MAX_INTERVAL,
     STAMP_TOLERANCE,
     YOUNG_CAP_BPS,
     YOUNG_FOR,
@@ -72,7 +73,12 @@ abstract contract AvailabilityTest is GovernanceTest {
             CLAIM_WINDOW,
             STALE_AFTER,
             CheckpointStore.Terms(
-                STAMP_TOLERANCE, CHALLENGE_WINDOW, YOUNG_CAP_BPS, YOUNG_FOR, CheckpointHolds(predictedHolds)
+                STAMP_TOLERANCE,
+                CHALLENGE_WINDOW,
+                YOUNG_CAP_BPS,
+                YOUNG_FOR,
+                CheckpointHolds(predictedHolds),
+                MAX_INTERVAL
             ),
             disputes
         );
@@ -151,7 +157,7 @@ abstract contract AvailabilityTest is GovernanceTest {
             CLAIM_WINDOW,
             STALE_AFTER,
             CheckpointStore.Terms(
-                STAMP_TOLERANCE, CHALLENGE_WINDOW, YOUNG_CAP_BPS, YOUNG_FOR, CheckpointHolds(address(0))
+                STAMP_TOLERANCE, CHALLENGE_WINDOW, YOUNG_CAP_BPS, YOUNG_FOR, CheckpointHolds(address(0)), MAX_INTERVAL
             ),
             new address[](0)
         );

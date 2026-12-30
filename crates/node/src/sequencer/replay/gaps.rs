@@ -88,6 +88,9 @@ pub(super) struct Gaps {
     /// The cumulative command prefix and stamp the vault's checkpoint store records for each checkpoint the log lacks,
     /// which the replay holds a proven checkpoint there to (`hold_to_records`).
     recorded: BTreeMap<u64, (B256, u64)>,
+    /// The vault's checkpoint store's interval cap, from which a checkpoint over an earlier one may be a fallback link
+    /// (`hold_to_cap`).
+    max_interval: Option<u64>,
 }
 
 impl Gaps {
@@ -298,6 +301,13 @@ impl Replay {
         self.gaps.recorded = recorded;
     }
 
+    /// Takes the vault's checkpoint store's interval cap: a checkpoint covering exactly it over an earlier outstanding
+    /// one may be a link of the fallback chain beside the main chain (`checkpoints::chains`), which supersedes no
+    /// proven checkpoint (`supersede_proved_after`).
+    pub(crate) fn hold_to_cap(&mut self, max_interval: Option<u64>) {
+        self.gaps.max_interval = max_interval;
+    }
+
     /// Checks the replay at the command at `seq`, the last applied, against the vault's record of the checkpoint the log
     /// lacks there, if it has one (`hold_to_records`).
     /// Error cases:
@@ -325,10 +335,13 @@ impl Replay {
         self.gaps.outstanding.contains(&signed.seq) && self.proved_checkpoint(signed.seq) == Some(signed.root)
     }
 
-    /// Supersedes the proven checkpoints after `seq`, as a replacement over the checkpoint there supersedes the
-    /// outstanding checkpoint entries after it.
-    pub(super) fn supersede_proved_after(&mut self, seq: u64) {
-        self.gaps.outstanding.retain(|at| *at <= seq);
+    /// Supersedes the proven checkpoints after `signed`, as a replacement at `seq` over the checkpoint there supersedes
+    /// the outstanding checkpoint entries after it. One covering exactly the store's interval cap may be a fallback
+    /// link (`hold_to_cap`), beside a main chain that goes on, and supersedes nothing.
+    pub(super) fn supersede_proved_after(&mut self, signed: crate::log::CheckpointParent, seq: u64) {
+        if self.gaps.max_interval.is_none_or(|max| signed.interval_to(seq) != Some(max)) {
+            self.gaps.outstanding.retain(|at| *at <= signed.seq);
+        }
     }
 
     /// The root of the checkpoint entry the log lacks at `seq` that a gap's edge proved stood there.
