@@ -38,6 +38,10 @@ pub(crate) use range::{
     Head, absent_segments, checkpoint_root, log_prefix, next_entry, piece_bytes, production_sizes, range_bytes_with,
     range_key, range_seqs, tail_prefix, whole_ranges,
 };
+mod rate_limited;
+#[cfg(test)]
+pub(crate) use rate_limited::RATE_LIMITED_SENDS;
+pub(crate) use rate_limited::retry_rate_limited;
 mod read;
 pub(crate) use read::{ArchiveOrigins, Bucket, Origins, Segments, read_through, read_through_from};
 pub use read::{LocalLog, PublishedLog};
