@@ -8,6 +8,10 @@
 #      no alert;
 #   2. a restart with nothing kept, under the load: the watcher's copy is rebuilt from the node's archive, replayed,
 #      and followed on, and it matches the checkpoints the vault goes on to accept;
+#   2b. a second watcher, from the short config that a release's watcher image starts from. The short config gives
+#      three providers and the alert routes. The watcher reads the deployment from the node's own configuration, as it
+#      reads a release's. It reads the operators' ML-DSA-65 key id from the vault, which must be the id of the node's
+#      attested key. It builds its copy from the archive and matches the vault's checkpoints with no alert;
 #   3. a false checkpoint, mid-load: a v3 checkpoint extending the vault's latest with a false root, signed with the
 #      mock TEE's published test key, is posted to the vault's checkpoint store at a seq the copy has passed with no
 #      checkpoint entry; the watcher restarted in leg 2 raises Critical `watch_root_mismatch` naming the seq and the
@@ -41,8 +45,8 @@
 # in contracts/) and the public Roughtime servers config/anvil.toml names. Set ENGINE_PREBUILT=1 to skip the cargo
 # build, and the access tools' (`dev-access-fixture.sh`), as CI's scenario lane does; WATCH_SKIP_LATE and
 # WATCH_SKIP_PROVES skip legs 5 and 6, which compile the node's lib tests. ANVIL_PORT, RPC_{A,B,C}_PORT,
-# API_PORT, METRICS_PORT, WATCH_METRICS_PORT and ACCESS_SOURCE_PORT override 20545, 20546-20548, 20443, 20464, 20465
-# and 20466. SCENARIO_LOG_DIR keeps the logs.
+# API_PORT, METRICS_PORT, WATCH_METRICS_PORT, ACCESS_SOURCE_PORT and SHORT_METRICS_PORT override 20545, 20546-20548,
+# 20443, 20464, 20465, 20466 and 20467. SCENARIO_LOG_DIR keeps the logs.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -51,6 +55,7 @@ anvil_port="${ANVIL_PORT:-20545}"
 api_port="${API_PORT:-20443}"
 metrics_port="${METRICS_PORT:-20464}"
 watch_metrics_port="${WATCH_METRICS_PORT:-20465}"
+short_metrics_port="${SHORT_METRICS_PORT:-20467}"
 rpc_a_port="${RPC_A_PORT:-20546}"
 rpc_b_port="${RPC_B_PORT:-20547}"
 rpc_c_port="${RPC_C_PORT:-20548}"
@@ -81,6 +86,7 @@ load_pids=()
 anvil_pid=""
 node_pid=""
 watch_pid=""
+short_pid=""
 proxy_pids=()
 
 # A closed local port stands in for the Critical and Warning routes; the alert-routing scenario tests delivery.
@@ -94,6 +100,7 @@ cleanup() {
     wait "$pid" 2>/dev/null || true
   done
   [[ -n "$watch_pid" ]] && { kill "$watch_pid" 2>/dev/null || true; wait "$watch_pid" 2>/dev/null || true; }
+  [[ -n "$short_pid" ]] && { kill "$short_pid" 2>/dev/null || true; wait "$short_pid" 2>/dev/null || true; }
   [[ -n "$node_pid" ]] && { kill "$node_pid" 2>/dev/null || true; wait "$node_pid" 2>/dev/null || true; }
   [[ -n "$anvil_pid" ]] && { kill "$anvil_pid" 2>/dev/null || true; wait "$anvil_pid" 2>/dev/null || true; }
   [[ -n "${access_fixture_pid:-}" ]] && { kill "$access_fixture_pid" 2>/dev/null || true; wait "$access_fixture_pid" 2>/dev/null || true; }
@@ -200,6 +207,9 @@ done
 step "Write the node's config: anvil.toml's rewrites plus [checkpoints] and [log_heads]"
 # Rewrite original config tokens once so destination ports cannot cascade into later matches. A checkpoint every
 # 50 commands, and segments of 100 commands, give the watcher many checkpoints and listed segments to backfill.
+# The trading load and both watchers of leg 2b reach the API from one address. In production, each would normally have
+# an address of its own. The node's `per_ip` and `per_ip_connections` rates are therefore ten times anvil.toml's. At
+# anvil.toml's rates, a watcher's backfill can be rejected with 429.
 python3 - "$root/config/anvil.toml" "$work" "$rpc_a_port" "$rpc_b_port" "$rpc_c_port" "$api_port" "$metrics_port" >"$work/anvil.toml" <<'PY_CONFIG'
 import re
 import sys
@@ -215,6 +225,8 @@ replacements = {
     "127.0.0.1:9464": "127.0.0.1:" + metrics,
     "segment_commands = 1000": "segment_commands = 100",
     "checkpoint_every = 1000": "checkpoint_every = 50",
+    "per_ip = { per_second = 50, burst = 100 }": "per_ip = { per_second = 500, burst = 1000 }",
+    "per_ip_connections = { per_second = 100, burst = 200 }": "per_ip_connections = { per_second = 1000, burst = 2000 }",
 }
 pattern = "|".join(map(re.escape, replacements))
 print(re.sub(pattern, lambda match: replacements[match[0]], Path(source).read_text()), end="")
@@ -235,7 +247,8 @@ read_interval = "2s"
 CONFIG
 start_access_fixture
 write_access_config "$work/anvil.toml"
-for edit in "127.0.0.1:$api_port" "$work/log" "segment_commands = 100" "checkpoint_every = 50" "[log_heads]" "[access]"; do
+for edit in "127.0.0.1:$api_port" "$work/log" "segment_commands = 100" "checkpoint_every = 50" "[log_heads]" "[access]" \
+  "per_ip = { per_second = 500, burst = 1000 }" "per_ip_connections = { per_second = 1000, burst = 2000 }"; do
   grep -qF "$edit" "$work/anvil.toml" || fail "config edit missing: $edit"
 done
 
@@ -502,6 +515,56 @@ done
 if tail -n +"$((before + 1))" "$work/watch.log" | grep -q 'alert='; then fail "the rebuilt watcher raised an alert: $(grep 'alert=' "$work/watch.log" | head -n 3)"; fi
 load_through "$leg_counts" "leg 2"
 echo "PASS: leg 2 (restart from the archive): the copy opened from the archive at ${opened##*tip=} and the vault's checkpoints match; under load"
+
+step "Leg 2b (the short config): a watcher from three providers and an alert route, the deployment read from its release"
+# The release's configuration of this deployment is the node's own, naming the API's origin as a release names its
+# public domain.
+mkdir -p "$work/release"
+cp "$work/anvil.toml" "$work/release/anvil.toml"
+printf '\n[api.tls.acme]\ndomain = "127.0.0.1:%s"\ndirectory_url = "https://acme.invalid/directory"\ncontact = "mailto:acme@example.com"\n' \
+  "$api_port" >>"$work/release/anvil.toml"
+cat >"$work/watcher.toml" <<TOML
+deployment = "anvil"
+data_dir = "$work/watch-short"
+metrics = { listen = "127.0.0.1:$short_metrics_port" }
+danger_accept_invalid_certs = true
+providers = [
+  { name = "local-a", rpc_url = "http://127.0.0.1:$rpc_a_port" },
+  { name = "local-b", rpc_url = "http://127.0.0.1:$rpc_b_port" },
+  { name = "local-c", rpc_url = "http://127.0.0.1:$rpc_c_port" },
+]
+[alerts]
+critical = { url_env = "ENGINE_WATCH_CRITICAL_URL" }
+warning = { url_env = "ENGINE_WATCH_WARNING_URL" }
+TOML
+short=("$engine" watch --release "$work/release" --config "$work/watcher.toml" --allow-mock)
+checked="$("${short[@]}" --check)" || fail "the short config does not check"
+grep -qxF "operators: https://127.0.0.1:$api_port" <<<"$checked" || fail "the check names other operators: $checked"
+grep -qxF "operators' ML-DSA-65 key id: read from the vault" <<<"$checked" \
+  || fail "the check does not read the key id from the vault: $checked"
+"${short[@]}" >"$work/watch-short.log" 2>&1 &
+short_pid=$!
+opened=""
+for _ in $(seq 1 240); do
+  opened="$(grep 'the copy is open' "$work/watch-short.log" | head -n 1 || true)"
+  [[ -n "$opened" ]] && break
+  kill -0 "$short_pid" 2>/dev/null || fail "the short-config watcher exited: $(tail -n 5 "$work/watch-short.log")"
+  sleep 0.5
+done
+[[ "$opened" == *"tip=Some"* ]] || fail "the short-config watcher opened no copy from the archive: $opened"
+grep "the operators' ML-DSA-65 key is the one the vault records" "$work/watch-short.log" | grep -qF "key_id=$pq_key_id" \
+  || fail "the short-config watcher did not read the attested key id $pq_key_id from the vault"
+matched=""
+for _ in $(seq 1 120); do
+  [[ "$(grep -c 'the vault.s checkpoint matches the replay' "$work/watch-short.log" || true)" -ge 2 ]] && matched=yes && break
+  sleep 0.5
+done
+[[ -n "$matched" ]] || fail "the short-config watcher matched fewer than two checkpoints"
+if grep -q 'alert=' "$work/watch-short.log"; then fail "the short-config watcher raised an alert: $(grep 'alert=' "$work/watch-short.log" | head -n 3)"; fi
+kill -TERM "$short_pid" 2>/dev/null || true
+wait "$short_pid" 2>/dev/null || true
+short_pid=""
+echo "PASS: leg 2b (the short config): the deployment read from its release, the key id from the vault, and the vault's checkpoints match"
 
 step "Leg 3 (a false checkpoint, mid-load): the signer's key posts a root the log does not reach; the watcher pages"
 # The vault's checkpoint store, which takes and keeps its checkpoints.

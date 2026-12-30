@@ -442,8 +442,12 @@ case_ pull_request "$node_input" scripts/snp-node-config.py
 each pull_request "release" .github/workflows/release.yaml .github/workflows/release-build.yaml
 each pull_request "release" scripts/release-gate.sh scripts/release-test.sh
 case_ pull_request "release $node_input" scripts/release-files.py
-each pull_request "$node_input" config/release/production.toml config/release/staging.toml
+# The watcher image holds the release configurations, which its check in the image job reads.
+each pull_request "image $node_input" config/release/production.toml config/release/staging.toml
 case_ pull_request "$every" .github/actions/build-image/action.yaml
+case_ pull_request "$every" .github/actions/build-watcher-image/action.yaml
+each pull_request "image" scripts/build-watcher-image.sh scripts/check-watcher-image.sh
+case_ pull_request "image guest" scripts/oci-image.sh
 case_ pull_request "$every" .github/actions/docker-mirror/action.yaml
 each pull_request "" scripts/snp-local-chain.sh scripts/snp-bench-guest.sh
 # The classifier, its table and its unit tests run every job, as the workflow does.

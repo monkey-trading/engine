@@ -969,7 +969,12 @@ paths = ["config/production-genesis.toml"]
 areas = ["scenario_tests", "node_load", "soak", "recovery_scale"]
 
 [[rules]]
-paths = ["config/benchmark-publishers.toml", "config/ct-watch.toml", "config/release/*"]
+# The watcher image holds the release's node configurations, and the image job checks it builds a config from them.
+paths = ["config/release/*"]
+areas = ["image"]
+
+[[rules]]
+paths = ["config/benchmark-publishers.toml", "config/ct-watch.toml"]
 areas = []
 
 [[rules]]
@@ -1286,5 +1291,13 @@ paths = ["image/apt.conf"]
 areas = ["image", "guest"]
 
 [[rules]]
-paths = ["image/*", "scripts/build-image.sh", "scripts/check-image.sh", "scripts/check-image-retry.sh"]
+# The watcher image's and the prover image's build scripts both source this OCI image build.
+paths = ["scripts/oci-image.sh"]
+areas = ["image", "guest"]
+
+[[rules]]
+paths = [
+  "image/*", "scripts/build-image.sh", "scripts/check-image.sh", "scripts/check-image-retry.sh",
+  "scripts/build-watcher-image.sh", "scripts/check-watcher-image.sh",
+]
 areas = ["image"]

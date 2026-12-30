@@ -164,6 +164,16 @@ pages them again.
 
 ## Run one
 
+Each release publishes a watcher image, which starts a watcher from a short config of providers,
+alert routes and an account's key. The image reads the deployment's contracts, operators and
+archive from the release's configurations. [Run a watcher](../../docs/watching.md) describes it.
+The short config can also challenge ranges, from a second account. Run the newest release's
+`engine`, since an older one cannot read the instructions of a newer protocol version.
+
+The steps below write the full config. A price voter needs it, and so does a watcher that sets
+what the short config does not accept, such as `poll_interval`, archive mirrors, `[prove.client]`
+or `[dispute]`.
+
 1. Write the config. Start from [config/watch.toml](../../config/watch.toml), which describes every
    key. The deployment's own values go in `[custody]` (chain, vault, providers), `log_heads` and
    `[follow]`:
@@ -171,7 +181,6 @@ pages them again.
    ```toml
    [follow]
    operators = ["https://operator-a.example", "https://operator-b.example"]
-   pq_key_id = "0x…"
    ```
 
    List every operator that may hold the keys. The watcher follows the first operator that serves
@@ -187,9 +196,11 @@ pages them again.
    The watcher refuses to start with an `input_proof` that has no code, that serves another vault,
    or that the vault does not name as one of its dispute contracts.
 
-   `pq_key_id` is the id of the ML-DSA-65 key that the operators' attestation names, which
-   `engine verify-attestation` prints. After a promotion moves the vault's signer to a standby's
-   key, the new key's id goes here.
+   The watcher reads the id of the operators' ML-DSA-65 key from the vault, as the id that the
+   vault stores for its current signer epoch. It reads the id when it starts, and again when a
+   promotion moves the vault's signer to a standby's key and so starts a new epoch. `pq_key_id`
+   under `[follow]` pins the id instead, as `engine verify-attestation` prints it. A watcher that
+   pins it needs the new key's id after a promotion.
 
 2. Set the webhook URLs in the environment variables that `[alerts.critical]` and
    `[alerts.warning]` name. The watcher refuses to start without a Critical route.
@@ -1171,9 +1182,17 @@ Warning. No listed operator has served the stream for three polls and a whole ro
 watcher tries each operator in `follow.operators` in turn. Check these:
 
 - that the operator's API answers (`curl $OPERATOR/v1/health`);
-- that its attestation names the configured `pq_key_id`;
+- that its attestation names the ML-DSA-65 key id that the vault stores for its current signer
+  epoch, or the `pq_key_id` that the config pins;
 - that the vault's signer is the enclave that it serves
   (`cast call $VAULT 'checkpointSigner()(address)'`).
+
+These commands print the vault's current signer epoch and that epoch's ML-DSA-65 key id:
+
+```shell
+epoch=$(cast call $VAULT 'signerEpoch()(uint64)')
+cast call $VAULT 'signerPqAtEpoch(uint64)(bytes32)' "$epoch"
+```
 
 The alert resolves when a poll follows again. For a turn's member that has not received the keys
 yet, it clears once the member serves.

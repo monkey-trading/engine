@@ -53,6 +53,7 @@ mod judge;
 mod lines;
 mod prove;
 mod reads;
+mod short;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -71,9 +72,17 @@ pub(crate) const COPY_DIR: &str = "copy";
 
 #[derive(Args)]
 pub struct WatchArgs {
-    /// The watcher's config: the deployment, the operators to follow and where alerts go.
+    /// The watcher's config, which gives the deployment, the operators to follow and where alerts go. With `--release`,
+    /// it is the short form, which gives the RPC providers, the alert routes and any account's key file.
     #[arg(short, long)]
     config: PathBuf,
+    /// The directory of a release's node configurations, `config/release/` at its tag. The deployment that the short
+    /// config names is read from them.
+    #[arg(long, value_name = "DIR")]
+    release: Option<PathBuf>,
+    /// Check the config, print what it watches and exit. Nothing is read from the network.
+    #[arg(long)]
+    check: bool,
     /// Accept plain HTTP to loopback and a certificate check that is off, for development against a dev node.
     /// Refused in a production build.
     #[arg(long)]
@@ -88,14 +97,22 @@ pub fn run_blocking(args: WatchArgs) -> anyhow::Result<()> {
 }
 
 /// Runs the watcher until a shutdown signal or until a task it depends on stops, then delivers the alerts
-/// already logged.
+/// already logged. With `--release`, the config is the short form (`short::resolve`). With `--check`, it prints what
+/// the config watches and returns at once (`short::check`).
 /// Error cases:
 /// - `--allow-mock` in a production build, or the config, a webhook variable, the data directory or the alert
 ///   outbox cannot be loaded or opened
 /// - the copy cannot be opened or its progress cannot be written, or alert routing stops
 pub async fn run(args: WatchArgs) -> anyhow::Result<()> {
     ensure!(!(args.allow_mock && cfg!(feature = "production")), "--allow-mock is refused in a production build");
-    let cfg = WatchConfig::load(&args.config, args.allow_mock)?;
+    let cfg = match &args.release {
+        Some(release) => short::resolve(&args.config, release, args.allow_mock)?,
+        None => WatchConfig::load(&args.config, args.allow_mock)?,
+    };
+    if args.check {
+        println!("{}", short::check(&cfg, args.allow_mock, |var| std::env::var(var).ok())?);
+        return Ok(());
+    }
     let Telemetry { metrics, alerts, pages_critical } =
         init_worker_telemetry(&cfg.logging.level, &cfg.alerts.critical, &cfg.alerts.warning, |var| {
             std::env::var(var).ok()
@@ -176,6 +193,8 @@ pub(crate) struct Watcher<'a, C> {
     open: BTreeSet<judge::Open>,
     /// The signer of the vault at the last read, whose log is followed.
     signer: AccountId,
+    /// The signer epoch whose ML-DSA-65 key id the follower holds the operators' frames to.
+    key_epoch: u64,
     /// Since when the chain has not read.
     unreadable: Option<Instant>,
     /// The last posted head whose ML-DSA half was checked, and what the check found.
@@ -256,9 +275,10 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         let range = evm.max_block_range;
         let mut scan = Scan::after(settled);
         let mut unreadable = None;
-        let (observed, signers, refused, lag) = loop {
+        let (observed, signers, key_id, refused, lag) = loop {
             let read = async {
                 let (observed, signers) = read_start(&chain, &mut scan, range).await?;
+                let key_id = following::operator_key_id(&chain, &cfg.follow, vault.0.into(), &observed).await?;
                 let refused = match &cfg.prove {
                     Some(_) => prove::deployment_keys(&chain, observed.at, vault.0.into(), &signers).await?,
                     None => Vec::new(),
@@ -267,12 +287,13 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
                     Some(contract) => Some(inputs::check(&chain, observed.at, vault.0.into(), contract).await?),
                     None => None,
                 };
-                anyhow::Ok((observed, signers, refused, lag))
+                anyhow::Ok((observed, signers, key_id, refused, lag))
             };
             match read.await {
                 Ok(read) => break read,
-                // An input proof that is not this vault's is refused for good, not read again.
-                Err(e) if e.is::<inputs::Refused>() => return Err(e),
+                // An input proof that is not this vault's, or a vault that stores no key ids, is refused for good, not
+                // read again.
+                Err(e) if e.is::<inputs::Refused>() || e.is::<following::KeyUnrecorded>() => return Err(e),
                 Err(e) => {
                     note_unreadable(&mut unreadable, cfg.log_grace, &e);
                     sleep(START_RETRY).await;
@@ -317,8 +338,8 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             Some(never) => match never {},
             None => {
                 let at_start = (&posted[..], observed.head.map(|(seq, _)| seq));
-                Following::open(&dir.join(COPY_DIR), deployment, &cfg.follow, (observed.signer, &signers), at_start)
-                    .await?
+                let enclave = (observed.signer, key_id, &signers);
+                Following::open(&dir.join(COPY_DIR), deployment, &cfg.follow, enclave, at_start).await?
             }
         };
         let ranges = crate::availability::published::Ranges::default();
@@ -364,6 +385,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             last_head: None,
             open: BTreeSet::new(),
             signer: observed.signer,
+            key_epoch: observed.epoch,
             unreadable: None,
             head_checked: None,
             head_unread: None,

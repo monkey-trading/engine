@@ -108,8 +108,11 @@ pub struct FollowSection {
     #[serde(default)]
     pub bucket: Option<String>,
     /// The id of the ML-DSA-65 key the operators' attestation names, as `engine verify-attestation` prints it:
-    /// the stream's chain points verify under it.
-    pub pq_key_id: B256,
+    /// the stream's chain points verify under it. When it is absent, the watcher reads the id that the vault stores for
+    /// its current signer epoch. It reads the id when it starts, and again at each poll that finds a new signer epoch,
+    /// as after a promotion moves the vault's signer to another key.
+    #[serde(default)]
+    pub pq_key_id: Option<B256>,
     /// Accept an operator's self-signed or private-CA certificate. Development only; a production build
     /// refuses it.
     #[serde(default)]
@@ -131,12 +134,12 @@ pub struct WatchAlerts {
 }
 
 /// Five seconds.
-fn default_poll_interval() -> Duration {
+pub(super) fn default_poll_interval() -> Duration {
     Duration::from_secs(5)
 }
 
 /// Two minutes.
-fn default_log_grace() -> Duration {
+pub(super) fn default_log_grace() -> Duration {
     Duration::from_secs(120)
 }
 

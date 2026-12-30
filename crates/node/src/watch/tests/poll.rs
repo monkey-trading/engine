@@ -117,6 +117,7 @@ pub(super) fn watcher<'a, C: WatchChain>(
         last_head: None,
         open: BTreeSet::new(),
         signer: signer(),
+        key_epoch: 1,
         unreadable: None,
         head_checked: None,
         head_unread: None,

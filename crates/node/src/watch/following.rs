@@ -7,7 +7,9 @@ use std::future::Future;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use anyhow::Context;
+use alloy::primitives::Address;
+use alloy::sol_types::SolCall;
+use anyhow::{Context, ensure};
 use engine_core::eip712::B256;
 use engine_core::types::AccountId;
 use tracing::{error, info, warn};
@@ -15,6 +17,7 @@ use tracing::{error, info, warn};
 use crate::archive::{Bucket, log_prefix};
 use crate::availability::gaps::GapLog;
 use crate::availability::published::Ranges;
+use crate::custody::Observed;
 use crate::liveness::link::Copy as Link;
 use crate::log::{CheckpointDomain, ReplayWorkers};
 use crate::log_heads::SignedHead;
@@ -24,7 +27,9 @@ use crate::standby::backfill::{self, Trust};
 use crate::standby::deployment::Deployed;
 use crate::standby::{Followed, Follower, OperatorKeys, OutOfStep, ReplicaRefused, rollback_evidence};
 use crate::watch::bucket;
+use crate::watch::chain::WatchChain;
 use crate::watch::config::FollowSection;
+use crate::watch::prove::posted::signerPqAtEpochCall;
 
 /// How many commands the copy's segments hold, as the operator's launch configuration cuts its own.
 const SEGMENT_COMMANDS: u64 = 10_000;
@@ -35,6 +40,21 @@ const FAILED_STEPS: u32 = 3;
 const BUCKET_RETRY: Duration = Duration::from_secs(60);
 /// How much longer than a poll a step's stream may take to connect.
 const CONNECT_SLACK: Duration = Duration::from_secs(30);
+
+/// The error a start returns when the vault's `signerPqAtEpoch` reverts, as on a vault deployed before it stored key
+/// ids. The watcher can then follow only a key id that the config gives. The start stops on this error rather than
+/// reading the vault again, since the vault's code does not change.
+#[derive(Debug)]
+pub(super) struct KeyUnrecorded;
+
+impl std::fmt::Display for KeyUnrecorded {
+    /// Writes what went wrong and what to give instead.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the vault stores no ML-DSA-65 key ids, as its signerPqAtEpoch reverts: give the operators' key id as pq_key_id")
+    }
+}
+
+impl std::error::Error for KeyUnrecorded {}
 
 /// The deployment the stream's frames are bound to.
 pub(super) struct Deployment {
@@ -85,17 +105,18 @@ pub(super) struct Following {
 }
 
 impl Following {
-    /// Opens the copy in `dir` for the vault `deployment`, whose seals and checkpoints must be signed by one of
-    /// `signers`, the vault's recorded keys, `enclave` the one in effect: a cold copy is fetched from the first
-    /// operator's archive that serves it and replayed as a takeover would replay it, and the replica is built
-    /// from the copy, keeping the seqs `kept_at_start` names for `posted` and the posted head's seq `head`.
+    /// Opens the copy in `dir` for the vault `deployment`. The copy's seals and checkpoints must be signed by one of
+    /// `signers`, the keys the vault records. `enclave` is the key in effect, and its ML-DSA-65 key has the id
+    /// `key_id`. A cold copy is fetched from the first operator's archive that serves it, and replayed in the same way
+    /// as a takeover replays a copy. The replica is then built from the copy. It keeps the seqs that `kept_at_start`
+    /// gives for `posted` and the posted head's seq `head`.
     /// Error cases:
     /// - no operator's archive serves the copy, the copy does not replay, or the files cannot be opened
     pub(super) async fn open(
         dir: &Path,
         deployment: Deployment,
         follow: &FollowSection,
-        (enclave, signers): (AccountId, &BTreeSet<AccountId>),
+        (enclave, key_id, signers): (AccountId, B256, &BTreeSet<AccountId>),
         (posted, head): (&[(u64, B256)], Option<u64>),
     ) -> anyhow::Result<(Self, tokio::sync::mpsc::UnboundedReceiver<SignedHead>)> {
         let domain = CheckpointDomain { chain_id: deployment.chain_id, vault: deployment.vault };
@@ -114,7 +135,7 @@ impl Following {
         for origin in &follow.operators {
             let operator = followed(follow, origin, enclave, bucket.as_ref());
             let trust =
-                async || Ok(Trust { signers: signers.clone(), start: None, identities: identities(follow, enclave) });
+                async || Ok(Trust { signers: signers.clone(), start: None, identities: identities(key_id, enclave) });
             match backfill::prepare(&archive, &operator, dir, (domain, workers), trust).await {
                 Ok(()) => {
                     failure = None;
@@ -133,7 +154,7 @@ impl Following {
             info!(seq = through, "the log is read from the archive's bucket");
             let operator = followed(follow, &follow.operators[0], enclave, Some(bucket));
             let trust =
-                async || Ok(Trust { signers: signers.clone(), start: None, identities: identities(follow, enclave) });
+                async || Ok(Trust { signers: signers.clone(), start: None, identities: identities(key_id, enclave) });
             backfill::prepare(&archive, &operator, dir, (domain, workers), trust).await?;
             failure = None;
         }
@@ -141,9 +162,10 @@ impl Following {
             return Err(e.context("no operator's archive gave the copy"));
         }
         let keep = kept_at_start(posted, head);
-        // The operator's ML-DSA key, from its attestation held to the configured id, which the replica holds the
-        // copy's seals to; with no operator serving, the check of the copy (`Trust`) held them to the id alone.
-        let mut keys = keys(follow);
+        // The replica holds the copy's seals to the operator's ML-DSA key. The key comes from the operator's
+        // attestation, held to the key's id. With no operator serving, the check of the copy (`Trust`) held the seals
+        // to the id alone.
+        let mut keys = OperatorKeys::named(key_id);
         let expect =
             match keys.signer(&deployment, &followed(follow, &follow.operators[0], enclave, bucket.as_ref())).await {
                 Ok(signer) => vec![(enclave, signer.pq_key().clone())],
@@ -191,6 +213,13 @@ impl Following {
             diverged: None,
         };
         Ok((following, heads))
+    }
+
+    /// Holds the operators' frames to the ML-DSA-65 key whose id is `key_id` from the next stint on.
+    pub(super) fn follow_key(&mut self, key_id: B256) {
+        if let Some(follower) = self.follower.as_mut() {
+            follower.set_operator_keys(OperatorKeys::named(key_id));
+        }
     }
 
     /// A copy already open, which a step follows the configured operators into: a test's, or a scenario's watcher's.
@@ -418,12 +447,31 @@ fn followed(follow: &FollowSection, origin: &str, enclave: AccountId, bucket: Op
     }
 }
 
-/// What a check of the copy expects of the operator's ML-DSA key: the configured id.
-fn identities(follow: &FollowSection, enclave: AccountId) -> Identities {
-    [(enclave, Expected::KeyId(follow.pq_key_id.0))].into()
+/// Returns what a check of the copy expects of the operator's ML-DSA key, which is the id `key_id`.
+fn identities(key_id: B256, enclave: AccountId) -> Identities {
+    [(enclave, Expected::KeyId(key_id.0))].into()
 }
 
-/// Where the operators' ML-DSA key comes from: the id the config names.
-fn keys(follow: &FollowSection) -> OperatorKeys {
-    OperatorKeys::named(follow.pq_key_id)
+/// Returns the id of the operators' ML-DSA-65 key. That is the id `follow` gives, or else the id that the vault stores
+/// for the signer epoch of `observed`. The vault is read through the quorum, at the agreed block of `observed`.
+/// Error cases:
+/// - the providers have no quorum on the read, or the answer does not decode
+/// - the vault's `signerPqAtEpoch` reverts, as on a vault deployed before it stored key ids (`KeyUnrecorded`)
+/// - the vault stores no key id for the epoch. The vault's `setSigner` and `promoteSigner` reject a zero id, so a
+///   vault in service always stores one
+pub(super) async fn operator_key_id(
+    chain: &impl WatchChain,
+    follow: &FollowSection,
+    vault: Address,
+    observed: &Observed,
+) -> anyhow::Result<B256> {
+    if let Some(key_id) = follow.pq_key_id {
+        return Ok(key_id);
+    }
+    let call = signerPqAtEpochCall { epoch: observed.epoch }.abi_encode().into();
+    let out = chain.view_or_revert(observed.at, "watch_signer_pq", vault, call).await?.ok_or(KeyUnrecorded)?;
+    let key_id = signerPqAtEpochCall::abi_decode_returns(&out).context("decoding the signer epoch's PQ key id")?;
+    ensure!(!key_id.is_zero(), "the vault records no ML-DSA-65 key for signer epoch {}", observed.epoch);
+    info!(epoch = observed.epoch, key_id = %key_id, "the operators' ML-DSA-65 key is the one the vault records");
+    Ok(key_id)
 }

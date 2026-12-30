@@ -83,7 +83,8 @@ async fn a_start_opens_a_copy_through_its_gap_file() {
     let cfg = config(&dir);
     let deployment = Deployment { chain_id: DOMAIN.chain_id, vault: DOMAIN.vault };
     let signers = BTreeSet::from([signer()]);
-    let opened = Following::open(&copy, deployment, &cfg.follow, (signer(), &signers), (&[], None)).await;
+    let key_id = cfg.follow.pq_key_id.expect("the test config gives the key id");
+    let opened = Following::open(&copy, deployment, &cfg.follow, (signer(), key_id, &signers), (&[], None)).await;
     let (mut following, _heads) = opened.expect("the copy opens through its gap");
     let follower = following.follower().unwrap();
     assert_eq!(follower.tip(), tip, "at its tip");
