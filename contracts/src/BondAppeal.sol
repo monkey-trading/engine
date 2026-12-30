@@ -33,10 +33,10 @@ import {Vault} from "./Vault.sol";
 /// unrevealed loses `UNREVEALED_SLASH_BPS`. The voters on the winning side share the slashed MONKEY by counted weight.
 /// A vote without quorum pays no voter, and its slashes stay here.
 /// @notice A share that no one appeals within the period is burned at anyone's call (`burnUnappealed`).
-/// @dev This contract must be a dispute contract that the vault lists, since only such a contract reserves stake and
-/// releases a hold. It takes its escrow and its vote's terms from the vault's price vote when it is deployed. The
-/// appeal's bond is held here in USDC and never passes through the escrow, so a rejected appeal does not raise the
-/// escrow's price bond.
+/// @dev This contract must be a dispute contract that the vault lists, since only such a contract opens a hold's
+/// appeal, reserves stake and releases a hold. It takes its escrow and its vote's terms from the vault's price vote
+/// when it is deployed. The appeal's bond is held here in USDC and never passes through the escrow, so a rejected
+/// appeal does not raise the escrow's price bond.
 contract BondAppeal {
     using SafeERC20 for IERC20;
 
@@ -245,16 +245,17 @@ contract BondAppeal {
 
     /// @notice Appeals hold `holdId` of dispute contract `source` on `grounds`, as the member whose self-bond it holds.
     /// The caller posts the escrow's current price bond, at most `maxBond`. This contract takes the bond from the
-    /// caller in USDC. This contract records its address on the hold through `BondHolds.appealHold`. No other appeal
-    /// contract that the vault lists can then appeal the hold or burn it.
+    /// caller in USDC. This contract records its own address on the hold through `BondHolds.appealHold`. No other
+    /// appeal contract that the vault lists can then appeal the hold or burn it.
     /// @dev Reverts `InvalidGrounds` for no grounds, and `NotDisputeContract` for a source the vault does not list.
     /// Reverts `UnknownHold` for a hold that does not exist, `HoldReleased` for a released hold, and `NotMember` for a
     /// caller that is not the hold's member. Reverts `AppealTooSoon` in the second the hold was made, since that second
     /// may still be the hold's block. Reverts `AppealClosed` once the appeal period has passed, and `AlreadyAppealed`
     /// for a second appeal. Reverts `NoRegistry` while the vault has no registry. Reverts `VaultNotFollowed` while the
     /// registry follows another vault, for example after a move to a new vault. Reverts `BondAboveMax` when the price
-    /// bond is above `maxBond`. The source reverts `AppealedElsewhere` when another contract opened the hold's appeal.
-    /// Reverts `InexactTransfer` when this contract receives an amount other than the bond.
+    /// bond is above `maxBond`. The source reverts `NotDisputeContract` while the vault does not list this contract,
+    /// and `AppealedElsewhere` when another contract opened the hold's appeal. Reverts `InexactTransfer` when this
+    /// contract receives an amount other than the bond.
     function appeal(address source, uint256 holdId, Grounds grounds, uint256 maxBond) external returns (uint256 id) {
         if (grounds == Grounds.None) revert InvalidGrounds();
         BondHolds.Hold memory h = _openHold(source, holdId);

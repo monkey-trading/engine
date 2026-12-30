@@ -153,11 +153,30 @@ contract BondAppealTest is LivenessTest {
     /// Alice appeals in the first appeal contract an hour before the appeal period ends, so the vote runs past it.
     /// The first contract records itself on the hold. While it decides the appeal, the replacement can neither appeal
     /// the hold nor burn it as unappealed. The first contract then resolves the appeal and returns the held half.
+    /// An appeal contract that the vault does not list yet cannot open an appeal. The member's appeal reverts, and the
+    /// member keeps the bond.
+    function test_anAppealContractTheVaultDoesNotListCannotOpenAnAppeal() public {
+        _strike();
+        BondAppeal unlisted = new BondAppeal(vault, priceVote, APPEAL_PERIOD);
+        vm.warp(block.timestamp + 1);
+        ARB.setBlockNumber(ARB.arbBlockNumber() + 1);
+        uint256 cash = usdc.balanceOf(alice);
+        vm.startPrank(alice);
+        usdc.approve(address(unlisted), type(uint256).max);
+        vm.expectRevert(abi.encodeWithSelector(BondHoldStore.NotDisputeContract.selector, address(unlisted)));
+        unlisted.appeal(address(priceVote), 1, BondAppeal.Grounds.VendorError, PRICE_BOND);
+        vm.stopPrank();
+        assertEq(usdc.balanceOf(alice), cash, "the member keeps the bond");
+        assertEq(priceVote.appealedBy(1), address(0), "the hold names no appeal contract");
+    }
+
     function test_aReplacementAppealContractCannotTakeAHoldTheFirstIsDeciding() public {
         _strike();
         uint256 closesAt = block.timestamp + APPEAL_PERIOD;
         vm.warp(closesAt - 1 hours);
         ARB.setBlockNumber(ARB.arbBlockNumber() + 1);
+        vm.expectEmit(true, true, false, false, address(priceVote));
+        emit BondHoldStore.HoldAppealed(1, address(appeals));
         vm.prank(alice);
         uint256 id = appeals.appeal(address(priceVote), 1, BondAppeal.Grounds.VendorError, PRICE_BOND);
         assertEq(priceVote.appealedBy(1), address(appeals), "the first contract hears the appeal");
@@ -724,8 +743,7 @@ contract BondAppealTest is LivenessTest {
         _payNothing("after the bond is paid");
     }
 
-    /// @dev Calls `payHouse` with nothing owed: it emits no `HousePaid`, moves no USDC and calls nothing that logs, so
-    /// the vault books no surplus.
+    /// @dev Calls `payHouse` with nothing owed. The call must log no event and move no USDC.
     function _payNothing(string memory when) internal {
         uint256 house = usdc.balanceOf(address(vault));
         vm.recordLogs();
@@ -762,9 +780,9 @@ contract BondAppealTest is LivenessTest {
 
     // ── Reservation shares ──
 
-    /// Bob commits in two appeals at once. He upholds the first and rejects the second, and both are upheld. Another
-    /// dispute contract reserves all of his 30,000 MONKEY of stake except 6,000 MONKEY, which his two commitments
-    /// reserve. A slash of his 1,000 MONKEY self-bond then cuts his reservations by 1,000 MONKEY in proportion. The
+    /// Bob commits in two appeals at once. Bob upholds the first and rejects the second, and both are upheld. Another
+    /// dispute contract reserves all of Bob's 30,000 MONKEY of stake except 6,000 MONKEY, which Bob's two commitments
+    /// reserve. A slash of Bob's 1,000 MONKEY self-bond then cuts Bob's reservations by 1,000 MONKEY in proportion. The
     /// appeal contract's 6,000 MONKEY reservation falls by 200 MONKEY, and each commitment's share falls from 3,000 to
     /// 2,900 MONKEY. Whether it settles first or last, the losing commitment is slashed its share of 2,900 MONKEY.
     function test_aCutReservationIsSharedByEveryCommitmentInEitherOrder() public {
@@ -802,11 +820,11 @@ contract BondAppealTest is LivenessTest {
         assertEq(staking.reservations(address(appeals), bob), 0);
     }
 
-    /// Another dispute contract slashes all of bob's stake except his 1,000 MONKEY self-bond. Bob commits to reject an
-    /// appeal, which reserves 100 MONKEY. A slash of his self-bond then takes the rest of his stake and empties his
-    /// reservation. The appeal contract has nothing left to slash from that commitment. Bob stakes again and commits to
-    /// reject a later appeal. That commitment starts a new generation of shares. It keeps its whole reservation and
-    /// pays its whole slash.
+    /// Another dispute contract slashes all of Bob's stake except Bob's 1,000 MONKEY self-bond. Bob commits to reject
+    /// an appeal, which reserves 100 MONKEY. A slash of the self-bond then takes the rest of Bob's stake and empties
+    /// Bob's reservation. The appeal contract has nothing left to slash from that commitment. Bob stakes again and
+    /// commits to reject a later appeal. That commitment starts a new generation of shares. It keeps its whole
+    /// reservation and pays its whole slash.
     function test_aCommitmentAfterAnEmptyingCutKeepsItsWholeReservation() public {
         vm.startPrank(disputeTester);
         dispute.reserve(bob, 29_000e18);

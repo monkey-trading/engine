@@ -1614,12 +1614,16 @@ keystore name of an account that holds ETH on Arbitrum.
    Its held shares are then never released. Stop here.
 
 2. **Read when each share was held.** A member can appeal a share only within the appeal period,
-   which counts from the hold. Read each hold's time, the `heldAt` field, from both contracts:
+   which counts from the hold. Set `FAULT_PROOF` and `INPUT_PROOF` to the vault's fault proof and
+   input proof contracts, which [Deploy the contracts](#deploy-the-contracts) deployed. Then read
+   each hold's time, the `heldAt` field, from both contracts:
 
    ```shell
-   for c in $FAULT_PROOF $INPUT_PROOF; do
-     for id in $(seq 1 $(cast call $c 'holdCount()(uint256)' --rpc-url $RPC)); do
-       cast call $c 'holdOf(uint256)((address,uint64,bool,uint64,uint192))' $id --rpc-url $RPC
+   for c in "$FAULT_PROOF" "$INPUT_PROOF"; do
+     [ -n "$c" ] || { echo "set FAULT_PROOF and INPUT_PROOF first"; break; }
+     n=$(cast call "$c" 'holdCount()(uint256)' --rpc-url $RPC | cut -d' ' -f1)
+     for ((id = 1; id <= n; id++)); do
+       cast call "$c" 'holdOf(uint256)((address,uint64,bool,uint64,uint192))' $id --rpc-url $RPC
      done
    done
    ```
@@ -1662,8 +1666,9 @@ keystore name of an account that holds ETH on Arbitrum.
    step 6 executes, which is 3 days after the call is scheduled.
 
    **A hold older than about 27 days when the call is scheduled cannot be appealed through any
-   appeal contract.** Set `PERIOD` to the period in seconds. The `[bond_appeal]` value is 604,800
-   seconds, 7 days, when that leaves time:
+   appeal contract.** Set `PERIOD` to the period in seconds. Use the `[bond_appeal]` value of
+   604,800 seconds, which is 7 days, if the noted hold's period then ends well after the call
+   executes. Otherwise, choose a longer period:
 
    ```shell
    forge create src/BondAppeal.sol:BondAppeal --rpc-url $RPC --account <deployer> --broadcast \
@@ -1677,18 +1682,18 @@ keystore name of an account that holds ETH on Arbitrum.
    cast call $BOND_APPEAL 'terms()((uint64,uint64,uint64,uint16,uint16))' --rpc-url $RPC
    ```
 
-   The commands print `$BOND_ESCROW`, then `$PERIOD` and the price vote's terms, `43200`, `43200`,
-   `2000` and `1000`.
+   The commands print `$BOND_ESCROW`, then the terms: `$PERIOD` and the price vote's commit and
+   reveal periods, quorum and slash. At the `[bond_appeal]` period, the last command prints
+   `(604800 [6.048e5], 43200 [4.32e4], 43200 [4.32e4], 2000, 1000)`.
 
 6. **Add the appeal contract to the vault's dispute contracts.** Set `NEW_DISPUTE` to
    `$BOND_APPEAL`, and follow the end of step 6 of
    [Deploy the rotation contracts](#deploy-the-rotation-contracts). The call executes after the
    timelock's delay of 259,200 seconds, which is 3 days.
 
-   **The member must not appeal until the call has executed.** The appeal contract accepts an appeal
-   as soon as it deploys, but no staker can commit to it until the vault lists it. Its 12-hour
-   commit period would end with no vote, and the appeal would end without quorum. The held share
-   would be burned, and the member's bond would go to the house.
+   **The member cannot appeal until the call has executed.** Until the vault lists the appeal
+   contract, an appeal reverts with `NotDisputeContract`, and the member keeps the bond. The member
+   appeals once the call has executed, within the period.
 
 **How to tell it is resolved:** once the call executes, this command prints `true`:
 
@@ -1699,8 +1704,8 @@ cast call $VAULT 'isDisputeContract(address)(bool)' $BOND_APPEAL --rpc-url $RPC
 The member then appeals within the period and posts the escrow's price bond, 25,000 USDC, as
 [A checkpoint was struck](incident-response.md#a-checkpoint-was-struck) describes. MONKEY stakers
 vote as [Appeals](watcher.md#appeals) describes, and anyone resolves the appeal once its vote ends.
-Once the period has passed, anyone can burn a share that no one appealed with `burnUnappealed`, and
-no appeal can return it.
+Once the period has passed, anyone can call `burnUnappealed` to burn a share that no one appealed.
+No appeal can then return it.
 
 Stakers can vote on an appeal only while the operator registry follows this vault. After the move
 to the launch vault, the registry follows the launch vault, so every appeal of this vault's shares

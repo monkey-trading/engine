@@ -17,9 +17,9 @@ import {BondBurn, IBurnableToken} from "./BondBurn.sol";
 /// that does so. It returns the held MONKEY to the member when MONKEY stakers uphold the member's appeal, and burns it
 /// otherwise. The vault's dispute contracts are set when the vault deploys, and only the vault's timelock can add one
 /// later.
-/// @notice The list can name more than one `BondAppeal` contract, for example when the timelock adds a replacement.
+/// @notice The list can contain more than one `BondAppeal` contract, for example when the timelock adds a replacement.
 /// An appeal's vote can end after the appeal period, and another appeal contract could then burn the hold as
-/// unappealed. The appeal contract that opens a hold's appeal therefore records its address on the hold
+/// unappealed. The appeal contract that opens a hold's appeal therefore records its own address on the hold
 /// (`appealHold`). From then on, only that contract can release the hold. An appealed hold stays held for good if that
 /// contract can never resolve the appeal.
 abstract contract BondHoldStore {
