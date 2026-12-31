@@ -254,7 +254,7 @@ impl Replay {
     ///
     /// The replay keeps the link's prefix, from which the next checkpoint's points start. A link is no point, so no
     /// counter starts again. A recovery accepts the link as outstanding work when it extends the anchor or an
-    /// outstanding checkpoint.
+    /// outstanding checkpoint, and as its anchor when it is the vault's checkpoint the recovery goes on from.
     /// Error cases:
     /// - the link is no v3 checkpoint, or its seq is past the last command's
     /// - its signature, domain or signer fails its check, its ML-DSA key is not the signer's, or its prefix or root
@@ -320,6 +320,20 @@ impl Replay {
             );
         }
         self.points.keep(cp.seq, v3.prefix);
+        // The vault's checkpoint a recovery goes on from, held as this link, anchors it as a checkpoint entry there
+        // would: in place of the state the replay took at its seq with no entry (`anchor_unheld`), whose missing
+        // signature the checkpoint worker cannot check against the vault's.
+        if !superseded
+            && self.recovery_origin.is_some_and(|origin| {
+                origin.has_checkpoint && origin.seq == cp.seq && origin.root.to_string() == cp.root
+            })
+            && self.recovery_anchor.as_ref().is_none_or(|anchor| anchor.signature.is_empty())
+        {
+            if self.recovery_anchor.is_none() {
+                self.recovery_anchor_ts = Some(self.engine.now());
+            }
+            (self.recovery_anchor, self.recovery_anchor_work) = (Some(cp.clone()), Some(work.clone()));
+        }
         // A recovery takes the link as it takes a checkpoint entry over the anchor or an outstanding checkpoint.
         if let Some(origin) = self.recovery_origin.filter(|_| !superseded)
             && (!origin.has_checkpoint || cp.seq > origin.seq)

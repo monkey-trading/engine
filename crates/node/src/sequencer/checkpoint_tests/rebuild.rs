@@ -126,6 +126,28 @@ fn a_restart_takes_the_logged_links_back_as_outstanding_checkpoints() {
     assert_eq!(seq.gate.as_ref().unwrap().parent.seq, next.seq, "the chain goes on from the checkpoint over them");
 }
 
+/// A restart of the key that rebuilt the links, while the vault's finalized checkpoint is the last of them, anchors its
+/// recovery on that link's signed checkpoint, though the log holds the link after later commands: the checkpoint worker
+/// checks the anchor's signature, which the state the replay took at the link's seq lacks.
+#[test]
+fn a_restart_while_the_vault_holds_a_link_anchors_on_its_signed_checkpoint() {
+    let mut node = capped(Node::new("interval-links-anchor"));
+    withhold(&mut node, 2 * CAP + 2, CAP);
+    let link = rebuilt(&mut node).pop().unwrap().checkpoint;
+    node.seq.sequence(Command::Tick).unwrap().unwrap();
+    node.seq.flush().unwrap();
+    let Node { seq, dir, .. } = node;
+    let domain = crate::log::CheckpointDomain { chain_id: seq.chain_id, vault: seq.vault };
+    drop(seq);
+    let parent = CheckpointParent { has_checkpoint: true, seq: link.seq, root: link.root.parse().unwrap() };
+    let signer = Some(AccountId(EnclaveKey::test_key().address()));
+    let log = Sequencer::read_log_for_recovery(&dir, Some(domain), signer, Some(parent), |_| {}).unwrap();
+    assert!(log.replayed.engine.last_seq() > Some(link.seq), "commands follow the link's");
+    let anchor = log.replayed.recovery_anchor_work.expect("the recovery's anchor").checkpoint;
+    assert_eq!(anchor, link, "the link's signed checkpoint");
+    crate::checkpoints::signature::verify_domain(&anchor, domain).expect("a signature the worker checks");
+}
+
 /// A takeover's cut to a checkpoint the copy holds as a rebuilt link is refused under Critical
 /// `takeover_at_rebuilt_link`, though a checkpoint entry beside it shares its seq and root. Neither the log nor a
 /// rollback record beside it changes. A cut to the checkpoint entry over the last link, which the gate signs at once,
