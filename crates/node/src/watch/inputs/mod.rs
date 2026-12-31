@@ -5,9 +5,10 @@
 //! another is left to `watch_checkpoint_mismatch` and `watch_root_mismatch`, as no preimage of it is held. Each is
 //! judged when first held and again once its block is final, and its posting settles only after that. What the store
 //! keeps is captured again at every poll, so a replacement at the posting's seq and root with other fields is judged
-//! afresh. A held posting's record is read again at each poll until it was read where the posting's own block was
-//! already final, whatever its root's verdict, and the final judgment reads only such a record. A posting whose
-//! digest the copy holds without the counters behind it pages Warning `watch_inputs_unjudged` and does not settle.
+//! afresh. A held posting's record is read again, in turn with the other records that wait, until one read happens at a
+//! poll whose finalized block already includes the posting's own block. This holds whatever the root's verdict. The
+//! final judgment reads only such a record. A posting whose digest the copy holds without the counters behind it pages
+//! Warning `watch_inputs_unjudged` and does not settle.
 //! Critical `watch_inputs_false` names each provable fault by its seq, signer epoch, source and kind, at every poll
 //! until the finalized block shows nothing left to strike of the checkpoint (`settled`); the faults open are kept in
 //! `inputs.json`, so a restart pages them again whatever its walk passes, and with `[prove]` each is proven
@@ -25,6 +26,7 @@ use crate::custody::Observed;
 use crate::watch::Watcher;
 use crate::watch::chain::WatchChain;
 use crate::watch::judge::Seen;
+use crate::watch::reads::read_again;
 
 pub(crate) mod abi;
 mod reads;
@@ -383,8 +385,8 @@ impl<C: WatchChain> Watcher<'_, C> {
                     // Whatever its root's verdict, a posting held on a record not read final is read again.
                     if read_final(posting) {
                         read.insert(*posting);
-                    } else if !reread.contains(posting) {
-                        reread.push_back(*posting);
+                    } else {
+                        read_again(reread, *posting);
                     }
                 }
                 inputs.take(*posting, captured, is_final(posting));

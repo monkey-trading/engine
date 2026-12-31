@@ -1,14 +1,22 @@
 //! What the vault's checkpoint store keeps of a posted checkpoint, judged against the copy: a record that differs from
 //! the copy, or that no checkpoint of the log stands for, pages Critical `watch_checkpoint_mismatch` naming the seq and
 //! the field, every poll it stays, and resolves once it no longer shows.
+//!
+//! The tests also check the order in which polls read the store's records. Each posting is read within a bounded number
+//! of polls, however many other postings wait to be read again.
+
+use std::collections::BTreeSet;
+use std::sync::Mutex;
 
 use alloy::primitives::{Address, B256};
+use engine_core::types::AccountId;
 
 use super::copy::{checkpoints, open, signer};
 use super::poll::{Scripted, block, config, posted, ticks, watcher};
 use crate::checkpoints::store::StoredCheckpoint;
-use crate::custody::Observed;
+use crate::custody::{BlockRef, Observed, PostedCheckpoint};
 use crate::test_support::{capture_alerts_and_resolutions, scratch_dir};
+use crate::watch::chain::{HeadVerdict, MAX_WINDOWS_PER_POLL, WatchChain};
 
 /// A record whose prefix the copy does not hold pages, naming the field; one in the vault's current epoch that holds
 /// the copy's prefix, stamp and a zero inputs digest pages too, as the log the copy has read past holds no v3
@@ -217,4 +225,160 @@ async fn first_reads_leave_the_postings_read_again_their_share() {
     watcher.reread.push_back(warned);
     watcher.read_stored(&observed).await;
     assert!(watcher.stored[&warned].signer.is_zero(), "the warned posting's record is read again");
+}
+
+/// Seventeen matches that stay provisional, one more than a poll reads, do not hold back the first read of a newer
+/// posting. The first poll reads the sixteen lowest. The second poll reads the seventeenth and the newer posting beside
+/// the provisional postings' turns, and pages the newer posting's record. Each provisional posting is read again in
+/// turn.
+#[tokio::test]
+async fn provisional_matches_do_not_hold_back_the_first_read_of_a_newer_posting() {
+    let turns = turns("provisional", false).await;
+    turns.assert_newer_judged_at_the_second_poll();
+    turns.assert_each_older_read_again();
+    assert!(turns.older_matched.is_empty(), "no block is final, so no match is kept: {:?}", turns.older_matched);
+}
+
+/// Seventeen postings whose reads keep failing, one more than a poll reads, do not hold back the first read of a newer
+/// posting. Each failed posting waits its turn to be read again, and the newer posting is read and paged at the second
+/// poll.
+#[tokio::test]
+async fn failing_reads_do_not_hold_back_the_first_read_of_a_newer_posting() {
+    let turns = turns("failing", true).await;
+    turns.assert_newer_judged_at_the_second_poll();
+    turns.assert_each_older_read_again();
+}
+
+// ── Helpers ──
+
+/// A chain whose store answers as a test sets, noting each seq that it reads. A read at a seq in `failing` fails. A
+/// read at `differs` gives a record whose prefix the copy does not hold. A read at any other seq gives the empty
+/// record, which matches the copy.
+struct Answering {
+    inner: Scripted,
+    differs: u64,
+    failing: BTreeSet<u64>,
+    read: Mutex<Vec<u64>>,
+}
+
+impl WatchChain for Answering {
+    async fn observe(&self) -> anyhow::Result<Observed> {
+        self.inner.observe().await
+    }
+
+    async fn checkpoints(&self, from: u64, to: u64, at: BlockRef) -> anyhow::Result<(Vec<PostedCheckpoint>, BlockRef)> {
+        self.inner.checkpoints(from, to, at).await
+    }
+
+    async fn header(&self, number: u64) -> anyhow::Result<BlockRef> {
+        self.inner.header(number).await
+    }
+
+    async fn signers(&self, at: BlockRef, epoch: u64) -> anyhow::Result<BTreeSet<AccountId>> {
+        self.inner.signers(at, epoch).await
+    }
+
+    async fn stored(&self, _: BlockRef, seq: u64) -> anyhow::Result<StoredCheckpoint> {
+        self.read.lock().unwrap().push(seq);
+        anyhow::ensure!(!self.failing.contains(&seq), "the read at seq {seq} fails");
+        if seq == self.differs {
+            return Ok(StoredCheckpoint { signer: Address::from(signer().0), epoch: 1, ..StoredCheckpoint::absent() });
+        }
+        Ok(StoredCheckpoint::absent())
+    }
+
+    async fn head_verdict(
+        &self,
+        at: BlockRef,
+        head: (u64, (u64, B256)),
+        key: Option<&engine_wire::PqPublicKey>,
+    ) -> anyhow::Result<HeadVerdict> {
+        self.inner.head_verdict(at, head, key).await
+    }
+}
+
+/// What four polls did with seventeen older postings and a newer one.
+struct Turns {
+    /// The seqs of the older postings.
+    older: Vec<u64>,
+    /// The seq of the newer posting.
+    newer: u64,
+    /// For each poll, the seqs it read, in order, and whether it paged the newer posting's record.
+    polls: Vec<(Vec<u64>, bool)>,
+    /// The older postings that the watcher holds as matched after the last poll.
+    older_matched: Vec<u64>,
+}
+
+impl Turns {
+    /// Asserts that the first poll reads the sixteen lowest older postings, and that the second poll reads the newer
+    /// posting and pages its record.
+    fn assert_newer_judged_at_the_second_poll(&self) {
+        assert_eq!(self.polls[0].0, self.older[..MAX_WINDOWS_PER_POLL], "the first poll reads the lowest seqs");
+        assert!(!self.polls[0].1, "the first poll does not read the newer posting");
+        assert!(
+            self.polls[1].0.contains(&self.newer),
+            "the second poll reads the newer posting: {:?}",
+            self.polls[1].0
+        );
+        assert!(self.polls[1].1, "the second poll judges the newer posting's record and pages it");
+        assert!(self.polls.iter().all(|(read, _)| read.len() <= MAX_WINDOWS_PER_POLL), "no poll reads past its budget");
+    }
+
+    /// Asserts that every older posting is read at least twice over the four polls: once first, and again in turn.
+    fn assert_each_older_read_again(&self) {
+        for seq in &self.older {
+            let reads: usize = self.polls.iter().map(|(read, _)| read.iter().filter(|each| *each == seq).count()).sum();
+            assert!(reads >= 2, "seq {seq} is read {reads} times: {:?}", self.polls);
+        }
+    }
+}
+
+/// Runs four polls of a watcher over seventeen older postings, one more than a poll reads, below a newer posting. Each
+/// posting is a checkpoint entry of the copy, posted in block 25, which is not final at the finalized block 20. The
+/// store gives each older posting the empty record, which matches the copy and so stays provisional. With `failing`,
+/// each read of an older posting's record fails instead. The newer posting's record differs from the copy.
+async fn turns(name: &str, failing: bool) -> Turns {
+    let operator = scratch_dir(&format!("watch-turns-{name}-operator"));
+    let dir = scratch_dir(&format!("watch-turns-{name}-data"));
+    let waiting = MAX_WINDOWS_PER_POLL + 1;
+    // A checkpoint follows every third command, so this gives more checkpoint entries than the postings need.
+    ticks(&operator, 3 * (waiting + 2)).await;
+    let held = checkpoints(&operator);
+    assert!(held.len() > waiting, "the copy holds {} checkpoint entries", held.len());
+    let (older, newer) = (&held[..waiting], held[waiting]);
+    let observed = Observed {
+        at: block(30),
+        time: 0,
+        signer: signer(),
+        epoch: 1,
+        latest: Some(newer),
+        head: None,
+        finalized: Some(block(20)),
+    };
+    let cfg = config(&dir);
+    let (_guard, mut alerts, _resolved) = capture_alerts_and_resolutions();
+    let events = older.iter().chain([&newer]).map(|(seq, root)| posted(*seq, *root, 25)).collect();
+    let chain = Answering {
+        inner: Scripted { observed, verdict: None, asked: Default::default(), events },
+        differs: newer.0,
+        failing: if failing { older.iter().map(|(seq, _)| *seq).collect() } else { BTreeSet::new() },
+        read: Mutex::default(),
+    };
+    let mut watcher = watcher(&cfg, &operator, chain, 0);
+    watcher.scan.read(&watcher.chain, block(30), 1_000).await.unwrap();
+    let mut polls = Vec::new();
+    for _ in 0..4 {
+        let before = watcher.chain.read.lock().unwrap().len();
+        watcher.read_stored(&observed).await;
+        watcher.judge(&observed).unwrap();
+        let read = watcher.chain.read.lock().unwrap()[before..].to_vec();
+        let raised: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).collect();
+        let paged = raised
+            .iter()
+            .any(|alert| alert["alert"] == "watch_checkpoint_mismatch" && alert["seq"] == newer.0.to_string().as_str());
+        polls.push((read, paged));
+    }
+    let older_matched =
+        older.iter().filter(|posting| watcher.matched.contains(*posting)).map(|(seq, _)| *seq).collect();
+    Turns { older: older.iter().map(|(seq, _)| *seq).collect(), newer: newer.0, polls, older_matched }
 }

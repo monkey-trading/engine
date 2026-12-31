@@ -106,21 +106,38 @@ impl<C: WatchChain> Watcher<'_, C> {
         self.observed = None;
     }
 
-    /// Reads what the checkpoint store keeps of each posting not yet matched or read, then again of each the judge
-    /// asked to (`reread`), which keep up to half of the poll's reads: at most `chain::MAX_WINDOWS_PER_POLL` a poll, at
-    /// the agreed block of `observed`, noting that block's finalized one beside each record. A read that fails is tried
-    /// at the next poll, its posting judged only then on what it holds. What a posting no longer judged had is let go.
+    /// Reads what the checkpoint store keeps of postings, at most `chain::MAX_WINDOWS_PER_POLL` a poll, at the agreed
+    /// block of `observed`. It notes that block's finalized block beside each record. What a posting no longer judged
+    /// had is let go.
+    ///
+    /// The poll's reads go to two groups of postings:
+    ///
+    /// - The first group is each posting that is not matched, holds no record and does not wait in `reread`. These
+    ///   are the postings not read yet, and they are read in seq order.
+    /// - The second group is the postings in `reread`, read from its front. These are the postings asked for again,
+    ///   and the postings whose last read failed.
+    ///
+    /// Up to eight of the poll's reads, half of them, are reserved for the second group, one for each posting that
+    /// waits in it. The rest are reserved for the first group. Reads that one group leaves go to the other. Each
+    /// posting is therefore read within a bounded number of polls, however many other postings wait. A posting is read
+    /// at this poll when fewer than eight postings of its group are ahead of it. Each further eight postings ahead of
+    /// it delay it by at most one poll.
     pub(super) async fn read_stored(&mut self, observed: &Observed) {
         let mut postings: BTreeSet<(u64, B256)> =
             self.scan.events().iter().map(|event| (event.seq, event.root)).chain(observed.latest).collect();
         postings.extend(self.open_postings.keys().copied());
         self.stored.retain(|posting, _| postings.contains(posting));
         self.stored_final.retain(|posting, _| postings.contains(posting));
-        // The postings read again keep up to half the budget, so first reads that keep failing hold none of them back.
+        self.reread.retain(|posting| postings.contains(posting));
+        // A posting that waits in the queue is read only at its turn. Postings that are read again, such as matches
+        // that stay provisional or reads that keep failing, therefore never take the reads of a newer posting.
+        let queued: BTreeSet<(u64, B256)> = self.reread.iter().copied().collect();
         let kept = self.reread.len().min(chain::MAX_WINDOWS_PER_POLL / 2);
         let unread: Vec<(u64, B256)> = postings
             .iter()
-            .filter(|posting| !self.matched.contains(*posting) && !self.stored.contains_key(*posting))
+            .filter(|posting| {
+                !self.matched.contains(*posting) && !self.stored.contains_key(*posting) && !queued.contains(*posting)
+            })
             .copied()
             .take(chain::MAX_WINDOWS_PER_POLL - kept)
             .collect();
@@ -135,14 +152,19 @@ impl<C: WatchChain> Watcher<'_, C> {
                         None => self.stored_final.remove(&posting),
                     };
                 }
-                Err(e) => warn!(seq = posting.0, "what the checkpoint store keeps could not be read: {e:#}"),
+                Err(e) => {
+                    warn!(seq = posting.0, "what the checkpoint store keeps could not be read: {e:#}");
+                    // The posting is judged only once a read succeeds. Until then, it waits its turn in the queue.
+                    read_again(&mut self.reread, posting);
+                }
             }
         }
     }
 }
 
 /// Takes from the front of `queue` up to `budget` postings still among `postings`, and lets go of those no longer
-/// judged: a posting read again goes to the back when the judge asks again, so each gets its turn however many wait.
+/// judged: a posting read again goes to the back when it is asked for again (`read_again`), so each gets its turn
+/// however many wait.
 pub(super) fn rereads(
     queue: &mut VecDeque<(u64, B256)>,
     postings: &BTreeSet<(u64, B256)>,
@@ -151,4 +173,12 @@ pub(super) fn rereads(
     queue.retain(|posting| postings.contains(posting));
     let take = budget.min(queue.len());
     queue.drain(..take).collect()
+}
+
+/// Puts `posting` at the back of `queue`, the postings whose stored record a poll reads again, unless it already
+/// waits there. A posting that already waits keeps its place, so asking again does not delay it.
+pub(super) fn read_again(queue: &mut VecDeque<(u64, B256)>, posting: (u64, B256)) {
+    if !queue.contains(&posting) {
+        queue.push_back(posting);
+    }
 }

@@ -6988,8 +6988,9 @@ quorum. It then applies the rules of the three proofs:
 - a count below that of the checkpoint before it of the same epoch, turn and position.
 
 The watcher judges each checkpoint when its copy first holds the counts, and again once the
-checkpoint's block is final. It reads what the vault stored at every poll until then, so a
-checkpoint that a reorganisation posts again with other fields is judged on the new fields.
+checkpoint's block is final. It reads what the vault stored again until then, in turn within each
+poll's reads. A checkpoint that a reorganisation posts again with other fields is therefore judged
+on the new fields.
 
 The watcher raises Critical `watch_inputs_false` for each fault, naming the sequence number, the
 epoch, the source and the kind. It raises it until a final block shows that the vault no longer

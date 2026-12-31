@@ -107,9 +107,15 @@ A source that the engine does not count is judged with a count and a hash of zer
 proof judges it.
 
 The watcher judges each checkpoint when its copy first holds the counts, and again once the
-checkpoint's block is final. It reads what the store keeps at every poll until then. A checkpoint
-that a reorganisation posts again at the same `seq` and root with other fields is judged on the new
-fields.
+checkpoint's block is final. It reads what the store keeps of the checkpoint again until then. A
+checkpoint that a reorganisation posts again at the same `seq` and root with other fields is judged
+on the new fields.
+
+Each poll reads up to 16 of the store's records. Up to 8 of those reads are reserved for records
+that the watcher reads again, which take turns. The rest are reserved for checkpoints that the
+watcher has not read yet. Reads that one kind leaves go to the other. A record is read at the next
+poll when fewer than eight records of its kind are ahead of it. Each further eight records ahead of
+it add at most one poll.
 
 The watcher raises Critical `watch_inputs_false` for each fault. It raises it again at every poll
 until a final block shows that the vault no longer holds the checkpoint, or that a strike has struck

@@ -13,6 +13,7 @@ use crate::watch::Watcher;
 use crate::watch::chain::HeadVerdict;
 use crate::watch::chain::WatchChain;
 use crate::watch::check::{Judged, Verdict};
+use crate::watch::reads::read_again;
 use crate::watch::state::State;
 
 /// Where an open posting was seen.
@@ -206,19 +207,21 @@ impl<C: WatchChain> Watcher<'_, C> {
                         );
                         self.open_postings.entry(*posting).or_insert(seen_at(&blocks, posting, observed));
                         follower.keep_link_present(seq);
-                        // What the store keeps is read again at the next poll, final or not: a strike leaves nothing
-                        // there, which resolves the page, and a posting again at the same seq and root is compared.
-                        if !self.reread.contains(posting) {
-                            self.reread.push_back(*posting);
-                        }
+                        // What the store keeps is read again at the posting's turn in the queue, final or not. A
+                        // strike leaves nothing there, which resolves the page. A posting again at the same seq and
+                        // root is compared.
+                        read_again(&mut self.reread, *posting);
                         open.insert(Open::Unauthenticated(what, first, last));
                     }
                     // A posting in a block not yet final may be replaced by one with the same seq and root and other
-                    // fields, so its match stays provisional: what the store keeps is read again at the next poll.
+                    // fields, so its match stays provisional. Its record is let go, so it is judged again only on a
+                    // record read later. It waits its turn in the queue for that read, so the provisional postings
+                    // never hold back the first read of a newer posting, however many of them wait.
                     (Verdict::Matches, _)
                         if !blocks.get(posting).is_some_and(|block| final_through(observed, *block)) =>
                     {
                         self.stored.remove(posting);
+                        read_again(&mut self.reread, *posting);
                     }
                     (Verdict::Matches, _) => {
                         info!(seq, root = %root, "the vault's checkpoint matches the replay");
