@@ -1156,8 +1156,11 @@ timestamp. The alert means that the replay is still running, or that it failed, 
 unchecked. While it runs, the log line says the copy is replaying, and the alert resolves once the
 replay matches.
 
-A replay that reaches another root raises `watch_root_mismatch` instead. A posted field that differs
-from the link raises `watch_checkpoint_mismatch` at once, while the replay runs.
+A replay that reaches another root raises `watch_root_mismatch` instead. A posted root, prefix,
+inputs digest, seal link or timestamp that differs from the link raises `watch_checkpoint_mismatch`
+at once, while the replay runs. A link signed again, or rebuilt over another parent, may carry
+another points root, epoch, assignment or signer at the same `seq`. So a difference in one of those
+first waits for the operator's head, within the grace, as such a link comes later in the log.
 
 If the replay failed, its log line gives the reason. Fix what the reason names, then restart the
 watcher, which replays again.

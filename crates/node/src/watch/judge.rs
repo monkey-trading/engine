@@ -49,6 +49,11 @@ pub(super) enum Open {
     Refused,
 }
 
+/// The fields of a checkpoint that a link signed again, or rebuilt over another parent, may carry differently at the same
+/// seq and root: its points root, epoch, assignment and signer. Its root, prefix, inputs digest, seal link and stamp
+/// are the state's and the log's at the seq, which no signing changes.
+const RESIGNABLE: [&str; 7] = ["points root", "epoch", "turn", "position", "release", "generation", "signer"];
+
 /// What the vault's checkpoint store keeps of a posted checkpoint, against the copy.
 enum Fields {
     /// The store's record is not read yet, or the copy has yet to read the log past the posting's seq.
@@ -250,14 +255,16 @@ impl<C: WatchChain> Watcher<'_, C> {
                 }
                 // A link stands in the log after the commands since its seq. A copy that took the state where one may
                 // stand, and holds no entry there yet, waits to pass the operator's head before the entry is missing.
-                // So does a copy whose link at the seq is of an earlier epoch than the vault's record, as the same link
-                // signed again stands in the log after it.
+                // A posting that differs from the copy's checkpoint there only in what a link signed again, or over
+                // another parent, may carry waits the same way. The copy's link may be of an earlier epoch than the
+                // vault's record, or its entry one the vault refused beside a link the copy has yet to read.
                 let link_epoch =
                     follower.replica().rebuilt_link(seq).and_then(|link| link.v3.as_ref()).map(|v3| v3.epoch);
                 let resigned = stored.zip(link_epoch).is_some_and(|(stored, epoch)| epoch < stored.epoch);
+                let may_link = resigned || follower.replica().may_hold_link(seq);
                 let compared = match compared {
                     Some(Fields::Differ(field, why))
-                        if (field == "entry" && follower.replica().may_hold_link(seq)) || resigned =>
+                        if may_link && (field == "entry" || RESIGNABLE.contains(&field)) =>
                     {
                         match self.checks.wait_for_head(what, follower, now) {
                             Some(waiting) => {

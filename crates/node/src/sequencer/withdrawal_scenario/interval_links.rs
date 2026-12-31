@@ -122,7 +122,8 @@ pub(super) async fn a_missing_link_is_rebuilt() -> anyhow::Result<()> {
     let payout = stream.payout(trader.account, 10).await?;
     pay(&node, &payout).await?;
     replay(&node)?;
-    // As `engine replay` checks a published log's links: the root and prefix its commands give at the link's seq.
+    // As `engine replay` checks a published log's links: the root, prefix, inputs digest and stamp its commands give at
+    // the link's seq.
     ensure!(
         crate::replay_audit::links::check(&log)? == 1,
         "the log holds one rebuilt link, checked against its commands"

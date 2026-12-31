@@ -317,10 +317,11 @@ fn a_link_rebuilt_in_a_later_epoch_is_not_dead() {
     assert!(dead.takes(&link(30, Some(20), 2)), "the epoch 2 link over it, signed again before it died again");
     assert!(!dead.takes(&link(20, Some(10), 3)), "the link signed again in epoch 3");
     // A link rebuilt over a fallback chain at the seq and root of a dead main checkpoint, in the same epoch, is live,
-    // and so is the checkpoint over it.
+    // and so is the link rebuilt over it, though the main checkpoint's own link there died with it.
     dead.kill(&link(202, Some(148), 1).checkpoint);
+    assert!(dead.takes(&link(266, Some(202), 1)), "the main link over the dead checkpoint");
     assert!(!dead.takes(&link(202, Some(138), 1)), "the link over another parent");
-    assert!(!dead.takes(&link(266, Some(202), 1)), "the checkpoint over the link");
+    assert!(!dead.takes(&link(266, Some(202), 1)), "the link rebuilt over it");
     assert!(dead.takes(&link(202, Some(148), 1)), "the dead main checkpoint itself");
 }
 

@@ -7424,6 +7424,11 @@ Known limits:
 - The watcher waits while its copy catches up toward the head the operator named when the watcher
   first judged the posting. It then waits until the copy passes a newer head, or for the grace. A
   replay challenge of the posting waits with the alert.
+- A link signed again, or rebuilt over another parent, may carry another points root, epoch,
+  assignment or signer at a sequence number where the copy holds a checkpoint. A posting that differs
+  from the copy only in those fields waits the same way before the watcher raises
+  `watch_checkpoint_mismatch`. A difference in the root, prefix, inputs digest, seal link or
+  timestamp raises it at once.
 - The watcher checks the latest head that `LogHeads` holds at each poll, and heads that the stream
   carries. A head that the copy has passed by more than 65,536 commands is no longer retained, and
   is not checked.

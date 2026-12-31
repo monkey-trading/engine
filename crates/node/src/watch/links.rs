@@ -42,10 +42,11 @@ enum Check {
 }
 
 impl LinkRoots {
-    /// The verdict on `posted`, a posting's root at `seq`, when the copy holds a rebuilt link at `seq` and no checkpoint
-    /// entry there: waiting while the replay to `seq` runs, until `poll` takes what it reached, then whether the replay
-    /// reaches `posted`. A replay that fails, or whose thread cannot start, leaves the root unchecked, which `fields`
-    /// reports. `None` for a seq the copy holds no link at, or holds a root at.
+    /// Returns the verdict on `posted`, a posting's root at `seq`, where the copy holds a rebuilt link and no root.
+    /// The first call starts a replay of the copy to `seq`. The verdict waits until `poll` takes what the replay
+    /// reached, and then says whether the replay reached `posted`. A replay that fails, or whose thread cannot start,
+    /// leaves the root unchecked, which `fields` reports. Returns `None` for a seq where the copy holds no link, or
+    /// holds a root.
     pub(super) fn verdict(&mut self, seq: u64, posted: B256, follower: &Follower) -> Option<Verdict> {
         let replica = follower.replica();
         if replica.rebuilt_link(seq).is_none() || replica.root_at(seq).is_some() {
@@ -75,9 +76,9 @@ impl LinkRoots {
         })
     }
 
-    /// Takes what each replay that has ended reached. A poll calls this once, before it judges the postings' input
-    /// counters and their roots, so both judgments see the same replays ended: a posting the root's judgment settles
-    /// has had its counters judged on the same replay.
+    /// Takes what each replay that has ended reached. A poll calls `poll` once, before it judges the postings' input
+    /// counters and their roots. So both judgments see the same replays ended, and a posting that the root's judgment
+    /// settles has had its counters judged on the same replay.
     pub(super) fn poll(&mut self) {
         for (seq, check) in &mut self.checks {
             if !matches!(check, Check::Running(handle) if handle.is_finished()) {

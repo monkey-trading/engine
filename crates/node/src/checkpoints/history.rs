@@ -202,6 +202,10 @@ pub(crate) fn past_cap(checkpoint: &Checkpoint, max: Option<u64>) -> bool {
 /// checkpoint the node signed over it. A link signed again in a later signer epoch replaces its earlier copy the same
 /// way. The vault refused the branch, so it refused every checkpoint signed over the branch too. A chain that took the
 /// branch would refuse the link as out of order.
+///
+/// A checkpoint at the seq and root of a kept one on another branch replaces that one too, with the checkpoints over
+/// it before the replacement. The vault holds one checkpoint at a seq, and a link rebuilt over a fallback chain at a
+/// dead main checkpoint's seq is the one it took.
 pub(crate) fn without_replaced(checkpoints: Vec<Checkpoint>) -> Vec<Checkpoint> {
     type Key = (u64, String);
     let key = |seq: u64, root: &str| -> Key { (seq, root.to_lowercase()) };
@@ -238,6 +242,26 @@ pub(crate) fn without_replaced(checkpoints: Vec<Checkpoint>) -> Vec<Checkpoint> 
                         live.remove(&held);
                         dropped.insert(held);
                     }
+                }
+            }
+        }
+        // A kept checkpoint at this one's seq and root on another branch, with those over it.
+        if let Some(&index) = live.get(&own) {
+            let mut branch = BTreeSet::from([own.clone()]);
+            let mut over = vec![index];
+            for (later, held) in kept.iter().enumerate().skip(index + 1) {
+                if let Some(held) = held
+                    && parent_of(held).is_some_and(|parent| branch.contains(&parent))
+                {
+                    branch.insert(key(held.seq, &held.root));
+                    over.push(later);
+                }
+            }
+            for index in over {
+                if let Some(held) = kept[index].take() {
+                    let held = key(held.seq, &held.root);
+                    live.remove(&held);
+                    dropped.insert(held);
                 }
             }
         }
@@ -456,6 +480,30 @@ mod tests {
         let mut chain = SignedChain::new(link(10));
         kept.iter().for_each(|checkpoint| chain.take(checkpoint).unwrap());
         assert_eq!(chain.tip(), link(165));
+    }
+
+    /// A link rebuilt over a fallback chain's tip at the seq and root of a main checkpoint the vault refused replaces
+    /// that checkpoint and the main interval link over it, and the chain takes the links over the fallback tip.
+    #[test]
+    fn a_link_at_a_refused_main_checkpoints_seq_replaces_it() {
+        // Fallback tip 74, main 100 over 20, the main checkpoint 138 over 100 and the main link 202 over it, then the
+        // links rebuilt over 74 at 138 and 202.
+        let main = checkpoint(138, 100, 7);
+        let logged = vec![
+            checkpoint(20, 10, 7),
+            checkpoint(74, 10, 7),
+            checkpoint(100, 20, 7),
+            main.clone(),
+            checkpoint(202, 138, 7),
+            checkpoint(138, 74, 7),
+            checkpoint(202, 138, 7),
+        ];
+        let kept = without_replaced(logged);
+        let pairs: Vec<_> = kept.iter().map(|cp| (cp.seq, cp.parent.unwrap().seq)).collect();
+        assert_eq!(pairs, [(20, 10), (74, 10), (100, 20), (138, 74), (202, 138)], "the main 138 and 202 replaced");
+        let mut chain = SignedChain::new(link(10));
+        kept.iter().for_each(|checkpoint| chain.take(checkpoint).unwrap());
+        assert_eq!(chain.tip(), link(202));
     }
 
     /// A log with no link signed again keeps every checkpoint, a fallback chain beside the main one included.
