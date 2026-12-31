@@ -3,17 +3,27 @@
 use super::*;
 use crate::test_support::capture_alerts_and_resolutions;
 
-/// An attempt for an epoch waits `RETRY_AFTER` after the last, however it ended, and a new epoch does not wait.
+/// The first attempt for an epoch waits `RETRY_FIRST`, however it ended, and each further one twice the last wait, up to
+/// `RETRY_MAX`. A new epoch does not wait, and starts again at `RETRY_FIRST`.
 #[test]
-fn an_attempt_for_an_epoch_waits_out_the_retry_after_the_last() {
+fn attempts_for_an_epoch_wait_a_minute_then_twice_as_long_up_to_ten_minutes() {
     let (start, mut revouching) = (Instant::now(), Revouching::default());
     assert!(revouching.may_try(2, start), "no attempt yet");
-    revouching.attempted(2, start);
-    assert!(!revouching.may_try(2, start + RETRY_AFTER - Duration::from_secs(1)), "within the retry");
-    assert!(revouching.may_try(2, start + RETRY_AFTER), "the retry has passed");
-    assert!(revouching.may_try(3, start), "another epoch");
+    let second = Duration::from_secs(1);
+    let mut at = start;
+    for wait in [60, 120, 240, 480, 600, 600] {
+        revouching.attempted(2, at);
+        let wait = Duration::from_secs(wait);
+        assert!(!revouching.may_try(2, at + wait - second), "within the wait of {wait:?}");
+        assert!(revouching.may_try(2, at + wait), "after the wait of {wait:?}");
+        assert!(revouching.may_try(3, at), "another epoch");
+        at += wait;
+    }
+    revouching.attempted(3, at);
+    assert!(!revouching.may_try(3, at + RETRY_FIRST - second));
+    assert!(revouching.may_try(3, at + RETRY_FIRST), "a new epoch starts again at a minute");
     revouching.settled();
-    assert!(revouching.may_try(2, start), "the key holds the epoch's vouch");
+    assert!(revouching.may_try(3, at), "the key holds the epoch's vouch");
 }
 
 /// Only the vault's current signer's vouch is taken, and none while the vault has no signer.
@@ -67,8 +77,8 @@ fn the_upkeep_waits_within_three_minutes_of_the_members_own_turn() {
     assert!(!upkeep_allowed(Some(reached - 1), reached), "a boundary already reached");
 }
 
-/// Each early return of an attempt: the key needs nothing, an attempt for the epoch began within `RETRY_AFTER`, no one
-/// can be asked, and no caller can send. Only then is the signer's vouch asked for, from the caller.
+/// Each early return of an attempt: the key needs nothing, the wait after the last attempt for the epoch has yet to
+/// pass, no one can be asked, and no caller can send. Only then is the signer's vouch asked for, from the caller.
 #[test]
 fn an_attempt_asks_only_when_it_is_due_and_someone_can_be_asked_and_send() {
     let due = Due { epoch: 2, signer: Address::repeat_byte(0x51), check: Address::repeat_byte(0x5d) };
@@ -78,8 +88,8 @@ fn an_attempt_asks_only_when_it_is_due_and_someone_can_be_asked_and_send() {
     assert_eq!(attempt(Some(due), &revouching, now, true, None::<()>), Attempt::NoSender(2), "no [liveness] caller");
     assert_eq!(attempt(Some(due), &revouching, now, true, Some(())), Attempt::Ask(due, ()));
     revouching.attempted(2, now);
-    let soon = now + RETRY_AFTER - Duration::from_secs(1);
+    let soon = now + RETRY_FIRST - Duration::from_secs(1);
     assert_eq!(attempt(Some(due), &revouching, soon, true, Some(())), Attempt::Waiting, "within the retry");
-    let later = now + RETRY_AFTER;
+    let later = now + RETRY_FIRST;
     assert_eq!(attempt(Some(due), &revouching, later, true, Some(())), Attempt::Ask(due, ()));
 }

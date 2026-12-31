@@ -24,10 +24,13 @@ use crate::standby_key::chain::vouches::{Due, add_vouch_calldata, revouch_due};
 use crate::standby_key::vouch::request;
 use crate::tee::Attestor;
 
-/// The time that the member waits after an attempt to have its key vouched for, before it tries again for the same
-/// epoch. It is ten minutes. Each attempt quotes the key and asks the operator, so a failing operator is asked six
-/// times an hour.
-const RETRY_AFTER: Duration = Duration::from_secs(10 * 60);
+/// The time that the member waits after its first attempt for an epoch to have its key vouched for, before it tries
+/// again. It is one minute, so an operator that was not yet serving at a promotion is asked again within the minute.
+/// The wait doubles after each further attempt for the epoch, up to `RETRY_MAX`.
+const RETRY_FIRST: Duration = Duration::from_secs(60);
+/// The longest wait between attempts for one epoch. It is ten minutes. Each attempt quotes the key and asks the
+/// operator, so a failing operator is asked at most six times an hour once the waits have grown.
+const RETRY_MAX: Duration = Duration::from_secs(10 * 60);
 /// The time between the member's reads of the set's keys for `standby_keys_single_epoch`. It is five minutes. The
 /// alert follows vouches and strikes that change over hours, so a read on every stint would only add load.
 const WATCH_EVERY: Duration = Duration::from_secs(5 * 60);
@@ -53,20 +56,25 @@ pub(in crate::node::member) fn upkeep_allowed(own_next: Option<Millis>, reached:
 /// The member's attempts to have its key vouched for under the current signer epoch.
 #[derive(Debug, Default)]
 pub(super) struct Revouching {
-    /// The epoch of the last attempt, and when it began.
-    last: Option<(u64, Instant)>,
+    /// The epoch of the last attempt, when it began, and the wait before the next attempt for that epoch.
+    last: Option<(u64, Instant, Duration)>,
 }
 
 impl Revouching {
-    /// Returns whether an attempt for signer epoch `epoch` may begin at `now`. It may unless one began for that epoch
-    /// less than `RETRY_AFTER` ago, whatever its outcome.
+    /// Returns whether an attempt for signer epoch `epoch` may begin at `now`. It may unless the wait after the last
+    /// attempt for that epoch has yet to pass, whatever that attempt's outcome.
     pub(super) fn may_try(&self, epoch: u64, now: Instant) -> bool {
-        self.last.is_none_or(|(tried, at)| tried != epoch || now.duration_since(at) >= RETRY_AFTER)
+        self.last.is_none_or(|(tried, at, wait)| tried != epoch || now.duration_since(at) >= wait)
     }
 
-    /// Records an attempt for signer epoch `epoch` beginning at `now`.
+    /// Records an attempt for signer epoch `epoch` beginning at `now`. The first attempt for an epoch waits
+    /// `RETRY_FIRST`, and each further one twice the last wait, up to `RETRY_MAX`.
     pub(super) fn attempted(&mut self, epoch: u64, now: Instant) {
-        self.last = Some((epoch, now));
+        let wait = match self.last {
+            Some((tried, _, wait)) if tried == epoch => (wait * 2).min(RETRY_MAX),
+            _ => RETRY_FIRST,
+        };
+        self.last = Some((epoch, now, wait));
     }
 
     /// Forgets the attempts once the key holds a vouch of the current epoch.
@@ -80,7 +88,7 @@ impl Revouching {
 pub(super) enum Attempt<S> {
     /// The key holds a vouch of the current epoch, or needs none, so the attempts are forgotten.
     Settled,
-    /// An attempt for the epoch began less than `RETRY_AFTER` ago.
+    /// The wait after the last attempt for the epoch has yet to pass.
     Waiting,
     /// The member follows no operator and does not vouch itself, so no one can be asked.
     NoOneToAsk,
@@ -103,7 +111,7 @@ pub(super) fn attempt<S>(
     if !revouching.may_try(due.epoch, now) {
         return Attempt::Waiting;
     }
-    // With no one to ask, an attempt would only wait out `RETRY_AFTER`, so the next call that has someone tries.
+    // With no one to ask, an attempt would only wait out its retry, so the next call that has someone tries.
     if !asks {
         return Attempt::NoOneToAsk;
     }
@@ -184,7 +192,8 @@ impl Standby {
 
     /// Has the promotable standby key vouched for by the vault's signer when the key holds no vouch of the current
     /// signer epoch. The vouch is asked for as a registration's is, from the operator alone (`vouched_by_operator`),
-    /// and taken only from the signer. Each attempt for an epoch waits `RETRY_AFTER` after the last, however it ended.
+    /// and taken only from the signer. Attempts for an epoch wait `RETRY_FIRST` after the first, however it ended,
+    /// and twice as long after each further one, up to `RETRY_MAX`.
     /// Error cases:
     /// - none: a failed read, vouch or send is tried again at a later call
     async fn revouch(
