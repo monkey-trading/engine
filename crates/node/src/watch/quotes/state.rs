@@ -1,4 +1,4 @@
-//! What the quote check stores between runs, in `quotes.json`.
+//! This module saves and loads what the quote check stores between runs, in `quotes.json`.
 //!
 //! The file holds two things:
 //!

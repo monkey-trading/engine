@@ -1,4 +1,4 @@
-//! The watcher's venue connections, which fill the record with every quote that they read.
+//! This module opens the watcher's venue connections, which fill the record with every quote that they read.
 //!
 //! The watcher opens each connection of the trading server's `[feeds.venues]` that it holds keys for, with the node's
 //! own feed adapters. A connection that names no key, such as a crypto venue's, opens with none. A connection whose

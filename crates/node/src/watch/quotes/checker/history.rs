@@ -1,4 +1,4 @@
-//! The reads of the suspects' published histories, each on a task of its own so that no poll waits on one.
+//! This module reads the suspects' published histories, each on a task of its own, so that no poll waits on one.
 //!
 //! # Each poll
 //!

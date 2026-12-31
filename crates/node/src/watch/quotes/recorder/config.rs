@@ -1,4 +1,5 @@
-//! What the recorder reads of the trading server's node config and of the watcher's own key files.
+//! This module reads what the recorder needs from the trading server's node config and from the watcher's own key
+//! files.
 //!
 //! The recorder opens the same venue connections as the trading server. It therefore reads the node config's
 //! `[feeds.venues]`, and checks it in the same way as the node does. It also reads the markets that the config's

@@ -1,4 +1,4 @@
-//! What the checked copy holds at a suspect's seq, read in the same way as the voters read it.
+//! This module reads what the checked copy holds at a suspect's seq, in the same way as the voters read it.
 //!
 //! The copy holds the command at the seq. The copy's listings give the market an asset class at the seq. That class
 //! selects the tolerance that the voters judge the quote by.
@@ -83,8 +83,8 @@ impl Checker {
 
     /// Returns what the checked copy holds at `suspect`'s seq, read afresh in the same way as `copied` reads it.
     /// Changes nothing. Returns `Some(Ok(()))` when the command holds the quote and the listings give the market the
-    /// suspect's class. Returns `Some(Err(why))` when either does not. Returns `None` while the copy cannot say. Error
-    /// cases:
+    /// suspect's class. Returns `Some(Err(why))` when either does not. Returns `None` while the copy cannot say.
+    /// Error cases:
     /// - The copy or its mark cannot be read.
     pub(super) fn copy_says(&self, suspect: &Suspect) -> anyhow::Result<Option<Result<(), String>>> {
         let (command, generation) = match held_at(&self.copy, suspect.seq)? {

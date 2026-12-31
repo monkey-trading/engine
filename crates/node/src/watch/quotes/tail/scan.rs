@@ -1,4 +1,4 @@
-//! The scan of the checked copy before the quote read's start, which runs on a thread of its own.
+//! This module scans the checked copy before the quote read's start, on a thread of its own.
 //!
 //! The read of the copy starts at its last segment, so it does not see the listings in the earlier segments. The scan
 //! reads every segment before the read's first segment. It finds the listings that those segments hold, and the classes

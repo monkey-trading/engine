@@ -1,4 +1,4 @@
-//! What the watcher's judge found of each posting, stored for the quote check in `judged.json`.
+//! This module stores what the watcher's judge found of each posting, for the quote check, in `judged.json`.
 //!
 //! The quote check challenges a quote only in a checkpoint that matches the copy at its seq, root and command prefix.
 //! The judge decides which postings match (`watch::judge`). This module stores the checkpoints that match, and every

@@ -1,4 +1,4 @@
-//! The quotes that the record found outside, stored until each settles.
+//! This module stores the quotes that the record found outside, until each settles.
 //!
 //! The suspects are keyed by the quote that each names, so finding a quote again is a lookup. At most `MAX_PER_SOURCE`
 //! suspects, 64, are stored for one market and source. At most `MAX_SUSPECTS`, 10,000, are stored in all, whatever the

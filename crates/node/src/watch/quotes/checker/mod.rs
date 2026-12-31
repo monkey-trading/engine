@@ -1,4 +1,4 @@
-//! The quote check's work at each poll, apart from the connections that fill its record.
+//! This module runs the quote check's work at each poll, apart from the connections that fill its record.
 //!
 //! At each poll, the checker does this work:
 //!

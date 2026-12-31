@@ -1,4 +1,5 @@
-//! The watcher's own record of the books that each source showed, against which a logged quote is checked.
+//! This module holds the watcher's own record of the books that each source showed. A logged quote is checked against
+//! this record.
 //!
 //! The watcher judges each quote that the trading server logged against what the venue showed around the quote's time.
 //! The record holds the books that the watcher's own venue connections read. A series is one source's quotes for one

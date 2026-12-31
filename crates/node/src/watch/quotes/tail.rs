@@ -1,4 +1,4 @@
-//! The watcher's read of its own checked copy of the log, which finds the quotes to check and the listings that the
+//! This module reads the watcher's own checked copy of the log, to find the quotes to check and the listings that the
 //! copy applies.
 //!
 //! The read takes each `Prices` command's venue quotes, with the market's asset class at the command's seq. It also

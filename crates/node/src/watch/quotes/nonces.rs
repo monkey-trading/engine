@@ -1,4 +1,4 @@
-//! The challenger's stored transactions, in `nonces.json`.
+//! This module stores the challenger's signed transactions in `nonces.json`.
 //!
 //! The quote check's challenger signs three kinds of transaction. They are a challenge, a bond's approval, and a
 //! transfer of nothing that replaces one of those. Each signed transaction is saved to `nonces.json` before it is

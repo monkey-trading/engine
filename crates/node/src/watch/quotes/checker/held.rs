@@ -1,7 +1,8 @@
-//! What happens to the challenger's stored transactions (`nonces`) at each poll.
+//! This module decides what happens to the challenger's stored transactions (`nonces`) at each poll.
 //!
-//! The transactions whose nonce the chain has passed are released. While any is left, nothing new goes out. Every
-//! `RESEND_MS`, 30 s, the checker sees to each transaction that is left:
+//! A stored transaction is a challenge, a bond's approval, or a transfer of nothing. Each holds its nonce until the
+//! chain passes it. The transactions whose nonce the chain has passed are released. While any is left, nothing new
+//! goes out. Every `RESEND_MS`, 30 s, the checker sees to each transaction that is left:
 //!
 //! - A gap below the lowest stored nonce that has stood that long is filled with transfers of nothing to the
 //!   challenger itself. Such a gap opens, for example, after a reorganisation undid a released transaction.
@@ -20,10 +21,10 @@
 //! no provider answered, it is counted once its own receipt shows it landed, or once a search finds one that the
 //! watcher's account opened.
 //!
-//! While every provider rejects a stored challenge's sends, `watch_quote_challenge_refused` stands for its suspect,
-//! with the providers' reasons, unless a challenge has taken the suspect. Another stored transaction's rejections are
-//! logged. Once the hold has lasted `LANDING_FOR`, ten minutes, `watch_quote_challenger_held` stands until the chain
-//! passes the held nonce.
+//! Every rejection of a stored transaction's send is logged. Only a stored challenge whose quote no challenge has taken
+//! also keeps `watch_quote_challenge_refused` raised for its suspect, with the providers' reasons, while every provider
+//! rejects its sends. Once the hold has lasted `LANDING_FOR`, ten minutes, `watch_quote_challenger_held` stands until
+//! the chain passes the held nonce.
 
 use alloy::primitives::{Address, B256, Bytes, U256};
 use anyhow::Context;

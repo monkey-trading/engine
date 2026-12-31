@@ -1,4 +1,4 @@
-//! The queue of quotes read from the copy whose windows have not yet closed.
+//! This module holds the queue of quotes read from the copy whose windows have not yet closed.
 //!
 //! The queue keys each quote by when it falls due. A quote stamped far ahead therefore waits alone, and holds back no
 //! other quote. Under any one rule set, a quote's window ends a fixed span after the quote's time. The quotes therefore

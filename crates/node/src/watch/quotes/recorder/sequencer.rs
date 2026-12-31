@@ -1,5 +1,5 @@
-//! The recording sequencer, which answers the watcher's venue connections and feeds every quote they read into the
-//! record.
+//! This module runs the recording sequencer, which answers the watcher's venue connections and feeds every quote they
+//! read into the record.
 //!
 //! The connections ask a sequencer questions, such as a market's hours or the quote the engine holds. The recording
 //! sequencer answers them from a private engine, in the same way as the trading server's sequencer answers them. Every

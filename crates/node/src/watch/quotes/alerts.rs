@@ -1,4 +1,4 @@
-//! The quote check's alerts.
+//! This module raises and resolves the quote check's alerts.
 //!
 //! Each alert is derived at every poll from what the check holds. It is raised at every poll while its cause stands,
 //! in the same way as the watcher's other alerts. A restart, or an alert lost on its way out, therefore raises it

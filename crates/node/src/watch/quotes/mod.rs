@@ -1,4 +1,5 @@
-//! The watcher's check of every venue quote that the trading server logged, which the `[quotes]` section turns on.
+//! This module checks every venue quote that the trading server logged, when the watcher's config has a `[quotes]`
+//! section.
 //!
 //! The trading server logs each venue quote it takes in a `Prices` command. The watcher checks each such quote against
 //! what the venue showed around the quote's time. A quote that fails both of the checks below is false. The watcher
