@@ -393,8 +393,12 @@ fn main() -> anyhow::Result<()> {
             if replayed.gaps.is_empty() {
                 match engine_node::rebuilt_links::check(log.path())? {
                     0 => {}
-                    links => println!("rebuilt links: {links}, each at the root and prefix the log's commands give"),
+                    links => {
+                        println!("rebuilt links: {links}, each at the root, prefix and stamp the log's commands give")
+                    }
                 }
+            } else {
+                println!("rebuilt links: not checked, as the log has gaps");
             }
             print!("{}{pq}", replayed.gaps.iter().map(|gap| format!("gap: {gap}\n")).collect::<String>());
             if replayed.ranges > 1 {

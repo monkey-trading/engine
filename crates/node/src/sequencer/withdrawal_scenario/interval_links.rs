@@ -116,8 +116,9 @@ pub(super) async fn a_missing_link_is_rebuilt() -> anyhow::Result<()> {
         "PASS: after a restart past the cap, the node rebuilt the link at seq {boundary}, logged it, and it posts"
     );
 
-    // The stream reads from the log's start, so it finds the authorization whenever it was signed.
-    let mut stream = node.client.stream().await?;
+    // The restart went on from a daily snapshot before the anchor, so its stream serves nothing before the snapshot. The
+    // authorization is signed once the link and the checkpoint over it are final, after the interval's end.
+    let mut stream = node.client.stream_from(boundary).await?;
     let payout = stream.payout(trader.account, 10).await?;
     pay(&node, &payout).await?;
     replay(&node)?;

@@ -24,10 +24,10 @@ pub(crate) struct LinkPlan {
     pub anchor: CheckpointParent,
     pub max: u64,
     pub through: u64,
-    /// The signer epoch the links sign: the epoch of the key that signs them now, as the store refuses a past one.
+    /// The signer epoch the links sign: the current epoch of the key that signs them. The store refuses a past epoch.
     pub epoch: u64,
-    /// The assignment the links sign: the one the engine names when they are signed, under the keys that sign them,
-    /// so a fault in a link names the member that holds those keys.
+    /// The assignment the links sign: the engine's assignment when they are signed, under the keys that sign them. A
+    /// fault in a link then names the member that holds those keys.
     pub assignment: Assignment,
 }
 
@@ -51,9 +51,19 @@ pub(crate) struct TakenLink {
     pub parent: CheckpointParent,
     pub v3: CheckpointV3,
     pub work: Work,
-    /// The vault's input counter's count at the link's seq, while the vault is counted: the live state bounds the
-    /// deposits it left uncounted (`checkpoints::rebuild`).
-    pub vault_count: Option<u64>,
+    /// What the replay saw of the vault's deposits the link leaves uncounted, while the vault is counted.
+    pub vault: Option<Uncounted>,
+}
+
+/// The vault's deposits a link's state leaves uncounted, as far as the replay saw them. `count` is the vault's input
+/// counter's count at the link's seq. `oldest` is the earliest emission time, in seconds, among the receipts at deposit
+/// ids from that count up, in any state from the link's seq to the last command the replay read. The frontier covers
+/// only a recorded receipt, so a receipt it covered in that span is among them. `checkpoints::rebuild` adds the live
+/// state's receipts.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Uncounted {
+    pub count: u64,
+    pub oldest: Option<u64>,
 }
 
 /// A replay's progress through a plan: the parent of the next link, the next boundary, and the links taken.
@@ -69,6 +79,8 @@ pub(super) struct Taking {
     taken: Vec<TakenLink>,
     /// The command prefix after the command at `plan.through`, once the replay has applied it.
     through: Option<B256>,
+    /// The vault's input counter's count after the command at `plan.through`, once the replay has applied it.
+    count_through: Option<u64>,
 }
 
 impl Taking {
@@ -78,7 +90,8 @@ impl Taking {
         // A replay that starts right after the anchor, from a snapshot at it, took the anchor's state from the
         // snapshot, whose root its start checked; with no anchor, the log's start is it.
         let anchored = !plan.anchor.has_checkpoint || applied == plan.anchor.seq + 1;
-        Self { plan, inputs, parent: plan.anchor, next, anchored, taken: Vec::new(), through: None }
+        let taken = Vec::new();
+        Self { plan, inputs, parent: plan.anchor, next, anchored, taken, through: None, count_through: None }
     }
 
     /// Whether every link of the plan is taken.
@@ -93,8 +106,8 @@ impl Taking {
 }
 
 impl Replay {
-    /// Has this replay take the links of `plan` as it applies the commands at their boundaries (`links`), each held to
-    /// `inputs` as the gate holds a checkpoint.
+    /// Has this replay take the links of `plan` as it applies the commands at their boundaries (`links`). Each link is
+    /// held to `inputs`, the same hold the gate applies to a checkpoint.
     pub(in crate::sequencer) fn taking_links(&mut self, plan: LinkPlan, inputs: InputHold) {
         let taking = Taking::new(plan, inputs, self.commands);
         if taking.anchored && plan.anchor.has_checkpoint {
@@ -118,9 +131,11 @@ impl Replay {
         self.taking.as_ref().and_then(|taking| taking.through)
     }
 
-    /// The links the replay took, oldest first.
-    pub(in crate::sequencer) fn take_links(&mut self) -> Vec<TakenLink> {
-        self.taking.take().map(Taking::into_taken).unwrap_or_default()
+    /// The links the replay took, oldest first, and the vault's input counter's count after the plan's last command.
+    pub(in crate::sequencer) fn take_links(&mut self) -> (Vec<TakenLink>, Option<u64>) {
+        let Some(taking) = self.taking.take() else { return (Vec::new(), None) };
+        let count = taking.count_through;
+        (taking.into_taken(), count)
     }
 
     /// Notes what the plan needs after the command at `seq`. At the anchor, the state's root must be the anchor's, and
@@ -134,6 +149,12 @@ impl Replay {
         let Some(mut taking) = self.taking.take() else { return Ok(()) };
         let prefix = B256::from(self.command_prefix);
         let plan = taking.plan;
+        // A state after a link's seq may hold a receipt the link leaves uncounted, which a frontier covers before the
+        // gate reads the live state.
+        for vault in taking.taken.iter_mut().filter_map(|link| link.vault.as_mut()) {
+            let oldest = self.engine.oldest_deposit_from(vault.count);
+            vault.oldest = vault.oldest.into_iter().chain(oldest).min();
+        }
         // A tree on the replay's root thread comes back to the engine before a root is read from it.
         let at_anchor = plan.anchor.has_checkpoint && seq == plan.anchor.seq;
         if at_anchor || taking.next == Some(seq) {
@@ -184,13 +205,19 @@ impl Replay {
             };
             let work = Work::capture(unsigned, self.accounting, &self.engine);
             let parent = taking.parent;
-            let vault_count = self.engine.input_counters().and_then(|counters| counters.vault).map(|vault| vault.count);
-            taking.taken.push(TakenLink { seq, root, parent, v3, work, vault_count });
+            let counter = self.engine.input_counters().and_then(|counters| counters.vault);
+            let vault = counter.map(|counter| Uncounted {
+                count: counter.count,
+                oldest: self.engine.oldest_deposit_from(counter.count),
+            });
+            taking.taken.push(TakenLink { seq, root, parent, v3, work, vault });
             taking.parent = CheckpointParent { has_checkpoint: true, seq, root: B256::from(root) };
             taking.next = plan.boundaries().find(|boundary| *boundary > seq);
         }
         if seq == plan.through {
             taking.through = Some(prefix);
+            let counter = self.engine.input_counters().and_then(|counters| counters.vault);
+            taking.count_through = counter.map(|counter| counter.count);
         }
         self.taking = Some(taking);
         Ok(())
@@ -201,20 +228,27 @@ impl Replay {
     /// Applies a rebuilt interval link, which the log holds after the commands since its seq
     /// (`checkpoints::rebuild`).
     ///
-    /// The replay checks the signature over the link's deposit accounting (`LinkEntry::verify`). It checks the
-    /// checkpoint's signature and signer as it checks a checkpoint entry's. A link that a superseded key signed and the
-    /// vault never accepted is passed over, as such a checkpoint entry is. The replay checks the link's prefix while
-    /// it still holds the prefix at the link's seq. It checks the root when the link's seq is the last command's.
+    /// The replay checks the signature over the link's deposit accounting (`LinkEntry::verify`), its ML-DSA half under
+    /// the key it holds the signer's seals to. It checks the checkpoint's signature and signer as it checks a checkpoint
+    /// entry's. A link that a superseded key signed and the vault never accepted is passed over, as such a checkpoint
+    /// entry is. The replay checks the link's prefix while it still holds the prefix at the link's seq. It checks the
+    /// root when the link's seq is the last command's.
     ///
     /// The replay keeps the link's prefix, from which the next checkpoint's points start. A link is no point, so no
     /// counter starts again. A recovery accepts the link as outstanding work when it extends the anchor or an
     /// outstanding checkpoint.
     /// Error cases:
     /// - the link is no v3 checkpoint, or its seq is past the last command's
-    /// - its signature, domain or signer fails its check, or its prefix or root differs from the replay's
+    /// - its signature, domain or signer fails its check, its ML-DSA key is not the signer's, or its prefix or root
+    ///   differs from the replay's
     pub(super) fn apply_link(&mut self, link: &crate::log::LinkEntry) -> anyhow::Result<()> {
-        link.verify()?;
         let (work, cp) = (&link.work, &link.work.checkpoint);
+        let signer: AccountId = cp.signer.parse()?;
+        // The ML-DSA key the replay holds a seal of the signer's to: the identity it was given for the signer, or the
+        // key a verified seal adopted. A replay given no identity checks the ML-DSA half of neither.
+        let cover = self.origin.cover();
+        let adopted = cover.expected(&signer).or_else(|| cover.keys().get(&signer).cloned());
+        link.verify(adopted.as_ref())?;
         let (Some(parent), Some(v3)) = (cp.parent, cp.v3.as_ref()) else {
             bail!("the interval link at seq {} is no v3 checkpoint", cp.seq)
         };
@@ -225,7 +259,6 @@ impl Replay {
             cp.seq
         );
         crate::checkpoints::signature::verify_with_domain(cp, &self.engine, self.domain)?;
-        let signer: AccountId = cp.signer.parse()?;
         if let Some(attested) = &self.attested {
             ensure!(
                 attested.contains(&signer),

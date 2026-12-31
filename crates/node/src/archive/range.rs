@@ -167,7 +167,8 @@ pub(crate) fn piece_bytes(dir: &Path, view: &Manifest, index: u64, seq: u64) -> 
 }
 
 /// The root of the checkpoint `view`'s copy holds at `seq`, read from its completed segments in `dir`: its entry
-/// there, or else a rebuilt link at `seq`, which the copy holds after the commands since its seq. `None` when the
+/// there, or else a rebuilt link at `seq`. The copy holds a link after the commands since its seq, so that search goes
+/// on through the writer's active prefix, which holds a link the writer logged before it posted it. `None` when the
 /// copy holds neither.
 /// Error cases:
 /// - as `range_bytes`, with no completed segment holding `seq`
@@ -185,16 +186,23 @@ pub(crate) fn checkpoint_root(dir: &Path, view: &Manifest, seq: u64) -> anyhow::
         Ok(())
     })?;
     if root.is_none() {
-        entries_of((dir, &BTreeMap::new()), view, seq..=completed - 1, |head, line| {
-            if root.is_none()
-                && head.entry == "link"
+        // With no active prefix, the completed segments are the whole copy.
+        let last = if open_active_archive(dir, view)?.is_some() { u64::MAX } else { completed - 1 };
+        let searched = entries_of((dir, &BTreeMap::new()), view, seq..=last, |head, line| {
+            if head.entry == "link"
                 && let LogEntry::Link(link) = serde_json::from_slice(line).context("a rebuilt link")?
                 && link.work.checkpoint.seq == seq
             {
                 root = Some(link.work.checkpoint.root);
+                return Err(crate::log::Stop.into());
             }
             Ok(())
-        })?;
+        });
+        if let Err(e) = searched
+            && !e.is::<crate::log::Stop>()
+        {
+            return Err(e);
+        }
     }
     Ok(root)
 }

@@ -1069,53 +1069,67 @@ except in the cases listed under the replay dispute game's known limits.
 
 ### Rebuilt interval links
 
-Sometimes no checkpoint is written at an interval's end. The trading server may crash between the
-instruction that closes the interval and its checkpoint entry. A check may also withhold the
+Sometimes no checkpoint is written at the end of an interval. The trading server may crash between
+the instruction that closes the interval and its checkpoint entry. A check may also withhold the
 signature there, such as the wait for the first reconciliation after a restart. Every later
 checkpoint then covers more than the interval cap, and the store would reject it. The trading server
-therefore rebuilds the missing links before it signs another checkpoint:
+therefore rebuilds the missing checkpoints, called links, before it signs another checkpoint.
 
-- It replays its log on a thread of its own, so the sequencer goes on as before. The replay starts
-  at the checkpoint that the next one would be signed over, the anchor, or before it. It starts
-  from the newest daily snapshot there that a key whose checkpoints the log holds signed. Both of
-  the snapshot's signatures must verify, the ML-DSA one under the key that the log's seals use. With
-  no such snapshot, the replay starts from the log's first instruction.
-- The replay must reach the anchor's root at the anchor's instruction. It must also reach the
-  command prefix that the sequencer holds at the last instruction it reads. The prefix chains every
-  instruction, so this check covers every instruction that the host's disk gave the replay.
-- The replay notes what a checkpoint entry would hold at each point one interval cap after the
-  anchor. That is the root, the command prefix, the timestamp, the inputs digest, the seal link and
-  the prefix points' root. Each link carries the current signing epoch and turn assignment, since the
-  store rejects an epoch that has passed.
-- The replay rejects a point where the trading server would withhold a checkpoint. Either a proof of
-  the input counters could strike it there, or its deposit accounting waits for a canonical scan.
-  The trading server bounds the deposits a point leaves uncounted by the receipts it holds now.
+The rebuild starts from the anchor. The anchor is the checkpoint that the next checkpoint would be
+signed over. The rebuild works as follows:
+
+- It replays the log on a thread of its own, so the sequencer is not held up.
+- The replay starts from the newest daily snapshot at or before the anchor. The snapshot's signer
+  must be a key that signed checkpoints in the log. Both of the snapshot's signatures must verify.
+  The ML-DSA signature must verify under the key that the log's seals use for that signer. A
+  snapshot at the anchor's own sequence number must hold the anchor's root. With no such snapshot,
+  the replay starts from the log's first instruction.
+- The replay must reach the anchor's root at the anchor's instruction.
+- The replay must also reach the command prefix that the sequencer holds at the last instruction it
+  reads. The prefix chains every instruction. This check therefore covers every instruction that
+  the host's disk gave the replay.
+- The first link stands one interval cap after the anchor, and each later link one cap after the
+  link before it. At each link's instruction, the replay notes what a checkpoint entry there would
+  hold. That is the root, the command prefix, the timestamp, the inputs digest, the seal link and
+  the prefix points' root.
+- Each link carries the current signing epoch and turn assignment. The store rejects an epoch that
+  has passed.
+- The replay rejects a link where the trading server would withhold a checkpoint. That is where a
+  proof of the input counters could strike a checkpoint, or where the deposit accounting waits for
+  a canonical scan.
+- The trading server bounds the vault's deposits that a link leaves uncounted. It uses the receipts
+  that the replay saw after the link's instruction, and the receipts it holds now.
 - The replay's thread signs each link over the one before it, with both halves of the signing key.
   It also signs each link's deposit accounting.
-- The trading server waits for a member to confirm the last link's sequence number, as it waits for
-  each checkpoint. It then logs each link as a `link` entry after the instructions that follow the
-  link's sequence number, and posts the links in order.
-- Each link covers exactly the interval cap, so the store accepts it whatever its timestamp. The
-  next checkpoint is signed over the last link at once.
+- The trading server waits for a member to confirm the last link's sequence number, as it does for
+  each checkpoint. It then logs each link as a `link` entry. The entry comes after the instructions
+  that follow the link's sequence number.
+- The trading server posts the links in order. Each link covers exactly the interval cap, so the
+  store accepts it whatever its timestamp. The next checkpoint is signed over the last link at once.
 
-A replay of the log checks both signatures of each `link` entry. It checks the link's signer as it
-checks a checkpoint's. It also checks the link's command prefix while it still holds the prefix
-after the link's instruction, which it does for the latest 65,536 instructions. It keeps the link's
-prefix, from which the next checkpoint's prefix points start. The link itself is no prefix point.
+A replay of the log checks both signatures of each `link` entry. It checks the ML-DSA signature
+under the key that it holds the signer's seals to. It checks the link's signer as it checks a
+checkpoint's signer. The replay checks the link's command prefix while it still holds that prefix,
+which it does for the latest 65,536 instructions. It keeps the link's prefix, since the next
+checkpoint's prefix points start from it. The link itself is not a prefix point.
 
-`engine replay` then reads the log's instructions once more, for a log that holds a link. Each link's
-root and command prefix must be the ones that the instructions give at its sequence number.
+For a log that holds a link, `engine replay` reads the log's instructions once more. Each link's
+root, command prefix and timestamp must be the ones that the instructions give at its sequence
+number.
 
-A watcher's copy takes the state at each point one cap and more after each recent checkpoint, as it
-passes the point. It then judges a posted link's root and inputs digest against that state, as it
-judges a posting at a sequence number with no entry. A copy that did not take the state there
-replays itself to the link's sequence number instead, and judges the posted root against that.
+A watcher's copy notes the state at each place where a link may stand, as it passes that place.
+Such a place is a whole number of interval caps after a recent checkpoint or link. The watcher
+judges a posted link's root, inputs digest, command prefix and timestamp against that state, as it
+judges any posting at a sequence number with no entry.
+
+A copy that did not note the state there replays itself to the link's sequence number instead. The
+watcher then judges the posted root against that replay.
 
 A restart takes back the links that the vault has not finalized from the log, as it takes back
-checkpoint entries. The availability responder answers a challenge of a link's range from its `link`
-entry.
+checkpoint entries. The availability responder answers a challenge of a link's range from its
+`link` entry.
 
-A rebuild that fails raises the Critical `interval_links_rebuild_failed`, and the next starts a
+A rebuild that fails raises the Critical `interval_links_rebuild_failed`. The next rebuild starts a
 minute later. While a rebuild runs, the Warning `interval_links_rebuilding` stays raised.
 
 ### Seals
@@ -4019,10 +4033,13 @@ bond is already higher, up to the escrow's cap. Challenges opened together there
 - A watcher's replay of its copy to a link starts from the copy's first instruction, which takes
   hours for a long log. A watcher that restarts after the copy passed a link's point judges the link
   this way, and may not judge it within the challenge window.
-- No checkpoint can bridge a point where a proof of the input counters could strike the link there.
-  This happens when a stalled custody watcher leaves an event unconsumed for longer than the input
-  proof's allowed lag, while the instructions pass an interval cap. The rebuild then fails until a
-  release resolves it, and withdrawals stop.
+- The rebuild holds each link to the checks that withhold a checkpoint, at the link's own state.
+  For every contract but the vault, the input check reads only how far the custody watcher had
+  read, not whether an event was left out.
+- Suppose the custody watcher fell behind by nearly the input proof's allowed lag while the
+  instructions passed an interval cap. Every rebuild then fails at that point, even when no event
+  was left out, and withdrawals stop until a release. The same holds for a point where the deposit
+  accounting waited for a canonical scan.
 - The trading server serves no account or exit proof at a rebuilt link's root. `engine exit-proof`
   builds one from the log.
 - The bucket holds checkpoint tails for checkpoint entries only. While the vault's latest checkpoint

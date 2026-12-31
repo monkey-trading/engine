@@ -47,6 +47,12 @@ pub(super) trait Held {
 
     /// The cumulative command prefix after the command at `seq`, asked for when it is not reached yet.
     fn link_at(&mut self, seq: u64) -> Shown;
+
+    /// Whether a rebuilt link may stand at `seq`, which the log holds after the commands since its seq: a whole number
+    /// of the store's caps after a checkpoint or link the copy holds. With the cap unknown, any seq.
+    fn may_hold_link(&self, _seq: u64) -> bool {
+        true
+    }
 }
 
 /// What is judged: a checkpoint's root or a head's link at a seq.
@@ -85,21 +91,12 @@ impl Checks {
             }
             Shown::Gone => {
                 // A rebuilt link stands after the commands that follow its seq, so a copy that holds the head's command
-                // may still lack the link after it: the copy waits to pass that head, under the grace a copy short of
-                // a posting's commands has, which a copy that stops taking commands runs out.
-                if let Judged::Checkpoint(..) = what {
-                    let head = *self.passed.entry(what).or_insert_with(|| held.operator_head().unwrap_or(0));
-                    let tip = held.last_seq();
-                    if tip.is_some_and(|tip| tip <= head) {
-                        let waited = self.waiting.entry(what).or_insert((now, tip));
-                        if waited.1 != tip {
-                            *waited = (now, tip);
-                        }
-                        if now.duration_since(waited.0) < self.grace {
-                            return Verdict::Waiting;
-                        }
-                        return Verdict::Missing { from: tip.map_or(0, |tip| tip + 1), to: head + 1 };
-                    }
+                // may still lack the link after it.
+                if let Judged::Checkpoint(seq, _) = what
+                    && held.may_hold_link(seq)
+                    && let Some(waiting) = self.wait_for_head(what, held, now)
+                {
+                    return waiting;
                 }
                 self.waiting.remove(&what);
                 self.passed.remove(&what);
@@ -124,6 +121,25 @@ impl Checks {
                 }
             }
         }
+    }
+
+    /// Whether the copy has still to pass the head the operator named when `what` was first judged: `Waiting`, then
+    /// `Missing` once the copy's tip has not moved for the grace, which a copy that stops taking commands runs out.
+    /// `None` once the copy is past that head.
+    pub(super) fn wait_for_head(&mut self, what: Judged, held: &impl Held, now: Instant) -> Option<Verdict> {
+        let head = *self.passed.entry(what).or_insert_with(|| held.operator_head().unwrap_or(0));
+        let tip = held.last_seq();
+        if !tip.is_some_and(|tip| tip <= head) {
+            return None;
+        }
+        let waited = self.waiting.entry(what).or_insert((now, tip));
+        if waited.1 != tip {
+            *waited = (now, tip);
+        }
+        if now.duration_since(waited.0) < self.grace {
+            return Some(Verdict::Waiting);
+        }
+        Some(Verdict::Missing { from: tip.map_or(0, |tip| tip + 1), to: head + 1 })
     }
 
     /// Drops every wait that `keep` does not name.

@@ -5,10 +5,10 @@
 # a tenth of its USDC a withdrawal refused inside its checkpoint's window and paid after it and one past
 # the cap refused until its checkpoint is no longer young and then paid, the payouts read naming both
 # times, a checkpoint of the node's own the vault refuses for good superseded by the next over its
-# parent, a node stopped between an interval's last command and its checkpoint entry on a store with a
-# cap of two hundred commands, whose restart rebuilds and logs the missing link, posts it and pays a
-# withdrawal approved before the stop, and the guardian's pause and signer retirement through to the
-# timelock's new epoch.
+# parent, and the guardian's pause and signer retirement through to the timelock's new epoch.
+# A further leg stops a node between an interval's last command and its checkpoint entry, on a store
+# with a cap of two hundred commands. Its restart rebuilds the missing link, logs it and posts it. A
+# withdrawal approved before the stop then pays.
 # Needs Cargo, Forge, Anvil and pinned Soldeer dependencies. Uses no external server or real funds.
 set -euo pipefail
 

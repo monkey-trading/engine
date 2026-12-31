@@ -42,12 +42,21 @@ impl LinkEntry {
 
     /// Checks that the key that signed the link's checkpoint also signed its accounting, with both halves. The ECDSA
     /// half must recover the checkpoint's signer, over a digest that names the ML-DSA key the entry carries. The
-    /// ML-DSA half must verify under that key.
+    /// ML-DSA half must verify under that key. With `adopted`, the ML-DSA key the log's `signer` entries adopted for the
+    /// signer, the carried key must be that key, so the ECDSA half alone cannot sign a link.
     /// Error cases:
-    /// - the checkpoint names no signer, the work cannot be encoded, the carried key is none, or a half does not verify
-    pub(crate) fn verify(&self) -> anyhow::Result<()> {
+    /// - the checkpoint names no signer, the work cannot be encoded, the carried key is none or not `adopted`, or a
+    ///   half does not verify
+    pub(crate) fn verify(&self, adopted: Option<&PqPublicKey>) -> anyhow::Result<()> {
         let address: AccountId = self.work.checkpoint.signer.parse().context("the rebuilt link's signer")?;
         let key = PqPublicKey::from_base64(&self.pq_public_key).context("the rebuilt link's ML-DSA key")?;
+        if let Some(adopted) = adopted {
+            anyhow::ensure!(
+                key.key_id() == adopted.key_id(),
+                "the rebuilt link at seq {} carries another ML-DSA key than its signer {address}'s",
+                self.work.checkpoint.seq
+            );
+        }
         let encoded = serde_json::to_vec(&self.work).context("encoding a rebuilt link's work")?;
         let signed = StoredSignature {
             signature: self.signature.clone(),
@@ -73,7 +82,8 @@ fn digest(encoded: &[u8], pq_key_id: B256) -> [u8; 32] {
 mod tests {
     use super::*;
 
-    /// A link verifies only as its signer signed it: altered accounting, or another key's signature, fails.
+    /// A link verifies only as its signer signed it: altered accounting, another key's signature, or the signer's ECDSA
+    /// key beside another ML-DSA key than the one adopted for it, fails.
     #[test]
     fn a_link_verifies_only_with_the_work_its_signer_signed() {
         let key = EnclaveKey::test_key();
@@ -90,12 +100,20 @@ mod tests {
         };
         let work = Work::capture(checkpoint, Default::default(), &engine_core::Engine::new());
         let link = LinkEntry::sign(work, &key).unwrap();
-        link.verify().unwrap();
+        let adopted = Some(key.pq_public_key());
+        link.verify(adopted).unwrap();
         let mut altered = link.clone();
         altered.work.deposits += 1;
-        assert!(altered.verify().is_err(), "altered accounting");
+        assert!(altered.verify(adopted).is_err(), "altered accounting");
         let mut foreign = LinkEntry::sign(link.work.clone(), &EnclaveKey::generate()).unwrap();
         foreign.work = link.work.clone();
-        assert!(foreign.verify().is_err(), "another key's signature");
+        assert!(foreign.verify(adopted).is_err(), "another key's signature");
+        // The signer's ECDSA key with an ML-DSA key of its own: both halves verify under the carried key alone.
+        let half = EnclaveKey::from_secrets(&[0x43; 32], &[0x44; 32], [0x43; 32]).unwrap();
+        assert_eq!(half.address(), key.address());
+        let unadopted = LinkEntry::sign(link.work.clone(), &half).unwrap();
+        unadopted.verify(None).expect("both halves verify under the key the entry carries");
+        let refused = unadopted.verify(adopted).unwrap_err();
+        assert!(refused.to_string().contains("another ML-DSA key"), "{refused:#}");
     }
 }

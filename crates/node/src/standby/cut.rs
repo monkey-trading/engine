@@ -17,10 +17,15 @@ use tracing::warn;
 use crate::checkpoints::Takeover;
 use crate::log::{LogEntry, MANIFEST, segment_seq, truncate_to_checkpoint};
 
-/// Truncates the copy in `dir` after the checkpoint `to` names, behind the marker.
+/// Truncates the copy in `dir` after the checkpoint `to` names, behind the marker. A checkpoint the copy holds only as
+/// a rebuilt link is cut to as a promotion's seal is (`cut_to_seal`): after the command at its seq, which a repeat
+/// finds again once the link, which stands after later commands, is gone.
 /// Error cases:
-/// - the marker cannot be written, synced or removed, or the truncation fails
+/// - the copy cannot be listed, the marker cannot be written, synced or removed, or the truncation fails
 pub(crate) fn cut_marked(dir: &Path, to: &Takeover) -> anyhow::Result<()> {
+    if crate::log::truncate::only_link_at(dir, to.seq, &to.root)? {
+        return cut_to_seal(dir, to.seq);
+    }
     // Published whole, or not at all: a marker a crash cut short would block every open.
     let staged = dir.join("takeover.json.staging");
     std::fs::write(&staged, serde_json::to_string(to).context("encoding the takeover marker")?)
@@ -35,7 +40,7 @@ pub(crate) fn cut_marked(dir: &Path, to: &Takeover) -> anyhow::Result<()> {
 
 /// Truncates the copy in `dir` before its first command after the one at `seq`, the last its predecessor's `pq` seal
 /// names with no command between them, behind a marker of its own: a promotion goes on from there, so every run end in
-/// the log stays sealed.
+/// the log stays sealed. A cut to a rebuilt link at `seq` runs here too (`cut_marked`).
 /// Error cases:
 /// - the marker cannot be written, synced or removed, or the truncation fails
 pub(crate) fn cut_to_seal(dir: &Path, seq: u64) -> anyhow::Result<()> {

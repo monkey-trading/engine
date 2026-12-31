@@ -65,7 +65,7 @@ pub(crate) async fn check(
                 _ => None,
             })
         })?;
-    let posted: Vec<bool> = stream::iter(&entries)
+    let checked: Vec<anyhow::Result<bool>> = stream::iter(&entries)
         .map(|cp| {
             let at = &at;
             async move {
@@ -78,8 +78,21 @@ pub(crate) async fn check(
             }
         })
         .buffered(READS_IN_FLIGHT)
-        .try_collect()
-        .await?;
+        .collect()
+        .await;
+    // The log may hold two links at one seq, as when a promoted key rebuilt a link the outgoing key had logged and
+    // never posted: the store's record at the seq is to match one of them.
+    let mut by_seq: std::collections::BTreeMap<u64, Vec<anyhow::Result<bool>>> = std::collections::BTreeMap::new();
+    for (cp, result) in entries.iter().zip(checked) {
+        by_seq.entry(cp.seq).or_default().push(result);
+    }
+    let mut posted = Vec::with_capacity(by_seq.len());
+    for results in by_seq.into_values() {
+        match results.iter().find_map(|result| result.as_ref().ok().copied()) {
+            Some(matched) => posted.push(matched),
+            None => return Err(results.into_iter().find_map(Result::err).expect("every result is an error")),
+        }
+    }
     let proved: Vec<bool> = stream::iter(proved.iter().filter(|proved| proved.seq <= latest))
         .map(|proved| {
             let at = &at;

@@ -111,6 +111,90 @@ fn a_restart_takes_the_logged_links_back_as_outstanding_checkpoints() {
     assert_eq!(seq.gate.as_ref().unwrap().parent.seq, next.seq, "the chain goes on from the checkpoint over them");
 }
 
+/// A takeover's cut to a checkpoint the vault holds as a rebuilt link keeps the log through the link's command and
+/// drops the links, which the log holds after later commands. A repeat, as after a crash, finds the same end, and a
+/// start on the cut log goes on from the link as the vault's checkpoint the log lacks.
+#[test]
+fn a_cut_to_a_link_keeps_its_command_and_a_start_goes_on_from_it() {
+    let mut node = capped(Node::new("interval-links-cut"));
+    withhold(&mut node, 2 * CAP + 2, CAP);
+    let links = rebuilt(&mut node);
+    node.seq.sequence(Command::Tick).unwrap().unwrap();
+    node.seq.checkpoint().unwrap();
+    node.seq.flush().unwrap();
+    let last = links.last().unwrap().checkpoint.clone();
+    let Node { seq, dir, clock, .. } = node;
+    drop(seq);
+
+    let to =
+        crate::checkpoints::Takeover { seq: last.seq, root: last.root.clone(), signer: last.signer.parse().unwrap() };
+    crate::standby::cut_marked(&dir, &to).unwrap();
+    let ends = |dir: &std::path::Path| {
+        let entries = log_entries(dir);
+        let commands = entries.iter().filter_map(|entry| match entry {
+            LogEntry::Command(command) => Some(command.sequenced.seq),
+            _ => None,
+        });
+        (commands.max(), entries.iter().any(|entry| matches!(entry, LogEntry::Link(_))))
+    };
+    assert_eq!(
+        ends(&dir),
+        (Some(last.seq), false),
+        "the log ends at the link's command, the links logged after it gone"
+    );
+    crate::standby::cut_to_seal(&dir, last.seq).unwrap();
+    assert_eq!(ends(&dir), (Some(last.seq), false), "a repeat finds the same end");
+
+    let parent = CheckpointParent { has_checkpoint: true, seq: last.seq, root: last.root.parse().unwrap() };
+    let (sink, _queued) = mpsc::channel(64);
+    let cfg = SequencerConfig {
+        checkpoint_parent: parent,
+        checkpoint_max_interval: Some(CAP),
+        checkpoint_every: u64::MAX,
+        ..config(&dir, &clock, sink, Registry::default(), None)
+    };
+    let key = Arc::new(EnclaveKey::test_key());
+    let domain = crate::log::CheckpointDomain { chain_id: cfg.chain_id, vault: cfg.vault };
+    let signer = Some(AccountId(key.address()));
+    let log = Sequencer::read_log_for_recovery(&dir, Some(domain), signer, Some(parent), |_| {}).unwrap();
+    let (withdrawals, _signed) = mpsc::unbounded_channel();
+    let mut seq = Sequencer::recover_from(log, cfg, key, broadcast::channel(16).0, withdrawals).unwrap();
+    seq.trust(sample_around(clock.as_ref())).unwrap();
+    assert_eq!(seq.gate.as_ref().unwrap().parent, parent, "the chain goes on from the link");
+}
+
+/// The archive's check that the copy holds the vault's finalized checkpoint finds one the copy holds only as a link:
+/// with the link's entry in the writer's open segment, as right after the gate logs it, and in a completed one.
+#[test]
+fn the_archives_finality_check_finds_a_link_in_an_open_or_completed_segment() {
+    let mut node = capped(Node::new("interval-links-archive"));
+    withhold(&mut node, 2 * CAP + 2, CAP);
+    let link = rebuilt(&mut node)[0].checkpoint.clone();
+    node.seq.flush().unwrap();
+    let root_in = |label: &str, node: &Node| {
+        // The node's log, a segment every four commands: the link's seq is in a completed segment, and its entry,
+        // logged after later commands, wherever the log has gone on to.
+        let copy = crate::test_support::scratch_dir(label);
+        std::fs::create_dir_all(&copy).unwrap();
+        let log = crate::log::SegmentedLog::open(&copy, |_| Ok(())).unwrap();
+        let mut writer = log.into_writer(4, tokio::sync::watch::channel(Default::default()).0).unwrap();
+        for entry in log_entries(&node.dir) {
+            writer.append(&entry).unwrap();
+        }
+        writer.flush().unwrap();
+        drop(writer);
+        let view = crate::test_support::published_manifest(&copy).borrow().clone();
+        assert!(link.seq < view.unlisted_from().unwrap(), "the link's seq is in a completed segment");
+        crate::archive::checkpoint_root(&copy, &view, link.seq).unwrap()
+    };
+    assert_eq!(root_in("interval-links-archive-open", &node), Some(link.root.clone()), "in the open segment");
+    for _ in 0..8 {
+        node.seq.sequence(Command::Tick).unwrap().unwrap();
+    }
+    node.seq.flush().unwrap();
+    assert_eq!(root_in("interval-links-archive-done", &node), Some(link.root.clone()), "in a completed segment");
+}
+
 /// Links a rebuild gives once the gate's parent has moved, as a supersession moves it while the rebuild runs, extend no
 /// chain the store takes: the gate drops them, logs and posts none, and plans again from where it stands.
 #[test]

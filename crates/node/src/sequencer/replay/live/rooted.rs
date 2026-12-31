@@ -27,9 +27,9 @@ pub(super) struct Rooted {
     /// that lands after its seq was released is still judged on them.
     pub(super) entry_inputs: BTreeMap<u64, B256>,
     pub(super) entry_counters: BTreeMap<u64, Counters>,
-    /// Each rebuilt link the log holds, by its seq and without its signatures, kept for good as `entries` is. The
-    /// replay checked its signature and, where it still held them, its prefix, but not its root: the log holds it
-    /// after the replay passed its seq.
+    /// Each rebuilt link the log holds, by its seq and without its signatures. Like `entries`, it is never let go. The
+    /// replay checked each link's signature, and its prefix where the replay still held the prefix at its seq. The
+    /// replay did not check its root, as the log holds the link after the replay passed its seq.
     pub(super) links: BTreeMap<u64, crate::log::Checkpoint>,
     /// The store's interval cap, with which the replica takes the roots where the gate would rebuild a missing link
     /// (`want_link_roots`); `None` takes none.
@@ -66,6 +66,17 @@ impl LiveReplay {
         for seq in latest.into_iter().rev() {
             self.anchor_link_roots(seq);
         }
+    }
+
+    /// Whether a rebuilt link may stand at `seq` under the store's cap: a whole number of caps after a checkpoint or
+    /// link entry the replica verified, or, over the log's start, one command short of a whole number of caps
+    /// (`LinkPlan::boundaries`). With no cap, any seq.
+    pub(crate) fn may_hold_link(&self, seq: u64) -> bool {
+        let Some(cap) = self.rooted.link_cap else { return true };
+        let after = |anchor: &u64| seq > *anchor && (seq - anchor).is_multiple_of(cap);
+        (seq + 1).is_multiple_of(cap)
+            || self.rooted.entries.keys().take_while(|anchor| **anchor < seq).any(after)
+            || self.rooted.links.keys().take_while(|anchor| **anchor < seq).any(after)
     }
 
     /// Takes `seq`, a checkpoint or link entry's seq, as an anchor a rebuild's links would extend.

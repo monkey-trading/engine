@@ -310,12 +310,12 @@ impl Chain {
                 Ok(Step::Extends(link))
             }
             // A rebuilt link is a checkpoint at an earlier seq, whose signature admits its signer as a checkpoint's does,
-            // and chains nothing.
+            // and chains nothing. The replica holds its ML-DSA half to the key the log adopted for its signer.
             LogEntry::Link(link) => {
                 if link.work.checkpoint.seq > offset.seq {
                     return Err(not_next(format!("it is a link for seq {}", link.work.checkpoint.seq)));
                 }
-                link.verify().map_err(|why| not_next(format!("{why:#}")))?;
+                link.verify(None).map_err(|why| not_next(format!("{why:#}")))?;
                 let signer = admit_checkpoint(&link.work.checkpoint, &self.domain)
                     .map_err(|why| not_next(format!("{why:#}")))?;
                 self.signers.insert(signer);

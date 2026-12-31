@@ -1,7 +1,7 @@
 //! Rebuilds the interval links a checkpoint chain lacks, off the sequencer's thread.
 //!
-//! A rebuild replays the log from the newest daily snapshot at or before its anchor that this node's key signed, or
-//! from the log's first command when none stands there. The replay takes each link as it passes its boundary
+//! A rebuild replays the log from the newest daily snapshot at or before its anchor whose signer's checkpoints the log
+//! holds, or from the log's first command when none stands there. The replay takes each link as it passes its boundary
 //! (`replay::links`). It must reach the anchor's root, and, at the last command it was asked to read through, the
 //! command prefix the sequencer holds there. That prefix chains every command, so the second check authenticates
 //! every command the host's log gave the replay. The rebuild then signs each link over the one before it.
@@ -94,9 +94,10 @@ impl Rebuild {
             self.prefix
         );
         ensure!(replay.links_taken(), "the log ends before the last interval link");
-        let signed = replay.take_links().into_iter().map(|link| {
-            let vault_count = link.vault_count;
-            Ok(Rebuilt { link: LinkEntry::sign(self.sign(link)?, &self.key)?, vault_count })
+        let (links, count_through) = replay.take_links();
+        let signed = links.into_iter().map(|link| {
+            let vault = link.vault;
+            Ok(Rebuilt { link: LinkEntry::sign(self.sign(link)?, &self.key)?, vault, count_through })
         });
         signed.collect()
     }
@@ -111,7 +112,10 @@ impl Rebuild {
     fn start(&self) -> (Replay, Option<Offset>) {
         let empty = || Replay::with_trust(Some(self.domain), None);
         let Some(dir) = &self.snapshots else { return (empty(), None) };
-        let listed = crate::daily_snapshots::list(dir).unwrap_or_default();
+        let listed = crate::daily_snapshots::list(dir).unwrap_or_else(|e| {
+            warn!(dir = %dir.display(), "the daily snapshots cannot be listed for the interval links' rebuild: {e:#}");
+            Vec::new()
+        });
         for (offset, path) in listed.iter().rev().filter(|(offset, _)| offset.seq <= self.plan.anchor.seq) {
             let opened =
                 self.signer_of(path).and_then(|pair| crate::daily_snapshots::open_signed(path, self.domain, pair));
@@ -153,7 +157,7 @@ impl Rebuild {
     /// Error cases:
     /// - the key fails to sign
     fn sign(&self, link: crate::sequencer::replay::links::TakenLink) -> anyhow::Result<Work> {
-        let crate::sequencer::replay::links::TakenLink { seq, root, parent, v3, mut work, vault_count: _ } = link;
+        let crate::sequencer::replay::links::TakenLink { seq, root, parent, v3, mut work, vault: _ } = link;
         let (signature, pq_signature) = self.key.sign_checkpoint_v3(self.domain, seq, &root, parent, &v3)?.fields();
         work.checkpoint = Checkpoint {
             parent: Some(parent),
@@ -170,10 +174,22 @@ impl Rebuild {
     }
 }
 
-/// A link the rebuild signed, with the vault's input counter's count at its seq (`TakenLink::vault_count`).
+/// A link the rebuild signed, with what the replay saw of the vault's deposits it leaves uncounted
+/// (`TakenLink::vault`), and the vault's input counter's count after the last command the replay read.
 pub(in crate::sequencer) struct Rebuilt {
     link: LinkEntry,
-    vault_count: Option<u64>,
+    vault: Option<crate::sequencer::replay::links::Uncounted>,
+    count_through: Option<u64>,
+}
+
+impl Rebuilt {
+    /// Whether the frontier covered, after the last command the rebuild read, the first deposit the link leaves
+    /// uncounted. Neither the replay nor the live state then holds the deposit's emission time.
+    fn covered_after_read(&self, engine: &engine_core::Engine) -> bool {
+        let Some(vault) = self.vault else { return false };
+        let live = engine.input_counters().and_then(|counters| counters.vault).map(|counter| counter.count);
+        live.is_some_and(|live| live > vault.count) && self.count_through.is_none_or(|read| read <= vault.count)
+    }
 }
 
 /// The gate's interval links while they are rebuilt: the directories a rebuild reads, and its stage.
@@ -190,6 +206,8 @@ pub(crate) struct Links {
     ready_epoch: u64,
     /// When the last rebuild failed, after which the next waits `RETRY_AFTER`.
     failed_at: Option<std::time::Instant>,
+    /// Whether Warning `interval_links_rebuilding` is raised.
+    raised: bool,
 }
 
 impl Links {
@@ -220,7 +238,7 @@ impl crate::sequencer::Sequencer {
     /// pages Warning `interval_links_rebuilding`. A later attempt takes the rebuild's links, drops them if the gate's
     /// parent or the signer epoch has moved since, and logs them once the liveness rule admits their seqs
     /// (`log_links`). A rebuild that fails pages Critical `interval_links_rebuild_failed`, and the next starts a minute
-    /// later. With no wait due, both alerts resolve.
+    /// later. Once no wait is due, the alerts raised resolve.
     /// Error cases:
     /// - the rebuild's thread cannot be started, or its links cannot be logged (`log_links`)
     pub(super) fn waits_for_links(&mut self, seq: u64) -> anyhow::Result<bool> {
@@ -236,6 +254,13 @@ impl crate::sequencer::Sequencer {
             };
             let (anchor, epoch) = (running.anchor, running.epoch);
             gate.links.running = None;
+            // The next attempt reads the log again, through the command that covered the deposit.
+            if let Ok(links) = &links
+                && links.iter().any(|rebuilt| rebuilt.covered_after_read(&self.engine))
+            {
+                info!(anchor = anchor.seq, "a deposit a rebuilt link leaves uncounted was finalized after the rebuild");
+                return Ok(true);
+            }
             // A deposit the live state holds that a link's state left uncounted for longer than the allowed lag would let a
             // proof strike the link, as it would a checkpoint the gate holds for its inputs.
             let links = links.and_then(|links| {
@@ -281,6 +306,8 @@ impl crate::sequencer::Sequencer {
         if !(over(gate.parent) && over(gate.chains.tip())) {
             if gate.links.failed_at.take().is_some() {
                 info!(alert_resolved = "interval_links_rebuild_failed", "no checkpoint waits for interval links");
+            }
+            if std::mem::take(&mut gate.links.raised) {
                 info!(alert_resolved = "interval_links_rebuilding", "no checkpoint waits for interval links");
             }
             return Ok(false);
@@ -319,6 +346,7 @@ impl crate::sequencer::Sequencer {
         );
         let gate = self.gate.as_mut().expect("checked above");
         gate.links.running = Some(Running { anchor, epoch, results });
+        gate.links.raised = true;
         Ok(true)
     }
 
@@ -376,8 +404,8 @@ impl crate::sequencer::Sequencer {
             gate.chains.extend_main(gate.parent, link, max);
             gate.parent = link;
         }
-        debug_assert_eq!(gate.parent, last);
         gate.chains.marker_due = true;
+        gate.links.raised = false;
         info!(
             alert_resolved = "interval_links_rebuilding",
             "the rebuilt interval links are logged through seq {}: the next checkpoint is signed over it", last.seq
@@ -387,19 +415,25 @@ impl crate::sequencer::Sequencer {
     }
 }
 
-/// Why a proof could strike `rebuilt` for the vault's deposits, if it could. The live `engine`'s receipts at deposit
-/// ids from the link's vault count up, and the block time the deposit scan has read through now, bound the deposits its
-/// state left uncounted. One emitted more than the allowed lag, less `INPUT_LAG_MARGIN`, before the link's stamp holds
-/// the link, as the gate holds a checkpoint for its inputs (`checkpoints::inputs`).
+/// Why a proof could strike `rebuilt` for the vault's deposits, if it could. Three things bound the emission times of
+/// the deposits its state left uncounted:
+/// - the receipts at deposit ids from the link's vault count up that the replay saw after the link's seq
+/// - the same receipts in the live `engine`
+/// - the block time the deposit scan has read through now, after which every receipt it has not recorded was emitted
+///
+/// One emitted more than the allowed lag, less `INPUT_LAG_MARGIN`, before the link's stamp holds the link, as the gate
+/// holds a checkpoint for its inputs (`checkpoints::inputs`). The caller has ruled out a receipt the frontier covered
+/// after the replay's last command (`Rebuilt::covered_after_read`).
 fn deposits_held(
     engine: &engine_core::Engine,
     inputs: &crate::sequencer::InputHold,
     rebuilt: &Rebuilt,
 ) -> Option<String> {
-    let (count, lag) = (rebuilt.vault_count?, inputs.lag?);
+    let (vault, lag) = (rebuilt.vault?, inputs.lag?);
     let stamp = rebuilt.link.work.checkpoint.v3.as_ref().map_or(0, |v3| v3.stamp / 1_000);
     let scanned = inputs.scanned.read().unwrap_or_default();
-    let since = engine.oldest_deposit_from(count).map_or(scanned, |oldest| oldest.min(scanned));
+    let live = engine.oldest_deposit_from(vault.count);
+    let since = [vault.oldest, live, Some(scanned)].into_iter().flatten().min().unwrap_or(scanned);
     let held_from = since.saturating_add(lag.as_secs()).saturating_sub(super::inputs::INPUT_LAG_MARGIN.as_secs());
     (held_from < stamp).then(|| {
         format!("a deposit from {since} s is uncounted at its state, and the allowed lag runs out before its stamp {stamp} s")

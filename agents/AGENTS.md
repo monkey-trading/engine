@@ -2864,11 +2864,10 @@ an index: load only the rule whose hint matches the current action.
   with a 60 s challenge window and a 10% cap a withdrawal refused inside its checkpoint's window and paid after it and
   one past the cap refused until its checkpoint is no longer young and then paid, each refusal read as of a mined block
   from the authorization's issue time, the payouts read's times checked
-  against the store (`withdrawal_scenario/window.rs`), a node on a store capped at two hundred commands stopped between
-  an interval's last command and its checkpoint entry, whose restart withholds its checkpoints past the cap, then
-  rebuilds, logs and posts the missing link and pays a withdrawal approved before the stop
-  (`withdrawal_scenario/interval_links.rs`), and guardian
-  pause and signer retirement scenario; `dev-exit.sh`, the exit against the latest checkpoint past its window on Anvil,
+  against the store (`withdrawal_scenario/window.rs`), and guardian pause and signer retirement scenario. In its
+  interval links leg (`withdrawal_scenario/interval_links.rs`), a node on a store capped at two hundred commands stops
+  between an interval's last command and its checkpoint entry. Its restart withholds checkpoints past the cap, then
+  rebuilds, logs and posts the missing link. A withdrawal approved before the stop then pays; `dev-exit.sh`, the exit against the latest checkpoint past its window on Anvil,
   which the vault took on both halves and the store's `latestPastWindow` names, a holder's senior notes included, from the stopped node's
   public log, after the API's proof passes the verifier's reads a wallet makes (`previewClaim` included) and matches the
   log's; `dev-sub-accounts.sh`, the sub-accounts scenarios: first, from `V98`, on a dev node on deterministic time

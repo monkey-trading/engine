@@ -57,6 +57,12 @@ pub(in crate::sequencer) fn resume(
             continue;
         };
         let parent = work.checkpoint.parent.expect("only a checkpoint naming its parent is sorted");
+        // One past the cap from its parent, as a release before the rebuilt links signed, the store refuses for good:
+        // it extends no chain, and drops none of the links rebuilt over its parent.
+        if max.is_some_and(|max| parent.interval_to(signed.seq).is_some_and(|interval| interval > max)) {
+            debug!(seq = signed.seq, "a checkpoint past the store's cap is not resumed");
+            continue;
+        }
         let full = max.is_some() && parent.interval_to(signed.seq) == max;
         if parent == tip {
             chains.extend_main(tip, signed, max.unwrap_or(0));

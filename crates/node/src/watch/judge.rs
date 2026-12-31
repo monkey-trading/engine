@@ -94,12 +94,13 @@ fn fields(
     if let Some(entry) = replica.verified_checkpoint(seq).filter(|_| link.is_none()) {
         return stored.check(entry).map_or_else(differs, |()| Fields::Match);
     }
-    if link.is_some() {
-        // Its root is checked where the replica took the state at its seq (`LiveReplay::want_link_roots`).
-        return if replica.root_at(seq).is_some() { Fields::Match } else { Fields::Rebuilt };
+    // A link's root is checked where the replica took the state at its seq (`LiveReplay::want_link_roots`), and its
+    // prefix, stamp and inputs digest below, as a posting's with no entry are.
+    if link.is_some() && replica.root_at(seq).is_none() {
+        return Fields::Rebuilt;
     }
-    if let Some(link) = replica.rebuilt_link(seq) {
-        return stored.check(link).map_or_else(differs, |()| Fields::Rebuilt);
+    if let Some(other) = replica.rebuilt_link(seq).filter(|_| link.is_none()) {
+        return stored.check(other).map_or_else(differs, |()| Fields::Rebuilt);
     }
     // A checkpoint a gap's edge proved is compared on the prefix and stamp the replay took there, which nothing lets go
     // of; another on the link the replica holds at its seq.
@@ -121,6 +122,9 @@ fn fields(
                 format!("checkpoint {seq}'s {field} is {vault} in the vault, and the copy holds {held}"),
             );
         }
+    }
+    if link.is_some() {
+        return Fields::Match;
     }
     match (replica.walked(seq), replica.gap_lacking_checkpoint(seq)) {
         // A gap's missing entry stays unauthenticated whichever epoch posted it.
@@ -202,6 +206,7 @@ impl<C: WatchChain> Watcher<'_, C> {
                     None => self.checks.judge(what, follower, now),
                 };
                 let stored = self.stored.get(posting);
+                let mut verdict = verdict;
                 let compared = matches!(verdict, Verdict::Matches).then(|| {
                     let fields = fields(stored, follower.replica(), (seq, observed.epoch));
                     // A link whose root and prefix the replay reaches matches, as an entry does.
@@ -213,6 +218,20 @@ impl<C: WatchChain> Watcher<'_, C> {
                         fields => fields,
                     }
                 });
+                // A link stands in the log after the commands since its seq. A copy that took the state where one may
+                // stand, and holds no entry there yet, waits to pass the operator's head before the entry is missing.
+                let compared = match compared {
+                    Some(Fields::Differ("entry", why)) if follower.replica().may_hold_link(seq) => {
+                        match self.checks.wait_for_head(what, follower, now) {
+                            Some(waiting) => {
+                                verdict = waiting;
+                                None
+                            }
+                            None => Some(Fields::Differ("entry", why)),
+                        }
+                    }
+                    compared => compared,
+                };
                 match (verdict, compared) {
                     (Verdict::Matches, Some(Fields::Unread)) => {}
                     (Verdict::Matches, Some(Fields::Differ(field, why))) => {

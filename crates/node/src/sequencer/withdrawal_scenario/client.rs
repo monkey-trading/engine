@@ -400,21 +400,29 @@ impl Client {
         Ok(())
     }
 
-    /// Upgrades the actual HTTPS endpoint to a resumable WebSocket and checks its accept key.
+    /// Upgrades the actual HTTPS endpoint to a resumable WebSocket from the log's start and checks its accept key.
     /// Error cases:
     /// - HTTP upgrade/handshake validation or TLS fails
     pub async fn stream(&self) -> anyhow::Result<Stream> {
+        self.stream_from(0).await
+    }
+
+    /// `stream`, from the command at `from`: a node that started from a daily snapshot serves nothing before it.
+    /// Error cases:
+    /// - as `stream`
+    pub async fn stream_from(&self, from: u64) -> anyhow::Result<Stream> {
         let key = generate_key();
         let response = self
             .http
-            .get(format!("{}/v1/stream?from=0", self.base))
+            .get(format!("{}/v1/stream?from={from}", self.base))
             .header("Connection", "Upgrade")
             .header("Upgrade", "websocket")
             .header("Sec-WebSocket-Version", "13")
             .header("Sec-WebSocket-Key", &key)
             .send()
             .await?;
-        ensure!(response.status() == reqwest::StatusCode::SWITCHING_PROTOCOLS, "actual stream did not upgrade");
+        let status = response.status();
+        ensure!(status == reqwest::StatusCode::SWITCHING_PROTOCOLS, "actual stream did not upgrade: {status}");
         ensure!(
             response.headers().get("sec-websocket-accept").and_then(|value| value.to_str().ok())
                 == Some(derive_accept_key(key.as_bytes()).as_str()),
