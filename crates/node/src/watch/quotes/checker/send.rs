@@ -10,9 +10,10 @@
 //! once its receipt or a search shows it (`held`). While a transaction the challenger signed, a challenge or an
 //! approval, may still hold its nonce, nothing new goes out (`nonces`, `held`), whatever the reads of the vote show.
 //! Every refusal is withdrawn as the poll starts, and only one the poll reads, the estimate's or the providers' of the
-//! challenge, its approval or a kept transaction sent again, keeps `watch_quote_challenge_refused` raised; an
-//! estimate's refusal the latest block explains by another rule set, checkpoint or a higher bond is none, and the quote
-//! is judged again at the next poll.
+//! challenge, its approval or a kept transaction sent again, keeps `watch_quote_challenge_refused` raised.
+//!
+//! A refused estimate is not paged when the latest block explains the refusal. The latest block explains it when it
+//! holds another rule set or checkpoint, or a bond above the one read. Each log line names what the next poll does.
 
 use alloy::primitives::U256;
 use tracing::{info, warn};
@@ -114,13 +115,14 @@ impl Checker {
                 );
                 self.alerts.refused(suspect, Refusal::Broadcast(why));
             }
-            Prepared::Changed(why) => info!(
+            Prepared::Changed(unheld) => info!(
                 seq = suspect.seq,
                 market = suspect.market,
                 source = suspect.source,
                 checkpoint = seq,
-                "the watcher's challenge of the false quote is not sent: {why}; the quote is judged again at the next \
-                 poll"
+                rules = suspect.rules_version,
+                "the watcher's challenge of the false quote is not sent: {unheld}; {}",
+                unheld.next_poll()
             ),
         }
         Ok(Fate::Keep)
@@ -166,15 +168,19 @@ impl Checker {
                     _ => info!(seq, market, source, checkpoint, "the watcher challenged the false quote"),
                 }
             }
-            Ok(Opened::Reverted(why)) => {
+            Ok(Opened::Reverted { why, unheld }) => {
                 suspect.progress.challenges_before = None;
+                let next = match unheld {
+                    Some(unheld) => format!(", as {unheld}; {}", unheld.next_poll()),
+                    None => "; the next poll tries the challenge again".to_owned(),
+                };
                 warn!(
                     seq,
                     market,
                     source,
                     checkpoint,
-                    "the watcher's challenge of the false quote reverted, so no challenge was opened, and the quote is \
-                     judged again at the next poll: {why}"
+                    rules = suspect.rules_version,
+                    "the watcher's challenge of the false quote reverted, so no challenge was opened: {why}{next}"
                 );
             }
             // A broadcast a provider refused went nowhere: the refusal is paged with its reason.

@@ -198,12 +198,16 @@ impl Alerts {
 
 /// Marks `suspect` false: both its source's record and its published history put it outside its tolerance. Its market
 /// and source's `watch_quote_false` stands for it from then on.
+///
+/// The line's `rules` field is the version of the rule set that judged the quote. A challenge of the quote must name
+/// that version, so the line is logged again whenever another rule set judges the quote false.
 pub(crate) fn page(suspect: &mut Suspect) {
     let (lo, hi) = suspect.progress.history.clone().unwrap_or_default();
     info!(
         seq = suspect.seq,
         market = suspect.market,
         source = suspect.source,
+        rules = suspect.rules_version,
         "the logged quote is false: {} from {} at {}{} lies outside both the watcher's record, {} to {}, and the \
          source's published history, {lo} to {hi}, by more than {} bps",
         suspect.mid,
@@ -238,13 +242,14 @@ fn false_text((market, source): (MarketId, &str), span: &Span<'_>) -> String {
     let (lo, hi) = latest.progress.history.clone().unwrap_or_default();
     let quote = format!(
         "{} at {}{}, against the watcher's record of {} to {} and the source's published history of {lo} to {hi}, by \
-         more than {} bps",
+         more than {} bps under rule set {}",
         latest.mid,
         latest.ts,
         contract(latest),
         latest.record.0,
         latest.record.1,
-        latest.tolerance_bps
+        latest.tolerance_bps,
+        latest.rules_version
     );
     if span.count == 1 {
         return format!(

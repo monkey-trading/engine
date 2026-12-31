@@ -107,8 +107,8 @@ impl QuotesSection {
 }
 
 /// The challenger's account, which must be apart from the accounts `[prove]`, `[availability.challenger]` and
-/// `[dispute]` send from: two senders at one account would take each other's nonces. The voter's key is not read here; the voter
-/// refuses an account of the challenger's (`vote::config::account`).
+/// `[dispute]` send from: two senders at one account would take each other's nonces. The voter's key is not read here;
+/// the voter refuses an account of the challenger's (`vote::config::account`).
 /// Error cases:
 /// - a key file cannot be read or holds no key, or the challenger's account is another section's
 pub(crate) fn account(cfg: &WatchConfig, challenger: &QuoteChallenger) -> anyhow::Result<Account> {

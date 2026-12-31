@@ -342,8 +342,8 @@ impl Checker {
         };
         let (latest, _) = chain.agreed().await?;
         let named = (signed.checkpoint, signed.rules, max_bond);
-        let held = challenge::still_holds(chain, latest, self.vote, named).await?;
-        Ok(held.map_or(Standing::Stands, Standing::Gone))
+        let unheld = challenge::still_holds(chain, latest, self.vote, named).await?;
+        Ok(unheld.map_or(Standing::Stands, |unheld| Standing::Gone(unheld.to_string())))
     }
 }
 

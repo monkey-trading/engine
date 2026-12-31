@@ -174,8 +174,14 @@ impl Checker {
         {
             return Ok(Some(fate));
         }
+        let judged_under = suspect.rules_version;
         let rebased = check::rebase(&self.record.lock().expect("the record's lock"), suspect, rules);
         match rebased {
+            // A new rule set with the same window and tolerance leaves the quote false. The page is logged again, so
+            // its line names the version that a challenge must name.
+            Rebased::Unchanged if suspect.progress.paged && suspect.rules_version != judged_under => {
+                alerts::page(suspect)
+            }
             Rebased::Unchanged => {}
             Rebased::Inside => {
                 let how = format!("under rule set {} the quote lies within the watcher's record", rules.version);
@@ -185,6 +191,7 @@ impl Checker {
                 seq = suspect.seq,
                 market = suspect.market,
                 source = suspect.source,
+                rules = suspect.rules_version,
                 "rule set {} moves the window or the tolerance of a quote outside the watcher's record: it is checked \
                  on its published history again",
                 rules.version
@@ -327,6 +334,7 @@ async fn cover(
             covered = ?covered.map(|id| id.seq),
             root = ?covered.map(|id| id.root),
             prefix = ?covered.map(|id| id.prefix),
+            rules = suspect.rules_version,
             "the checkpoint that covers a quote outside the watcher's record"
         );
     }
@@ -421,6 +429,7 @@ fn settled(suspect: Suspect, fate: anyhow::Result<Fate>) -> Option<Suspect> {
                 seq = suspect.seq,
                 market = suspect.market,
                 source = suspect.source,
+                rules = suspect.rules_version,
                 "a suspect quote settles: {how}"
             );
             None
