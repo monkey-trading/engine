@@ -49,13 +49,13 @@ and each defender play a game on chain that narrows the dispute down to one step
 zero-knowledge proof of that step decides it. No replay dispute game is deployed yet, so no watcher
 can take part in a replay dispute today.
 
-Once a game is deployed, a watcher started from the short config still takes no part. A watcher
-whose config is written in full can take part through a `[dispute]` section, from a third account,
-as [the watcher runbook](../ops/runbooks/watcher.md#replay-disputes) shows. The runbook says what a
-game costs when no one proves its last step.
+Once a game is deployed, a watcher can take part through a `[dispute]` section, from an account
+that no other section uses, as [the watcher runbook](../ops/runbooks/watcher.md#replay-disputes)
+shows. The runbook says what a game costs when no one proves its last step.
 
-A release's watcher does not prove a disputed step. The prover image proves one on a separate
-machine, as [Proving a replay dispute's step](proving.md) describes.
+The watcher image does not prove a disputed step itself. For each proof, the watcher starts a
+cloud instance that runs the release's prover image. [Replay disputes](#replay-disputes) below says
+how to set this up.
 
 ## What it costs
 
@@ -204,15 +204,18 @@ key_file = "watcher.key"
 - `providers` lists your RPC providers for the deployment's chain, with any API key in the URL.
 - `[alerts]` names the environment variables that hold your webhook URLs. The watcher posts each
   alert to the URL as JSON. A Critical route is required.
-- `[prove]` names the account's key file. Leave the section out and the watcher proves nothing.
+- `[prove]` names the account's key file. Leave the section out and the watcher sends no fault
+  proof.
   `recipient = "<address>"` in `[prove]` sends rewards to another address, such as a wallet whose
   key is not on the watcher's host. Rewards otherwise go to the account itself.
 - `[challenge]`, with `key_file = "challenger.key"`, makes the watcher challenge a range that the
   operator has not served, from the second account.
 - `[respond]`, with `key_file = "responder.key"`, makes the watcher publish a challenged range that
   the trading server has not published, from the account that answers.
+- `[dispute]` makes the watcher play the deployment's replay dispute game, from an account that no
+  other section uses. [Replay disputes](#replay-disputes) below says how to set it up.
 - The watcher does not start when two of these sections name the same account. With none of
-  `[prove]`, `[challenge]` and `[respond]`, the watcher only posts alerts.
+  `[prove]`, `[challenge]`, `[respond]` and `[dispute]`, the watcher only posts alerts.
 
 These optional settings change the defaults:
 
@@ -229,6 +232,53 @@ These optional settings change the defaults:
   trading server signs its stream with such a key beside its signing key. Only a vault that stores
   no key ids needs the setting, and the watcher stops at its start with an error that says so.
 
+### Replay disputes
+
+A watcher that plays replay disputes needs an account that no other section uses, a cloud project
+and the release's prover image. Create the account as above, with `dispute.key` in place of
+`watcher.key`. Fund it with ETH for gas, and with 240,000 USDC for each game that it may play at
+once.
+
+[The watcher runbook](../ops/runbooks/watcher.md#proving-on-a-cloud-instance) says how to set up
+the project, its bucket and its two service accounts. Save the key of the account that starts the
+instances as `prover-key.json` in the watcher's directory. Then copy the release's prover image
+into a registry that the instances can pull from. [Proving a replay dispute's step](proving.md)
+says how to check the image first.
+
+Add these sections to `watcher.toml`:
+
+```toml
+[dispute]
+key_file = "dispute.key"
+
+[dispute.prover]
+backend = "cloud"
+project = "<your project>"
+bucket = "<your bucket>"
+credentials = { file = "prover-key.json" }
+instance_service_account = "<the instances' service account>"
+work_dir = "data/prover"
+name_prefix = "<a prefix of your own>"
+
+[[dispute.prover.images]]
+program = "<the release's program hash>"
+image = "<your registry>/engine-prover@<the release's prover image digest>"
+
+[[dispute.prover.placements]]
+zone = "us-central1-a"
+machine_type = "c3-standard-88"
+hourly_usd = 4.6
+```
+
+- The release's `release.toml` gives the program hash as `program` and the image's digest as
+  `prover_image`, both in its `[guest]` table.
+- Each `[[dispute.prover.placements]]` is a zone and a machine type to try, in order. The runbook
+  lists the proposed placements, with a GPU machine first.
+- The watcher challenges a checkpoint whose state root its replay does not reach. With
+  `defend = true` under `[dispute]`, it also defends one whose state root its replay reaches.
+- The watcher does not start when the deployment names no replay dispute game. It also does not
+  start when `[dispute]` names the account of another section.
+
 ## Starting it
 
 Set the webhook URLs in your shell, then check the config from the directory that holds it:
@@ -240,8 +290,8 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/watch" \
 ```
 
 The check reads nothing from the network. It prints the chain and vault, the operators the watcher
-follows, the contracts it checks, and the accounts it proves, challenges and answers from. It exits
-with an error that names the problem when the config is wrong.
+follows, the contracts it checks, and the accounts it proves, challenges, answers and disputes
+from. It exits with an error that names the problem when the config is wrong.
 
 This command starts the watcher, and restarts it when it stops or the host restarts:
 

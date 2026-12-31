@@ -182,12 +182,15 @@ pages them again.
 Each release publishes a watcher image, which starts a watcher from a short config of providers,
 alert routes and an account's key. The image reads the deployment's contracts, operators and
 archive from the release's configurations. [Run a watcher](../../docs/watching.md) describes it.
-The short config can also challenge ranges, from a second account. Run the newest release's
-`engine`, since an older one cannot read the instructions of a newer protocol version.
+The short config can also challenge ranges, from a second account. It can also play replay
+disputes with the cloud prover, from an account that no other section uses.
+
+Run the newest release's `engine`, since an older one cannot read the instructions of a newer
+protocol version.
 
 The steps below write the full config. A price voter needs it, and so does a watcher that sets
-what the short config does not accept, such as `poll_interval`, archive mirrors, `[prove.client]`
-or `[dispute]`.
+what the short config does not accept, such as `poll_interval`, archive mirrors or
+`[prove.client]`.
 
 1. Write the config. Start from [config/watch.toml](../../config/watch.toml), which describes every
    key. The deployment's own values go in `[custody]` (chain, vault, providers), `log_heads` and

@@ -1399,7 +1399,8 @@ an index: load only the rule whose hint matches the current action.
   whether it was final and its vault count (`inputs_judged`); Critical `watch_inputs_false` naming the seq, epoch, source and kind at every
   poll, kept in `inputs.json`, until a final block shows the vault no longer holds the checkpoint or its epoch struck
   (`settled`). `watch/short.rs` builds the whole config from the short form that `engine watch --release <dir>`
-  reads, and `following::operator_key_id` gives the operators' ML-DSA-65 key id. With `[prove]` (`watch/prove/`) it proves
+  reads, and `following::operator_key_id` gives the operators' ML-DSA-65 key id. The short form's `[dispute]` plays the
+  deployment's `[replay_dispute]` game with the prover that the section sets. With `[prove]` (`watch/prove/`) it proves
   each conflict `FaultProof.strike` accepts among what it holds at each seq a page names, and at each kept head's,
   those read at a start included, against the other heads and the postings at its seq at once and against the copy once
   the copy has read past it (`gather.rs`): a posted checkpoint's or head's signed form from its posting transaction's
