@@ -21,7 +21,7 @@ const MAX_HEADER: usize = 1024;
 /// is the proxy's own connection (a health check), so it names the socket peer, `proxy`: that
 /// address is the real peer, not one the header chose, and the header's own addresses are ignored.
 /// `None` closes the connection and raises `refused`.
-pub(super) async fn client_behind(
+pub(crate) async fn client_behind(
     conn: &mut (impl AsyncRead + Unpin),
     proxy: SocketAddr,
     refused: &ThrottledAlert,

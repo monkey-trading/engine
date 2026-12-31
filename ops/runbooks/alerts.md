@@ -576,6 +576,12 @@ covers.
 | `watch_proof_failed` | Critical | The watcher holds two conflicting signed records of the named signer epoch but has not proven them, so the false checkpoint is not struck. When `contract` is `InputProof`, the watcher holds a checkpoint's false input counters instead. The message gives the reason. Follow [`watch_proof_failed`](watcher.md#watch_proof_failed). |
 | `watch_balance_low` | Warning | The watcher's submitting account holds less ETH than `prove.min_balance`, so it may not be able to pay for a proof. Follow [`watch_balance_low`](watcher.md#watch_balance_low). |
 | `watch_stopped` | Critical | The watcher stopped, so the vault is no longer watched. Follow [`watch_stopped`](watcher.md#watch_stopped). |
+| `watch_submit_proxy_refused` | Warning | A connection from a trusted proxy to the watcher's evidence route has no valid PROXY protocol header. Check `[prove.client.listen.proxy_protocol].trusted` against the proxy's addresses, and check that the proxy sends version 2 headers. Follow [`watch_submit_proxy_refused`](watcher.md#watch_submit_proxy_refused). |
+| `watch_submit_accept_failed` | Warning | The watcher's evidence route cannot accept connections, as when the host is out of file descriptors. Raise the limit or free descriptors. Follow [`watch_submit_accept_failed`](watcher.md#watch_submit_accept_failed). |
+| `watch_submit_unwritable` | Warning | The watcher verified an answer a client submitted but could not append it to the client's file, so the route answers 503. Check the file's permissions and the disk's free space, and whether the file has reached `max_file_bytes`. The runbook says how to empty the file. Follow [`watch_submit_unwritable`](watcher.md#watch_submit_unwritable). |
+| `watch_submit_connections_full` | Warning | All 256 connections to the watcher's evidence route are open, so it closes new ones. Look for a client that holds connections, and check the proxy. Follow [`watch_submit_connections_full`](watcher.md#watch_submit_connections_full). |
+| `watch_submit_certificate_expiring` | Warning | The certificate that the watcher's evidence route serves expires within 14 days, or has expired. Replace its certificate and key files and restart the watcher. Follow [`watch_submit_certificate_expiring`](watcher.md#watch_submit_certificate_expiring). |
+| `watch_submit_saturated` | Warning | A limit that all clients of the watcher's evidence route share is used up, so every client is rejected until it refills. The limits are the bytes of records, the chain calls, the stored records and the queue of checks. The alert also fires when the poll takes more than 30 seconds to check a submission, as when the providers answer slowly. Look for a flood, or for slow providers, as the runbook describes. Follow [`watch_submit_saturated`](watcher.md#watch_submit_saturated). |
 
 ## Price voter
 
@@ -731,7 +737,9 @@ variable:
   `crates/node/src/feeds/venue/confirm.rs`;
 - `input_source_unconfigured` and `input_source_uncounted`, in
   `crates/node/src/custody/evm/inputs/sources.rs`;
-- the eight `api_*` alerts, which `ThrottledAlert::new` raises.
+- the eight `api_*` alerts, which `ThrottledAlert::new` raises;
+- the six `watch_submit_*` alerts, in `crates/node/src/watch/submit/`. `ThrottledAlert::new` raises five of them.
+  `ConnectionCaps::raising` raises `watch_submit_connections_full`.
 
 `standby_promoted` appears in the code only as a resolution, which ends no alert. It records that a
 standby finalised its copy.

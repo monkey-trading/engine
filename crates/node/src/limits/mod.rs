@@ -358,11 +358,17 @@ impl<C: Clock + Clone> ApiLimits<C> {
 impl ConnectionCaps {
     /// Caps of `max_total` open connections, and `max_per_client` from one client.
     pub fn new(max_total: usize, max_per_client: usize) -> Arc<Self> {
+        Self::raising("api_connections_full", SHARED_CAP_FULL, (max_total, max_per_client))
+    }
+
+    /// Creates caps as `new` does, except that the total cap raises the Warning `alert` with `message` when it is
+    /// reached.
+    pub(crate) fn raising(alert: &'static str, message: &'static str, caps: (usize, usize)) -> Arc<Self> {
         Arc::new(Self {
-            total: Arc::new(Semaphore::new(max_total)),
+            total: Arc::new(Semaphore::new(caps.0)),
             per_client: Mutex::new(HashMap::new()),
-            max_per_client,
-            full: ThrottledAlert::new("api_connections_full", SHARED_CAP_FULL),
+            max_per_client: caps.1,
+            full: ThrottledAlert::new(alert, message),
         })
     }
 

@@ -33,27 +33,29 @@ impl ProxyProtocolSection {
         self.trusted.iter().any(|range| range.contains(&ip))
     }
 
-    /// Checks the ranges can be matched and trust a proxy, not every address.
+    /// Checks the ranges can be matched and trust a proxy, not every address. `section` names the config section
+    /// that holds them, for the messages.
     /// Error cases:
     /// - `trusted` is empty, has a range of every address, or has an IPv4-mapped IPv6 range, which
     ///   no peer matches since peers are matched by their IPv4 form
-    fn validate(&self) -> anyhow::Result<()> {
-        ensure!(!self.trusted.is_empty(), "api.proxy_protocol.trusted must list at least one range");
+    pub(crate) fn validate_in(&self, section: &str) -> anyhow::Result<()> {
+        ensure!(!self.trusted.is_empty(), "{section}.trusted must list at least one range");
         ensure!(
             self.trusted.iter().all(|range| range.prefix_len() > 0),
-            "api.proxy_protocol.trusted must not list every address: any client could claim any address"
+            "{section}.trusted must not list every address: any client could claim any address"
         );
         ensure!(
             self.trusted.iter().all(|range| !matches!(range, IpNet::V6(v6) if v6.network().to_ipv4_mapped().is_some())),
-            "api.proxy_protocol.trusted must list an IPv4-mapped IPv6 range as its IPv4 range"
+            "{section}.trusted must list an IPv4-mapped IPv6 range as its IPv4 range"
         );
         Ok(())
     }
 
-    /// Checks no trusted range is the node's own host or wider than a proxy's.
+    /// Checks no trusted range is the process's own host or wider than a proxy's. `section` names the config section
+    /// that holds them, for the messages.
     /// Error cases:
     /// - a range holds a loopback address or is wider than a proxy provider's ranges
-    fn refuse_unsafe(&self) -> anyhow::Result<()> {
+    pub(crate) fn refuse_unsafe_in(&self, section: &str) -> anyhow::Result<()> {
         let loopback_v4 = Ipv4Net::new(Ipv4Addr::LOCALHOST, 8).expect("a /8 is a valid prefix");
         for range in &self.trusted {
             let (min, loopback) = match range {
@@ -64,11 +66,11 @@ impl ProxyProtocolSection {
                 IpNet::V6(v6) => (MIN_PRODUCTION_PREFIX_V6, v6.contains(&Ipv6Addr::LOCALHOST)),
             };
             if loopback {
-                bail!("a production build trusts no loopback range: api.proxy_protocol.trusted lists {range}");
+                bail!("a production build trusts no loopback range: {section}.trusted lists {range}");
             }
             ensure!(
                 range.prefix_len() >= min,
-                "a production build trusts no range wider than /{min}: api.proxy_protocol.trusted lists {range}"
+                "a production build trusts no range wider than /{min}: {section}.trusted lists {range}"
             );
         }
         Ok(())
@@ -78,9 +80,9 @@ impl ProxyProtocolSection {
 impl ApiSection {
     /// Checks the PROXY protocol section, when present.
     /// Error cases:
-    /// - see `ProxyProtocolSection::validate`
+    /// - see `ProxyProtocolSection::validate_in`
     pub(super) fn validate_proxy_protocol(&self) -> anyhow::Result<()> {
-        self.proxy_protocol.as_ref().map_or(Ok(()), ProxyProtocolSection::validate)
+        self.proxy_protocol.as_ref().map_or(Ok(()), |proxy| proxy.validate_in("api.proxy_protocol"))
     }
 
     /// Refuses, in a production build, a trusted proxy range that is not the proxy's alone.
@@ -89,7 +91,7 @@ impl ApiSection {
     ///   `MIN_PRODUCTION_PREFIX_V4` / `MIN_PRODUCTION_PREFIX_V6`
     pub(super) fn refuse_unsafe_proxy(&self, production: bool) -> anyhow::Result<()> {
         match &self.proxy_protocol {
-            Some(proxy) if production => proxy.refuse_unsafe(),
+            Some(proxy) if production => proxy.refuse_unsafe_in("api.proxy_protocol"),
             _ => Ok(()),
         }
     }

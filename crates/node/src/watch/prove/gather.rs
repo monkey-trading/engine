@@ -49,6 +49,7 @@ impl<C: WatchChain> Watcher<'_, C> {
     /// Error cases:
     /// - the proofs' progress cannot be kept
     pub(in crate::watch) async fn prove(&mut self, observed: &Observed) -> anyhow::Result<()> {
+        self.latest = Some(*observed);
         let Self { prover, chain, heads, answers, frames, client, following, open, scan, cfg, stored, .. } = self;
         let fresh = [heads.take_fresh(), answers.take_fresh(), frames.take_fresh()];
         let Some(prover) = prover.as_mut() else { return Ok(()) };
