@@ -6,7 +6,7 @@ use alloy::sol_types::SolCall;
 use tracing::debug;
 
 use crate::dispute::chain::{Due, Reads, Sends, bond_of, refused};
-use crate::dispute::contract::{kind, requestCall};
+use crate::dispute::contract::{GameState, kind, requestCall};
 use crate::dispute::play::{Played, Side};
 
 impl Side<'_> {
@@ -27,16 +27,18 @@ impl Side<'_> {
         }
     }
 
-    /// Sends `call`, a move only this side may make, by `due`, the game's deadline for it. No other transaction makes
-    /// it. The side also reads the game only at or past the block of its last move (`play_after`). A refusal is
-    /// therefore the move's own, which is reported and never read as made.
+    /// Sends `call`, a move only this side may make, by the deadline `state` gives for it. The deadline is the game's
+    /// own, so no caller can name another. No other transaction makes the move. The side also reads the game only at or
+    /// past the block of its last move (`play_after`). A refusal is therefore the move's own, which is reported and
+    /// never read as made.
     pub(super) async fn own<C: SolCall + Send>(
         &self,
-        (sends, due): (&impl Sends, Due),
+        sends: &impl Sends,
+        state: &GameState,
         what: &'static str,
         call: C,
     ) -> anyhow::Result<Played> {
-        match sends.send(self.deployment.game, call.abi_encode(), due).await {
+        match sends.send(self.deployment.game, call.abi_encode(), state.due).await {
             Ok(block) => Ok(Played::Moved(what, block)),
             Err(e) if refused(&e) => Ok(Played::Refused(what, format!("{e:#}"))),
             Err(e) => Err(e.context(format!("sending {what}"))),
@@ -53,10 +55,10 @@ impl Side<'_> {
         reads: &impl Reads,
         sends: &impl Sends,
         game: u64,
-        due: Due,
+        state: &GameState,
     ) -> anyhow::Result<Played> {
         let deposit = bond_of(reads, self.deployment.game, kind::AVAILABILITY).await?;
         let call = requestCall { game: U256::from(game), maxDeposit: deposit };
-        self.own((sends, due), "request", call).await
+        self.own(sends, state, "request", call).await
     }
 }

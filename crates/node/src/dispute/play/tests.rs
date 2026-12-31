@@ -288,15 +288,16 @@ async fn a_side_times_out_a_game_its_party_abandoned_while_the_challenge_plays()
     assert_eq!(sent[0].1, 1_000, "due at once, as the game's clock already runs");
 }
 
-/// A move only this side may make goes by the deadline its caller names, the game's for the move.
+/// A move only this side may make goes by the deadline of the game's state, which the move reads itself.
 #[tokio::test]
-async fn a_sides_own_move_carries_its_deadline() {
+async fn a_sides_own_move_carries_its_games_deadline() {
     use crate::dispute::contract::listCall;
     let claims = LogClaims::new(std::path::Path::new("/nonexistent"));
     let side = Side { deployment: DEPLOYMENT, claims: &claims, prover: None, publishes: false };
     let fake = Struck { record: Record::Standing, games: Vec::new(), sent: Default::default() };
     let call = listCall { game: alloy::primitives::U256::from(4), entries: Default::default() };
-    assert_eq!(side.own((&fake, 1_234), "list", call).await.unwrap(), super::Played::Moved("list", 2));
+    let state = GameState { head: GameHead { due: 1_234, ..Default::default() }, ..Default::default() };
+    assert_eq!(side.own(&fake, &state, "list", call).await.unwrap(), super::Played::Moved("list", 2));
     assert_eq!(fake.sent.lock().unwrap()[0].1, 1_234);
 }
 
@@ -313,7 +314,8 @@ async fn a_request_sends_the_availability_bond_read_as_its_maximum_deposit() {
     let (game, escrow) = (DEPLOYMENT.game, Address::repeat_byte(0xe5));
     let availability = U256::from(5_000_000_000u64);
     let chain = BondChain::new(game, escrow, [availability, U256::from(1), U256::from(25_000_000_000u64)]);
-    assert_eq!(side.request(&chain, &chain, 13, 1_234).await.unwrap(), super::Played::Moved("request", 2));
+    let state = GameState { head: GameHead { due: 1_234, ..Default::default() }, ..Default::default() };
+    assert_eq!(side.request(&chain, &chain, 13, &state).await.unwrap(), super::Played::Moved("request", 2));
     let sent = chain.sent.lock().unwrap().clone();
     assert_eq!(sent.len(), 1, "one call");
     assert_eq!((sent[0].0, sent[0].2), (game, 1_234), "to the game, by the move's deadline");
