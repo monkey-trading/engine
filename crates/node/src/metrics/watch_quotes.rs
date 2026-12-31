@@ -53,11 +53,12 @@ impl WatchQuoteMetrics {
         );
         r.register(
             "watch_quote_unchecked",
-            "Venue quotes the log holds that the watcher could not compare, by market and source, those of sources \
-             it neither records nor names one by one under other: a source it does not record, no book of it in the \
+            "Venue quotes the log holds that the watcher could not check, by market and source, those of sources it \
+             neither records nor names one by one under other: a source it does not record, no book of it in the \
              quote's window, no listing that gives the market an asset class, a time the engine refuses, or a quote \
              let go past the most that wait or the most suspects kept. A quote outside the record also counts here \
-             when a new rule set moves its window to one in which the record holds no book. Such a quote also counts \
+             when its published history cannot judge it. So does one whose window a new rule set moves to one in \
+             which the record holds no book. Each such quote counts once, as the watcher lets it go, and also counts \
              as checked",
             self.unchecked.clone(),
         );

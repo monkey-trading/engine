@@ -8,7 +8,8 @@
 //! - that a read longer than a poll goes on across polls;
 //! - that a history that would let a suspect go, under a class that the copy does not give it, waits for that class;
 //! - that a check that would let a suspect go while the copy is unchecked is stored, and taken before any history;
-//! - that a quote from a venue whose history the watcher cannot read counts as unchecked, and is never paged.
+//! - that a quote from a venue whose history the watcher cannot read counts as unchecked once, across a change of its
+//!   class, and is never paged.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -361,6 +362,7 @@ async fn a_check_kept_under_a_rule_set_since_replaced_is_made_again_though_the_q
 async fn a_quote_from_a_venue_whose_history_the_watcher_cannot_read_counts_as_unchecked() {
     let (_guard, mut alerts, _) = capture_alerts_and_resolutions();
     let dir = data_dir("watch-quotes-unread-venue");
+    bitstamp_copy(&dir, AssetClass::Crypto);
     let fake = Fake::holding(&[5]);
     let mut checker = checker(&dir, false);
     // The node config's Bitstamp connection quotes BTC. No history adapter reads Bitstamp.
@@ -370,6 +372,36 @@ async fn a_quote_from_a_venue_whose_history_the_watcher_cannot_read_counts_as_un
     let bitstamp = SourceLabel { market: BTC.to_string(), source: "bitstamp".into() };
     assert_eq!(checker.metrics.unchecked.get_or_create(&bitstamp).get(), 1, "counted as unchecked");
     assert!(checker.suspects.is_empty(), "let go");
+    assert!(!raised(&mut alerts, "alert").iter().any(|name| name == "watch_quote_false"), "never paged");
+}
+
+/// Writes the checked copy in `dir` with a listing of BTC as `class`, and a Bitstamp quote of BTC at 102.5 at seq 3.
+/// Then marks the copy checked.
+fn bitstamp_copy(dir: &Path, class: AssetClass) {
+    let entries = [listing(1, BTC, class), prices(3, BTC, &[("bitstamp", "102.5", TS, None)])];
+    write_segment(&dir.join("copy"), 1, &entries);
+    mark_checked(&dir.join("copy"));
+}
+
+#[tokio::test]
+async fn a_quote_whose_history_cannot_judge_it_counts_as_unchecked_once_across_a_change_of_its_class() {
+    let (_guard, mut alerts, _) = capture_alerts_and_resolutions();
+    let dir = data_dir("watch-quotes-unread-venue-reclassed");
+    // The copy lists BTC as a share, while the suspect was judged as crypto.
+    bitstamp_copy(&dir, AssetClass::Equity);
+    let fake = Fake::holding(&[5]);
+    let mut checker = checker(&dir, false);
+    checker.suspects.push(Suspect { source: "bitstamp".into(), progress: Progress::default(), ..judged(3, false) });
+    let bitstamp = SourceLabel { market: BTC.to_string(), source: "bitstamp".into() };
+    // The first history cannot judge the quote. The copy's class judges it again as a share, and it stays outside.
+    poll(&mut checker, &fake, &[5]).await;
+    let suspect = &checker.suspects[0];
+    assert_eq!((suspect.class, suspect.progress.unjudged), (AssetClass::Equity, false), "judged again as a share");
+    assert_eq!(checker.metrics.unchecked.get_or_create(&bitstamp).get(), 0, "not counted while the copy reclasses it");
+    // The second history cannot judge it either, and the copy confirms the share's end.
+    poll(&mut checker, &fake, &[5]).await;
+    assert!(checker.suspects.is_empty(), "let go");
+    assert_eq!(checker.metrics.unchecked.get_or_create(&bitstamp).get(), 1, "counted once");
     assert!(!raised(&mut alerts, "alert").iter().any(|name| name == "watch_quote_false"), "never paged");
 }
 

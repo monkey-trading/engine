@@ -136,13 +136,16 @@ impl Checker {
 
     /// Returns `suspect`'s step once its history gives `second`. Returns `None` for a suspect that the history puts
     /// outside, which goes on. A suspect that the history would end is ended only under the class that the current
-    /// copy gives it. A suspect whose history cannot judge it counts as unchecked.
+    /// copy gives it. A suspect whose history cannot judge it counts as unchecked once the copy confirms that it ends
+    /// (`Checker::decided`).
     fn judged(
         &mut self,
         suspect: &mut Suspect,
         second: anyhow::Result<Second>,
         rules: &Rules,
     ) -> Option<anyhow::Result<Fate>> {
+        // The flag records what this check of the history found. `Checker::decided` reads it as the suspect ends.
+        suspect.progress.unjudged = matches!(second, Ok(Second::Unjudged(_)));
         let how = match second {
             Err(e) => return Some(Err(e)),
             Ok(Second::Outside(reference)) => {
@@ -158,11 +161,8 @@ impl Checker {
                     market = suspect.market,
                     source = suspect.source,
                     "a quote outside the watcher's record cannot be checked on published history, so it counts as \
-                     unchecked: {why}"
+                     unchecked once the checked copy confirms the quote: {why}"
                 );
-                // The quote is neither confirmed false nor cleared, so it counts as unchecked.
-                let label = self.unrecorded.label((suspect.market, &suspect.source), true);
-                self.metrics.unchecked.get_or_create(&label).inc();
                 format!("its published history cannot judge it: {why}")
             }
         };

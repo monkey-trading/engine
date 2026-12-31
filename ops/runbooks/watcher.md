@@ -1066,8 +1066,10 @@ current time. Its connections therefore treat those symbols as the trading serve
 `engine_watch_quote_unchecked_total` counts the quotes that could not be checked, by market and
 source. It includes each quote outside the record whose published history cannot judge it, such as
 a quote from a venue whose history the watcher does not read. It also includes each quote outside
-the record whose window a new rule set moves to one in which the record holds no book. Such a quote
-also counts in `engine_watch_quote_checked_total`.
+the record whose window a new rule set moves to one in which the record holds no book.
+
+The watcher counts each such quote once, when it lets the quote go. Such a quote also counts in
+`engine_watch_quote_checked_total`.
 
 ## Appeals
 

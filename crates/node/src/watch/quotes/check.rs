@@ -151,6 +151,11 @@ pub(crate) struct Progress {
     /// quote.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logged_rules: Option<u64>,
+    /// Whether the last check of the published history could not judge the quote. The quote then counts as unchecked
+    /// once, when the copy confirms that the suspect ends (`Checker::decided`). Judging the suspect again on the record
+    /// clears the flag.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unjudged: bool,
 }
 
 /// A check's finding that a suspect should end, stored while the copy cannot say the suspect's class.
@@ -337,7 +342,8 @@ fn rejudge(record: &Record, suspect: &mut Suspect, (window, tolerance_bps): (Win
     (suspect.window_from, suspect.window_to, suspect.tolerance_bps) = (window.from, window.to, tolerance_bps);
     // The earlier verdicts do not stand under the new window or tolerance. Both checks must find the quote false
     // again.
-    (suspect.progress.history, suspect.progress.paged, suspect.progress.refused) = (None, false, false);
+    let progress = &mut suspect.progress;
+    (progress.history, progress.paged, progress.refused, progress.unjudged) = (None, false, false, false);
     let ts = Millis::try_from(suspect.ts).unwrap_or(Millis::MAX);
     let range = match stored {
         Some((lo, hi)) => lo.parse::<Fixed>().ok().zip(hi.parse::<Fixed>().ok()),

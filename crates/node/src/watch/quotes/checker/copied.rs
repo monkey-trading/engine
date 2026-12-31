@@ -107,7 +107,8 @@ impl Checker {
     /// Returns the fate of `suspect`, under its own rule set `rules`, once a check under its class finds that it should
     /// end, for the reason `how`. The class that the current copy gives its market at its seq decides the fate:
     ///
-    /// - Where the copy gives the suspect's class, the suspect ends for `how`.
+    /// - Where the copy gives the suspect's class, the suspect ends for `how`. A suspect whose published history could
+    ///   not judge it (`Progress::unjudged`) then counts as unchecked. A suspect ends once, so its quote counts once.
     /// - Where the copy gives another class, the suspect is judged again under that class, and stays stored.
     /// - Where the copy holds no such quote, or gives no class, the suspect ends for the reason that the copy gives.
     ///
@@ -126,7 +127,12 @@ impl Checker {
             }
         };
         Ok(match copied {
-            Copied::Holds => Fate::End(how),
+            Copied::Holds => {
+                if suspect.progress.unjudged {
+                    self.suspect_unchecked(suspect);
+                }
+                Fate::End(how)
+            }
             Copied::Gone(why) => Fate::End(why),
             Copied::Waits => {
                 suspect.progress.ends = Some(Deferred { rules: rules.version, how });
