@@ -5,10 +5,11 @@
 //! another is left to `watch_checkpoint_mismatch` and `watch_root_mismatch`, as no preimage of it is held. Each is
 //! judged when first held and again once its block is final, and its posting settles only after that. What the store
 //! keeps is captured again at every poll, so a replacement at the posting's seq and root with other fields is judged
-//! afresh. A held posting's record is read again, in turn with the other records that wait, until one read happens at a
-//! poll whose finalized block already includes the posting's own block. This holds whatever the root's verdict. The
-//! final judgment reads only such a record. A posting whose digest the copy holds without the counters behind it pages
-//! Warning `watch_inputs_unjudged` and does not settle.
+//! afresh. A held or skipped posting's record is read again, in turn with the other records that wait, until one
+//! read happens at a poll whose finalized block already includes the posting's own block. This holds whatever the
+//! root's verdict. Only such a record makes a held posting's final judgment, or ends a skipped posting's judgment. A
+//! posting whose digest the copy holds without the counters behind it pages Warning `watch_inputs_unjudged` and does
+//! not settle.
 //! Critical `watch_inputs_false` names each provable fault by its seq, signer epoch, source and kind, at every poll
 //! until the finalized block shows nothing left to strike of the checkpoint (`settled`); the faults open are kept in
 //! `inputs.json`, so a restart pages them again whatever its walk passes, and with `[prove]` each is proven
@@ -52,7 +53,7 @@ pub(in crate::watch) struct Inputs {
     /// The postings held, each with whether it has been judged at a block not yet final.
     held: BTreeMap<(u64, B256), (Counted, bool)>,
     /// The postings done with: judged once final, or never to be judged, as the copy holds another digest at their seq
-    /// or the vault none, at a final block.
+    /// or the vault none, on a record read once their block was final.
     done: BTreeSet<(u64, B256)>,
     /// The postings whose digest the copy holds without the counters behind it.
     unheld: BTreeSet<(u64, B256)>,
@@ -153,9 +154,10 @@ impl Inputs {
     }
 
     /// Holds `counted`, in place of a snapshot of the posting that differs, which is judged afresh; lets go of a
-    /// posting that is no longer to be judged, marking it done with once `is_final`; or notes one whose counters cannot
-    /// be judged.
-    fn take(&mut self, posting: (u64, B256), captured: Capture, is_final: bool) {
+    /// posting that is no longer to be judged, marking it done with once `read_final`; or notes one whose counters
+    /// cannot be judged. `read_final` says whether the posting's block is final and its record was read at a poll whose
+    /// finalized block already included that block.
+    fn take(&mut self, posting: (u64, B256), captured: Capture, read_final: bool) {
         if !matches!(captured, Capture::Waiting | Capture::Unheld) {
             self.judged_again(posting);
         }
@@ -183,7 +185,7 @@ impl Inputs {
                 if let Some((replaced, _)) = self.held.remove(&posting) {
                     self.unsign(&replaced);
                 }
-                if is_final {
+                if read_final {
                     debug!(seq = posting.0, "a checkpoint's input counters are not judged: {why}");
                     self.done.insert(posting);
                 }
@@ -381,15 +383,17 @@ impl<C: WatchChain> Watcher<'_, C> {
                 }
                 let at = (replica.inputs_at(posting.0), replica.counters_at(posting.0));
                 let captured = capture(*posting, stored.get(posting), at);
-                if matches!(captured, Capture::Held(_)) {
-                    // Whatever its root's verdict, a posting held on a record not read final is read again.
+                // Whatever its root's verdict, a posting held or skipped on a record read before its block was final
+                // is read again. Neither the final judgment of a held posting nor the end of a skipped one's judgment
+                // may rest on a record that a reorganisation can still replace.
+                if matches!(captured, Capture::Held(_) | Capture::Skipped(_)) {
                     if read_final(posting) {
                         read.insert(*posting);
                     } else {
                         read_again(reread, *posting);
                     }
                 }
-                inputs.take(*posting, captured, is_final(posting));
+                inputs.take(*posting, captured, is_final(posting) && read_final(posting));
             }
         }
         let before: BTreeSet<B256> = inputs.open.keys().copied().collect();
