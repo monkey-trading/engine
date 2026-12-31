@@ -1,9 +1,11 @@
 //! `engine replay --custody-config`'s check of what the vault stored of each v3 checkpoint: every v3 checkpoint entry
 //! of the log at a seq the checkpoint store took a checkpoint at, at or before its finalized latest, holds every field
 //! the store keeps there (`StoredCheckpoint::check`). The replay has checked each entry against itself, so a match
-//! ties the store's fields to the replay. An entry at a seq the store took none at, one the vault refused for good or
-//! a checkpoint past the finalized one, is counted unposted. A checkpoint entry the log lacks that a gap's edge proved
-//! stands for one here: the store's root, prefix, inputs digest and stamp there must be the replay's.
+//! ties the store's fields to the replay. A seq may hold a rebuilt link beside another checkpoint, which the vault
+//! refused: one of them is to hold the store's fields, and every one there the same root and prefix. An entry at a seq
+//! the store took none at, one the vault refused for good or a checkpoint past the finalized one, is counted unposted.
+//! A checkpoint entry the log lacks that a gap's edge proved stands for one here: the store's root, prefix, inputs
+//! digest and stamp there must be the replay's.
 
 use std::fmt;
 use std::path::Path;
@@ -15,7 +17,7 @@ use engine_core::eip712::B256;
 
 use crate::checkpoints::store::StoredCheckpoint;
 use crate::checkpoints::{CheckpointChain, View};
-use crate::log::LogEntry;
+use crate::log::{Checkpoint, LogEntry};
 use crate::sequencer::replay::Proved;
 
 /// How many stored checkpoints the check reads at once.
@@ -80,18 +82,26 @@ pub(crate) async fn check(
         .buffered(READS_IN_FLIGHT)
         .collect()
         .await;
-    // The log may hold two links at one seq, as when a promoted key rebuilt a link the outgoing key had logged and
-    // never posted: the store's record at the seq is to match one of them.
-    let mut by_seq: std::collections::BTreeMap<u64, Vec<anyhow::Result<bool>>> = std::collections::BTreeMap::new();
+    // The log may hold a link at a seq that holds another checkpoint too: a checkpoint an older release signed past
+    // the cap, or a link the outgoing key logged and never posted that a promoted key rebuilt. The store's record at
+    // the seq is to match one of them, and every other there must sign the same root and prefix: the same history.
+    let mut by_seq: std::collections::BTreeMap<u64, Vec<(&Checkpoint, anyhow::Result<bool>)>> =
+        std::collections::BTreeMap::new();
     for (cp, result) in entries.iter().zip(checked) {
-        by_seq.entry(cp.seq).or_default().push(result);
+        by_seq.entry(cp.seq).or_default().push((cp, result));
     }
     let mut posted = Vec::with_capacity(by_seq.len());
-    for results in by_seq.into_values() {
-        match results.iter().find_map(|result| result.as_ref().ok().copied()) {
-            Some(matched) => posted.push(matched),
-            None => return Err(results.into_iter().find_map(Result::err).expect("every result is an error")),
-        }
+    for (seq, results) in by_seq {
+        let Some((matched, held)) = results.iter().find_map(|(cp, result)| Some(*cp).zip(result.as_ref().ok())) else {
+            let mut results = results.into_iter();
+            return Err(results.find_map(|(_, result)| result.err()).expect("every result is an error"));
+        };
+        let history = |cp: &Checkpoint| (cp.root.clone(), cp.v3.as_ref().map(|v3| v3.prefix));
+        ensure!(
+            results.iter().all(|(cp, _)| history(cp) == history(matched)),
+            "the log holds checkpoints at seq {seq} that sign another root or prefix than the one the store holds"
+        );
+        posted.push(*held);
     }
     let proved: Vec<bool> = stream::iter(proved.iter().filter(|proved| proved.seq <= latest))
         .map(|proved| {

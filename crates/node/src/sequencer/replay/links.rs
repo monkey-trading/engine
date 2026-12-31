@@ -244,11 +244,9 @@ impl Replay {
     pub(super) fn apply_link(&mut self, link: &crate::log::LinkEntry) -> anyhow::Result<()> {
         let (work, cp) = (&link.work, &link.work.checkpoint);
         let signer: AccountId = cp.signer.parse()?;
-        // The ML-DSA key the replay holds a seal of the signer's to: the identity it was given for the signer, or the
-        // key a verified seal adopted. A replay given no identity checks the ML-DSA half of neither.
-        let cover = self.origin.cover();
-        let adopted = cover.expected(&signer).or_else(|| cover.keys().get(&signer).cloned());
-        link.verify(adopted.as_ref())?;
+        // The ML-DSA key the replay holds a seal of the signer's to: the identity it was given for the signer, a key or
+        // its id, or the key a verified seal adopted. A replay given no identity checks the ML-DSA half of neither.
+        link.verify(self.origin.cover().key_id(&signer))?;
         let (Some(parent), Some(v3)) = (cp.parent, cp.v3.as_ref()) else {
             bail!("the interval link at seq {} is no v3 checkpoint", cp.seq)
         };

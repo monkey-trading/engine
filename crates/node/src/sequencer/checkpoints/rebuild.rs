@@ -177,15 +177,15 @@ impl Rebuild {
 /// A link the rebuild signed, with what the replay saw of the vault's deposits it leaves uncounted
 /// (`TakenLink::vault`), and the vault's input counter's count after the last command the replay read.
 pub(in crate::sequencer) struct Rebuilt {
-    link: LinkEntry,
-    vault: Option<crate::sequencer::replay::links::Uncounted>,
-    count_through: Option<u64>,
+    pub link: LinkEntry,
+    pub vault: Option<crate::sequencer::replay::links::Uncounted>,
+    pub count_through: Option<u64>,
 }
 
 impl Rebuilt {
     /// Whether the frontier covered, after the last command the rebuild read, the first deposit the link leaves
     /// uncounted. Neither the replay nor the live state then holds the deposit's emission time.
-    fn covered_after_read(&self, engine: &engine_core::Engine) -> bool {
+    pub(in crate::sequencer) fn covered_after_read(&self, engine: &engine_core::Engine) -> bool {
         let Some(vault) = self.vault else { return false };
         let live = engine.input_counters().and_then(|counters| counters.vault).map(|counter| counter.count);
         live.is_some_and(|live| live > vault.count) && self.count_through.is_none_or(|read| read <= vault.count)
@@ -424,7 +424,7 @@ impl crate::sequencer::Sequencer {
 /// One emitted more than the allowed lag, less `INPUT_LAG_MARGIN`, before the link's stamp holds the link, as the gate
 /// holds a checkpoint for its inputs (`checkpoints::inputs`). The caller has ruled out a receipt the frontier covered
 /// after the replay's last command (`Rebuilt::covered_after_read`).
-fn deposits_held(
+pub(in crate::sequencer) fn deposits_held(
     engine: &engine_core::Engine,
     inputs: &crate::sequencer::InputHold,
     rebuilt: &Rebuilt,

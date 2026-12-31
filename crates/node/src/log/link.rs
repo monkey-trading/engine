@@ -42,17 +42,17 @@ impl LinkEntry {
 
     /// Checks that the key that signed the link's checkpoint also signed its accounting, with both halves. The ECDSA
     /// half must recover the checkpoint's signer, over a digest that names the ML-DSA key the entry carries. The
-    /// ML-DSA half must verify under that key. With `adopted`, the ML-DSA key the log's `signer` entries adopted for the
-    /// signer, the carried key must be that key, so the ECDSA half alone cannot sign a link.
+    /// ML-DSA half must verify under that key. With `expected`, the id of the ML-DSA key the replay holds the signer's
+    /// seals to, the carried key must have that id, so the ECDSA half alone cannot sign a link.
     /// Error cases:
-    /// - the checkpoint names no signer, the work cannot be encoded, the carried key is none or not `adopted`, or a
+    /// - the checkpoint names no signer, the work cannot be encoded, the carried key is none or not `expected`'s, or a
     ///   half does not verify
-    pub(crate) fn verify(&self, adopted: Option<&PqPublicKey>) -> anyhow::Result<()> {
+    pub(crate) fn verify(&self, expected: Option<[u8; 32]>) -> anyhow::Result<()> {
         let address: AccountId = self.work.checkpoint.signer.parse().context("the rebuilt link's signer")?;
         let key = PqPublicKey::from_base64(&self.pq_public_key).context("the rebuilt link's ML-DSA key")?;
-        if let Some(adopted) = adopted {
+        if let Some(expected) = expected {
             anyhow::ensure!(
-                key.key_id() == adopted.key_id(),
+                key.key_id() == expected,
                 "the rebuilt link at seq {} carries another ML-DSA key than its signer {address}'s",
                 self.work.checkpoint.seq
             );
@@ -100,7 +100,7 @@ mod tests {
         };
         let work = Work::capture(checkpoint, Default::default(), &engine_core::Engine::new());
         let link = LinkEntry::sign(work, &key).unwrap();
-        let adopted = Some(key.pq_public_key());
+        let adopted = Some(key.pq_public_key().key_id());
         link.verify(adopted).unwrap();
         let mut altered = link.clone();
         altered.work.deposits += 1;

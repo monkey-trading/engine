@@ -16,6 +16,8 @@ struct Copy {
     operator_head: Option<u64>,
     roots: BTreeMap<u64, B256>,
     links: BTreeMap<u64, B256>,
+    /// Whether no rebuilt link may stand at a passed seq, as the store's cap places one.
+    no_links: bool,
 }
 
 impl Held for Copy {
@@ -33,6 +35,10 @@ impl Held for Copy {
 
     fn link_at(&mut self, seq: u64) -> Shown {
         shown(self.tip, self.links.get(&seq), seq)
+    }
+
+    fn may_hold_link(&self, _seq: u64) -> bool {
+        !self.no_links
     }
 }
 
@@ -172,4 +178,30 @@ fn a_copy_stalled_short_of_the_operators_head_runs_out_the_grace() {
     let posted = Judged::Checkpoint(5, hash(1));
     assert_eq!(checks.judge(posted, &mut copy, now), Verdict::Waiting);
     assert_eq!(checks.judge(posted, &mut copy, now + GRACE), Verdict::Missing { from: 11, to: 21 });
+}
+
+/// A false root at a passed seq where no rebuilt link may stand differs at once, whatever head the operator names.
+#[test]
+fn a_passed_seq_where_no_link_may_stand_differs_at_once() {
+    let mut copy = Copy { tip: Some(10), operator_head: Some(20), no_links: true, ..Copy::default() };
+    let mut checks = Checks::new(GRACE);
+    assert_eq!(
+        checks.judge(Judged::Checkpoint(5, hash(1)), &mut copy, Instant::now()),
+        Verdict::Differs { held: None }
+    );
+}
+
+/// A posting that waits for a link entry where the copy took the state keeps its wait's start across judgments that
+/// find the root, so a copy stalled short of the operator's head runs out the grace.
+#[test]
+fn a_wait_for_a_link_entry_runs_out_the_grace_across_judgments() {
+    let mut copy = Copy { tip: Some(10), operator_head: Some(20), roots: [(5, hash(1))].into(), ..Copy::default() };
+    let mut checks = Checks::new(GRACE);
+    let (now, posted) = (Instant::now(), Judged::Checkpoint(5, hash(1)));
+    assert_eq!(checks.judge(posted, &mut copy, now), Verdict::Matches);
+    assert_eq!(checks.wait_for_head(posted, &copy, now), Some(Verdict::Waiting));
+    assert_eq!(checks.judge(posted, &mut copy, now + GRACE), Verdict::Matches);
+    assert_eq!(checks.wait_for_head(posted, &copy, now + GRACE), Some(Verdict::Missing { from: 11, to: 21 }));
+    copy.tip = Some(21);
+    assert_eq!(checks.wait_for_head(posted, &copy, now + GRACE), None, "the copy is past the head");
 }

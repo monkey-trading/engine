@@ -83,11 +83,11 @@ fn the_interval_and_a_ranges_entries_read_from_a_log_on_disk() {
     log.checkpoint(2499, Some(1199));
     log.commands(2500..2510, 0);
     let manifest = log.write(&dir);
-    let first = interval(&dir, &manifest, 1199).unwrap().unwrap();
+    let first = interval(&dir, &manifest, 1199, None).unwrap().unwrap();
     assert_eq!(seqs(&first.points), [0, 999, 1199]);
-    let second = interval(&dir, &manifest, 2499).unwrap().unwrap();
+    let second = interval(&dir, &manifest, 2499, None).unwrap().unwrap();
     assert_eq!(seqs(&second.points), [1199, 2199, 2499]);
-    assert!(interval(&dir, &manifest, 2000).unwrap().is_none(), "no checkpoint entry there");
+    assert!(interval(&dir, &manifest, 2000, None).unwrap().is_none(), "no checkpoint entry there");
     let range = entries_of(&dir, &manifest, &second, 1).unwrap();
     assert_eq!(range.first().map(|entry| entry.seq), Some(2200));
     assert_eq!(range.len(), 300);
@@ -111,10 +111,33 @@ fn a_rebuilt_links_interval_is_read_from_the_log() {
     log.commands(1200..2500, 0);
     log.link(2199, Some(1199));
     let manifest = log.write(&dir);
-    let found = interval(&dir, &manifest, 2199).unwrap().expect("the link's interval");
+    let found = interval(&dir, &manifest, 2199, None).unwrap().expect("the link's interval");
     assert_eq!(seqs(&found.points), [1199, 2199]);
     assert_eq!(found.v3.prefix, log.prefix(2199));
-    assert!(interval(&dir, &manifest, 2000).unwrap().is_none(), "no checkpoint and no link there");
+    assert!(interval(&dir, &manifest, 2000, None).unwrap().is_none(), "no checkpoint and no link there");
+}
+
+/// Where the log holds a checkpoint entry an older release signed past the cap and a rebuilt link at the same seq, the
+/// interval read for a challenge is the one whose points root the challenge names.
+#[test]
+fn a_challenges_points_root_picks_the_link_or_the_entry_at_its_seq() {
+    let dir = scratch_dir("availability-range-both");
+    let mut log = Log::default();
+    log.commands(0..1200, 0);
+    log.checkpoint(1199, None);
+    log.commands(1200..2200, 0);
+    log.checkpoint(2199, None);
+    let (.., entry) = log.target(2199, None);
+    log.commands(2200..2500, 0);
+    log.link(2199, Some(1199));
+    let manifest = log.write(&dir);
+    let LogEntry::Link(link) = &log.entries.last().unwrap().1 else { panic!("the link is the last entry") };
+    let linked = link.work.checkpoint.v3.as_ref().unwrap().points;
+    assert_ne!(linked, entry.points, "the entry and the link cover other intervals");
+    let found = interval(&dir, &manifest, 2199, Some(linked)).unwrap().expect("the link's interval");
+    assert_eq!((found.parent.seq, found.v3.points), (1199, linked));
+    let found = interval(&dir, &manifest, 2199, Some(entry.points)).unwrap().expect("the entry's interval");
+    assert_eq!((found.parent.has_checkpoint, found.v3.points), (false, entry.points));
 }
 
 /// The first range a copy lacks counts every checkpoint entry after the parent as a point, a superseded one the vault

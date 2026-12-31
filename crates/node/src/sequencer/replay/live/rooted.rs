@@ -61,7 +61,7 @@ impl LiveReplay {
         self.rooted.link_cap = cap;
         self.rooted.anchors.clear();
         self.rooted.link_wanted.clear();
-        let passed: BTreeSet<u64> = self.rooted.entries.keys().chain(self.rooted.links.keys()).copied().collect();
+        let passed: BTreeSet<u64> = self.anchor_seqs().collect();
         let latest: Vec<u64> = passed.into_iter().rev().take(LINK_ANCHORS).collect();
         for seq in latest.into_iter().rev() {
             self.anchor_link_roots(seq);
@@ -69,14 +69,19 @@ impl LiveReplay {
     }
 
     /// Whether a rebuilt link may stand at `seq` under the store's cap: a whole number of caps after a checkpoint or
-    /// link entry the replica verified, or, over the log's start, one command short of a whole number of caps
+    /// link the replica knows of (`anchor_seqs`), or, over the log's start, one command short of a whole number of caps
     /// (`LinkPlan::boundaries`). With no cap, any seq.
     pub(crate) fn may_hold_link(&self, seq: u64) -> bool {
         let Some(cap) = self.rooted.link_cap else { return true };
-        let after = |anchor: &u64| seq > *anchor && (seq - anchor).is_multiple_of(cap);
-        (seq + 1).is_multiple_of(cap)
-            || self.rooted.entries.keys().take_while(|anchor| **anchor < seq).any(after)
-            || self.rooted.links.keys().take_while(|anchor| **anchor < seq).any(after)
+        let after = |anchor: u64| seq > anchor && (seq - anchor).is_multiple_of(cap);
+        (seq + 1).is_multiple_of(cap) || self.anchor_seqs().any(after)
+    }
+
+    /// The seqs of the checkpoints a rebuild's links may extend: each checkpoint and link entry the replica verified,
+    /// and each checkpoint before the daily snapshot it went on from, as the snapshot carries their roots.
+    fn anchor_seqs(&self) -> impl Iterator<Item = u64> + '_ {
+        let entries = self.rooted.entries.keys().chain(self.rooted.links.keys());
+        entries.chain(self.replay.payout_checkpoints.keys()).copied()
     }
 
     /// Takes `seq`, a checkpoint or link entry's seq, as an anchor a rebuild's links would extend.

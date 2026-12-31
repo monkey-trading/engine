@@ -337,11 +337,12 @@ impl<C: Pin, S: Sending> Responder<C, S> {
             Some(judged) => judged.clone(),
             None => {
                 let log = self.log.clone();
-                let seq = challenge.seq;
-                let interval = tokio::task::spawn_blocking(move || range::interval(&log.dir, &log.manifest, seq))
-                    .await
-                    .context("the walk to the checkpoint's points did not finish")?
-                    .with_context(|| format!("walking the log to the checkpoint at seq {seq}"))?;
+                let (seq, points) = (challenge.seq, Some(key.1));
+                let interval =
+                    tokio::task::spawn_blocking(move || range::interval(&log.dir, &log.manifest, seq, points))
+                        .await
+                        .context("the walk to the checkpoint's points did not finish")?
+                        .with_context(|| format!("walking the log to the checkpoint at seq {seq}"))?;
                 let judged = match interval {
                     Some(interval) if interval.v3.points == key.1 => Ownership::Ours(Box::new(interval)),
                     Some(_) => Ownership::Foreign,

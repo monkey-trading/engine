@@ -96,8 +96,11 @@ pub(crate) fn named_rollback(
 /// Keeps the rollback cutting the log in `dir` back to `to` makes beside it (`cut_rollback`, `mark_rollback`), if
 /// the cut drops a command: called before the cut runs.
 /// Error cases:
+/// - the copy holds `to` only as a rebuilt link (`refuse_link_target`)
 /// - as `cut_rollback` and `mark_rollback`
 pub(crate) fn keep_rollback(dir: &Path, to: &Takeover) -> anyhow::Result<()> {
+    // A cut that cannot run keeps no rollback.
+    super::refuse_link_target(dir, to)?;
     match cut_rollback(dir, to)? {
         Some(rollback) => mark_rollback(dir, rollback),
         None => Ok(()),

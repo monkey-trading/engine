@@ -4042,6 +4042,13 @@ bond is already higher, up to the escrow's cap. Challenges opened together there
   accounting waited for a canonical scan.
 - The trading server serves no account or exit proof at a rebuilt link's root. `engine exit-proof`
   builds one from the log.
+- A new signing key cannot start from a rebuilt link. The outgoing key put no seal on the link's
+  instruction, and a new key's start anchors its log on a checkpoint entry the vault names. The
+  gate signs a checkpoint over the last link at once, so this holds only for a short window.
+- Suppose the operator fails in the seconds between the vault taking the last link and taking the
+  checkpoint over it. A standby's takeover, or a promotion past a strike, then stops under the
+  Critical `takeover_at_rebuilt_link` and cuts nothing, until the outgoing operator posts that
+  checkpoint.
 - The bucket holds checkpoint tails for checkpoint entries only. While the vault's latest checkpoint
   is a rebuilt link that no later checkpoint has followed, `engine exit-proof` and `engine replay`
   cannot read through it from the bucket alone.

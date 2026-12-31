@@ -108,9 +108,9 @@ impl Engine {
         self.oldest_deposit_from(counter.count)
     }
 
-    /// The earliest emission time, in seconds, among the live receipts at deposit ids from `count` up, a receipt with
-    /// no event counting as zero; `None` with none. With an earlier state's count, it bounds what that state left
-    /// uncounted among the receipts this one holds.
+    /// The earliest emission time, in seconds, of the live receipts at deposit ids from `count` up. A receipt with no
+    /// event counts as emitted at zero. `None` when there is no such receipt. Given an earlier state's count, it bounds
+    /// the emission times of the deposits that state left uncounted, among the receipts this state holds.
     pub fn oldest_deposit_from(&self, count: u64) -> Option<u64> {
         let coverage = self.coverage().expect("indexes initialised");
         let references = coverage.by_id.range(count..).flat_map(|(_, held)| held);

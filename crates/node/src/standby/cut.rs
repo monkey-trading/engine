@@ -12,20 +12,17 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 
 use engine_core::types::AccountId;
-use tracing::warn;
+use tracing::{error, warn};
 
 use crate::checkpoints::Takeover;
 use crate::log::{LogEntry, MANIFEST, segment_seq, truncate_to_checkpoint};
 
-/// Truncates the copy in `dir` after the checkpoint `to` names, behind the marker. A checkpoint the copy holds only as
-/// a rebuilt link is cut to as a promotion's seal is (`cut_to_seal`): after the command at its seq, which a repeat
-/// finds again once the link, which stands after later commands, is gone.
+/// Truncates the copy in `dir` after the checkpoint `to` names, behind the marker.
 /// Error cases:
-/// - the copy cannot be listed, the marker cannot be written, synced or removed, or the truncation fails
+/// - the copy holds `to` only as a rebuilt link (`refuse_link_target`)
+/// - the marker cannot be written, synced or removed, or the truncation fails
 pub(crate) fn cut_marked(dir: &Path, to: &Takeover) -> anyhow::Result<()> {
-    if crate::log::truncate::only_link_at(dir, to.seq, &to.root)? {
-        return cut_to_seal(dir, to.seq);
-    }
+    refuse_link_target(dir, to)?;
     // Published whole, or not at all: a marker a crash cut short would block every open.
     let staged = dir.join("takeover.json.staging");
     std::fs::write(&staged, serde_json::to_string(to).context("encoding the takeover marker")?)
@@ -38,9 +35,33 @@ pub(crate) fn cut_marked(dir: &Path, to: &Takeover) -> anyhow::Result<()> {
     unmark(dir)
 }
 
+/// Refuses a cut of the copy in `dir` back to `to`, a takeover's or a struck promotion's, when the copy holds that
+/// checkpoint only as a rebuilt link, under Critical `takeover_at_rebuilt_link`, cutting nothing. A new key cannot go on
+/// from a link: its outgoing key's run ends at the link's command with no `pq` seal there, and the start's journal
+/// frontier anchors only on a checkpoint entry the vault names. This happens only when the operator failed between the
+/// vault taking the last rebuilt link and the checkpoint over it.
+/// Error cases:
+/// - the copy cannot be listed, or holds `to` only as a link
+pub(crate) fn refuse_link_target(dir: &Path, to: &Takeover) -> anyhow::Result<()> {
+    if !crate::log::truncate::only_link_at(dir, to.seq, &to.root)? {
+        return Ok(());
+    }
+    error!(
+        alert = "takeover_at_rebuilt_link",
+        seq = to.seq,
+        "the vault's checkpoint at seq {} is a rebuilt interval link, and the copy in {} holds no checkpoint entry \
+         after it that the vault took: a new key cannot go on from a link, so nothing is cut and this start stops; \
+         restart the outgoing operator if it can still run, so it posts the checkpoint over the link, and start again \
+         once the vault holds it",
+        to.seq,
+        dir.display()
+    );
+    anyhow::bail!("the vault's checkpoint at seq {} is a rebuilt link, which a new key cannot go on from", to.seq)
+}
+
 /// Truncates the copy in `dir` before its first command after the one at `seq`, the last its predecessor's `pq` seal
 /// names with no command between them, behind a marker of its own: a promotion goes on from there, so every run end in
-/// the log stays sealed. A cut to a rebuilt link at `seq` runs here too (`cut_marked`).
+/// the log stays sealed.
 /// Error cases:
 /// - the marker cannot be written, synced or removed, or the truncation fails
 pub(crate) fn cut_to_seal(dir: &Path, seq: u64) -> anyhow::Result<()> {

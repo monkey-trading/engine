@@ -165,7 +165,7 @@ impl OwnLog {
         log.checkpoint(2499, Some(1199));
         log.commands(2500..2510, 0);
         let manifest = log.write(&dir);
-        let interval = interval(&dir, &manifest, 2499).unwrap().unwrap();
+        let interval = interval(&dir, &manifest, 2499, None).unwrap().unwrap();
         Self { dir, manifest, interval }
     }
 

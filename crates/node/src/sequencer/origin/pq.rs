@@ -254,6 +254,16 @@ impl Cover {
         self.expected.contains_key(signer).then(|| self.key(signer).cloned()).flatten()
     }
 
+    /// The id of the ML-DSA key the replay holds `signer`'s seals to: the identity it was given for `signer`, whether a
+    /// key or only its id, or else the key a seal adopted; `None` with neither.
+    pub(crate) fn key_id(&self, signer: &AccountId) -> Option<[u8; 32]> {
+        match self.expected.get(signer) {
+            Some(Expected::Key(key) | Expected::Own(key)) => Some(key.key_id()),
+            Some(Expected::KeyId(id)) => Some(*id),
+            None => self.keys.get(signer).map(PqPublicKey::key_id),
+        }
+    }
+
     /// Takes a command at `seq`, sealed by `sealer` in `domain`, whose seal link is `link` and stamp `ts`, ending the
     /// open run first when the command is another signer's or has no seal.
     /// Error cases:

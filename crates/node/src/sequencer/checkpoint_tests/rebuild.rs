@@ -111,56 +111,36 @@ fn a_restart_takes_the_logged_links_back_as_outstanding_checkpoints() {
     assert_eq!(seq.gate.as_ref().unwrap().parent.seq, next.seq, "the chain goes on from the checkpoint over them");
 }
 
-/// A takeover's cut to a checkpoint the vault holds as a rebuilt link keeps the log through the link's command and
-/// drops the links, which the log holds after later commands. A repeat, as after a crash, finds the same end, and a
-/// start on the cut log goes on from the link as the vault's checkpoint the log lacks.
+/// A takeover's cut to a checkpoint the copy holds only as a rebuilt link is refused under Critical
+/// `takeover_at_rebuilt_link`, and neither the log nor a rollback record beside it changes. A cut to the checkpoint
+/// entry over the last link, which the gate signs at once, goes ahead.
 #[test]
-fn a_cut_to_a_link_keeps_its_command_and_a_start_goes_on_from_it() {
+fn a_cut_to_a_link_is_refused_and_changes_nothing() {
     let mut node = capped(Node::new("interval-links-cut"));
     withhold(&mut node, 2 * CAP + 2, CAP);
     let links = rebuilt(&mut node);
     node.seq.sequence(Command::Tick).unwrap().unwrap();
     node.seq.checkpoint().unwrap();
+    let over = node.queued.try_recv().expect("a checkpoint over the last link").checkpoint;
+    node.seq.sequence(Command::Tick).unwrap().unwrap();
     node.seq.flush().unwrap();
     let last = links.last().unwrap().checkpoint.clone();
-    let Node { seq, dir, clock, .. } = node;
+    let Node { seq, dir, .. } = node;
     drop(seq);
 
-    let to =
-        crate::checkpoints::Takeover { seq: last.seq, root: last.root.clone(), signer: last.signer.parse().unwrap() };
-    crate::standby::cut_marked(&dir, &to).unwrap();
-    let ends = |dir: &std::path::Path| {
-        let entries = log_entries(dir);
-        let commands = entries.iter().filter_map(|entry| match entry {
-            LogEntry::Command(command) => Some(command.sequenced.seq),
-            _ => None,
-        });
-        (commands.max(), entries.iter().any(|entry| matches!(entry, LogEntry::Link(_))))
+    let (_guard, mut alerts) = crate::test_support::capture_alerts();
+    let before = log_entries(&dir);
+    let to = |checkpoint: &crate::log::Checkpoint| crate::checkpoints::Takeover {
+        seq: checkpoint.seq,
+        root: checkpoint.root.clone(),
+        signer: checkpoint.signer.parse().unwrap(),
     };
-    assert_eq!(
-        ends(&dir),
-        (Some(last.seq), false),
-        "the log ends at the link's command, the links logged after it gone"
-    );
-    crate::standby::cut_to_seal(&dir, last.seq).unwrap();
-    assert_eq!(ends(&dir), (Some(last.seq), false), "a repeat finds the same end");
-
-    let parent = CheckpointParent { has_checkpoint: true, seq: last.seq, root: last.root.parse().unwrap() };
-    let (sink, _queued) = mpsc::channel(64);
-    let cfg = SequencerConfig {
-        checkpoint_parent: parent,
-        checkpoint_max_interval: Some(CAP),
-        checkpoint_every: u64::MAX,
-        ..config(&dir, &clock, sink, Registry::default(), None)
-    };
-    let key = Arc::new(EnclaveKey::test_key());
-    let domain = crate::log::CheckpointDomain { chain_id: cfg.chain_id, vault: cfg.vault };
-    let signer = Some(AccountId(key.address()));
-    let log = Sequencer::read_log_for_recovery(&dir, Some(domain), signer, Some(parent), |_| {}).unwrap();
-    let (withdrawals, _signed) = mpsc::unbounded_channel();
-    let mut seq = Sequencer::recover_from(log, cfg, key, broadcast::channel(16).0, withdrawals).unwrap();
-    seq.trust(sample_around(clock.as_ref())).unwrap();
-    assert_eq!(seq.gate.as_ref().unwrap().parent, parent, "the chain goes on from the link");
+    assert!(crate::standby::keep_rollback(&dir, &to(&last)).is_err(), "no rollback is kept for a cut to a link");
+    assert!(crate::standby::cut_marked(&dir, &to(&last)).is_err(), "the cut to a link is refused");
+    assert_eq!(alerts.try_recv().expect("an alert")["alert"], "takeover_at_rebuilt_link");
+    assert_eq!(log_entries(&dir), before, "the log is as it was");
+    assert!(!dir.join("rollback.json").exists() && !dir.join("takeover.json").exists());
+    crate::standby::cut_marked(&dir, &to(&over)).expect("a cut to the checkpoint over the last link");
 }
 
 /// The archive's check that the copy holds the vault's finalized checkpoint finds one the copy holds only as a link:
