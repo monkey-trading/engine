@@ -36,7 +36,7 @@ fn a_damaged_line_is_dropped_and_a_strike_long_past_is_forgotten() {
     let dir = scratch_dir("binary-terms-forget");
     let terms = BinaryTerms::open(&dir, WEEK, &KEY);
     terms.fold(1, &[listed(7, 100)]);
-    terms.fold(2, &[Event::BinaryListed(BinaryListed { expiry_ms: 3 * WEEK, market: 8, ..unlisted(100) })]);
+    terms.fold(2, &[Event::BinaryListed(BinaryListed { expiry_ms: 5 * WEEK, market: 8, ..unlisted(100) })]);
     drop(terms);
     let mut text = std::fs::read_to_string(dir.join(FILE)).unwrap();
     text.push_str("{not json\n");
@@ -48,6 +48,33 @@ fn a_damaged_line_is_dropped_and_a_strike_long_past_is_forgotten() {
     assert_eq!(again.through(), Some(2));
     let rewritten = BinaryTerms::open(&dir, WEEK, &KEY);
     assert!(rewritten.get(7).is_none() && rewritten.get(8).is_some(), "the file was rewritten without it");
+}
+
+#[test]
+fn a_strike_is_kept_for_the_retention_and_the_longest_listing_lead() {
+    let dir = scratch_dir("binary-terms-lead");
+    let terms = BinaryTerms::open(&dir, WEEK, &KEY);
+    // Strike 7's rows stay within the retention until a week after its expiry. A weekly listed then expires at most
+    // the lead after that.
+    terms.fold(1, &[listed(7, 100)]);
+    let newest = 1_000 + WEEK + LISTED_AHEAD_MS;
+    terms.fold(2, &[Event::BinaryListed(BinaryListed { expiry_ms: newest, market: 8, ..unlisted(100) })]);
+    drop(terms);
+    let again = BinaryTerms::open(&dir, WEEK, &KEY);
+    assert!(again.get(7).is_some(), "its rows are still within the retention");
+    again.fold(3, &[Event::BinaryListed(BinaryListed { expiry_ms: newest + 1, market: 9, ..unlisted(100) })]);
+    drop(again);
+    let later = BinaryTerms::open(&dir, WEEK, &KEY);
+    assert!(later.get(7).is_none(), "expired a millisecond more than the retention and the lead before the newest");
+    assert!(later.get(8).is_some() && later.get(9).is_some());
+}
+
+#[test]
+fn the_lead_covers_a_week_and_the_longest_cut_off_an_expiry_takes() {
+    let longest = BinaryExpiry { cutoff_ms: LISTED_AHEAD_MS - WEEK - 1, ..expiry() };
+    assert_eq!(longest.validate(), Ok(()));
+    let past = BinaryExpiry { cutoff_ms: LISTED_AHEAD_MS - WEEK, ..expiry() };
+    assert!(past.validate().is_err(), "no cut-off reaches past the lead");
 }
 
 #[test]
@@ -158,7 +185,7 @@ fn expiry() -> BinaryExpiry {
         cutoff_ms: 1,
         rung_spacing_sd_bps: 1,
         strike_steps_tenths: Vec::new(),
-        strike_step_whole_multiple_of_daily: false,
+        strike_step_whole_multiple_of_daily: true,
         ladder_half_length_sd_bps: 1,
         base_spread_bps: 1,
         max_spread_bps: 1,
