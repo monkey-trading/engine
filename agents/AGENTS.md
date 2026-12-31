@@ -3119,16 +3119,17 @@ an index: load only the rule whose hint matches the current action.
   with `image/watcher/Dockerfile`, `crates/node/src/watch/short.rs` and the figures in the watcher runbook.
   `guest/image/Dockerfile`, `scripts/build-prover-image.sh` and `engine-guest prove`.
 - **site/** — the documentation site for traders and integrators, built with Astro and Starlight. Its pages are
-  Markdown under `src/content/docs/` in three sections: Introduction, How it works (for traders) and How it is
-  built. A topic page runs 200 to 500 words on one topic and links `docs/` for depth. Where a page, `docs/` and the
-  code disagree, the code wins. A pull request that changes a rule or a figure also changes the site pages that
-  state it. The pages name price sources only through the generated price sources table. `scripts/generate.mjs` writes
-  the launch values page, including its price sources table, from `config/production-genesis.toml` on every
-  build. The other pages state their figures in prose and tables, so a reviewer checks them against the genesis and the code.
-  `scripts/check.mjs` holds each page to a title, a description and its word range. A page starts with front
-  matter, so it cannot carry the prose check's marker. CI's `docs-site` job therefore passes each page's path to
-  `scripts/check-prose.py`. The pages follow the readme-writing skill. The dependencies are pinned in
-  `package-lock.json`, and the Node version is pinned in `.node-version`. Nothing deploys the site.
+  Markdown under `src/content/docs/` in four sections: Introduction, How it works (for traders), How it is built
+  and the Developer reference, which holds the API pages. A topic page runs 200 to 500 words on one topic and links
+  `docs/` for depth. Where a page, `docs/` and the code disagree, the code wins. A pull request that changes a rule
+  or a figure also changes the site pages that state it. The pages name price sources only through the generated
+  price sources table. `scripts/generate.mjs` writes the launch values page, including its price sources table,
+  from `config/production-genesis.toml` on every build. The other pages state their figures in prose and tables, so
+  a reviewer checks them against the genesis and the code. `scripts/check.mjs` holds each page to a title, a
+  description and its word range. A page starts with front matter, so it cannot carry the prose check's marker.
+  CI's `docs-site` job therefore passes each page's path to `scripts/check-prose.py`. The pages follow the
+  readme-writing skill. The dependencies are pinned in `package-lock.json`, and the Node version is pinned in
+  `.node-version`. Nothing deploys the site.
 - **SECURITY.md** — the security policy: the private reporting channels, response times,
   containment, coordinated disclosure, safe harbour, the scope table, the findings that matter
   most, the operator-key rule, out of scope, what counts as a new finding, supported versions and
