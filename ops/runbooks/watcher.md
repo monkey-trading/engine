@@ -794,12 +794,15 @@ The second check makes a false challenge less likely, but it cannot make a chall
     still judges it;
   - the watcher's checked copy still holds the quote, under the same asset class;
   - the latest block still holds that rule set and checkpoint.
-- The watcher checks these conditions in that order. While the checked copy cannot say whether it
-  holds the quote, the challenge waits. The watcher then neither sends it again nor reads the latest
-  block for it, so a new rule set or checkpoint there is found only once the copy can say.
-- When a condition fails, the watcher sends a transfer of nothing to the challenger at that nonce,
-  in place of the challenge. Until the chain uses the nonce, either transaction can land. A
-  challenge that lands first stands, and the watcher counts it as sent.
+- The watcher checks these conditions in that order. While the checked copy cannot yet say whether
+  it holds the quote under the same asset class, the challenge waits. The watcher then neither sends
+  it again nor reads the latest block for it.
+- During that wait, the watcher still finds a changed checkpoint at the next poll. It can miss a new
+  rule set, but only within the ten minutes that it waits for a sent challenge to show on chain.
+- When a condition fails, the watcher sends a transfer of nothing to the challenger at the
+  challenge's nonce, while the challenger's balance pays for it. Otherwise it sends nothing in the
+  challenge's place, and the challenge can still land. Until the chain uses the nonce, either
+  transaction can land. A challenge that lands first stands.
 - A reorganisation of the chain can undo a transaction after the watcher has let it go. The chain
   then waits for a nonce below the waiting transactions, which nothing would send. Once such a gap
   has stood for 30 seconds, the watcher fills each missing nonce with a transfer of nothing to the

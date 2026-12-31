@@ -1494,8 +1494,8 @@ an index: load only the rule whose hint matches the current action.
   as after a reorganisation undid one let go, filled with transfers of nothing (`Nonces::gap`); a challenge sent again
   only while its suspect would be challenged now, untaken, paged, covered by and judged under the checkpoint and rule
   set it names, the checked copy holding its quote under its class (`Checker::copy_says`, waiting while the copy
-  cannot say) and the latest block holding both, else a transfer of nothing sent at its nonce, either of
-  them landing until the chain uses it; one past its fee cap
+  cannot say) and the latest block holding both, else a transfer of nothing sent at its nonce while the
+  balance pays, either of them landing until the chain uses it; one past its fee cap
   signed again an eighth higher while the balance pays (`checker/held.rs`); every provider's refusal of a kept
   challenge whose quote is untaken paging the refusal, another's logged, and a hold past ten minutes Warning
   `watch_quote_challenger_held`, and none while another challenge
