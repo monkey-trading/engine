@@ -9,6 +9,7 @@ use std::time::Duration;
 use alloy::primitives::{Address, U256, address};
 
 use crate::watch::WatchConfig;
+use crate::watch::quotes::QuotesSection;
 use crate::watch::short::{check, resolve};
 
 /// Mints each test's own scratch directory, since the tests run side by side.
@@ -22,6 +23,8 @@ const LOG_HEADS: Address = address!("7777777777777777777777777777777777777777");
 const INPUT_PROOF: Address = address!("6666666666666666666666666666666666666666");
 const AVAILABILITY: Address = address!("5555555555555555555555555555555555555555");
 const FAULT_PROOF: Address = address!("8888888888888888888888888888888888888888");
+/// The `PriceVote` contract that a config written in full specifies in its `[quotes]` section.
+const PRICE_VOTE: Address = address!("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
 /// The `ReplayDispute` game that a config written in full specifies in its `[dispute]` section.
 const REPLAY_DISPUTE: Address = address!("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
 /// Anvil's first published test key (`config/test-keys.toml`) and its address.
@@ -277,6 +280,36 @@ fn the_check_names_a_full_configs_replay_dispute_account() {
             assert!(printed.lines().any(|printed| printed == line), "no line {line:?} in\n{printed}");
         }
     }
+}
+
+#[test]
+fn the_check_names_a_full_configs_quote_challenger_and_keeps_its_account_apart() {
+    let release = Release::new();
+    release.write("production.toml", &node_config(VAULT, "a.example", &contracts(true)));
+    let prove_key = release.write("watcher.key", TEST_KEY);
+    let quotes_key = release.write("quotes.key", SECOND_TEST_KEY);
+    let prove = format!("{PROVIDERS_AND_ALERTS}\n[prove]\nkey_file = \"{}\"\n", prove_key.display());
+    let mut cfg = release.resolve(&prove).unwrap();
+    let env = |var: &str| (var == "WATCH_CRITICAL_URL").then(|| "https://hooks.example/critical".to_owned());
+    // A `[quotes]` section from its TOML, with a challenger that sends from the key file `key`, or with none.
+    let quotes = |key: Option<&Path>| {
+        let challenger = key.map(|key| format!("[challenger]\nkey_file = \"{}\"\n", key.display()));
+        let text = format!("price_vote = \"{PRICE_VOTE}\"\nnode_config = \"node.toml\"\n[sources]\n");
+        Some(toml::from_str::<QuotesSection>(&(text + &challenger.unwrap_or_default())).unwrap())
+    };
+    let line = |cfg: &WatchConfig| {
+        let printed = check(cfg, false, env).expect("the check passes");
+        printed.lines().find(|line| line.starts_with("quote checks: ")).expect("a quote checks line").to_owned()
+    };
+    assert_eq!(line(&cfg), "quote checks: off");
+    cfg.quotes = quotes(None);
+    assert_eq!(line(&cfg), format!("quote checks: on PriceVote {PRICE_VOTE}, not challenging"));
+    cfg.quotes = quotes(Some(&quotes_key));
+    assert_eq!(line(&cfg), format!("quote checks: on PriceVote {PRICE_VOTE}, challenging from {SECOND_TEST_ACCOUNT}"));
+    // The quote challenger may not send from the account that proves.
+    cfg.quotes = quotes(Some(&prove_key));
+    let shared = check(&cfg, false, env).unwrap_err();
+    assert!(format!("{shared:#}").contains("[quotes.challenger] names the account [prove] sends from"), "{shared:#}");
 }
 
 // ── Helpers ──

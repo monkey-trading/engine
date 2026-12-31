@@ -133,17 +133,20 @@ pub(crate) async fn broadcast(chain: &impl AvailabilityChain, sent: &Sent, wait:
     }
 }
 
-/// Whether the accounts `cfg`'s senders send from, its proofs' (`[prove]`), its availability challenges'
-/// (`[availability.challenger]`) and its replay disputes' (`[dispute]`), are each apart from the others: two senders at
-/// one account would take each other's nonces. Read from the key files before anything else the start reads.
+/// Checks that each account that one of `cfg`'s senders sends from is apart from the others. The senders are the
+/// proofs (`[prove]`), the availability challenges (`[availability.challenger]`), the replay disputes (`[dispute]`)
+/// and the quote challenges (`[quotes.challenger]`). Two senders at one account would take each other's nonces. The
+/// start reads the key files for this check before it reads anything else.
 /// Error cases:
 /// - a key file cannot be read or holds no key, or two hold one account's key
 pub(crate) fn apart(cfg: &WatchConfig) -> anyhow::Result<()> {
     let challenger = cfg.availability.as_ref().and_then(|section| section.challenger.as_ref());
+    let quotes = cfg.quotes.as_ref().and_then(|section| section.challenger.as_ref());
     let senders = [
         ("[prove]", cfg.prove.as_ref().map(|prove| &prove.key_file)),
         ("[availability.challenger]", challenger.map(|challenger| &challenger.key_file)),
         ("[dispute]", cfg.dispute.as_ref().map(|dispute| &dispute.key_file)),
+        ("[quotes.challenger]", quotes.map(|challenger| &challenger.key_file)),
     ];
     let mut accounts: Vec<(&str, Address)> = Vec::new();
     for (section, key_file) in senders {

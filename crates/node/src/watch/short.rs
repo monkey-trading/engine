@@ -319,8 +319,8 @@ fn vault_of(released: &Released) -> anyhow::Result<(u64, Address)> {
 /// environment variables.
 /// Error cases:
 /// - a route's variable holds no valid webhook URL, or no Critical route is set without `allow_mock`
-/// - a key file of `[prove]`, the challenger or `[dispute]` holds no key, or two hold one account's key
-///   (`availability::apart`)
+/// - a key file of `[prove]`, the challenger, `[dispute]` or `[quotes.challenger]` holds no key, or two hold one
+///   account's key (`availability::apart`)
 pub(super) fn check(
     cfg: &WatchConfig,
     allow_mock: bool,
@@ -363,6 +363,17 @@ pub(super) fn check(
         }
         None => "off".to_owned(),
     };
+    let quoting = match &cfg.quotes {
+        Some(quotes) => match &quotes.challenger {
+            Some(challenger) => {
+                let account =
+                    Account::load(&challenger.key_file, cfg.custody.chain_id).context("quotes.challenger.key_file")?;
+                format!("on PriceVote {}, challenging from {}", quotes.price_vote, account.address)
+            }
+            None => format!("on PriceVote {}, not challenging", quotes.price_vote),
+        },
+        None => "off".to_owned(),
+    };
     Ok([
         format!("chain {}, vault {}", cfg.custody.chain_id, cfg.custody.vault),
         format!("operators: {}", cfg.follow.operators.join(", ")),
@@ -374,6 +385,7 @@ pub(super) fn check(
         format!("proving: {proving}"),
         format!("availability challenges: {challenging}"),
         format!("replay disputes: {disputing}"),
+        format!("quote checks: {quoting}"),
         alerts,
         format!("data: {}", cfg.data_dir.display()),
     ]
