@@ -50,7 +50,7 @@ async fn a_refused_relisting_lists_its_market_afresh_so_the_live_contract_is_exp
     });
     let since = now_ms();
     tokio::time::sleep(TIMEOUT * 4).await;
-    // The window is the last whole second of the four silence windows, which has passed by now. The record stores a
+    // The window is the last whole second of the four silence windows, which has already passed. The record stores a
     // repeated mid once a second.
     let window = Millis::try_from(TIMEOUT.as_millis()).unwrap();
     let last = Window { from: since + 4 * window - 1_100, to: since + 4 * window - 50 };
@@ -103,7 +103,7 @@ async fn a_refused_relisting_that_opens_its_market_has_the_books_of_the_hours_it
     assert!(recorder.running());
 }
 
-/// A relisting that the engine accepts, but that keeps the market on its contract while the next contract has rolled
+/// A relisting that the engine accepts, but that leaves the market on its contract while the next contract has rolled
 /// in, has the market listed afresh on that next contract. The engine, with no gap measured between the two contracts,
 /// would never roll by itself.
 #[tokio::test]

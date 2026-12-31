@@ -1,9 +1,9 @@
 //! The challenger's stored transactions, in `nonces.json`.
 //!
-//! The quote check's challenger signs three kinds of transaction: a challenge, a bond's approval, and a transfer of
-//! nothing that replaces one of those. Each signed transaction is saved to `nonces.json` before it is stored in memory
-//! or sent. A restart therefore never loses a nonce that a transaction may hold. Any failed save of the file stops the
-//! watcher (`Unsaved`).
+//! The quote check's challenger signs three kinds of transaction. They are a challenge, a bond's approval, and a
+//! transfer of nothing that replaces one of those. Each signed transaction is saved to `nonces.json` before it is
+//! stored in memory or sent. A restart therefore never loses a nonce that a transaction may hold. Any failed save of
+//! the file stops the watcher (`Unsaved`).
 //!
 //! # How transactions are released
 //!

@@ -294,8 +294,8 @@ impl VenueFeed {
     /// count at that one, or is before that of a book the connection already read for the symbol.
     /// Nor is it raised when its market was not open throughout from its own stamp to that one: a
     /// book from a closure is not carried past it. A feed that sends every symbol (`Held::send_held`)
-    /// does carry such a book past the closure, in the same way as `redate_books` re-dates its books,
-    /// because its engine's hours say nothing of the market's.
+    /// does carry such a book past the closure, because its engine's hours say nothing of the
+    /// market's. `redate_books` re-dates that feed's books in the same way.
     fn after_given(&self, symbol: &str, quote: SourceQuote) -> SourceQuote {
         let market = self.instruments[symbol].market;
         let behind = |given: Millis| {

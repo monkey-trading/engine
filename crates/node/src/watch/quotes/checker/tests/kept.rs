@@ -4,7 +4,8 @@
 //! - that a transaction that holds the others back is replaced by a transfer of nothing once its challenge does not
 //!   stand;
 //! - that such a transaction is signed again at higher fees once the chain's gas price passes its fee cap, while the
-//!   balance pays, with its call, rule set and bond unchanged;
+//!   balance pays;
+//! - that a transaction signed again has the same call, and so the same rule set and bond;
 //! - that a send that every provider rejects is paged, and so is a hold that lasts;
 //! - that a challenge whose broadcast went unanswered is counted once a search finds one that the watcher opened;
 //! - that a stored challenge is sent again only while its quote would be challenged at that time, and waits while the

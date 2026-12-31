@@ -67,8 +67,8 @@ impl Checker {
     ///
     /// - `None` for a suspect whose history puts it outside, which goes on;
     /// - `Some(Ok(Fate::Keep))` while its history is unread, unpublished or in flight;
-    /// - the fate that a finished read or an immediate judgement gives. A failed read gives an error, which keeps the
-    ///   suspect.
+    /// - the fate that a finished read or an immediate judgement gives. A failed read gives an error, which leaves the
+    ///   suspect stored.
     pub(super) async fn histories(
         &mut self,
         suspects: &mut [Suspect],

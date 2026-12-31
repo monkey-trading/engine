@@ -1,6 +1,6 @@
 //! The quotes that the watcher cannot check, counted within limits whatever markets and sources the log names.
 //!
-//! The log may name any market and any source. This module keeps the counts, the alert `watch_source_unchecked` and the
+//! The log may name any market and any source. This module holds the counts, the alert `watch_source_unchecked` and the
 //! stored file within limits all the same.
 //!
 //! # Entries

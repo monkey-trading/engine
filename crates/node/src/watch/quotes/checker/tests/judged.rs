@@ -1,8 +1,9 @@
 //! Tests of the checkpoints in which a suspect is covered and challenged. They check:
 //!
 //! - that only the checkpoints that the judge agreed, at the root and prefix that the store holds, cover a suspect;
-//! - that such a checkpoint is stored across a restart, from the poll at which the judge agrees it, until the store
-//!   shows it past its window and no stored suspect needs it, or until a day has passed;
+//! - that such a checkpoint is stored across a restart, from the poll at which the judge agrees it;
+//! - that it stays stored until the store shows it past its window and no stored suspect needs it, or until a day has
+//!   passed;
 //! - that such a checkpoint is let go once the judge finds it to differ;
 //! - that any checkpoint that the store holds over a suspect, agreed, differing or not judged yet, lets the suspect go
 //!   once it is past its window.

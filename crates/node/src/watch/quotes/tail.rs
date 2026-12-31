@@ -111,7 +111,7 @@ impl Tail {
     /// The first read of a copy starts at its last segment, and takes quotes only from the end it found then. That is
     /// the case at the watcher's start, and for a copy checked afresh. A copy that does not hold the place where the
     /// read stopped, such as one cut back, is read again in the same way. The quotes that waited for a scan of a copy
-    /// that is no longer read are let go with no class.
+    /// that the read has left are let go with no class.
     ///
     /// A copy with no mark is not read. A read of a copy whose mark changed during the read takes nothing.
     /// Error cases:

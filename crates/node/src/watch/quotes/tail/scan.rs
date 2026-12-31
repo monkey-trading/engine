@@ -5,7 +5,7 @@
 //! that those listings set. The scan parses only the lines that hold a listing's marker.
 //!
 //! The scan reports once, through a channel that the next read looks at. A scan whose copy the watcher replaced during
-//! the scan reports nothing. A scan that the read no longer wants stops at its next line.
+//! the scan reports nothing. A scan that the read drops stops at its next line.
 //!
 //! The scan takes no quotes. The read in `tail` takes them.
 
@@ -98,7 +98,7 @@ impl Scan {
 }
 
 impl Drop for Scan {
-    /// Stops the scan, which the read no longer wants.
+    /// Stops the scan, which the read has dropped.
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
     }

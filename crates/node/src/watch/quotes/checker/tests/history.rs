@@ -346,8 +346,8 @@ async fn a_check_kept_under_a_rule_set_since_replaced_is_made_again_though_the_q
     let fake = Fake::holding(&[]);
     *fake.rules.lock().unwrap() = (2, 50);
     poll(&mut checker, &fake, &[]).await;
-    // Rule set 3 keeps crypto's tolerance, and the copy is checked again. The first check, made again under rule set
-    // 3, lets the quote go before the published trades at 100 could put it outside.
+    // Rule set 3 leaves crypto's tolerance as it was, and the copy is checked again. The first check, made again under
+    // rule set 3, lets the quote go before the published trades at 100 could put it outside.
     *fake.rules.lock().unwrap() = (3, 50);
     mark_checked(&dir.join("copy"));
     poll_read(&mut checker, &fake).await;

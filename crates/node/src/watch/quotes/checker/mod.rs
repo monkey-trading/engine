@@ -15,7 +15,7 @@
 //!
 //! # What the checker stores
 //!
-//! - `quotes.json` stores what the check keeps between runs (`state`). The checker saves the file once the first check
+//! - `quotes.json` stores the check's state between runs (`state`). The checker saves the file once the first check
 //!   has found the poll's suspects, and before it reads anything of the chain.
 //! - `nonces.json` stores the challenger's transactions that may hold a nonce (`nonces`). The checker sees to them at
 //!   each poll (`held`).

@@ -14,8 +14,8 @@
 //!
 //! - before the suspect is first paged;
 //! - before every challenge;
-//! - before any check ends the suspect (`decided`). The check waits, and the suspect is kept, while the copy cannot
-//!   say.
+//! - before any check ends the suspect (`decided`). The check waits, and the suspect stays stored, while the copy
+//!   cannot say.
 //!
 //! A suspect whose market the copy gives another class is judged again under that class.
 //!
@@ -108,7 +108,7 @@ impl Checker {
     /// end, for the reason `how`. The class that the current copy gives its market at its seq decides the fate:
     ///
     /// - Where the copy gives the suspect's class, the suspect ends for `how`.
-    /// - Where the copy gives another class, the suspect is judged again under that class, and is kept.
+    /// - Where the copy gives another class, the suspect is judged again under that class, and stays stored.
     /// - Where the copy holds no such quote, or gives no class, the suspect ends for the reason that the copy gives.
     ///
     /// While the class cannot be read, the check is stored in the suspect's progress with the rule set it was made

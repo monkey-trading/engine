@@ -40,8 +40,8 @@ pub(super) struct Fake {
     pub(super) ended: Mutex<BTreeMap<u64, (B256, u8)>>,
     pub(super) ids: Mutex<u64>,
     /// Whether no receipt reads. `reverts` says whether each challenge sent is mined and reverts. `refused_on_landing`
-    /// holds the challenges that the vote rejected as they landed, because they named a rule set that was not current
-    /// or a maximum bond below the vote's bond (`RulesChanged`, `BondAboveMax`).
+    /// holds the challenges that the vote rejected as they landed (`RulesChanged`, `BondAboveMax`). Each named a rule
+    /// set that was not current, or a maximum bond below the vote's bond.
     pub(super) receipts_fail: Mutex<bool>,
     pub(super) reverts: Mutex<bool>,
     pub(super) refused_on_landing: Mutex<BTreeSet<B256>>,
