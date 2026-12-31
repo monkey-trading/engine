@@ -1646,9 +1646,11 @@ Each `cast call` prints an address.
 
    ```shell
    BOND=$(cast call $ESCROW 'bondOf(uint8)(uint256)' 1 --json --rpc-url $RPC | jq -r '.[0]')
+   RULES=$(cast call $PRICE_VOTE 'rulesVersion()(uint256)' --json --rpc-url $RPC | jq -r '.[0]')
    cast send $USDC 'approve(address,uint256)' $PRICE_VOTE $BOND --rpc-url $RPC --account <account>
-   cast send $PRICE_VOTE 'challenge(uint64,(uint64,uint32,string,string,uint64,string))' \
-     <checkpoint> '(<seq>,<market>,"<source>","<mid>",<ts>,"<contract>")' --rpc-url $RPC --account <account>
+   cast send $PRICE_VOTE 'challenge(uint64,(uint64,uint32,string,string,uint64,string),uint256,uint256)' \
+     <checkpoint> '(<seq>,<market>,"<source>","<mid>",<ts>,"<contract>")' $RULES $BOND \
+     --rpc-url $RPC --account <account>
    ```
 
    `<checkpoint>` is the covering checkpoint's `seq` from step 2. The quote's fields are the ones
@@ -1657,6 +1659,11 @@ Each `cast call` prints an address.
 
    Each `cast send` prints a receipt whose `status` is `1 (success)`. If the challenge reverts with
    `AlreadyChallenged` or `AlreadyDecided`, the quote has been challenged already.
+
+   If it reverts with `RulesChanged` or `BondAboveMax`, the rule set or the bond changed after you
+   read it. The watcher judges the quote again under the current rule set at its next poll. Read
+   both again and send the challenge again only while `watch_quote_false` still names the quote's
+   market and source.
 
    **Changes the live system.** These are transactions, and the owner must approve them.
 4. Tell the operator. Check the trading server's feeds for the source, as
