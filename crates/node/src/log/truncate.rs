@@ -1,6 +1,8 @@
 //! Takeover truncation of a standby's log copy: dropping everything after the checkpoint a
 //! promotion resumes from, which the outgoing operator published but the vault never accepted, and
-//! the read of the log's last checkpoint a start decides that cut by.
+//! the read of the log's last checkpoint a start decides that cut by. A cut to a rebuilt link ends
+//! the copy at the link's command and writes back after it the links it drops at or before that
+//! command (`truncate_to_link`).
 //!
 //! The surgery is ordered so any crash leaves a state `SegmentedLog::open` accepts and the next
 //! start can resume: the manifest is rewritten first (dropping the listings that would reference
@@ -195,35 +197,87 @@ pub(crate) fn truncate_to_checkpoint(dir: &Path, seq: u64, root: &str) -> anyhow
     cut_after(dir, &files, index, end)
 }
 
-/// Whether the log in `dir` holds a rebuilt link at `seq` with `root`. The checkpoint the vault holds at that seq is
-/// then the link, even beside a checkpoint entry there with the same root. Such an entry is one the vault refused for
-/// good: one an older release signed past the cap, or one an outgoing key logged and never posted before a promoted
-/// key rebuilt the link. A last line a crash cut short, which has no newline, counts for nothing.
+/// The lines of the rebuilt links a cut back to the one at `seq` with `root` keeps in the log in `dir`, as their writer
+/// wrote them, without their line breaks; `None` when the log holds no link there. The gate logs links after the
+/// commands since their seqs, so the cut keeps every link it would drop at or before `seq`, but for one at `seq` with
+/// another root, in log order by seq, the links at `seq` last: those the vault took on the way to that one, which
+/// a challenge of their ranges may still ask about. A checkpoint entry beside the link at its seq and root is one the
+/// vault refused for good, one an older release signed past the cap, or one an outgoing key logged and never posted
+/// before a promoted key rebuilt the link. A last line a crash cut short, which has no newline, counts for nothing.
 /// Error cases:
 /// - the log's segments cannot be listed or read, or a complete line does not parse
-pub(crate) fn link_at(dir: &Path, seq: u64, root: &str) -> anyhow::Result<bool> {
+pub(crate) fn link_lines(dir: &Path, seq: u64, root: &str) -> anyhow::Result<Option<Vec<String>>> {
     let files = list_segments(dir)?;
     let first = files.iter().rposition(|(first_seq, _)| *first_seq <= seq).unwrap_or(0);
+    let (mut after, mut kept, mut found) = (false, Vec::new(), false);
     for (_, path) in &files[first..] {
         let file = std::fs::File::open(path).with_context(|| format!("opening log {}", path.display()))?;
-        let read = crate::log::read_lines(std::io::BufReader::new(file), |n, line| {
+        crate::log::read_lines(std::io::BufReader::new(file), |n, line| {
             if !line.ends_with(b"\n") {
                 return Ok(());
             }
             match crate::log::parse_line(n, line)? {
-                Some(LogEntry::Link(link)) if link.work.checkpoint.seq == seq && link.work.checkpoint.root == root => {
-                    Err(crate::log::Stop.into())
+                Some(LogEntry::Command(command)) => after |= command.sequenced.seq >= seq,
+                Some(LogEntry::Link(link)) if after && link.work.checkpoint.seq <= seq => {
+                    let at = link.work.checkpoint.seq == seq;
+                    if at && link.work.checkpoint.root != root {
+                        return Ok(());
+                    }
+                    found |= at;
+                    let text = std::str::from_utf8(&line[..line.len() - 1]).context("a link line that is no text")?;
+                    kept.push((link.work.checkpoint.seq, text.to_owned()));
                 }
-                _ => Ok(()),
+                _ => {}
             }
-        });
-        match read {
-            Ok(()) => {}
-            Err(e) if e.is::<crate::log::Stop>() => return Ok(true),
-            Err(e) => return Err(e).with_context(|| format!("reading log {} for a link", path.display())),
+            Ok(())
+        })
+        .with_context(|| format!("reading log {} for a link", path.display()))?;
+    }
+    kept.sort_by_key(|(at, _)| *at);
+    Ok(found.then(|| kept.into_iter().map(|(_, line)| line).collect()))
+}
+
+/// Truncates the log in `dir` right after the command at `seq`, dropping every later entry, those at `seq` included,
+/// and ends it with `lines`, the rebuilt links the cut keeps (`link_lines`), the one at `seq` last: a takeover's cut to
+/// a link (`standby::cut_marked`). That link then follows its command with no command or checkpoint between, where a
+/// new key's start takes it as the vault's checkpoint (`journal::frontier`). The command's segment loses its listing,
+/// if it has one, and stands as the open one, as if its writer had stopped there. The cut runs whole again after a
+/// crash.
+/// Error cases:
+/// - the log cannot be read, or holds no command at `seq`
+/// - a segment or the manifest cannot be rewritten, or the lines cannot be appended and synced
+pub(crate) fn truncate_to_link(dir: &Path, seq: u64, lines: &[String]) -> anyhow::Result<()> {
+    let files = list_segments(dir)?;
+    let first = files.iter().rposition(|(first_seq, _)| *first_seq <= seq).unwrap_or(0);
+    let mut target = None;
+    'files: for (index, (_, path)) in files.iter().enumerate().skip(first) {
+        let mut reader = BufReader::new(fs::File::open(path).with_context(|| format!("opening {}", path.display()))?);
+        let (mut read, mut end, mut n) = (Vec::new(), 0u64, 0usize);
+        while reader.read_until(b'\n', &mut read).context("reading segment")? > 0 {
+            if !read.ends_with(b"\n") {
+                break;
+            }
+            end += read.len() as u64;
+            if let Some(LogEntry::Command(command)) = parse_line(n, &read)?
+                && command.sequenced.seq == seq
+            {
+                target = Some((index, end));
+                break 'files;
+            }
+            n += 1;
+            read.clear();
         }
     }
-    Ok(false)
+    let Some((index, end)) = target else { bail!("the log in {} holds no command at seq {seq}", dir.display()) };
+    cut_at(dir, &files, index, end, true)?;
+    let path = &files[index].1;
+    let mut file =
+        fs::OpenOptions::new().append(true).open(path).with_context(|| format!("opening {}", path.display()))?;
+    let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+    std::io::Write::write_all(&mut file, text.as_bytes())
+        .with_context(|| format!("appending the links to {}", path.display()))?;
+    file.sync_all().with_context(|| format!("syncing {}", path.display()))?;
+    sync_dir(dir)
 }
 
 /// Truncates the log in `dir` before its first command after the one at `seq`, keeping every entry at `seq`: a
@@ -269,12 +323,20 @@ pub(crate) fn truncate_after_command(dir: &Path, seq: u64) -> anyhow::Result<()>
 /// Error cases:
 /// - a segment or the manifest cannot be read or rewritten
 pub(crate) fn cut_after(dir: &Path, files: &[(u64, std::path::PathBuf)], index: usize, end: u64) -> anyhow::Result<()> {
+    cut_at(dir, files, index, end, false)
+}
+
+/// `cut_after`, the segment at `index` losing its listing even when it keeps every byte, when `reopen` says so: the
+/// segment a later line is appended to stands as the open one.
+/// Error cases:
+/// - as `cut_after`
+fn cut_at(dir: &Path, files: &[(u64, std::path::PathBuf)], index: usize, end: u64, reopen: bool) -> anyhow::Result<()> {
     let (target_first, target_path) = &files[index];
     let file_len = fs::metadata(target_path).with_context(|| format!("reading {}", target_path.display()))?.len();
     let trimmed = end != file_len;
     // First make the manifest consistent with the intended end state, so a crash from here on
     // leaves only states that open: the target's listing goes only when the segment is trimmed
-    // (its bytes then differ from the listing), and every later listing goes with its file.
+    // (its bytes then differ from the listing) or reopened, and every later listing goes with its file.
     let manifest = fs::read_to_string(dir.join(MANIFEST)).unwrap_or_default();
     let listings: Vec<SegmentInfo> = manifest
         .lines()
@@ -283,7 +345,7 @@ pub(crate) fn cut_after(dir: &Path, files: &[(u64, std::path::PathBuf)], index: 
         .collect::<anyhow::Result<_>>()?;
     let kept: Vec<&SegmentInfo> = listings
         .iter()
-        .filter(|listed| listed.first_seq < *target_first || (!trimmed && listed.first_seq == *target_first))
+        .filter(|listed| listed.first_seq < *target_first || (!trimmed && !reopen && listed.first_seq == *target_first))
         .collect();
     if kept.len() != listings.len() {
         let mut text = String::new();

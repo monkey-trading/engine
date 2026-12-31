@@ -167,17 +167,17 @@ fn last_command(dir: &Path) -> anyhow::Result<Option<Option<AccountId>>> {
     Ok(None)
 }
 
-/// The cut back to the vault's finalized checkpoint `(seq, root)` that the log in `dir` is due under
-/// `signer`, the vault's: one unless the log's last checkpoint is `signer`'s, or is the vault's
-/// checkpoint itself. Only a tail another key signed is cut: a node's own unposted checkpoints are its
-/// poster's queued work, which an ordinary restart keeps. An ordinary restart finds its own key's in
-/// the log's newest segments, and so reads no more of a long log than of a short one. The signer it
-/// finds there is not checked against the signature, but one forged to name this key cuts nothing,
-/// and recovery's replay refuses a checkpoint this key did not sign. A cut writes the log, so it is
-/// decided on a read of every segment it could cut, from the one holding the vault's checkpoint's command
-/// on, which refuses one that does not open, or a checkpoint whose signer is not an address, before anything
-/// is cut; the segments before it need not be on this host. A log that holds no checkpoint from there on is
-/// judged by its last one, as the newest segments give it.
+/// The cut back to the vault's finalized checkpoint `(seq, root)` that the log in `dir` is due under `signer`, the
+/// vault's: one unless the log's last checkpoint is `signer`'s, or is the vault's checkpoint itself. Only a tail
+/// another key signed is cut: a node's own unposted checkpoints are its poster's queued work, which an ordinary restart
+/// keeps. An ordinary restart finds its own key's in the log's newest segments, and so reads no more of a long log than
+/// of a short one. The signer it finds there is not checked against the signature, but one forged to name this key cuts
+/// nothing, and recovery's replay refuses a checkpoint this key did not sign. A cut writes the log, so it is decided on
+/// a read of every segment it could cut, from the one holding the vault's checkpoint's command on, which refuses one
+/// that does not open, or a checkpoint whose signer is not an address, before anything is cut; the segments before it
+/// need not be on this host. A log that holds no checkpoint from there on is judged by its last one, as the newest
+/// segments give it. A rebuilt link with no command between it and its own counts as a checkpoint there: a cut to a
+/// link leaves it so (`standby::cut_marked`). A link the gate logged after later commands counts for nothing here.
 /// Error cases:
 /// - the log cannot be read from the vault's checkpoint's command on, or a checkpoint's signer there is not an
 ///   address
@@ -187,11 +187,20 @@ fn cut_due(dir: &Path, signer: AccountId, (seq, root): (u64, String)) -> anyhow:
     if newest.as_ref().map(signer_of).transpose()? == Some(signer) {
         return Ok(None);
     }
-    let mut last: Option<Checkpoint> = None;
+    // The last checkpoint from the vault's on, and the last command no checkpoint follows.
+    let (mut last, mut tip): (Option<Checkpoint>, Option<u64>) = (None, None);
     SegmentedLog::open_from(dir, Offset::start_of(seq), |entry| {
-        if let LogEntry::Checkpoint(checkpoint) = entry {
-            signer_of(&checkpoint)?;
-            last = Some(checkpoint);
+        match entry {
+            LogEntry::Command(command) => tip = Some(command.sequenced.seq),
+            LogEntry::Checkpoint(checkpoint) => {
+                signer_of(&checkpoint)?;
+                (last, tip) = (Some(checkpoint), None);
+            }
+            LogEntry::Link(link) if tip == Some(link.work.checkpoint.seq) => {
+                signer_of(&link.work.checkpoint)?;
+                last = Some(link.work.checkpoint);
+            }
+            LogEntry::Link(_) | LogEntry::Mac(_) | LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Signer(_) => {}
         }
         Ok(())
     })?;

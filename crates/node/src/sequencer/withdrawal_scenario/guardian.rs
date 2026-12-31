@@ -114,7 +114,7 @@ async fn refused(node: &Node, trader: &User) -> anyhow::Result<()> {
 /// The account's next stream authorization of `amount` signed in `epoch`, skipping older ones.
 /// Error cases:
 /// - the stream fails, or no such authorization arrives before the deadline
-async fn payout_at_epoch(
+pub(super) async fn payout_at_epoch(
     stream: &mut Stream,
     account: AccountId,
     amount: i64,

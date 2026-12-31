@@ -1136,6 +1136,20 @@ A restart takes back the links that the vault has not finalized from the log, as
 checkpoint entries. The availability responder answers a challenge of a link's range from its
 `link` entry.
 
+The operator may fail after the vault takes a link and before it takes the checkpoint over the last
+link. The vault's latest checkpoint is then a link. A start under a new signing key, a standby's
+takeover and a promotion past a strike each cut the log back to that link's instruction.
+
+The cut drops every later entry, the links logged after later instructions among them. It then writes
+back right after that instruction each dropped link at or before it, in order, the vault's latest
+last. So the new log still holds every link that a challenge of its range may ask about.
+
+The new key's start anchors its log on that last link, as it anchors on a checkpoint entry that the
+vault names. Its replay holds the link's root to the state at the link's instruction. The link signs
+that instruction's command prefix and seal link with both halves of the outgoing key. A replay that
+holds the outgoing key to its ML-DSA identity takes the link as that key's seal on the instruction,
+which no `pq` seal follows after the cut.
+
 A rebuild that fails raises the Critical `interval_links_rebuild_failed`. The next rebuild starts a
 minute later, and each further failure in a row doubles the wait, up to an hour. While a rebuild
 runs, the Warning `interval_links_rebuilding` stays raised.
@@ -4209,17 +4223,6 @@ bond is already higher, up to the escrow's cap. Challenges opened together there
   accounting waited for a canonical scan.
 - The trading server serves no account or exit proof at a rebuilt link's root. `engine exit-proof`
   builds one from the log.
-- A new signing key cannot start from a rebuilt link. The link's instruction may have no clean seal
-  from the outgoing key. A new key's start also anchors its log only on a checkpoint entry that the
-  vault names, and a `link` entry is not a checkpoint entry.
-- The trading server signs a checkpoint over the last link at once. But the vault takes each link,
-  and then that checkpoint, only once the one before it is final. So a new key cannot start for one
-  finality delay for each rebuilt link, and one more for the checkpoint over the last.
-- Suppose the operator fails in that window. A standby's takeover, a start under a new key or a
-  promotion past a strike then stops under the Critical `takeover_at_rebuilt_link` and cuts
-  nothing. While the vault still names the outgoing key, that operator can come back and post the
-  checkpoint. Once the vault names a new key, recovery needs a release that can start a new key
-  from a link.
 - The bucket holds checkpoint tails for checkpoint entries only. While the vault's latest checkpoint
   is a rebuilt link that no later checkpoint has followed, `engine exit-proof` and `engine replay`
   cannot read through it from the bucket alone.

@@ -12,6 +12,7 @@ mod guardian;
 mod handover;
 mod interval_links;
 mod keys;
+mod link_takeover;
 pub(crate) mod node;
 mod ports;
 pub(crate) mod rpc;
@@ -142,6 +143,7 @@ async fn dev_scenario_signed_withdrawals_and_fifo() -> anyhow::Result<()> {
         window::window_and_cap().await?;
         supersession::a_refused_checkpoint_is_superseded().await?;
         interval_links::a_missing_link_is_rebuilt().await?;
+        link_takeover::a_new_key_starts_from_a_link().await?;
         guardian::pause_and_retirement().await
     })
     .await

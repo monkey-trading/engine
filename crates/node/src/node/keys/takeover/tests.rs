@@ -277,6 +277,38 @@ fn a_cut_reads_no_segment_before_the_vaults_checkpoint() {
     assert_eq!(due.map(|to| (to.seq, to.root)), Some((3, root(3))), "the first segment is only in the archive");
 }
 
+/// A vault whose checkpoint the log holds as a rebuilt link, logged after later commands, is due a cut, which ends the
+/// log at the link's command with the link after it, though that command ended a listed segment. The cut log is due no
+/// cut, nor is it once the new key's commands follow the link; a link the gate logged after later commands decides
+/// nothing.
+#[tokio::test]
+async fn a_cut_to_a_link_leaves_the_link_after_its_command_and_is_due_no_more() {
+    let dir = log("takeover-link", &[(1, OUTGOING, 1), (5, OUTGOING, 5)]);
+    let mut writer = open_writer(&dir);
+    writer.append(&link(3, OUTGOING, 3)).unwrap();
+    writer.flush().unwrap();
+    drop(writer);
+    let listed = |seq: u64| Manifest::load(&dir).unwrap().segments.iter().any(|listed| listed.first_seq == seq);
+    assert!(listed(2), "the segment holding the link's command is listed");
+    let vault = Vault { signer: OURS, anchor: (3, root(3)) };
+    assert_eq!(cut_due(&dir, OURS, vault.anchor.clone()).unwrap().map(|to| to.seq), Some(3));
+    let rollback = cut_against(&dir, OURS, &vault).await.unwrap().expect("the cut drops commands");
+    assert_eq!((rollback.checkpoint_seq, rollback.from_ms, rollback.to_ms), (3, 3, 5));
+    let entries = log_entries(&dir);
+    assert!(matches!(&entries[..], [.., LogEntry::Command(command), LogEntry::Link(link)]
+        if command.sequenced.seq == 3 && link.work.checkpoint.seq == 3));
+    assert!(!listed(2), "the segment the link was appended to stands open");
+    assert_eq!(cut_due(&dir, OURS, vault.anchor.clone()).unwrap(), None, "the cut log is the vault's");
+    let mut writer = open_writer(&dir);
+    for seq in 4..8 {
+        let sequenced = Sequenced { seq, ts: i64::try_from(seq).unwrap(), cmd: Command::Tick };
+        writer.append(&LogEntry::Command(CommandEntry { sequenced, events: Some(Vec::new()), seal: None })).unwrap();
+    }
+    writer.flush().unwrap();
+    drop(writer);
+    assert_eq!(cut_due(&dir, OURS, vault.anchor).unwrap(), None, "the new key's commands after the link stay");
+}
+
 /// The rollback a cut back to the vault's checkpoint makes names that checkpoint and the stamps from its command
 /// to the last command the cut drops; a cut that drops no command makes none.
 #[test]
@@ -308,6 +340,24 @@ fn log(label: &str, checkpoints: &[(u64, AccountId, u8)]) -> std::path::PathBuf 
     }
     writer.flush().unwrap();
     dir
+}
+
+/// The writer of the log in `dir`, in segments of two commands.
+fn open_writer(dir: &Path) -> crate::log::LogWriter {
+    let manifest = tokio::sync::watch::channel(Manifest::default()).0;
+    SegmentedLog::open(dir, |_| Ok(())).unwrap().into_writer(2, manifest).unwrap()
+}
+
+/// A rebuilt link at `seq` that `signer` names, with `root(byte)`, signed by no key: the cut reads no signature.
+fn link(seq: u64, signer: AccountId, byte: u8) -> LogEntry {
+    let engine = engine_core::Engine::new();
+    let work = crate::checkpoints::Work::capture(checkpoint(seq, signer, byte), Default::default(), &engine);
+    LogEntry::Link(crate::log::LinkEntry {
+        work,
+        signature: String::new(),
+        pq_public_key: String::new(),
+        pq_signature: String::new(),
+    })
 }
 
 /// A checkpoint at `seq` that `signer` names, with `root(byte)`.

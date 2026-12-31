@@ -181,17 +181,19 @@ fn a_challenges_points_root_picks_the_link_or_the_entry_at_its_seq() {
     assert_eq!((found.parent.seq, found.v3.points), (1199, linked));
     let found = interval(&dir, &manifest, 2199, Some(entry.points)).unwrap().expect("the entry's interval");
     assert_eq!((found.parent.has_checkpoint, found.v3.points), (false, entry.points));
-    // A takeover's cut to that seq and root is refused for the link, though the entry before it shares them.
+    // A takeover's cut to that seq and root keeps the link, though the entry before it shares them.
     let root = |seq: u64| format!("0x{}", hex::encode([seq as u8; 32]));
-    assert!(crate::log::truncate::link_at(&dir, 2199, &root(2199)).unwrap(), "the link beside the entry");
-    assert!(!crate::log::truncate::link_at(&dir, 1199, &root(1199)).unwrap(), "an entry alone");
+    let lines = crate::log::truncate::link_lines(&dir, 2199, &root(2199)).unwrap().expect("the link beside the entry");
+    let kept: Vec<LogEntry> = lines.iter().map(|line| serde_json::from_str(line).unwrap()).collect();
+    assert_eq!(kept, [LogEntry::Link(link.clone())], "the link, as the log holds it");
+    assert_eq!(crate::log::truncate::link_lines(&dir, 1199, &root(1199)).unwrap(), None, "an entry alone");
     // A last line a crash cut short counts for nothing, and a complete line that does not parse is an error.
     let (_, segment) = crate::log::list_segments(&dir).unwrap().pop().unwrap();
     let mut file = std::fs::OpenOptions::new().append(true).open(&segment).unwrap();
     std::io::Write::write_all(&mut file, b"{\"entry\":\"li").unwrap();
-    assert!(!crate::log::truncate::link_at(&dir, 1199, &root(1199)).unwrap(), "past a torn last line");
+    assert_eq!(crate::log::truncate::link_lines(&dir, 1199, &root(1199)).unwrap(), None, "past a torn last line");
     std::io::Write::write_all(&mut file, b"\n").unwrap();
-    assert!(crate::log::truncate::link_at(&dir, 1199, &root(1199)).is_err(), "a complete line that does not parse");
+    assert!(crate::log::truncate::link_lines(&dir, 1199, &root(1199)).is_err(), "a complete line that does not parse");
 }
 
 /// The first range a copy lacks counts every checkpoint entry after the parent as a point, a superseded one the vault

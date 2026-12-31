@@ -1225,8 +1225,11 @@ an index: load only the rule whose hint matches the current action.
   `sequencer/replay/links.rs`). The gate logs each as a `link` entry (`log/link.rs`), and every replay applies it
   (`Replay::apply_link`). `engine replay` checks each link with `replay_audit/links.rs`. A watcher checks it on the
   state its replica took at the link's seq (`LiveReplay::want_link_roots`), or by a replay of its copy
-  (`watch/links.rs`). `availability/range.rs` answers a challenge of a link's range. A takeover's cut to a link is
-  refused (`standby::refuse_link_target`).
+  (`watch/links.rs`). `availability/range.rs` answers a challenge of a link's range. A takeover's cut to a link ends
+  the copy at the link's command with the links it would drop at or before it written back after it, the vault's
+  latest last (`log::truncate::truncate_to_link`, behind the `takeover.json` marker that carries them). A new key's
+  start anchors its log on that link (`journal::frontier`), and a replay holding the outgoing key to its ML-DSA
+  identity takes it as that key's seal there (`Cover::link`).
   From #594, the log check before withdrawals (`log_check/`, `sequencer/log_check.rs`, `node/log_check.rs`):
   while a daily turn is in effect whose set names two or more members, which turning rotation off leaves
   until an installation ends the turns, a withdrawal is signed only for an approval at or below the head the last check verified, #14's posted root still

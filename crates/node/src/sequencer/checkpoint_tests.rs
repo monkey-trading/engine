@@ -367,6 +367,8 @@ mod rebuild;
 
 mod replaced;
 
+mod takeover_link;
+
 mod fallback;
 
 mod backlog_alert;

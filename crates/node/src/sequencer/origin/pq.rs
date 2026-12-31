@@ -109,6 +109,8 @@ pub(crate) struct Cover {
     /// checkpoints are missing, so a run that ends in one needs no seal there, and a seal after one may name a previous
     /// seal in it, which the replay did not read (`gap`).
     gaps: BTreeMap<u64, u64>,
+    /// The last command a rebuilt link with no command after it covers (`link`), where a run may end with no seal.
+    linked: Option<u64>,
 }
 
 /// What a replay's commands' cover came to.
@@ -309,6 +311,19 @@ impl Cover {
         }
     }
 
+    /// Takes a rebuilt link at `seq`, the last command taken, which `signer` signed on both halves over the seal link and
+    /// prefix the replay holds there, as the replay checked under the identity it requires of `signer`. A takeover's
+    /// cut to a link leaves it so, with no `pq` seal after the command (`standby::cut_marked`). The link covers that
+    /// command as a seal there would: the open run may end on it, and a log head may stand there. A link by a signer
+    /// the replay was given no identity for covers nothing: the key it carries is the log's own.
+    pub(crate) fn link(&mut self, seq: u64, signer: AccountId) {
+        if !self.requires(&signer) {
+            return;
+        }
+        let Some(held) = self.held.back().filter(|held| held.command.seq == seq && held.known_prefix) else { return };
+        (self.linked, self.clean, self.after_head) = (Some(seq), Some(held.command), None);
+    }
+
     /// Takes a checkpoint, which ends the open run; the seal link restarts there.
     /// Error cases:
     /// - the run must end on a seal and does not
@@ -398,8 +413,9 @@ impl Cover {
     /// - the signer requires its seals, has sealed before, and no seal names the run's last command
     fn end_run(&mut self) -> anyhow::Result<()> {
         let Some(run) = self.run.take() else { return Ok(()) };
-        // A run that ends in a gap ends where the log's seals are missing with the rest of the gap.
-        if !self.requires(&run.signer) || self.in_gap(run.last) {
+        // A run that ends in a gap ends where the log's seals are missing with the rest of the gap, and one a link
+        // covers where the link stands.
+        if !self.requires(&run.signer) || self.in_gap(run.last) || self.linked == Some(run.last) {
             return Ok(());
         }
         match self.sealed_by.get(&run.signer) {

@@ -254,12 +254,17 @@ impl Replay {
     /// root when the link's seq is the last command's.
     ///
     /// The replay keeps the link's prefix, from which the next checkpoint's points start. A link is no point, so no
-    /// counter starts again. A recovery accepts the link as outstanding work when it extends the anchor or an
-    /// outstanding checkpoint, and as its anchor when it is the vault's checkpoint the recovery goes on from.
+    /// counter starts again. A link with no command between it and its own, where a takeover's cut to it puts it,
+    /// vouches for every command through it as a checkpoint entry there would (`Origin::authenticate`), and covers that
+    /// command in the cover of `pq` seals (`Cover::link`). A recovery accepts the link as outstanding work when it
+    /// extends the anchor or an outstanding checkpoint, and as its anchor when it is the vault's checkpoint the recovery
+    /// goes on from.
     /// Error cases:
     /// - the link is no v3 checkpoint, or its seq is past the last command's
     /// - its signature, domain or signer fails its check, its ML-DSA key is not the signer's, or its prefix or root
     ///   differs from the replay's
+    /// - with no command between it and its own, it vouches for a copy's command that no accepted signer sealed
+    ///   (`Origin::authenticate`)
     pub(super) fn apply_link(&mut self, link: &crate::log::LinkEntry) -> anyhow::Result<()> {
         let (work, cp) = (&link.work, &link.work.checkpoint);
         let signer: AccountId = cp.signer.parse()?;
@@ -279,7 +284,7 @@ impl Replay {
             "the interval link at seq {} comes before its command, after seq {last:?}",
             cp.seq
         );
-        crate::checkpoints::signature::verify_with_domain(cp, &self.engine, self.domain)?;
+        let domain = crate::checkpoints::signature::verify_with_domain(cp, &self.engine, self.domain)?;
         if let Some(attested) = &self.attested {
             ensure!(
                 attested.contains(&signer),
@@ -321,6 +326,17 @@ impl Replay {
                 cp.seq,
                 cp.root
             );
+            // With no command between it and its own, where a takeover's cut puts it, the link vouches for every
+            // command through it, as a checkpoint entry there would. It covers that command as a `pq` seal there would,
+            // once it signs the replay's seal link and prefix there.
+            if !superseded {
+                if self.trusted_signer.is_some() || self.attested.is_some() {
+                    self.origin.authenticate(cp, domain)?;
+                }
+                if v3.seal_link == self.tip_link && self.holds_prefix() {
+                    self.origin.link(cp.seq, signer);
+                }
+            }
         }
         self.points.keep(cp.seq, v3.prefix);
         // The vault's checkpoint may be this link, which a recovery goes on from. The link then anchors the recovery,
