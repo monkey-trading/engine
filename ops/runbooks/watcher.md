@@ -814,9 +814,11 @@ key_file = "/etc/engine-watch/responder.key"   # the account's private key in he
 
 Fund the account with ether for gas, about 0.05 ether. A range of 1 MiB takes about 21 million gas.
 A lost challenge's bond pays only the publication that stands, so the watcher pays its own gas for a
-publication that another publisher finishes first. The account must differ from every other account
-that the watcher or the voter sends from. The watcher and the voter each refuse to start when it
-does not.
+publication that another publisher finishes first.
+
+The account must differ from every other account that the watcher or the voter sends from. The
+watcher and the voter each refuse to start when it does not. It must also differ from every trading
+server's and standby's `availability.relayer`, which nothing checks.
 
 ## Price challenges
 

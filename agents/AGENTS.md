@@ -1136,19 +1136,14 @@ an index: load only the rule whose hint matches the current action.
   `/v1/accounts/{address}/preview`, an order's price, requirements after it and refusal read on the API's engine
   copy (`api/preview.rs`), the
   signed quote ladder's steps at the account's own band bounds, each step's verdict its own size's and the close's
-  carrying its own (`api/stream/quotes/ladder.rs`), the availability responder (`availability/`, `[availability]`). One runs for
-  the process's life (`availability::spawn`, `node/run.rs`). It answers from the log a writer hands its `Feed`, as the
-  poster from the serving run's (`node/start.rs`) and as a copy from a following member's or a standby's
-  (`Follower::answer_availability`, `standby/mod.rs`). The writer's end takes the log back (`HandedLog`). A copy waits
-  a third of the deadline, and reads the challenge again before each call (`copy.rs`, `tests/copies.rs`, Warning
-  `availability_published_from_copy`). It reads open challenges of checkpoints its log holds as posted through the
-  custody quorum, each range's points walked from the log
-  (`range.rs`), bounded and published from `availability.relayer` through the checkpoint endpoint in calls that fit a
-  transaction, resuming from the relayer's track on chain and never over a call that may still land (`pieces.rs`,
-  `chain.rs`), a start's read reaching back a page a poll to the first challenge past its deadline, Warning
-  `availability_challenged` for every open challenge and Critical `availability_unanswered` past half the deadline for
-  one its log holds or cannot read, a command request in its own words (nothing is struck) and none for one whose
-  prefixes its log's entry does not join (`alerts.rs`, `tests/commands.rs`); `published.rs` reads a range back from its publish calls, keeps it with its posting
+  carrying its own (`api/stream/quotes/ladder.rs`), the availability responder (`availability/`, `[availability]`). One responder runs for
+  the process's life (`availability::spawn`, `node/run.rs`). It answers from the log that a writer hands its `Feed`.
+  The serving run hands its log, which the responder answers from as the poster (`node/start.rs`). A following member
+  or a standby hands its copy, which the responder answers from as a copy (`Follower::answer_availability`,
+  `standby/mod.rs`, `copy.rs`, `tests/copies.rs`). It reads the open challenges through the custody quorum and
+  publishes each range from `availability.relayer` through the checkpoint endpoint (`range.rs`, `pieces.rs`,
+  `chain.rs`, `book.rs`), with its alerts in `alerts.rs` and a replay dispute game's command requests in `command.rs`
+  (`tests/commands.rs`); `published.rs` reads a range back from its publish calls, keeps it with its posting
   and checks a log against kept ranges, `engine replay --published`), the price vote watch (`price_challenges.rs`,
   `[price_vote]`: `PriceVote`'s challenges read through the custody quorum, a start's read reaching back over every
   challenge a page a poll, Warning `price_challenged` for every open one, resolved once it ends or a reorganisation undoes it,
@@ -1497,9 +1492,9 @@ an index: load only the rule whose hint matches the current action.
   challenge unanswered at the deadline and closing it once another dispute struck the checkpoint, and after an answer
   challenging nothing more until its copy moves unless the copy holds the answered range, every challenge read again
   until two hours past its deadline, a start refused on a challenger account that another of its senders uses
-  (`watch/availability/`). With `[availability.responder]` it answers challenges from its copy as a copy. The node's
-  responder runs in a task of its own, from an account of its own. Each nonce is voted at a block no older than its
-  last call's (`watch/availability/respond.rs`). With `[dispute]` (`watch/dispute/`, from #1698) it challenges, once a read back of every
+  (`watch/availability/`). With `[availability.responder]` it answers challenges from its copy as a copy. The
+  watcher's responder, which reuses the node's `Responder`, runs in a task of its own and sends from an account of its
+  own (`watch/availability/respond.rs`). With `[dispute]` (`watch/dispute/`, from #1698) it challenges, once a read back of every
   challenge shows none of its own for the posting (seq, signer epoch and posting time), each posting it judges
   `watch_root_mismatch` inside its window from a key of its own (held apart from `[prove]`'s and
   `[availability.challenger]`'s, `apart`) with the root and prefix its copy reaches there, once the copy stands at the

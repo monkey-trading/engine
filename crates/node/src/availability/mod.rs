@@ -8,9 +8,9 @@
 //! challenge is still open.
 //!
 //! Every `[availability] poll_interval`, the responder reads the contract at the latest block the custody quorum agrees
-//! on. It reads each challenge opened since its last read. From its start, it also reads back from the newest those
-//! whose deadline has not passed, a page a poll, until one past its deadline. It raises Warning `availability_challenged`
-//! for every open challenge.
+//! on. It reads each challenge opened since its last read. From its start, it also reads back the challenges whose
+//! deadline has not passed, from the newest down. It reads one page of them each poll, until it reaches one past its
+//! deadline. It raises Warning `availability_challenged` for every open challenge.
 //!
 //! The responder answers a challenge that names a checkpoint its log holds as posted, with the challenge's points root.
 //! It publishes the range from its relayer. The range's endpoint points go first, with their paths. Its entries follow,
@@ -215,8 +215,8 @@ impl<C: Pin, S: Sending> Responder<C, S> {
         }
     }
 
-    /// One poll: reads the open challenges, raises and resolves their alerts, and answers each one its log can answer.
-    /// It does nothing while no writer hands it a log. A copy answers once a third of the deadline has passed.
+    /// Runs one poll. It reads the open challenges, raises and resolves their alerts, and answers each one its log can
+    /// answer. It does nothing while no writer hands it a log. A copy answers once a third of the deadline has passed.
     /// Error cases:
     /// - the chain cannot be read
     pub(crate) async fn step(&mut self) -> anyhow::Result<()> {

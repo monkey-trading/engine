@@ -141,9 +141,9 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # has none.
 # [dispute]
 # contract = "0x..."
-# A file holding the account's private key in hex, funded with ether for gas and USDC for the replay bonds: an account
-# apart from `[prove]`'s and `[availability.challenger]`'s, which the watcher refuses to share, and `[vote]`'s, which
-# the voter refuses.
+# A file holding the account's private key in hex, funded with ether for gas and USDC for the replay bonds. The
+# account must differ from every other account the watcher sends from, which the watcher checks at its start. It must
+# also differ from `[vote]`'s, which the voter checks.
 # key_file = "data/watch-dispute.key"
 # Whether to defend a challenge of a checkpoint whose root the copy reaches.
 # defend = false
@@ -156,8 +156,9 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # [vote]
 # The deployment's `PriceVote` contract.
 # contract = "0x0000000000000000000000000000000000000000"
-# A file holding the staker's own private key in hex: the account whose stake votes, funded with ether for gas, apart
-# from `[prove]`'s, `[availability.challenger]`'s and `[dispute]`'s accounts, which the voter refuses to share.
+# A file holding the staker's own private key in hex. It is the account whose stake votes, funded with ether for gas.
+# It must differ from the accounts of `[prove]`, `[availability.challenger]`, `[availability.responder]` and
+# `[dispute]`, which the voter checks.
 # key_file = "data/vote.key"
 # The release's node config, as the release wrote it: its `[feeds.venues]` connections name each venue's product for
 # each market and contract. Only its `[feeds]` section is read.

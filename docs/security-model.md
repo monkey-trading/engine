@@ -3346,13 +3346,14 @@ while the challenge is still open, and it reads the challenge again before each 
 once another publisher's range stands, and in the usual case only the trading server in office pays
 for the range.
 
-Each copy publishes from a relayer of its own, on a publication of its own, so two publishers never
-get in each other's way. Nothing checks that two processes use different relayers. Two that shared
-one would move each other's publication, so each operator configures its own.
+Each process that answers must publish from a relayer of its own, on a publication of its own. Two
+publishers on two relayers never get in each other's way. Nothing checks that two processes use
+different relayers. Two processes that shared one would move each other's publication, so neither
+might finish in time.
 
 The forfeited bond pays only the publication that stands. A copy whose publication does not stand
-therefore pays its own gas for what it sent. That is about a dollar for a 1 MiB range at the prices
-above, and more for a larger range.
+therefore pays its own gas for what it sent. That is about $0.60 for a 1 MiB range at Arbitrum One's
+prices of December 2026, and more for a larger range.
 
 Each responder raises Warning `availability_challenged` for every open challenge. It raises Critical
 `availability_unanswered` once half the deadline has passed, unless its log holds no entry at the
@@ -7114,14 +7115,19 @@ Known limits:
 `engine watch` runs outside any enclave and holds no key of the operator's. It sends transactions
 only from accounts of its own, which its config names. A `[prove]` section names the key file of an
 account that proves conflicts. An `[availability.challenger]` section names the key file of an
-account that challenges ranges of the log. That account approves a challenge's bond, challenges a
-range, and strikes or closes its own challenge once that challenge can no longer be answered.
+account that challenges ranges of the log.
+
+That challenger account approves a challenge's bond, challenges a range, and strikes or closes its
+own challenge once that challenge can no longer be answered. An `[availability.responder]` section
+names the key file of an account that publishes challenged ranges from the watcher's copy.
 
 A `[dispute]` section names the key file of an account that challenges checkpoints in the replay
 dispute game and plays the games of those challenges. With the section's `defend` setting true, the
 watcher also defends challenges of checkpoints that its copy reaches, as
-[The replay dispute game](#the-replay-dispute-game) describes. The watcher refuses to start when
-two of its `[prove]`, `[availability.challenger]` and `[dispute]` sections name the same account.
+[The replay dispute game](#the-replay-dispute-game) describes.
+
+The watcher refuses to start when two of its `[prove]`, `[availability.challenger]`,
+`[availability.responder]` and `[dispute]` sections name the same account.
 
 The watcher follows the current operator's signed stream and public archive into a copy of the
 log, as a standby does. Where neither serves a range published on chain, the copy takes the range,

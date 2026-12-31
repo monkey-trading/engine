@@ -37,13 +37,13 @@ impl Role {
     }
 }
 
-/// Where each log writer the node runs hands the responder its log: the serving sequencer's as the poster, and a
-/// following member's or a standby's copy as a copy. It holds none while no writer runs, as while a member opens its
-/// copy.
+/// The channel through which each log writer the node runs hands the responder its log. The serving sequencer hands its
+/// log, which the responder answers from as the poster. A following member or a standby hands its copy, which the
+/// responder answers from as a copy. The channel holds no log while no writer runs, as while a member opens its copy.
 pub(crate) type Feed = watch::Sender<Option<LogSource>>;
 
-/// A log handed to the responder through a feed, for as long as its writer holds it open: a serving run's log or a
-/// copy. Dropping it takes the log back, unless the feed has been handed another log since.
+/// A log handed to the responder through a feed, for as long as its writer holds it open. The log is a serving run's
+/// log or a copy. Dropping the guard takes the log back, unless the feed has been handed another log since.
 pub(crate) struct HandedLog {
     feed: Feed,
     manifest: watch::Receiver<crate::log::Manifest>,
@@ -90,8 +90,8 @@ impl<C: Pin, S: Sending> Responder<C, S> {
         self.log.as_ref().map(|log| log.role)
     }
 
-    /// Returns whether the feed still holds the log this poll took. It reads the value, not the channel's version, so a
-    /// feed whose sender has gone counts as holding no log.
+    /// Returns whether the feed still holds the log this poll took. It compares the feed's value with that log. A feed
+    /// keeps its last log after its sender goes, so only a `HandedLog`'s drop or a send of no log takes the log back.
     fn still_handed(&self) -> bool {
         match (&*self.feed.borrow(), &self.log) {
             (Some(held), Some(taken)) => held.role == taken.role && held.manifest.same_channel(&taken.manifest),
@@ -110,9 +110,10 @@ impl<C: Pin, S: Sending> Responder<C, S> {
     /// Returns whether the responder may send its next call for challenge `id`, which the poll read as `challenge`.
     ///
     /// The poster may send while the feed still holds the log this poll took. A copy reads the challenge again first.
-    /// It may send only while the same challenge is still open and a third of its deadline has passed, so it stops
-    /// once another publisher's range stands. The feed is checked last, after those reads. A copy's first call raises
-    /// Warning `availability_published_from_copy`, which ends with the challenge.
+    /// It may send only while the challenge it reads is the same one, and only while that challenge is still open. It
+    /// may also send only once a third of the deadline has passed. So a copy stops once another publisher's range
+    /// stands. The feed is checked last, after those reads. A copy's first call raises Warning
+    /// `availability_published_from_copy`, which ends with the challenge.
     /// Error cases:
     /// - the chain cannot be read
     pub(super) async fn may_send(&mut self, id: u64, challenge: &Challenge) -> anyhow::Result<bool> {

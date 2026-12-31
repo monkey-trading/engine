@@ -25,21 +25,22 @@ use crate::watch::WatchConfig;
 use crate::watch::availability::account::MAX_LIMIT;
 use crate::watch::prove::account::{Account, Gas};
 
-/// The account the watcher publishes challenged ranges from: funded with ether for gas.
+/// The account the watcher publishes challenged ranges from. It is funded with ether for gas.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResponderSection {
-    /// A file holding the account's secp256k1 private key in hex, read once at the start and never logged: an account
-    /// apart from every other the watcher sends from, which the start refuses to share (`apart`).
+    /// A file holding the account's secp256k1 private key in hex, read once at the start and never logged. The account
+    /// is apart from every other account the watcher sends from, which the start checks (`apart`).
     pub key_file: PathBuf,
 }
 
 /// The watcher's responder, with the feed that the watcher's loop hands its copy through (`hand`). The watcher spawns
-/// the responder as a task of its own, so a publication that waits for its calls to land holds none of the loop's work,
-/// and the loop's blocking work holds none of the responder's.
+/// the responder as a task of its own. A publication that waits for its calls to land therefore holds none of the
+/// loop's work. The loop's blocking work holds none of the responder's either.
 pub(crate) type WatchResponder = (Responder<StandbyReader, AccountSending>, Feed);
 
-/// The responder `cfg`'s `[availability.responder]` names, if any, polling at the watcher's `poll_interval`.
+/// Returns the responder that `cfg`'s `[availability.responder]` names, if any. It polls at the watcher's
+/// `poll_interval`.
 /// Error cases:
 /// - the key file cannot be read, or the custody section does not build a reader
 pub(crate) fn for_config(cfg: &WatchConfig) -> anyhow::Result<Option<WatchResponder>> {
@@ -122,12 +123,13 @@ impl<C: VoteChain + Send + Sync> Sending for AccountSending<C> {
         let (price, priority) = self.chain.fees().await?;
         let limit = gas.saturating_add(gas / 4).min(MAX_LIMIT);
         let sent = self.account.sign(nonce, Gas::at(price, priority, limit), to, input);
-        // Recorded before it goes out: a provider can take it though every answer fails, and it may land later.
+        // The call is recorded before it goes out. A provider can take it though every answer fails, and it may land
+        // later.
         let waited = Instant::now();
         *self.pending.lock().expect("the pending call's lock is never poisoned") =
             Some((sent.hash, waited, PENDING_LIMIT));
         if let Err(e) = self.chain.send(&sent.raw).await {
-            // Every provider refused it, so it most likely never went out: it counts as dropped once a call's wait
+            // Every provider refused it, so it most likely never went out. It counts as dropped once a call's wait
             // passes with no receipt.
             *self.pending.lock().expect("the pending call's lock is never poisoned") =
                 Some((sent.hash, waited, RECEIPT_WAIT));
