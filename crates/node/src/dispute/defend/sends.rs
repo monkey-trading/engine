@@ -10,7 +10,10 @@
 //! share a nonce, even while the count has not yet seen the transactions in flight. The floor is one more than the
 //! highest nonce whose transaction landed, whether it succeeded or reverted. It keeps a landed nonce from being given
 //! again when an endpoint's count lags behind what has landed. A transaction the chain drops leaves its nonce free, and
-//! the count then gives that nonce to the next send. A refused estimate takes no nonce.
+//! the count then gives that nonce to the next send. A wait that is dropped, or that ends without a landing, leaves the
+//! floor as it was. After a wait that lasted the whole time a send waits, the floor falls to a fresh count if that is
+//! lower. A landing the chain has since undone, as a reorganisation does, then leaves no gap that the floor holds open.
+//! A refused estimate takes no nonce.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -19,9 +22,10 @@ use alloy::primitives::Address;
 use alloy::rpc::types::{Filter, Log};
 use anyhow::Context;
 use tokio::sync::Notify;
+use tokio::time::Instant;
 use tracing::debug;
 
-use crate::dispute::chain::{Due, Refusal, Sends, Submits};
+use crate::dispute::chain::{Due, RECEIPT_WAIT, Refusal, Sends, Submits};
 
 /// One account's sends for the games it plays side by side, submitted in deadline order and waited for together. The
 /// queue is shared state behind a lock, not a task of its own. Each send holds its turn across its own awaits, and
@@ -158,6 +162,13 @@ impl Flying {
             queue.floor = queue.floor.max(self.nonce + 1);
         }
     }
+
+    /// Lowers the floor to `counted`, a count read after a long wait, when that is lower. The count has then caught up
+    /// with every transaction that is still on the chain, so a floor above it holds a gap open.
+    fn lower_floor(&self, counted: u64) {
+        let mut queue = lock(&self.queue);
+        queue.floor = queue.floor.min(counted);
+    }
 }
 
 impl Drop for Flying {
@@ -184,15 +195,21 @@ impl<S: Submits> Sends for DeadlineSends<S> {
             debug!(nonce, counted, due, %hash, "submitted a replay dispute transaction");
             (hash, turn.fly(nonce))
         };
+        let waited = Instant::now();
         let landed = self.sends.landed(hash).await.with_context(|| format!("waiting at nonce {}", flying.nonce));
-        if matches!(&landed, Err(e) if !e.chain().any(|cause| cause.is::<Refusal>())) {
-            debug!(nonce = flying.nonce, %hash, "a replay dispute transaction did not land: its nonce is free again");
-        }
         // A revert is a landing. A wait that ended another way did not land, and its nonce is free again.
         let did_land = match &landed {
             Ok(_) => true,
             Err(e) => e.chain().any(|cause| cause.is::<Refusal>()),
         };
+        if !did_land {
+            debug!(nonce = flying.nonce, %hash, "a replay dispute transaction did not land: its nonce is free again");
+            if waited.elapsed() >= RECEIPT_WAIT
+                && let Ok(counted) = self.sends.pending_nonce().await
+            {
+                flying.lower_floor(counted);
+            }
+        }
         flying.end(did_land);
         landed
     }

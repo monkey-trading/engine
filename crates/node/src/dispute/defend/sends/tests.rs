@@ -314,6 +314,23 @@ async fn a_count_that_lags_a_landed_nonce_does_not_give_it_again() {
     );
 }
 
+/// A transaction that landed is undone by a reorganisation, so the chain's count falls below the floor. The next send
+/// takes the floor's nonce, which leaves a gap that never lands. After its long wait, the floor falls to a fresh count,
+/// and the send after it fills the gap.
+#[tokio::test(start_paused = true)]
+async fn a_landing_the_chain_undid_leaves_no_gap_once_a_send_has_waited_in_vain() {
+    let fake = Fake::new(0, Duration::from_secs(1), false);
+    fake.ordered.store(true, std::sync::atomic::Ordering::SeqCst);
+    let sends = DeadlineSends::new(fake.clone());
+    send(&sends, 1, 10).await.unwrap();
+    // The reorganisation takes nonce 0 back.
+    fake.taken.lock().unwrap().remove(&0);
+    fake.landed.lock().unwrap().remove(&0);
+    assert!(send(&sends, 2, 10).await.is_err(), "nonce 1 waits behind the gap and does not land");
+    send(&sends, 3, 10).await.unwrap();
+    assert_eq!(fake.submitted(), [(1, Some(0)), (2, Some(1)), (3, Some(0))], "the gap filled after the wait in vain");
+}
+
 /// A send dropped while it waits gives up its place, and one dropped while it submits gives up its turn. Neither keeps
 /// the others waiting, and the next send counts past a transaction the dropped one may have sent.
 #[tokio::test(start_paused = true)]
