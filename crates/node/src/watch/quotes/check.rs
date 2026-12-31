@@ -21,6 +21,15 @@
 //! therefore clears them only when it moves the window or the tolerance. The same version with other terms also clears
 //! them. A reorganisation of the chain can put other terms under the same version.
 //!
+//! A suspect whose verdicts are cleared is judged again on a range of the record over its window:
+//!
+//! - Under the window that the first check judged, that range is the one that the first check stored
+//!   (`Suspect::record`). The record itself may not hold that window, because the record starts empty at each start
+//!   and drops old books.
+//! - Under a new window, the range is the one that the record holds over the new window. When the record holds no
+//!   book of the new window, the first check counts as not made, and the suspect does not stand (`Rebased::Unjudged`).
+//!   The published history alone therefore never finds a quote false.
+//!
 //! The checked copy that holds the quote can give its market another asset class. The suspect is then judged again
 //! under that class (`reclass`). A class change always clears the earlier verdicts.
 //!
@@ -172,12 +181,15 @@ pub(crate) enum Second {
 pub(crate) enum Rebased {
     /// The suspect's window and tolerance are those it already had.
     Unchanged,
-    /// The suspect's window, tolerance or class moved. Where the record holds a book of the new window, the record
-    /// still puts the quote outside. The published history judges the quote again. Until both checks find it false,
-    /// its `paged` and `refused` flags stay clear.
+    /// The suspect's window, tolerance or class moved, and the record's range over its window still puts the quote
+    /// outside. The published history judges the quote again. Until both checks find it false, its `paged` and
+    /// `refused` flags stay clear.
     Moved,
     /// The record puts the quote within the new tolerance.
     Inside,
+    /// The suspect's window moved, and the record holds no book of the new window. The first check therefore counts as
+    /// not made, and the suspect does not stand. A suspect whose mid or stored range does not parse is also unjudged.
+    Unjudged,
 }
 
 impl Rules {
@@ -274,7 +286,7 @@ pub(crate) fn first(
 
 /// Moves `suspect` onto `rules`. Returns `Rebased::Unchanged` when `rules` gives the quote the suspect's own window and
 /// tolerance, whatever its version. Otherwise rebuilds the window and the tolerance by the suspect's class, which also
-/// moves the publication time. Where `record` holds a book of the new window, judges the suspect again on the record.
+/// moves the publication time. Then judges the suspect again on a range of the record over its window (`rejudge`).
 ///
 /// The terms are compared even under the suspect's own version. A reorganisation of the chain can put other terms under
 /// the same version.
@@ -309,20 +321,32 @@ pub(crate) fn reclass(record: &Record, suspect: &mut Suspect, rules: &Rules, cla
 }
 
 /// Gives `suspect` the window `window` and the tolerance `tolerance_bps`, and withdraws what the checks found of it.
-/// Then judges it again on `record`, where the record holds a book of the window. Returns `Rebased::Moved` when the
-/// suspect's mid does not parse, or when the record holds no book of the window.
+/// Then judges it again on a range of the record over the window. Where that range still puts the quote outside, stores
+/// the range in `Suspect::record`.
+///
+/// When `window` is the suspect's own window, the range is the one that the first check stored. The record may not
+/// hold that window, because it starts empty at each start and drops old books. When `window` is a new window, the
+/// range is the one that `record` holds over it.
+///
+/// Returns `Rebased::Unjudged` when the window is new and `record` holds no book of it. Also returns
+/// `Rebased::Unjudged` when the suspect's mid or its stored range does not parse.
 fn rejudge(record: &Record, suspect: &mut Suspect, (window, tolerance_bps): (Window, u16)) -> Rebased {
+    // The stored range is the record's range over the suspect's own window. It says nothing of another window.
+    let stored = (window == suspect.window()).then(|| suspect.record.clone());
     (suspect.window_from, suspect.window_to, suspect.tolerance_bps) = (window.from, window.to, tolerance_bps);
     // The earlier verdicts do not stand under the new window or tolerance. Both checks must find the quote false
     // again.
     (suspect.progress.history, suspect.progress.paged, suspect.progress.refused) = (None, false, false);
     let ts = Millis::try_from(suspect.ts).unwrap_or(Millis::MAX);
-    let Ok(mid) = suspect.mid.parse::<Fixed>() else { return Rebased::Moved };
-    let Some(seen) = record.seen(&suspect.key(), window, ts) else { return Rebased::Moved };
-    if judge(mid, (seen.lo, seen.hi), tolerance_bps).0 != Answer::Outside {
+    let range = match stored {
+        Some((lo, hi)) => lo.parse::<Fixed>().ok().zip(hi.parse::<Fixed>().ok()),
+        None => record.seen(&suspect.key(), window, ts).map(|seen| (seen.lo, seen.hi)),
+    };
+    let (Ok(mid), Some((lo, hi))) = (suspect.mid.parse::<Fixed>(), range) else { return Rebased::Unjudged };
+    if judge(mid, (lo, hi), tolerance_bps).0 != Answer::Outside {
         return Rebased::Inside;
     }
-    suspect.record = (seen.lo.to_string(), seen.hi.to_string());
+    suspect.record = (lo.to_string(), hi.to_string());
     Rebased::Moved
 }
 

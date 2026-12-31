@@ -372,3 +372,60 @@ async fn a_quote_from_a_venue_whose_history_the_watcher_cannot_read_counts_as_un
     assert!(checker.suspects.is_empty(), "let go");
     assert!(!raised(&mut alerts, "alert").iter().any(|name| name == "watch_quote_false"), "never paged");
 }
+
+/// Runs the start after a restart whose stored file holds the suspect of the quote at seq 3, with `progress`. The
+/// start's record is empty. Rule set 2 gives quotes a window of `window` seconds either side, and crypto a tolerance
+/// of `tolerance` basis points. Coinbase's published trades at 100 put the quote at 102.5 outside either tolerance.
+/// Returns the start's check after two polls, both past the publication of the widest window's history.
+async fn restarted(name: &str, progress: Progress, (window, tolerance): (u32, u16)) -> Checker {
+    let dir = data_dir(&format!("watch-quotes-history-restart-{name}"));
+    let kept = Kept { suspects: vec![Suspect { progress, ..judged(3, false) }], ..Kept::default() };
+    KeptFile::in_dir(&dir).save(&kept).unwrap();
+    let (_open, held) = tokio::sync::watch::channel(true);
+    let sources = SourcesSection {
+        coinbase: Some(PublicSource { base_url: coinbase_at("100", held).await }),
+        ..Default::default()
+    };
+    let mut again = checker_reading(&dir, false, &sources);
+    forget_books(&again);
+    let fake = Fake::holding(&[5]);
+    (*fake.rules.lock().unwrap(), *fake.window.lock().unwrap()) = ((2, tolerance), window);
+    let later = NOW + 400;
+    poll_at(&mut again, &fake, later, &[]).await;
+    again.reads_finished().await;
+    poll_at(&mut again, &fake, later, &[]).await;
+    again
+}
+
+/// Returns how many quotes of Coinbase's BTC `checker` counted as unchecked.
+fn unchecked(checker: &Checker) -> u64 {
+    let coinbase = SourceLabel { market: BTC.to_string(), source: "coinbase".into() };
+    checker.metrics.unchecked.get_or_create(&coinbase).get()
+}
+
+#[tokio::test]
+async fn after_a_restart_a_quote_is_judged_on_its_stored_range_or_let_go_unchecked_and_never_paged_on_history_alone() {
+    let (_guard, mut alerts, _resolutions) = capture_alerts_and_resolutions();
+    // Rule set 2 widens crypto's tolerance to 50 bps, and the range of 100 to 102 that the first check stored puts the
+    // quote inside. Or rule set 2 widens the window to 400 s either side, which the empty record holds no book of.
+    for (name, terms, counted) in [("tolerance", (30, 50), 0), ("window", (400, 15), 1)] {
+        let again = restarted(name, Progress::default(), terms).await;
+        assert!(again.suspects.is_empty(), "{name}: let go");
+        assert_eq!(unchecked(&again), counted, "{name}: counted as unchecked only when no range judged the quote");
+        assert!(!raised(&mut alerts, "alert").contains(&"watch_quote_false".to_owned()), "{name}: never paged");
+    }
+}
+
+#[tokio::test]
+async fn after_a_restart_a_decision_stored_under_another_rule_set_is_made_again_on_the_stored_range() {
+    let (_guard, mut alerts, _resolutions) = capture_alerts_and_resolutions();
+    // Under rule set 1, the published history put the quote inside, while the copy could not say its class.
+    let how = "the quote lies within its source's published history, 102.4 to 102.4".to_owned();
+    let progress = Progress { history: None, ends: Some(Deferred { rules: 1, how }), ..Progress::default() };
+    for (name, terms, counted) in [("deferred-tolerance", (30, 50), 0), ("deferred-window", (400, 15), 1)] {
+        let again = restarted(name, progress.clone(), terms).await;
+        assert!(again.suspects.is_empty(), "{name}: let go");
+        assert_eq!(unchecked(&again), counted, "{name}: counted as unchecked only when no range judged the quote");
+        assert!(!raised(&mut alerts, "alert").contains(&"watch_quote_false".to_owned()), "{name}: never paged");
+    }
+}

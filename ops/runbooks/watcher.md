@@ -801,6 +801,12 @@ has moved, the watcher judges the quote again under the current rule set, on its
 published history. Until both checks find the quote false again, it no longer counts towards
 `watch_quote_false`. The watcher lets a quote go when the current rule set puts it inside.
 
+While a quote's window stays the same, the watcher judges the quote again on the range that its
+first check stored. The record may not hold that window any more, since the record starts empty at
+each start. When the window moves, the watcher judges the quote on its record's range over the new
+window. If the record holds no book of the new window, the watcher lets the quote go and counts it
+as unchecked. The published history alone therefore never makes a quote false.
+
 A new rule set can leave a false quote's window and tolerance as they were. The quote then stays
 false. Once its checked copy confirms the quote, the watcher logs `the logged quote is false` again,
 with the new rule set's version as `rules`.
@@ -1055,7 +1061,9 @@ current time. Its connections therefore treat those symbols as the trading serve
 
 `engine_watch_quote_unchecked_total` counts the quotes that could not be checked, by market and
 source. It includes each quote outside the record whose published history cannot judge it, such as
-a quote from a venue whose history the watcher does not read.
+a quote from a venue whose history the watcher does not read. It also includes each quote outside
+the record whose window a new rule set moves to one in which the record holds no book. Such a quote
+also counts in `engine_watch_quote_checked_total`.
 
 ## Appeals
 

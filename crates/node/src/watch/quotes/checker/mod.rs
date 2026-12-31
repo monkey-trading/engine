@@ -54,7 +54,7 @@ use crate::watch::prove::account::Account;
 use crate::watch::quotes::alerts::{Alerts, Key};
 use crate::watch::quotes::challenge;
 use crate::watch::quotes::challenge::Posting;
-use crate::watch::quotes::check::{self, First, Rules};
+use crate::watch::quotes::check::{self, First, Rules, Suspect};
 use crate::watch::quotes::judged::Judged;
 use crate::watch::quotes::nonces::Nonces;
 use crate::watch::quotes::record::Record;
@@ -389,6 +389,25 @@ impl Checker {
         let recorded = self.record.lock().expect("the record's lock").records(&check::key_of(logged));
         let label: SourceLabel = self.unrecorded.label((logged.market, &logged.quote.source), recorded);
         self.metrics.unchecked.get_or_create(&label).inc();
+    }
+
+    /// Counts `suspect`'s quote as unchecked, under its market and source where those are within the limit, and
+    /// otherwise under `other`. A suspect's source is one that the watcher records.
+    fn suspect_unchecked(&self, suspect: &Suspect) {
+        let label = self.unrecorded.label((suspect.market, &suspect.source), true);
+        self.metrics.unchecked.get_or_create(&label).inc();
+    }
+
+    /// Counts `suspect`'s quote as unchecked, and returns the reason why the suspect ends. A caller calls it when the
+    /// record cannot judge the suspect again under `rules` (`Rebased::Unjudged`). The first check then counts as not
+    /// made, so the suspect does not stand. The end does not wait for the copy's asset class, because the class does not
+    /// change what the record holds of the window.
+    fn unjudged(&self, suspect: &Suspect, rules: &Rules) -> String {
+        self.suspect_unchecked(suspect);
+        format!(
+            "under rule set {} the watcher's record cannot judge the quote, so it counts as unchecked",
+            rules.version
+        )
     }
 
     /// Saves the suspects and the unrecorded sources, when they changed since the file was last written.

@@ -137,7 +137,8 @@ impl Checker {
     }
 
     /// Judges `suspect` again under `class`, which the checked copy gives its market at its seq, by `rules`. Returns
-    /// `Copied::Gone` when the record puts the quote within the new tolerance, and `Copied::Reclassed` otherwise.
+    /// `Copied::Gone` when the record puts the quote within the new tolerance. Also returns `Copied::Gone` when the
+    /// record cannot judge the quote. The quote then counts as unchecked. Returns `Copied::Reclassed` otherwise.
     fn reclass(&self, suspect: &mut Suspect, rules: &Rules, class: AssetClass) -> Copied {
         let was = suspect.class;
         let rebased = check::reclass(&self.record.lock().expect("the record's lock"), suspect, rules, class);
@@ -155,6 +156,7 @@ impl Checker {
             Rebased::Inside => {
                 Copied::Gone(format!("under the class {class:?} the quote lies within the watcher's record"))
             }
+            Rebased::Unjudged => Copied::Gone(self.unjudged(suspect, rules)),
             Rebased::Moved | Rebased::Unchanged => Copied::Reclassed,
         }
     }

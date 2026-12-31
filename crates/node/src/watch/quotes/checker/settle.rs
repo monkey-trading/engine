@@ -193,6 +193,9 @@ impl Checker {
                 let how = format!("under rule set {} the quote lies within the watcher's record", rules.version);
                 return Ok(Some(self.decided(suspect, rules, how)?));
             }
+            if rechecked == Rebased::Unjudged {
+                return Ok(Some(Fate::End(self.unjudged(suspect, rules))));
+            }
         }
         // A challenge that stands is judged by the rule set that it recorded. Only a suspect whose challenge is gone is
         // judged again.
@@ -208,6 +211,7 @@ impl Checker {
                 let how = format!("under rule set {} the quote lies within the watcher's record", rules.version);
                 return Ok(Some(self.decided(suspect, rules, how)?));
             }
+            Rebased::Unjudged => return Ok(Some(Fate::End(self.unjudged(suspect, rules)))),
             Rebased::Moved => info!(
                 seq = suspect.seq,
                 market = suspect.market,

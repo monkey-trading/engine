@@ -125,6 +125,26 @@ fn a_new_rule_set_moves_a_suspect_by_its_class_and_lets_it_go_once_the_record_pu
     assert_eq!(fx.tolerance_bps, 5, "by the class it was judged under");
 }
 
+#[test]
+fn a_suspect_is_judged_again_on_its_stored_range_under_its_own_window_and_on_the_record_under_a_new_one() {
+    // The record holds no book of the quote's window, as after a start.
+    let empty = Record::new(3_600_000);
+    let with = |window_secs, crypto| {
+        let mut tolerance_bps = rules().tolerance_bps;
+        tolerance_bps[AssetClass::Crypto as usize] = crypto;
+        Rules { version: 2, window_secs, tolerance_bps }
+    };
+    // The stored range of 100 to 102 puts a quote of 102.5, about 49 bps above it, inside 50 bps and outside 20 bps.
+    assert_eq!(rebase(&empty, &mut suspect_at("102.5"), &with(30, 50)), Rebased::Inside);
+    assert_eq!(recheck(&empty, &mut suspect_at("102.5"), &with(30, 50)), Rebased::Inside, "a decision made again");
+    let mut outside = suspect_at("102.5");
+    assert_eq!(rebase(&empty, &mut outside, &with(30, 20)), Rebased::Moved);
+    assert_eq!(outside.record, ("100".to_owned(), "102".to_owned()), "the stored range kept");
+    // The stored range says nothing of a new window, and the empty record holds no book of it.
+    assert_eq!(rebase(&empty, &mut suspect_at("102.5"), &with(60, 50)), Rebased::Unjudged);
+    assert_eq!(rebase(&record(), &mut suspect_at("102.5"), &with(60, 50)), Rebased::Inside, "a record that holds it");
+}
+
 #[tokio::test]
 async fn the_second_check_judges_a_suspect_on_the_published_history_by_its_tolerance() {
     // Coinbase's trades in the window run from 100,000 to 101,499.

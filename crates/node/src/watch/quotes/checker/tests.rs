@@ -142,6 +142,13 @@ fn checker_clocked(dir: &Path, challenger: bool, sources: Sources, clock: Arc<Te
     .unwrap()
 }
 
+/// Empties `checker`'s record, in the same way as a start does. The record still declares Coinbase's BTC series.
+fn forget_books(checker: &Checker) {
+    let mut record = Record::new(3_600_000);
+    record.declare(SeriesKey { source: "coinbase".into(), market: BTC, contract: None });
+    *checker.record.lock().unwrap() = record;
+}
+
 /// Returns the suspect of the quote at `seq` in `QUOTES`, found under rule set 1 and outside its published history.
 /// `paged` sets whether the suspect is paged.
 fn judged(seq: u64, paged: bool) -> Suspect {
