@@ -783,20 +783,33 @@ The second check makes a false challenge less likely, but it cannot make a chall
 - The watcher sends at most one challenge in each poll. It writes each transaction it signs to
   `<data_dir>/nonces.json` before it broadcasts it, and sends nothing more until the chain has used
   that transaction's nonce. No two of its transactions therefore share a nonce, and no checkpoint is
-  challenged while an earlier transaction waits. The file names its chain and vault. The watcher
-  lets go of a file written for another deployment, with a warning.
+  challenged while an earlier transaction waits.
+- The file names its chain and vault. The watcher refuses to start on a file that keeps transactions
+  for another deployment, because they may still hold the challenger's nonces on that chain. Once
+  that chain has passed their nonces, move the file aside.
 - Every 30 seconds, the watcher sees to each waiting transaction. It sends a waiting challenge again
-  only while the quote still stands and the latest block still holds the rule set and checkpoint
-  that judged it. Otherwise it sends a transfer of nothing to the challenger at that nonce, so the
-  challenge never lands.
+  only while it would still challenge the quote now:
+  - the quote is still paged false, and the chain shows no challenge of it;
+  - the challenge's checkpoint still covers the quote, and the rule set that the challenge names
+    still judges it;
+  - the watcher's checked copy still holds the quote, under the same asset class;
+  - the latest block still holds that rule set and checkpoint.
+- While the checked copy cannot say whether it holds the quote, the challenge waits, and the watcher
+  does not send it again. When any other condition fails, the watcher sends a transfer of nothing to
+  the challenger at that nonce, so the challenge never lands.
+- A reorganisation of the chain can undo a transaction after the watcher has let it go. The chain
+  then waits for a nonce below the waiting transactions, which nothing would send. Once such a gap
+  has stood for 30 seconds, the watcher fills each missing nonce with a transfer of nothing to the
+  challenger.
 - When the gas price has passed a waiting transaction's fee cap, the watcher signs it again at its
   nonce with higher fees, while the challenger's balance pays for them.
-- While every provider refuses a waiting transaction, `watch_quote_challenge_refused` stands with
-  their reasons. Once a transaction has held back the challenges for ten minutes, the watcher pages
-  `watch_quote_challenger_held`.
+- While every provider refuses a waiting challenge, `watch_quote_challenge_refused` stands with
+  their reasons, until the chain shows the quote challenged. The watcher logs each refusal of any
+  other waiting transaction. Once a transaction has held back the challenges for ten minutes, the
+  watcher pages `watch_quote_challenger_held`.
 - Before it sends a challenge, the watcher also writes down how many challenges the vote holds. The
   watcher may restart, or fail to broadcast, before it records whether its challenge landed. It then
-  looks for the challenge among those that the vote opened after that count.
+  looks for a challenge from its own account among those that the vote opened after that count.
 - The watcher looks through 64 of those challenges in each poll. It sends no second challenge of
   the quote until it has looked through them all.
 - A challenge whose landing cannot be read is counted as sent. The watcher waits up to ten minutes
@@ -846,7 +859,8 @@ The second check makes a false challenge less likely, but it cannot make a chall
   dated again at each answered ping for five seconds after it was read, and no longer. A quote in a
   window that a venue sent no update in therefore counts as unchecked. The venue published nothing
   in that window either, so a vote could not judge such a quote.
-- The record keeps each book at its exact time for ten minutes. For an older quote, it keeps each
+- The record keeps each book at its exact time for ten minutes. When a venue sends several books
+  with the same time, each of their mids counts in the range. For an older quote, it keeps each
   second's lowest and highest mid, and uses only the seconds that lie wholly inside the window.
   That range is narrower, so more of those quotes go on to the history check. Such a quote adds
   nothing to the distance metrics.
@@ -1521,14 +1535,35 @@ Set `RPC` as [`watch_quote_false`](#watch_quote_false) describes.
    cast nonce <account> --rpc-url $RPC
    ```
 
-   The first prints the balance in wei. The second prints the next nonce the chain expects. It is
-   the alert's nonce while the transaction waits.
+   The first prints the balance in wei. The second prints the next nonce the chain expects.
 2. If the balance is low, send the account ether for gas. The watcher sends the transaction again
    every 30 seconds, and signs it again with higher fees once the gas price passes its fee cap.
 
    **Changes the live system.** This is a transaction, and the owner must approve it.
-3. Look in the watcher's log for `watch_quote_challenge_refused`, which gives each provider's
-   reason for refusing the transaction.
+3. If `cast nonce` printed a lower nonce than the alert's, a transaction below the waiting one is
+   missing. A reorganisation of the chain can undo a transaction after the watcher has let it go.
+   The watcher fills each missing nonce with a transfer of nothing, and logs this line with the
+   `nonce` field:
+
+   ```text
+   a nonce below the challenger's kept transactions that nothing holds is filled with a transfer of nothing
+   ```
+
+   If the log says instead that the challenger's balance pays for no transfer to fill a nonce, fund
+   the account as step 2 describes.
+4. Otherwise, find each provider's reason for refusing the transaction. Search the watcher's log
+   for the line below, with the alert's nonce in its `nonce` field:
+
+   ```text
+   every provider refuses the challenger's kept transaction
+   ```
+
+   A reason that names the balance or the fees is fixed by step 2. A waiting challenge's refusal
+   also raises [`watch_quote_challenge_refused`](#watch_quote_challenge_refused), whose steps apply.
+5. Tell the owner if the providers refuse the transaction for any other reason, or if the alert
+   still stands an hour after the account is funded. Give the alert's message and the log lines.
+   Do not move `nonces.json` aside while the watcher runs, or while the chain has not passed its
+   nonces.
 
 **How to tell it is resolved.** The alert resolves once the chain uses the nonce, and the watcher
 logs `no transaction the challenger signed holds back its challenges`.
