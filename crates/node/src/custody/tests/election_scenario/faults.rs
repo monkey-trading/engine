@@ -40,7 +40,7 @@ use serde_json::json;
 use super::chain::{Chain, Parameters, delegateCall, setParametersCall, setRotationCall};
 use super::node::{Node, POSTED_CHECKPOINT_EVERY};
 use super::operator_share::{FLOOR_UNITS, next_epoch};
-use super::{CONFIG_HASH, DIGEST_A, DIGEST_B, FINALITY_MARGIN_SECS, T0_SECS, completed_through, monkey};
+use super::{CONFIG_HASH, DIGEST_A, DIGEST_B, FINALITY_MARGIN_SECS, T0_SECS, monkey};
 use crate::checkpoints::scenario::deploy;
 use crate::clock::Clock;
 use crate::liveness::Released;
@@ -312,8 +312,12 @@ async fn dev_scenario_a_member_that_signs_two_histories_has_its_share_cut() {
     println!("PASS: the promoted key's own two heads for B's earlier assignment name no one");
 }
 
-/// Relays a seed for `turn` whose first position picks `member`, draws it at its deadline, and moves
-/// the node to a minute past its boundary, which it returns in seconds, once the turn applies.
+/// Draws `turn` for `member`, and returns the turn's boundary in seconds. The function relays a seed whose first
+/// position picks `member`, and draws the turn at its deadline. It then moves the node's clock to a minute past the
+/// boundary and mines a block at that time. It returns once the turn applies.
+///
+/// The node's clock can end later than that block's timestamp. That happens when the chain mines another block before
+/// the staking mirror has read the first one. `Node::wait_for_mirror` explains why.
 async fn draw_for(
     chain: &Chain,
     node: &mut Node,
@@ -341,7 +345,7 @@ async fn draw_for(
     let block = chain.mine_at(begins + 60).await;
     // From `V75` an epoch ended on the way closes only once the mirror has passed its end, so a mirror
     // still behind would close it on a later frontier command, taking a restock the scenario made first.
-    node.wait("the mirror to pass the boundary", move |e| completed_through(e) >= Some(block)).await;
+    node.wait_for_mirror(chain, "the mirror to pass the boundary", block).await;
     node.submit(Command::Tick).await;
     node.wait("the turn to apply", move |e| e.daily_turns().in_effect.is_some_and(|t| t.turn == turn)).await;
     begins

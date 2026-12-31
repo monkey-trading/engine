@@ -259,6 +259,9 @@ pub(super) async fn round_trip(node: &Node, key: &SigningKey, open: Side, qty: &
 /// waits for the staking mirror to pass the epoch's end, so a block stamped at the end, or after the
 /// chain's latest, is mined and mirrored first, and from `V121` the frontier's block time is not after its
 /// command's stamp, so sequenced time moves to the block's first.
+///
+/// The node's clock can end later than the timestamp of the block that this function mines. That happens when the
+/// chain mines another block before the staking mirror has read the first one. `Node::wait_for_mirror` explains why.
 pub(super) async fn next_epoch(node: &mut Node, chain: &Chain) -> Vec<Event> {
     let end = node
         .query(|e| {
@@ -269,7 +272,7 @@ pub(super) async fn next_epoch(node: &mut Node, chain: &Chain) -> Vec<Event> {
     let at = u64::try_from(end / 1000).expect("a time after 1970").max(chain.latest_timestamp().await + 1);
     node.advance_to(end.max(at as Millis * 1000)).await;
     let block = chain.mine_at(at).await;
-    node.wait("the mirror to pass the epoch's end", move |e| completed_through(e) >= Some(block)).await;
+    node.wait_for_mirror(chain, "the mirror to pass the epoch's end", block).await;
     node.submit(Command::Tick).await
 }
 
