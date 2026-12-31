@@ -65,7 +65,9 @@ async fn a_stored_record_the_copy_does_not_hold_pages_unless_an_ended_epoch_post
     assert_eq!((ended["alert_resolved"].as_str(), ended["field"].as_str()), ("watch_checkpoint_mismatch", "prefix"));
     assert!(resolved.try_recv().is_err(), "nothing else resolves while the record differs");
 
+    // The record is read at a poll whose finalized block, 20, already includes the posting's block.
     watcher.stored.insert((seq, root), StoredCheckpoint { epoch: observed.epoch - 1, ..record(held.link.0.into()) });
+    watcher.stored_final.insert((seq, root), 20);
     watcher.judge(&observed).unwrap();
     assert!(alerts.try_recv().is_err(), "an ended epoch's unlogged checkpoint pages nothing");
     let ended = resolved.try_recv().expect("the entry's episode resolves");
@@ -170,8 +172,9 @@ async fn a_match_stays_provisional_until_its_postings_block_is_final() {
     watcher.judge(&observed(20)).unwrap();
     let paged = alerts.try_recv().expect("a page for the replacement");
     assert_eq!((paged["alert"].as_str(), paged["field"].as_str()), ("watch_checkpoint_mismatch", "prefix"));
-    // Once the block is final, a record that matches is kept.
+    // Once the block is final, a record that matches and was read at that poll is kept.
     watcher.stored.insert((seq, root), record(held.link.0.into()));
+    watcher.stored_final.insert((seq, root), 30);
     watcher.judge(&observed(30)).unwrap();
     assert!(watcher.matched.contains(&(seq, root)));
 }
