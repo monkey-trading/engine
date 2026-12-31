@@ -8,7 +8,7 @@ fn mid(text: &str) -> Fixed {
     text.parse().unwrap()
 }
 
-/// A record of `books`, each a mid read at a venue time, of `key()`.
+/// Returns a record of `key()` that holds `books`, each a mid read at a venue time.
 fn record_of(retention: Millis, books: &[(Millis, &str)]) -> Record {
     let mut record = Record::new(retention);
     record.declare(key());
@@ -33,8 +33,8 @@ fn a_recent_window_holds_exactly_the_books_shown_within_it_and_the_book_before_a
 
 #[test]
 fn a_book_just_outside_either_edge_of_a_window_is_not_in_its_range() {
-    // The window of a quote at 100.500 s runs from 70.500 s to 130.500 s: books at 70.400 s and 130.900 s lie outside
-    // it, though both lie in the window's edge seconds, and books at either end lie inside it.
+    // The window of a quote at 100.500 s runs from 70.500 s to 130.500 s. Books at 70.400 s and 130.900 s lie outside
+    // the window, although both lie in the window's edge seconds. Books at either end of the window lie inside it.
     let books = [(69_000, "98"), (70_400, "97"), (70_600, "100"), (100_500, "100"), (130_500, "100"), (130_900, "101")];
     let record = record_of(3_600_000, &books);
     let seen = record.seen(&key(), Window { from: 70_500, to: 130_500 }, 100_500).unwrap();
@@ -45,8 +45,9 @@ fn a_book_just_outside_either_edge_of_a_window_is_not_in_its_range() {
 
 #[test]
 fn a_book_read_just_before_a_window_does_not_stand_in_it() {
-    // The connection read 100 at 70.400 s, dropped, and read 101 from 70.600 s on, so it missed the move to 101 that
-    // came before the window from 70.500 s: what it read within the window is 101 alone, and a forged 100 lies outside.
+    // The connection read 100 at 70.400 s, dropped, and read 101 from 70.600 s on. It therefore missed the move to 101,
+    // which came before the window that starts at 70.500 s. The connection read only 101 within the window, so a forged
+    // 100 lies outside.
     let books: Vec<(Millis, &str)> =
         std::iter::once((70_400, "100")).chain((0..60).map(|n| (70_600 + n * 1_000, "101"))).collect();
     let record = record_of(3_600_000, &books);
@@ -58,7 +59,8 @@ fn a_book_read_just_before_a_window_does_not_stand_in_it() {
 
 #[test]
 fn a_book_read_long_before_a_window_does_not_stand_in_it() {
-    // The connection read 90 and then nothing until 101 well inside the window: 90 is not what the source showed.
+    // The connection read 90 and then nothing until 101, well inside the window. The 90 is not what the source showed
+    // in the window.
     let record = record_of(3_600_000, &[(10_000, "90"), (50_000, "101")]);
     let seen = record.seen(&key(), Window { from: 40_000, to: 60_000 }, 45_000).unwrap();
     assert_eq!((seen.lo, seen.hi), (mid("101"), mid("101")));
@@ -75,8 +77,8 @@ fn a_quiet_book_still_holds_its_mid_in_every_second_read() {
 
 #[test]
 fn the_book_at_a_time_is_the_latest_given_at_or_before_it_whatever_order_the_books_come_in() {
-    // 100 at a second's start and again half a second later, then 101 from 250 ms in, come in behind them: at 800 ms
-    // the book is still the repeated 100.
+    // The books are 100 at a second's start and 100 again half a second later. A book of 101 from 250 ms into the
+    // second arrives after both. At 800 ms, the book is still the repeated 100.
     let record = record_of(3_600_000, &[(10_000, "100"), (10_500, "100"), (10_250, "101")]);
     let seen = record.seen(&key(), Window { from: 10_000, to: 10_900 }, 10_800).unwrap();
     assert_eq!((seen.lo, seen.hi, seen.at), (mid("100"), mid("101"), Some(mid("100"))));
@@ -103,7 +105,8 @@ fn a_series_past_its_most_books_lets_its_oldest_go_and_answers_from_their_second
 
 #[test]
 fn an_older_window_falls_back_to_the_seconds_wholly_within_it_with_no_book_at_the_quotes_time() {
-    // Eleven minutes of books later, the exact books no longer reach back to the window, so its seconds answer.
+    // A book read about eleven minutes later leaves the exact books short of the window. The window's seconds answer
+    // instead.
     let mut books = vec![(10_100, "100"), (10_900, "102"), (11_500, "99"), (13_200, "101")];
     books.push((700_000, "150"));
     let record = record_of(3_600_000, &books);
@@ -117,9 +120,10 @@ fn an_older_window_falls_back_to_the_seconds_wholly_within_it_with_no_book_at_th
 
 #[test]
 fn an_older_window_is_never_wider_than_the_books_shown_within_it() {
-    // The window of a quote at 100.500 s runs from 70.500 s to 130.500 s, and the source showed 100 throughout it, but
-    // 97 at 70.400 s and 101 at 130.900 s, inside the window's edge seconds. Once the exact books have gone, neither edge
-    // second counts, so a forged quote of 101 or 97 lies outside the record and goes on to the published history.
+    // The window of a quote at 100.500 s runs from 70.500 s to 130.500 s. The source showed 100 throughout the window.
+    // It showed 97 at 70.400 s and 101 at 130.900 s, inside the window's edge seconds. Once the exact books have gone,
+    // neither edge second counts. A forged quote of 101 or 97 therefore lies outside the record, and the published
+    // history judges it next.
     let books = [(70_400, "97"), (100_500, "100"), (130_200, "100"), (130_900, "101"), (900_000, "150")];
     let record = record_of(3_600_000, &books);
     let seen = record.seen(&key(), Window { from: 70_500, to: 130_500 }, 100_500).unwrap();

@@ -1,12 +1,28 @@
-//! The challenger's kept transactions. Each transaction the quote check's challenger signs, a challenge, a bond's
-//! approval or a transfer that replaces one, is kept in `nonces.json` before it is kept in memory or goes out, so a
-//! restart never loses a nonce it may hold; any save of the file that fails stops the watcher (`Unsaved`). While the
-//! nonce voted mined at a poll's agreed block has not passed the nonce of one kept, the challenger sends nothing new:
-//! no two of its transactions take one nonce, and only the chain lets one go, never what a read of the vote shows of a
-//! challenge. One every provider refused at its first send holds no nonce and is let go at once. What is done with one
-//! that holds the others back is the checker's (`checker::held`). The file names the deployment it was kept for, and a
-//! start refuses one that keeps transactions for another; those another account signed, whose key was changed since,
-//! are let go.
+//! The challenger's stored transactions, in `nonces.json`.
+//!
+//! The quote check's challenger signs three kinds of transaction: a challenge, a bond's approval, and a transfer of
+//! nothing that replaces one of those. Each signed transaction is saved to `nonces.json` before it is stored in memory
+//! or sent. A restart therefore never loses a nonce that a transaction may hold. Any failed save of the file stops the
+//! watcher (`Unsaved`).
+//!
+//! # How transactions are released
+//!
+//! The mined nonce is the challenger's nonce that a vote of the providers shows mined at a poll's agreed block. While
+//! the mined nonce has not passed a stored transaction's nonce, the challenger sends nothing new. No two of its
+//! transactions therefore take one nonce. Only the chain releases a stored transaction. A read of the vote that shows a
+//! challenge does not release one. A transaction that every provider rejected at its first send holds no nonce, so it
+//! is released at once.
+//!
+//! The checker sees to the stored transactions every `RESEND_MS`. A gap below the lowest stored nonce can open, for
+//! example after a reorganisation undid a released transaction. Once such a gap has stood for `RESEND_MS`, the checker
+//! fills it with transfers of nothing.
+//!
+//! The file records the deployment, by chain and vault, that it was stored for. A start rejects a file that stores
+//! transactions for another deployment. When the challenger's key changes, the transactions that the old account signed
+//! are released.
+//!
+//! This module only stores the transactions. The checker decides what to do with one that holds the others back
+//! (`checker::held`).
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -22,57 +38,62 @@ use crate::watch::quotes::judged::CheckpointId;
 use crate::watch::quotes::state::write_whole;
 
 const FILE: &str = "nonces.json";
-/// How often a transaction that holds the others back is seen to, by the watcher's clock.
+/// How often the checker sees to the stored transactions that hold the others back, by the watcher's clock, 30 s. A gap
+/// below the lowest stored nonce is filled once it has stood this long.
 pub(crate) const RESEND_MS: Millis = 30_000;
 
-/// What a kept transaction is.
+/// The kind of a stored transaction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Kind {
     Approval,
     Challenge,
-    /// A transfer of nothing to the challenger itself, in the place of a challenge that no longer stands.
+    /// A transfer of nothing to the challenger itself. It replaces a challenge that does not stand, or fills a nonce
+    /// below the stored transactions that nothing holds.
     Transfer,
 }
 
-/// A transaction the challenger signed, kept until the chain passes its nonce.
+/// A transaction that the challenger signed, stored until the chain passes its nonce.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Signed {
     pub sent: Sent,
     pub kind: Kind,
-    /// The quote whose challenge it is, or was signed for, the checkpoint that covers the quote and the rule set that
-    /// judged it.
+    /// The quote that the transaction challenges, or was signed for. `checkpoint` is the checkpoint that covers the
+    /// quote, and `rules` is the version of the rule set that judged it.
     pub quote: Quoted,
     pub checkpoint: CheckpointId,
     pub rules: u64,
-    /// When it, or the first it replaced, was kept, by the agreed block's time in seconds.
+    /// When this transaction, or the first transaction it replaced, was stored, by the agreed block's time in seconds.
     pub kept_at: u64,
-    /// The hashes of the challenge transactions it stands for: its own, or those it replaced.
+    /// The hashes of the challenge transactions that this transaction stands for. They are its own hash, or the hashes
+    /// of the transactions it replaced.
     #[serde(default)]
     pub challenges: Vec<B256>,
-    /// Whether the challenge it stands for is counted, or reverted, which counts nothing.
+    /// Whether the challenge that this transaction stands for needs no further counting. That is the case once the
+    /// challenge is counted, or once it reverted, which counts nothing.
     #[serde(default)]
     pub counted: bool,
-    /// What every provider said in refusing its last send, while they do.
+    /// What every provider said in rejecting the transaction's last send, while they all reject it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<String>,
 }
 
-/// What `nonces.json` keeps.
+/// What `nonces.json` stores.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Kept {
     chain_id: u64,
     vault: Address,
-    /// The account that signed them.
+    /// The account that signed the stored transactions.
     account: Option<Address>,
-    /// The transactions signed whose nonce the chain was last read not to have passed, in the order they were signed.
+    /// The signed transactions whose nonce the chain had not passed at the last read, in the order in which they were
+    /// signed.
     sent: Vec<Signed>,
 }
 
-/// A save of the kept transactions that failed, which stops the watcher: one not on disk could be lost to a restart
-/// while it holds its nonce.
+/// A failed save of the stored transactions, which stops the watcher. A transaction that is not on disk could be lost
+/// at a restart while it holds its nonce.
 #[derive(Debug)]
 pub(crate) struct Unsaved;
 
@@ -86,20 +107,20 @@ impl std::fmt::Display for Unsaved {
 pub(crate) struct Nonces {
     path: PathBuf,
     kept: Kept,
-    /// When those that hold the others back were last seen to, by the watcher's clock; none at a start, so the first
-    /// poll sees to them.
+    /// When the checker last saw to the stored transactions, by the watcher's clock. It is `None` at a start, so the
+    /// first poll sees to them.
     tended_ms: Option<Millis>,
-    /// The nonces below the lowest kept one that the chain was last read not to have passed, which nothing kept holds,
-    /// and when, by the watcher's clock, such a gap was first seen.
+    /// The nonces below the lowest stored nonce that the chain had not passed at the last read, which no stored
+    /// transaction holds. They are paired with when such a gap was first seen, by the watcher's clock.
     gap: Option<(Range<u64>, Millis)>,
 }
 
 impl Nonces {
-    /// The transactions the data directory `dir` keeps for the deployment of chain `chain_id` and vault `vault`. A file
-    /// kept for another deployment that keeps none is taken over.
+    /// Opens the transactions that the data directory `dir` stores for the deployment of chain `chain_id` and vault
+    /// `vault`. A file stored for another deployment that holds no transaction is taken over.
     /// Error cases:
-    /// - the file cannot be read or does not parse, or keeps transactions for another chain or vault, which may still
-    ///   hold the challenger's nonces there
+    /// - The file cannot be read or does not parse.
+    /// - The file stores transactions for another chain or vault, which may still hold the challenger's nonces there.
     pub(crate) fn open(dir: &Path, (chain_id, vault): (u64, Address)) -> anyhow::Result<Self> {
         let path = dir.join(FILE);
         let mut kept = match std::fs::read(&path) {
@@ -121,15 +142,15 @@ impl Nonces {
         Ok(Self { path, kept, tended_ms: None, gap: None })
     }
 
-    /// The transactions kept, oldest first.
+    /// Returns the stored transactions, oldest first.
     pub(crate) fn kept(&self) -> &[Signed] {
         &self.kept.sent
     }
 
-    /// Keeps `signed`, which `account` signed, on disk and then in memory, before it goes out; those another account
-    /// signed are let go.
+    /// Stores `signed`, which `account` signed, on disk and then in memory, before it is sent. Releases the
+    /// transactions that another account signed.
     /// Error cases:
-    /// - the file cannot be written (`Unsaved`), which keeps nothing
+    /// - The file cannot be written (`Unsaved`). Nothing is then stored.
     pub(crate) fn keep(&mut self, account: Address, signed: Signed) -> anyhow::Result<()> {
         let mut kept = self.kept.clone();
         if kept.account != Some(account) {
@@ -139,9 +160,10 @@ impl Nonces {
         self.commit(kept)
     }
 
-    /// Puts `signed` in the place of the kept transaction `hash`, on disk and then in memory, before it goes out.
+    /// Puts `signed` in the place of the stored transaction `hash`, on disk and then in memory, before it is sent.
     /// Error cases:
-    /// - the file cannot be written (`Unsaved`), which changes nothing
+    /// - No stored transaction has the hash `hash`.
+    /// - The file cannot be written (`Unsaved`). Nothing then changes.
     pub(crate) fn replace(&mut self, hash: B256, signed: Signed) -> anyhow::Result<()> {
         let mut kept = self.kept.clone();
         let place = kept.sent.iter_mut().find(|kept| kept.sent.hash == hash).context("no such kept transaction")?;
@@ -149,9 +171,10 @@ impl Nonces {
         self.commit(kept)
     }
 
-    /// Lets go of the transactions whose nonce is below `mined`, the nonce the chain has passed: those it lets go.
+    /// Releases the transactions whose nonce is below `mined`, because the chain has passed those nonces. Returns the
+    /// released transactions.
     /// Error cases:
-    /// - the file cannot be written (`Unsaved`), which lets nothing go
+    /// - The file cannot be written (`Unsaved`). Nothing is then released.
     pub(crate) fn release(&mut self, mined: u64) -> anyhow::Result<Vec<Signed>> {
         let mut kept = self.kept.clone();
         let (released, held) = kept.sent.into_iter().partition(|signed| signed.sent.nonce < mined);
@@ -162,27 +185,28 @@ impl Nonces {
         Ok(released)
     }
 
-    /// Lets go of the transaction `hash`, which every provider refused, so it holds no nonce.
+    /// Releases the transaction `hash`, which every provider rejected. Such a transaction holds no nonce.
     /// Error cases:
-    /// - the file cannot be written (`Unsaved`), which lets nothing go
+    /// - The file cannot be written (`Unsaved`). Nothing is then released.
     pub(crate) fn forget(&mut self, hash: B256) -> anyhow::Result<()> {
         let mut kept = self.kept.clone();
         kept.sent.retain(|signed| signed.sent.hash != hash);
         self.commit(kept)
     }
 
-    /// Changes the kept transaction `hash` as `change` does, in memory and then on disk: what it changes, its count and
-    /// its refusal, holds no nonce, so memory goes first, and the count is never taken twice.
+    /// Applies `change` to the stored transaction `hash`, in memory and then on disk. Does nothing when no stored
+    /// transaction has that hash. The fields that `change` sets are the count and the refusal, which hold no nonce.
+    /// Memory therefore changes first, so the count is never taken twice.
     /// Error cases:
-    /// - the file cannot be written (`Unsaved`)
+    /// - The file cannot be written (`Unsaved`).
     pub(crate) fn note(&mut self, hash: B256, change: impl FnOnce(&mut Signed)) -> anyhow::Result<()> {
         let Some(signed) = self.kept.sent.iter_mut().find(|signed| signed.sent.hash == hash) else { return Ok(()) };
         change(signed);
         write_whole(&self.path, &serde_json::to_vec(&self.kept)?).context(Unsaved)
     }
 
-    /// Whether the transactions that hold the others back are due to be seen to at `now_ms`, by the watcher's clock,
-    /// every `RESEND_MS`; noted as seen to when they are.
+    /// Returns whether the stored transactions are due to be seen to at `now_ms`, by the watcher's clock. They are due
+    /// every `RESEND_MS`, and a due result records them as seen to at `now_ms`. Returns false when nothing is stored.
     pub(crate) fn due(&mut self, now_ms: Millis) -> bool {
         if self.kept.sent.is_empty() {
             self.tended_ms = None;
@@ -195,9 +219,9 @@ impl Nonces {
         due
     }
 
-    /// Notes that the chain was read at `now_ms`, by the watcher's clock, to have passed the nonces below `mined`: a
-    /// gap between it and the lowest kept nonce, which nothing kept holds, as after a reorganisation undid a
-    /// transaction let go, is timed from when it was first seen.
+    /// Records that a read at `now_ms`, by the watcher's clock, showed the chain past the nonces below `mined`. A gap
+    /// that no stored transaction holds can lie between `mined` and the lowest stored nonce. That happens, for example,
+    /// after a reorganisation undid a released transaction. The gap is timed from when it was first seen.
     pub(crate) fn saw_mined(&mut self, mined: u64, now_ms: Millis) {
         let lowest = self.kept.sent.iter().map(|signed| signed.sent.nonce).min();
         self.gap = lowest.filter(|lowest| mined < *lowest).map(|lowest| {
@@ -206,26 +230,27 @@ impl Nonces {
         });
     }
 
-    /// The gap below the lowest kept nonce, once it has stood `RESEND_MS` by `now_ms`, the watcher's clock: a
-    /// transaction landed and let go that a reorganisation undid, which nothing sends again.
+    /// Returns the gap below the lowest stored nonce, once it has stood for `RESEND_MS` at `now_ms`, by the watcher's
+    /// clock. Such a gap held a transaction that landed and was released, and that a reorganisation then undid.
+    /// Nothing sends that transaction again.
     pub(crate) fn gap(&self, now_ms: Millis) -> Option<Range<u64>> {
         let (gap, since) = self.gap.as_ref()?;
         (now_ms.saturating_sub(*since) >= RESEND_MS).then(|| gap.clone())
     }
 
-    /// Notes that a transaction just went out, so those kept are next seen to `RESEND_MS` from `now_ms`.
+    /// Records that a transaction was sent at `now_ms`. The stored transactions are next seen to `RESEND_MS` later.
     pub(crate) fn sent_at(&mut self, now_ms: Millis) {
         self.tended_ms = Some(now_ms);
     }
 
-    /// The account that signed the kept transactions.
+    /// Returns the account that signed the stored transactions.
     pub(crate) fn account(&self) -> Option<Address> {
         self.kept.account
     }
 
-    /// Writes `kept` whole, then takes it as what is kept.
+    /// Writes `kept` whole, then holds it in memory as what is stored.
     /// Error cases:
-    /// - the file cannot be written (`Unsaved`), which keeps what was kept
+    /// - The file cannot be written (`Unsaved`). What was stored before then stays.
     fn commit(&mut self, kept: Kept) -> anyhow::Result<()> {
         write_whole(&self.path, &serde_json::to_vec(&kept)?).context(Unsaved)?;
         self.kept = kept;

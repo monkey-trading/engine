@@ -1,10 +1,18 @@
-//! What the quote check keeps between runs in `quotes.json`: the quotes the watcher's record found outside their
-//! tolerance and has not yet settled, each with what has become of it (whether it is paged, the checkpoint that covers
-//! it, its challenge, when its published history was last asked for), and each source it does not record that a logged
-//! quote named lately, with the quotes counted under `other` (`unchecked`), so a restart challenges no quote again,
-//! raises again what an earlier run left open and resolves what it no longer finds. A restart still reads the copy's
-//! command at a quote's seq again before it pages or challenges the quote. The checkpoints the judge found are kept
-//! apart, in `judged.json` (`judged`).
+//! What the quote check stores between runs, in `quotes.json`.
+//!
+//! The file holds two things:
+//!
+//! - The quotes that the watcher's record found outside their tolerance and that have not settled. Each stores what
+//!   has happened to it (`check::Progress`), such as whether it is paged, the checkpoint that covers it, its challenge,
+//!   and when its published history was last asked for.
+//! - Each source that the watcher does not record and that a logged quote named lately. The quotes counted under
+//!   `other` are stored with them (`unchecked`).
+//!
+//! A restart therefore challenges no quote again. It raises again what an earlier run left open, and resolves what it
+//! does not find. A restart still reads the copy's command at a quote's seq again before it pages or challenges the
+//! quote. The checker writes the file only when what it stores has changed.
+//!
+//! The checkpoints that the judge found are stored apart, in `judged.json` (`judged`).
 
 use std::path::{Path, PathBuf};
 
@@ -16,35 +24,35 @@ use crate::watch::quotes::check::Suspect;
 
 const FILE: &str = "quotes.json";
 
-/// What is kept.
+/// What `quotes.json` stores.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Kept {
     pub suspects: Vec<Suspect>,
     #[serde(default)]
     pub unrecorded: Vec<Unrecorded>,
-    /// The quotes the watcher cannot check counted under `other`, when a logged quote last was, and when their
-    /// warning resolved.
+    /// The quotes that the watcher cannot check, counted under `other`. It records when such a logged quote last came,
+    /// and when their warning resolved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unrecorded_other: Option<Unchecked>,
 }
 
-/// A source the watcher does not record that a logged quote of a market named, and when it last did, by the watcher's
-/// clock: `watch_source_unchecked` is open for it until it resolves, and the source is kept for a day after that, so
-/// the first poll after a start logs its resolution again.
+/// A source that the watcher does not record and that a logged quote of a market named, with when it last did, by the
+/// watcher's clock. `watch_source_unchecked` is open for the source until it resolves. The source is stored for a day
+/// after that, so the first poll after a start logs its resolution again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Unrecorded {
     pub market: MarketId,
     pub source: String,
     pub last_ms: Millis,
-    /// When its warning resolved, by the watcher's clock; none while it stands.
+    /// When the source's warning resolved, by the watcher's clock. It is `None` while the warning stands.
     #[serde(default)]
     pub resolved_ms: Option<Millis>,
 }
 
-/// When a logged quote the watcher cannot check last came, by the watcher's clock, and when the warning of it resolved,
-/// none while it stands.
+/// When a logged quote that the watcher cannot check last came, by the watcher's clock, and when its warning resolved.
+/// `resolved_ms` is `None` while the warning stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Unchecked {
@@ -53,18 +61,18 @@ pub(crate) struct Unchecked {
     pub resolved_ms: Option<Millis>,
 }
 
-/// The file in the data directory.
+/// The path of `quotes.json` in the data directory.
 pub(crate) struct KeptFile(PathBuf);
 
 impl KeptFile {
-    /// The file of the data directory `dir`.
+    /// Returns the file in the data directory `dir`.
     pub(crate) fn in_dir(dir: &Path) -> Self {
         Self(dir.join(FILE))
     }
 
-    /// What was kept, or nothing.
+    /// Returns what the file stores, or an empty store when the file does not exist.
     /// Error cases:
-    /// - the file cannot be read or does not parse
+    /// - The file cannot be read or does not parse.
     pub(crate) fn load(&self) -> anyhow::Result<Kept> {
         match std::fs::read(&self.0) {
             Ok(bytes) => serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", self.0.display())),
@@ -73,18 +81,19 @@ impl KeptFile {
         }
     }
 
-    /// Keeps `kept`, whole or not at all.
+    /// Saves `kept`, whole or not at all.
     /// Error cases:
-    /// - the file cannot be written or renamed into place
+    /// - The file cannot be written or renamed into place.
     pub(crate) fn save(&self, kept: &Kept) -> anyhow::Result<()> {
         write_whole(&self.0, &serde_json::to_vec(kept)?)
     }
 }
 
-/// Writes `bytes` to `path`, whole or not at all: through a file beside it, synced and renamed into place, with the
-/// directory synced after.
+/// Writes `bytes` to `path`, whole or not at all. Writes through a file beside it, which is synced and renamed into
+/// place. Then syncs the directory.
 /// Error cases:
-/// - the file cannot be written, synced or renamed into place, or the directory synced
+/// - The file cannot be written, synced or renamed into place.
+/// - The directory cannot be synced.
 pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     let temporary = path.with_extension("json.tmp");
     let mut file = std::fs::File::create(&temporary).with_context(|| format!("creating {}", temporary.display()))?;

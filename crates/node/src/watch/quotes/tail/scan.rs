@@ -1,7 +1,13 @@
-//! The scan of the checked copy before the quote read's start, on a thread of its own: the listings every segment
-//! before the read's first holds, and the classes they set, read whole, only a line holding a listing's marker parsed.
-//! It reports once, by a channel the next read looks at; a scan whose copy the watcher replaced under it reports none,
-//! and one the read no longer wants is stopped at its next line.
+//! The scan of the checked copy before the quote read's start, which runs on a thread of its own.
+//!
+//! The read of the copy starts at its last segment, so it does not see the listings in the earlier segments. The scan
+//! reads every segment before the read's first segment. It finds the listings that those segments hold, and the classes
+//! that those listings set. The scan parses only the lines that hold a listing's marker.
+//!
+//! The scan reports once, through a channel that the next read looks at. A scan whose copy the watcher replaced during
+//! the scan reports nothing. A scan that the read no longer wants stops at its next line.
+//!
+//! The scan takes no quotes. The read in `tail` takes them.
 
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
@@ -17,13 +23,13 @@ use crate::log::list_segments;
 use crate::vote::copy::{Generation, applied, checked, length, listed, whole_lines};
 use crate::watch::quotes::tail::{Classes, command, holds_listing, note};
 
-/// What a scan reports: what it found, or none when its copy was replaced during it.
+/// What a scan reports. It is what the scan found, or `None` when its copy was replaced during the scan.
 type Report = anyhow::Result<Option<Found>>;
 
-/// What the segments before the read's first hold.
+/// What the segments before the read's first segment hold.
 #[derive(Debug, Default)]
 pub(super) struct Found {
-    /// The listings they apply, in log order.
+    /// The listings that the segments apply, in log order.
     pub listings: Vec<MarketSpec>,
     pub classes: Classes,
 }
@@ -31,19 +37,18 @@ pub(super) struct Found {
 /// A running scan.
 #[derive(Debug)]
 pub(super) struct Scan {
-    /// Set to stop the scan at its next line.
+    /// A flag that, once set, stops the scan at its next line.
     stop: Arc<AtomicBool>,
     report: Receiver<Report>,
-    /// The report once taken from the channel, before the read takes it (`wait`).
+    /// The report, once `wait` has taken it from the channel and before the read takes it.
     taken: Option<Report>,
     started: Instant,
 }
 
 impl Scan {
-    /// Starts the scan of the segments of the copy in `dir`, marked as `generation`, that start before seq `until`; it
-    /// waits on `gate` first, when given, to give or close.
-    /// Error cases:
-    /// - the scan's thread cannot be started
+    /// Starts the scan of the segments of the copy in `dir`, marked as `generation`, that start before seq `until`.
+    /// When `gate` is given, the scan first waits for it to give a value or close. Error cases:
+    /// - The scan's thread cannot be started.
     pub(super) fn start(
         dir: &Path,
         generation: Generation,
@@ -58,14 +63,15 @@ impl Scan {
                 if let Some(gate) = gate {
                     let _ = gate.recv();
                 }
-                // A send fails only once the read has let the scan go, which wants no report.
+                // A send fails only once the read has let the scan go. The read then wants no report.
                 let _ = sender.send(scan(&dir, generation, until, &stopped));
             })
             .context("starting the scan of the copy's listings")?;
         Ok(Self { stop, report, taken: None, started: Instant::now() })
     }
 
-    /// The scan's report, once it has made one.
+    /// Returns the scan's report, once the scan has made one. Returns an error as the report when the scan's thread
+    /// stopped without one.
     pub(super) fn reported(&mut self) -> Option<Report> {
         if let Some(report) = self.taken.take() {
             return Some(report);
@@ -85,7 +91,7 @@ impl Scan {
         }
     }
 
-    /// How long the scan has run.
+    /// Returns how long the scan has run.
     pub(super) fn elapsed(&self) -> Duration {
         self.started.elapsed()
     }
@@ -98,10 +104,12 @@ impl Drop for Scan {
     }
 }
 
-/// What the segments of the copy in `dir` that start before seq `until` hold, taken only while `generation` marks the
-/// copy checked across the scan; none when `stop` was set or the copy was replaced during it.
+/// Returns what the segments of the copy in `dir` that start before seq `until` hold. The result counts only while
+/// `generation` marks the copy as checked across the scan. Returns `None` when `stop` was set, or when the copy was
+/// replaced during the scan.
 /// Error cases:
-/// - the copy cannot be read, a listing does not parse, or a segment ends mid-line though a later one starts
+/// - The copy cannot be read, or a listing does not parse.
+/// - A segment ends mid-line, although a later segment starts.
 fn scan(dir: &Path, generation: Generation, until: u64, stop: &AtomicBool) -> Report {
     let mut found = Found::default();
     let segments: Vec<(u64, PathBuf)> = list_segments(dir)?.into_iter().filter(|(first, _)| *first < until).collect();
@@ -115,7 +123,8 @@ fn scan(dir: &Path, generation: Generation, until: u64, stop: &AtomicBool) -> Re
 
 /// Takes the listings of the segment at `path` into `found`, until `stop` is set.
 /// Error cases:
-/// - the segment cannot be read, a listing does not parse, or it ends mid-line
+/// - The segment cannot be read, or a listing does not parse.
+/// - The segment ends mid-line.
 fn read_segment(path: &Path, found: &mut Found, stop: &AtomicBool) -> anyhow::Result<()> {
     let end = whole_lines(path, 0, |line| {
         if stop.load(Ordering::Relaxed) {

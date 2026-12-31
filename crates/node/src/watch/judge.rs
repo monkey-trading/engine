@@ -1,9 +1,12 @@
 //! What a poll makes of what the chain shows: each posted checkpoint and the posted head judged against the
 //! copy, the alerts raised for what does not hold and resolved when it no longer shows, the signed heads the
-//! stream carried kept, and the progress saved. The quote check is told which postings match the copy, root, prefix and
-//! every other field the copy can check, which do not, and which it cannot judge yet, as it challenges a quote only in
-//! one that matches, while any past its window lets a quote it holds go; what it is told is kept before the progress,
-//! which may pass the posting's event.
+//! stream carried kept, and the progress saved.
+//!
+//! The judge also tells the quote check what it found of each posting (`quotes::Judgment`). A posting agrees when it
+//! matches the copy in its root, its prefix and every other field that the copy can check. A posting differs when it
+//! does not match. Otherwise, the judge holds the posting but cannot judge it yet. The quote check challenges a quote
+//! only in a posting that agrees. Any posting past its window lets go a quote that it covers. What the quote check was
+//! told is saved before the progress, because the progress may pass the posting's event.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
@@ -139,7 +142,7 @@ fn fields(
 impl<C: WatchChain> Watcher<'_, C> {
     /// Judges what `observed`, the events scanned so far and the postings still open show against the copy.
     /// Error cases:
-    /// - the quote check's checkpoints or the progress cannot be written
+    /// - The quote check's checkpoints or the progress cannot be written.
     pub(super) fn judge(&mut self, observed: &Observed) -> anyhow::Result<()> {
         let now = Instant::now();
         let mut open = BTreeSet::new();
@@ -186,11 +189,12 @@ impl<C: WatchChain> Watcher<'_, C> {
                 let verdict = self.checks.judge(what, follower, now);
                 let compared = matches!(verdict, Verdict::Matches)
                     .then(|| fields(self.stored.get(posting), follower.replica(), (seq, observed.epoch)));
-                // A posting that matches is agreed at the command prefix the store keeps for it.
+                // A posting that matches is agreed at the command prefix that the store holds for it.
                 let prefix = self.stored.get(posting).map_or(B256::ZERO, |stored| B256::from(stored.prefix.0));
                 let (agrees, time) = (Judgment::Agrees { prefix }, observed.time);
                 match (verdict, compared) {
-                    // A posting the judge cannot judge yet still lets go a quote it holds once past its window.
+                    // The judge cannot judge this posting yet. Once past its window, the posting still lets go a
+                    // quote that it covers.
                     (Verdict::Matches, Some(Fields::Unread)) => self.quotes.judged(*posting, Judgment::Held, time),
                     (Verdict::Matches, Some(Fields::Differ(field, why))) => {
                         error!(
@@ -213,7 +217,7 @@ impl<C: WatchChain> Watcher<'_, C> {
                              points root, epoch and assignment are unauthenticated; the copy has passed seq {seq}, so \
                              only an entry read from outside the copy could close this"
                         );
-                        // Its root and prefix match the copy, which holds the quotes it covers.
+                        // The posting's root and prefix match the copy, which holds the quotes that it covers.
                         self.quotes.judged(*posting, agrees, time);
                         self.open_postings.entry(*posting).or_insert(seen_at(&blocks, posting, observed));
                         follower.keep_link_present(seq);
@@ -340,7 +344,8 @@ impl<C: WatchChain> Watcher<'_, C> {
             Judged::Head(seq, link) => observed.head == Some((*seq, *link)),
         });
         self.resolve(open);
-        // What the quote check was told is kept first: the progress may pass the event of a posting it agreed.
+        // What the quote check was told is saved first, because the progress may pass the event of a posting that the
+        // judge agreed.
         self.quotes.commit()?;
         self.settle(observed)
     }
@@ -440,9 +445,10 @@ fn final_through(observed: &Observed, block: u64) -> bool {
     observed.finalized.is_some_and(|finalized| block <= finalized.number)
 }
 
-/// Whether a posting's block is final at the poll that read `observed`: the block the walk read it in, `block`, or for
-/// an open posting the block it was seen in, `seen`. One the progress file carried was final when it was kept, and the
-/// walk never reads its block again.
+/// Returns whether a posting's block is final at the poll that read `observed`. The block is `block`, the one that the
+/// walk read the posting in. For an open posting without it, the block is the one in `seen`, where the posting was
+/// seen. A posting that the progress file carried was final when it was stored, and the walk never reads its block
+/// again. Returns false when neither block is known.
 fn posting_final(observed: &Observed, block: Option<&u64>, seen: Option<&Seen>) -> bool {
     match (block, seen) {
         (Some(block), _) | (None, Some(Seen::At(block) | Seen::Latest(block))) => final_through(observed, *block),

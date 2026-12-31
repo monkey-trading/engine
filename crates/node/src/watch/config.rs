@@ -61,8 +61,9 @@ pub struct WatchConfig {
     /// absent.
     #[serde(default)]
     pub vote: Option<crate::vote::VoterSection>,
-    /// Present, the watcher records the trading server's venue sources itself and checks every venue quote the log
-    /// holds against its record and the venues' published history; absent, it checks no quote.
+    /// The quote check. When it is present, the watcher records the trading server's venue sources itself. The
+    /// watcher then checks every venue quote in the log against its record and the venues' published history. When it
+    /// is absent, the watcher checks no quote.
     #[serde(default)]
     pub quotes: Option<crate::watch::quotes::QuotesSection>,
 }

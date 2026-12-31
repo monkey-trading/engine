@@ -1,13 +1,30 @@
-//! The watcher's read of its own checked copy of the log for the quotes to check: each `Prices` command's venue quotes,
-//! with its market's asset class at its seq, and the listings the copy applies, as `engine vote` reads the same copy
-//! (`vote::copy`). The read starts at the copy's end when the watcher starts, since its record holds nothing older, and
-//! goes on from where the last read stopped within a budget of bytes; it reads the listings of the copy's last segment
-//! itself, and a scan of the segments before it on a thread of its own finds theirs (`scan`). So the quotes logged
-//! after the start are taken at once: one whose market's class only the scan can give waits until it reports, at most
-//! `MAX_WAITING` of them, and the scan's listings go out ahead of the read's. A copy checked afresh, set aside or cut
-//! back is read again from where it is then, its scan started again. The check reads from it the class a copy gives a
-//! market at a seq once the scan has reported and the read has passed the seq (`class_of`), so a suspect is held to the
-//! class the voters read in the copy that holds its quote.
+//! The watcher's read of its own checked copy of the log, which finds the quotes to check and the listings that the
+//! copy applies.
+//!
+//! The read takes each `Prices` command's venue quotes, with the market's asset class at the command's seq. It also
+//! takes the listings that the copy applies. `engine vote` reads the same copy in the same way (`vote::copy`).
+//!
+//! # Where the read starts
+//!
+//! When the watcher starts, the read starts at the copy's end, because the record holds nothing older. Each later read
+//! goes on from where the last one stopped, within a budget of bytes. The read finds the listings of the copy's last
+//! segment itself. A scan on a thread of its own finds the listings of the segments before that one (`scan`). The scan
+//! parses only the lines that hold a listing's marker.
+//!
+//! The quotes logged after the start are therefore taken at once. A quote whose market's class only the scan can give
+//! waits until the scan reports. At most `MAX_WAITING` quotes wait in this way. The scan's listings are handed on ahead
+//! of the read's.
+//!
+//! A copy that is checked afresh, set aside or cut back is read again from its last segment, and quotes are taken only
+//! from its end at that time. Its scan starts again.
+//!
+//! # The class at a seq
+//!
+//! The checker owns the read. It asks the read for the class that a copy gives a market at a seq (`class_of`). The read
+//! answers once the scan has reported and the read has passed the seq. A suspect is therefore held to the class that
+//! the voters read in the copy that holds its quote.
+//!
+//! The read does not decide when a quote's window has closed. The queue in `waiting` does that.
 
 mod scan;
 
@@ -29,19 +46,19 @@ use crate::vote::copy::{Generation, LISTINGS, LineHead, applied, checked, length
 use crate::watch::quotes::tail::scan::Scan;
 use crate::watch::quotes::waiting::{Pending, Waiting};
 
-/// The marker a `Prices` command's line holds: a line holding no marker this read takes is not parsed whole.
+/// The marker that a `Prices` command's line holds. A line that holds no marker this read takes is not parsed whole.
 const PRICES: &[u8] = b"\"type\":\"prices\"";
-/// The marker a command's line holds, by which a read finds the last command it took.
+/// The marker that a command's line holds. A read finds the last command it took by this marker.
 const COMMAND: &[u8] = b"\"entry\":\"command\"";
 
-/// Each market's asset class, each from the seq of the applied listing that set it.
+/// Each market's asset classes, each paired with the seq of the applied listing that set it.
 type Classes = BTreeMap<MarketId, Vec<(u64, AssetClass)>>;
 
-/// One venue quote a `Prices` command logged, at its seq and stamp.
+/// One venue quote that a `Prices` command logged, with the command's seq and timestamp.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Logged {
     pub seq: u64,
-    /// The command's sequenced time.
+    /// The command's timestamp from the sequencer.
     pub stamp: Millis,
     pub market: MarketId,
     pub quote: SourceQuote,
@@ -50,50 +67,56 @@ pub(crate) struct Logged {
 /// What one read of the copy found.
 #[derive(Debug, Default)]
 pub(crate) struct Read {
-    /// Each quote taken, with its market's asset class at its seq: none when no listing gives it one, or when it was let
-    /// go before the scan reported, past the cap or with its copy replaced.
+    /// Each quote taken, with its market's asset class at its seq. The class is `None` when no listing gives the
+    /// market one. It is also `None` for a quote let go before the scan reported, either past the cap or because its
+    /// copy was replaced.
     pub quotes: Vec<Pending>,
     /// The listings the copy applied, in log order.
     pub listings: Vec<MarketSpec>,
 }
 
-/// Where the read of the copy stands, the classes its listings set, and the scan of the copy before it.
+/// Where the read of the copy stands, the classes that its listings set, and the scan of the copy before the read's
+/// start.
 #[derive(Debug, Default)]
 pub(crate) struct Tail {
     generation: Option<Generation>,
     segment: u64,
     offset: u64,
-    /// The place of the copy's end at the read's start, by segment and offset: quotes before it are not taken, since the
-    /// record holds nothing that old.
+    /// The place of the copy's end at the read's start, by segment and offset. Quotes before this place are not taken,
+    /// because the record holds nothing that old.
     quotes_from: (u64, u64),
-    /// The seq of the last command the read took, past which it knows no listing.
+    /// The seq of the last command that the read took. The read knows no listing past this seq.
     through: Option<u64>,
-    /// The classes the listings this read took set.
+    /// The classes that the listings taken by this read set.
     classes: Classes,
-    /// The scan of the segments before the read's first, until it reports.
+    /// The scan of the segments before the read's first segment, until the scan reports.
     scan: Option<Scan>,
-    /// The classes the scan found.
+    /// The classes that the scan found.
     before: Classes,
-    /// The quotes whose market's class only the scan can give, until it reports.
+    /// The quotes whose market's class only the scan can give, until the scan reports.
     waiting: Waiting,
-    /// The listings this read took while the scan runs, which go out after the scan's.
+    /// The listings that this read took while the scan runs. They are handed on after the scan's listings.
     held: Vec<MarketSpec>,
-    /// The quotes let go past `waiting`'s cap in the current read.
+    /// The number of quotes let go past `waiting`'s cap in the current read.
     dropped: usize,
-    /// What the next scan waits on before it reads, so a test sees a quote wait for it.
+    /// What the next scan waits on before it reads. A test uses it to see a quote wait for the scan.
     #[cfg(test)]
     gate: Option<std::sync::mpsc::Receiver<()>>,
 }
 
 impl Tail {
-    /// Reads the checked copy in `dir` from where the last read stopped, until the line that takes the bytes read past
-    /// `budget` or the copy's end, and takes what the scan found once it reports. The first read of a copy, the start's
-    /// or that of a copy checked afresh, starts at its last segment and takes quotes only from the end it found then; a
-    /// copy that no longer holds where the read stopped, as one cut back, is read again from its end then, and the
-    /// quotes waiting for a scan of a copy no longer read are let go. A copy with no mark is not read, and a read of one
-    /// whose mark changed during it is dropped.
+    /// Reads the checked copy in `dir` from where the last read stopped. The read ends at the copy's end, or at the
+    /// line that takes the bytes read past `budget`. It also takes what the scan found, once the scan reports.
+    ///
+    /// The first read of a copy starts at its last segment, and takes quotes only from the end it found then. That is
+    /// the case at the watcher's start, and for a copy checked afresh. A copy that does not hold the place where the
+    /// read stopped, such as one cut back, is read again in the same way. The quotes that waited for a scan of a copy
+    /// that is no longer read are let go with no class.
+    ///
+    /// A copy with no mark is not read. A read of a copy whose mark changed during the read takes nothing.
     /// Error cases:
-    /// - the mark or the copy cannot be read, a line does not parse, or the scan failed or could not start
+    /// - The mark or the copy cannot be read, or a line does not parse.
+    /// - The scan failed, or could not start.
     pub(crate) fn read(&mut self, dir: &Path, budget: u64) -> anyhow::Result<Read> {
         let Some(generation) = checked(dir)? else { return Ok(Read::default()) };
         let mut let_go = Vec::new();
@@ -103,7 +126,7 @@ impl Tail {
         let mut read = Read::default();
         let placed = self.read_checked(dir, budget, &mut read);
         if checked(dir)? != Some(generation) {
-            // Read from a copy the watcher has since set aside or checked again: none of this pass is taken.
+            // The pass read a copy that the watcher has since set aside or checked again. None of the pass is taken.
             let_go.extend(self.reset());
             return Ok(Read { quotes: let_go, listings: Vec::new() });
         }
@@ -123,10 +146,12 @@ impl Tail {
         Ok(Read { quotes: let_go, listings: read.listings })
     }
 
-    /// Starts the read of the copy in `dir`, marked as `generation`, at its last segment, quotes taken only from its end,
-    /// with a scan of the segments before it. Returns the quotes that waited for an earlier scan, let go unchecked.
+    /// Starts the read of the copy in `dir`, marked as `generation`, at its last segment. The read takes quotes only
+    /// from the copy's end. Starts a scan of the segments before the last one, when there are any. Returns the quotes
+    /// that waited for an earlier scan, let go unchecked.
     /// Error cases:
-    /// - the copy's segments cannot be listed or measured, or the scan's thread cannot start
+    /// - The copy's segments cannot be listed or measured.
+    /// - The scan's thread cannot start.
     fn restart(&mut self, dir: &Path, generation: Generation) -> anyhow::Result<Vec<Pending>> {
         let let_go = self.reset();
         let segments = list_segments(dir)?;
@@ -141,8 +166,8 @@ impl Tail {
         Ok(let_go)
     }
 
-    /// Forgets the copy read: its place, its classes and its listings, the scan stopped. Returns the quotes that waited
-    /// for the scan, each let go with no class.
+    /// Forgets the copy that was read, including its place, its classes and its listings, and stops the scan. Returns
+    /// the quotes that waited for the scan, each let go with no class.
     fn reset(&mut self) -> Vec<Pending> {
         let let_go = self.waiting.take_due(|_| true).into_iter().map(|(logged, _)| (logged, None)).collect();
         (self.generation, self.segment, self.offset, self.quotes_from) = (None, 0, 0, (0, 0));
@@ -152,15 +177,17 @@ impl Tail {
         let_go
     }
 
-    /// `read`'s pass over the copy in `dir` into `read`, taking quotes only from the place of the copy's end at the
-    /// read's start. Returns whether the copy still held where the read stopped; it reads nothing when it does not.
+    /// Runs `read`'s pass over the copy in `dir` into `read`, taking quotes only from the place of the copy's end at
+    /// the read's start. Returns whether the copy still holds the place where the last read stopped. When it does not,
+    /// the pass reads nothing.
     /// Error cases:
-    /// - as `read`'s
+    /// - The copy cannot be read, or a line does not parse.
     fn read_checked(&mut self, dir: &Path, budget: u64, read: &mut Read) -> anyhow::Result<bool> {
         let segments = list_segments(dir)?;
         let start = match segments.iter().position(|(first, _)| *first == self.segment) {
             Some(at) if length(&segments[at].1)? >= self.offset && starts_line(&segments[at].1, self.offset)? => at,
-            // A read that has taken nothing of a copy that then held no segment goes on from its first.
+            // A read that took nothing, from a copy that held no segment at the time, goes on from the copy's first
+            // segment.
             None if self.offset == 0 && segments.iter().all(|(first, _)| *first > self.segment) => 0,
             _ => return Ok(false),
         };
@@ -194,11 +221,11 @@ impl Tail {
         Ok(true)
     }
 
-    /// Takes one whole line into `read`: an applied listing sets its markets' classes and is handed on, after the scan's
-    /// once it reports, and a `Prices` command's quotes are taken when `quotes` says the line is past where quotes are
-    /// taken from.
+    /// Takes one whole line into `read`. An applied listing sets its markets' classes and is handed on. While the scan
+    /// runs, the listing is held until after the scan's listings. A `Prices` command's quotes are taken when `quotes`
+    /// says that the line is past the place where quotes are taken from.
     /// Error cases:
-    /// - the line does not parse
+    /// - The line does not parse.
     fn take(&mut self, line: &[u8], quotes: bool, read: &mut Read) -> anyhow::Result<()> {
         let lists = holds_listing(line);
         if !lists && !(quotes && holds(line, PRICES)) {
@@ -224,8 +251,8 @@ impl Tail {
         Ok(())
     }
 
-    /// Takes `logged` into `read` with its market's class, or, while only the scan can give it, to wait for the scan; a
-    /// quote past the waiting quotes' cap lets the soonest due go with no class.
+    /// Takes `logged` into `read` with its market's class. While only the scan can give the class, the quote waits for
+    /// the scan instead. A quote past the waiting quotes' cap lets the soonest due quote go with no class.
     fn quote(&mut self, logged: Logged, read: &mut Read) {
         let known = class_in(&self.classes, logged.market, logged.seq);
         if known.is_some() || self.scan.is_none() {
@@ -237,10 +264,11 @@ impl Tail {
         }
     }
 
-    /// Takes what the scan found into `read` once it reports: its listings, then those this read held for it, and each
-    /// quote that waited for it, with its class. A scan of a copy replaced under it has the next read start again.
+    /// Takes what the scan found into `read`, once the scan reports. The scan's listings go first, then the listings
+    /// that this read held for it. Each quote that waited for the scan follows, with its class. When the copy was
+    /// replaced during the scan, the next read starts again.
     /// Error cases:
-    /// - the scan failed, or its thread ended without a report
+    /// - The scan failed, or its thread ended without a report.
     fn collect(&mut self, read: &mut Read) -> anyhow::Result<()> {
         let Some(reported) = self.scan.as_mut().and_then(Scan::reported) else { return Ok(()) };
         let elapsed = self.scan.take().expect("a scan reported").elapsed();
@@ -266,33 +294,37 @@ impl Tail {
         Ok(())
     }
 
-    /// The asset class of `market` as the listings at or before `seq` set it; none when none the read or the scan took
-    /// did.
+    /// Returns the asset class of `market` that the listings at or before `seq` set. Returns `None` when no listing
+    /// that the read or the scan took sets one.
     fn class_at(&self, market: MarketId, seq: u64) -> Option<AssetClass> {
         class_in(&self.classes, market, seq).or_else(|| class_in(&self.before, market, seq))
     }
 
-    /// The asset class the checked copy marked as `generation` gives `market` at `seq`, as the voters read it, with
-    /// none inside when no listing at or before the seq gives the market one; none at all while the read cannot say:
-    /// it reads another copy, the scan of the segments before its first has not reported, or it has not passed the seq.
+    /// Returns the asset class that the checked copy marked as `generation` gives `market` at `seq`, as the voters read
+    /// it. Returns `Some(None)` when no listing at or before the seq gives the market a class. Returns `None` while the
+    /// read cannot say, which is the case when:
+    ///
+    /// - the read reads another copy;
+    /// - the scan of the segments before the read's first segment has not reported;
+    /// - the read has not passed the seq.
     pub(crate) fn class_of(&self, generation: Generation, market: MarketId, seq: u64) -> Option<Option<AssetClass>> {
         let passed = seq < self.quotes_from.0 || self.through.is_some_and(|through| through >= seq);
         (self.generation == Some(generation) && self.scan.is_none() && passed).then(|| self.class_at(market, seq))
     }
 
-    /// What the next scan waits on before it reads: nothing outside a test.
+    /// Returns what the next scan waits on before it reads. Outside a test, that is nothing.
     #[cfg(not(test))]
     fn gate(&mut self) -> Option<std::sync::mpsc::Receiver<()>> {
         None
     }
 
-    /// What the next scan waits on before it reads: the gate a test set (`gate_scan`).
+    /// Returns what the next scan waits on before it reads, which is the gate that a test set (`gate_scan`).
     #[cfg(test)]
     fn gate(&mut self) -> Option<std::sync::mpsc::Receiver<()>> {
         self.gate.take()
     }
 
-    /// Has the next scan wait for `gate` to give or close before it reads.
+    /// Makes the next scan wait for `gate` to give a value or close before it reads.
     #[cfg(test)]
     fn gate_scan(&mut self, gate: std::sync::mpsc::Receiver<()>) {
         self.gate = Some(gate);
@@ -307,11 +339,11 @@ impl Tail {
     }
 }
 
-/// Whether a line of the file at `path` starts at `offset`: its start, or just after a line break. A copy cut back and
-/// written again past where the read stopped may hold another line across that place, which the read must not resume
-/// inside.
+/// Returns whether a line of the file at `path` starts at `offset`. That is the case at the file's start, and just
+/// after a line break. A copy that was cut back and written again past where the read stopped may hold another line
+/// across that place. The read must not resume inside such a line.
 /// Error cases:
-/// - the file cannot be opened or read
+/// - The file cannot be opened or read.
 fn starts_line(path: &Path, offset: u64) -> anyhow::Result<bool> {
     let Some(before) = offset.checked_sub(1) else { return Ok(true) };
     let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
@@ -322,12 +354,13 @@ fn starts_line(path: &Path, offset: u64) -> anyhow::Result<bool> {
     Ok(byte == *b"\n")
 }
 
-/// The class `classes` gives `market` at `seq`.
+/// Returns the class that `classes` gives `market` at `seq`.
 fn class_in(classes: &Classes, market: MarketId, seq: u64) -> Option<AssetClass> {
     classes.get(&market)?.iter().rev().find(|(at, _)| *at <= seq).map(|(_, class)| *class)
 }
 
-/// Notes in `classes` the class `spec` gives its market from `seq`.
+/// Records in `classes` the class that `spec` gives its market from `seq` on. Records nothing when the class is the
+/// market's latest one.
 fn note(classes: &mut Classes, seq: u64, spec: &MarketSpec) {
     let classes = classes.entry(spec.id).or_default();
     if classes.last().map(|(_, class)| *class) != Some(spec.asset_class) {
@@ -335,13 +368,14 @@ fn note(classes: &mut Classes, seq: u64, spec: &MarketSpec) {
     }
 }
 
-/// Whether `line` holds a listing's marker (`holds`).
+/// Returns whether `line` holds a listing's marker, found in the same way as `holds` finds one.
 fn holds_listing(line: &[u8]) -> bool {
     LISTINGS.iter().any(|marker| holds(line, marker))
 }
 
-/// Whether `line` holds `marker`, found by `str::contains`, which searches with SIMD where the target has it, so a scan
-/// of the whole copy keeps pace with its disk. A line that is not text counts as holding it, for its parse to refuse.
+/// Returns whether `line` holds `marker`. The search uses `str::contains`, which searches with SIMD where the target
+/// has it. A scan of the whole copy therefore keeps pace with its disk. A line that is not text counts as holding the
+/// marker, so that its parse rejects it.
 fn holds(line: &[u8], marker: &[u8]) -> bool {
     match (std::str::from_utf8(line), std::str::from_utf8(marker)) {
         (Ok(line), Ok(marker)) => line.contains(marker),
@@ -349,9 +383,9 @@ fn holds(line: &[u8], marker: &[u8]) -> bool {
     }
 }
 
-/// The seq and entry of `line` when it is a command.
+/// Returns the seq and entry of `line` when the line is a command, and `None` otherwise.
 /// Error cases:
-/// - the line does not parse
+/// - The line does not parse.
 fn command(line: &[u8]) -> anyhow::Result<Option<(u64, CommandEntry)>> {
     let head: LineHead = serde_json::from_slice(line).context("a line of the copy does not parse")?;
     let (true, Some(seq)) = (head.entry == "command", head.seq) else { return Ok(None) };

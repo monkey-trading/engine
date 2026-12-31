@@ -6,7 +6,7 @@ use super::*;
 use crate::test_support::scratch_dir;
 use crate::vote::tests::{BTC, EUR, TS, listing, mark_checked, prices, write_segment};
 
-/// A market listed during the read, as an index.
+/// An index market that the copy lists during the read.
 const US500: MarketId = 20;
 
 #[test]
@@ -48,8 +48,8 @@ fn a_copy_checked_afresh_starts_again_at_its_end() {
     assert!(tail.read(&dir, u64::MAX).unwrap().quotes.is_empty(), "a copy checked afresh is read from its end");
 }
 
-/// A read whose budget is a line at a time takes every quote logged after the start once, in log order, over as many
-/// polls as it needs.
+/// A read whose budget is one line at a time takes every quote logged after the start exactly once, in log order. The
+/// read takes as many polls as it needs.
 #[test]
 fn a_read_over_several_polls_within_its_budget_takes_each_quote_once() {
     let dir = scratch_dir("watch-quotes-tail-budget").join("copy");
@@ -67,8 +67,9 @@ fn a_read_over_several_polls_within_its_budget_takes_each_quote_once() {
     assert_eq!(seqs, (2..12).collect::<Vec<_>>());
 }
 
-/// A copy cut back below where the read stopped takes nothing it took twice: it is read again from its end then, as a
-/// copy checked afresh is, and its listings and classes are found again by a new scan of the segments before it.
+/// A read of a copy cut back below where the read stopped takes no quote twice. The copy is read again from its end at
+/// that time, in the same way as a copy checked afresh. A new scan of the segments before the read's start finds the
+/// copy's listings and classes again.
 #[test]
 fn a_copy_cut_back_below_the_read_takes_nothing_twice_and_finds_its_listings_again() {
     let dir = scratch_dir("watch-quotes-tail-cut").join("copy");
@@ -79,8 +80,8 @@ fn a_copy_cut_back_below_the_read_takes_nothing_twice_and_finds_its_listings_aga
     let quote = |seq: u64, mid: &str| prices(seq, BTC, &[("coinbase", mid, TS, None)]);
     write_segment(&dir, 2, &[quote(2, "100"), quote(3, "100")]);
     assert_eq!(taken(&tail.read(&dir, u64::MAX).unwrap()).len(), 2);
-    // Cut back to seq 2, and written again past it with longer lines, so the copy holds another line across the place
-    // where the read stopped.
+    // The copy is cut back to seq 2 and written again past it with longer lines. The copy then holds another line
+    // across the place where the read stopped.
     write_segment(&dir, 2, &[quote(2, "100"), quote(3, "100.000001"), quote(4, "100.000001")]);
     let cut = tail.read(&dir, u64::MAX).unwrap();
     assert!(cut.quotes.is_empty(), "a quote was taken twice");
@@ -93,10 +94,15 @@ fn a_copy_cut_back_below_the_read_takes_nothing_twice_and_finds_its_listings_aga
     assert_eq!(listed, [BTC], "the listing is found again, once");
 }
 
-/// The quotes logged after the start are taken at once while a scan reads the segments before it: one whose market
-/// only the scan's listings name waits for it and is then taken with that market's class, one whose market the read
-/// itself listed goes at once, and the listings go out in log order. The check is told a market's class at a seq only
-/// once the scan has reported and the read has passed the seq, and only of the copy read.
+/// The quotes logged after the start are taken at once, while a scan reads the segments before the start. The test
+/// checks these rules:
+///
+/// - A quote whose market only the scan's listings name waits for the scan. It is then taken with that market's class.
+/// - A quote whose market the read itself listed is taken at once.
+/// - The listings are handed on in log order.
+///
+/// The check learns a market's class at a seq only once the scan has reported and the read has passed the seq. It
+/// learns the class only for the copy that the read reads.
 #[test]
 fn a_quote_of_a_market_listed_before_the_start_waits_for_the_scan_and_takes_its_class() {
     let dir = scratch_dir("watch-quotes-tail-scan").join("copy");
@@ -138,7 +144,8 @@ fn a_quote_of_a_market_listed_before_the_start_waits_for_the_scan_and_takes_its_
     assert_eq!(tail.class_of(fresh, BTC, 3), None, "a copy the read has not read");
 }
 
-/// Past the cap on the quotes that wait for the scan, the soonest due is let go with no class, and the rest wait.
+/// Past the cap on the quotes that wait for the scan, the soonest due quote is let go with no class. The other quotes
+/// wait.
 #[test]
 fn past_the_cap_the_soonest_quote_waiting_for_the_scan_is_let_go() {
     let dir = scratch_dir("watch-quotes-tail-scan-cap").join("copy");
@@ -158,8 +165,8 @@ fn past_the_cap_the_soonest_quote_waiting_for_the_scan_is_let_go() {
     assert_eq!(classed(&tail.read(&dir, u64::MAX).unwrap()), [(3, Some(AssetClass::Crypto))]);
 }
 
-/// A copy checked afresh while its scan runs has that scan let go and another started, and the quotes that waited for
-/// the first are let go with no class.
+/// When a copy is checked afresh while its scan runs, the read lets that scan go and starts another. The quotes that
+/// waited for the first scan are let go with no class.
 #[test]
 fn a_copy_checked_afresh_during_its_scan_lets_the_quotes_that_waited_go() {
     let dir = scratch_dir("watch-quotes-tail-scan-fresh").join("copy");
@@ -184,18 +191,18 @@ fn a_copy_checked_afresh_during_its_scan_lets_the_quotes_that_waited_go() {
 
 // ── Helpers ──
 
-/// Each quote `read` took, as its seq, source and mid.
+/// Returns each quote that `read` took, as its seq, source and mid.
 fn taken(read: &Read) -> Vec<(u64, &str, String)> {
     read.quotes.iter().map(|(q, _)| (q.seq, q.quote.source.as_str(), q.quote.mid.to_string())).collect()
 }
 
-/// Each quote `read` took, as its seq and class.
+/// Returns each quote that `read` took, as its seq and class.
 fn classed(read: &Read) -> Vec<(u64, Option<AssetClass>)> {
     read.quotes.iter().map(|(logged, class)| (logged.seq, *class)).collect()
 }
 
-/// Checks the copy in `dir` afresh: a new mark, made while the old one stands so it takes another inode, put in its
-/// place.
+/// Checks the copy in `dir` afresh by putting a new mark in place of the old one. The new mark is made while the old
+/// one stands, so the new mark takes another inode.
 fn check_afresh(dir: &Path) {
     let (mark, fresh) = (dir.join(crate::standby::backfill::CHECKED), dir.join("checked.fresh"));
     std::fs::File::create(&fresh).unwrap();

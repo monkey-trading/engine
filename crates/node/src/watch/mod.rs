@@ -205,8 +205,8 @@ pub(crate) struct Watcher<'a, C> {
     observed: Option<(BlockRef, u64, Option<BlockRef>)>,
     /// The judgment of the input counters, with `input_proof` (`inputs`).
     inputs: Option<inputs::Inputs>,
-    /// The check of each logged venue quote, with `[quotes]`, and what the judge found of each posting for it
-    /// (`quotes`).
+    /// The check of each logged venue quote when `[quotes]` is set, and what the judge found of each posting for the
+    /// check (`quotes`).
     quotes: quotes::Part,
 }
 

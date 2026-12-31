@@ -1,10 +1,25 @@
-//! What the checked copy holds at a suspect's seq, read as the voters read it: the command there, and the asset class
-//! the copy's listings give the market at the seq, which picks the tolerance the voters judge the quote by. A suspect no
-//! challenge has taken is held to the copy at every poll: its command and class are read again whenever the copy's
-//! checked mark is not the one under which they last held, since a copy set aside and replaced, or checked again, has
-//! another, as has the first read after a start; and they are read again before the suspect is first paged and before
-//! every challenge, and before any check ends it (`decided`), which waits, kept, while the copy cannot say. A suspect
-//! whose class the copy gives another is judged again under it.
+//! What the checked copy holds at a suspect's seq, read in the same way as the voters read it.
+//!
+//! The copy holds the command at the seq. The copy's listings give the market an asset class at the seq. That class
+//! selects the tolerance that the voters judge the quote by.
+//!
+//! # When the copy is read again
+//!
+//! A suspect that no challenge has taken is held to the copy at every poll. Its command and class are read again
+//! whenever the copy's checked mark differs from the one under which they last held. A copy that is set aside and
+//! replaced has another mark, and so has a copy that is checked again. The first read after a start also reads them
+//! again.
+//!
+//! The command and class are also read again at these points:
+//!
+//! - before the suspect is first paged;
+//! - before every challenge;
+//! - before any check ends the suspect (`decided`). The check waits, and the suspect is kept, while the copy cannot
+//!   say.
+//!
+//! A suspect whose market the copy gives another class is judged again under that class.
+//!
+//! This module only reads the copy at a suspect's seq. The read of the copy for its quotes is in `tail`.
 
 use std::collections::BTreeSet;
 
@@ -20,22 +35,23 @@ use crate::watch::quotes::checker::suspects::{Quoted, quoted};
 
 /// What the checked copy holds at a suspect's seq.
 pub(super) enum Copied {
-    /// Its command there holds the quote, and its listings give the market the suspect's class.
+    /// The copy's command at the seq holds the quote, and its listings give the market the suspect's class.
     Holds,
     /// The copy is not checked, has not reached the seq, or the read of its listings has not passed it.
     Waits,
-    /// Its listings give the market another class, under which the suspect is judged again.
+    /// The copy's listings give the market another class. The suspect is judged again under that class.
     Reclassed,
-    /// The suspect cannot be false as the voters read the copy, as said: its command holds no such quote, no listing
-    /// gives the market a class, or the record puts the quote within the class's tolerance.
+    /// The suspect cannot be false as the voters read the copy, for the reason given. The command holds no such quote,
+    /// no listing gives the market a class, or the record puts the quote within the class's tolerance.
     Gone(String),
 }
 
 impl Checker {
-    /// What the checked copy holds at `suspect`'s seq, its own rule set `rules`: read again when `fresh` is set, else
-    /// only when the copy's mark is not the one under which it last held the quote and the class.
+    /// Returns what the checked copy holds at `suspect`'s seq, under the suspect's own rule set `rules`. Reads the copy
+    /// again when `fresh` is set. Otherwise, reads it again only when the copy's mark differs from the one under which
+    /// the copy last held the quote and the class.
     /// Error cases:
-    /// - the copy or its mark cannot be read
+    /// - The copy or its mark cannot be read.
     pub(super) fn copied(&mut self, suspect: &mut Suspect, fresh: bool, rules: &Rules) -> anyhow::Result<Copied> {
         let key = quoted(suspect);
         if !fresh
@@ -65,11 +81,11 @@ impl Checker {
         Ok(Copied::Holds)
     }
 
-    /// What the checked copy holds at `suspect`'s seq, read afresh as `copied` reads it, changing nothing: whether its
-    /// command holds the quote and its listings give the market the suspect's class, none while the copy cannot say,
-    /// else why not.
-    /// Error cases:
-    /// - the copy or its mark cannot be read
+    /// Returns what the checked copy holds at `suspect`'s seq, read afresh in the same way as `copied` reads it.
+    /// Changes nothing. Returns `Some(Ok(()))` when the command holds the quote and the listings give the market the
+    /// suspect's class. Returns `Some(Err(why))` when either does not. Returns `None` while the copy cannot say. Error
+    /// cases:
+    /// - The copy or its mark cannot be read.
     pub(super) fn copy_says(&self, suspect: &Suspect) -> anyhow::Result<Option<Result<(), String>>> {
         let (command, generation) = match held_at(&self.copy, suspect.seq)? {
             Held::Unchecked | Held::Lacks(_) => return Ok(None),
@@ -88,14 +104,19 @@ impl Checker {
         })
     }
 
-    /// The fate of `suspect`, its own rule set `rules`, once a check under its class finds it should end as `how`, as
-    /// the class the current copy gives its market at its seq allows: ended where the copy gives that class, judged
-    /// again under another, and let go as the copy says where it holds no such quote or gives no class. While the class
-    /// cannot be read, the check is kept in its progress with the rule set it was made under (`Progress::ends`), and
-    /// the suspect goes no further until it is decided or the rule set moves, which drops it. No suspect ends on a
-    /// check under a class the copy no longer gives it, or under a rule set no longer current.
+    /// Returns the fate of `suspect`, under its own rule set `rules`, once a check under its class finds that it should
+    /// end, for the reason `how`. The class that the current copy gives its market at its seq decides the fate:
+    ///
+    /// - Where the copy gives the suspect's class, the suspect ends for `how`.
+    /// - Where the copy gives another class, the suspect is judged again under that class, and is kept.
+    /// - Where the copy holds no such quote, or gives no class, the suspect ends for the reason that the copy gives.
+    ///
+    /// While the class cannot be read, the check is stored in the suspect's progress with the rule set it was made
+    /// under (`Progress::ends`). The suspect then goes no further until the check is decided, or until the rule set
+    /// moves, which drops the check. No suspect ends on a check under a class that the copy does not give it, or under
+    /// a rule set that is not current.
     /// Error cases:
-    /// - the copy or its mark cannot be read, which keeps the check too
+    /// - The copy or its mark cannot be read. The check is then stored too.
     pub(super) fn decided(&mut self, suspect: &mut Suspect, rules: &Rules, how: String) -> anyhow::Result<Fate> {
         let copied = match self.copied(suspect, false, rules) {
             Ok(copied) => copied,
@@ -115,7 +136,8 @@ impl Checker {
         })
     }
 
-    /// Judges `suspect` again under `class`, which the checked copy gives its market at its seq, by `rules`.
+    /// Judges `suspect` again under `class`, which the checked copy gives its market at its seq, by `rules`. Returns
+    /// `Copied::Gone` when the record puts the quote within the new tolerance, and `Copied::Reclassed` otherwise.
     fn reclass(&self, suspect: &mut Suspect, rules: &Rules, class: AssetClass) -> Copied {
         let was = suspect.class;
         let rebased = check::reclass(&self.record.lock().expect("the record's lock"), suspect, rules, class);
@@ -137,7 +159,7 @@ impl Checker {
         }
     }
 
-    /// Forgets the reads of the quotes no suspect names any longer.
+    /// Forgets the reads of the quotes that no suspect names.
     pub(super) fn forget_reads(&mut self) {
         let named: BTreeSet<Quoted> = self.suspects.iter().map(quoted).collect();
         self.held.retain(|key, _| named.contains(key));

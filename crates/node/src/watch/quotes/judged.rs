@@ -1,10 +1,19 @@
-//! What the watcher's judge found of each posting, kept for the quote check in `judged.json`: the checkpoints that match
-//! the copy, at their seq, root and command prefix, in which alone a quote is challenged, and every other posting the
-//! judge holds, one that differs or one it cannot judge yet, in which none is, though one past its window still lets a
-//! quote it holds go. Each is kept from the poll the judge finds it until the store shows it past its challenge window
-//! and no kept quote it holds remains, or a day of the agreed block's time has passed, which is longer than any window
-//! the store takes. The judge's poll saves what it found before it saves its own progress, so a posting whose event the
-//! progress has passed is never lost, and the quote check's poll saves what it prunes.
+//! What the watcher's judge found of each posting, stored for the quote check in `judged.json`.
+//!
+//! The quote check challenges a quote only in a checkpoint that matches the copy at its seq, root and command prefix.
+//! The judge decides which postings match (`watch::judge`). This module stores the checkpoints that match, and every
+//! other posting that the judge holds. Such a posting either differs from the copy, or the judge cannot judge it yet.
+//! No quote is challenged in such a posting. Any stored posting that is past its window still lets go a quote that it
+//! covers.
+//!
+//! # How long a posting is stored
+//!
+//! Each posting is stored from the poll at which the judge finds it. It is stored until the store shows it past its
+//! challenge window and no stored quote that it covers remains. It is also let go once a day of the agreed block's
+//! time has passed, which is longer than any window that the store accepts.
+//!
+//! The judge's poll saves what it found before it saves its own progress. A posting whose event the progress has passed
+//! is therefore never lost. The quote check's poll saves what it prunes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -15,24 +24,26 @@ use serde::{Deserialize, Serialize};
 
 use crate::watch::quotes::challenge::{Checkpoints, Posting};
 
-/// How long a checkpoint is kept once the judge finds it, in seconds of the agreed block's time.
+/// How long a posting is stored once the judge finds it, a day, in seconds of the agreed block's time. A day is longer
+/// than any challenge window that the store accepts.
 const KEPT_FOR: u64 = 86_400;
 const FILE: &str = "judged.json";
 
 /// What the watcher's judge found of a posting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Judgment {
-    /// The copy holds its root at its seq, and the fields the store keeps match the copy's, or match it in every field
-    /// the copy can check where a gap the copy took from chain lacks its entry: the store's command prefix for it.
+    /// The copy holds the posting's root at its seq, and the fields that the store holds match the copy's. Where a gap
+    /// that the copy took from the chain lacks the posting's entry, the fields match in every field that the copy can
+    /// check. `prefix` is the store's command prefix for the posting.
     Agrees { prefix: B256 },
-    /// The copy holds another root, or a field the store keeps differs from the copy's.
+    /// The copy holds another root, or a field that the store holds differs from the copy's.
     Differs,
-    /// The judge holds the posting but cannot judge it yet: the copy lacks the commands it covers or has not reached
-    /// it, or the store's record of it is unread. An agreement stands.
+    /// The judge holds the posting but cannot judge it yet. The copy lacks the commands that the posting covers or has
+    /// not reached it, or the store's record of it is unread. An earlier agreement still stands.
     Held,
 }
 
-/// A checkpoint as a challenge names it: its seq, state root and command prefix.
+/// A checkpoint as a challenge names it, by its seq, state root and command prefix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CheckpointId {
@@ -41,7 +52,7 @@ pub(crate) struct CheckpointId {
     pub prefix: B256,
 }
 
-/// A checkpoint the judge agreed.
+/// A checkpoint that the judge agreed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Agreed {
@@ -50,13 +61,13 @@ pub(crate) struct Agreed {
     pub agreed_at: u64,
 }
 
-/// A posting the judge holds but has not agreed: it differs from the copy, or the judge cannot judge it yet.
+/// A posting that the judge holds but has not agreed. It differs from the copy, or the judge cannot judge it yet.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Unagreed {
     pub seq: u64,
     pub root: B256,
-    /// The agreed block's time, in seconds, at the poll that first found it so.
+    /// The agreed block's time, in seconds, at the poll that first found the posting so.
     pub found_at: u64,
 }
 
@@ -68,7 +79,7 @@ pub(crate) struct Kept {
     pub unagreed: Vec<Unagreed>,
 }
 
-/// The checkpoints the judge found, by seq, and the file they are kept in.
+/// The postings that the judge found, by seq, and the file that stores them.
 pub(crate) struct Judged {
     file: PathBuf,
     agreed: BTreeMap<u64, Agreed>,
@@ -77,9 +88,9 @@ pub(crate) struct Judged {
 }
 
 impl Judged {
-    /// What `judged.json` in the data directory `dir` holds, or nothing.
+    /// Opens what `judged.json` in the data directory `dir` holds, or an empty store when the file does not exist.
     /// Error cases:
-    /// - the file cannot be read or does not parse
+    /// - The file cannot be read or does not parse.
     pub(crate) fn open(dir: &Path) -> anyhow::Result<Self> {
         let file = dir.join(FILE);
         let saved: Kept = match std::fs::read(&file) {
@@ -92,9 +103,11 @@ impl Judged {
         Ok(Self { file, agreed, unagreed, saved })
     }
 
-    /// Takes what the judge found of the posting at `seq` with `root`, at a poll whose agreed block's time is `time`:
-    /// one agreed is kept, from when it was first agreed, in place of another at its seq; one that differs is no longer
-    /// agreed, and is kept as unagreed; and one the judge cannot judge yet is kept as unagreed unless it is agreed.
+    /// Records what the judge found of the posting at `seq` with `root`, at a poll whose agreed block's time is `time`:
+    ///
+    /// - A posting that agrees is stored in place of any other at its seq, from when it was first agreed.
+    /// - A posting that differs loses its agreement, and is stored as unagreed.
+    /// - A posting that the judge cannot judge yet is stored as unagreed, unless it is already agreed.
     pub(crate) fn note(&mut self, (seq, root): (u64, B256), judgment: Judgment, time: u64) {
         let agreed = self.agreed.get(&seq).is_some_and(|agreed| agreed.id.root == root);
         match judgment {
@@ -117,19 +130,21 @@ impl Judged {
         }
     }
 
-    /// Whether the judge agreed the checkpoint `id`.
+    /// Returns whether the judge agreed the checkpoint `id`.
     pub(crate) fn agrees(&self, id: CheckpointId) -> bool {
         self.agreed.get(&id.seq).is_some_and(|agreed| agreed.id == id)
     }
 
-    /// The seqs of every posting the judge found, agreed or not, from `seq` on, in order.
+    /// Returns the seqs of every posting that the judge found, agreed or not, from `seq` on, in order.
     pub(crate) fn seqs_from(&self, seq: u64) -> BTreeSet<u64> {
         let agreed = self.agreed.range(seq..).map(|(seq, _)| *seq);
         agreed.chain(self.unagreed.range(seq..).map(|(seq, _)| *seq)).collect()
     }
 
-    /// Lets go of each checkpoint `checkpoints`, a poll's reads, show the store holding past its window that holds no
-    /// quote a kept suspect names, as `holds` tells, and of each found a day before `time`, the agreed block's time.
+    /// Lets go of each posting that `checkpoints`, a poll's reads, show past its window in the store, when it covers no
+    /// quote that a stored suspect names. `holds` tells whether a posting covers such a quote. Also lets go of each
+    /// posting found a day or more before `time`, the agreed block's time. When `checkpoints` is `None`, only the day
+    /// applies.
     pub(crate) fn prune(&mut self, checkpoints: Option<&Checkpoints>, time: u64, holds: impl Fn(&Posting) -> bool) {
         let settled = |seq: u64, root: B256| {
             let shown = checkpoints.and_then(|read| read.shown(seq));
@@ -141,14 +156,14 @@ impl Judged {
             .retain(|seq, unagreed| time.saturating_sub(unagreed.found_at) < KEPT_FOR && !settled(*seq, unagreed.root));
     }
 
-    /// What is kept, in seq order.
+    /// Returns what is stored, in seq order.
     pub(crate) fn kept(&self) -> Kept {
         Kept { agreed: self.agreed.values().cloned().collect(), unagreed: self.unagreed.values().cloned().collect() }
     }
 
-    /// Keeps what the judge found when it differs from what the file holds, whole or not at all.
+    /// Saves what the judge found, whole or not at all, when it differs from what the file holds.
     /// Error cases:
-    /// - the file cannot be written or renamed into place
+    /// - The file cannot be written or renamed into place.
     pub(crate) fn save(&mut self) -> anyhow::Result<()> {
         let kept = self.kept();
         if kept == self.saved {

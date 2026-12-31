@@ -8,15 +8,15 @@ use crate::vote::SourcesSection;
 use crate::vote::tests::sources::{coinbase, coinbase_trade, public};
 use crate::vote::tests::{BTC, TS, fixed, node_config};
 
-/// The deployment's crypto tolerance and window, under rule set 1.
+/// Returns rule set 1, with the deployment's crypto tolerance and window.
 fn rules() -> Rules {
     Rules { version: 1, window_secs: 30, tolerance_bps: [5, 10, 10, 10, 10, 10, 10, 15] }
 }
 
-/// The agreed block's time the tests find suspects at.
+/// The agreed block's time, in seconds, at which the tests find suspects.
 const FOUND: u64 = 1_797_517_900;
 
-/// The suspect the first check finds of a Coinbase quote at `mid`, under rule set 1.
+/// Returns the suspect that the first check finds of a Coinbase quote at `mid`, under rule set 1.
 fn suspect_at(mid: &str) -> Suspect {
     Suspect {
         seq: 7,
@@ -41,8 +41,8 @@ fn logged(source: &str, mid: &str) -> Logged {
     Logged { seq: 7, stamp: TS, market: BTC, quote }
 }
 
-/// A record whose Coinbase BTC series reads 100 from before the quote's window to a second before the quote, 101 at
-/// its time and 102 a second and a half after.
+/// Returns a record whose Coinbase BTC series reads 100 from before the quote's window until a second before the
+/// quote. The series reads 101 at the quote's time and 102 a second and a half after.
 fn record() -> Record {
     let mut record = Record::new(3_600_000);
     let key = SeriesKey { source: "coinbase".into(), market: BTC, contract: None };
@@ -74,9 +74,11 @@ fn a_quote_inside_the_record_within_its_tolerance_is_inside_and_its_distance_fro
     let crypto = Some(AssetClass::Crypto);
     let inside = |mid| first(&record(), &logged("coinbase", mid), crypto, &rules(), FOUND);
     assert_eq!(inside("101"), First::Inside { difference_bps: Some(0) });
-    // 0.1 above the range's top of 102 is about 10 bps, inside crypto's 15, and about 108 bps above the book of 101.
+    // A quote 0.1 above the range's top of 102 is about 10 bps outside the range, within crypto's tolerance of 15 bps.
+    // The quote lies about 108 bps above the book of 101.
     assert_eq!(inside("102.1"), First::Inside { difference_bps: Some(108) });
-    // A quote before the record's first book has no book before it, so no distance.
+    // A quote before the record's first book has no book at or before its time. The first check therefore gives no
+    // distance.
     let early = Logged { quote: SourceQuote { ts: TS - 40_500, ..logged("coinbase", "100").quote }, ..logged("", "1") };
     assert_eq!(first(&record(), &early, crypto, &rules(), FOUND), First::Inside { difference_bps: None });
 }
@@ -109,7 +111,8 @@ fn a_new_rule_set_moves_a_suspect_by_its_class_and_lets_it_go_once_the_record_pu
     assert_eq!(rebase(&record, &mut same, &rules()), Rebased::Unchanged);
     assert_eq!(rebase(&record, &mut same, &with(2, 30, 15)), Rebased::Unchanged, "a new version, the same rules");
     assert_eq!((same.rules_version, same.progress.history.is_some()), (2, true), "its history still judges it");
-    // 102.5 lies about 49 bps above the record's 102: inside 50, outside 20.
+    // A quote of 102.5 lies about 49 bps above the record's 102. It is inside a tolerance of 50 bps, and outside one of
+    // 20 bps.
     assert_eq!(rebase(&record, &mut judged(), &with(2, 30, 50)), Rebased::Inside);
     let mut moved = judged();
     assert_eq!(rebase(&record, &mut moved, &with(2, 30, 20)), Rebased::Moved);
@@ -129,7 +132,7 @@ async fn the_second_check_judges_a_suspect_on_the_published_history_by_its_toler
     let sources = Sources::open(&SourcesSection { coinbase: public(&url), ..SourcesSection::default() }).unwrap();
     let venues = crate::vote::load_venues(&node_config(&scratch_dir("watch-quotes-second"))).unwrap();
     let suspect = suspect_at;
-    // The read the check makes, then its judgement of what the read gives.
+    // The closure makes the history read that the checker makes, then judges what the read gives.
     let checked = async |suspect: &Suspect| match history_of(&sources, &venues, suspect) {
         Err(unjudged) => unjudged,
         Ok(product) => second(suspect, sources.reference(&product, suspect.window()).await.unwrap()).unwrap(),

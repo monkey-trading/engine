@@ -1,14 +1,28 @@
-//! The reads of the suspects' published histories, each on a task of its own so no poll waits on one. At each poll
-//! the reads that finished are taken, each judging its suspect where the suspect still stands in the window it was
-//! read for, and then each venue with no read in flight starts one: of its suspects whose history is published and not
-//! yet read, the one asked for least lately by the watcher's clock, those never asked for before any and, among those,
-//! the one furthest outside the record first (`check::outside`, as the suspects' cap ranks them), so whatever the other
-//! reads do, each due suspect of a venue is read in its turn, and a quote far outside is not held behind a run of
-//! nearer ones. One read a venue keeps a venue's pace its own. A read has no deadline of its own, so none the adapter
-//! allows is cut off: the adapter bounds it (`read`). A read in flight lasts across polls but not past a restart, nor
-//! past its suspect. A suspect whose history no venue reads is judged at
-//! once, as reading nothing. A check that would end a suspect is taken only under the class the current copy gives it
-//! (`Checker::decided`).
+//! The reads of the suspects' published histories, each on a task of its own so that no poll waits on one.
+//!
+//! # Each poll
+//!
+//! At each poll, the checker first takes the reads that finished. Each finished read judges its suspect, while the
+//! suspect still stands in the window that the read was for. Then each venue with no read in flight starts one. The
+//! venue reads one of its suspects whose history is published and not yet read, chosen in this order:
+//!
+//! 1. Suspects never asked for come before any suspect asked for before. Among them, the one furthest outside the
+//!    record comes first (`check::outside`), in the same way as the suspects' cap ranks them.
+//! 2. Among the suspects asked for before, the one asked for least lately, by the watcher's clock, comes first.
+//!
+//! Whatever the other reads do, each due suspect of a venue is therefore read in its turn. A quote far outside is not
+//! held behind a run of nearer ones. One read per venue keeps each venue at its own pace.
+//!
+//! # Limits
+//!
+//! A read has no deadline of its own, so no read that the adapter allows is cut off. The adapter bounds each read
+//! (`read`). A read in flight lasts across polls, but not past a restart, and not past its suspect.
+//!
+//! A suspect whose history no venue reads is judged at once, as if the read found nothing. A check that would end a
+//! suspect is taken only under the class that the current copy gives the suspect (`Checker::decided`).
+//!
+//! This module does not decide what happens to a suspect that its history puts outside. The checker's `settle` module
+//! does that.
 
 use std::cmp::Reverse;
 use std::sync::Arc;
@@ -24,9 +38,9 @@ use crate::watch::quotes::checker::Checker;
 use crate::watch::quotes::checker::settle::Fate;
 use crate::watch::quotes::checker::suspects::{Quoted, quoted};
 
-/// A read of one suspect's published history in flight, stopped once dropped.
+/// A read of one suspect's published history in flight. Dropping it stops the read.
 pub(super) struct Reading {
-    /// The suspect's quote, and the window the read is of.
+    /// The suspect's quote. `window` is the window that the read is for.
     pub quote: Quoted,
     window: Window,
     task: JoinHandle<anyhow::Result<Option<Reference>>>,
@@ -38,17 +52,20 @@ impl Drop for Reading {
     }
 }
 
-/// What one poll does with a due suspect: judge it now, or leave it to a read.
+/// What one poll does with a due suspect. It either judges the suspect at once, or leaves it to a read.
 enum Due {
     Judged(Second),
     Read(&'static str, Product),
 }
 
 impl Checker {
-    /// Takes the reads of published history that finished and starts those now due, among `suspects` at the agreed
-    /// block's time `time`, in seconds, by `rules`; gives each suspect's step: none for one whose history puts it
-    /// outside, which goes on, and for every other its fate this poll, kept while its history is unread, unpublished or
-    /// in flight, or a failed read.
+    /// Takes the reads of published history that finished, and starts the reads that are due. Works over `suspects`,
+    /// at the agreed block's time `time` in seconds, under `rules`. Returns each suspect's step for this poll:
+    ///
+    /// - `None` for a suspect whose history puts it outside, which goes on;
+    /// - `Some(Ok(Fate::Keep))` while its history is unread, unpublished or in flight;
+    /// - the fate that a finished read or an immediate judgement gives. A failed read gives an error, which keeps the
+    ///   suspect.
     pub(super) async fn histories(
         &mut self,
         suspects: &mut [Suspect],
@@ -58,7 +75,7 @@ impl Checker {
             suspects.iter().map(|suspect| suspect.progress.history.is_none().then_some(Ok(Fate::Keep))).collect();
         let finished: Vec<&'static str> =
             self.reading.iter().filter(|(_, reading)| reading.task.is_finished()).map(|(venue, _)| *venue).collect();
-        // A suspect a finished read judged waits for the next poll for another read.
+        // A suspect that a finished read judged waits until the next poll for another read.
         let mut read_now = Vec::new();
         for venue in finished {
             let Some(mut reading) = self.reading.remove(venue) else { continue };
@@ -101,8 +118,9 @@ impl Checker {
         steps
     }
 
-    /// What `suspect`, due its history, needs: a read of its product, under the `[quotes.sources]` section of the
-    /// product's venue; or none, judged at once, where its source has no product or a venue the watcher does not read.
+    /// Returns what `suspect` needs once its history is due. That is a read of its product, under the
+    /// `[quotes.sources]` section of the product's venue. Returns an immediate judgement instead when its source has
+    /// no product, or when the watcher does not read the product's venue.
     fn due(&self, suspect: &Suspect) -> Due {
         match check::history_of(&self.sources, &self.venues, suspect) {
             Ok(product) => match Sources::section(product.venue) {
@@ -113,8 +131,9 @@ impl Checker {
         }
     }
 
-    /// `suspect`'s step once its history gives `second`: none for one the history puts outside, which goes on; one the
-    /// history would end is ended only under the class the current copy gives it.
+    /// Returns `suspect`'s step once its history gives `second`. Returns `None` for a suspect that the history puts
+    /// outside, which goes on. A suspect that the history would end is ended only under the class that the current
+    /// copy gives it.
     fn judged(
         &mut self,
         suspect: &mut Suspect,
@@ -155,14 +174,18 @@ impl Checker {
     }
 }
 
-/// The published range of `product` in `window` that `sources` reads. The read has no deadline of its own, as the
-/// adapter bounds it already: each request, its answer read whole, within the adapter's timeout of 30 s; at most 65
-/// requests a read, 64 of Coinbase's trades and its candles, and at most 40 of any other venue's, 20 pages of quotes
-/// and 20 of bars; and, as one read a venue is in flight, a wait for the venue's pace of at most 1.1 s before each.
-/// A read so ends within about 35 minutes however slowly the venue answers, and no deadline shorter than that cuts off
-/// a read the adapter allows.
+/// Returns the published range of `product` in `window` that `sources` reads. The read has no deadline of its own,
+/// because the adapter already bounds it:
+///
+/// - each request, with its answer read whole, has the adapter's timeout of 30 s;
+/// - a read of Coinbase makes at most 65 requests, 64 of its trades and the rest of its candles;
+/// - a read of any other venue makes at most 40 requests, 20 pages of quotes and 20 of bars;
+/// - one read per venue is in flight, so each request waits at most 1.1 s for the venue's pace.
+///
+/// A read therefore ends within about 35 minutes, however slowly the venue answers. No deadline shorter than that cuts
+/// off a read that the adapter allows.
 /// Error cases:
-/// - the history cannot be read
+/// - The history cannot be read.
 async fn read(sources: Arc<Sources>, product: Product, window: Window) -> anyhow::Result<Option<Reference>> {
     sources.reference(&product, window).await
 }
