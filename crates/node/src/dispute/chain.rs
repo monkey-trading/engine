@@ -551,3 +551,6 @@ mod tests {
         assert!(error.contains("<redacted>") && !error.contains("FAKE"), "{error}");
     }
 }
+
+#[cfg(test)]
+mod unknown_answers;
