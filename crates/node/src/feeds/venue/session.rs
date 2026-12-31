@@ -28,10 +28,11 @@ impl VenueFeed {
         schedule.open_throughout(first, last)
     }
 
-    /// Whether any symbol should be quoting at host time `now`: one whose contract the engine takes now, whose market
-    /// is open. The node counts a symbol the engine could never take, so a connection whose every symbol is refused is
-    /// replaced; a feed that sends every symbol (`Held::send_held`) counts only those its engine takes, as its engine's
-    /// listing says nothing of the connection.
+    /// Returns whether any symbol should be quoting at host time `now`. Such a symbol's contract is one that the engine
+    /// accepts at the moment, and its market is open. The node also counts a symbol that the engine could never accept,
+    /// so that a connection whose every symbol is rejected is replaced. A feed that sends every symbol
+    /// (`Held::send_held`) counts only the symbols that its engine accepts, because its engine's listing says nothing
+    /// of the connection.
     pub(super) fn expects_quotes(&self, now: Millis) -> bool {
         let unexpected = |symbol: &str| if self.send_held { self.is_held(symbol) } else { self.idle.contains(symbol) };
         self.instruments.iter().any(|(symbol, instrument)| !unexpected(symbol) && !self.closed(instrument.market, now))

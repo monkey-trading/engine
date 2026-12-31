@@ -94,8 +94,8 @@ impl VenueFeed {
         }
         self.hold_sources(mismatched, unnamed);
         // A symbol whose market `listings` holds, and that neither source alert holds back, reasserts its health, which
-        // ends an episode an earlier run left open; one whose market `listings` does not hold waits for the answer. A
-        // feed that sends every symbol raises neither alert, so has none to end.
+        // ends an episode an earlier run left open; one whose market `listings` does not hold waits for the answer.
+        // A feed that sends every symbol raises neither alert, so it has no episode to end.
         if self.send_held {
             return;
         }
@@ -115,7 +115,7 @@ impl VenueFeed {
     /// Withholds the `mismatched` symbols, each with the symbol the listing names its source under, under Critical
     /// `feed_source_mismatch`, and holds back the `unnamed` ones under Warning `feed_source_unnamed`: each alerted once
     /// as it is newly held, and resolved and taken again as it is released. A feed that sends every symbol
-    /// (`Held::send_held`) logs both at debug instead.
+    /// (`Held::send_held`) logs both at debug level instead.
     pub(super) fn hold_sources(&mut self, mismatched: BTreeMap<String, String>, unnamed: BTreeSet<String>) {
         let message = "the market's listing does not name this source for the symbol's instrument, so its quotes are \
                        held back";

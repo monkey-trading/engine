@@ -159,11 +159,11 @@ impl VaultRpc {
         Ok((price.to(), priority))
     }
 
-    /// Sends the signed transaction `raw`: the hash the endpoint names for it, or the reason the endpoint answered with
-    /// in refusing it. An error answer that says nothing of the transaction, as a rate limit's, is no refusal
-    /// (`about_the_transaction`).
+    /// Sends the signed transaction `raw`. Returns the hash that the endpoint gives for it, or the reason with which
+    /// the endpoint rejected it. An error answer that says nothing of the transaction, such as a rate limit's, is not
+    /// a rejection (`about_the_transaction`).
     /// Error cases:
-    /// - the request fails other than by the endpoint's refusal, or times out
+    /// - The request fails in a way other than the endpoint's rejection, or it times out.
     pub(crate) async fn send_raw(&self, raw: &Bytes) -> anyhow::Result<Result<B256, String>> {
         self.deadline("eth_sendRawTransaction", async {
             match self.client.request::<_, B256>("eth_sendRawTransaction", (raw,)).await {
@@ -211,17 +211,21 @@ impl VaultRpc {
     }
 }
 
-/// The JSON-RPC error codes of an answer that says only that the endpoint could not take the request: a resource it
-/// lacks (-32002), a method it does not serve (-32004, -32601), a limit passed (-32005), or its own failure (-32603).
+/// The JSON-RPC error codes of an answer that says only that the endpoint could not take the request. They are:
+///
+/// - a resource that the endpoint lacks, -32002;
+/// - a method that it does not serve, -32004 and -32601;
+/// - a limit passed, -32005;
+/// - its own failure, -32603.
 const SAYS_NOTHING: [i64; 5] = [-32002, -32004, -32005, -32601, -32603];
-/// What an answer says that tells only that the endpoint is limited, overloaded or out of its allowance.
+/// The words of an answer that tell only that the endpoint is limited, overloaded or out of its allowance.
 const LIMITED: [&str; 7] =
     ["rate limit", "too many requests", "limit exceeded", "request limit", "capacity", "quota", "throttl"];
 
-/// Whether an endpoint's error answer to a transaction's broadcast, its code `code` and message `message`, says
-/// something of the transaction, as a refusal of it does. One that tells only that the endpoint could not take the
-/// request, by its code or its words (`SAYS_NOTHING`, `LIMITED`), tells no more than no answer: the endpoint may hold
-/// the transaction all the same.
+/// Returns whether an endpoint's error answer to a transaction's broadcast says something of the transaction, as a
+/// rejection of it does. The answer has the code `code` and the message `message`. An answer that tells only that the
+/// endpoint could not take the request, by its code or its words (`SAYS_NOTHING`, `LIMITED`), tells no more than no
+/// answer. The endpoint may hold the transaction all the same.
 fn about_the_transaction(code: i64, message: &str) -> bool {
     let message = message.to_ascii_lowercase();
     !SAYS_NOTHING.contains(&code) && !LIMITED.iter().any(|words| message.contains(words))

@@ -19,9 +19,9 @@ const RECEIPT_EVERY: Duration = Duration::from_millis(500);
 /// The most gas a transaction's limit names, its margin included: Arbitrum's per-transaction limit.
 const MAX_LIMIT: u64 = 32_000_000;
 
-/// A transaction whose broadcast no provider took and not every provider refused, the context of a `Failed::Unsent`: a
-/// provider that did not answer may have taken it, so a caller that must not send it twice tells it from a refusal
-/// (`BroadcastRefused`, which goes as it is).
+/// The hash of a transaction whose broadcast no provider took, while not every provider rejected it. It is added as
+/// context to a `Failed::Unsent`. A provider that did not answer may have taken the transaction. A caller that must not
+/// send a transaction twice therefore tells this case apart from a rejection, which stays a plain `BroadcastRefused`.
 #[derive(Debug)]
 pub(crate) struct Unbroadcast(pub B256);
 
@@ -82,11 +82,12 @@ pub(crate) async fn call_counted(
     broadcast(chain, &sent, wait).await
 }
 
-/// The call `input` to `to` from `account`, signed and not yet sent: at the nonce voted at the agreed block `at` and
-/// `earlier` more, the chain's fees and a quarter over the providers' estimate of its gas. A caller that keeps what it
-/// signs before it goes out sends it with `broadcast`.
+/// Returns the call `input` to `to` from `account`, signed and not yet sent. The nonce is the one voted at the agreed
+/// block `at`, plus `earlier`. The fees are the chain's. The gas limit is a quarter over the providers' estimate, and
+/// at most `MAX_LIMIT`. A caller that stores what it signs before sending it sends it with `broadcast`.
 /// Error cases:
-/// - the estimate shows the chain would refuse it (`Refusal`), or the estimate, the nonce or the fees cannot be read
+/// - The estimate shows that the chain would reject the call (`Refusal`).
+/// - The estimate, the nonce or the fees cannot be read.
 pub(crate) async fn sign_call(
     account: &Account,
     chain: &impl AvailabilityChain,
@@ -103,11 +104,15 @@ pub(crate) async fn sign_call(
     Ok(account.sign(nonce, Gas::at(price, priority, limit), to, input))
 }
 
-/// Sends `sent`, signed by `sign_call`, to every provider and waits up to `wait` for it to land: the block it landed in.
+/// Sends `sent`, signed by `sign_call`, to every provider, and waits up to `wait` for it to land. Returns the block
+/// that it landed in.
 /// Error cases:
-/// - before it went out, `Failed::Unsent`: every provider refused it (`BroadcastRefused`), or none took it while not
-///   every provider refused it (`Unbroadcast`); after, `Failed::Sent`: it reverted (`Refusal`), its receipt cannot be
-///   read, or it does not land
+/// - Every provider rejected the transaction. The error is `Failed::Unsent` with `BroadcastRefused`.
+/// - No provider took the transaction, while not every provider rejected it. The error is `Failed::Unsent` with
+///   `Unbroadcast` as context.
+/// - The transaction went out and reverted. The error is `Failed::Sent` with `Refusal`.
+/// - The transaction went out, and its receipt cannot be read or it does not land in time. The error is
+///   `Failed::Sent`.
 pub(crate) async fn broadcast(chain: &impl AvailabilityChain, sent: &Sent, wait: Duration) -> Result<u64, Failed> {
     chain.send(&sent.raw).await.map_err(|e| match e.is::<BroadcastRefused>() {
         true => Failed::Unsent(e),

@@ -190,17 +190,17 @@ impl Sources {
         Self::open_at(cfg, |production| if cfg!(test) { Duration::ZERO } else { production })
     }
 
-    /// `open`, each venue's requests kept to its production pace, for a test that reads at that pace.
+    /// Runs `open`, with each venue's requests held to its production pace, for a test that reads at that pace.
     /// Error cases:
-    /// - as `open`'s
+    /// - The same cases as `open`'s.
     #[cfg(test)]
     pub(crate) fn open_paced(cfg: &SourcesSection) -> anyhow::Result<Self> {
         Self::open_at(cfg, |production| production)
     }
 
-    /// `open`, each venue's requests kept to the pace `pace` gives for its production pace.
+    /// Runs `open`, with each venue's requests held to the pace that `pace` gives for its production pace.
     /// Error cases:
-    /// - as `open`'s
+    /// - The same cases as `open`'s.
     fn open_at(cfg: &SourcesSection, pace: impl Fn(Duration) -> Duration) -> anyhow::Result<Self> {
         let coinbase = cfg.coinbase.as_ref().map(|s| Http::open(&s.base_url, Vec::new(), pace(crypto::COINBASE_PACE)));
         let kraken = cfg.kraken.as_ref().map(|s| Http::open(&s.base_url, Vec::new(), pace(crypto::KRAKEN_PACE)));

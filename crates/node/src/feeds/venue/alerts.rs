@@ -42,8 +42,9 @@ impl VenueFeed {
     /// `timing.timeout` without a fresh quote sequenced, across reconnects: one the venue accepted
     /// but never publishes, or whose quotes arrive stale or too far ahead of the host clock, or
     /// reach the engine late. An outage already alerted stands for every symbol's silence. A symbol
-    /// the engine does not take quotes for, held back or sent all the same (`Held::send_held`), or
-    /// with its market closed, is neither stale nor silent, and its count starts again from now.
+    /// whose quotes the engine does not accept is neither stale nor silent. That holds whether the
+    /// feed holds its quotes back or sends them all the same (`Held::send_held`). A symbol whose market
+    /// is closed is neither stale nor silent either. The count of either symbol starts again from now.
     /// Returns the symbols to resubscribe now (see `resubscribe`): every one silent or alerted
     /// stale, once one has newly gone silent, stayed silent for `timing.timeout` since the last
     /// attempt or connection, or read stale across the grace since then, and the backoff allows;

@@ -195,9 +195,9 @@ impl VenueFeed {
     /// Re-dates into `buffered`, for `emit` to sequence, each standing book the answer to `ping`
     /// vouches for (see the module), noting its deadline from that ping. A book whose symbol is held
     /// back, whose market has not stayed open since its stamp, or whose kept book no longer tops out
-    /// at its mid is forgotten instead; a feed that sends every symbol (`Held::send_held`) re-dates
-    /// the first two all the same, as `emit` sends them. Nothing is re-dated once the answer itself
-    /// is past `timing.max_delay`. Returns whether any book was.
+    /// at its mid is forgotten instead. A feed that sends every symbol (`Held::send_held`) re-dates
+    /// the first two kinds all the same, because `emit` sends them. Nothing is re-dated once the answer
+    /// itself is past `timing.max_delay`. Returns whether any book was.
     pub(super) fn redate_books(
         &mut self,
         ping: Ping,
@@ -293,9 +293,9 @@ impl VenueFeed {
     /// answer gave the symbol (see the module), unless it is from behind: its own stamp would not
     /// count at that one, or is before that of a book the connection already read for the symbol.
     /// Nor is it raised when its market was not open throughout from its own stamp to that one: a
-    /// book from a closure is not carried past it, but by a feed that sends every symbol
-    /// (`Held::send_held`), whose engine's hours say nothing of the market's, as `redate_books`
-    /// re-dates its books.
+    /// book from a closure is not carried past it. A feed that sends every symbol (`Held::send_held`)
+    /// does carry such a book past the closure, in the same way as `redate_books` re-dates its books,
+    /// because its engine's hours say nothing of the market's.
     fn after_given(&self, symbol: &str, quote: SourceQuote) -> SourceQuote {
         let market = self.instruments[symbol].market;
         let behind = |given: Millis| {

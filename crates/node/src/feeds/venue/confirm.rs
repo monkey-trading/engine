@@ -181,7 +181,8 @@ impl VenueFeed {
 
     /// Sets the symbols `alert` holds back to `now_held`: alerts once for each symbol it newly holds
     /// back, and resolves each it releases, which is taken again. A feed that sends every symbol
-    /// (`Held::send_held`) logs both at debug instead, as its engine's listing is not the node's.
+    /// (`Held::send_held`) logs both at debug level instead, because its engine's listing is not the
+    /// node's.
     pub(super) fn hold_back(&mut self, alert: &'static str, message: &str, now_held: BTreeSet<String>) {
         let (venue, feed) = (self.conn.venue.name(), self.conn.url.as_str());
         let held = self.held_back.entry(alert).or_default();

@@ -154,8 +154,8 @@ pub(crate) fn read_key(path: &Path) -> anyhow::Result<ApiKey> {
 /// The voter's account, which must be apart from the accounts the watcher sends from: two senders at one account
 /// would take each other's nonces.
 /// Error cases:
-/// - a key file cannot be read or holds no key, or the voter's account is `[prove]`'s, `[availability.challenger]`'s,
-///   `[quotes.challenger]`'s or `[dispute]`'s
+/// - A key file cannot be read or holds no key.
+/// - The voter's account is `[prove]`'s, `[availability.challenger]`'s, `[quotes.challenger]`'s or `[dispute]`'s.
 pub(crate) fn account(cfg: &WatchConfig, section: &VoterSection) -> anyhow::Result<Account> {
     let chain_id = cfg.custody.chain_id;
     let ours = Account::load(&section.key_file, chain_id).context("vote.key_file")?;

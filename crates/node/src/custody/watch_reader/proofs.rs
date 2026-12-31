@@ -166,10 +166,10 @@ impl WatchReader<VaultRpc> {
         }
     }
 
-    /// Sends the signed transaction `raw` to every provider. One a provider refuses as holding it already counts as
-    /// taken.
+    /// Sends the signed transaction `raw` to every provider. A rejection saying that the provider already holds the
+    /// transaction counts as taken.
     /// Error cases:
-    /// - no provider takes it (`broadcast`)
+    /// - No provider takes the transaction (`broadcast`).
     pub(crate) async fn send_raw(&self, raw: &Bytes) -> anyhow::Result<()> {
         broadcast(self.each(|reader| async move { reader.send_raw(raw).await }).await)
     }
@@ -215,11 +215,12 @@ impl WatchReader<VaultRpc> {
     }
 }
 
-/// What the providers' `answers` to a transaction's broadcast come to: taken once one took it or holds it already.
+/// Returns what the providers' `answers` to a transaction's broadcast come to. The transaction is taken once one
+/// provider took it or already holds it.
 /// Error cases:
-/// - no provider takes it: `BroadcastRefused`, naming each refusal, only where every provider answered with a refusal,
-///   since a provider that did not answer may hold it; else an error naming the refusals and the providers that did
-///   not answer
+/// - Every provider answered with a rejection. The error is `BroadcastRefused`, naming each rejection.
+/// - No provider took the transaction, and some provider did not answer. Such a provider may hold the transaction, so
+///   the error is not `BroadcastRefused`. It names the rejections and the providers that did not answer.
 fn broadcast(answers: Vec<Result<Result<B256, String>, String>>) -> anyhow::Result<()> {
     let (mut refusals, mut failures) = (Vec::new(), Vec::new());
     for answer in answers {
@@ -236,8 +237,8 @@ fn broadcast(answers: Vec<Result<Result<B256, String>, String>>) -> anyhow::Resu
     bail!("no provider took the transaction's broadcast, refused by {refusals:?} and unanswered by {failures:?}")
 }
 
-/// Whether `reason`, a provider's refusal of a transaction, says it holds the transaction already, as a provider sent it
-/// again says.
+/// Returns whether `reason`, a provider's rejection of a transaction, says that the provider already holds the
+/// transaction. A provider that is sent the transaction again says so.
 fn held_already(reason: &str) -> bool {
     let reason = reason.to_ascii_lowercase();
     ["already known", "known transaction", "alreadyknown"].iter().any(|known| reason.contains(known))

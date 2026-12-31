@@ -1,6 +1,8 @@
 //! The venue task's silent and stale symbols on paused time: when a stale run alerts and resolves,
-//! when a resubscription is due, how a failed reconnect of an outage is logged, and what a feed that
-//! sends every symbol expects to quote and sends.
+//! when a resubscription is due, and how a failed reconnect of an outage is logged.
+//!
+//! The tests also check what a feed that sends every symbol (`Held::send_held`) expects to quote, and
+//! what it sends.
 
 use engine_core::command::Command;
 use engine_core::price::SourceQuote;
@@ -143,10 +145,11 @@ async fn a_stale_symbol_held_back_resolves_its_alert() {
     assert!(resolved.try_recv().is_err(), "resolved twice");
 }
 
-/// A feed that sends every symbol (`Held::send_held`, the watcher's recorder's) sends the quotes of a symbol its engine
-/// does not list and of one whose contract it does not take now, across several silence windows, and expects neither
-/// to quote: no alert for either, no silence, no resubscription, and none counted towards the connection's quoting. The
-/// node's feed holds both back on the same answer, and counts the unlisted one towards the connection.
+/// A feed that sends every symbol (`Held::send_held`), such as the watcher's recorder's, sends the quotes of two
+/// symbols across several silence windows. Its engine does not list the first symbol, and does not accept the second
+/// symbol's contract at the moment. The feed expects neither to quote. Neither raises an alert, goes silent or is
+/// resubscribed, and neither counts towards the connection's quoting. The node's feed holds both back on the same
+/// answer, and counts the unlisted one towards the connection.
 #[tokio::test(start_paused = true)]
 async fn a_feed_that_sends_every_symbol_expects_none_its_engine_does_not_take() {
     let (_guard, mut alerts) = capture_alerts();
@@ -174,8 +177,8 @@ async fn a_feed_that_sends_every_symbol_expects_none_its_engine_does_not_take() 
     assert!(feed.expects_quotes(now_ms()), "the node's feed does not count a symbol its engine does not list");
 }
 
-/// A feed that sends every symbol sends the quotes of a market its engine's hours hold closed, which the watcher's
-/// record takes and its engine refuses; the node's feed holds them back.
+/// A feed that sends every symbol sends the quotes of a market that its engine's hours hold closed. The watcher's
+/// record takes those quotes, and its engine rejects them. The node's feed holds them back.
 #[tokio::test(start_paused = true)]
 async fn a_feed_that_sends_every_symbol_sends_the_quotes_of_a_market_its_hours_hold_closed() {
     let window = Duration::from_millis(300);
@@ -191,7 +194,7 @@ async fn a_feed_that_sends_every_symbol_sends_the_quotes_of_a_market_its_hours_h
 
 // ── Helpers ──
 
-/// A Kraken feed for `symbols` that is never run, sequencing into the returned channel.
+/// Returns a Kraken feed for `symbols` that is never run, with the channel that it sequences into.
 fn sequencing_feed(symbols: &[(MarketId, &str)], timeout: Duration) -> (VenueFeed, mpsc::Receiver<Request>) {
     let symbols = symbols.iter().map(|(market, symbol)| VenueSymbol {
         market: *market,
@@ -213,7 +216,7 @@ fn sequencing_feed(symbols: &[(MarketId, &str)], timeout: Duration) -> (VenueFee
     (VenueFeed::new(conn, Credentials::Public, fast(timeout), tls_config().unwrap(), tx), rx)
 }
 
-/// Emits a fresh quote of each of `feed`'s symbols, returning the markets of those it sequenced.
+/// Emits a fresh quote of each of `feed`'s symbols. Returns the markets of the quotes that it sequenced.
 async fn emit_both(feed: &mut VenueFeed, rx: &mut mpsc::Receiver<Request>) -> Vec<MarketId> {
     let quote = SourceQuote { source: "kraken".into(), mid: Fixed::from_int(100), ts: now_ms(), contract: None };
     let mut buffered: BTreeMap<String, Pending> = BTreeMap::new();
