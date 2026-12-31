@@ -7113,21 +7113,20 @@ Known limits:
 ## The log watcher
 
 `engine watch` runs outside any enclave and holds no key of the operator's. It sends transactions
-only from accounts of its own, which its config names. A `[prove]` section names the key file of an
-account that proves conflicts. An `[availability.challenger]` section names the key file of an
-account that challenges ranges of the log.
+only from accounts of its own. Each of these config sections specifies the key file of one account:
 
-That challenger account approves a challenge's bond, challenges a range, and strikes or closes its
-own challenge once that challenge can no longer be answered. An `[availability.responder]` section
-names the key file of an account that publishes challenged ranges from the watcher's copy.
+- `[prove]`, for an account that proves conflicts;
+- `[availability.challenger]`, for an account that challenges ranges of the log. It approves a
+  challenge's bond, challenges a range, and strikes or closes its own challenge once that challenge
+  can no longer be answered;
+- `[availability.responder]`, for an account that publishes challenged ranges from the watcher's
+  copy;
+- `[dispute]`, for an account that challenges checkpoints in the replay dispute game and plays the
+  games of those challenges. With the section's `defend` setting true, the watcher also defends
+  challenges of checkpoints that its copy reaches, as
+  [The replay dispute game](#the-replay-dispute-game) describes.
 
-A `[dispute]` section names the key file of an account that challenges checkpoints in the replay
-dispute game and plays the games of those challenges. With the section's `defend` setting true, the
-watcher also defends challenges of checkpoints that its copy reaches, as
-[The replay dispute game](#the-replay-dispute-game) describes.
-
-The watcher refuses to start when two of its `[prove]`, `[availability.challenger]`,
-`[availability.responder]` and `[dispute]` sections name the same account.
+The watcher does not start when two of these sections specify the same account.
 
 The watcher follows the current operator's signed stream and public archive into a copy of the
 log, as a standby does. Where neither serves a range published on chain, the copy takes the range,

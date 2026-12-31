@@ -37,7 +37,8 @@ pub(super) async fn member_publishes(
     assert!(follower.tip().is_some_and(|(seq, _)| seq >= newest), "the member's copy holds the checkpoint");
     let held_short = CopyView { head: Some(after), dir: node.dir.clone(), manifest: node.state.manifest.clone() };
     let postings: Vec<u64> = seqs.iter().copied().chain([newest]).collect();
-    // The bond the watcher's challenge posts, which a lost challenge forfeits.
+    // The challenge record stores only the escrow's bond id, and a lost challenge raises the bond in force. The test
+    // therefore reads the bond amount before the watcher's challenge posts it. A lost challenge forfeits that amount.
     let bond = chain.view(contracts.escrow, bondOfCall { kind: 0 }).await;
     watcher.step(chain, store, &postings, &held_short).await;
     let opened = challenge(chain, contracts.availability, id).await;

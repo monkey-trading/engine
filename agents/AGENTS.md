@@ -1137,14 +1137,14 @@ an index: load only the rule whose hint matches the current action.
   copy (`api/preview.rs`), the
   signed quote ladder's steps at the account's own band bounds, each step's verdict its own size's and the close's
   carrying its own (`api/stream/quotes/ladder.rs`), the availability responder (`availability/`, `[availability]`). One responder runs for
-  the process's life (`availability::spawn`, `node/run.rs`). It answers from the log that a writer hands its `Feed`.
-  The serving run hands its log, which the responder answers from as the poster (`node/start.rs`). A following member
-  or a standby hands its copy, which the responder answers from as a copy (`Follower::answer_availability`,
-  `standby/mod.rs`, `copy.rs`, `tests/copies.rs`). It reads the open challenges through the custody quorum and
-  publishes each range from `availability.relayer` through the checkpoint endpoint (`range.rs`, `pieces.rs`,
-  `chain.rs`, `book.rs`), with its alerts in `alerts.rs` and a replay dispute game's command requests in `command.rs`
-  (`tests/commands.rs`); `published.rs` reads a range back from its publish calls, keeps it with its posting
-  and checks a log against kept ranges, `engine replay --published`), the price vote watch (`price_challenges.rs`,
+  the process's life (`availability::spawn`, `node/run.rs`). It answers from the log that a writer sends through the
+  process's `Feed`. The serving run sends its log, which the responder answers from as the poster (`node/start.rs`). A
+  following member or a standby sends its copy, which the responder answers from as a copy
+  (`Follower::answer_availability`, `standby/mod.rs`, `copy.rs`, `tests/copies.rs`). The responder reads the open
+  challenges through the custody quorum (`book.rs`). It publishes each range from `availability.relayer` through the
+  checkpoint endpoint (`range.rs`, `pieces.rs`, `chain.rs`). Its alerts are in `alerts.rs`. A replay dispute game's
+  command requests are in `command.rs` (`tests/commands.rs`). `published.rs` reads a range back from its publish calls,
+  keeps it with its posting and checks a log against kept ranges (`engine replay --published`)), the price vote watch (`price_challenges.rs`,
   `[price_vote]`: `PriceVote`'s challenges read through the custody quorum, a start's read reaching back over every
   challenge a page a poll, Warning `price_challenged` for every open one, resolved once it ends or a reorganisation undoes it,
   or when read ended without being held, as after a restart; an end it saw read again until the final block shows it,

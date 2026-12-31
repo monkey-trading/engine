@@ -37,9 +37,10 @@ impl Role {
     }
 }
 
-/// The channel through which each log writer the node runs hands the responder its log. The serving sequencer hands its
-/// log, which the responder answers from as the poster. A following member or a standby hands its copy, which the
-/// responder answers from as a copy. The channel holds no log while no writer runs, as while a member opens its copy.
+/// The channel through which each log writer the process runs hands the responder its log. The serving sequencer hands
+/// its log, which the responder answers from as the poster. A following member, a standby or `engine watch` hands its
+/// copy, which the responder answers from as a copy. The channel holds no log while no writer runs, for example while a
+/// member opens its copy.
 pub(crate) type Feed = watch::Sender<Option<LogSource>>;
 
 /// A log handed to the responder through a feed, for as long as its writer holds it open. The log is a serving run's
@@ -91,7 +92,8 @@ impl<C: Pin, S: Sending> Responder<C, S> {
     }
 
     /// Returns whether the feed still holds the log this poll took. It compares the feed's value with that log. A feed
-    /// keeps its last log after its sender goes, so only a `HandedLog`'s drop or a send of no log takes the log back.
+    /// still holds its last log after its sender is dropped. Only a `HandedLog`'s drop or a send of no log takes the
+    /// log back.
     fn still_handed(&self) -> bool {
         match (&*self.feed.borrow(), &self.log) {
             (Some(held), Some(taken)) => held.role == taken.role && held.manifest.same_channel(&taken.manifest),
@@ -109,10 +111,14 @@ impl<C: Pin, S: Sending> Responder<C, S> {
 
     /// Returns whether the responder may send its next call for challenge `id`, which the poll read as `challenge`.
     ///
-    /// The poster may send while the feed still holds the log this poll took. A copy reads the challenge again first.
-    /// It may send only while the challenge it reads is the same one, and only while that challenge is still open. It
-    /// may also send only once a third of the deadline has passed. So a copy stops once another publisher's range
-    /// stands. The feed is checked last, after those reads. A copy's first call raises Warning
+    /// The poster may send while the feed still holds the log this poll took. A copy reads the challenge again first,
+    /// and sends only when all of these hold:
+    ///
+    /// - The challenge it reads is still `challenge`. A reorganisation can put another challenge at `id`.
+    /// - The challenge is still open, so a copy stops once another publisher's range stands.
+    /// - A third of the deadline has passed.
+    ///
+    /// The feed is checked last, after those reads. A copy's first call raises Warning
     /// `availability_published_from_copy`, which ends with the challenge.
     /// Error cases:
     /// - the chain cannot be read

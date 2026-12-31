@@ -124,16 +124,17 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # copy short, before the watcher challenges.
 # grace = "5m"
 # [availability.challenger]
-# A file holding the challenger's private key in hex, funded with ether for gas and USDC for the capped bond. The
-# account must differ from every other account the watcher sends from, which the watcher checks at its start. It must
-# also differ from `[vote]`'s, which the voter checks.
+# A file holding the challenger's private key in hex. Fund the challenger's account with ether for gas and USDC for the
+# capped bond. The account must differ from every other account the watcher sends from, and the watcher does not start
+# when it does not. It must also differ from `[vote]`'s account, and the voter does not start when it does not.
 # key_file = "data/watch-challenger.key"
 # [availability.responder]
-# A file holding the account's private key in hex, funded with ether for gas. The watcher waits until a third of a
-# challenge's deadline has passed. It then publishes the range from its copy while the range is still unpublished. It
-# pays the gas of what it publishes unless its publication is the one that stands. The account must differ from every
-# other account the watcher sends from, which the watcher checks at its start. It must also differ from `[vote]`'s,
-# which the voter checks.
+# A file holding the responder's private key in hex. Fund the responder's account with ether for gas. The watcher
+# waits until a third of a challenge's deadline has passed. It then publishes the range from its copy while the range is
+# still unpublished. It pays the gas of what it publishes unless its publication is the one that stands. The account
+# must differ from every other account the watcher sends from, and the watcher does not start when it does not. It must
+# also differ from `[vote]`'s account, and the voter does not start when it does not. It must also differ from every
+# trading server's and standby's `availability.relayer`, which nothing checks.
 # key_file = "data/watch-responder.key"
 
 # The deployment's `ReplayDispute` game, in which the watcher challenges each checkpoint whose root its replay does not
@@ -141,9 +142,9 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # has none.
 # [dispute]
 # contract = "0x..."
-# A file holding the account's private key in hex, funded with ether for gas and USDC for the replay bonds. The
-# account must differ from every other account the watcher sends from, which the watcher checks at its start. It must
-# also differ from `[vote]`'s, which the voter checks.
+# A file holding the disputes' private key in hex. Fund that key's account with ether for gas and USDC for the replay
+# bonds. The account must differ from every other account the watcher sends from, and the watcher does not start when
+# it does not. It must also differ from `[vote]`'s account, and the voter does not start when it does not.
 # key_file = "data/watch-dispute.key"
 # Whether to defend a challenge of a checkpoint whose root the copy reaches.
 # defend = false
@@ -156,9 +157,9 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # [vote]
 # The deployment's `PriceVote` contract.
 # contract = "0x0000000000000000000000000000000000000000"
-# A file holding the staker's own private key in hex. It is the account whose stake votes, funded with ether for gas.
-# It must differ from the accounts of `[prove]`, `[availability.challenger]`, `[availability.responder]` and
-# `[dispute]`, which the voter checks.
+# A file holding the staker's own private key in hex. The key's account is the staker's account, whose stake votes.
+# Fund that account with ether for gas. The account must differ from the accounts of `[prove]`,
+# `[availability.challenger]`, `[availability.responder]` and `[dispute]`. The voter does not start when it does not.
 # key_file = "data/vote.key"
 # The release's node config, as the release wrote it: its `[feeds.venues]` connections name each venue's product for
 # each market and contract. Only its `[feeds]` section is read.

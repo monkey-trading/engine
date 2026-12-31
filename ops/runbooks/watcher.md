@@ -817,8 +817,9 @@ A lost challenge's bond pays only the publication that stands, so the watcher pa
 publication that another publisher finishes first.
 
 The account must differ from every other account that the watcher or the voter sends from. The
-watcher and the voter each refuse to start when it does not. It must also differ from every trading
-server's and standby's `availability.relayer`, which nothing checks.
+watcher and the voter each fail to start when it does not. The responder account must also differ
+from the `availability.relayer` of every trading server and standby. Neither the watcher nor the
+trading server checks that requirement.
 
 ## Price challenges
 

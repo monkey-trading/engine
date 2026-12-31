@@ -30,17 +30,18 @@ use crate::watch::prove::account::{Account, Gas};
 #[serde(deny_unknown_fields)]
 pub struct ResponderSection {
     /// A file holding the account's secp256k1 private key in hex, read once at the start and never logged. The account
-    /// is apart from every other account the watcher sends from, which the start checks (`apart`).
+    /// must differ from every other account the watcher sends from. The watcher does not start when it does not
+    /// (`apart`).
     pub key_file: PathBuf,
 }
 
 /// The watcher's responder, with the feed that the watcher's loop hands its copy through (`hand`). The watcher spawns
-/// the responder as a task of its own. A publication that waits for its calls to land therefore holds none of the
-/// loop's work. The loop's blocking work holds none of the responder's either.
+/// the responder as a task of its own. A publication that waits for its calls to land therefore delays none of the
+/// loop's work. The loop's blocking work delays none of the responder's either.
 pub(crate) type WatchResponder = (Responder<StandbyReader, AccountSending>, Feed);
 
-/// Returns the responder that `cfg`'s `[availability.responder]` names, if any. It polls at the watcher's
-/// `poll_interval`.
+/// Returns the responder that `cfg`'s `[availability.responder]` section configures, if any. It polls at the
+/// watcher's `poll_interval`.
 /// Error cases:
 /// - the key file cannot be read, or the custody section does not build a reader
 pub(crate) fn for_config(cfg: &WatchConfig) -> anyhow::Result<Option<WatchResponder>> {
@@ -123,14 +124,14 @@ impl<C: VoteChain + Send + Sync> Sending for AccountSending<C> {
         let (price, priority) = self.chain.fees().await?;
         let limit = gas.saturating_add(gas / 4).min(MAX_LIMIT);
         let sent = self.account.sign(nonce, Gas::at(price, priority, limit), to, input);
-        // The call is recorded before it goes out. A provider can take it though every answer fails, and it may land
-        // later.
+        // The call is recorded before it goes out. A provider can accept the call even though every reply is an error,
+        // and the call may land later.
         let waited = Instant::now();
         *self.pending.lock().expect("the pending call's lock is never poisoned") =
             Some((sent.hash, waited, PENDING_LIMIT));
         if let Err(e) = self.chain.send(&sent.raw).await {
-            // Every provider refused it, so it most likely never went out. It counts as dropped once a call's wait
-            // passes with no receipt.
+            // Every provider rejected the call, so it most likely never went out. It counts as dropped once a call's
+            // wait passes with no receipt.
             *self.pending.lock().expect("the pending call's lock is never poisoned") =
                 Some((sent.hash, waited, RECEIPT_WAIT));
             return Err(e);
