@@ -1446,7 +1446,8 @@ an index: load only the rule whose hint matches the current action.
   off (`recorder/sequencer.rs`), the feeds sending
   every configured symbol's quotes whatever that engine's listing or hours say of it, and expecting none it does not
   take to quote, with no listing alert for them (`Held::send_held`, `VenueFeed::sends`), whose quotes it records by venue time
-  as each second's lowest and highest mid for `retention` and each book at its exact time for the last ten minutes,
+  as each second's lowest and highest mid for `retention` and each book at its exact time for the last ten minutes, repeats included and up to 131,072 a series, so arrival order
+  does not matter,
   a window holding only the books read within it, both ends included, and an older one read from the seconds wholly inside it (`recorder/`, `record.rs`), a config refused at load when no
   connection opens or an opened venue has no `[quotes.sources]` section; it reads each `Prices` command of its checked
   copy from the copy's end at its start, the listings before it found by a thread's scan that parses only lines naming
@@ -1461,7 +1462,7 @@ an index: load only the rule whose hint matches the current action.
   `PUBLICATION_MARGIN_MS`, each read a task beside the polls, one in flight a venue, bounded by its requests' own timeouts and page caps, the
   never-tried furthest outside first and then the one tried longest ago, its verdict taken at collection
   (`checker/history.rs`), no suspect ended under a class the current copy no longer gives (`Checker::decided`), a decision that waits on the
-  copy kept as `Progress.ends` and taken before any history work; a
+  copy kept as `Progress.ends` with its rule set, dropped once the rule set moves, and taken before any history work; a
   suspect is covered only by a checkpoint whose seq, root and
   command prefix the watcher's judge found matching its copy (`Fields::Unauthenticated` counting), the judge's
   agreements and the postings it holds but has not agreed (`unagreed`, `Verdict::Missing` included, never covering)
@@ -1482,8 +1483,12 @@ an index: load only the rule whose hint matches the current action.
   before the send and nothing sent where either changed, the vote's challenge count saved before the broadcast so a
   restart or an unbroadcast send that lost the challenge looks for it 64 ids a poll from a saved cursor, sending
   nothing until it reaches the vote's count (`checker/send.rs`), at most one challenge's
-  transactions a poll, each signed transaction kept in `nonces.json` before its broadcast and sent again every 30 s,
-  none sent while the agreed block's mined nonce has not passed a kept one (`quotes/nonces.rs`), and none while another challenge
+  transactions a poll, each signed transaction kept in `nonces.json` (naming its chain and vault) before its broadcast, a
+  failed save stopping the watcher, none sent while the agreed block's mined nonce has not passed a kept one
+  (`quotes/nonces.rs`), each kept one seen to every 30 s: a challenge sent again only while its suspect stands under
+  the rule set and checkpoint that judged it, else a transfer of nothing taking its nonce, one past its fee cap signed
+  again an eighth higher while the balance pays (`checker/held.rs`), every provider's refusal paging the refusal and a
+  hold past ten minutes Warning `watch_quote_challenger_held`, and none while another challenge
   of the checkpoint is open, a broadcast every provider refuses (`BroadcastRefused`, an answer saying nothing of the transaction counted as none)
   paging the refusal with their reasons, an approval's too, a send whose landing is not read
   counted and waited for ten minutes, a mined revert (`account::Reverted`) counting nothing, followed while open once

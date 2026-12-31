@@ -783,8 +783,17 @@ The second check makes a false challenge less likely, but it cannot make a chall
 - The watcher sends at most one challenge in each poll. It writes each transaction it signs to
   `<data_dir>/nonces.json` before it broadcasts it, and sends nothing more until the chain has used
   that transaction's nonce. No two of its transactions therefore share a nonce, and no checkpoint is
-  challenged while an earlier transaction waits. The watcher sends a waiting transaction again
-  every 30 seconds.
+  challenged while an earlier transaction waits. The file names its chain and vault. The watcher
+  lets go of a file written for another deployment, with a warning.
+- Every 30 seconds, the watcher sees to each waiting transaction. It sends a waiting challenge again
+  only while the quote still stands and the latest block still holds the rule set and checkpoint
+  that judged it. Otherwise it sends a transfer of nothing to the challenger at that nonce, so the
+  challenge never lands.
+- When the gas price has passed a waiting transaction's fee cap, the watcher signs it again at its
+  nonce with higher fees, while the challenger's balance pays for them.
+- While every provider refuses a waiting transaction, `watch_quote_challenge_refused` stands with
+  their reasons. Once a transaction has held back the challenges for ten minutes, the watcher pages
+  `watch_quote_challenger_held`.
 - Before it sends a challenge, the watcher also writes down how many challenges the vote holds. The
   watcher may restart, or fail to broadcast, before it records whether its challenge landed. It then
   looks for the challenge among those that the vote opened after that count.
@@ -1495,6 +1504,34 @@ Set `RPC`, `PRICE_VOTE`, `USDC` and `ESCROW` as [`watch_quote_false`](#watch_quo
 
 **How to tell it is resolved.** The alert resolves once the watcher's challenge lands, once the
 chain shows each quote challenged by any account, or once the watcher lets the quotes go.
+
+### `watch_quote_challenger_held`
+
+Warning. A transaction that the price challenger signed has held back every new challenge for ten
+minutes or more. The chain has not used the transaction's nonce, and the watcher sends no
+challenge until it does. The `account` field names the challenger, and the message gives the nonce
+and how long it has waited.
+
+Set `RPC` as [`watch_quote_false`](#watch_quote_false) describes.
+
+1. Read the account's balance and mined nonce:
+
+   ```shell
+   cast balance <account> --rpc-url $RPC
+   cast nonce <account> --rpc-url $RPC
+   ```
+
+   The first prints the balance in wei. The second prints the next nonce the chain expects. It is
+   the alert's nonce while the transaction waits.
+2. If the balance is low, send the account ether for gas. The watcher sends the transaction again
+   every 30 seconds, and signs it again with higher fees once the gas price passes its fee cap.
+
+   **Changes the live system.** This is a transaction, and the owner must approve it.
+3. Look in the watcher's log for `watch_quote_challenge_refused`, which gives each provider's
+   reason for refusing the transaction.
+
+**How to tell it is resolved.** The alert resolves once the chain uses the nonce, and the watcher
+logs `no transaction the challenger signed holds back its challenges`.
 
 ### `watch_quote_rules_unread`
 
