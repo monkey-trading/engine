@@ -1,7 +1,8 @@
 //! These tests cover the log lines that an operator reads to pick a quote to challenge by hand. Each line carries a
 //! `rules` field. The field is the version of the rule set that judged the quote, which a challenge of the quote must
 //! name. A quote that another rule set judges false again logs its false line again, under the new version. The lines
-//! for a challenge that is not sent, or that reverts, say what the next poll does.
+//! for a challenge that is not sent, or that reverts, say what the next poll does. A challenge waits until the chain's
+//! final block holds the rule set and terms that judged its quote.
 
 use super::*;
 use crate::log::LogEntry;
@@ -229,4 +230,30 @@ async fn a_challenge_is_not_sent_while_the_latest_block_gives_other_terms_under_
     assert!(message.contains("rule set 1 gives the quote another window or tolerance"), "{message}");
     assert!(message.ends_with("the next poll judges the quote again under the current rule set"), "{message}");
     assert_eq!(version, "1");
+}
+
+#[tokio::test]
+async fn a_challenge_waits_until_the_final_block_holds_the_rule_set_and_terms_that_judged_the_quote() {
+    let (_guard, mut lines) = capture_field("rules");
+    let dir = data_dir("watch-quotes-rule-lines-final");
+    let fake = Fake::holding(&[5]);
+    let mut checker = checker(&dir, true);
+    checker.suspects.push(logged_under_one(3));
+    let unfinal = "the chain's final block does not yet hold rule set 1 with the terms that judged the quote";
+    // The final block holds no rule set yet.
+    *fake.final_rules.lock().unwrap() = Some(0);
+    poll(&mut checker, &fake, &[5]).await;
+    assert!(fake.sent.lock().unwrap().is_empty(), "nothing signed");
+    assert!(!checker.suspects[0].progress.refused, "and nothing paged");
+    let found = logged(&mut lines, "the watcher's challenge of the false quote is not sent");
+    let [(message, _)] = found.as_slice() else { panic!("one line: {found:?}") };
+    assert!(message.contains(unfinal) && message.ends_with("the next poll reads the final block again"), "{message}");
+    // A reorganisation of later blocks leaves rule set 1 at the final block with a tolerance of 50 bps.
+    *fake.final_rules.lock().unwrap() = None;
+    *fake.final_terms.lock().unwrap() = Some((30, 50));
+    poll(&mut checker, &fake, &[]).await;
+    assert!(fake.sent.lock().unwrap().is_empty(), "nothing signed under other terms at the final block");
+    *fake.final_terms.lock().unwrap() = None;
+    poll(&mut checker, &fake, &[]).await;
+    assert_eq!(fake.challenged(), [3], "challenged once the final block holds the terms that judged the quote");
 }

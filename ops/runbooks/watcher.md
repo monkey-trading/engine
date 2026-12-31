@@ -841,6 +841,20 @@ The second check makes a false challenge less likely, but it cannot make a chall
     reject the challenge, so the next poll lets the quote go.
   - The bond has risen above the one the watcher read. The next poll approves the higher bond, if
     the allowance falls short of it, and challenges again.
+- Before it signs a challenge, the watcher also reads the rule set at the chain's final block. That
+  is the block that `custody.evm`'s `withdrawal_finality_tag` names. `PriceVote` checks only the
+  rule set's version. A reorganisation of blocks that are not final could put other terms under
+  that version, and the voters would then judge the quote by those terms.
+- The watcher therefore signs nothing, and raises no alert, until the final block holds the rule
+  set that judged the quote, with the same window and tolerance. It logs this line, and reads the
+  final block again at the next poll:
+
+  ```text
+  the watcher's challenge of the false quote is not sent: the chain's final block does not yet hold rule set
+  ```
+
+- After a new rule set, a challenge therefore waits until the chain finalises the change. That
+  wait uses part of the checkpoint's challenge window.
 - The watcher sends at most one challenge in each poll. It writes each transaction it signs to
   `<data_dir>/nonces.json` before it broadcasts it, and sends nothing more until the chain has used
   that transaction's nonce. No two of its transactions therefore share a nonce, and no checkpoint is

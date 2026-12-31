@@ -206,5 +206,7 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # [quotes.challenger]
 # A file that holds the challenger's private key in hex. Fund the account with ether for gas and USDC for the price
 # bond. The account must be apart from every other account that the watcher and the voter send from. The watcher
-# rejects a key that another of its sections uses, and the voter rejects the challenger's account.
+# rejects a key that another of its sections uses, and the voter rejects the challenger's account. Before it signs a
+# challenge, the watcher waits until the block that `withdrawal_finality_tag` names holds the rule set that judged the
+# quote.
 # key_file = "data/quote-challenger.key"

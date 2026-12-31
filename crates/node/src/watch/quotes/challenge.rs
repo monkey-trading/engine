@@ -18,9 +18,16 @@
 //! - the checkpoint is past its challenge window, so the vote would reject the challenge;
 //! - the bond is above the one read.
 //!
-//! A lower bond passes. An estimate that rejects the challenge is not paged when the latest block explains the
-//! rejection. Under a new rule set, the next poll judges the quote again. Under a higher bond, the next poll approves
-//! that bond where the allowance falls short, and challenges again (`Unheld::next_poll`).
+//! A lower bond passes.
+//!
+//! Before it signs a challenge, the watcher also reads the rule set at the chain's final block (`final_terms`). The vote
+//! checks a rule set by its version alone. A reorganisation of blocks that are not final could put other terms under
+//! the version that the challenge names. The watcher therefore waits, signing nothing and paging nothing, until the
+//! final block holds that version with the terms that judged the quote.
+//!
+//! An estimate that rejects the challenge is not paged when the latest block explains the rejection. Under a new rule
+//! set, the next poll judges the quote again. Under a higher bond, the next poll approves that bond where the allowance
+//! falls short, and challenges again (`Unheld::next_poll`).
 //!
 //! # Sending
 //!
@@ -146,6 +153,9 @@ pub(crate) enum Unheld {
     Checkpoint { seq: u64 },
     /// The checkpoint at `seq` is past its challenge window by the latest block's time.
     Settled { seq: u64 },
+    /// The chain's final block does not yet hold rule set `version`, the one that judged the quote, with the same
+    /// window and tolerance.
+    Unfinal { version: u64 },
     /// The price bond is `bond`, which is above `max_bond`, the most that the challenge pays.
     Bond { bond: U256, max_bond: U256 },
 }
@@ -159,6 +169,7 @@ impl Unheld {
             }
             Self::Checkpoint { .. } => "the next poll finds the checkpoint over the quote again",
             Self::Settled { .. } => "the next poll lets the quote go",
+            Self::Unfinal { .. } => "the next poll reads the final block again",
             Self::Bond { .. } => {
                 "the next poll approves the higher bond where the allowance falls short, and challenges again"
             }
@@ -177,6 +188,12 @@ impl std::fmt::Display for Unheld {
             }
             Self::Checkpoint { seq } => write!(f, "the store's checkpoint at {seq} is no longer the one agreed"),
             Self::Settled { seq } => write!(f, "the checkpoint at {seq} is past its challenge window"),
+            Self::Unfinal { version } => {
+                write!(
+                    f,
+                    "the chain's final block does not yet hold rule set {version} with the terms that judged the quote"
+                )
+            }
             Self::Bond { bond, max_bond } => {
                 write!(f, "the price bond is {bond}, above the {max_bond} the challenge pays")
             }
@@ -380,6 +397,11 @@ pub(crate) async fn challenger_of(
 
 /// Prepares the challenge of `suspect`'s quote in the checkpoint `checkpoint` from `account`.
 ///
+/// It first reads the rule set at the chain's final block (`final_terms`). The vote checks a rule set by its version
+/// alone, and a reorganisation of blocks that are not final can put other terms under a version. Until the final block
+/// holds the rule set that judged the quote, with the same window and tolerance, it gives `Prepared::Changed` and signs
+/// nothing.
+///
 /// When the allowance falls short, it first approves the bond to `vote`. The approval goes at the nonce voted at the
 /// agreed block `at`, plus the calls that `sent` counts as gone out since. `sent` then counts the approval, landed or
 /// not. `keeper` stores the approval before it is sent.
@@ -402,6 +424,9 @@ pub(crate) async fn prepare(
     (checkpoint, suspect): (CheckpointId, &Suspect),
 ) -> anyhow::Result<Prepared> {
     let rules = suspect.rules_version;
+    if !final_terms(chain, vote, suspect).await? {
+        return Ok(Prepared::Changed(Unheld::Unfinal { version: rules }));
+    }
     let escrow = view(chain, at, vote, escrowCall {}).await?;
     let usdc = view(chain, at, vote, usdcCall {}).await?;
     let bond = view(chain, at, escrow, bondOfCall { kind: PRICE }).await?;
@@ -476,6 +501,20 @@ pub(crate) async fn still_holds(
         return Ok(Some(Unheld::Bond { bond, max_bond }));
     }
     Ok(None)
+}
+
+/// Returns whether the chain's final block holds the rule set that judged `suspect`'s quote, with the same window and
+/// tolerance. Returns false while the chain has no final block, and while the final block holds only older rule sets.
+/// Error cases:
+/// - A read fails.
+async fn final_terms(chain: &impl VoteChain, vote: Address, suspect: &Suspect) -> anyhow::Result<bool> {
+    let Some(at) = chain.finalized().await? else { return Ok(false) };
+    let judged = suspect.rules_version;
+    if view(chain, at, vote, rulesVersionCall {}).await? < U256::from(judged) {
+        return Ok(false);
+    }
+    let terms = view(chain, at, vote, rulesOfCall { version: U256::from(judged) }).await?;
+    Ok(suspect.same_terms(&Rules { version: judged, window_secs: terms.window, tolerance_bps: terms.toleranceBps }))
 }
 
 /// Returns the most that the stored challenge `sent` pays as its bond, as its call names it. Returns `None` for a
