@@ -41,7 +41,7 @@ pub(super) fn checkpoints(dir: &std::path::Path) -> Vec<(u64, B256)> {
 }
 
 /// The JSON lines of the log in `dir` after the command at `after`.
-fn lines_after(dir: &std::path::Path, after: u64) -> Vec<u8> {
+pub(super) fn lines_after(dir: &std::path::Path, after: u64) -> Vec<u8> {
     let mut previous = None;
     let mut bytes = Vec::new();
     for entry in log_entries(dir) {

@@ -214,12 +214,12 @@ impl<C: WatchChain> Watcher<'_, C> {
                         open.insert(Open::Unauthenticated(what, first, last));
                     }
                     // A posting in a block not yet final may be replaced by one with the same seq and root and other
-                    // fields, so its match stays provisional. Its record is let go, so it is judged again only on a
-                    // record read later. It waits its turn in the queue for that read, so the provisional postings
-                    // never hold back the first read of a newer posting, however many of them wait.
-                    (Verdict::Matches, _)
-                        if !blocks.get(posting).is_some_and(|block| final_through(observed, *block)) =>
-                    {
+                    // fields, so its match stays provisional. The same holds for a record read before the block was
+                    // final and kept while the judge waited for the replica. That record may belong to a posting that
+                    // has since been replaced. The record is let go, so the posting is judged again only on a record
+                    // read later. It waits its turn in the queue for that read, so the provisional postings never
+                    // hold back the first read of a newer posting, however many of them wait.
+                    (Verdict::Matches, _) if !read_final(&blocks, &self.stored_final, posting, observed) => {
                         self.stored.remove(posting);
                         read_again(&mut self.reread, *posting);
                     }
@@ -424,6 +424,21 @@ impl<C: WatchChain> Watcher<'_, C> {
 /// Whether `block` is final at the poll that read `observed`.
 fn final_through(observed: &Observed, block: u64) -> bool {
     observed.finalized.is_some_and(|finalized| block <= finalized.number)
+}
+
+/// Returns whether the judge may keep a match of `posting` on the record that it holds, at the poll that read
+/// `observed`. The posting's block must be final at this poll. The record must also have been read at a poll whose
+/// finalized block already included the posting's block, as `stored_final` notes. Returns false for a posting whose
+/// block the walk has not read.
+fn read_final(
+    blocks: &BTreeMap<(u64, B256), u64>,
+    stored_final: &BTreeMap<(u64, B256), u64>,
+    posting: &(u64, B256),
+    observed: &Observed,
+) -> bool {
+    blocks.get(posting).is_some_and(|block| {
+        final_through(observed, *block) && stored_final.get(posting).is_some_and(|read_at| block <= read_at)
+    })
 }
 
 /// Where `posting`, judged at the poll that read `observed`, was seen: in the block the walk read it in, or else as

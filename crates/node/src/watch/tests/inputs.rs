@@ -383,3 +383,80 @@ async fn a_posting_held_on_a_record_not_read_final_is_read_again_until_it_is() {
     assert_eq!((watcher.stored[&(seq, root)].stamp, watcher.stored_final.get(&(seq, root))), (2, Some(&20)));
     assert!(!watcher.reread.contains(&(seq, root)), "a record read final is judged on, and read no more");
 }
+
+/// A record read before its posting's block was final, showing that the vault holds no checkpoint at the seq, does not
+/// end the input judgment once the block is final. The posting replacing it is read and judged.
+#[tokio::test]
+async fn a_record_of_no_checkpoint_read_before_its_block_was_final_does_not_end_the_judgment() {
+    skipped_then_replaced("nothing", |_| StoredCheckpoint::absent()).await;
+}
+
+/// A record read before its posting's block was final, holding an inputs digest other than the copy's, does not end
+/// the input judgment once the block is final. The posting replacing it is read and judged.
+#[tokio::test]
+async fn a_record_of_another_digest_read_before_its_block_was_final_does_not_end_the_judgment() {
+    skipped_then_replaced("digest", |record| StoredCheckpoint { inputs: B256::repeat_byte(0x77), ..record }).await;
+}
+
+/// Runs a posting that the input judgment skips on a record read before the posting's block was final, then replaced.
+///
+/// The posting's root is one the copy does not hold, so the root's verdict keeps the record and nothing else asks for
+/// it again. The first record, which `skipped` makes from the replacement's, is read while block 5 is not final. A
+/// reorganisation then replaces the posting with one at the same seq and root that holds the copy's inputs digest and a
+/// timestamp a second past the allowed lag. The block becomes final, and the input judgment runs once before the record
+/// is read again. The judgment must then read the replacement and find it stale.
+async fn skipped_then_replaced(name: &str, skipped: impl Fn(StoredCheckpoint) -> StoredCheckpoint) {
+    let operator = scratch_dir(&format!("watch-inputs-skipped-{name}-operator"));
+    let dir = scratch_dir(&format!("watch-inputs-skipped-{name}-data"));
+    ticks(&operator, 24).await;
+    let (seq, _) = checkpoints(&operator)[0];
+    let digest = open(&operator).replica().inputs_at(seq).expect("the digest at the checkpoint entry");
+    let root = B256::repeat_byte(0x55);
+    let emitted = 6_000;
+    // The vault's contract counts one event, emitted at that time.
+    let shown = Shown { count: 1, times: [(1, emitted)].into(), ..Shown::default() };
+    let replacement = StoredCheckpoint {
+        root,
+        inputs: digest,
+        signer: Address::from(signer().0),
+        epoch: 1,
+        stamp: (emitted + LAG + 1) * 1_000 + 999,
+        ..StoredCheckpoint::absent()
+    };
+    let mut observed = Observed {
+        at: block(20),
+        time: 0,
+        signer: signer(),
+        epoch: 1,
+        latest: None,
+        head: None,
+        finalized: Some(block(4)),
+    };
+    let cfg = config(&dir);
+    let (_guard, _alerts, _resolved) = capture_alerts_and_resolutions();
+    let scripted = Scripted { observed, verdict: None, asked: Default::default(), events: vec![posted(seq, root, 5)] };
+    let mut watcher =
+        watcher(&cfg, &operator, Counting { inner: scripted, stored: BTreeMap::new(), shown: Some(shown) }, 0);
+    let deployment = (DOMAIN.chain_id, Address::from(DOMAIN.vault.0));
+    watcher.inputs = Some(Inputs::open(&cfg.data_dir, deployment, INPUT_PROOF, LAG).unwrap());
+    let faults = |watcher: &crate::watch::Watcher<'_, Counting>| watcher.inputs.as_ref().unwrap().faults();
+
+    // Block 5 is not final at 4, and the record read then is skipped.
+    watcher.chain.stored.insert(seq, skipped(replacement.clone()));
+    poll(&mut watcher, &observed).await;
+    assert_eq!(watcher.stored_final.get(&(seq, root)), Some(&4), "read at a poll whose finalized block is 4");
+    assert!(faults(&watcher).is_empty());
+
+    // A reorganisation replaces the posting, and block 5 becomes final. A judgment before the record is read again,
+    // such as one at a poll whose read of it failed, sees only the record read while the block was not final, which
+    // must not end the judgment.
+    watcher.chain.stored.insert(seq, replacement);
+    observed.finalized = Some(block(20));
+    watcher.judge_inputs(&observed).await.unwrap();
+    for _ in 0..2 {
+        poll(&mut watcher, &observed).await;
+    }
+    let found = faults(&watcher);
+    assert_eq!(found.len(), 1, "the replacement is read and judged: {found:?}");
+    assert_eq!((found[0].kind(), found[0].checkpoint.stamp), (Kind::Stale, (emitted + LAG + 1) * 1_000 + 999));
+}
