@@ -143,6 +143,69 @@ async fn past_the_proof_window_a_session_opened_inside_it_still_proves_and_none_
     assert_eq!(next_at(&Sessions::of(1_000, &[], &[]), true).await, Next::Open);
 }
 
+/// A session opens by the end of the proof window, which the lists' deadline or the opening of proving sets, and not by
+/// any other time.
+#[tokio::test]
+async fn a_session_opens_by_the_proof_windows_end() {
+    use crate::dispute::chain::{Due, Sends, WHENEVER};
+    use crate::dispute::claims::LogClaims;
+    use crate::dispute::contract::{ChallengeState, GameHead, GameState, stage};
+    use crate::dispute::play::{Deployment, Played, Side};
+
+    /// Sends that record the contract and the deadline of each.
+    struct Recorded(std::sync::Mutex<Vec<(Address, Due)>>);
+
+    impl Sends for Recorded {
+        fn sender(&self) -> Address {
+            Address::ZERO
+        }
+
+        async fn send(&self, to: Address, _: Vec<u8>, due: Due) -> anyhow::Result<u64> {
+            self.0.lock().unwrap().push((to, due));
+            Ok(5)
+        }
+
+        async fn logs(&self, _: alloy::rpc::types::Filter) -> anyhow::Result<Vec<alloy::rpc::types::Log>> {
+            Ok(Vec::new())
+        }
+    }
+
+    let deployment = Deployment {
+        chain_id: 31_337,
+        vault: Address::repeat_byte(0x01),
+        game: Address::repeat_byte(0x02),
+        proofs: PROOFS,
+        availability: Address::repeat_byte(0x04),
+        move_time: 600,
+        proof_window: 3_600,
+        session_time: SESSION_TIME,
+    };
+    let claims = LogClaims::new(std::path::Path::new("/nonexistent"));
+    let prover = super::Prover::stand_in(k256::ecdsa::SigningKey::from_slice(&[0x5b; 32]).unwrap());
+    let side = Side { deployment, claims: &claims, prover: Some(&prover), publishes: false };
+    let challenge = ChallengeState::default();
+    // Proving opened at 10,000 whatever the lists' deadline was, so the window ends 3,600 s on. The statement is the one
+    // kept for the game, so none is computed.
+    let proving = GameState {
+        head: GameHead { stage: stage::PROVING, provingFrom: 10_000, due: 1, ..Default::default() },
+        ..Default::default()
+    };
+    // Still at its lists, the window opens at the lists' deadline.
+    let lists =
+        GameState { head: GameHead { stage: stage::LISTS, due: 20_000, ..Default::default() }, ..Default::default() };
+    for (state, ends) in [(proving, 13_600), (lists, 23_600)] {
+        prover.kept(GAME, super::binding(&state, &challenge), async { Ok(vec![1]) }).await.unwrap();
+        let sends = Recorded(Default::default());
+        let played = prover
+            .prove(&side, (&Sessions::of(1_000, &[], &[]), &sends), GAME, (&state, &challenge), true)
+            .await
+            .unwrap();
+        assert_eq!(played, Played::Moved("open session", 5));
+        assert_eq!(*sends.0.lock().unwrap(), [(PROOFS, ends)], "by the window's end, not at any time");
+        assert_ne!(ends, WHENEVER);
+    }
+}
+
 /// A statement is kept only while everything it binds stands: the same lists with another step bind another statement.
 #[test]
 fn a_statement_is_computed_again_when_its_step_changes_with_the_lists_alone_unchanged() {
