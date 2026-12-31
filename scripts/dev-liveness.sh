@@ -21,7 +21,8 @@
 # of the standby key pair the promotion installed, vouches for its replacement standby key pair with its own signer
 # pair in a registration its candidate sends as written, storing the key's ML-DSA-65 blob, and reissues A's
 # authorization, which pays once while A's reverts, and its log replays across the change of signer. Then the strike
-# leg runs the same until the other member follows the promoted one, proves that the promoted member's key signed two
+# leg runs the same until the other member follows the promoted one, waits for the third member's node to have its
+# standby key vouched for under the promoted epoch beside the first, proves that the promoted member's key signed two
 # histories, and checks that the struck member refuses orders and that the third member, promoted in the strike,
 # starts from its copy cut back to the checkpoint the promotion fixed, with the rollback in its notice and every market
 # in its pre-open window once the first operator, started again as a member, confirms its log, posts its first

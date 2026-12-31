@@ -1,0 +1,80 @@
+# Recovery, replay and handover runs. Each `[[run]]` table records the machine, the scale and the command that produced
+# it. A field the run's record does not give is "not recorded". The figures are copied from each run's printed output,
+# without rounding. A key's suffix gives its unit.
+#
+# The recovery bars are a full replay of 30 days of log in at most 30 minutes, a restart in at most 2 minutes, and a
+# handover switch within 1 second.
+
+[[run]]
+name = "launch-scale"
+machine = "a shared machine under load; specification not recorded"
+accounts = 100000
+commit = "not recorded"
+date = "not recorded; reported on 2026-11-19"
+command = "./scripts/dev-recovery-scale.sh, which runs the ignored engine-node test sequencer::recovery_scale"
+commands_per_day_of_launch_flow = "9.8 million"
+log_per_day_of_launch_flow_gb = 5.7
+commands_in_30_days = "about 246 million"
+# These are projections from the run's replay rate, not measurements.
+projected_30_day_engine_replay_h = "14 to 18"
+projected_30_day_node_recovery_h = "19 to 26"
+restart_from_cache_one_hour_old_s = 216
+capture_holds_sequencer_s = "1.7 to 2.5"
+tail_switch_1_mib_s = 2.5
+tail_switch_64_mib_s = 61
+
+[[run]]
+name = "member-start-ci"
+machine = "GitHub-hosted ubuntu-24.04 runner"
+accounts = 10000
+commit = "not recorded"
+date = "not recorded; reported on 2026-11-20"
+command = "not recorded; the tail-handover cases of the recovery scenario, sequencer::recovery_scale"
+member_start_ms = 7
+tail_switch_64_kib_ms = 90
+tail_switch_1_mib_ms = 479
+
+[[run]]
+name = "replay-in-ranges"
+machine = "a shared development machine with 15 cores and 24 GB, under nice"
+accounts = 10000
+commit = "not recorded"
+date = "not recorded; reported on 2026-11-21"
+command = "not recorded"
+commands_replayed = "624k, an hour of launch flow"
+whole_replay_s = 108
+eight_ranges_on_seven_jobs_s = 33
+
+[[run]]
+name = "replay-in-ranges-default-jobs"
+machine = "a shared development machine with 15 cores and 24 GB, under nice"
+accounts = 10000
+commit = "not recorded"
+date = "not recorded; reported on 2026-11-21"
+command = "cargo test -p engine-node --lib sequencer::recovery_scale::bench::ranges_bench -- --ignored --nocapture"
+commands_replayed = "624k, an hour of launch flow"
+whole_replay_s = 78
+seven_ranges_on_seven_jobs_s = 32
+seven_ranges_peak_memory_gb = 0.9
+custody_scan_s = 0.2
+whole_read_s = 18
+# A projection from these figures, not a measurement. Parallel runs scaled less than linearly at 10,000 accounts, so the
+# record says it could be nearer 40 minutes.
+projected_30_days_100k_accounts_20_cores_64_gb_min = 25
+
+[[run]]
+name = "ci-checks"
+machine = "GitHub-hosted ubuntu-24.04 runner, dev profile (opt-level 2, no LTO)"
+commit = "358ca9cb5a"
+ci_run = "44066299659, and 44061009990 for the daily rotation scenario"
+date = "2026-11-17"
+command = "cargo test -p engine-node --lib --locked sequencer::wait_bench::price_wait_budget -- --ignored --nocapture; ./scripts/dev-daily-rotation.sh; ./scripts/dev-liveness.sh"
+# A price's wait from the sequencer's channel to its timestamp, at 100,000 accounts holding deposits only, under reads,
+# checkpoints and a 10 ms stalled sync, with prices 2 ms apart.
+price_wait_p50_us = "12 to 13"
+price_wait_p99_us = "20 to 21"
+# Each handover's switch under load, and the time from the turn's boundary to the incoming member's first command,
+# which records that it took the turn.
+daily_rotation_switch_s = "0.088 to 0.313"
+daily_rotation_turn_taken_after_boundary_s = "1.1 to 2.3"
+promoted_standby_first_fill_after_promotion_s = 2.8

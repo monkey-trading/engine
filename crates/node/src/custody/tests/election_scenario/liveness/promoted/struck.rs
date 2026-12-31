@@ -1,11 +1,17 @@
-//! The strike leg's end, once the member the liveness promotion named serves and the third member follows it: two
-//! command seals the promoted member's key signs at one seq over different links prove that it signed two histories.
-//! Anyone submits the proof. The vault refuses that epoch's checkpoints inside their window, retires the key, pauses
-//! payments and, in the same transaction, promotes the third member, whose standby key the first epoch vouched for.
-//! The struck member refuses client requests. The third member starts in process from its copy, cut back to the
-//! checkpoint its promotion fixed. The failed first operator's host starts it again as a member, which follows the third
-//! member and confirms its log, as the third member's liveness rule needs before it takes a command: its notice names
-//! the rollback, every market is in its pre-open window and the order it takes waits. Its first checkpoint lands over the fixed one, and its log replays with checkpoints of the first
+//! The strike leg's end, once the member the liveness promotion named serves and the third member follows it.
+//!
+//! The third member's node first has its standby key vouched for again under the promoted epoch. It asks the promoted
+//! member's signer key for the vouch, and sends it to the schedule's check from its liveness caller. The key keeps the
+//! first epoch's vouch beside the new one.
+//!
+//! Two command seals the promoted member's key signs at one seq over different links then prove that it signed two
+//! histories. Anyone submits the proof. The vault refuses that epoch's checkpoints inside their window, retires the
+//! key, pauses payments and, in the same transaction, promotes the third member. That member's standby key still holds
+//! the first epoch's vouch, which no strike marked. The struck member refuses client requests. The third member starts
+//! in process from its copy, cut back to the checkpoint its promotion fixed. The failed first operator's host starts it
+//! again as a member, which follows the third member and confirms its log, as the third member's liveness rule needs
+//! before it takes a command: its notice names the rollback, every market is in its pre-open window and the order it
+//! takes waits. Its first checkpoint lands over the fixed one, and its log replays with checkpoints of the first
 //! epoch's key and its own alone, the struck epoch's past the fixed checkpoint cut.
 
 use std::collections::BTreeSet;
@@ -31,7 +37,13 @@ use crate::tee::EnclaveKey;
 
 alloy::sol! {
     function checkpointSignerAt(uint64 seq) external view returns (address);
+    function standbyCheck() external view returns (address);
+    function vouchesOf(address key) external view returns (bool root, uint64[] memory epochs);
 }
+
+/// How long the third member's node may take to have its standby key vouched for under the promoted epoch: a stint of
+/// its following, a vouch from the promoted member, and the transaction.
+const REVOUCH_BUDGET: Duration = Duration::from_secs(180);
 
 /// How long the third member may take from the strike to its first order: its start from its copy, and the first
 /// operator's start as a member, which follows it and confirms its log.
@@ -48,9 +60,9 @@ const READS_OF_THE_STRIKE: [&str; 2] = [
     "the vault names another key than this enclave's: ending this run",
 ];
 
-/// Strikes signer epoch `epoch`, whose key the member `seats[p]` holds since the liveness promotion, on `chain` with the
-/// stand-ins `services`, and checks the third member's start past the strike, `trader` ordering through it; `first` is
-/// the first epoch's key, A's.
+/// Strikes signer epoch `epoch`, whose key the member `seats[p]` holds since the liveness promotion, on `chain` with
+/// the stand-ins `services`, and checks the third member's start past the strike, `trader` ordering through it; `first`
+/// is the first epoch's key, A's.
 /// Error cases:
 /// - the strike promotes no member or another, the struck member keeps taking orders, or the third member's start,
 ///   rollback, first checkpoint or replay is not as the module docs say
@@ -64,6 +76,15 @@ pub(super) async fn strike_and_resume(
     let vault = chain.vault;
     let q = (1..seats.len()).find(|index| *index != p).context("a third member")?;
     let (struck, next) = (seats[p].name, seats[q].name);
+    let check = chain.view(chain.schedule.context("the schedule")?, standbyCheckCall {}).await;
+    let key = Address::from(seats[q].standby.0);
+    let kept = until("the third member's re-vouch", REVOUCH_BUDGET, seats, async || {
+        let kept = chain.view(check, vouchesOfCall { key }).await;
+        kept.epochs.contains(&epoch).then_some(kept.epochs)
+    })
+    .await?;
+    ensure!(kept.contains(&1), "{next}'s key keeps the first epoch's vouch beside epoch {epoch}'s: {kept:?}");
+    println!("PASS: {next}'s node had its standby key vouched for under epoch {epoch}, which keeps epochs {kept:?}");
     let seq = chain.view(vault, latestSeqCall {}).await + 1;
     let a = forged_seal(chain, &seats[p].standby_signing, (seq, epoch), B256::repeat_byte(0xa1));
     let b = forged_seal(chain, &seats[p].standby_signing, (seq, epoch), B256::repeat_byte(0xa2));

@@ -1,6 +1,6 @@
-//! The provider backfill: the venue's candles wire shape, window paging, source mapping, the
-//! endpoint's request against a loopback stand-in, and the live-sample service a slow page
-//! cannot stall.
+//! These tests check the provider backfill. They cover the venue's candles wire shape, window paging, source mapping
+//! and the endpoint's request against a loopback stand-in. They also check that a slow page cannot stall the
+//! live-sample service.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -15,7 +15,7 @@ use crate::history::marks::store::Store;
 use crate::history::marks::{Report, Resolution, Retentions};
 use crate::test_support::scratch_dir;
 
-/// The venue's row order: time, low, high, open, close, volume.
+/// Two wire rows, with columns in the venue's order: time, low, high, open, close, volume.
 const ROWS: &str = r#"[
     [1792489800, "2370.1", "2380.5", "2375.2", "2378.9", "12.5"],
     [1792489740, 2368.2, 2376.4, 2371.0, 2375.2, 10.1]
@@ -68,18 +68,18 @@ fn malformed_rows_are_refused_not_guessed() {
 #[test]
 fn windows_page_backwards_without_overlap() {
     let now = 1_792_489_800_000;
-    // A depth of ten minutes at one-minute granularity: 300 candles a page, so one page covers
-    // it, ending at now and starting at the oldest bucket.
+    // A page holds 300 candles, so one page covers a depth of ten minutes at one-minute granularity. The page ends at
+    // `now` and starts at the oldest bucket.
     let one_page = windows(now, 10 * 60_000, 60_000);
     assert_eq!(one_page, [(now - 10 * 60_000, now)], "the page starts at the oldest bucket");
-    // Five hundred buckets needs two pages: the second ends one bucket before the first's oldest,
-    // and starts at the depth's oldest bucket, which clamps it.
+    // Five hundred buckets need two pages. The second page ends one bucket before the first page's oldest bucket, and
+    // the depth's oldest bucket clamps where it starts.
     let two_pages = windows(now, 500 * 60_000, 60_000);
     assert_eq!(two_pages.len(), 2);
     assert_eq!(two_pages[0], (now - 299 * 60_000, now));
     assert_eq!(two_pages[1], (now - 500 * 60_000, now - 300 * 60_000));
-    // The pages step backwards without overlap: the second page's end sits one bucket before the
-    // first page's start, and no page starts before the depth's oldest bucket.
+    // The pages step backwards without overlap. The second page's end sits one bucket before the first page's start,
+    // and no page starts before the depth's oldest bucket.
     assert_eq!(two_pages[1].1, two_pages[0].0 - 60_000);
     assert!(two_pages.iter().all(|&(start, _)| start >= now - 500 * 60_000));
 }
@@ -109,7 +109,7 @@ fn coinbase_only() -> BackfillSection {
     }
 }
 
-/// Feeds over two venues, one with a candles adapter and one without.
+/// Returns feeds over two venues, one with a candles adapter and one without.
 fn venue_feeds() -> FeedsSection {
     FeedsSection {
         provider: FeedProvider::Venues,
@@ -174,7 +174,7 @@ async fn fetch_asks_the_stand_in_and_parses_its_rows() {
     assert_eq!(rows[0].close, fixed("2378.9"));
 }
 
-/// The venue refuses a request without a User-Agent (HTTP 400), so every fetch sends one.
+/// The venue rejects a request without a User-Agent with HTTP 400, so every fetch sends one.
 #[tokio::test]
 async fn fetch_sends_a_user_agent() {
     let app = axum::Router::new().route(
@@ -197,9 +197,9 @@ fn fixed(text: &str) -> Fixed {
     text.parse().unwrap()
 }
 
-/// One slow page fetch — a body that stalls between chunks for longer than the caller's service
-/// interval — cannot stall the caller's own deadline: `between` runs on chunk progress and on
-/// the interval while the body trickles.
+/// One slow page fetch cannot stall the caller's own deadline, even when its body stalls between chunks for longer
+/// than the caller's service interval. While the body arrives slowly, `between` runs on chunk progress and on the
+/// interval.
 #[tokio::test]
 async fn fetch_with_services_the_caller_while_the_body_trickles() {
     let app = axum::Router::new().route(
@@ -237,8 +237,7 @@ async fn fetch_with_services_the_caller_while_the_body_trickles() {
     assert!(services >= 8, "serviced {services} times across a 400ms stall at a 25ms interval, not only per chunk");
 }
 
-/// The shared service flushes at the one-second deadline and holds before it, exactly the run
-/// loop's guarantee, so a backfill keeps it without duplicating the predicate.
+/// The service flushes at the one-second deadline and holds the buffer before it.
 #[tokio::test]
 async fn service_live_holds_the_flush_deadline() {
     let dir = scratch_dir("backfill-service-live");
@@ -259,7 +258,7 @@ async fn service_live_holds_the_flush_deadline() {
     assert_eq!(live.buffered.len(), 1, "before the deadline the buffer holds the sample");
 }
 
-/// A write the cache rejects is marked as the cache's own, so the run loop stops the node rather than
+/// A write that the cache rejects is marked as the cache's own. The run loop therefore stops the node rather than
 /// retry a backfill under a run key whose aborted rows the host may have read.
 #[tokio::test]
 async fn a_cache_write_failure_in_the_shared_service_is_marked_as_the_caches_own() {
@@ -273,8 +272,8 @@ async fn a_cache_write_failure_in_the_shared_service_is_marked_as_the_caches_own
     assert!(err.downcast_ref::<StoreFault>().is_some(), "{err:#}");
 }
 
-/// A seed the cache rejects comes back from `seed_market` marked as the cache's own, which the run
-/// loop turns into a stopped task.
+/// A seed that the cache rejects comes back from `seed_market` marked as the cache's own, and the run loop turns it
+/// into a stopped task.
 #[tokio::test]
 async fn a_rejected_seed_is_marked_as_the_caches_own() {
     let app = axum::Router::new()
@@ -305,8 +304,8 @@ async fn a_rejected_seed_is_marked_as_the_caches_own() {
     assert!(err.downcast_ref::<StoreFault>().is_some(), "{err:#}");
 }
 
-/// End to end over `seed_market`: a queued live mark reaches the cache across a backfill's
-/// slow pages, with the deadline already due, as a quiet market's newest mark must.
+/// Runs end to end over `seed_market`. A queued live mark reaches the cache across a backfill's slow pages, with the
+/// flush deadline already due. A quiet market's newest mark must reach the cache in the same way.
 #[tokio::test]
 async fn seed_market_services_live_marks_across_its_pages() {
     let app = axum::Router::new().route(

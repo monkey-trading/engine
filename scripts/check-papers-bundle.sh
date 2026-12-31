@@ -15,7 +15,9 @@
 # A file that the lock lists but the build did not read passes, because papers that load fewer packages read fewer
 # files.
 #
-# With `--write`, the script makes the same digest checks and then writes the lock from the files, sorted by name.
+# With `--write`, the script makes the same checks, except that a file missing from the lock passes. It then writes the
+# lock from the files, sorted by name. A file whose SHA-256 differs from the lock's still fails with status 2. The
+# script then leaves the lock as it is, so a new lock never takes in altered content for a pinned file.
 #
 # Needs bash, comm, sort and sha256sum or shasum.
 #
@@ -49,15 +51,15 @@ fi
 
 # Each file read from the bundle, with its SHA-256, in the form that sha256sum writes, sorted by name.
 read_files="$(cd "$data/$digest" && sha256 -- * | LC_ALL=C sort -k2)"
-if $write; then
-  printf '%s\n' "$read_files" > "$lock"
-  echo "check-papers-bundle: wrote $lock with $(wc -l < "$lock" | tr -d ' ') files"
-  exit 0
+# `pinned` is the lock that the read files are compared with. When `--write` creates the lock, it compares them with an
+# empty one.
+pinned="$lock"
+if $write && [[ ! -e "$lock" ]]; then
+  pinned=/dev/null
 fi
 # The read files whose hash and name do not appear together in the lock. Each one is either altered or unlisted.
-unlocked="$(LC_ALL=C comm -23 <(printf '%s\n' "$read_files" | LC_ALL=C sort) <(LC_ALL=C sort "$lock"))"
-[[ -n "$unlocked" ]] || exit 0
-locked_names="$(cut -d' ' -f3- "$lock" | LC_ALL=C sort)"
+unlocked="$(LC_ALL=C comm -23 <(printf '%s\n' "$read_files" | LC_ALL=C sort) <(LC_ALL=C sort "$pinned"))"
+locked_names="$(cut -d' ' -f3- "$pinned" | LC_ALL=C sort)"
 altered="$(cut -d' ' -f3- <<<"$unlocked" | LC_ALL=C sort | LC_ALL=C comm -12 - <(printf '%s\n' "$locked_names"))"
 unlisted="$(cut -d' ' -f3- <<<"$unlocked" | LC_ALL=C sort | LC_ALL=C comm -23 - <(printf '%s\n' "$locked_names"))"
 if [[ -n "$altered" ]]; then
@@ -67,6 +69,12 @@ if [[ -n "$altered" ]]; then
     "so do not rewrite the lock" >&2
   exit 2
 fi
+if $write; then
+  printf '%s\n' "$read_files" > "$lock"
+  echo "check-papers-bundle: wrote $lock with $(wc -l < "$lock" | tr -d ' ') files"
+  exit 0
+fi
+[[ -n "$unlisted" ]] || exit 0
 echo "check-papers-bundle: these bundle files are missing from $lock:" >&2
 printf '%s\n' "$unlisted" >&2
 exit 1

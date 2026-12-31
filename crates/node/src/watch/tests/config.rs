@@ -53,9 +53,11 @@ fn a_config_that_cannot_page_or_cannot_follow_is_refused() {
 }
 
 #[test]
-fn the_operators_ml_dsa_key_is_required() {
-    let unnamed = refusal("\npq_key_id = ", "\n# pq_key_id = ");
-    assert!(unnamed.contains("missing field `pq_key_id`"), "refused as {unnamed}");
+fn the_operators_ml_dsa_key_id_may_be_left_to_the_vault() {
+    let (path, text) = edited("\npq_key_id = ", "\n# pq_key_id = ");
+    std::fs::write(&path, text).unwrap();
+    let cfg = WatchConfig::load(&path, true).expect("a config without the key id loads");
+    assert_eq!(cfg.follow.pq_key_id, None, "the watcher reads the id from the vault");
 }
 
 #[test]

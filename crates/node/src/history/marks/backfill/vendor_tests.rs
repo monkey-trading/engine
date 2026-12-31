@@ -1,5 +1,5 @@
-//! Massive's and Alpaca's bars against loopback stand-ins: the key each request carries, paging, the
-//! roll-adjusted futures history, the market's trading hours, provenance in the cache, and a plan's rate limit.
+//! These tests run Massive's and Alpaca's bars against loopback stand-ins. They cover the key that each request
+//! carries, paging, the market's trading hours, and a plan's rate limit.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -20,7 +20,7 @@ use crate::history::marks::store::Store;
 use crate::history::marks::{Resolution, Retentions};
 use crate::test_support::scratch_dir;
 
-/// The engine's time in the stand-ins' data: a Thursday at 17:20 UTC, on no hour boundary.
+/// The engine's time in the stand-ins' data, a Thursday at 17:20 UTC, which is on no hour boundary.
 pub(super) const NOW: i64 = 1_797_528_000_000;
 pub(super) const MINUTE: i64 = 60_000;
 pub(super) const HOUR: i64 = 3_600_000;
@@ -30,7 +30,7 @@ pub(super) fn fixed(text: &str) -> Fixed {
     text.parse().unwrap()
 }
 
-/// The requests a stand-in saw: path, query and headers.
+/// The requests that a stand-in saw, each with its path, query and headers.
 pub(super) type Seen = Arc<Mutex<Vec<(String, BTreeMap<String, String>, HeaderMap)>>>;
 
 pub(super) async fn serve(app: axum::Router) -> String {
@@ -40,7 +40,8 @@ pub(super) async fn serve(app: axum::Router) -> String {
     format!("http://{addr}")
 }
 
-/// A vendor section: ten minutes of 1m, three hours of 1h and two days of 1d, at a rate that never waits.
+/// Returns a vendor section with ten minutes of 1m, three hours of 1h and two days of 1d. Its rate is 60,000 requests a
+/// minute, which keeps the starts of two requests at least 1 millisecond apart.
 pub(super) fn vendor(base_url: &str) -> VendorBackfill {
     VendorBackfill {
         base_url: base_url.to_owned(),
@@ -74,7 +75,7 @@ pub(super) fn source(venue: Venue, symbol: &str, kind: Kind) -> Source {
     Source { venue, symbol: symbol.to_owned(), kind }
 }
 
-/// Bucket starts of `step` from `from` through `to`.
+/// Returns the bucket starts of width `step`, from the start of the bucket that holds `from` through `to`.
 pub(super) fn buckets(from: i64, to: i64, step: i64) -> impl Iterator<Item = i64> {
     let first = from - from.rem_euclid(step);
     (0..).map(move |n| first + n * step).take_while(move |t| *t <= to)
@@ -88,8 +89,9 @@ pub(super) fn step_of(span: &str) -> i64 {
     }
 }
 
-/// Massive's custom bars: every bucket in the window at `price(t)`, a second page named by `next_url` when the
-/// request is the first of a minute series.
+/// Returns a router that answers Massive's custom bars, with every bucket in the window at the prices that the `bar`
+/// closure gives. When the request is the first of a minute series, the answer gives a second page's address in
+/// `next_url`.
 pub(super) fn aggs(seen: Seen, base: Arc<Mutex<String>>) -> axum::Router {
     let handler = |State((seen, base)): State<(Seen, Arc<Mutex<String>>)>,
                    Path(p): Path<Vec<String>>,
@@ -116,8 +118,8 @@ pub(super) fn aggs(seen: Seen, base: Arc<Mutex<String>>) -> axum::Router {
         .with_state((seen, base))
 }
 
-/// A forex pair's bars are asked for under the Massive key as a bearer token, as `C:EURUSD`, and the second page
-/// of a series, named by `next_url`, is followed.
+/// A forex pair's bars are requested as `C:EURUSD`, under the Massive key as a bearer token. The client follows the
+/// second page of a series, whose address `next_url` gives.
 #[tokio::test]
 async fn massive_forex_bars_page_under_the_connections_key() {
     let (seen, base) = (Seen::default(), Arc::new(Mutex::new(String::new())));
@@ -185,7 +187,7 @@ async fn a_next_url_off_the_vendors_origin_is_refused() {
     assert!(format!("{err:#}").contains("not on the vendor's origin"), "{err:#}");
 }
 
-/// A plan's 429 fails the market with the limit named, leaving the cache untouched.
+/// A plan's 429 fails the market with an error that states the limit, and leaves the cache untouched.
 #[tokio::test]
 async fn a_rate_limited_vendor_fails_the_fetch_and_seeds_nothing() {
     let app = axum::Router::new().route(
@@ -205,8 +207,8 @@ async fn a_rate_limited_vendor_fails_the_fetch_and_seeds_nothing() {
     assert!(page.entries.is_empty());
 }
 
-/// A provider with nothing to give for a series fails the market, so its marker is not written and the
-/// market is tried again.
+/// An answer with no bars for the deepest series of an empty cache's fetch fails the market. The run loop therefore
+/// writes no marker for the market, and tries it again.
 #[tokio::test]
 async fn an_answer_with_no_bars_fails_the_market() {
     let app = axum::Router::new().route(
@@ -228,7 +230,8 @@ async fn an_answer_with_no_bars_fails_the_market() {
     assert!(format!("{err:#}").contains("returned no bars"), "{err:#}");
 }
 
-/// The requests wait out the plan's rate: nine paged requests at 600 a minute take at least their paces.
+/// The requests wait out the plan's rate. At 600 a minute, the starts of two requests are at least 100 ms apart. The
+/// fetch makes at least four requests, so it takes at least 100 ms for each request after the first.
 #[tokio::test]
 async fn requests_are_paced_to_the_plans_rate() {
     let (seen, base) = (Seen::default(), Arc::new(Mutex::new(String::new())));
@@ -251,7 +254,7 @@ async fn requests_are_paced_to_the_plans_rate() {
     );
 }
 
-/// A response that is slow to start does not stall the marks task: it is serviced while the request waits.
+/// A response that is slow to start does not stall the marks task, which is serviced while the request waits.
 #[tokio::test]
 async fn the_live_queue_is_serviced_while_a_vendor_request_is_outstanding() {
     let app = axum::Router::new().route(
@@ -277,8 +280,8 @@ async fn the_live_queue_is_serviced_while_a_vendor_request_is_outstanding() {
     assert!(services >= 8, "serviced {services} times across a 400ms wait for headers at a 25ms interval");
 }
 
-/// A body that never finishes fails at the request deadline, and a market fetched after a good page and a
-/// page past the byte bound seeds nothing: the failure leaves the cache as it was and the market to retry.
+/// A response that never starts fails at the request deadline. A market fetched as a good page and then a page past
+/// the byte limit seeds nothing. The failure leaves the cache as it was, and leaves the market to retry.
 #[tokio::test]
 async fn a_stalled_or_oversized_page_fails_the_market_and_seeds_nothing() {
     let base = Arc::new(Mutex::new(String::new()));
@@ -324,15 +327,16 @@ async fn a_stalled_or_oversized_page_fails_the_market_and_seeds_nothing() {
     }
 }
 
-/// A series that falls wholly in a closure is left out, a day of a pair is built from its hours in the market's
-/// hours, and the deepest series alone decides the provider answered.
+/// A series that falls wholly in a closure is left out. A pair's day is built from its hours inside the market's
+/// hours. Only the deepest series decides whether the provider answered.
 #[tokio::test]
 async fn a_closure_leaves_a_shorter_series_empty_and_a_days_out_of_hours_prices_out_of_the_day() {
     let app = axum::Router::new().route(
         "/v2/aggs/ticker/{ticker}/range/{multiplier}/{span}/{from}/{to}",
         get(|Path(p): Path<Vec<String>>| async move {
             let (step, from, to): (i64, i64, i64) = (step_of(&p[2]), p[3].parse().unwrap(), p[4].parse().unwrap());
-            // The market closes at 16:00 UTC, NOW less 80 minutes, and a provider price after it spikes.
+            // The market closes at 16:00 UTC, which is `NOW` less 80 minutes, and a provider price after the close
+            // spikes.
             let bar = |t: i64| json!({"t": t, "o": 100, "h": if t >= NOW - 80 * MINUTE { 999 } else { 101 }, "l": 99, "c": 100});
             Json(json!({"results": buckets(from, to, step).map(bar).collect::<Vec<_>>()}))
         }),
@@ -355,8 +359,8 @@ async fn a_closure_leaves_a_shorter_series_empty_and_a_days_out_of_hours_prices_
     assert_eq!(day.high, fixed("101"), "the spike after the close is not in the day");
 }
 
-/// Alpaca's bars ask for the SIP feed under the key pair's headers, follow `next_page_token`, and build a
-/// share's every series from minute bars.
+/// Alpaca's bars are requested from the SIP feed under the key pair's headers. The client follows
+/// `next_page_token`. The backfill builds every series of a share from minute bars.
 #[tokio::test]
 async fn alpaca_bars_ask_for_sip_under_the_key_pair_and_page() {
     let seen = Seen::default();
@@ -429,7 +433,8 @@ async fn alpaca_bars_ask_for_sip_under_the_key_pair_and_page() {
     );
 }
 
-/// A bar outside the market's trading hours is not history of its index: a share's pre-market minutes are not seeded.
+/// A bar outside the market's trading hours is not history of its index, so a share's pre-market minutes are not
+/// seeded.
 #[tokio::test]
 async fn bars_outside_the_markets_hours_are_not_seeded() {
     let app = axum::Router::new().route(
@@ -451,7 +456,7 @@ async fn bars_outside_the_markets_hours_are_not_seeded() {
     let mut section = vendor(&url);
     section.depth_1m = Duration::from_secs(3 * 3_600);
     let cfg = config(None, Some(section));
-    // NOW is a Thursday at 17:20 UTC; the market is open from 16:00 to 17:00 UTC only.
+    // `NOW` is a Thursday at 17:20 UTC, and the market is open from 16:00 to 17:00 UTC only.
     let hours: Schedule = serde_json::from_value(json!({
         "kind": "weekly", "tz": "UTC", "windows": [{"open": "Thu 16:00", "close": "Thu 17:00"}], "closed_dates": []
     }))

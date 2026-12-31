@@ -269,7 +269,7 @@ kernel only in an SEV-SNP launch. The check passes only when each variant behave
 
 A release has six parts:
 
-- the image, built from a tagged commit of `main`;
+- the image, built from a tagged commit of `main`, with the watcher image that runs its `engine`;
 - the browser verifier, built from the same commit;
 - the replay dispute's guest and the prover image that holds it, built from the same commit;
 - the protocol papers, as PDFs built from the same commit;
@@ -282,6 +282,8 @@ them as a GitHub release. Its files are these:
 | File | Contents |
 | --- | --- |
 | `vmlinuz`, `initramfs.cpio.gz`, `OVMF.fd`, `measurement.json`, `SHA256SUMS` | The production image, as [Build](#build) describes |
+| `engine-watcher.tar`, `engine-watcher.digest` | The watcher image, which runs the image's `engine` as a watcher, as an OCI archive that `scripts/build-watcher-image.sh` builds, and the image's digest ([Run a watcher](../docs/watching.md)) |
+| `engine-watcher.SHA256SUMS` | The SHA-256 of the watcher image's archive and digest |
 | `engine_verify_bg.wasm`, `engine_verify.js`, `engine_verify.d.ts`, `engine_verify_bg.wasm.d.ts`, `package.json` | The browser verifier's npm package, which `scripts/build-wasm-verifier.sh` builds |
 | `engine-verify.SHA256SUMS` | The SHA-256 of the browser verifier's files |
 | `engine-guest`, `engine-guest.program` | The replay dispute's guest, which `scripts/build-guest.sh` builds, and its program hash, which `engine-guest program` prints ([guest/README.md](../guest/README.md)) |
@@ -364,11 +366,11 @@ is not supported.
    that is not on `main`, and a commit without a passing CI run of the kind that step 2 names. If it
    rejected the tag only because that CI run had not finished, wait for the run to pass. Then re-run
    the workflow run that the tag started.
-7. The workflow then builds the production image, the browser verifier, the replay dispute's guest
-   with its prover image, and the protocol papers, twice each, on separate runners. It stops if any
-   pair differs by a byte. It writes the configurations and the manifest, and gives every file a
-   GitHub artifact attestation. It creates a draft release whose notes list the commits since the
-   previous tag.
+7. The workflow then builds the production image with the watcher image, the browser verifier, the
+   replay dispute's guest with its prover image, and the protocol papers. It builds each twice, on
+   separate runners, and stops if any pair differs by a byte. It writes the configurations and the manifest,
+   and gives every file a GitHub artifact attestation. It creates a draft release whose notes list
+   the commits since the previous tag.
 8. Review the draft, and publish it.
 
 CI runs the same dry run on every pull request that changes the release's workflows, or the script
@@ -385,10 +387,10 @@ these differences:
 - The workflow rejects a marker left in a staging configuration's own file in `config/release/`
   (`staging.toml`, `staging-b.toml`, `staging-c.toml`), and ignores the markers in `production.toml`
   and in `config/production-genesis.toml`, which every configuration appends.
-- The release holds the image, `measurement.json`, the browser verifier, the guest with its prover
-  image, the protocol papers and their sums, each with an attestation. It also holds the three
-  staging configurations and `release-staging.toml`. It holds no `production.toml` and no
-  `release.toml`.
+- The release holds the image, `measurement.json`, the watcher image, the browser verifier, the
+  guest with its prover image, the protocol papers and their sums, each with an attestation. It
+  also holds the three staging configurations and `release-staging.toml`. It holds no
+  `production.toml` and no `release.toml`.
 - GitHub marks the draft as a pre-release, so it is never shown as the latest release.
 
 Staging runs a pre-release as it runs a release, and `gh attestation verify` checks its files as
@@ -406,9 +408,10 @@ gh attestation verify vmlinuz --repo monkey-trading/engine --deny-self-hosted-ru
 ```
 
 `<version>` is the release's number, such as `0.1.0`. The same command checks any other file of the
-release. `sha256sum -c SHA256SUMS`, `sha256sum -c engine-verify.SHA256SUMS`,
-`sha256sum -c engine-guest.SHA256SUMS` and `sha256sum -c papers.SHA256SUMS` check the image, the
-browser verifier, the guest with its prover image, and the protocol papers against their sums.
+release. `sha256sum -c SHA256SUMS`, `sha256sum -c engine-watcher.SHA256SUMS`,
+`sha256sum -c engine-verify.SHA256SUMS`, `sha256sum -c engine-guest.SHA256SUMS` and
+`sha256sum -c papers.SHA256SUMS` check the image, the watcher image, the browser verifier, the guest
+with its prover image, and the protocol papers against their sums.
 
 A tag runs its own commit's release workflow, so also check, in a clone, that the tag's commit is on
 `main`:
@@ -431,6 +434,11 @@ diff <dir>/SHA256SUMS SHA256SUMS
 `<dir>` is a new output directory. `diff` prints nothing when the builds match. **If the sums
 differ, reject the release.**
 
+`scripts/build-watcher-image.sh --ref v<version> <dir> <watcher dir>` then builds the watcher image
+from the rebuilt image. The archive it writes, `engine-watcher.tar`, must have the SHA-256 that the
+release's `engine-watcher.SHA256SUMS` gives, and its digest must be the one in
+`engine-watcher.digest`.
+
 A build of the browser verifier from the tag on another x86_64 Linux machine, with
 `scripts/build-wasm-verifier.sh`, must produce `engine-verify.SHA256SUMS`.
 
@@ -444,8 +452,8 @@ checkout of the tag, `scripts/build-prover-image.sh` on that `engine-guest` must
 digest in `engine-prover.digest`.
 
 The `[guest]` table of `release.toml` names the program hash, the guest's SHA-256 and the prover
-image's digest. The timelock records the same program hash for the release in the operator
-registry's `ReleasePrograms` contract.
+image's digest. Its `[watcher]` table names the watcher image's digest. The timelock records the
+same program hash for the release in the operator registry's `ReleasePrograms` contract.
 
 Each configuration's hash in `release.toml` is that of its files at the tag, for example:
 

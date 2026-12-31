@@ -121,6 +121,12 @@ impl Renewal {
             sends: Arc::default(),
             operator_keys: Default::default(),
             clock: Arc::new(crate::clock::SystemClock),
+            // Nor does it send a vouch for the key, which the operator's member side does once it follows.
+            sending: None,
+            revouching: Default::default(),
+            unsent: true,
+            single_epoch: Default::default(),
+            own_next: None,
         };
         let quoting = Quoting { provider: tee.0, processor: tee.1.as_deref(), kds_base: &tee.2 };
         let mut opened = false;

@@ -18,6 +18,7 @@ use sha2::{Digest, Sha256};
 use tokio::time::timeout;
 use tracing::debug;
 
+use crate::archive::retry_rate_limited;
 use crate::daily_snapshots::writer::{publish_staged, sync_dir};
 use crate::daily_snapshots::{
     FORMAT_BYTES, Listed, MANIFEST, MAX_SNAPSHOT_BYTES, SnapshotBucket, earlier_format, offset_named,
@@ -64,14 +65,16 @@ pub(crate) fn canonical(listing: &Listed) -> bool {
     offset_named(&listing.file) == Some(Offset { seq: listing.seq, index: listing.index })
 }
 
-/// `origin`'s daily snapshot manifest.
+/// `origin`'s daily snapshot manifest. After a `429`, the request is sent again, as `retry_rate_limited` describes.
 /// Error cases:
 /// - the fetch fails, takes too long or exceeds the bound, or a line is not a listing
+/// - every send is answered `429`
 pub(crate) async fn manifest(client: &ArchiveClient, origin: &str) -> anyhow::Result<Vec<Listed>> {
     let url = format!("{}/v1/archive/snapshots/{MANIFEST}", origin.trim_end_matches('/'));
     let mut bytes = Vec::new();
     let read = async {
-        let mut response = client.node(origin).get(&url).send().await?.error_for_status()?;
+        let sent = retry_rate_limited(&url, || async { Ok(client.node(origin).get(&url).send().await?) }).await?;
+        let mut response = sent.error_for_status()?;
         while let Some(chunk) = response.chunk().await? {
             ensure!(bytes.len() as u64 + chunk.len() as u64 <= MAX_MANIFEST_BYTES, "{url} exceeds the bound");
             bytes.extend_from_slice(&chunk);
@@ -84,6 +87,15 @@ pub(crate) async fn manifest(client: &ArchiveClient, origin: &str) -> anyhow::Re
         .filter(|line| !line.trim_ascii().is_empty())
         .map(|line| serde_json::from_slice(line).with_context(|| format!("a line of {url} is not a listing")))
         .collect()
+}
+
+/// Sends a GET of a daily snapshot at `url` over `http`, each send within `SNAPSHOT_TIMEOUT`, and returns its answer.
+/// After a `429`, the GET is sent again, as `retry_rate_limited` describes.
+/// Error cases:
+/// - a send fails or times out
+/// - every send is answered `429`
+async fn get(http: &reqwest::Client, url: &str) -> anyhow::Result<reqwest::Response> {
+    retry_rate_limited(url, || async { Ok(http.get(url).timeout(SNAPSHOT_TIMEOUT).send().await?) }).await
 }
 
 /// Marks a fetch stopped at a snapshot's first bytes, which name a format before the one this build writes: it
@@ -114,13 +126,14 @@ pub(crate) struct Takes<'a> {
 /// Fetches `listing`'s snapshot from `origin`, or from the object its `308` names where `takes` allows it, into
 /// `dir` under its name, which must be the one its offset gives, unlisted: staged, its first bytes checked not to name
 /// an earlier format where `takes` says so, and each byte against the listing's length and SHA-256, synced, then
-/// renamed into place. Its path.
+/// renamed into place. Its path. After a `429`, a request is sent again (`get`).
 /// Error cases:
 /// - the listing is under another name than its offset gives, before anything is fetched or written
 /// - its first bytes name an earlier format where `takes` refuses one (`EarlierFormat`), read before the rest is
 ///   fetched
 /// - the listing is over the bound, the fetch fails or takes too long, a redirect is not one `takes` follows, or the
 ///   bytes differ from the listing
+/// - every send of a request is answered `429`
 /// - `dir` cannot be created, or the file cannot be written, synced or renamed
 pub(crate) async fn download(
     client: &ArchiveClient,
@@ -135,7 +148,6 @@ pub(crate) async fn download(
     let url = format!("{}/v1/archive/snapshots/{}", origin.trim_end_matches('/'), listing.file);
     let staged = dir.join(format!("{}.tmp", listing.file));
     let read = async {
-        let get = |http: &reqwest::Client, url: &str| http.get(url).timeout(SNAPSHOT_TIMEOUT).send();
         let mut response = get(client.node(origin), &url).await?;
         let mut from = url.clone();
         if response.status() == StatusCode::PERMANENT_REDIRECT {

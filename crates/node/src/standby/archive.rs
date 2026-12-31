@@ -11,7 +11,7 @@ use tokio::time::timeout;
 use tracing::{info, warn};
 
 use super::{BODY_TIMEOUT, FETCH_TIMEOUT, sha256};
-use crate::archive::{ArchiveOrigins, Segments};
+use crate::archive::{ArchiveOrigins, Segments, retry_rate_limited};
 use crate::log::MANIFEST;
 use crate::log::{Manifest, SegmentInfo};
 
@@ -297,13 +297,18 @@ enum Opened {
     Moved(reqwest::Url),
 }
 
-/// One archive GET of `file` from `origin`, up to its answer's headers.
+/// Sends one archive GET of `file` to `origin`, and returns its answer up to the headers. After a `429`, the GET is
+/// sent again, as `retry_rate_limited` describes.
 /// Error cases:
-/// - the request fails or times out, or the origin answers an error, or a `308` that names no URL
+/// - the request fails or times out
+/// - the origin answers an error, or a `308` that names no URL
+/// - the origin answers `429` to every send
 async fn open(archive: &ArchiveClient, origin: &str, file: &str) -> anyhow::Result<Opened> {
     let url = format!("{}/v1/archive/{file}", origin.trim_end_matches('/'));
-    let response =
-        timeout(FETCH_TIMEOUT, archive.node(origin).get(&url).send()).await.context("archive fetch timed out")??;
+    let response = retry_rate_limited(&url, || async {
+        Ok(timeout(FETCH_TIMEOUT, archive.node(origin).get(&url).send()).await.context("archive fetch timed out")??)
+    })
+    .await?;
     if response.status() == reqwest::StatusCode::PERMANENT_REDIRECT {
         let location = response.headers().get(LOCATION).and_then(|location| location.to_str().ok());
         let location = location.with_context(|| format!("{url} answered 308 with no Location"))?;

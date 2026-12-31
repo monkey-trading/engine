@@ -11,6 +11,7 @@ use reqwest::{Body, Client, RequestBuilder, StatusCode, Url, redirect};
 use rusty_s3::{Bucket, Credentials, S3Action, UrlStyle};
 use sha2::{Digest, Sha256};
 
+use crate::archive::retry_rate_limited;
 use crate::config::{ArchiveSection, SecretValue};
 
 /// How long one request to the bucket may take, its body included.
@@ -182,7 +183,8 @@ impl Store {
     }
 
     /// The length and SHA-256 of the object `key` as the bucket's public origin serves it, read up to `limit` bytes
-    /// within `timeout`, body included, and held a chunk at a time.
+    /// and held a chunk at a time. Each send of the read takes at most `timeout`, body included. After a `429`, the
+    /// read is sent again, and the waits between sends take 2 minutes at most (`retry_rate_limited`).
     /// Error cases:
     /// - the key is not the store's (`owned`), before any request
     /// - as `read_public`, or the read takes longer than `timeout`
@@ -199,13 +201,18 @@ impl Store {
         })
     }
 
-    /// Whether the bucket's public origin serves an object at `key`.
+    /// Whether the bucket's public origin serves an object at `key`. After a `429`, the request is sent again, as
+    /// `retry_rate_limited` describes.
     /// Error cases:
     /// - the key is not the store's (`owned`), before any request
-    /// - the request fails or times out, or the origin answers other than `200` or `404`
+    /// - the request fails or times out
+    /// - the origin answers other than `200` or `404`, or answers `429` to every send
     pub(crate) async fn holds(&self, key: &str) -> anyhow::Result<bool> {
         let url = self.public_object(key)?;
-        let response = self.http.head(url.clone()).send().await.with_context(|| format!("asking for {url}"))?;
+        let response = retry_rate_limited(url.as_str(), || async {
+            self.http.head(url.clone()).send().await.with_context(|| format!("asking for {url}"))
+        })
+        .await?;
         match response.status() {
             StatusCode::OK => Ok(true),
             StatusCode::NOT_FOUND => Ok(false),
@@ -248,10 +255,12 @@ fn plain(name: &str) -> bool {
 }
 
 /// The object at `url`, a key at a bucket's public origin, read over `http` up to `limit` bytes, as every reader of
-/// the archive reads it, its answer's headers within `answered`.
+/// the archive reads it, the headers of each answer within `answered`. After a `429`, the request is sent again, as
+/// `retry_rate_limited` describes.
 /// Error cases:
-/// - the request fails or times out, the headers take longer than `answered`, or the origin answers other than
-///   `200` or `404`
+/// - the request fails or times out, or the headers take longer than `answered`
+/// - the origin answers other than `200` or `404`
+/// - the origin answers `429` to every send
 pub(crate) async fn read_public(http: &Client, url: Url, limit: u64, answered: Duration) -> anyhow::Result<Object> {
     let mut body = Vec::new();
     let read = stream_public(http.get(url.clone()), &url, limit, answered, |chunk| body.extend_from_slice(chunk));
@@ -263,7 +272,8 @@ pub(crate) async fn read_public(http: &Client, url: Url, limit: u64, answered: D
 }
 
 /// Sends `request`, a read of `url` at a bucket's public origin, and hands each chunk of the object to `take`, up to
-/// `limit` bytes, its answer's headers within `answered`.
+/// `limit` bytes, the headers of each answer within `answered`. After a `429`, the request is sent again, as
+/// `retry_rate_limited` describes.
 /// Error cases:
 /// - as `read_public`
 async fn stream_public(
@@ -273,9 +283,14 @@ async fn stream_public(
     answered: Duration,
     mut take: impl FnMut(&[u8]),
 ) -> anyhow::Result<Streamed> {
-    let sent = tokio::time::timeout(answered, request.send()).await;
-    let response = sent.map_err(|_| anyhow::anyhow!("{url} did not answer within {answered:?}"))?;
-    let response = response.with_context(|| format!("reading {url}"))?;
+    let response = retry_rate_limited(url.as_str(), || async {
+        // A read carries no body, so it always clones.
+        let request = request.try_clone().with_context(|| format!("cloning the read of {url}"))?;
+        let sent = tokio::time::timeout(answered, request.send()).await;
+        let response = sent.map_err(|_| anyhow::anyhow!("{url} did not answer within {answered:?}"))?;
+        response.with_context(|| format!("reading {url}"))
+    })
+    .await?;
     match response.status() {
         StatusCode::OK => {}
         StatusCode::NOT_FOUND => return Ok(Streamed::Absent),

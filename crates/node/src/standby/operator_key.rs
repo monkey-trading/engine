@@ -121,6 +121,15 @@ impl OperatorKeys {
         Self { source: Source::Named(id) }
     }
 
+    /// Returns the id that a source from `named` takes the key by, and none for another source.
+    #[cfg(test)]
+    pub(crate) fn named_id(&self) -> Option<B256> {
+        match &self.source {
+            Source::Named(id) => Some(*id),
+            _ => None,
+        }
+    }
+
     /// The key an attestation binds once `checks`, this enclave's provider, CPU models and platform,
     /// pass, held in `keys`, which the member's other key sources share: a rotation-set member's.
     pub(crate) fn attested(checks: PeerChecks, keys: HeldKeys) -> Self {

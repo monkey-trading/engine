@@ -15,6 +15,18 @@ impl Follower {
         Self { keys: Some(keys), ..self }
     }
 
+    /// Takes the followed operator's ML-DSA key from `keys` from the next stint on. A watcher calls it when the
+    /// vault moves to another signer epoch, whose key has another id.
+    pub(crate) fn set_operator_keys(&mut self, keys: OperatorKeys) {
+        self.keys = Some(keys);
+    }
+
+    /// Returns the id that the follower's key source takes the operator's key by, when the source is `named`.
+    #[cfg(test)]
+    pub(crate) fn operator_key_id(&self) -> Option<engine_core::eip712::B256> {
+        self.keys.as_ref().and_then(OperatorKeys::named_id)
+    }
+
     /// The identity `followed`'s frames must be signed by (see `OperatorKeys::signer`), read within
     /// `budget` and before `until`, if any, turns true, as a stint connects.
     /// Error cases:

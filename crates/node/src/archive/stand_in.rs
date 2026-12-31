@@ -1,9 +1,13 @@
 //! A loopback stand-in for the archive's bucket, behind TLS from a test CA: its S3 API takes create-only
 //! uploads whose AWS Signature Version 4 it checks against its own copy of the keys, over the headers the
-//! request carries, and its public origin serves each object at its key. Switches make it answer every
-//! request with `503`, refuse every upload, answer an upload to a key already taken with `409` in place of `412`,
-//! and serve other bytes for an object than the bucket holds. Beside it stands a vault whose finalized and latest
-//! checkpoints a test sets, and whose reads it can fail.
+//! request carries, and its public origin serves each object at its key. Switches make it do these things:
+//! - answer every request with `503`;
+//! - refuse every upload;
+//! - answer an upload to a key already taken with `409` in place of `412`;
+//! - serve other bytes for an object than the bucket holds;
+//! - answer requests for an object with `429`.
+//!
+//! Beside it stands a vault whose finalized and latest checkpoints a test sets, and whose reads it can fail.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -167,6 +171,8 @@ pub(crate) struct Bucket {
     pub served: BTreeMap<String, Vec<u8>>,
     /// Every request answered `503` while set.
     pub down: bool,
+    /// How many of the next requests for an object (`GET` or `HEAD`) are answered `429` with `Retry-After: 0`.
+    pub rate_limited: u64,
     /// Every upload answered `403 AccessDenied`, with a long answer, while set, as a token without write access is.
     pub refuse_uploads: bool,
     /// An upload to a key already taken answered `409 Conflict`, as a concurrent upload may be, while set.
@@ -336,6 +342,10 @@ async fn answer(
                 (true, _) => bucket.tail_read += 1,
                 (false, true) => bucket.asked += 1,
                 (false, false) => bucket.read += 1,
+            }
+            if bucket.rate_limited > 0 {
+                bucket.rate_limited -= 1;
+                return (StatusCode::TOO_MANY_REQUESTS, [(axum::http::header::RETRY_AFTER, "0")]).into_response();
             }
             let held = bucket.objects.get(path);
             match (held, method == Method::HEAD) {

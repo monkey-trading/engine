@@ -1,0 +1,93 @@
+# Latency of single commands on the launch book, the benchmark book of 100,000 accounts that
+# `crates/core/tests/common/launch_book/` builds on the 34 launch markets.
+#
+# Each `[[run]]` table records the machine, the build profile, the commit and the command that produced it. A field the
+# run's record does not give is "not recorded". The figures are copied from each run's printed output, without
+# rounding. A key's suffix gives its unit: `_ms` milliseconds, `_us` microseconds, `_s` seconds and `_mib` mebibytes.
+#
+# On the CI runs, the book held 444,000 positions and 812,000 resting orders. Its accounts sat at volume tiers 0 to 3
+# in shares of 70%, 20%, 8% and 2%. Half the accounts held one market, 30% held 2 to 4, 15% held 5 to 12 and 5% held
+# all 34. The book had no custody receipt per account and no volume book at tier 0, and its rollover case ran with
+# every quote stale, so its rollover, root, encoding and memory figures are slightly low.
+
+[[run]]
+name = "ci-a"
+machine = "GitHub-hosted ubuntu-24.04 runner"
+profile = "dev"
+commit = "636656c5"
+ci_run = 44114314760
+date = "2026-11-17"
+command = "cargo test -p engine-core --test launch_book_benchmark --locked -- --ignored --nocapture --test-threads=1 launch_book_latency"
+btc_usd_price_holders = 72404
+btc_usd_price_p50_ms = 133
+btc_usd_price_p99_ms = 138
+eur_usd_price_p50_ms = 52
+eur_usd_price_p99_ms = 55
+us500_price_p50_ms = 96
+us500_price_p99_ms = 103
+round_of_34_prices_p50_s = 2.30
+signed_open_p50_us = 382
+signed_open_p99_us = 404
+rollover_p50_ms = 262
+rollover_max_of_4_ms = 290
+root_after_rollover_ms = 785
+snapshot_encoding_s = 1.14
+snapshot_size_mib = 284
+memory_book_mib = 590
+memory_node_with_worker_copy_mib = 1212
+
+[[run]]
+name = "ci-b"
+machine = "GitHub-hosted ubuntu-24.04 runner, up to 1.7 times slower than run ci-a"
+profile = "dev"
+commit = "793cfd7e"
+ci_run = 44119410615
+date = "2026-11-17"
+command = "cargo test -p engine-core --test launch_book_benchmark --locked -- --ignored --nocapture --test-threads=1 launch_book_latency"
+btc_usd_price_p50_ms = 204
+btc_usd_price_p99_ms = 214
+eur_usd_price_p50_ms = 80
+eur_usd_price_p99_ms = 87
+us500_price_p50_ms = 143
+us500_price_p99_ms = 151
+round_of_34_prices_p50_s = 3.48
+signed_open_p50_us = 656
+signed_open_p99_us = 692
+rollover_p50_ms = 415
+rollover_max_of_4_ms = 458
+root_after_rollover_ms = 943
+snapshot_encoding_s = 1.79
+
+# The same book on a local machine under other load, before and after the close-out index. The index keys each account
+# by the price range at which it stays above its close-out level, so a price checks only the accounts it may close out.
+[[run]]
+name = "local-before-index"
+machine = "a loaded local machine; specification not recorded"
+profile = "not recorded"
+commit = "not recorded"
+date = "not recorded; reported on 2026-11-17"
+command = "not recorded"
+btc_usd_price_p50_ms = 78
+btc_usd_price_p99_ms = 94
+round_of_34_prices_p50_s = 1.52
+closeout_of_34_market_account_p50_ms = 90
+rollover_p50_ms = 165
+
+[[run]]
+name = "local-after-index"
+machine = "a loaded local machine; specification not recorded"
+profile = "not recorded"
+commit = "not recorded; the branch head the figures were reported with was 66f99856"
+date = "not recorded; reported on 2026-11-17"
+command = "not recorded, except that the walk is the launch_book_price_walk case and the index memory the launch_book_memory test"
+btc_usd_price_p50_us = 16
+btc_usd_price_p99_us = 22
+round_of_34_prices_p50_ms = 0.56
+closeout_of_34_market_account_p50_ms = 0.24
+rollover_p50_ms = 113
+walk_p99_none_near_level_us = 23
+walk_p99_1_percent_near_level_ms = 1.1
+walk_p99_10_percent_near_level_ms = 7.4
+index_build_at_recovery_ms = 150 # about
+index_memory_mib = 136.8
+index_bytes_per_position = 326

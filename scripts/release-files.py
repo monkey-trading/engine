@@ -16,11 +16,15 @@ Every manifest describes the release's replay dispute guest in its [guest] table
 - `prover_image`, the digest of the prover image that holds the guest, as
   `scripts/build-prover-image.sh` printed it.
 
+Every manifest also records the digest of the watcher image as `image` in its [watcher] table. The watcher
+image runs the release's `engine watch`, and `scripts/build-watcher-image.sh` prints its digest.
+
 It rejects:
 - a measurement of an image other than the production variant, or one whose guest features lack
   SNPActive and SecureTSC;
 - a program hash that is not 32 bytes of hex;
-- an image digest that is not `sha256:` followed by 32 bytes of lower-case hex;
+- an image digest, the prover image's or the watcher image's, that is not `sha256:` followed by 32 bytes
+  of lower-case hex;
 - configurations of one vault whose [[tee.cpu_models]] differ, since the members of a deployment
   check each other's quotes;
 - a configuration whose [custody.sub_accounts] pins other runtime code than
@@ -38,7 +42,7 @@ crates/node/tests/release_files.rs runs it and loads what it writes. It needs Py
 tomllib.
 
 Usage: python3 -I scripts/release-files.py [--final] [--staging] [--repo <dir>] --guest <elf> --guest-program <hash>
-    --prover-image <digest> <name> <measurement.json> <out-dir>
+    --prover-image <digest> --watcher-image <digest> <name> <measurement.json> <out-dir>
 """
 
 import argparse
@@ -103,6 +107,7 @@ def main():
     parser.add_argument("--guest", type=Path, required=True, help="the replay dispute guest's ELF")
     parser.add_argument("--guest-program", required=True, help="its program hash, as `engine-guest program` prints it")
     parser.add_argument("--prover-image", required=True, help="the prover image's digest, sha256:<hex>")
+    parser.add_argument("--watcher-image", required=True, help="the watcher image's digest, sha256:<hex>")
     parser.add_argument("name")
     parser.add_argument("measurement", type=Path)
     parser.add_argument("out", type=Path)
@@ -112,13 +117,17 @@ def main():
 
     if not re.fullmatch(r"0x[0-9a-f]{64}", args.guest_program):
         fail(f"the guest's program hash is 32 bytes of lower-case hex after 0x: {args.guest_program!r}")
-    if not re.fullmatch(r"sha256:[0-9a-f]{64}", args.prover_image):
-        fail(f"the prover image's digest is 32 bytes of lower-case hex after sha256: {args.prover_image!r}")
-    guest = (
+    for image, digest in (("prover", args.prover_image), ("watcher", args.watcher_image)):
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+            fail(f"the {image} image's digest is 32 bytes of lower-case hex after sha256: {digest!r}")
+    # The [guest] and [watcher] tables close every manifest.
+    images = (
         "\n[guest]\n"
         f'program = "{args.guest_program}"\n'
         f'elf_sha256 = "0x{hashlib.sha256(args.guest.read_bytes()).hexdigest()}"\n'
         f'prover_image = "{args.prover_image}"\n'
+        "\n[watcher]\n"
+        f'image = "{args.watcher_image}"\n'
     )
 
     measurement = json.loads(args.measurement.read_text())
@@ -185,7 +194,7 @@ def main():
             + "".join("\n" + cpu_model(model) for model in models[first])
             + "\n[config_hashes]\n"
             + "".join(f'"{member}.toml" = "0x{hashes[f"{member}.toml"]}"\n' for member in members)
-            + guest
+            + images
         )
         file = "release.toml" if first == "production" and not args.staging else f"release-{first}.toml"
         (args.out / file).write_text(manifest)

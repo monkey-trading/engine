@@ -8,9 +8,10 @@ import {LivenessTest} from "./LivenessTest.sol";
 
 /// @notice A liveness deployment at the member limit, for the promotion a strike that pauses the vault asks for: every
 /// candidate the registry takes, each with the longest hostname and handover endpoint, in one rotation set with the
-/// named operator; a turn drawn and taken; a liveness promotion onto the vault's second signer epoch; and every member's
-/// key but the one a struck promotion's scan reaches last marked as one the vault once installed, so the scan reads
-/// every member in full before it promotes that one.
+/// named operator; a turn drawn and taken; a liveness promotion onto the vault's second signer epoch; every member's key
+/// keeping `KEPT_VOUCHES` vouches, the last the only one whose epoch no strike marked; and every member's key but the one
+/// a struck promotion's scan reaches last marked as one the vault once installed, so the scan reads every member in full
+/// before it promotes that one.
 abstract contract MemberLimitTest is LivenessTest {
     using stdStorage for StdStorage;
 
@@ -44,6 +45,7 @@ abstract contract MemberLimitTest is LivenessTest {
         schedule.promote();
         assertEq(vault.signerEpoch(), 2);
         _beat();
+        _keepEveryVouch(members);
         // Every key but the last member's the scan reaches reads as one the vault once installed, which it refuses
         // after every other check, so the scan reads every member in full before it finds the one it promotes.
         late = _lastReached(members.length);
@@ -57,6 +59,7 @@ abstract contract MemberLimitTest is LivenessTest {
 
     /// @dev Cools the contracts a strike's promotion reads, as a strike's own transaction finds them.
     function _coolPromotion() internal {
+        vm.cool(address(schedule.standbyCheck()));
         vm.cool(address(vault));
         vm.cool(address(vault.checkpointStore()));
         vm.cool(address(schedule));

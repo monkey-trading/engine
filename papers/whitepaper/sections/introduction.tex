@@ -1,0 +1,109 @@
+\section{Introduction}
+\label{sec:introduction}
+
+A contract for difference (CFD) pays the change in a market's price between the moment a position is opened and the
+moment it is closed. The trader never owns the underlying asset. In the retail market, the broker usually takes the
+other side of every trade. Such a broker is called a house counterparty, or the house. The house quotes the price at
+which a client trades, charges a spread and fees, decides when a losing position is closed out, and holds the
+client's money.
+
+Each of these decisions moves money between the client and the house. A client therefore has every reason to want to
+check them. In a conventional broker, the client cannot. The price feed, the order book of record, the margin
+calculation and the balance sheet are all private. The client relies on a regulator, an auditor or the broker's
+reputation, and learns of a failure only after it has happened.
+
+monkeytrading keeps the house-counterparty model and removes the need to trust the house's books. Its design rests on
+three ideas.
+
+\begin{enumerate}
+  \item \textbf{The rules are code, and the code is deterministic.} The engine is a state machine that holds every
+    account, position and market. It reads no clock, network or random source, and it uses no floating-point
+    arithmetic. Given the same sequence of instructions, every copy of the engine reaches the same state, byte for
+    byte.
+  \item \textbf{Every instruction is published.} The engine runs inside a confidential-computing enclave on an AMD
+    processor with Secure Encrypted Virtualization and Secure Nested Paging (SEV-SNP)~\citep{amd-sev-snp-abi}. The
+    trading server around it records every instruction it processes, with the instruction's effects, in a public log.
+    At regular intervals, the enclave signs a checkpoint, which commits to a Merkle root of the whole state. Anyone
+    can replay the log through the engine and check each root.
+  \item \textbf{Funds leave only against a root that could have been challenged.} Clients' USDC is held by a vault
+    contract on Arbitrum One. The vault pays a withdrawal only against a checkpoint whose challenge window, 60 minutes
+    at launch, has passed with no dispute holding it. Payments against checkpoints younger than a day share one cap, the
+    young-checkpoint cap. Over a rolling day, they can take at most 10\% of what the vault would hold without
+    them~\citep{src-deployment, src-contracts}.
+\end{enumerate}
+
+Around these three ideas sit the parts that make them hold when an operator, a host or a key is dishonest. A watcher
+replays the log and compares each posted root with its own. Two signed statements that conflict, such as two
+checkpoints at one sequence number, can be proven to a contract on chain. The contract then strikes the signing
+epoch, the period during which one enclave key signs. It pays the prover from the bond of the member whose turn it
+was, when that member has one.
+
+Once operator rotation is turned on, operators are elected by MONKEY stakers and take daily turns. At launch, rotation
+is off and one operator runs the market. If every operator disappears, anyone can start an exit and claim against the
+last settled root.
+
+\subsection{What the design guarantees}
+
+The guarantees below hold under the assumptions of Section~\ref{sec:system-model}, which Section~\ref{sec:security}
+refers back to by name. Each guarantee names the assumptions it rests on.
+
+\begin{itemize}
+  \item \textbf{Every fill is reproducible.} The price, spread, fee and margin of every fill, and every close-out,
+    follow from the public log and the published code. A watcher who replays the log reaches the state root that the
+    enclave signed, or holds evidence that it did not (assumptions~\ref{as:crypto} and~\ref{as:watcher}).
+  \item \textbf{A false root pays a limited amount in its first day.} A checkpoint pays nothing until its
+    60-minute window passes. In its first day, it pays only within the young-checkpoint cap. A checkpoint a
+    day old pays without the cap. Stopping a false root over the true history before then rests at launch on the
+    guardian (assumption~\ref{as:governance}). The vault accepts holds and strikes only from the contracts on its list
+    of dispute contracts, and the replay dispute game is not yet on that list. The window and the day are counted in
+    Arbitrum's block time (assumption~\ref{as:chain}).
+  \item \textbf{Equivocation that names a bonded member costs it at least half its bond.} Two conflicting artefacts
+    signed under one key and epoch strike that epoch. When both artefacts carry both halves of the hybrid signature and
+    name one member, that member's self-bond is slashed. Half of it, an interim share, is burned, and the prover
+    receives the other half~\citep{src-security-model, src-deployment}. Each epoch slashes at most one member, the one
+    that its first paying proof names. When the epoch's key has passed from one member to another, artefacts that name
+    both members' turns strike the epoch but slash no self-bond. A member that commits a proof against itself before it
+    equivocates recovers only the unburned half. The launch's only operator has no self-bond, so this guarantee holds
+    once rotation is on with bonded members (assumptions~\ref{as:crypto} and~\ref{as:watcher}).
+  \item \textbf{Clients can leave without the operator.} Anyone can start the vault's exit 14 days after the posting of
+    the latest checkpoint whose challenge window has passed. Claims then prove against the latest settled root for 30
+    days. The vault first sets aside the refunds it owes and the principal of the deposits that screening holds
+    permanently. Client claims are paid from what remains, in full when it covers them and pro rata otherwise. Unpaid
+    distributions are paid the same way from what is left, and the timelock may release the rest~\citep{src-contracts}.
+    Building a claim's proof needs a copy of the log (assumption~\ref{as:watcher}), and the payouts need the issuer of
+    USDC not to freeze the vault (assumption~\ref{as:usdc}).
+  \item \textbf{Checkpoints and withdrawals carry post-quantum signatures.} Each is signed with both ECDSA over
+    secp256k1 and ML-DSA-65~\citep{fips-204}, and the vault checks both (assumption~\ref{as:crypto}). The enclave's keys
+    move between enclaves on a classical attestation, so the guarantee also rests on assumption~\ref{as:hardware}
+    (Section~\ref{sec:pq}).
+\end{itemize}
+
+Some guarantees are weaker than these, and the paper states them as limits. The enclave's confidentiality, and so the
+fairness of order handling, rests on the hardware alone. The replay dispute game, which would let anyone stop a false
+root over the true history, is built but not yet on the vault's list of dispute contracts. At launch, one entity runs
+every operator and holds the stake that decides votes. Section~\ref{sec:limits} lists every such limit.
+
+\subsection{Contributions}
+
+This paper makes four contributions.
+
+\begin{enumerate}
+  \item It defines a system model for a verifiable house-counterparty market. The model has eight explicit trust
+    assumptions, and says what each participant must and need not trust (Section~\ref{sec:system-model}).
+  \item It describes an architecture that combines a deterministic engine, a sealed and signed public log, checkpoints
+    under a challenge window, operator rotation and paid watchers (Section~\ref{sec:architecture}).
+  \item It specifies the trading mechanism with its launch values, and names the study behind each value that a study
+    set (Section~\ref{sec:trading}).
+  \item It catalogues the attacks on the system. For each attack, it gives the defence, the assumption that defence
+    rests on and the residual risk, and it states the known gaps plainly (Section~\ref{sec:security}).
+\end{enumerate}
+
+Section~\ref{sec:evaluation} reports the measurements recorded so far. Section~\ref{sec:economics} will argue that
+cheating does not pay, and Section~\ref{sec:related-work} places the design among related systems.
+
+\subsection{Scope of this draft}
+
+This draft describes the engine at protocol version V123. Protocol versions exist because the engine's rules change
+over time, and an old log must still replay under the rules it was written under. The chapters on economics, related
+work and the conclusion are outlines, and so is the part of the security chapter on the dispute game. Each outline
+lists the questions its chapter must answer.

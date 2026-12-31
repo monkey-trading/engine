@@ -1,5 +1,11 @@
-//! Alpaca's historical stock bars on the consolidated (SIP) feed: `GET /v2/stocks/{symbol}/bars`,
-//! unadjusted, oldest first, paged by `next_page_token`, each bar's `t` an RFC 3339 time.
+//! This module reads Alpaca's historical stock bars on the consolidated feed, which Alpaca calls the SIP feed, from
+//! `GET /v2/stocks/{symbol}/bars`. The bars are unadjusted, oldest first and paged by `next_page_token`. Each bar's
+//! `t` is an RFC 3339 time.
+//!
+//! The backfill prefers these bars for a share that Alpaca's connection quotes, as `marks::backfill::sources`
+//! describes.
+//!
+//! This module does not send the requests itself. `vendor`'s `Vendor` sends them, paced and authenticated.
 
 use anyhow::{Context, bail, ensure};
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -12,10 +18,17 @@ use crate::history::marks::backfill::candles::price;
 use crate::history::marks::backfill::massive::Step;
 use crate::history::marks::backfill::vendor::{MAX_PAGES, Vendor, segment};
 
-/// The bars of `symbol` whose windows start in [`from`, `to`), oldest first.
+/// Returns the bars of `symbol` that the endpoint answers for the window from `from` to `to`, oldest first. The request
+/// passes `to`, rounded down to the second, as the endpoint's `end`, and the function drops no bar. A bar that starts
+/// at `to` is therefore not excluded here, and `plan::rows` drops it.
 /// Error cases:
-/// - the symbol is not one safe path segment, a request fails or passes the page bound, or a bar
-///   does not parse
+/// - `from` or `to` is out of range for a time
+/// - a request's URL cannot be built
+/// - a request fails
+/// - a page's pagination cursor is neither absent, null nor text
+/// - the request window needs more than `MAX_PAGES` pages
+/// - a bar does not parse
+/// - `between` fails
 pub(super) async fn bars(
     vendor: &Vendor,
     symbol: &str,
@@ -56,9 +69,14 @@ pub(super) async fn bars(
     bail!("{span} runs past {MAX_PAGES} pages")
 }
 
-/// The bars a page holds: `bars` is an array for the single-symbol endpoint, or `null` with none.
+/// Returns the bars that a page holds. For the single-symbol endpoint, `bars` is an array, or `null` when there are
+/// no bars. A page with no `bars` field holds no bars. A page with `null` holds none either.
 /// Error cases:
-/// - `bars` is neither, or a bar lacks a field or its time or a price does not parse
+/// - `bars` is present, is not `null` and is not an array
+/// - a bar lacks a field
+/// - a bar's time or a price does not parse
+/// - a price is outside the valid input range
+/// - a bar's time is negative
 fn parse(page: &Value) -> anyhow::Result<Vec<Candle>> {
     let rows = match page.get("bars") {
         None | Some(Value::Null) => return Ok(Vec::new()),

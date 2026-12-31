@@ -1,5 +1,6 @@
-//! A following member's provider backfill: fetched while it follows, seeded with its folded marks
-//! once its node starts, so its first answer holds the depth.
+//! These tests check a following member's provider backfill. The history is fetched while the member follows, and
+//! seeded with its folded marks once its node starts. The member's first
+//! answer holds the depth where the staged rows and the imported rows together cover it.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -16,16 +17,17 @@ use crate::history::marks::{Resolution, Retentions};
 use crate::test_support::{scratch_dir, wait_for};
 use engine_core::types::MarketId;
 
-/// The engine time the tests fetch back from, on a minute boundary.
+/// The engine time from which the tests fetch back, on a minute boundary.
 pub(crate) const NOW: i64 = 1_792_489_800_000;
 
-/// A loopback candles endpoint answering `BTC-USD` with one candle per bucket in the window asked,
-/// newest first, counting each request in `hits`; its base URL.
+/// Serves a loopback candles endpoint and returns its base URL. The endpoint answers `BTC-USD` with one candle for
+/// each bucket in the window asked, newest first, and counts each request in `hits`.
 pub(crate) async fn candles_server(hits: Arc<AtomicUsize>) -> String {
     recording_server(hits, Arc::default()).await
 }
 
-/// `candles_server`, recording each request as its granularity in seconds and its window in milliseconds.
+/// Serves the same endpoint as `candles_server`, and records each request as its granularity in seconds and its
+/// window in milliseconds.
 pub(crate) async fn recording_server(hits: Arc<AtomicUsize>, asked: Arc<Mutex<Vec<(i64, i64, i64)>>>) -> String {
     let app = axum::Router::new().route(
         "/products/BTC-USD/candles",
@@ -53,7 +55,8 @@ pub(crate) async fn recording_server(hits: Arc<AtomicUsize>, asked: Arc<Mutex<Ve
     format!("http://{addr}")
 }
 
-/// The backfill the tests ask for: ten minutes of 1m candles, and one candle at each other resolution.
+/// Returns the backfill that the tests ask for, with ten minutes of 1m candles and one candle at each other
+/// resolution.
 pub(crate) fn backfill(base_url: String) -> BackfillSection {
     BackfillSection {
         enabled: true,
@@ -66,9 +69,9 @@ pub(crate) fn backfill(base_url: String) -> BackfillSection {
     }
 }
 
-/// The history a member fetched while following reaches its cache with its folded marks: the cache's
-/// first answer, once its catch-up has run, holds the whole depth and records the backfill as done,
-/// where a member that fetched nothing has an empty cache and a backfill still to run.
+/// The history that a member fetched while following reaches its cache with its folded marks. Once the catch-up has
+/// run, the cache's first answer holds the whole depth and records the backfill as done. A member that fetched
+/// nothing has an empty cache and a backfill still to run.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_following_members_fetch_reaches_its_cache_at_its_first_answer() {
     let hits = Arc::new(AtomicUsize::new(0));
@@ -84,7 +87,7 @@ async fn a_following_members_fetch_reaches_its_cache_at_its_first_answer() {
         None,
     );
     following.list(vec![1], NOW, BTreeMap::from([(1, Listing::always_open())]));
-    // Three resolutions, a request or more each: the market is fetched whole.
+    // There are three resolutions, each with one request or more, so the market is fetched whole.
     wait_for("the market's fetch", async {
         while hits.load(Ordering::SeqCst) < 3 {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -121,7 +124,7 @@ async fn a_following_members_fetch_reaches_its_cache_at_its_first_answer() {
     assert!(bare.reader().page(1, Resolution::M1, i64::MIN, i64::MAX, 100, 100).await.unwrap().entries.is_empty());
 }
 
-/// A fetch the member stops part way, by a take or a shutdown, stages no part of a market.
+/// A fetch that the member stops part way, when it takes its turn or shuts down, stages no part of a market.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_market_the_member_stopped_part_way_stages_nothing() {
     let hits = Arc::new(AtomicUsize::new(0));
@@ -146,8 +149,8 @@ async fn a_market_the_member_stopped_part_way_stages_nothing() {
     assert!(rows.is_empty() && done.is_empty(), "{} rows staged from a market not finished", rows.len());
 }
 
-/// A marks cache holding market 1's candles as an earlier turn left them: one-minute buckets from `oldest` to
-/// `newest`, and the hour and the day of `NOW`; its file.
+/// Builds a marks cache that holds market 1's candles as an earlier turn left them, and returns its file. The cache
+/// holds one-minute buckets from `oldest` to `newest`, and the hour and the day of `NOW`.
 fn cache_holding(name: &str, oldest: i64, newest: i64) -> std::path::PathBuf {
     let dir = scratch_dir(name);
     let mut store = Store::open_in(&dir, Retentions::defaults(), [0x42; 32]).unwrap();
@@ -162,8 +165,8 @@ fn cache_holding(name: &str, oldest: i64, newest: i64) -> std::path::PathBuf {
     dir.join(MARKS_FILE)
 }
 
-/// What a following member fetched for markets 1 and 2, the second of which has no cache history, once both are done:
-/// the markets it staged, the requests it made and the rows it staged for market 1.
+/// Returns what a following member fetched for markets 1 and 2, once both are done. Market 2 has no cache history.
+/// The result holds the markets the member staged, the requests it made and the rows it staged for market 1.
 async fn follow_with(cache: std::path::PathBuf) -> (Vec<MarketId>, Vec<(i64, i64, i64)>, Vec<Seed>) {
     let (hits, asked) = (Arc::new(AtomicUsize::new(0)), Arc::<Mutex<Vec<(i64, i64, i64)>>>::default());
     let cfg = backfill(recording_server(hits, asked.clone()).await);
@@ -171,7 +174,8 @@ async fn follow_with(cache: std::path::PathBuf) -> (Vec<MarketId>, Vec<(i64, i64
     let providers = Providers::new(&cfg, Keys::default()).unwrap();
     let following = Following::spawn(providers, cfg, sources, Retentions::defaults(), Some(cache));
     following.list(vec![1, 2], NOW, BTreeMap::from([(1, Listing::always_open()), (2, Listing::always_open())]));
-    // Market 2 has nothing cached and is listed after market 1, so its fetch completing means market 1 was settled.
+    // Market 2 has nothing cached and is listed after market 1. When market 2's fetch completes, market 1 is therefore
+    // settled.
     wait_for("the second market's fetch", async {
         while !following.shared.lock().unwrap().staged.done.iter().any(|done| done.market == 2) {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -192,7 +196,7 @@ async fn a_member_returning_with_a_full_cache_fetches_nothing_for_it() {
     assert_eq!(asked.len(), 3, "market 2's three resolutions only: {asked:?}");
 }
 
-/// After a gap it fetches only the stretch since the cache's newest bucket.
+/// A member that returns after a gap fetches only the stretch since the cache's newest bucket.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_member_returning_after_a_gap_fetches_only_the_missing_stretch() {
     let (staged, asked, rows) = follow_with(cache_holding("follow-gap-cache", NOW - 900_000, NOW - 300_000)).await;
@@ -204,7 +208,8 @@ async fn a_member_returning_after_a_gap_fetches_only_the_missing_stretch() {
     assert!(asked.contains(&(60, NOW - 240_000, NOW)), "{asked:?}");
 }
 
-/// A market the follower fetched only a stretch of is marked complete only if the cache it starts with holds the rest.
+/// A market of which the follower fetched only a stretch is marked complete only if the cache it starts with holds
+/// the rest.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_partial_fetch_is_marked_complete_only_over_a_cache_that_holds_the_rest() {
     let cfg = backfill("http://127.0.0.1:1".to_owned());
@@ -224,11 +229,11 @@ async fn a_partial_fetch_is_marked_complete_only_over_a_cache_that_holds_the_res
         store.catch_up(prior, Some(fold)).unwrap();
         store
     };
-    // An intact prior and the gap make the depth; no prior leaves the gap alone, which is not.
+    // An intact prior cache and the gap make up the depth. Without a prior cache, the gap alone does not.
     let prior = cache_holding("follow-prior-intact", NOW - 600_000, NOW - 60_000);
     assert_eq!(start("follow-prior-start", Some(&prior)).backfilled().unwrap().get(&1), Some(&covers));
     assert!(start("follow-no-prior", None).backfilled().unwrap().is_empty());
-    // A prior written under another key loses its rows on import.
+    // A prior cache written under another key loses its rows on import.
     let dir = scratch_dir("follow-prior-foreign");
     let mut foreign = Store::open_in(&dir, Retentions::defaults(), [0x43; 32]).unwrap();
     foreign.seed(&[seed(Resolution::M1, NOW - 60_000)], NOW).unwrap();
@@ -236,8 +241,8 @@ async fn a_partial_fetch_is_marked_complete_only_over_a_cache_that_holds_the_res
     assert!(start("follow-foreign-start", Some(&dir.join(MARKS_FILE))).backfilled().unwrap().is_empty());
 }
 
-/// A prior cache of another schema than this release's, which its start does not import, holds nothing the follower may
-/// rely on: it fetches every resolution of every market in full.
+/// A prior cache of a schema other than this release's holds nothing that the follower may rely on, because the
+/// start does not import it. The follower fetches every resolution of every market in full.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_prior_cache_of_another_schema_is_fetched_over_in_full() {
     let cache = cache_holding("follow-other-schema", NOW - 600_000, NOW);

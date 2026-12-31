@@ -37,6 +37,30 @@ async fn an_object_the_bucket_lacks_is_missing() {
     }
 }
 
+/// A read of an object that the bucket rejects with `429` is sent again. An object rejected once is read on the
+/// second send. A read rejected at every send fails after `RATE_LIMITED_SENDS` sends, and the reader counts the bucket
+/// as unreachable (`Unread::Unreachable`).
+#[tokio::test]
+async fn an_object_read_the_bucket_rejects_is_sent_again_up_to_the_limit() {
+    let (bucket, (dir, view)) = (StandIn::start().await, log_of("archive-read-rate-limited", 1).await);
+    upload(&bucket, &dir, &view, 1);
+    let listed = listed_below(&dir, 1).remove(0);
+    bucket.with(|b| b.rate_limited = 1);
+    let mut ranges = Ranges::new(bucket_of(&bucket));
+    let read = ranges.seqs(&bucket.client, (listed.first_seq, listed.last_seq), u64::MAX).await;
+    assert_eq!(read.unwrap(), std::fs::read(dir.join(&listed.file)).unwrap());
+    assert_eq!(bucket.with(|b| b.read), 2, "one rejected read and one served");
+    bucket.with(|b| (b.rate_limited, b.read) = (u64::MAX, 0));
+    match Ranges::new(bucket_of(&bucket)).seqs(&bucket.client, (listed.first_seq, listed.last_seq), u64::MAX).await {
+        Err(Unread::Unreachable(e)) => {
+            let sends = crate::archive::RATE_LIMITED_SENDS;
+            assert!(format!("{e:#}").contains(&format!("429 Too Many Requests to each of {sends} sends")), "{e:#}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(bucket.with(|b| b.read), u64::from(crate::archive::RATE_LIMITED_SENDS));
+}
+
 /// An object that holds other seqs than its key's range, one cut short of the seqs needed, one that is no zstd frame,
 /// and lines past the reader's bound are each refused, naming why.
 #[tokio::test]

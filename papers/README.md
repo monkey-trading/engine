@@ -36,6 +36,7 @@ file fails the check, the build empties the cache and builds once more.
 | `specification/` | The technical specification's source |
 | `shared/` | The shared layout in `monkeytrading.sty`, the bibliography in `references.bib`, and the figures in `figures/` |
 | `bundle.lock` | The SHA-256 of every TeX file that the build reads |
+| `results/` | The measurement runs that the papers cite, each saying how it was produced |
 
 Each paper's source `papers/<name>/<name>.tex` builds into `<name>.pdf`. The build puts `shared/` on
 Tectonic's search path. A paper therefore loads `\usepackage{monkeytrading}`, includes a figure with
@@ -88,7 +89,8 @@ needs no new lock.
 
 A file whose SHA-256 differs from the one the lock gives it fails the build with its own message.
 The TeX Live 2022 bundle never changes, so the bundle or the cache served other content for that
-file. A new lock is not the fix.
+file. A new lock is not the fix, and `--update-lock` fails in the same way, leaving the lock as it
+is.
 
 ## Citing
 
