@@ -44,7 +44,8 @@ impl Engine {
     pub(crate) fn set_counts(&self) -> SetCounts {
         let size = |len: usize| len as u64;
         SetCounts {
-            market_ids: (*self.markets).keys().copied().collect(),
+            // A step's sparse engine names the markets its witness left out beside those it gives.
+            market_ids: self.markets.committed_keys().into_iter().copied().collect(),
             accounts: size(self.accounts.len()),
             awards: size(self.awards.len()),
             corporate_actions: size(self.corporate_actions.len()),

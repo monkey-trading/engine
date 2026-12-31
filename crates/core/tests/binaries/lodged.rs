@@ -22,7 +22,7 @@ use engine_core::merkle::{Lodging, globals_key};
 use engine_core::options::{OptionConfig, OptionKind, OptionSpec, SurfaceChange};
 use engine_core::session::Schedule;
 use engine_core::types::AssetClass;
-use engine_core::witness::{Builder, Keep, Listed, Missing, Outcome, Witness, WitnessError};
+use engine_core::witness::{Builder, Keep, Missing, Outcome, Witness, WitnessError};
 use serde_json::{Value, json};
 
 /// Lists BTC's ladders at the latest version, leaves a parameter notice pending, buys a bet and prices BTC again.
@@ -156,8 +156,8 @@ fn every_kind_of_part_binds_its_value_to_its_leaf() {
         // A witness that gives every part, each then changed in turn.
         let every = unit.engine.lodged_now().into_iter().filter(|(_, held)| *held).map(|(part, _)| part);
         let keep = Keep { lodged: every.collect(), ..unit.keep.clone() };
-        let (witness, honest) = widened_witness(unit, &keep);
-        assert!(honest.is_ok() && witness.lodged_left().is_empty(), "{honest:?}");
+        let (witness, _) = widened(unit, &keep).expect("a witness that gives every part proves the unit");
+        assert!(witness.lodged_left().is_empty(), "the witness gives every part");
         for part in &keep.lodged {
             let result = witness.forged(forgery(part), BTreeSet::new()).expect("the encoding is JSON").step(unit.input);
             assert!(
@@ -266,25 +266,12 @@ fn given(engine: &Engine, witness: &Witness) -> BTreeSet<Lodging> {
     held.filter(|part| !witness.lodged_left().contains(part)).collect()
 }
 
-/// Runs the step of `unit` from a witness that gives what `keep` lists. Like `Builder::prove`, it widens the witness
-/// to each key the step finds off its paths and each account it reads unlisted.
-fn widened(unit: &Unit<'_>, keep: &Keep) -> Result<Outcome, WitnessError> {
-    widened_witness(unit, keep).1
-}
-
-/// Returns the witness that `widened` steps from, with the outcome of its step.
-fn widened_witness(unit: &Unit<'_>, keep: &Keep) -> (Witness, Result<Outcome, WitnessError>) {
-    let (mut lists, mut keys) = ([unit.list.to_vec(), Vec::new()], BTreeSet::new());
-    loop {
-        let witness = Builder::new(unit.engine).witness(unit.continuation, lists.clone(), keep, &keys);
-        match witness.clone().step(unit.input) {
-            Err(WitnessError::Undecided(key) | WitnessError::Unwritable(key)) if keys.insert(key) => {}
-            Err(WitnessError::Unlisted(account)) if !lists[0].contains(&Listed::Account(account)) => {
-                lists[0].push(Listed::Account(account));
-            }
-            other => return (witness, other),
-        }
-    }
+/// Proves `unit` with `Builder::prove`, starting from a witness that gives what `keep` lists. Returns the witness that
+/// the step took, with its outcome. The builder adds each key off the witness's paths, each account read unlisted and
+/// each account entry that the unit reads. Only a part that `keep` leaves out can therefore end the step.
+fn widened(unit: &Unit<'_>, keep: &Keep) -> Result<(Witness, Outcome), WitnessError> {
+    let lists = [unit.list.to_vec(), Vec::new()];
+    Builder::new(unit.engine).prove(unit.continuation, unit.input, lists, keep.clone())
 }
 
 /// Leaves a parameter notice pending, adopts a ceiling that binds a listing, and records a benchmark's dated rate.

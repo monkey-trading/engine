@@ -215,8 +215,9 @@ impl Engine {
         }
     }
 
-    /// The pending markout at `place` in the queue, read with its owner's account: a micro-step's witness gives the
-    /// markouts of each account it names, so it gives this one (`witness`).
+    /// Returns the pending markout at `place` in the queue. A micro-step's witness gives the markout because the unit
+    /// reads it by its place (`witness::Builder`). The unit also reads the markout's account by address, so the lists
+    /// name that account and the witness gives it.
     fn split_markout(&self, place: u64) -> Option<&Markout> {
         let markout = self.markouts.get(usize::try_from(place).unwrap_or(usize::MAX))?;
         let _owner = self.accounts.contains_key(&markout.account);

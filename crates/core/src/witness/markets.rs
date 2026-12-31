@@ -147,18 +147,20 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Every market of `engine` as a witness gives them, each with its peaks if `peaks` names it, and otherwise the count of
-/// stops they cover.
-pub(super) fn encode(engine: &Engine, peaks: &BTreeSet<MarketId>) -> Vec<u8> {
-    encode_markets(&engine.markets, engine.protocol_version, peaks)
+/// The markets of `engine` that `markets` names as a witness gives them, each with its peaks if `peaks` names it, and
+/// otherwise the count of stops they cover.
+pub(super) fn encode(engine: &Engine, markets: &BTreeSet<MarketId>, peaks: &BTreeSet<MarketId>) -> Vec<u8> {
+    let given = markets.iter().filter_map(|id| (*engine.markets).get_key_value(id));
+    encode_markets(given, engine.protocol_version, peaks)
 }
 
 /// `markets` as a witness gives them under `version`, each with its peaks if `peaks` names it.
-pub(super) fn encode_markets(
-    markets: &BTreeMap<MarketId, MarketState>,
+pub(super) fn encode_markets<'a>(
+    markets: impl IntoIterator<Item = (&'a MarketId, &'a MarketState)>,
     version: ProtocolVersion,
     peaks: &BTreeSet<MarketId>,
 ) -> Vec<u8> {
+    let markets: Vec<_> = markets.into_iter().collect();
     let mut out = Vec::new();
     out.extend_from_slice(&(markets.len() as u64).to_le_bytes());
     for (id, market) in markets {

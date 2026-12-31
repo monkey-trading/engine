@@ -36,6 +36,7 @@ use crate::merkle::tree::LeafUpdate;
 use crate::merkle::{json_hash, keccak};
 use crate::protocol::ProtocolVersion;
 use crate::staking::TimeInOffice;
+use crate::tracked::{Missing, missing};
 use crate::types::{AccountId, MarketId, Millis};
 
 const WAITING_ELECTION: u8 = 45;
@@ -122,7 +123,7 @@ struct MarketBoundsLeaf<'a> {
 
 impl Relaid {
     /// The key of the entry's leaf.
-    pub(crate) fn key(self) -> B256 {
+    pub fn key(self) -> B256 {
         match self {
             Relaid::Election(epoch) => keccak(&[&[WAITING_ELECTION], &epoch.to_be_bytes()]),
             Relaid::RotationSet(set) => keccak(&[&[ROTATION_SET], &set.to_be_bytes()]),
@@ -173,13 +174,11 @@ impl Engine {
     /// The markets with a pending listing notice, launch bands or a proposed listing.
     pub(crate) fn bounded_markets(&self) -> BTreeSet<MarketId> {
         let bounds = &self.operator_bounds;
-        bounds
-            .markups
-            .keys()
-            .chain(bounds.launch_bands.keys())
-            .chain(bounds.proposed_listings.keys())
-            .copied()
-            .collect()
+        // With those a micro-step's witness proves held and leaves out (`OperatorBounds::left_out`).
+        let markups = (*bounds.markups).keys().chain(bounds.markups.left_out());
+        let bands = (*bounds.launch_bands).keys().chain(bounds.launch_bands.left_out());
+        let listings = (*bounds.proposed_listings).keys().chain(bounds.proposed_listings.left_out());
+        markups.chain(bands).chain(listings).copied().collect()
     }
 
     /// The binary launch terms of each underlying, in the order first named.
@@ -192,8 +191,14 @@ impl Engine {
         self.staking.as_ref().and_then(|staking| staking.office.as_ref())
     }
 
-    /// Records that `entry` changed, for the state root.
+    /// Records that `entry` changed, for the state root. A market's bounds a micro-step's witness left out end the step,
+    /// as their leaf would be written from none of them.
     pub(crate) fn record_relaid(&mut self, entry: Relaid) {
+        if let Relaid::MarketBounds(market) = entry
+            && self.operator_bounds.left_out().contains(&market)
+        {
+            missing(Missing::Entries);
+        }
         self.changed.relaid.insert(entry);
     }
 
@@ -265,9 +270,9 @@ impl Engine {
             Relaid::MarketBounds(market) => {
                 let bounds = &self.operator_bounds;
                 let leaf = MarketBoundsLeaf {
-                    notice: bounds.markups.get(&market),
-                    launch_bands: bounds.launch_bands.get(&market),
-                    proposed_listing: bounds.proposed_listings.get(&market),
+                    notice: (*bounds.markups).get(&market),
+                    launch_bands: (*bounds.launch_bands).get(&market),
+                    proposed_listing: (*bounds.proposed_listings).get(&market),
                 };
                 (leaf.notice.is_some() || leaf.launch_bands.is_some() || leaf.proposed_listing.is_some())
                     .then(|| json_hash(&leaf))

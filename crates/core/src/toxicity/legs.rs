@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
 use crate::engine::{Engine, Markout};
+use crate::tracked::TrackedQueue;
 use crate::types::{AccountId, MarketId, Side};
 
 /// Which of a markout's quantities left to match a new fill takes from.
@@ -37,9 +38,9 @@ pub(crate) struct MarkoutLegs(BTreeMap<(AccountId, MarketId, Side, Leg), VecDequ
 
 impl MarkoutLegs {
     /// The index of `markouts`, whose front is at queue index `base`.
-    pub(crate) fn of_queue(markouts: &VecDeque<Markout>, base: u64) -> Self {
+    pub(crate) fn of_queue(markouts: &TrackedQueue<Markout>, base: u64) -> Self {
         let mut legs = Self::default();
-        for (position, markout) in markouts.iter().enumerate() {
+        for (position, markout) in markouts.held() {
             legs.add(markout, base + position as u64);
         }
         legs
@@ -109,9 +110,8 @@ impl Engine {
     pub(crate) fn rebuild_markout_legs_over(&mut self, over: &BTreeMap<u64, Markout>) {
         let base = self.markout_base;
         // The queue as it is, untracked: the index is derived, and a step rebuilds it from the markouts it lists.
-        let queue: &VecDeque<Markout> = &self.markouts;
         let mut legs = MarkoutLegs::default();
-        for (position, markout) in queue.iter().enumerate() {
+        for (position, markout) in self.markouts.held() {
             let at = base + position as u64;
             legs.add(over.get(&at).unwrap_or(markout), at);
         }
@@ -139,6 +139,7 @@ impl Engine {
     /// The queue index of the markout `match_one` would take from for a new fill of `account` in `market` on
     /// `side`: the newest of the other side's that holds a `leg` quantity, while it is not yet due.
     pub(super) fn match_target(&self, (account, market, side): (AccountId, MarketId, Side), leg: Leg) -> Option<u64> {
+        self.require_markouts(account);
         let legs = &self.hot_indexes.as_ref()?.markout_legs.0;
         let at = *legs.get(&(account, market, side.opposite(), leg))?.back()?;
         let markout = self.markouts.get(usize::try_from(at.checked_sub(self.markout_base)?).ok()?)?;
@@ -161,6 +162,7 @@ impl Engine {
         if !left.is_positive() {
             return None;
         }
+        self.require_markouts(account);
         self.ensure_hot_indexes();
         let key = (account, market, side.opposite(), leg);
         let (now, base) = (self.now, self.markout_base);

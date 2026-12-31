@@ -16,8 +16,9 @@ impl<K: Ord + Serialize, V> TrackedMap<K, V> {
     where
         K: Borrow<T>,
     {
-        let found = self.map.range(range).next_back();
+        let found = self.map.range::<T, _>((range.start_bound(), range.end_bound())).next_back();
         self.reads.record(ReadMode::Iteration, || found.and_then(|(key, _)| key_of(key)), usize::from(found.is_some()));
+        self.refuse_left_out_after(found.map(|(key, _)| key), range);
         found
     }
 }

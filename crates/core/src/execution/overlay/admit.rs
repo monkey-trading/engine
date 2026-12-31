@@ -32,8 +32,9 @@ impl Engine {
         let overlay = &walk.overlay;
         let parts_fit = overlay.parts.as_ref().is_none_or(|parts| self.admits_parts(parts, walk));
         let markets: Vec<MarketId> = walk.req.legs.iter().map(|leg| leg.market).collect();
-        // Each row is of the order's account, whose pending markouts a witness gives whole once the account is read, as
-        // this reads it, so checking the rows adds nothing to what bounds a unit's reads.
+        // Each row is of the order's account. The check reads that account's whole list of pending markouts
+        // (`Engine::holds_markout`), so the witness gives all of them. Checking the rows therefore adds nothing to what
+        // bounds a unit's reads.
         let account = walk.req.account;
         let matched_fit = self.accounts.contains_key(&account)
             && self.unrecorded(|| {

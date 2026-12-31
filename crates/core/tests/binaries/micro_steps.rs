@@ -36,7 +36,7 @@ const DEBTOR: u64 = 2;
 /// it, as the client does; the debtor owes, and holds yes in two Friday weekly strikes besides. BTC is priced through
 /// Thursday's window to its expiry, the volatility level set again just before it so the weeklies are quoted.
 /// Thursday's expiry and its two strikes.
-fn settling() -> (Harness, Millis, [MarketId; 2]) {
+pub(super) fn settling() -> (Harness, Millis, [MarketId; 2]) {
     settling_owing("50")
 }
 

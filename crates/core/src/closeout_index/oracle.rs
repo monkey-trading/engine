@@ -338,7 +338,7 @@ impl Engine {
             .accounts
             .iter()
             .filter(|(id, _)| **id != account)
-            .map(|(id, acct)| (*id, (acct.balance, acct.positions.clone())))
+            .map(|(id, acct)| (*id, (acct.balance, acct.positions.whole().clone())))
             .collect();
         (accounts, self.markets.keys().map(|id| self.closeout_valuation(*id)).collect())
     }

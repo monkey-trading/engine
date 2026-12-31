@@ -416,18 +416,30 @@ an index: load only the rule whose hint matches the current action.
   standing families (owner from the sub-account leaf, the owner's sub-accounts derived from the factory in index order
   to the first one absent) with every address-keyed leaf given or proven absent, each account's resting orders, pending markouts and
   open bet holdings complete against its count leaf (kind 44, `merkle/counts.rs`, absent while all zero; the account
-  leaf and `ExitVerifier` unchanged), every committed market's market and markout-spread leaves (each market apart
+  leaf and `ExitVerifier` unchanged), an account given in part having its positions, bets, open times and levels only at the
+  markets given and the keys a unit reads, the rest counted by its account and count leaves or proven absent, its
+  orders whole or only those read, and its pending markouts only those read by place, its count leaf counting the rest
+  (`account/held.rs`, `witness/entries.rs`, `Engine::markouts_left`; a read of one left out, or a fill's match against
+  the account's markouts, ends the step, `Missing::AccountEntry` or `Missing::Orders`; the builder finds them by a
+  trial step on a witness giving every account whole, which records each such read in place of ending, and gives what
+  it records, `account::Probe`, `Builder::prove`; a strike's entries its bets and any other market's its positions, open
+  times and levels, `Engine::holds_bets`), the markets a unit reads with their markout-spread leaves, the remaining state naming the rest, a read of one left out ending the step
+  (`TrackedMap::left_out`), the notes' market leaf marked at the witness's mark while a unit leaves what house NAV
+  reads as it was (`Given::notes_mark`), and no restore state kept, a unit that returns to a restore point standing on
+  its own witness of the point (`machine/horizon/mod.rs`) (each market apart
   from the engine's encoding as its leaf's fields and the JSON its state hash covers, `witness/markets.rs`, which the
   step hashes and rebuilds the market from, its spec and quotes kept as that JSON until a unit reads them (`lazy.rs`,
   `market::LazySpec`, `market/lazy/members.rs`), the part's subtree hashes taken once and only the written paths'
   again, `Part::rehash`, and the level index built only once a unit reads a level, `Engine::ensure_level_index`), and
   the remaining state, which names the market ids, each counted set's size (`merkle/sets.rs`, a sparse map's length the
-  committed one) and the entries of `V114`'s collections in leaves of their own, which every witness gives whole, no
-  two under one key; a market's trailing-stop peaks in a leaf of their own (kind 50, `merkle/peaks.rs`), its leaf keeping
-  the stops they cover and its holders, a binary strike's its contracts' (read from `V116` by every test of a market
+  committed one) and the entries of `V114`'s collections in leaves of their own, which every witness gives whole but
+  the market bounds a unit does not read, each named and proven held (`Given::bounds_left`, `OperatorBounds::left_out`),
+  no two under one key; a market's trailing-stop peaks in a leaf of their own (kind 50, `merkle/peaks.rs`), its leaf
+  keeping the stops they cover and its holders, a binary strike's its contracts' (read from `V116` by every test of a market
   for positions and a settlement's count of a strike's holders left, and a test of a market for levels reads its first
   holder's account, so no rebuilt index's emptiness or size decides a step outside the accounts read); peaks and
-  pending markouts a witness leaves out end the step if read (`tracked::Missing`); a period close's allocation unit
+  pending markouts a witness leaves out end the step if read (`tracked::Missing`), the queue holding only the markouts
+  given at their places in one of the committed length (`TrackedQueue::given`); a period close's allocation unit
   takes its weight from the witness with its path, checked against the continuation's accumulator
   (`WitnessError::Weight`), and is refused with none (`StepError::Unweighed`); a unit that notes, tests or checks the
   accounts a fill touched reads them from the parts of their trees the witness gives on the paths to its lists'

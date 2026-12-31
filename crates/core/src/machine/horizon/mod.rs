@@ -273,12 +273,15 @@ impl Engine {
         if self.protocol_version < ProtocolVersion::V120 {
             return;
         }
+        // A step from a witness saves no restore state, though the continuation still records the restore point. The
+        // step also counts no trace limit (`trace_bound`). That count reads every market and account, and a witness
+        // gives only some of them.
         let whole = root.is_none();
         let root = self.restore_root(mode, root);
         continuation.guard = Some(Guard { init: Restore::at(continuation, root), boundary: None, fired: false });
-        let room = self.untracked(|engine| engine.trace_bound(input.sequenced())) < self.horizon.guard_at();
+        let room = !whole || self.untracked(|engine| engine.trace_bound(input.sequenced())) < self.horizon.guard_at();
         self.restore_states = RestoreStates::default();
-        if mode == Mode::Prove && !room && whole {
+        if mode == Mode::Prove && !room {
             self.restore_states.init = Some(self.encode_state());
         }
     }
@@ -294,14 +297,15 @@ impl Engine {
         input: &CommandInput,
         root: Option<B256>,
     ) {
-        if !continuation.keep_point(self.horizon, || self.restore_root(mode, root)) {
+        if !continuation.keep_point(self.horizon, || self.restore_root(mode, root)) || root.is_some() {
+            // A step from a witness saves no restore state and counts no trace limit (`open_guard`).
             return;
         }
         let tail = continuation.filled_accounts.noted.count.saturating_mul(TAIL_UNITS_PER_FILLED_ACCOUNT);
         // While this point is the latest, the guard is due at the horizon less its reserve, less the point's room.
         let bound = continuation.units.saturating_add(self.untracked(|engine| engine.trace_bound(input.sequenced())));
         let due_at = self.horizon.guard_at().saturating_sub(tail);
-        let kept = (mode == Mode::Prove && bound >= due_at && root.is_none()).then(|| self.encode_state());
+        let kept = (mode == Mode::Prove && bound >= due_at).then(|| self.encode_state());
         let filled = kept.as_ref().and_then(|_| self.filled_accounts.noted.whole().cloned());
         self.restore_states.boundary = kept;
         self.restore_states.boundary_filled = filled;

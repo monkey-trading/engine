@@ -24,7 +24,7 @@
 //! new option bounds (`options`), from `V107` new binary parameters (`binary`), and from `V112` new pre-open
 //! windows (`pre_open`).
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
@@ -44,6 +44,7 @@ use crate::portfolio::{PortfolioGrid, spend_grid_notice};
 use crate::pre_open::spend_pre_open_notice;
 use crate::protocol::ProtocolVersion;
 use crate::toxicity::ScoreTier;
+use crate::tracked::TrackedMap;
 use crate::types::{MAX_STAMP_MS, MarketId, Millis};
 use crate::volume_tier::{VolumeTier, spend_volume_tier_notice};
 
@@ -90,15 +91,15 @@ pub struct OperatorBounds {
     pub global_floor_set_at: Option<Millis>,
     /// From `V49`, each listed market's pending listing notice: a markup, and from `V52` its spread
     /// and margin bands.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub markups: BTreeMap<MarketId, ListingNotice>,
+    #[serde(default, skip_serializing_if = "TrackedMap::is_empty")]
+    pub markups: TrackedMap<MarketId, ListingNotice>,
     /// From `V52`, each listed market's launch bands, which bound what a listing notice may name.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub launch_bands: BTreeMap<MarketId, LaunchBands>,
+    #[serde(default, skip_serializing_if = "TrackedMap::is_empty")]
+    pub launch_bands: TrackedMap<MarketId, LaunchBands>,
     /// From `V52`, the listing a ceiling adoption for a market not yet listed bound, which that
     /// market's first listing must be.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub proposed_listings: BTreeMap<MarketId, MarketSpec>,
+    #[serde(default, skip_serializing_if = "TrackedMap::is_empty")]
+    pub proposed_listings: TrackedMap<MarketId, MarketSpec>,
     /// From `V54`, the toxicity score tiers the bounds are measured from: those of the first
     /// parameters set under `V54`, or of its activation over parameters already set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -138,6 +139,19 @@ impl OperatorBounds {
     /// Whether nothing is recorded, so earlier state encodings stand.
     pub fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// The markets whose bounds a micro-step's witness proves the root holds and leaves out, each a leaf of its own
+    /// (`merkle::relaid`): a read or change of any, or of every market's, ends the step. Empty but in a step.
+    pub(crate) fn left_out(&self) -> &BTreeSet<MarketId> {
+        self.launch_bands.left_out()
+    }
+
+    /// Leaves out the bounds of `markets`, from each map that holds a market's.
+    pub(crate) fn set_left_out(&mut self, markets: BTreeSet<MarketId>) {
+        self.markups.set_left_out(markets.clone());
+        self.proposed_listings.set_left_out(markets.clone());
+        self.launch_bands.set_left_out(markets);
     }
 }
 

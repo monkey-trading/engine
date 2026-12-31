@@ -2,7 +2,7 @@
 //! claim's root and holds every leaf the engine encodes, and that it decides every leaf its lists' addresses, closed
 //! over their families, and every market need.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use alloy_primitives::B256;
@@ -70,8 +70,20 @@ pub(super) fn sparse_engine(
         return Err(malformed("markets in the engine's encoding"));
     }
     let given_markets = crate::witness::markets::decode(markets)?;
+    // The remaining state names every market's id, which its leaf binds (`merkle::SetCounts`): the witness gives some,
+    // each with its markout spread, and a read of any other ends the step (`TrackedMap::left_out`).
+    let named: BTreeSet<MarketId> = given.sets.market_ids.iter().copied().collect();
+    if named.len() != given.sets.market_ids.len() || given_markets.markets.keys().any(|id| !named.contains(id)) {
+        return Err(malformed("a market the remaining state does not name, or names twice"));
+    }
+    if (*engine.markout_spreads).keys().any(|id| !given_markets.markets.contains_key(id)) {
+        return Err(malformed("a markout spread of a market the witness does not give"));
+    }
+    let left_out: BTreeSet<MarketId> = named.into_iter().filter(|id| !given_markets.markets.contains_key(id)).collect();
     engine.markets = TrackedMap::from(given_markets.markets);
-    if !(*engine.markouts).is_empty() {
+    engine.markets.set_left_out(left_out.clone());
+    engine.markout_spreads.set_left_out(left_out);
+    if !engine.markouts.whole().is_empty() {
         return Err(malformed("markouts in the engine's encoding"));
     }
     // From `V119` the custody indexes are state the root commits: every engine under it holds them, so their state
@@ -79,36 +91,41 @@ pub(super) fn sparse_engine(
     if engine.custody_indexes.is_some() != (engine.protocol_version >= ProtocolVersion::V119) {
         return Err(malformed("custody indexes that do not match the version"));
     }
+    // The queue holds the markouts given at their places in one of the committed length, and no other (`TrackedQueue`).
     let len = usize::try_from(given.sets.markouts).map_err(|_| malformed("the queue's length"))?;
-    let mut queue: VecDeque<Markout> = (0..len).map(|_| Markout::placeholder()).collect();
+    let mut queue: BTreeMap<usize, Markout> = BTreeMap::new();
     for (index, markout) in &given.markouts {
         let place = index.checked_sub(engine.markout_base).and_then(|at| usize::try_from(at).ok());
-        let slot = place.and_then(|at| queue.get_mut(at)).ok_or_else(|| malformed("a markout outside the queue"))?;
-        if !slot.elided || markout.elided {
+        let place = place.filter(|at| *at < len).ok_or_else(|| malformed("a markout outside the queue"))?;
+        if queue.insert(place, markout.clone()).is_some() {
             return Err(malformed("a markout given twice"));
         }
-        *slot = markout.clone();
     }
-    engine.markouts = TrackedQueue::from_queue(queue);
+    engine.markouts = TrackedQueue::given(len, queue);
+    crate::witness::entries::apply(&mut engine, &given.entries)?;
     // A CFD position and a bet share the position leaf, which the account leaf counts across both, so each must name
     // a market of its own kind; an account's levels and open times are leaves of its positions; and a levels leaf binds
     // every field only in the forms the engine keeps (`levels_bound`). The witness gives no other entries.
     // A spec whose JSON decodes as no spec's, as one split past its end at a quotes source named `quotes`, is refused.
     let binary = |market: &MarketId| match (*engine.markets).get(market) {
         Some(held) => held.spec.is_binary().ok_or_else(|| malformed("a market's spec that is no spec")),
+        // The kind of a market left out is not shown, so the witness gives the market of each position and bet.
+        None if engine.markets.left_out().contains(market) => Err(malformed("a position or bet at a market left out")),
         None => Ok(false),
     };
+    // An account given in part gives its levels and open times only beside the positions they are of.
     for acct in (*engine.accounts).values() {
         let mut misplaced = false;
-        for market in acct.positions.keys() {
+        for (market, _) in acct.positions.given() {
             misplaced |= *market == NOTES_MARKET || binary(market)?;
         }
-        for market in acct.binaries.keys() {
+        for (market, _) in acct.binaries.given() {
             misplaced |= !binary(market)?;
         }
-        let unbound =
-            acct.levels.keys().chain(acct.opened_at.keys()).any(|market| !acct.positions.contains_key(market));
-        if misplaced || unbound || !acct.levels.values().all(levels_bound) {
+        let bound_to = |market: &MarketId| acct.positions.given_get(market).is_some();
+        let levels = acct.levels.given().map(|(market, _)| market);
+        let unbound = levels.chain(acct.opened_at.given().map(|(market, _)| market)).any(|market| !bound_to(market));
+        if misplaced || unbound || !acct.levels.given().all(|(_, levels)| levels_bound(levels)) {
             return Err(malformed("a position, bet, levels or open time that no leaf binds"));
         }
     }
@@ -124,7 +141,12 @@ pub(super) fn sparse_engine(
     if keyed.len() as u64 != engine.relaid_count() {
         return Err(malformed("two records in leaves of their own under one key"));
     }
-    for (id, market) in engine.markets.iter_mut() {
+    // A market's bounds given or left out, never both, those left out counted with the records given (`check`).
+    if keyed.iter().any(|entry| matches!(entry, Relaid::MarketBounds(id) if given.bounds_left.contains(id))) {
+        return Err(malformed("a market's bounds both given and left out"));
+    }
+    engine.operator_bounds.set_left_out(given.bounds_left.clone());
+    for (id, market) in engine.markets.given_mut() {
         if !given.peaks.contains(id) {
             let (highs, lows) = market.trail_peaks.sides();
             if !highs.is_empty() || !lows.is_empty() {
@@ -136,11 +158,12 @@ pub(super) fn sparse_engine(
     // A trailing stop's index entry reads its market's peaks.
     let trailed = (*engine.accounts)
         .values()
-        .flat_map(|acct| acct.levels.iter().filter(|(_, levels)| levels.trail.is_some()).map(|(market, _)| *market))
+        .flat_map(|acct| acct.levels.given().filter(|(_, levels)| levels.trail.is_some()).map(|(market, _)| *market))
         .find(|market| !given.peaks.contains(market));
     if let Some(market) = trailed {
         return Err(WitnessError::Undecided(trail_peaks_key(market)));
     }
+    crate::witness::entries::check_decided(&engine)?;
     fill_sets(&mut engine, given)?;
     // The witness may leave out parts that have leaves of their own. Any read of a part left out ends the step.
     engine.lodged_held = engine.leave_out_lodged(&given.lodged_left).map_err(WitnessError::Malformed)?;
@@ -214,7 +237,7 @@ pub(super) fn check(
         return Err(WitnessError::Root);
     }
     let twice = |key| WitnessError::Malformed(format!("two entries the witness gives write leaf {key}"));
-    let mut leaves = engine.witness_leaves().map_err(twice)?;
+    let mut leaves = engine.witness_leaves(witness.given.notes_mark).map_err(twice)?;
     for (key, value) in markets {
         if leaves.insert(key, value).is_some() {
             return Err(twice(key));
@@ -258,6 +281,17 @@ pub(super) fn check(
     }
     for market in &witness.given.peaks {
         need(trail_peaks_key(*market))?;
+    }
+    // The root holds each market's bounds the witness leaves out, so the count of the records in leaves of their own,
+    // which the remaining state commits, leaves room for no record the witness omits.
+    for market in &witness.given.bounds_left {
+        match part.get(&Relaid::MarketBounds(*market).key()) {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                return Err(WitnessError::Malformed(format!("bounds of market {market} the root does not hold")));
+            }
+            Err(OffPath(key)) => return Err(WitnessError::Undecided(key)),
+        }
     }
     for listed in witness.lists.iter().flatten() {
         if let Listed::Key { collection, key } = listed {
@@ -338,16 +372,18 @@ pub(super) fn account_keys(engine: &Engine, account: AccountId) -> Vec<B256> {
         position_key(account, NOTES_MARKET),
     ];
     if let Some(acct) = (*engine.accounts).get(&account) {
-        for market in acct.positions.keys() {
+        for (market, _) in acct.positions.given() {
             keys.extend([
                 position_key(account, *market),
                 open_time_key(account, *market),
                 levels_key(account, *market),
             ]);
         }
-        for market in acct.binaries.keys() {
+        for (market, _) in acct.binaries.given() {
             keys.extend([position_key(account, *market), binary_holding_key(account, *market)]);
         }
+        // The leaves of the entries a witness proves the account holds none of (`witness::entries`).
+        keys.extend(crate::witness::entries::absent_keys(acct, account));
     }
     keys
 }

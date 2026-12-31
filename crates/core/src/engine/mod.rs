@@ -344,6 +344,11 @@ pub struct Engine {
     /// accumulator's frontier (`EmissionClose::weights`) and a micro-step's witness gives the one a unit reads.
     #[serde(skip)]
     pub(crate) emission_weights: crate::emissions::Weighed,
+    /// The pending markouts of each account a micro-step's witness gives in part that it leaves out, which the
+    /// account's count leaf counts: a read of the account's markouts ends the step (`witness::entries`). Empty but in
+    /// a step.
+    #[serde(skip)]
+    pub(crate) markouts_left: BTreeMap<AccountId, u32>,
     /// The units the last command `apply` ran took, when it counted them (`Engine::trace_units`).
     #[serde(skip)]
     pub(crate) trace_units: Option<u64>,

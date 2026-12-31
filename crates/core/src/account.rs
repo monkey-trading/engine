@@ -1,6 +1,11 @@
 //! Trader accounts: cash, netted positions, and resting orders.
 
-use std::collections::BTreeMap;
+mod held;
+
+#[cfg(test)]
+pub(crate) use held::LEFT_READS;
+pub use held::{EntryKind, Held};
+pub(crate) use held::{Left, Probe, ProbedRead};
 
 use serde::{Deserialize, Serialize};
 
@@ -120,21 +125,21 @@ pub struct Account {
     /// Principal credited before Ethereum finality: collateral, excluded from withdrawals.
     #[serde(default, skip_serializing_if = "Fixed::is_zero")]
     pub unfinalised_deposits: Fixed,
-    pub positions: BTreeMap<MarketId, Position>,
+    pub positions: Held<MarketId, Position>,
     /// From `V55`, each position's open time, by market, which its hold for the profit fee runs from
     /// (`holding_fee`). Left out of the encoding while empty.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub opened_at: BTreeMap<MarketId, Millis>,
-    pub orders: BTreeMap<OrderId, RestingOrder>,
+    #[serde(default, skip_serializing_if = "Held::holds_none")]
+    pub opened_at: Held<MarketId, Millis>,
+    pub orders: Held<OrderId, RestingOrder>,
     /// From `V79`, each position's take profit and stop loss, by market (`levels`). Left out of the
     /// encoding while empty.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub levels: BTreeMap<MarketId, PositionLevels>,
+    #[serde(default, skip_serializing_if = "Held::holds_none")]
+    pub levels: Held<MarketId, PositionLevels>,
     /// From `V107`, the contracts held in binary markets, by market: a positive quantity is yes, a negative one no,
     /// at the yes price they were opened at (`binary`). Apart from `positions`, which every CFD rule reads. Left
     /// out of the encoding while empty.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub binaries: BTreeMap<MarketId, Position>,
+    #[serde(default, skip_serializing_if = "Held::holds_none")]
+    pub binaries: Held<MarketId, Position>,
     /// EWMA of fill markouts in whole bps; see `ToxicityParams`. From `V11` it is the score rounded
     /// down, and `toxicity_fraction` holds the rest.
     pub toxicity_bps: i64,
