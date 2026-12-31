@@ -750,4 +750,17 @@ pub enum ProtocolVersion {
     /// activation is rejected while a held or pending deposit that an earlier version recorded has such a reference
     /// (`MigrationStep::EightByteHolds` and `EightBytePending`).
     V124,
+    /// Deposits only as custody receipts on a log that records `RequireDepositReceipts`
+    /// (`deposits::receipts_required`). The node sends that record under vault custody, right before this version's
+    /// activation, and the rule applies from the record on. On such a log, a `Deposit`, a `HouseCapital` and an
+    /// `AccessDeposit` are rejected before they are screened. Each of these commands carries a reference of its own,
+    /// which no deposit the vault received backs. The genesis's `HouseCapital` of zero is still accepted. A retry of a
+    /// pending deposit that no recorded receipt backs is rejected too. The activation is rejected while such a log has
+    /// a held or pending deposit that no recorded receipt backs (`MigrationStep::UnbackedHolds` and `UnbackedPending`).
+    /// On any log, it is also rejected while a held or pending deposit is under the reference of a recorded receipt
+    /// that does not back it. On any log, a retry of such a pending deposit is rejected too.
+    ///
+    /// A root also writes again the held and pending deposit leaves at the reference of each receipt that changed. Each
+    /// of those leaves reads the receipt recorded under its reference (`Engine::deposit_leaf_references`).
+    V125,
 }

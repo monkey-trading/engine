@@ -159,12 +159,13 @@ impl Engine {
         updates.extend(
             eligibility.iter().map(|id| (eligibility_key(*id), self.eligibility.get(id).map(json_hash))).map(hashed),
         );
-        updates.extend(holds.iter().map(|reference| {
+        let (held_leaves, pending_leaves) = self.deposit_leaf_references(holds, pending, deposits);
+        updates.extend(held_leaves.iter().map(|reference| {
             let value =
                 self.held_deposits.get(reference).map(|hold| held_leaf(reference, hold, &self.deposits, version));
             LeafUpdate::valued(held_deposit_key(reference), value)
         }));
-        updates.extend(pending.iter().map(|reference| {
+        updates.extend(pending_leaves.iter().map(|reference| {
             let value = self
                 .pending_deposits
                 .get(reference)
@@ -252,6 +253,28 @@ impl Engine {
         updates.extend(self.peaks_leaves(&changed.peaks).into_iter().map(hashed));
         updates.extend(self.custody_leaves(custody).into_iter().map(hashed));
         updates
+    }
+
+    /// Returns the references whose held and pending deposit leaves a root writes. These are the references of the held
+    /// and pending deposits that changed, `holds` and `pending`.
+    ///
+    /// `deposits` holds the references of the receipts that changed. In `ProtocolVersion::DEPOSIT_RECEIPTS_FROM` and
+    /// later, the references also include each of those at which a held or pending deposit is recorded. A held or
+    /// pending deposit's leaf reads the receipt recorded under its reference (`held_leaf`, `pending_leaf`). A change to
+    /// that receipt therefore changes the leaf. In earlier versions, the references are `holds` and `pending` alone, so
+    /// their roots stand.
+    fn deposit_leaf_references(
+        &self,
+        holds: &BTreeSet<String>,
+        pending: &BTreeSet<String>,
+        deposits: &BTreeSet<String>,
+    ) -> (BTreeSet<String>, BTreeSet<String>) {
+        let (mut holds, mut pending) = (holds.clone(), pending.clone());
+        if self.protocol_version.checks_deposit_receipts() {
+            holds.extend(deposits.iter().filter(|reference| self.held_deposits.contains_key(*reference)).cloned());
+            pending.extend(deposits.iter().filter(|reference| self.pending_deposits.contains_key(*reference)).cloned());
+        }
+        (holds, pending)
     }
 }
 

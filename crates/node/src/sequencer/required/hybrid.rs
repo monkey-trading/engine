@@ -70,6 +70,11 @@ impl Sequencer {
         }
         // With no id recorded, the activation stops before the version that needs it, as the log already is.
         for cmd in activation_commands(&self.engine, &self.client_auth, self.operator, Vec::new()) {
+            if let Command::Admin(admin) = &cmd
+                && !self.record_receipts_before(ts, admin)?
+            {
+                return Ok(());
+            }
             if !self.stamp_hybrid(ts, cmd)? {
                 return Ok(());
             }
@@ -123,10 +128,12 @@ impl Sequencer {
 
     /// Before a passed vote's `command` that activates `HYBRID_OPERATOR_FROM` or later, on a log that records no
     /// ML-DSA-65 key id, records the config's (`record_pq_key`), so that the id and the version arrive together. With
-    /// none to record, the vote's activation is refused for want of it.
+    /// none to record, the vote's activation is refused for want of it. Under vault custody, the record that deposits
+    /// need custody receipts then goes right before a vote's activation of `ProtocolVersion::DEPOSIT_RECEIPTS_FROM` or
+    /// later (`record_receipts_before`).
     /// Error cases:
     /// - the log cannot be written
-    /// - the engine refuses the record
+    /// - the engine rejects either record
     pub(in crate::sequencer) fn record_before_vote(
         &mut self,
         ts: Millis,
@@ -134,9 +141,10 @@ impl Sequencer {
     ) -> anyhow::Result<()> {
         let activates =
             matches!(command, AdminCommand::ActivateProtocol { version } if *version >= HYBRID_OPERATOR_FROM);
-        if activates {
-            self.record_pq_key(ts)?;
+        if activates && !self.record_pq_key(ts)? {
+            return Ok(());
         }
+        self.record_receipts_before(ts, command)?;
         Ok(())
     }
 }

@@ -16,7 +16,7 @@ impl AdminCommand {
     /// notices, from `V78` the status notice, from `V104` an option surface, and from `V81` a relisting of several markets. The
     /// node alone sequences the others, from its config and build, from `V90` a carried genesis, from `V95` the notes'
     /// genesis terms and from `V121` the input counters, but for an award, the award cap and the notes' terms, which
-    /// only a passed vote applies.
+    /// only a passed vote applies. The node alone also sequences the record that deposits need custody receipts.
     pub fn is_operator_command(&self) -> bool {
         match self {
             AdminCommand::SetParams(_)
@@ -54,7 +54,8 @@ impl AdminCommand {
             | AdminCommand::SetSubAccountFactory(_)
             | AdminCommand::InitNotes(_)
             | AdminCommand::SetNoteTerms(_)
-            | AdminCommand::InitInputCounters(_) => false,
+            | AdminCommand::InitInputCounters(_)
+            | AdminCommand::RequireDepositReceipts => false,
         }
     }
 }

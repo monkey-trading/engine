@@ -211,7 +211,7 @@ impl Scenario {
         assert_eq!(status, StatusCode::OK, "{events}");
         assert!(events.as_array().unwrap().iter().any(|event| event["type"] == "eligibility_attested"), "{events}");
         let mut after = None;
-        crate::custody::pending::retry_batch(Some(&self.access.client), &self.node().state.tx, &mut after)
+        crate::custody::pending::retry_batch(Some(&self.access.client), &self.node().state.tx, &mut after, true)
             .await
             .unwrap();
         assert_eq!(self.query(move |engine| engine.accounts()[&account].balance).await, Fixed::from_int(1_000_000));

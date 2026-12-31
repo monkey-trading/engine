@@ -280,6 +280,7 @@ impl Engine {
             counts_walk,
             input_counters,
             lodging,
+            deposit_receipts_required,
             access_policy,
             eligibility,
             held_deposits,
@@ -412,6 +413,7 @@ impl Engine {
         put("counts_walk", serde_json::to_value(counts_walk));
         put("input_counters", serde_json::to_value(input_counters));
         put("lodging", serde_json::to_value(lodging));
+        put("deposit_receipts_required", serde_json::to_value(deposit_receipts_required));
         put("access_policy", serde_json::to_value(access_policy));
         put("eligibility", serde_json::to_value(Picked { map: eligibility, keep: &keep.accounts }));
         put("held_deposits", serde_json::to_value(Picked { map: held_deposits, keep: &keep.held_deposits }));

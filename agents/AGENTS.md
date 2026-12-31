@@ -3221,7 +3221,9 @@ Run from the repo root:
 - New protocol version's reference log:
   `cargo run -p engine-core --example reference_log -- crates/core/tests/reference/v<N>.jsonl`, then
   the node's from it: `cargo run -p engine-node --example reference_log --
-  crates/core/tests/reference/v<N>.jsonl crates/node/tests/reference/v<N>.jsonl`
+  crates/core/tests/reference/v<N>.jsonl crates/node/tests/reference/v<N>.jsonl`. A version that changes the rules
+  of a log that records `RequireDepositReceipts` also writes a vault log, `v<N>-vault.jsonl`, with `--vault`, as
+  step 3 of `crates/core/README.md` says.
 - Supply chain: `cargo deny check` (CI runs it; install `cargo-deny` to run it locally)
 - Run a local node: `cargo run -p engine-node -- run --config config/dev.toml` (or set
   `CONFIG_PATH`); the API is served over TLS on `https://127.0.0.1:8080` with a self-signed

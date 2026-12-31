@@ -347,6 +347,7 @@ impl Sequencer {
             governance: cfg.governance,
             fault_proof: cfg.fault_proof,
             sub_account_factory: cfg.sub_account_factory,
+            vault_custody: cfg.vault_custody,
             governance_record: cfg.governance_record,
             inputs: cfg.inputs,
             roots: roots::Roots::start(cfg.metrics.state_root.reads_refused.clone())?,

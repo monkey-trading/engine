@@ -2019,6 +2019,46 @@ pair of tags.
 Exact receipts, unfinalised principal and finalised scan progress are deterministic state in the
 log. The host's scan cursor therefore cannot move them.
 
+### Deposits only as receipts
+
+Under vault custody, each deposit reaches the engine as a receipt of the vault's deposit. The
+receipt carries the vault's deposit id, payer, beneficiary and amount. Under vault custody, the
+trading server records in the log that the log accepts deposits only as receipts. This section calls
+that the rule.
+
+The trading server records the rule once, right before the activation that takes the log to protocol
+version V125 or a later version. The rest of this section calls V125 the rule's version. The
+[version list](../crates/core/src/protocol/versions.rs) describes it.
+
+On a log that records the rule, the engine rejects every deposit instruction that carries a
+reference of its own. The vault's deposit records hold no such reference. The one exception is the
+genesis's house capital of zero, which a trading server under vault custody sends too. Only the mock
+custody used for development sends other such instructions. The engine also rejects a retry of a
+pending deposit that no receipt backs, so such a deposit is never credited.
+
+On such a log, the engine rejects the activation of the rule's version while the log has a held or
+pending deposit that no receipt backs. On any log, the engine also rejects that activation while a
+held or pending deposit carries the reference of a receipt that does not back it. In the rule's
+version and later, it also rejects a retry of such a pending deposit on any log.
+
+When the engine rejects the activation on a log where votes do not govern, the trading server does
+not start until its operator acts. Where votes govern, the engine rejects the vote's activation, and
+the trading server keeps serving at the earlier version.
+
+A trading server under vault custody does not start on a log at the rule's version or later that
+does not record the rule. A trading server under mock custody does not start on a log that records
+it. Under vault custody, the trading server never retries a pending deposit that no receipt backs,
+on any log.
+
+The rule has these limits:
+
+- Before the record, a log keeps the earlier rules, under which such an instruction is held or left
+  pending. The activation of the rule's version rejects a log that has one, and the trading server
+  never credits one.
+- The rule rests on the record, which only the trading server writes. A replay of the log accepts a
+  log under vault custody that does not record it. Every trading server under vault custody rejects
+  such a log at its start once the log runs the rule's version or later.
+
 ### The scan and its boundary
 
 The scan reads each window of blocks once. A strict majority of the providers must agree on three
@@ -3059,7 +3099,10 @@ come from the custody state. The frontier count comes from the remaining state. 
 both whole.
 
 A pending or held deposit's leaf depends on whether its receipt is recorded. For each such deposit
-that the step changed, the step requires the witness to prove the receipt present or absent.
+that the step changed, the step requires the witness to prove the receipt present or absent. In
+protocol version V125 and later, a root also writes the held and pending deposit leaves at each
+changed receipt's reference again. The step requires the witness to prove each of those deposits
+present or absent.
 
 The step rejects a read of a held deposit, or of a queued withdrawal, whose leaf the witness gives
 as the other kind's entry. A read of a held deposit is also decided by the deposit's record leaf.

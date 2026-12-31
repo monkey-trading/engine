@@ -338,7 +338,7 @@ pub(super) async fn deposit(node: &Node, account: AccountId, reference: &str) ->
 
 /// One turn of the custody worker that retries pending deposits.
 async fn retry_turn(node: &Node) {
-    retry_batch(node.state.access.as_deref(), &node.state.tx, &mut None).await.unwrap();
+    retry_batch(node.state.access.as_deref(), &node.state.tx, &mut None, false).await.unwrap();
 }
 
 /// The commands whose events hold a session-key refusal.

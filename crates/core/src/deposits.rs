@@ -15,6 +15,7 @@ mod cash;
 mod conflicts;
 mod frontier;
 mod legacy;
+mod receipts_required;
 mod reorganisation;
 mod replacement;
 mod write_offs;

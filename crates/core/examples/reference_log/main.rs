@@ -1,7 +1,8 @@
 //! Writes a protocol reference log: a session through every command and main path, with each command's state
 //! root. Run once per protocol version and commit the output; it refuses to overwrite. Usage:
 //! `cargo run -p engine-core --example reference_log -- crates/core/tests/reference/v<N>.jsonl`, and with a second
-//! path the log a carried genesis opens from the session under the latest version, `v<N>-carried.jsonl`
+//! path the log a carried genesis opens from the session under the latest version, `v<N>-carried.jsonl`. With
+//! `--vault <path>` it also writes the vault log under the latest version, `v<N>-vault.jsonl` (`v125::vault`).
 
 #[path = "../../tests/common/mod.rs"]
 mod common;
@@ -37,6 +38,7 @@ mod v121;
 mod v122;
 mod v123;
 mod v124;
+mod v125;
 mod v14;
 mod v15;
 mod v16;
@@ -137,16 +139,27 @@ pub(crate) const SOL: MarketId = 10;
 pub(crate) const GOLD: MarketId = 11;
 pub(crate) const OIL: MarketId = 12;
 
-/// Writes the session to the given path and prints the event counts; given a second path, writes there the log
-/// whose genesis carries the state the session ends in under the latest version (`v93::carried`).
+/// Writes the session to the given path and prints the event counts. Given a second path, it writes there the log
+/// whose genesis carries the session's last state under the latest version (`v93::carried`). Given `--vault`, it
+/// writes the vault log under the latest version to the path after it (`v125::vault`).
 /// Fails if a path is missing, already exists, or cannot be written.
 fn main() -> anyhow::Result<()> {
-    let mut args = std::env::args_os().skip(1).map(PathBuf::from);
-    let path = args.next().ok_or_else(|| anyhow!("usage: reference_log <output.jsonl> [<carried.jsonl>]"))?;
+    let usage = || anyhow!("usage: reference_log <output.jsonl> [<carried.jsonl>] [--vault <vault.jsonl>]");
+    let mut args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    let vault = match args.iter().position(|arg| arg.as_os_str() == "--vault") {
+        Some(at) if at + 1 < args.len() => Some(args.drain(at..=at + 1).nth(1).ok_or_else(usage)?),
+        Some(_) => return Err(usage()),
+        None => None,
+    };
+    let mut args = args.into_iter();
+    let path = args.next().ok_or_else(usage)?;
     let mut session = session::session();
     write(&path, session.log.clone())?;
     if let Some(carried) = args.next() {
         write(&carried, v93::carried(&mut session, ProtocolVersion::LATEST))?;
+    }
+    if let Some(vault) = vault {
+        write(&vault, v125::vault(ProtocolVersion::LATEST))?;
     }
     Ok(())
 }
@@ -190,6 +203,16 @@ mod tests {
             engine.apply(&sequenced).expect("the carried log replays");
         }
         assert!(engine.carried_from().is_some());
+    }
+
+    #[test]
+    fn the_latest_vault_log_replays_from_a_new_engine_and_records_the_rule() {
+        let mut engine = Engine::new();
+        for sequenced in v125::vault(ProtocolVersion::LATEST) {
+            engine.apply(&sequenced).expect("the vault log replays");
+        }
+        assert!(engine.records_deposit_receipts_required());
+        assert_eq!(engine.protocol_version(), ProtocolVersion::LATEST);
     }
 
     #[test]

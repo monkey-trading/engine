@@ -84,7 +84,7 @@ async fn a_deposit_before_the_opening_credits_the_sub_account_on_the_retry_scree
     let opened = open(&node, owner, 0).await;
     assert!(matches!(opened.as_slice(), [Event::SubAccountOpened(_)]), "{opened:?}");
     let mut after = None;
-    let turn = retry_batch(Some(&client), &node.tx, &mut after).await.unwrap();
+    let turn = retry_batch(Some(&client), &node.tx, &mut after, true).await.unwrap();
     assert!(!turn.failing && !turn.unsettled);
     assert_eq!(node.balance(sub).await, Some(Fixed::from_int(50)));
     assert!(node.read(|engine| engine.pending_deposits().is_empty() && engine.held_deposits().is_empty()).await);

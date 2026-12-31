@@ -293,7 +293,7 @@ impl Custody {
         withdrawals: mpsc::UnboundedReceiver<SignedWithdrawal>,
         tx: mpsc::Sender<Request>,
     ) -> anyhow::Result<()> {
-        let retry = pending::run(self.access.as_deref(), tx.clone());
+        let retry = pending::run(self.access.as_deref(), tx.clone(), self.evm.is_some());
         match self.evm {
             None => tokio::select! {
                 () = log_withdrawals(withdrawals) => Ok(()),

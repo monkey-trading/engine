@@ -19,8 +19,15 @@ use crate::types::{AccountId, Millis};
 impl Engine {
     /// Dispatches the access-screened commands and, from `V24`, wraps raw funding ingress without
     /// a payer as payer-less access deposits, handing back the walk an order sets off. Returns `None` for every
-    /// other command.
+    /// other command. On a log that records `RequireDepositReceipts`, it first rejects a deposit that carries a
+    /// reference of its own (`deposits::receipts_required`). On such a log, it also first rejects a retry of a pending
+    /// deposit that no recorded receipt backs. It also first rejects such a retry when a receipt is recorded under the
+    /// deposit's reference. This applies on every log in `ProtocolVersion::DEPOSIT_RECEIPTS_FROM` and later.
     pub(crate) fn access_dispatch(&mut self, cmd: &Command, events: &mut Events) -> Option<Option<Task>> {
+        if let Some(rejection) = self.unbacked_deposit_rejection(cmd) {
+            events.push(rejection);
+            return Some(None);
+        }
         match cmd {
             Command::AttestEligibility { request, evidence } => self.attest_eligibility(request, evidence, events),
             Command::RetryDepositScreening { chain_ref, evidence } => {
