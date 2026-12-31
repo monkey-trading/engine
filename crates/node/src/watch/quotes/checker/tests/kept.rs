@@ -10,6 +10,7 @@
 //! - that a challenge whose broadcast went unanswered is counted once a search finds one that the watcher opened;
 //! - that a stored challenge is sent again only while its quote would be challenged at that time, and waits, logged
 //!   once, while every other check passes and the copy alone cannot say;
+//! - that a stored challenge past its checkpoint's challenge window gives its nonce to a transfer;
 //! - that a nonce below the stored ones that nothing holds is filled;
 //! - that a start rejects what another deployment stored.
 
@@ -367,4 +368,25 @@ async fn a_nonce_below_the_kept_ones_that_the_chain_passes_no_more_is_filled_wit
     kept.sort_by_key(|(nonce, _)| *nonce);
     assert_eq!(kept, [(0, Kind::Transfer), (1, Kind::Challenge)]);
     assert_eq!(fake.challenged(), [3, 7], "and the kept challenge goes out again above it");
+}
+
+#[tokio::test]
+async fn a_kept_challenge_past_its_checkpoints_window_gives_its_nonce_to_a_transfer() {
+    let dir = data_dir("watch-quotes-kept-past-window");
+    let fake = Fake::holding(&[5]);
+    // The challenge goes out, but neither its receipt nor the agreed block shows it.
+    (*fake.ignores.lock().unwrap(), *fake.receipts_fail.lock().unwrap()) = (true, true);
+    *fake.unmined.lock().unwrap() = true;
+    let (mut checker, clock) = clocked(&dir);
+    checker.suspects.push(judged(3, true));
+    poll(&mut checker, &fake, &[5]).await;
+    assert_eq!(checker.nonces.kept()[0].kind, Kind::Challenge);
+    assert_eq!(counted(&checker), 1, "counted once it went out");
+    // The checkpoint's challenge window closes while the suspect waits for its challenge to show.
+    fake.checkpoints.lock().unwrap().get_mut(&5).expect("the checkpoint").1 = NOW;
+    clock.advance(Duration::from_millis(RESEND_MS as u64));
+    poll(&mut checker, &fake, &[]).await;
+    assert_eq!(checker.nonces.kept()[0].kind, Kind::Transfer, "the challenge is not sent again");
+    assert_eq!(last_sent(&fake), Some((challenger(), 0, 0)), "a transfer of nothing takes its nonce");
+    assert_eq!(counted(&checker), 1, "and the challenge stays counted");
 }

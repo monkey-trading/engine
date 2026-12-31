@@ -11,7 +11,8 @@
 //!   time. That is the case when its suspect is let go or taken, or is not paged false. It is the case when the suspect
 //!   is not covered by the challenge's checkpoint, is judged under another rule set, or is held otherwise by the copy.
 //!   It is also the case when the latest block does not hold the challenge's rule set or checkpoint, or holds a bond
-//!   above what the challenge pays (`challenge::still_holds`).
+//!   above what the challenge pays. So is a checkpoint past its challenge window by the latest block's time
+//!   (`challenge::still_holds`).
 //! - A challenge that passes every other check waits while the checked copy cannot say whether its quote still stands
 //!   (`Checker::copy_says`). Its wait is logged at info once, with its nonce.
 //! - A transaction whose fee cap the chain's gas price has passed is signed again at its nonce, while the balance
@@ -335,8 +336,9 @@ impl Checker {
     /// Returns whether the stored challenge `signed` may go out again. It may only while its suspect would be
     /// challenged at that time. The suspect must be stored, untaken and paged false. It must be covered by the
     /// checkpoint, and judged under the rule set, that the challenge names. The latest block must hold that rule set and
-    /// checkpoint, and a price bond no higher than the most the challenge pays. Otherwise, the vote would reject the
-    /// challenge. The checked copy must also hold its quote under its class.
+    /// checkpoint, and a price bond no higher than the most the challenge pays. The checkpoint must be inside its
+    /// challenge window by the latest block's time. Otherwise, the vote would reject the challenge. The checked copy
+    /// must also hold its quote under its class.
     ///
     /// Every check but the copy's runs first, so a change ends the challenge whatever the copy says. The result is
     /// `Standing::Waits` only when every other check passes and the copy alone cannot say.
@@ -364,7 +366,7 @@ impl Checker {
         let Some(max_bond) = challenge::max_bond_of(&signed.sent) else {
             return Ok(Standing::Gone("as it names no bond".to_owned()));
         };
-        let (latest, _) = chain.agreed().await?;
+        let latest = chain.agreed().await?;
         // The suspect's version is the one that the stored challenge names, by the check above.
         let named = (signed.checkpoint, suspect, max_bond);
         if let Some(unheld) = challenge::still_holds(chain, latest, self.vote, named).await? {

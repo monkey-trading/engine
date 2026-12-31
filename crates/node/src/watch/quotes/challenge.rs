@@ -15,6 +15,7 @@
 //!
 //! - another rule set is current, or the current rule set gives the quote another window or tolerance;
 //! - the store holds another checkpoint at the seq;
+//! - the checkpoint is past its challenge window, so the vote would reject the challenge;
 //! - the bond is above the one read.
 //!
 //! A lower bond passes. An estimate that rejects the challenge is not paged when the latest block explains the
@@ -143,6 +144,8 @@ pub(crate) enum Unheld {
     Terms { version: u64 },
     /// The store holds another checkpoint at `seq` than the one that the judge agreed.
     Checkpoint { seq: u64 },
+    /// The checkpoint at `seq` is past its challenge window by the latest block's time.
+    Settled { seq: u64 },
     /// The price bond is `bond`, which is above `max_bond`, the most that the challenge pays.
     Bond { bond: U256, max_bond: U256 },
 }
@@ -155,6 +158,7 @@ impl Unheld {
                 "the next poll judges the quote again under the current rule set"
             }
             Self::Checkpoint { .. } => "the next poll finds the checkpoint over the quote again",
+            Self::Settled { .. } => "the next poll lets the quote go",
             Self::Bond { .. } => {
                 "the next poll approves the higher bond where the allowance falls short, and challenges again"
             }
@@ -172,6 +176,7 @@ impl std::fmt::Display for Unheld {
                 write!(f, "rule set {version} gives the quote another window or tolerance than the one that judged it")
             }
             Self::Checkpoint { seq } => write!(f, "the store's checkpoint at {seq} is no longer the one agreed"),
+            Self::Settled { seq } => write!(f, "the checkpoint at {seq} is past its challenge window"),
             Self::Bond { bond, max_bond } => {
                 write!(f, "the price bond is {bond}, above the {max_bond} the challenge pays")
             }
@@ -414,8 +419,8 @@ pub(crate) async fn prepare(
     }
     let call = challenge_call(checkpoint, &suspect.named(), (rules, bond));
     let estimate = chain.estimate(account.address, vote, call.into()).await?;
-    let (latest, _) = chain.agreed().await?;
-    if let Some(why) = still_holds(chain, latest, vote, (checkpoint, suspect, bond)).await? {
+    let (latest, time) = chain.agreed().await?;
+    if let Some(why) = still_holds(chain, (latest, time), vote, (checkpoint, suspect, bond)).await? {
         return Ok(Prepared::Changed(why));
     }
     if estimate.is_none() {
@@ -428,13 +433,14 @@ pub(crate) async fn prepare(
 
 /// Returns the first difference between the agreed block `latest` and what a challenge of `suspect`'s quote names, or
 /// `None` when there is none. The challenge names the checkpoint `checkpoint` and the rule set that judged the quote.
-/// It pays at most `max_bond`. The watcher sends a challenge, and sends it again, only while this returns `None`.
+/// It pays at most `max_bond`. The checkpoint must also be inside its challenge window at `time`, the latest block's
+/// time in seconds. The watcher sends a challenge, and sends it again, only while this returns `None`.
 /// Error cases:
 /// - A read fails.
 /// - The current rule set's version does not fit a `u64`.
 pub(crate) async fn still_holds(
     chain: &impl AvailabilityChain,
-    latest: BlockRef,
+    (latest, time): (BlockRef, u64),
     vote: Address,
     (checkpoint, suspect, max_bond): (CheckpointId, &Suspect, U256),
 ) -> anyhow::Result<Option<Unheld>> {
@@ -453,9 +459,16 @@ pub(crate) async fn still_holds(
     }
     // The vote accepts a challenge in whichever checkpoint the store holds at the seq. This read keeps the challenge
     // in the checkpoint that the judge agreed.
-    let stored = view(chain, latest, checkpoint_store(chain), checkpointAtCall { seq: checkpoint.seq }).await?;
+    let store = checkpoint_store(chain);
+    let stored = view(chain, latest, store, checkpointAtCall { seq: checkpoint.seq }).await?;
     if (stored.root, stored.prefix) != (checkpoint.root, checkpoint.prefix) {
         return Ok(Some(Unheld::Checkpoint { seq: checkpoint.seq }));
+    }
+    // The vote rejects a challenge of a checkpoint past its window. A challenge sent again after the window closes
+    // would only revert, and hold every later challenge behind its nonce.
+    let payable = view(chain, latest, store, payableFromCall { seq: checkpoint.seq }).await?;
+    if payable <= U256::from(time) {
+        return Ok(Some(Unheld::Settled { seq: checkpoint.seq }));
     }
     let escrow = view(chain, latest, vote, escrowCall {}).await?;
     let bond = view(chain, latest, escrow, bondOfCall { kind: PRICE }).await?;
@@ -500,7 +513,7 @@ pub(crate) async fn send_challenge(
         Ok(()) => Opened::Landed,
         Err(Failed::Sent(e)) if e.is::<Refusal>() => {
             let unheld = match chain.agreed().await {
-                Ok((latest, _)) => still_holds(chain, latest, vote, (checkpoint, suspect, bond)).await.ok().flatten(),
+                Ok(latest) => still_holds(chain, latest, vote, (checkpoint, suspect, bond)).await.ok().flatten(),
                 Err(_) => None,
             };
             Opened::Reverted { why: format!("{e:#}"), unheld }

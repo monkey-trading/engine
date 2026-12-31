@@ -832,11 +832,13 @@ The second check makes a false challenge less likely, but it cannot make a chall
   the challenge lands. It rejects the challenge with `BondAboveMax` when the bond has risen above
   the maximum that the challenge specifies. A lower bond does not stop the challenge.
 - Just before it sends a challenge, the watcher reads the current rule set, the covering checkpoint
-  and the price bond again at the latest block. It sends nothing, and raises no alert, in three
+  and the price bond again at the latest block. It sends nothing, and raises no alert, in four
   cases:
   - Another rule set applies. The next poll judges the quote again under that rule set.
   - The store holds another checkpoint at the covering `seq`. The next poll finds the checkpoint
     over the quote again.
+  - The checkpoint is past its challenge window by the latest block's time. `PriceVote` would
+    reject the challenge, so the next poll lets the quote go.
   - The bond has risen above the one the watcher read. The next poll approves the higher bond, if
     the allowance falls short of it, and challenges again.
 - The watcher sends at most one challenge in each poll. It writes each transaction it signs to
@@ -853,6 +855,7 @@ The second check makes a false challenge less likely, but it cannot make a chall
     still judges it;
   - the latest block still holds that rule set and checkpoint, and a price bond no higher than the
     one that the challenge names;
+  - the checkpoint is still inside its challenge window by the latest block's time;
   - the watcher's checked copy still holds the quote, under the same asset class.
 - The watcher checks these conditions in that order, so a change on chain ends the challenge
   whatever the copy says. When every other condition holds and the copy cannot yet say whether it
