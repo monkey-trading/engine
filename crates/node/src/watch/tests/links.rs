@@ -141,6 +141,7 @@ async fn a_posting_at_a_passed_link_is_judged_against_a_replay_of_the_copy() {
 
     let mut links = LinkRoots::default();
     let verdict = loop {
+        links.poll();
         match links.verdict(seq, claim.root, &follower) {
             Some(Verdict::Waiting) => {
                 assert!(links.running(seq), "a wait is a replay running, which the judge pages");

@@ -13,49 +13,63 @@ use crate::checkpoints::{CheckpointChain, Poster, View, Work};
 use crate::log::{Checkpoint, CheckpointParent};
 use crate::sequencer::Request;
 
-/// The checkpoints the vault can never take, by seq and root, each with the signer epoch it was signed in. A checkpoint
-/// is dead when it was superseded, signed over a dead one, or left off the chains from a final checkpoint. Work over a
-/// dead one is dropped as it arrives, as the sequencer may sign over one before it hears of it.
+/// The checkpoints the vault can never take, by seq and root, each with the signer epoch it was signed in and the
+/// parents it was signed over. A checkpoint is dead when it was superseded, signed over a dead one, or left off the
+/// chains from a final checkpoint. Work over a dead one is dropped as it arrives, as the sequencer may sign over one
+/// before it hears of it.
 ///
-/// A rebuilt link signed again in a later epoch has the same seq and root as the one superseded for its past epoch,
-/// and the vault takes it. Such a checkpoint is not dead, and the set records it as signed again in that epoch
-/// (`revived`). A parent names only a seq and root, so a checkpoint over a dead one's seq and root is dead unless that
-/// checkpoint was signed again in the child's epoch or an earlier one.
+/// A rebuilt link may have the seq and root of a dead checkpoint and still be one the vault takes. It may be the same
+/// link signed again in a later epoch, after the one superseded for its past epoch. It may also stand over another
+/// parent, as a link rebuilt over a fallback chain at the seq of a dead main checkpoint. Such a checkpoint is not dead,
+/// and the set records it as live at that seq and root (`revived`), with its epoch and parent. A parent names only a
+/// seq and root, so a checkpoint over a dead one's seq and root is dead unless a live one was recorded there in the
+/// child's epoch or an earlier one.
 #[derive(Default)]
-pub(crate) struct Dead(BTreeMap<(u64, String), u64>, BTreeMap<(u64, String), u64>);
+pub(crate) struct Dead(BTreeMap<Key, u64>, BTreeMap<Key, (u64, Option<Key>)>, BTreeMap<Key, BTreeSet<Option<Key>>>);
+
+/// A checkpoint's seq and root.
+type Key = (u64, String);
 
 /// The signer epoch `checkpoint` signs, zero for one before v3.
 fn epoch_of(checkpoint: &Checkpoint) -> u64 {
     checkpoint.v3.as_ref().map_or(0, |v3| v3.epoch)
 }
 
+/// The seq and root of `checkpoint`'s parent, if it names one.
+fn parent_of(checkpoint: &Checkpoint) -> Option<(u64, String)> {
+    checkpoint.parent.map(|parent| (parent.seq, parent.root.to_string()))
+}
+
 impl Dead {
     /// Marks `checkpoint` dead.
     pub(crate) fn kill(&mut self, checkpoint: &Checkpoint) {
-        self.mark((checkpoint.seq, checkpoint.root.clone()), epoch_of(checkpoint));
+        self.mark((checkpoint.seq, checkpoint.root.clone()), parent_of(checkpoint), epoch_of(checkpoint));
     }
 
-    /// Marks the checkpoint at `key` dead through `epoch`. A record of it signed again in `epoch` or an earlier one goes:
-    /// that checkpoint is dead too.
-    fn mark(&mut self, key: (u64, String), epoch: u64) {
-        if self.1.get(&key).is_some_and(|again| *again <= epoch) {
+    /// Marks the checkpoint at `key` over `parent` dead through `epoch`. A live record at `key` over the same parent in
+    /// `epoch` or an earlier one goes: that checkpoint is dead too.
+    fn mark(&mut self, key: (u64, String), parent: Option<(u64, String)>, epoch: u64) {
+        if self.1.get(&key).is_some_and(|(again, over)| *again <= epoch && *over == parent) {
             self.1.remove(&key);
         }
+        self.2.entry(key.clone()).or_default().insert(parent);
         let dead = self.0.entry(key).or_insert(epoch);
         *dead = (*dead).max(epoch);
     }
 
-    /// Whether the checkpoint at `key`, signed in `epoch`, is dead.
-    fn dead_in(&self, key: &(u64, String), epoch: u64) -> bool {
-        self.0.get(key).is_some_and(|dead| *dead >= epoch)
+    /// Whether the checkpoint at `key` over `parent`, signed in `epoch`, is dead.
+    fn dead_in(&self, key: &(u64, String), parent: &Option<(u64, String)>, epoch: u64) -> bool {
+        let over = self.2.get(key).is_none_or(|parents| parents.contains(parent));
+        over && self.0.get(key).is_some_and(|dead| *dead >= epoch)
     }
 
     /// Whether `work`'s checkpoint is dead.
     pub(crate) fn holds(&self, work: &Work) -> bool {
-        self.dead_in(&(work.checkpoint.seq, work.checkpoint.root.clone()), epoch_of(&work.checkpoint))
+        let cp = &work.checkpoint;
+        self.dead_in(&(cp.seq, cp.root.clone()), &parent_of(cp), epoch_of(cp))
     }
 
-    /// Whether `parent` names a dead checkpoint that no later epoch signed again: a payout proved against its root is
+    /// Whether `parent` names a dead checkpoint that no live one stands beside: a payout proved against its root is
     /// gone.
     pub(crate) fn holds_parent(&self, parent: CheckpointParent) -> bool {
         let key = (parent.seq, parent.root.to_string());
@@ -63,28 +77,33 @@ impl Dead {
     }
 
     /// Whether a checkpoint signed in `epoch` over `parent` is over a dead one: one dead at the parent's seq and root
-    /// that was not signed again in `epoch` or an earlier one.
+    /// with no live one recorded there in `epoch` or an earlier one.
     fn over_dead(&self, parent: CheckpointParent, epoch: u64) -> bool {
         let key = (parent.seq, parent.root.to_string());
-        parent.has_checkpoint && self.0.contains_key(&key) && !self.1.get(&key).is_some_and(|again| *again <= epoch)
+        parent.has_checkpoint
+            && self.0.contains_key(&key)
+            && !self.1.get(&key).is_some_and(|(again, _)| *again <= epoch)
     }
 
-    /// Whether `work` is dead or signed over a dead checkpoint, which makes it dead too. A checkpoint signed again in a
-    /// later epoch than the dead one at its seq and root is recorded as signed again (`revived`).
+    /// Whether `work` is dead or signed over a dead checkpoint, which makes it dead too. A checkpoint at a dead one's
+    /// seq and root that is not dead itself, signed in a later epoch or over another parent, is recorded as live there
+    /// (`revived`).
     pub(crate) fn takes(&mut self, work: &Work) -> bool {
         let cp = &work.checkpoint;
-        let (key, epoch) = ((cp.seq, cp.root.clone()), epoch_of(cp));
+        let (key, parent, epoch) = ((cp.seq, cp.root.clone()), parent_of(cp), epoch_of(cp));
         let over_dead = cp.parent.is_some_and(|parent| self.over_dead(parent, epoch));
         if over_dead {
-            self.mark(key, epoch);
+            self.mark(key, parent, epoch);
             return true;
         }
         if self.holds(work) {
             return true;
         }
         if self.0.contains_key(&key) {
-            let again = self.1.entry(key).or_insert(epoch);
-            *again = (*again).min(epoch);
+            let again = self.1.entry(key).or_insert((epoch, parent.clone()));
+            if epoch < again.0 {
+                *again = (epoch, parent);
+            }
         }
         false
     }
@@ -101,7 +120,7 @@ impl Dead {
                 work.checkpoint.parent.is_some_and(|parent| alive.contains(&(parent.seq, parent.root.to_string())));
             match reached && !self.holds(work) {
                 true => _ = alive.insert(key),
-                false => self.mark(key, epoch_of(&work.checkpoint)),
+                false => self.mark(key, parent_of(&work.checkpoint), epoch_of(&work.checkpoint)),
             }
         }
     }

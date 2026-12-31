@@ -420,6 +420,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         // first poll does not walk the history again.
         watcher.check_head(&observed).await;
         watcher.read_stored(&observed).await;
+        watcher.link_roots.poll();
         watcher.judge_inputs(&observed).await?;
         watcher.judge(&observed)?;
         watcher.prove(&observed).await?;

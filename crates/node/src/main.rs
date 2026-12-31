@@ -394,7 +394,10 @@ fn main() -> anyhow::Result<()> {
                 match engine_node::rebuilt_links::check(log.path())? {
                     0 => {}
                     links => {
-                        println!("rebuilt links: {links}, each at the root, prefix and stamp the log's commands give")
+                        println!(
+                            "rebuilt links: {links}, each at the root, prefix, inputs digest and stamp the log's \
+                             commands give"
+                        )
                     }
                 }
             } else {

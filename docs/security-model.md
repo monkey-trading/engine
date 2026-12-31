@@ -1116,8 +1116,8 @@ which it does for the latest 65,536 instructions. It keeps the link's prefix, si
 checkpoint's prefix points start from it. The link itself is not a prefix point.
 
 For a log that holds a link, `engine replay` reads the log's instructions once more. Each link's
-root, command prefix and timestamp must be the ones that the instructions give at its sequence
-number.
+root, command prefix, inputs digest and timestamp must be the ones that the instructions give at its
+sequence number.
 
 A watcher's copy notes the state at each place where a link may stand, as it passes that place.
 Such a place is a whole number of interval caps after a recent checkpoint or link. Every chain of
@@ -1129,7 +1129,8 @@ state, as it judges any posting at a sequence number with no entry.
 
 A copy that did not note the state there replays itself to the link's sequence number instead.
 While that replay runs, the watcher raises the Warning `watch_checkpoint_unauthenticated` for the
-posted link. It then judges the posted root against the replay.
+posted link, and compares the posted fields with the link the copy holds. It then judges the posted
+root, command prefix, timestamp, inputs digest and input counters against the replay.
 
 A restart takes back the links that the vault has not finalized from the log, as it takes back
 checkpoint entries. The availability responder answers a challenge of a link's range from its

@@ -250,14 +250,21 @@ impl<C: WatchChain> Watcher<'_, C> {
                 }
                 // A link stands in the log after the commands since its seq. A copy that took the state where one may
                 // stand, and holds no entry there yet, waits to pass the operator's head before the entry is missing.
+                // So does a copy whose link at the seq is of an earlier epoch than the vault's record, as the same link
+                // signed again stands in the log after it.
+                let link_epoch =
+                    follower.replica().rebuilt_link(seq).and_then(|link| link.v3.as_ref()).map(|v3| v3.epoch);
+                let resigned = stored.zip(link_epoch).is_some_and(|(stored, epoch)| epoch < stored.epoch);
                 let compared = match compared {
-                    Some(Fields::Differ("entry", why)) if follower.replica().may_hold_link(seq) => {
+                    Some(Fields::Differ(field, why))
+                        if (field == "entry" && follower.replica().may_hold_link(seq)) || resigned =>
+                    {
                         match self.checks.wait_for_head(what, follower, now) {
                             Some(waiting) => {
                                 verdict = waiting;
                                 None
                             }
-                            None => Some(Fields::Differ("entry", why)),
+                            None => Some(Fields::Differ(field, why)),
                         }
                     }
                     compared => compared,

@@ -1157,8 +1157,10 @@ unchecked. While it runs, the log line says the copy is replaying, and the alert
 replay matches.
 
 A replay that reaches another root raises `watch_root_mismatch` instead. A posted field that differs
-from the link raises `watch_checkpoint_mismatch` at once, while the replay runs. If the replay failed, its log line gives
-the reason. Fix what the reason names, then restart the watcher, which replays again.
+from the link raises `watch_checkpoint_mismatch` at once, while the replay runs.
+
+If the replay failed, its log line gives the reason. Fix what the reason names, then restart the
+watcher, which replays again.
 
 For a gap:
 

@@ -275,7 +275,8 @@ fn a_rebuild_passes_over_a_link_another_key_signed() {
 
 /// A link the worker superseded for its past signer epoch and the gate rebuilt at the same seq and root in a later
 /// epoch is not dead, nor is the link signed over it. One signed again in the dead link's own epoch is, and so is a
-/// later epoch's checkpoint over a dead one that was never signed again, or over one that died again since.
+/// later epoch's checkpoint over a dead one that was never signed again, or over one that died again since. A link at
+/// a dead checkpoint's seq and root over another parent is not dead either.
 #[test]
 fn a_link_rebuilt_in_a_later_epoch_is_not_dead() {
     let link = |seq: u64, parent: Option<u64>, epoch: u64| {
@@ -315,6 +316,12 @@ fn a_link_rebuilt_in_a_later_epoch_is_not_dead() {
     dead.kill(&link(20, Some(10), 2).checkpoint);
     assert!(dead.takes(&link(30, Some(20), 2)), "the epoch 2 link over it, signed again before it died again");
     assert!(!dead.takes(&link(20, Some(10), 3)), "the link signed again in epoch 3");
+    // A link rebuilt over a fallback chain at the seq and root of a dead main checkpoint, in the same epoch, is live,
+    // and so is the checkpoint over it.
+    dead.kill(&link(202, Some(148), 1).checkpoint);
+    assert!(!dead.takes(&link(202, Some(138), 1)), "the link over another parent");
+    assert!(!dead.takes(&link(266, Some(202), 1)), "the checkpoint over the link");
+    assert!(dead.takes(&link(202, Some(148), 1)), "the dead main checkpoint itself");
 }
 
 // ── Helpers ──
