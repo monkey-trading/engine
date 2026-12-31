@@ -230,3 +230,27 @@ async fn a_challenge_is_not_sent_while_the_latest_block_gives_other_terms_under_
     assert!(message.ends_with("the next poll judges the quote again under the current rule set"), "{message}");
     assert_eq!(version, "1");
 }
+
+#[tokio::test]
+async fn other_terms_under_the_same_version_drop_a_stored_decision_and_the_quote_is_judged_again() {
+    let (_guard, mut lines) = capture_field("rules");
+    let dir = data_dir("watch-quotes-rule-lines-stored-decision");
+    let fake = Fake::holding(&[5]);
+    let mut checker = checker(&dir, false);
+    // Under rule set 1, at 15 bps, the published history put the quote inside, while the copy could not say its class.
+    let how = "the quote lies within its source's published history, 102.36 to 102.36".to_owned();
+    let progress = Progress { history: None, ends: Some(Deferred { rules: 1, how }), ..Progress::default() };
+    checker.suspects.push(Suspect { progress, ..judged(3, false) });
+    // A reorganisation puts a tolerance of 10 bps for crypto under rule set 1. The poll comes before the quote's
+    // published history is out, so a quote judged again waits for that history.
+    *fake.rules.lock().unwrap() = (1, 10);
+    poll_at(&mut checker, &fake, (TS as u64 + 40_000) / 1_000, &[5]).await;
+    let seen = logged(&mut lines, "");
+    let rules_of = |start: &str| -> Vec<&str> {
+        seen.iter().filter(|(message, _)| message.starts_with(start)).map(|(_, rules)| rules.as_str()).collect()
+    };
+    assert!(rules_of("a suspect quote settles").is_empty(), "the stored decision is not carried out");
+    assert_eq!(rules_of("the decision to let a quote go, stored under rule set 1"), ["1"]);
+    let suspect = &checker.suspects[0];
+    assert_eq!((suspect.tolerance_bps, &suspect.progress.ends), (10, &None), "judged again at 10 bps");
+}

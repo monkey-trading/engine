@@ -907,6 +907,10 @@ The second check makes a false challenge less likely, but it cannot make a chall
 - The watcher stores the quotes that wait for their second check in `<data_dir>/quotes.json`. The
   file also records whether each quote was paged or challenged. It also records each decision to
   let a quote go while that decision waits for the copy to be checked.
+- Such a decision stands only while the current rule set has the version that the decision was made
+  under, and gives the quote the same window and tolerance. A reorganisation of the chain can put
+  other terms under the same version. Otherwise the watcher drops the decision and judges the quote
+  again under the current rule set.
 - After a restart, the watcher checks each stored quote again and challenges no quote a second time.
   It pages the false quotes again, which the alert routing counts as the same episode.
 - The watcher stores at most 64 such quotes for each market and source, and 10,000 in all. Past a

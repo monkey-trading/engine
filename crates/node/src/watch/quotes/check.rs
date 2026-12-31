@@ -143,7 +143,7 @@ pub(crate) struct Progress {
     pub uncovered_warned: bool,
     /// A check's finding that the suspect should end, made while the copy could not yet say the suspect's class. The
     /// suspect ends in that way once the copy gives that class. Until then, the suspect goes no further, unless the
-    /// rule set moves first.
+    /// rule set's version, the suspect's window or its tolerance moves first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ends: Option<Deferred>,
     /// The version of the rule set that the last false-quote line named (`alerts::page`). It is `None` until that line
@@ -157,8 +157,9 @@ pub(crate) struct Progress {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Deferred {
-    /// The version of the rule set that the check judged the suspect under. Under another rule set, the finding does
-    /// not stand.
+    /// The version of the rule set that the check judged the suspect under. The finding stands only while that version
+    /// is current, and gives the suspect the window and the tolerance that the suspect stores (`Suspect::same_terms`).
+    /// A reorganisation of the chain can put other terms under the same version.
     pub rules: u64,
     /// Why the suspect should end.
     pub how: String,
@@ -303,8 +304,8 @@ pub(crate) fn rebase(record: &Record, suspect: &mut Suspect, rules: &Rules) -> R
 }
 
 /// Judges `suspect` again on `record` under `rules`. Rebuilds its window and tolerance by its class, whether or not
-/// they moved, because a check made under another rule set does not stand. The suspect is judged in the same way as
-/// one that `rebase` moves.
+/// they moved. A check made under another rule set does not stand, nor does one made under other terms of the same
+/// version. The suspect is judged in the same way as one that `rebase` moves.
 pub(crate) fn recheck(record: &Record, suspect: &mut Suspect, rules: &Rules) -> Rebased {
     let ts = Millis::try_from(suspect.ts).unwrap_or(Millis::MAX);
     suspect.rules_version = rules.version;

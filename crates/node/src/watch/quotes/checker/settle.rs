@@ -181,13 +181,23 @@ impl Checker {
         round: &mut Round,
         suspect: &mut Suspect,
     ) -> anyhow::Result<Option<Fate>> {
-        // A check that found that the suspect should end stands until the copy gives a class, while the rule set that
-        // the check was made under is current. Under another rule set, the first check is made again under the current
-        // one before anything else, whatever the new rule set moved.
+        // A check that found that the suspect should end stands until the copy gives a class. The check stands only
+        // while the rule set that it was made under is current, and gives the window and the tolerance that the
+        // suspect stores. A reorganisation of the chain can put other terms under the same version. Otherwise, the
+        // first check is made again under the current rule set before anything else, whatever the rule set moved.
         if let Some(deferred) = suspect.progress.ends.take() {
-            if deferred.rules == rules.version {
+            if deferred.rules == rules.version && suspect.same_terms(rules) {
                 return Ok(Some(self.decided(suspect, rules, deferred.how)?));
             }
+            info!(
+                seq = suspect.seq,
+                market = suspect.market,
+                source = suspect.source,
+                rules = rules.version,
+                "the decision to let a quote go, stored under rule set {}, does not stand under the current rule \
+                 set's terms: the quote is judged again",
+                deferred.rules
+            );
             let rechecked = check::recheck(&self.record.lock().expect("the record's lock"), suspect, rules);
             if rechecked == Rebased::Inside {
                 let how = format!("under rule set {} the quote lies within the watcher's record", rules.version);
