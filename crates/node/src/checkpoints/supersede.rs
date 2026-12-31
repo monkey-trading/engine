@@ -35,8 +35,12 @@ impl Dead {
         self.mark((checkpoint.seq, checkpoint.root.clone()), epoch_of(checkpoint));
     }
 
-    /// Marks the checkpoint at `key` dead through `epoch`.
+    /// Marks the checkpoint at `key` dead through `epoch`. A record of it signed again in `epoch` or an earlier one goes:
+    /// that checkpoint is dead too.
     fn mark(&mut self, key: (u64, String), epoch: u64) {
+        if self.1.get(&key).is_some_and(|again| *again <= epoch) {
+            self.1.remove(&key);
+        }
         let dead = self.0.entry(key).or_insert(epoch);
         *dead = (*dead).max(epoch);
     }

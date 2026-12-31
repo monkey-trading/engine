@@ -78,8 +78,13 @@ struct HeadWait {
     first: Option<u64>,
     /// The first head named after that. The operator named it after it logged the link.
     target: Option<u64>,
-    /// When the posting was first judged.
+    /// When the grace started, and the copy's tip then. The grace runs from when the copy passed `first`, or from the
+    /// first judgment with no head known. Until the copy passes `first`, it starts over whenever the copy's tip moves,
+    /// as the copy is catching up toward the link.
     since: Instant,
+    tip: Option<u64>,
+    /// Whether the copy has passed `first`, or no head was known.
+    past_first: bool,
     /// Whether the wait has ended. An ended wait stays ended, so the posting's verdict does not flip back.
     over: bool,
 }
@@ -136,13 +141,24 @@ impl Checks {
 
     /// `Waiting` while the copy has still to pass a head the operator named after `what` was first judged, as the
     /// head it named before may predate the link. `None` once the copy is past such a head, or once the grace has run
-    /// from the first judgment, whatever heads the operator named or did not: the copy has passed the posting's seq,
+    /// out (`HeadWait::since`), whatever heads the operator named or did not. The copy has passed the posting's seq,
     /// and the posting is then judged on what the copy holds. The wait ends once for each posting.
     pub(super) fn wait_for_head(&mut self, what: Judged, held: &impl Held, now: Instant) -> Option<Verdict> {
         let (tip, head) = (held.last_seq(), held.operator_head());
-        let wait = self.passed.entry(what).or_insert(HeadWait { first: head, target: None, since: now, over: false });
+        let past = |first: Option<u64>| first.is_none_or(|first| tip.is_some_and(|tip| tip > first));
+        let wait = self.passed.entry(what).or_insert(HeadWait {
+            first: head,
+            target: None,
+            since: now,
+            tip,
+            past_first: past(head),
+            over: false,
+        });
         if wait.target.is_none() && head.is_some_and(|head| wait.first.is_none_or(|first| head > first)) {
             wait.target = head;
+        }
+        if !wait.past_first && (past(wait.first) || wait.tip != tip) {
+            (wait.since, wait.tip, wait.past_first) = (now, tip, past(wait.first));
         }
         let passed = wait.target.zip(tip).is_some_and(|(target, tip)| tip > target);
         wait.over |= passed || now.duration_since(wait.since) >= self.grace;

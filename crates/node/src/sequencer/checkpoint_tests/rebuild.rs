@@ -111,9 +111,10 @@ fn a_restart_takes_the_logged_links_back_as_outstanding_checkpoints() {
     assert_eq!(seq.gate.as_ref().unwrap().parent.seq, next.seq, "the chain goes on from the checkpoint over them");
 }
 
-/// A takeover's cut to a checkpoint the copy holds only as a rebuilt link is refused under Critical
-/// `takeover_at_rebuilt_link`, and neither the log nor a rollback record beside it changes. A cut to the checkpoint
-/// entry over the last link, which the gate signs at once, goes ahead.
+/// A takeover's cut to a checkpoint the copy holds as a rebuilt link is refused under Critical
+/// `takeover_at_rebuilt_link`, though a checkpoint entry beside it shares its seq and root. Neither the log nor a
+/// rollback record beside it changes. A cut to the checkpoint entry over the last link, which the gate signs at once,
+/// goes ahead.
 #[test]
 fn a_cut_to_a_link_is_refused_and_changes_nothing() {
     let mut node = capped(Node::new("interval-links-cut"));
@@ -123,8 +124,10 @@ fn a_cut_to_a_link_is_refused_and_changes_nothing() {
     node.seq.checkpoint().unwrap();
     let over = node.queued.try_recv().expect("a checkpoint over the last link").checkpoint;
     node.seq.sequence(Command::Tick).unwrap().unwrap();
-    node.seq.flush().unwrap();
     let last = links.last().unwrap().checkpoint.clone();
+    // A checkpoint entry at the link's seq and root, as an outgoing key's the vault refused, hides nothing.
+    node.seq.record(LogEntry::Checkpoint(last.clone())).unwrap();
+    node.seq.flush().unwrap();
     let Node { seq, dir, .. } = node;
     drop(seq);
 
@@ -230,7 +233,7 @@ fn a_rebuild_reads_on_to_the_logs_end() {
 
 /// A link the worker superseded for its past signer epoch and the gate rebuilt at the same seq and root in a later
 /// epoch is not dead, nor is the link signed over it. One signed again in the dead link's own epoch is, and so is a
-/// later epoch's checkpoint over a dead one that was never signed again.
+/// later epoch's checkpoint over a dead one that was never signed again, or over one that died again since.
 #[test]
 fn a_link_rebuilt_in_a_later_epoch_is_not_dead() {
     let link = |seq: u64, parent: Option<u64>, epoch: u64| {
@@ -266,6 +269,10 @@ fn a_link_rebuilt_in_a_later_epoch_is_not_dead() {
     assert!(dead.takes(&link(20, Some(10), 1)), "the dead link itself");
     dead.kill(&link(50, Some(40), 1).checkpoint);
     assert!(dead.takes(&link(60, Some(50), 2)), "a later epoch's checkpoint over one never signed again");
+    // The link signed again in epoch 2 dies again in epoch 3: what was signed over it in epoch 2 dies with it.
+    dead.kill(&link(20, Some(10), 2).checkpoint);
+    assert!(dead.takes(&link(30, Some(20), 2)), "the epoch 2 link over it, signed again before it died again");
+    assert!(!dead.takes(&link(20, Some(10), 3)), "the link signed again in epoch 3");
 }
 
 // ── Helpers ──

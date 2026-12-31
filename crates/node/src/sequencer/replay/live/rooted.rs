@@ -70,7 +70,7 @@ impl LiveReplay {
 
     /// Whether a rebuilt link may stand at `seq` under the store's cap: a whole number of caps after a checkpoint or
     /// link the replica knows of (`anchor_seqs`), or, over the log's start, one command short of a whole number of caps
-    /// (`LinkPlan::boundaries`). With no cap, any seq.
+    /// (`LinkPlan::first`). With no cap, any seq.
     pub(crate) fn may_hold_link(&self, seq: u64) -> bool {
         let Some(cap) = self.rooted.link_cap else { return true };
         let after = |anchor: u64| seq > anchor && (seq - anchor).is_multiple_of(cap);

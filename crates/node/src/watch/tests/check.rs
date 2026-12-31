@@ -169,8 +169,9 @@ fn a_passed_seq_waits_for_the_operators_head_before_it_differs() {
     );
 }
 
-/// A posting at a passed seq where a link may stand waits at most the grace from its first judgment, though the copy
-/// keeps taking commands and the operator names no newer head. It then differs, and stays so at later judgments.
+/// A posting at a passed seq where a link may stand waits while the copy catches up toward the head the operator named
+/// at the first judgment, however long that takes, and ends once the copy stalls for the grace. Past that head, the
+/// wait runs at most the grace though the operator names no newer head. It then differs, and stays so.
 #[test]
 fn a_wait_for_a_link_at_a_passed_seq_ends_at_the_grace_and_stays_ended() {
     let mut copy = Copy { tip: Some(10), operator_head: Some(20), ..Copy::default() };
@@ -179,9 +180,15 @@ fn a_wait_for_a_link_at_a_passed_seq_ends_at_the_grace_and_stays_ended() {
     let posted = Judged::Checkpoint(5, hash(1));
     assert_eq!(checks.judge(posted, &mut copy, now), Verdict::Waiting);
     copy.tip = Some(15);
-    assert_eq!(checks.judge(posted, &mut copy, now + GRACE / 2), Verdict::Waiting, "the copy moves, the wait runs on");
-    assert_eq!(checks.judge(posted, &mut copy, now + GRACE), Verdict::Differs { held: None });
-    assert_eq!(checks.judge(posted, &mut copy, now + GRACE), Verdict::Differs { held: None }, "and stays ended");
+    assert_eq!(checks.judge(posted, &mut copy, now + GRACE), Verdict::Waiting, "catching up toward the head");
+    copy.tip = Some(18);
+    assert_eq!(checks.judge(posted, &mut copy, now + 2 * GRACE), Verdict::Waiting, "still catching up");
+    assert_eq!(checks.judge(posted, &mut copy, now + 3 * GRACE), Verdict::Differs { held: None }, "stalled");
+    let other = Judged::Checkpoint(6, hash(1));
+    copy.tip = Some(21);
+    assert_eq!(checks.judge(other, &mut copy, now), Verdict::Waiting, "past the head, no newer one named");
+    assert_eq!(checks.judge(other, &mut copy, now + GRACE), Verdict::Differs { held: None });
+    assert_eq!(checks.judge(other, &mut copy, now + GRACE), Verdict::Differs { held: None }, "and stays ended");
 }
 
 /// A false root at a passed seq where no rebuilt link may stand differs at once, whatever head the operator names.

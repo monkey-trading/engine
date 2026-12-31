@@ -88,13 +88,11 @@ impl CheckpointRpc {
                 }
             }
             // The store refuses for good a checkpoint past the cap from its parent, which an older release reserved
-            // before the trading server rebuilt the missing links. The first link rebuilt over that parent takes its
-            // nonce. A checkpoint over a later parent, once the vault took the links another relayer posted, goes on
-            // as after any progress.
+            // before the trading server rebuilt the missing links. A link rebuilt over that parent takes its nonce, or
+            // one over a later link another relayer posted.
             Some(previous)
                 if previous.superseded
-                    || (crate::checkpoints::history::past_cap(&previous.checkpoint, self.max_interval)
-                        && cp.parent == previous.checkpoint.parent) =>
+                    || crate::checkpoints::history::past_cap(&previous.checkpoint, self.max_interval) =>
             {
                 self.reserve_after_superseded(cp, &previous, latest_nonce).await?
             }

@@ -1197,13 +1197,13 @@ an index: load only the rule whose hint matches the current action.
   reaches (`checkpoints/supersede.rs`, `sequencer/checkpoints/chains.rs`, a recovery sorting the log's
   checkpoints into the two in `sequencer/recovery/chains.rs`, and the custody audit's replay, given the store's cap,
   taking a checkpoint of exactly the cap over an earlier one as a fallback link that supersedes no checkpoint a gap's
-  edge proved, `Replay::hold_to_cap`); the limit a signer's retirement leaves is in `interval.rs`;
-  `sequencer/checkpoints/rebuild.rs` rebuilds the interval links a chain lacks. A thread of its own replays the log
-  from the newest daily snapshot one of the log's signers signed, through `sequencer/replay/links.rs`. The gate logs
-  each link as a `link` entry (`log/link.rs`). `Replay::apply_link` applies one in every replay. `replay_audit/links.rs`
-  checks each link's root for `engine replay`. A watcher's replica takes the state where a link would stand
-  (`LiveReplay::want_link_roots`), with `watch/links.rs` replaying its copy when it did not. `availability/range.rs`
-  answers a challenge of a link's range. From V121, each checkpoint signs the engine's inputs digest and is held
+  edge proved, `Replay::hold_to_cap`); the limit a signer's retirement leaves is in `interval.rs`, and the interval
+  links a chain lacks rebuilt from the log on a thread of its own and logged as `link` entries
+  (`sequencer/checkpoints/rebuild.rs`, `sequencer/replay/links.rs`, `log/link.rs`, `Replay::apply_link`), checked
+  for `engine replay` by `replay_audit/links.rs` and by a watcher where its replica took the state
+  (`LiveReplay::want_link_roots`) or by a replay of its copy (`watch/links.rs`), a link's range answered by
+  `availability/range.rs` and a takeover's cut to a link refused (`standby::refuse_link_target`),
+  from V121 each signing the engine's inputs digest and held
   while the carried stakes are mirrored again or the log records no counters and, with `[checkpoints] input_proof`,
   whose allowed lag the setup reads, until the input proof's sources are read and while one counts and the log does
   not count it from the configured contract, and while a counted source may hold an event older than the lag less 10 minutes

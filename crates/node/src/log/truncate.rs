@@ -195,28 +195,26 @@ pub(crate) fn truncate_to_checkpoint(dir: &Path, seq: u64, root: &str) -> anyhow
     cut_after(dir, &files, index, end)
 }
 
-/// Whether the log in `dir` holds the checkpoint at `seq` with `root` only as a rebuilt link: a link with them, and no
-/// checkpoint entry before it. A cut to it keeps the log through the command at `seq`, as the link stands after the
-/// commands since its seq (`truncate_after_command`). A read stops at a line a crash cut short, past which nothing
-/// counts.
+/// Whether the log in `dir` holds a rebuilt link at `seq` with `root`. The checkpoint the vault holds at that seq is
+/// then the link, even beside a checkpoint entry there with the same root. Such an entry is one the vault refused for
+/// good: one an older release signed past the cap, or one an outgoing key logged and never posted before a promoted
+/// key rebuilt the link. A read stops at a line a crash cut short, past which nothing counts.
 /// Error cases:
 /// - the log's segments cannot be listed
-pub(crate) fn only_link_at(dir: &Path, seq: u64, root: &str) -> anyhow::Result<bool> {
+pub(crate) fn link_at(dir: &Path, seq: u64, root: &str) -> anyhow::Result<bool> {
     let files = list_segments(dir)?;
     let first = files.iter().rposition(|(first_seq, _)| *first_seq <= seq).unwrap_or(0);
-    let mut found = None;
+    let mut found = false;
     for (_, path) in &files[first..] {
-        let _ = crate::log::read_file(path, |entry| {
-            let at = |checkpoint: &crate::log::Checkpoint| checkpoint.seq == seq && checkpoint.root == root;
-            match entry {
-                LogEntry::Checkpoint(checkpoint) if at(&checkpoint) => found = Some(false),
-                LogEntry::Link(link) if at(&link.work.checkpoint) => found = Some(true),
-                _ => return Ok(()),
+        let _ = crate::log::read_file(path, |entry| match entry {
+            LogEntry::Link(link) if link.work.checkpoint.seq == seq && link.work.checkpoint.root == root => {
+                found = true;
+                Err(crate::log::Stop.into())
             }
-            Err(crate::log::Stop.into())
+            _ => Ok(()),
         });
-        if let Some(found) = found {
-            return Ok(found);
+        if found {
+            return Ok(true);
         }
     }
     Ok(false)
