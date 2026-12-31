@@ -24,6 +24,7 @@ mod lifecycle;
 mod nonce_progress;
 mod signing;
 pub(super) use signing::{sign_v3, v3};
+mod resigned;
 mod supersede;
 mod times;
 use crate::checkpoints::rpc::submission::tests::fakes::Server;

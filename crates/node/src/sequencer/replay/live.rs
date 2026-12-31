@@ -209,6 +209,7 @@ impl LiveReplay {
                 // A posted link there is compared on the command's prefix and stamp too, whenever it lands.
                 if at_link {
                     self.keep_link_present(seq);
+                    self.passed_link_boundary();
                 }
             }
             LogEntry::Checkpoint(checkpoint) => {

@@ -247,7 +247,9 @@ impl CheckpointRpc {
         };
         self.check_finalized_parent(cp, obsolete).await?;
         self.check_free_nonce(nonce).await?;
-        self.submissions()?.reserve(cp.clone(), nonce, reused_through)
+        // A superseded call may still consume a reused nonce, so it stays recognisable until the nonce is consumed.
+        let calls = if reused_through.is_some() { previous.superseded_calls.clone() } else { Vec::new() };
+        self.submissions()?.reserve_with(cp.clone(), nonce, reused_through, calls)
     }
 
     /// Proves the reservation's own exact call finalized as its nonce's consumer — whatever the

@@ -1120,12 +1120,16 @@ root, command prefix and timestamp must be the ones that the instructions give a
 number.
 
 A watcher's copy notes the state at each place where a link may stand, as it passes that place.
-Such a place is a whole number of interval caps after a recent checkpoint or link. The watcher
-judges a posted link's root, inputs digest, command prefix and timestamp against that state, as it
-judges any posting at a sequence number with no entry.
+Such a place is a whole number of interval caps after a recent checkpoint or link. Every chain of
+links that the vault takes starts at its latest checkpoint. So the copy also notes the state at
+every interval cap after that checkpoint, however long the chain.
 
-A copy that did not note the state there replays itself to the link's sequence number instead. The
-watcher then judges the posted root against that replay.
+The watcher judges a posted link's root, inputs digest, command prefix and timestamp against that
+state, as it judges any posting at a sequence number with no entry.
+
+A copy that did not note the state there replays itself to the link's sequence number instead.
+While that replay runs, the watcher raises the Warning `watch_checkpoint_unauthenticated` for the
+posted link. It then judges the posted root against the replay.
 
 A restart takes back the links that the vault has not finalized from the log, as it takes back
 checkpoint entries. The availability responder answers a challenge of a link's range from its
@@ -4031,11 +4035,13 @@ bond is already higher, up to the escrow's cap. Challenges opened together there
 - A replay checks a rebuilt link's root only when the link's sequence number is the last
   instruction's, since the log holds the link after the instructions that follow it. A restart and a
   member's copy therefore accept a link's root on its signature. `engine replay` and a watcher check
-  it. A watcher whose copy took no state there and whose own replay fails raises the Warning
-  `watch_checkpoint_unauthenticated` for the posted link.
+  it.
+- A watcher whose copy took no state at a link raises the Warning `watch_checkpoint_unauthenticated`
+  for the posted link while its own replay runs. It keeps the Warning raised if that replay fails.
 - A watcher's replay of its copy to a link starts from the copy's first instruction, which takes
-  hours for a long log. A watcher that restarts after the copy passed a link's point judges the link
-  this way, and may not judge it within the challenge window.
+  hours for a long log. A watcher judges a link this way when it restarts after its copy passed the
+  link's point. So does one that read the vault's latest checkpoint only after that. It may not
+  judge the link within the challenge window, and it pages the Warning meanwhile.
 - The rebuild holds each link to the checks that withhold a checkpoint, at the link's own state.
   For every contract but the vault, the input check reads only how far the custody watcher had
   read, not whether an event was left out.

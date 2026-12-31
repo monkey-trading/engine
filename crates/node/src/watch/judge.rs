@@ -213,6 +213,10 @@ impl<C: WatchChain> Watcher<'_, C> {
         let link_cap = self.link_cap;
         if let Some(follower) = self.following.follower() {
             follower.want_link_roots(link_cap);
+            // A chain of links the vault takes next starts at its latest checkpoint.
+            if let Some((seq, _)) = observed.latest {
+                follower.anchor_posted(seq);
+            }
         }
         let judged = self.following.follower().is_some();
         if let Some(follower) = self.following.follower() {
@@ -331,6 +335,17 @@ impl<C: WatchChain> Watcher<'_, C> {
                         );
                         self.open_postings.entry(*posting).or_insert(seen_at(&blocks, posting, observed));
                         open.insert(Open::Missing(what));
+                    }
+                    // A false root must not wait unpaged for a replay that can outlast the challenge window.
+                    (Verdict::Waiting, _) if self.link_roots.running(seq) => {
+                        warn!(
+                            alert = "watch_checkpoint_unauthenticated", seq, posted_root = %root,
+                            "the log holds the checkpoint at seq {seq} as a rebuilt link, logged after the copy had \
+                             passed its seq with no state taken there: the copy is replaying to its seq to check its \
+                             root"
+                        );
+                        self.open_postings.entry(*posting).or_insert(seen_at(&blocks, posting, observed));
+                        open.insert(Open::Rebuilt(what));
                     }
                     (Verdict::Waiting | Verdict::Unretained, _) => {}
                 }
@@ -451,7 +466,12 @@ impl<C: WatchChain> Watcher<'_, C> {
                     info!(alert_resolved = "watch_checkpoint_unauthenticated", seq = *seq, gap_first = *first, gap_last = *last, posted_root = %root, "the checkpoint is no longer posted, or its fields differ");
                 }
                 Open::Rebuilt(Judged::Checkpoint(seq, root)) => {
-                    info!(alert_resolved = "watch_checkpoint_unauthenticated", seq = *seq, posted_root = %root, "the checkpoint is no longer posted, or its fields differ");
+                    info!(
+                        alert_resolved = "watch_checkpoint_unauthenticated",
+                        seq = *seq,
+                        posted_root = %root,
+                        "the checkpoint is no longer posted, the copy's replay checked its root, or its fields differ"
+                    );
                 }
                 Open::Unchecked(Judged::Checkpoint(..))
                 | Open::Rebuilt(Judged::Head(..))

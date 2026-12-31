@@ -1151,9 +1151,11 @@ An alert that names no gap is for a rebuilt link. The trading server wrote no ch
 of an interval. It later rebuilt one there from its log, and logged it as a `link` entry after the
 instructions that follow it. Every field that the vault stores matches that entry.
 
-The watcher replays its copy to the link's `seq` to check the posted root. The alert means that
-replay failed, so the root is unchecked. Its log line gives the reason. Fix what the reason names,
-then restart the watcher, which replays again.
+The watcher replays its copy to the link's `seq` to check the posted root. The alert means that the
+replay is still running, or that it failed, so the root is unchecked. While it runs, the log line
+says the copy is replaying, and the alert resolves once the replay matches the root. A replay that
+reaches another root raises `watch_root_mismatch` instead. If the replay failed, its log line gives
+the reason. Fix what the reason names, then restart the watcher, which replays again.
 
 For a gap:
 

@@ -117,6 +117,30 @@ fn a_rebuilt_links_interval_is_read_from_the_log() {
     assert!(interval(&dir, &manifest, 2000, None).unwrap().is_none(), "no checkpoint and no link there");
 }
 
+/// A link far along a run of rebuilt links walks from the checkpoint entry the run extends, many doubling steps back
+/// from its parent, with no bound on how far back that entry stands.
+#[test]
+fn a_link_far_along_a_run_walks_from_the_entry_the_run_extends() {
+    let dir = scratch_dir("availability-range-run");
+    let mut log = Log::default();
+    log.commands(0..1200, 0);
+    log.checkpoint(1199, None);
+    log.commands(1200..9000, 0);
+    let mut parent = 1199;
+    for seq in (2699..=8699).step_by(1500) {
+        log.link(seq, Some(parent));
+        parent = seq;
+    }
+    let manifest = log.write(&dir);
+    let link = CheckpointParent { has_checkpoint: true, seq: 7199, root: B256::from([7199u64 as u8; 32]) };
+    assert_eq!(
+        super::start_for(&dir, &manifest, link).unwrap(),
+        Start::Checkpoint { seq: 1199, prefix: log.prefix(1199) }
+    );
+    let found = interval(&dir, &manifest, 8699, None).unwrap().expect("the last link's interval");
+    assert_eq!((found.parent.seq, found.v3.prefix), (7199, log.prefix(8699)));
+}
+
 /// Where the log holds a checkpoint entry an older release signed past the cap and a rebuilt link at the same seq, the
 /// interval read for a challenge is the one whose points root the challenge names, and a cut to that seq is refused.
 #[test]

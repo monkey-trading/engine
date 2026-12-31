@@ -69,6 +69,11 @@ impl LinkRoots {
         })
     }
 
+    /// Whether a replay to a rebuilt link at `seq` is still running.
+    pub(super) fn running(&self, seq: u64) -> bool {
+        matches!(self.checks.get(&seq), Some(Check::Running(_)))
+    }
+
     /// The command prefix the copy's log holds after the command at `seq`, and that command's stamp, once a replay to a
     /// rebuilt link there has reached them.
     pub(super) fn reached(&self, seq: u64) -> Option<(B256, Millis)> {

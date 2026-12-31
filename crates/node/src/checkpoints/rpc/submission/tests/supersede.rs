@@ -41,7 +41,7 @@ async fn a_stale_checkpoint_is_superseded_before_a_send_and_its_nonce_goes_to_th
 }
 
 /// The store's interval cap, production's.
-const MAX_INTERVAL: u64 = 1 << 20;
+pub(super) const MAX_INTERVAL: u64 = 1 << 20;
 
 /// The store takes a checkpoint covering exactly its interval cap however old its stamp, so a stale link of a backlog's
 /// chain is sent, never superseded, while one a command short of the cap is superseded. A store with no cap, whose
@@ -363,7 +363,7 @@ async fn a_superseded_send_that_resurfaces_moves_the_holder_of_its_nonce_on() {
 // ── Helpers ──
 
 /// The test key's v3 checkpoint at `seq` over `parent`, with root 0x22.., stamped `stamp` under `epoch`.
-fn signed(seq: u64, parent: CheckpointParent, stamp: u64, epoch: u64) -> Checkpoint {
+pub(super) fn signed(seq: u64, parent: CheckpointParent, stamp: u64, epoch: u64) -> Checkpoint {
     let key = EnclaveKey::test_key();
     let v3 = crate::log::CheckpointV3 { stamp, epoch, ..v3() };
     let root = [0x22; 32];

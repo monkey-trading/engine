@@ -4,8 +4,9 @@
 //! two neighbouring points, which the contract rehashes.
 //!
 //! A checkpoint over a parent the log holds an entry for walks from that entry, where the counter starts again. One
-//! over a parent the log holds no entry for, as a promotion's fixed checkpoint, walks from the last checkpoint entry
-//! before it, found by reading back in doubling steps, or from the log's start.
+//! over a parent the log holds no entry for walks from the last checkpoint entry before it, found by reading back in
+//! doubling steps, or from the log's start when there is none. Such a parent is a promotion's fixed checkpoint, or a
+//! rebuilt link, however many links its run holds before it.
 
 use std::path::Path;
 
@@ -21,8 +22,6 @@ use crate::log::{
 
 /// The first step back from an unheld parent when looking for the checkpoint entry before it.
 const FIRST_STEP_BACK: u64 = 1 << 10;
-/// The longest step back: past it, a log with no checkpoint entry is walked from its start.
-const LONGEST_STEP_BACK: u64 = 1 << 24;
 
 /// A checkpoint the log holds, with its interval's points.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -267,7 +266,8 @@ fn checkpoint_at(
 }
 
 /// Where the walk to a checkpoint over `parent` starts: the log's start with no parent, the parent's own entry, or the
-/// last checkpoint entry before an unheld parent, read back in doubling steps.
+/// last checkpoint entry before an unheld parent, read back in doubling steps. A run of rebuilt links can reach far
+/// past any fixed step back from its entry, so the steps go on until they find one or reach the log's start.
 /// Error cases:
 /// - the log cannot be read, or a checkpoint entry to start from carries no prefix
 fn start_for(dir: &Path, manifest: &watch::Receiver<Manifest>, parent: CheckpointParent) -> anyhow::Result<Start> {
@@ -294,7 +294,7 @@ fn start_for(dir: &Path, manifest: &watch::Receiver<Manifest>, parent: Checkpoin
         if let Some(start) = last {
             return Ok(start);
         }
-        if from == 0 || step >= LONGEST_STEP_BACK {
+        if from == 0 {
             return Ok(Start::Genesis);
         }
         step = if step == 0 { FIRST_STEP_BACK } else { step * 2 };

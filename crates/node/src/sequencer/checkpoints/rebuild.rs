@@ -283,11 +283,11 @@ impl crate::sequencer::Sequencer {
     /// Whether the checkpoint at `seq` waits for the interval links its chain lacks. It waits when it would pass the
     /// store's cap over the gate's parent and over the fallback chain's tip, as after a crash between a boundary's
     /// command and its checkpoint entry. The first such attempt starts the links' rebuild from the gate's parent, and
-    /// pages Warning `interval_links_rebuilding`. A later attempt takes the rebuild's links, drops them if the gate's
-    /// parent or the signer epoch has moved since, and logs them once the liveness rule admits their seqs
-    /// (`log_links`). A rebuild that fails pages Critical `interval_links_rebuild_failed`. The next starts a minute
-    /// later, and each further failure in a row doubles the wait, up to an hour. Once no wait is due, the alerts raised
-    /// resolve.
+    /// pages Warning `interval_links_rebuilding`. A later attempt takes the rebuild's links. It drops them if the
+    /// gate's parent or the signer epoch has moved since the rebuild started. Otherwise it logs them once the liveness
+    /// rule admits their seqs (`log_links`). A rebuild that fails pages Critical `interval_links_rebuild_failed`. The
+    /// next starts a minute later, and each further failure in a row doubles the wait, up to an hour. Once no wait is
+    /// due, the alerts raised resolve.
     /// Error cases:
     /// - the rebuild's thread cannot be started, or its links cannot be logged (`log_links`)
     pub(super) fn waits_for_links(&mut self, seq: u64) -> anyhow::Result<bool> {

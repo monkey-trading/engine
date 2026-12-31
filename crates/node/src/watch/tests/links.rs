@@ -142,11 +142,15 @@ async fn a_posting_at_a_passed_link_is_judged_against_a_replay_of_the_copy() {
     let mut links = LinkRoots::default();
     let verdict = loop {
         match links.verdict(seq, claim.root, &follower) {
-            Some(Verdict::Waiting) => tokio::time::sleep(Duration::from_millis(10)).await,
+            Some(Verdict::Waiting) => {
+                assert!(links.running(seq), "a wait is a replay running, which the judge pages");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
             verdict => break verdict,
         }
     };
     assert_eq!(verdict, Some(Verdict::Matches), "the root the copy's commands give at the link's seq");
+    assert!(!links.running(seq), "the replay has ended");
     let stamp = crate::replay_audit::links::stamp_at(&operator, seq).unwrap();
     assert_eq!(links.reached(seq), Some((claim.logged, stamp)));
     assert_eq!(

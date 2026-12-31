@@ -121,6 +121,7 @@ fn checkpoint_before(path: &Path, seq: u64) -> anyhow::Result<bool> {
 mod tests {
     use std::io::Write;
 
+    use engine_core::Engine;
     use engine_core::command::Command;
 
     use super::*;
@@ -192,5 +193,24 @@ mod tests {
         assert_eq!(kinds, [Kind::Seal, Kind::Checkpoint]);
         assert_eq!(held[1], Signed::entry(&entry).unwrap());
         assert_eq!(held[1].prefix, Some(B256::repeat_byte(1)));
+
+        // A rebuilt link at the seq, logged after the entry, and the same link signed again in a later epoch are each
+        // taken too, oldest first.
+        let mut linked = Vec::new();
+        for epoch in [1, 2] {
+            let checkpoint = crate::log::Checkpoint {
+                v3: Some(crate::log::CheckpointV3 { epoch, ..entry.v3.unwrap() }),
+                ..entry.clone()
+            };
+            let work = crate::checkpoints::Work::capture(checkpoint.clone(), Default::default(), &Engine::new());
+            let link = crate::log::LinkEntry::sign(work, &crate::tee::EnclaveKey::test_key()).unwrap();
+            let mut line = serde_json::to_vec(&LogEntry::Link(link)).unwrap();
+            line.push(b'\n');
+            let (_, segment) = list_segments(&dir).unwrap().pop().unwrap();
+            std::fs::OpenOptions::new().append(true).open(segment).unwrap().write_all(&line).unwrap();
+            linked.push(Signed::entry(&checkpoint).unwrap());
+            let held = at_seq(&dir, last).unwrap();
+            assert_eq!(held[2..], linked[..], "the links at the seq after epoch {epoch}'s");
+        }
     }
 }

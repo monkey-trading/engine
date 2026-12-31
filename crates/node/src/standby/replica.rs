@@ -159,6 +159,12 @@ impl Follower {
         self.replica.want_link_roots(cap);
     }
 
+    /// Has the replica take the state at every cap after `seq`, the vault's latest checkpoint
+    /// (`LiveReplay::anchor_posted`).
+    pub(crate) fn anchor_posted(&mut self, seq: u64) {
+        self.replica.anchor_posted(seq);
+    }
+
     /// The replica, for a test that moves it as a long replay would.
     #[cfg(test)]
     pub(crate) fn replica_mut(&mut self) -> &mut LiveReplay {
