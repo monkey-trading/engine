@@ -34,6 +34,7 @@ use crate::custody::BlockRef;
 use crate::metrics::MarketLabel;
 use crate::vote::chain::VoteChain;
 use crate::watch::availability::chain::BroadcastRefused;
+use crate::watch::nonces::{TRANSFER_GAS, raised, receipts};
 use crate::watch::prove::account::{Account, Gas};
 use crate::watch::quotes::alerts::Refusal;
 use crate::watch::quotes::challenge;
@@ -41,9 +42,6 @@ use crate::watch::quotes::checker::Checker;
 use crate::watch::quotes::checker::Quoted;
 use crate::watch::quotes::checker::settle::LANDING_FOR;
 use crate::watch::quotes::nonces::{Kind, Signed, Unsaved};
-
-/// The least gas that a transfer of nothing is given, 21,000, as a floor under the providers' estimate.
-const TRANSFER_GAS: u64 = 21_000;
 
 /// What a stored transaction is sent again as.
 enum Next {
@@ -379,16 +377,6 @@ enum Standing {
     Gone(String),
 }
 
-/// Returns the fees of a replacement for a transaction that paid `kept`, at gas limit `limit`, given the chain's gas
-/// price and priority fee `(price, priority)`. The fees are an eighth more than the transaction paid, plus one. An
-/// eighth more is the least that a provider accepts as a replacement. Where the chain's fees at that time are more,
-/// the fees are the chain's. The priority fee is at most the fee cap.
-fn raised(kept: Gas, (price, priority): (u128, u128), limit: u64) -> (u128, u128) {
-    let bump = |fee: u128| fee.saturating_add(fee / 8).saturating_add(1);
-    let max_fee = Gas::at(price, priority, limit).max_fee.max(bump(kept.max_fee));
-    (max_fee, priority.max(bump(kept.priority)).min(max_fee))
-}
-
 /// Returns whether the balance of `account`, voted at `at`, pays `limit` gas at the fee cap `max_fee`.
 /// Error cases:
 /// - The balance cannot be read.
@@ -399,21 +387,4 @@ async fn pays(
 ) -> anyhow::Result<bool> {
     let balance = chain.balance(at, account).await?;
     Ok(U256::from(max_fee).saturating_mul(U256::from(limit)) <= balance)
-}
-
-/// Returns whether a receipt that the providers agree on shows any of `hashes` mined, reverted or not. Also returns
-/// the first hash that a receipt shows landed. A read that fails counts as no receipt.
-async fn receipts(chain: &impl VoteChain, hashes: &[B256]) -> (bool, Option<B256>) {
-    let (mut mined, mut succeeded) = (false, None);
-    for hash in hashes {
-        match chain.landed(*hash).await {
-            Ok(Some((true, _))) => {
-                mined = true;
-                succeeded = succeeded.or(Some(*hash));
-            }
-            Ok(Some((false, _))) => mined = true,
-            Ok(None) | Err(_) => {}
-        }
-    }
-    (mined, succeeded)
 }

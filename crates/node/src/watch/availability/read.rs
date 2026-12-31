@@ -91,7 +91,7 @@ impl Watch {
             B256::from(challenge.points.0),
             challenge.index,
         );
-        let ours = self.account.as_ref().is_some_and(|account| account.address == challenge.challenger);
+        let ours = self.sender.as_ref().is_some_and(|sender| sender.account.address == challenge.challenger);
         let previous = self.open.get(&id).cloned();
         let unchanged = challenge.status != OPEN && previous.as_ref() == Some(challenge);
         if challenge.status == OPEN || time < challenge.dueAt.saturating_add(SETTLED_FOR) {

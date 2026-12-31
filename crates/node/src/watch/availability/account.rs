@@ -49,27 +49,15 @@ impl Failed {
 }
 
 /// Calls `to` with `input` from `account` and waits up to `wait` for it to land, at the nonce voted at the agreed block
-/// `at` and `earlier` more, for the calls it sent since that block that landed.
+/// `at` and `earlier` more, for the calls it sent since that block that landed. Returns the block that the transaction
+/// landed in. A failure after the transaction went out to the providers (`Failed::Sent`) takes its nonce, and one
+/// before (`Failed::Unsent`) does not: a caller sending more from the same block counts every call that went out in
+/// `earlier`. A call the chain refuses, at the estimate or by reverting, is a `Refusal`. The voter and the availability
+/// challenger send through `nonces::sender::Sender` instead, which stores each transaction until the chain passes it.
 /// Error cases:
-/// - the estimate shows the chain would refuse it, or it reverts (`Refusal`), the nonce, fees or a send fail, or it does
-///   not land
-pub(crate) async fn call_from(
-    account: &Account,
-    chain: &impl AvailabilityChain,
-    at: (BlockRef, u64),
-    to: Address,
-    input: Bytes,
-    wait: Duration,
-) -> anyhow::Result<()> {
-    call_counted(account, chain, at, to, input, wait).await.map(|_| ()).map_err(Failed::into_error)
-}
-
-/// `call_from`, returning the block the transaction landed in and telling a failure after the transaction went out to
-/// the providers (`Failed::Sent`), which takes its nonce, from one before (`Failed::Unsent`), which does not: a caller
-/// sending more from the same block counts every call that went out in `earlier`. A call the chain refuses, at the
-/// estimate or by reverting, is a `Refusal`.
-/// Error cases:
-/// - as `call_from`'s; from the send on, `Failed::Sent`, but for a send every provider refuses
+/// - The estimate shows that the chain would refuse the call, or the call reverts (`Refusal`).
+/// - The nonce, the fees or a send fail, or the call does not land. From the send on, the error is `Failed::Sent`, but
+///   for a send every provider refuses.
 pub(crate) async fn call_counted(
     account: &Account,
     chain: &impl AvailabilityChain,
@@ -95,10 +83,25 @@ pub(crate) async fn sign_call(
     to: Address,
     input: Bytes,
 ) -> anyhow::Result<Sent> {
+    sign_above(account, chain, (at, earlier), 0, to, input).await
+}
+
+/// Returns the call `input` to `to` from `account`, signed and not yet sent, as `sign_call` signs it. The nonce is the
+/// one voted at the agreed block `at`, plus `earlier`, and at least `floor`.
+/// Error cases:
+/// - as `sign_call`'s
+pub(crate) async fn sign_above(
+    account: &Account,
+    chain: &impl AvailabilityChain,
+    (at, earlier): (BlockRef, u64),
+    floor: u64,
+    to: Address,
+    input: Bytes,
+) -> anyhow::Result<Sent> {
     let Some(gas) = chain.estimate(account.address, to, input.clone()).await? else {
         return Err(Refusal(format!("the chain would refuse the call to {to}")).into());
     };
-    let nonce = chain.nonce(at, account.address).await? + earlier;
+    let nonce = (chain.nonce(at, account.address).await? + earlier).max(floor);
     let (price, priority) = chain.fees().await?;
     let limit = gas.saturating_add(gas / 4).min(MAX_LIMIT);
     Ok(account.sign(nonce, Gas::at(price, priority, limit), to, input))

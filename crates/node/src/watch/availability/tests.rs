@@ -73,6 +73,10 @@ struct Fake {
     /// How long each read of a challenge's publish calls takes, and how many record reads fail next.
     slow: Mutex<Duration>,
     fail_records: Mutex<u32>,
+    /// How many of the next sends no provider answers. Such a transaction waits in `mempool`, untaken and with no
+    /// receipt, until `mine` takes it.
+    unanswered: Mutex<u32>,
+    mempool: Mutex<Vec<Bytes>>,
 }
 
 impl AvailabilityChain for Fake {
@@ -146,6 +150,37 @@ impl AvailabilityChain for Fake {
     }
 
     async fn send(&self, raw: &Bytes) -> anyhow::Result<()> {
+        if self.mempool.lock().unwrap().contains(raw) {
+            return Ok(());
+        }
+        let mut unanswered = self.unanswered.lock().unwrap();
+        if *unanswered > 0 {
+            *unanswered -= 1;
+            self.mempool.lock().unwrap().push(raw.clone());
+            anyhow::bail!("no provider answered the broadcast");
+        }
+        drop(unanswered);
+        self.take(raw)
+    }
+
+    async fn landed(&self, hash: B256) -> anyhow::Result<Option<(bool, u64)>> {
+        let pending = self.mempool.lock().unwrap().iter().any(|raw| alloy::primitives::keccak256(raw) == hash);
+        Ok((!pending).then(|| (!*self.reverts.lock().unwrap(), 1)))
+    }
+}
+
+impl Fake {
+    /// Takes the transactions that wait in the mempool, as a block that mines them does.
+    fn mine(&self) {
+        for raw in std::mem::take(&mut *self.mempool.lock().unwrap()) {
+            self.take(&raw).unwrap();
+        }
+    }
+
+    /// Takes the transaction `raw`: it takes the account's next nonce and has its effect.
+    /// Error cases:
+    /// - `raw` is not an EIP-1559 transaction
+    fn take(&self, raw: &Bytes) -> anyhow::Result<()> {
         let TxEnvelope::Eip1559(signed) = TxEnvelope::decode_2718(&mut raw.as_ref())? else { anyhow::bail!("1559") };
         let to = signed.tx().to.to().copied().expect("a call");
         let input = signed.tx().input.clone();
@@ -175,10 +210,6 @@ impl AvailabilityChain for Fake {
         }
         self.sent.lock().unwrap().push((to, input));
         Ok(())
-    }
-
-    async fn landed(&self, _: B256) -> anyhow::Result<Option<(bool, u64)>> {
-        Ok(Some((!*self.reverts.lock().unwrap(), 1)))
     }
 }
 

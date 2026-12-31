@@ -24,10 +24,10 @@ impl<C: VoteChain> Voter<C> {
     /// Reads the voter's credit in the bond escrow at the poll's block and, while it is not zero, sends the escrow's
     /// `claim` for the voter's account.
     /// Error cases:
-    /// - the escrow is unknown, the credit does not read, or the call fails as `call_from`'s does
+    /// - the escrow is unknown, the credit does not read, or the call fails as `Sender::call`'s does
     async fn payout(&mut self, poll: &mut Poll) -> anyhow::Result<()> {
         let escrow = self.escrow.context("the vote's bond escrow is read before any payout")?;
-        let us = self.account.address;
+        let us = self.sender.account.address;
         let credit = read(&self.chain, poll.at, escrow, claimableCall { recipient: us }).await?;
         if credit.is_zero() {
             return Ok(());

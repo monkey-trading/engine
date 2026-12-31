@@ -67,7 +67,7 @@ impl<C: VoteChain> Voter<C> {
                 }
             }
         };
-        let us = self.account.address;
+        let us = self.sender.account.address;
         let commitment = commitment_of(id, us, record.decision.answer, record.salt);
         let input: Bytes = commitCall { id: U256::from(id), commitment }.abi_encode().into();
         match self.chain.estimate(us, self.contract, input.clone()).await {
@@ -96,6 +96,10 @@ impl<C: VoteChain> Voter<C> {
                 return;
             }
             Err(e) => return self.failed(Some(id), Step::Commit, &e),
+        }
+        // A commitment held back by a pending transaction is not watched for its reveal, since it was never sent.
+        if self.sender.pending().is_some() {
+            return debug!(challenge = id, "the commitment waits for a transaction the voter signed to be mined");
         }
         // Its reveal is watched, and kept so on disk, from before it is sent: a chain that stops reading, or a crash or
         // restart in an outage, still pages. A commitment that never lands drops the watch at the next poll's read.
@@ -197,7 +201,7 @@ impl<C: VoteChain> Voter<C> {
     /// Reveals the voter's commitment in challenge `id` from the kept answer and salt, or one set aside, decided for
     /// `challenge`, that hash to `vote`'s commitment.
     pub(super) async fn reveal(&mut self, poll: &mut Poll, id: u64, challenge: &Challenge, vote: &Vote) {
-        let us = self.account.address;
+        let us = self.sender.account.address;
         let hides = |record: &Record| {
             record.made_for(challenge) && commitment_of(id, us, record.decision.answer, record.salt) == vote.commitment
         };

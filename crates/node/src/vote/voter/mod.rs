@@ -35,7 +35,8 @@ use crate::vote::config::{VoterSection, load_venues};
 use crate::vote::copy::Catalog;
 use crate::vote::sources::Sources;
 use crate::vote::store::{Deployment, State, Store, Unrevealed};
-use crate::watch::availability::{Account, Failed, call_counted};
+use crate::watch::availability::{Account, Failed};
+use crate::watch::nonces::sender::Sender;
 
 mod commit;
 mod ending;
@@ -55,6 +56,8 @@ const SENDS_PER_POLL: usize = 16;
 const LAND_WAIT: Duration = if cfg!(test) { Duration::from_secs(2) } else { Duration::from_secs(60) };
 /// How often the account's balance is read while it is not low.
 const BALANCE_EVERY: Duration = Duration::from_secs(600);
+/// The file in `<data_dir>/vote` that stores the voter's signed transactions until the chain passes their nonces.
+const NONCES: &str = "nonces.json";
 
 /// What one poll reads at and has sent: the agreed block and its time, the calls that went out since that block, each
 /// taking a nonce, how many more resolutions, closes and settlements it may send, and the final block, once read.
@@ -70,7 +73,8 @@ struct Poll {
 pub(crate) struct Voter<C> {
     chain: C,
     contract: Address,
-    account: Account,
+    /// The voter's account, and the transactions it signed that may still hold a nonce (`<data_dir>/vote/nonces.json`).
+    sender: Sender,
     min_balance: U256,
     copy: PathBuf,
     store: Store,
@@ -109,17 +113,18 @@ impl<C: VoteChain> Voter<C> {
     pub(crate) fn open(section: &VoterSection, data_dir: &Path, account: Account, chain: C) -> anyhow::Result<Self> {
         let venues = load_venues(&section.node_config).context("vote.node_config")?;
         let sources = Sources::open(&section.sources)?;
-        let store = Store::open(&data_dir.join("vote"))?;
-        let state = store.state(Deployment {
-            chain_id: account.chain_id(),
-            contract: section.contract,
-            account: Some(account.address),
-        })?;
+        let dir = data_dir.join("vote");
+        let store = Store::open(&dir)?;
+        let deployment =
+            Deployment { chain_id: account.chain_id(), contract: section.contract, account: Some(account.address) };
+        let state = store.state(deployment)?;
         let catalog = store.catalog();
+        let named = ("the voter", "vote_held");
+        let sender = Sender::open(account, (&dir, NONCES), named, (deployment.chain_id, section.contract))?;
         Ok(Self {
             chain,
             contract: section.contract,
-            account,
+            sender,
             min_balance: section.min_balance,
             copy: data_dir.join("copy"),
             store,
@@ -168,6 +173,10 @@ impl<C: VoteChain> Voter<C> {
         if self.escrow.is_none() {
             self.escrow = Some(read(&self.chain, at, self.contract, escrowCall {}).await?);
         }
+        // While a transaction the voter signed may still be pending, this poll sends nothing new (`Held`).
+        if self.sender.tend(&self.chain, (at, time)).await? {
+            debug!("a transaction the voter signed may still be pending: it sends nothing new this poll");
+        }
         let count = read(&self.chain, at, self.contract, challengeCountCall {}).await?;
         let count = u64::try_from(count).unwrap_or(u64::MAX);
         let last = count.min(self.state.next.saturating_add(READS_PER_POLL - 1));
@@ -195,7 +204,7 @@ impl<C: VoteChain> Voter<C> {
     /// Error cases:
     /// - the challenge, the voter's commitment or the challenge's checkpoint does not read
     async fn follow(&mut self, poll: &mut Poll, terms: &Terms, id: u64) -> anyhow::Result<()> {
-        let us = self.account.address;
+        let us = self.sender.account.address;
         let challenge = read(&self.chain, poll.at, self.contract, challengeOfCall { id: U256::from(id) }).await?;
         let vote = read(&self.chain, poll.at, self.contract, voteOfCall { id: U256::from(id), voter: us }).await?;
         let (opening, time) = (&challenge.opening, poll.time);
@@ -233,10 +242,16 @@ impl<C: VoteChain> Voter<C> {
         Ok(())
     }
 
+    /// Returns whether `poll` may send another resolution, close or settlement. The poll may while its budget lasts. It
+    /// may not while a transaction that the voter signed may still be pending.
+    fn may_send(&self, poll: &Poll) -> bool {
+        poll.budget > 0 && self.sender.pending().is_none()
+    }
+
     /// Sends the vote contract `input` from the voter's account, at the nonce `poll` has reached, and waits for it to land.
     /// Error cases:
-    /// - as `call_from`'s
-    async fn send(&self, poll: &mut Poll, input: Bytes) -> anyhow::Result<()> {
+    /// - as `send_to`'s
+    async fn send(&mut self, poll: &mut Poll, input: Bytes) -> anyhow::Result<()> {
         self.send_to(poll, self.contract, input).await
     }
 
@@ -251,12 +266,13 @@ impl<C: VoteChain> Voter<C> {
         Ok(())
     }
 
-    /// `send`, to the contract `to`. A call that went out takes its nonce, landed, reverted or not landed yet, so the
-    /// poll's next call is signed at the one after it.
+    /// `send`, to the contract `to`, through the voter's stored transactions (`Sender::call`). A call that landed or
+    /// reverted takes its nonce, and the poll's next call is signed above it. A call not seen to land may still be
+    /// pending, and it holds back every later call until the chain passes its nonce.
     /// Error cases:
-    /// - as `call_from`'s
-    async fn send_to(&self, poll: &mut Poll, to: Address, input: Bytes) -> anyhow::Result<()> {
-        let called = call_counted(&self.account, &self.chain, (poll.at, poll.sent), to, input, LAND_WAIT).await;
+    /// - as `Sender::call`'s, `Held` among them while a transaction the voter signed may still be pending
+    async fn send_to(&mut self, poll: &mut Poll, to: Address, input: Bytes) -> anyhow::Result<()> {
+        let called = self.sender.call(&self.chain, (poll.at, poll.sent), to, input, LAND_WAIT).await;
         if !matches!(called, Err(Failed::Unsent(_))) {
             poll.sent += 1;
         }
@@ -268,7 +284,7 @@ impl<C: VoteChain> Voter<C> {
         if !self.low && self.balance_read.is_some_and(|read| read.elapsed() < BALANCE_EVERY) {
             return;
         }
-        let account = self.account.address;
+        let account = self.sender.account.address;
         let balance = match self.chain.balance(at, account).await {
             Ok(balance) => balance,
             Err(e) => {

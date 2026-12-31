@@ -3,7 +3,8 @@
 //! challenge go out again.
 
 use super::*;
-use crate::watch::quotes::nonces::{Kind, RESEND_MS};
+use crate::watch::nonces::RESEND_MS;
+use crate::watch::quotes::nonces::Kind;
 
 /// Returns the rule set and the maximum bond that each challenge sent names, in order.
 fn guards(fake: &Fake) -> Vec<(u64, u64)> {

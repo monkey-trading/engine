@@ -14,6 +14,7 @@ use tracing::{debug, error, info, warn};
 
 use crate::vote::decide::Decision;
 use crate::vote::voter::Voter;
+use crate::watch::nonces::sender::Held;
 
 /// What a `vote_failed` names as failing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -129,8 +130,12 @@ impl<C> Voter<C> {
         debug!(challenge = id, "the voter stops following the challenge");
     }
 
-    /// Warns `vote_failed` for `step`, of challenge `id` when it names one.
+    /// Warns `vote_failed` for `step`, of challenge `id` when it names one. A send held back (`Held`) warns nothing.
     pub(super) fn failed(&mut self, id: Option<u64>, step: Step, e: &anyhow::Error) {
+        // A send held back while a transaction the voter signed may still be pending is tried again at a later poll.
+        if e.is::<Held>() {
+            return debug!(challenge = ?id, step = step.name(), "the voter's {} waits: {e:#}", step.name());
+        }
         self.healthy.remove(&(id, step));
         self.failing.insert((id, step));
         let step = step.name();

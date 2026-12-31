@@ -1,7 +1,8 @@
 //! A resolution, close or settlement another caller lands first, so the voter's own reverts after its estimate passed:
 //! done once a fresh read shows the challenge no longer open or the commitment settled, with nothing warned. A call that
-//! reverts, or whose receipt is not seen in the voter's wait, still takes its nonce: the poll's next call is signed at
-//! the one after it.
+//! reverts still takes its nonce: the poll's next call is signed at the one after it. A call whose receipt is not seen
+//! in the voter's wait, or whose broadcast no provider answers, may still be pending: no call is signed until the chain
+//! passes its nonce.
 
 use std::sync::{Arc, Mutex};
 
@@ -43,7 +44,7 @@ async fn a_resolution_or_a_close_another_caller_lands_first_is_done() {
 }
 
 #[tokio::test]
-async fn a_call_whose_receipt_is_not_seen_in_the_wait_still_takes_its_nonce() {
+async fn a_call_whose_receipt_is_not_seen_in_the_wait_holds_back_the_next_until_the_chain_passes_it() {
     let (_guard, mut alerts, _) = capture_alerts_and_resolutions();
     let dir = data_dir("vote-rivals-unseen", vec![prices(3, BTC, &[("coinbase", "100", TS, None)])]);
     let url = coinbase(Arc::new(Mutex::new(false))).await;
@@ -53,9 +54,33 @@ async fn a_call_whose_receipt_is_not_seen_in_the_wait_still_takes_its_nonce() {
     *fake.unseen.lock().unwrap() = 1;
     let mut voter = open(&dir, &url, fake);
     voter.step().await;
-    assert_eq!(voter.chain().calls(), [("resolve", 1), ("resolve", 2)]);
+    assert_eq!(voter.chain().calls(), [("resolve", 1)], "the second waits while the first may still be pending");
+    voter.step().await;
+    assert_eq!(voter.chain().calls(), [("resolve", 1), ("resolve", 2)], "the next agreed block passes the first");
     assert_eq!(*voter.chain().nonces.lock().unwrap(), [0, 1], "the second at the nonce after the unseen first");
     assert!(drained(&mut alerts, "alert").is_empty(), "the first resolution is done, as a fresh read shows");
+}
+
+#[tokio::test]
+async fn an_unanswered_call_holds_back_the_next_until_its_nonce_is_mined() {
+    let (_guard, mut alerts, _) = capture_alerts_and_resolutions();
+    let dir = data_dir("vote-rivals-unanswered", vec![prices(3, BTC, &[("coinbase", "100", TS, None)])]);
+    let url = coinbase(Arc::new(Mutex::new(false))).await;
+    let fake = Fake::holding(vec![challenge(3, BTC, "coinbase", "100", TS), challenge(3, BTC, "coinbase", "100", TS)]);
+    // Past both reveal windows; no provider answers the first resolution's broadcast, and it waits unmined.
+    *fake.time.lock().unwrap() = OPENED + 2 * PERIOD;
+    *fake.unanswered.lock().unwrap() = 1;
+    let mut voter = open(&dir, &url, fake);
+    for _ in 0..3 {
+        voter.step().await;
+    }
+    assert_eq!(voter.chain().mempool.lock().unwrap().len(), 1, "the first resolution may still be pending");
+    assert!(voter.chain().calls().is_empty(), "no call is signed over it");
+    voter.chain().mine();
+    voter.step().await;
+    assert_eq!(voter.chain().calls(), [("resolve", 1), ("resolve", 2)]);
+    assert_eq!(*voter.chain().nonces.lock().unwrap(), [0, 1], "the second at the nonce after the mined first");
+    assert!(drained(&mut alerts, "alert").is_empty(), "a held call warns nothing");
 }
 
 #[tokio::test]

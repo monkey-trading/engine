@@ -1501,7 +1501,8 @@ an index: load only the rule whose hint matches the current action.
   `production` build refuses. With `[quotes]`, it checks every venue quote in the log against its own record of the
   venue and against the venue's published history. The module docs of `watch/quotes/` give the rules. With
   `[quotes.challenger]`, it also challenges a false quote on `PriceVote`. Its dev scenario is
-  `scripts/dev-watch-quotes.sh`. Its runbook is `ops/runbooks/watcher.md`, and its replay pace on the launch book is
+  `scripts/dev-watch-quotes.sh`. `watch/nonces.rs` stores each sender's signed transactions, and
+  `watch/nonces/sender.rs` sends the voter's and the availability challenger's calls through it. Its runbook is `ops/runbooks/watcher.md`, and its replay pace on the launch book is
   in `sequencer/recovery_scale/watch_bench.rs`.
   `engine vote` (`vote/`, #1696) is a staker's voter in `PriceVote`'s challenges, a process of its own on the watcher's
   config (`[vote]`, which both processes check at load and only it acts on) and outside the enclave: at one agreed
@@ -1521,7 +1522,7 @@ an index: load only the rule whose hint matches the current action.
   for a copy since replaced and reveals from the record, or one set aside, that hides the commitment
   (`vote/voter/commit.rs`), resolves every challenge it follows once its reveal window ends, or closes it once its
   checkpoint no longer stands, voted in or not, a call another caller landed first done and every call that went out,
-  landed or not, taking its nonce (`watch/availability/account.rs::call_counted`), settles its own commitment
+  landed or not, taking its nonce, settles its own commitment
   once the challenge has resolved or closed, whatever the outcome, which releases its reserved stake, settles the
   losing and unrevealed commitments its `Committed` events name, read from every custody provider that answers and
   complete once a strict majority reads the window whole (`custody/watch_reader/vote.rs`), before it claims, and claims

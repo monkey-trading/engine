@@ -3,10 +3,10 @@
 //! that no open or published range explains pages Warning `watch_challenge_refused`. Nothing is challenged until every
 //! challenge opened so far has been read, so a restart knows the watcher's own and the stop an answer set.
 
-use alloy::primitives::{B256, Bytes, U256};
+use alloy::primitives::{Address, B256, Bytes, U256};
 use alloy::sol_types::SolCall;
 use anyhow::Context;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use super::{
     ANSWERED, LAND_WAIT, Own, PUBLISHED, Posting, Watch, allowanceCall, approveCall, balanceOfCall, bondOfCall,
@@ -15,8 +15,8 @@ use super::{
 use crate::availability::chain::{Challenge, OPEN, challengeCall, challengeCountCall, challengeOfCall};
 use crate::checkpoints::store::{challengeWindowCall, checkpointAtCall, parentOfCall};
 use crate::custody::BlockRef;
-use crate::watch::availability::CopyView;
 use crate::watch::availability::chain::AvailabilityChain;
+use crate::watch::availability::{CopyView, Failed};
 
 /// The polls a sent challenge may go unseen before the watcher counts it as not having taken effect.
 const CONFIRM_POLLS: u32 = 3;
@@ -47,7 +47,7 @@ impl Watch {
             return Ok(());
         }
         let since = *self.short_since.get_or_insert(time);
-        if !self.caught_up || self.own.is_some() {
+        if !self.caught_up || self.own.is_some() || self.pending() {
             return Ok(());
         }
         if !self.restored {
@@ -180,32 +180,30 @@ impl Watch {
         (seq, stamp, points): (u64, (u64, u64), B256),
         (index, unsure): (u32, bool),
     ) -> anyhow::Result<()> {
-        let account = self.account.as_ref().expect("a challenge needs the challenger");
+        let account = self.sender.as_ref().expect("a challenge needs the challenger").account.address;
         let subject = subject_of(seq, stamp, points, index);
         let escrow = view(chain, at, self.contract, escrowCall {}).await?;
         let usdc = view(chain, at, self.contract, usdcCall {}).await?;
         let bond = view(chain, at, escrow, bondOfCall { kind: 0 }).await?;
-        let allowance = view(chain, at, usdc, allowanceCall { owner: account.address, spender: self.contract }).await?;
+        let allowance = view(chain, at, usdc, allowanceCall { owner: account, spender: self.contract }).await?;
         let after = u64::try_from(view(chain, at, self.contract, challengeCountCall {}).await?)
             .context("a challenge count past u64")?;
         let mut sent = 0;
         if allowance < bond {
             let approval = approveCall { spender: self.contract, amount: bond }.abi_encode();
-            super::account::call_from(account, chain, (at, sent), usdc, approval.into(), LAND_WAIT)
-                .await
-                .context("approving the bond")?;
+            self.call(chain, (at, sent), usdc, approval.into()).await.context("approving the bond")?;
             sent += 1;
         }
         // The challenge sets `maxBond` to the bond read at the agreed block. The contract rejects the challenge when the
         // bond rises above that maximum before the transaction lands.
         let call: Bytes = challengeCall { seq, index, maxBond: bond }.abi_encode().into();
-        if chain.estimate(account.address, self.contract, call.clone()).await?.is_none() {
+        if chain.estimate(account, self.contract, call.clone()).await?.is_none() {
             let open = view(chain, at, self.contract, openChallengeCall { subject }).await?;
             let published = view(chain, at, self.contract, publishedCall { subject }).await?;
             if open != U256::ZERO || published {
                 info!(seq, index, "the range is open or published already");
             } else if !self.refused.contains(&(subject, bond)) {
-                let balance = view(chain, at, usdc, balanceOfCall { account: account.address }).await?;
+                let balance = view(chain, at, usdc, balanceOfCall { account }).await?;
                 self.refused.insert((subject, bond));
                 warn!(
                     alert = "watch_challenge_refused",
@@ -222,9 +220,7 @@ impl Watch {
         }
         // Followed from the send on, whatever its receipt says: voted reads decide whether it took effect.
         self.own = Some(Own { seq, index, after, id: None, polls: 0, unsure: Some(unsure) });
-        super::account::call_from(account, chain, (at, sent), self.contract, call, LAND_WAIT)
-            .await
-            .context("opening the challenge")?;
+        self.call(chain, (at, sent), self.contract, call).await.context("opening the challenge")?;
         Ok(())
     }
 
@@ -243,7 +239,7 @@ impl Watch {
         copy: Option<&CopyView>,
     ) -> anyhow::Result<()> {
         let Some(own) = self.own.clone() else { return Ok(()) };
-        let account = self.account.as_ref().expect("an own challenge needs the challenger").address;
+        let account = self.sender.as_ref().expect("an own challenge needs the challenger").account.address;
         let Some(id) = own.id else {
             let count = u64::try_from(view(chain, at, self.contract, challengeCountCall {}).await?)
                 .context("a challenge count past u64")?;
@@ -256,6 +252,10 @@ impl Watch {
                 }
             }
             let Some(id) = found else {
+                // A challenge whose transaction may still be pending can still land, so the polls do not count.
+                if self.pending() {
+                    return Ok(());
+                }
                 if own.polls + 1 >= CONFIRM_POLLS {
                     warn!(seq = own.seq, index = own.index, "the watcher's challenge did not take effect");
                     self.own = None;
@@ -325,16 +325,39 @@ impl Watch {
         call: Bytes,
         done: &str,
     ) -> anyhow::Result<()> {
-        let account = self.account.as_ref().expect("an own challenge needs the challenger");
-        if chain.estimate(account.address, self.contract, call.clone()).await?.is_none() {
+        let account = self.sender.as_ref().expect("an own challenge needs the challenger").account.address;
+        if self.pending() {
+            debug!(challenge = id, "ending the watcher's challenge waits for a transaction that may still be pending");
+            return Ok(());
+        }
+        if chain.estimate(account, self.contract, call.clone()).await?.is_none() {
             info!(challenge = id, "the chain refuses to end the watcher's challenge, as for one ended already");
             return Ok(());
         }
-        super::account::call_from(account, chain, (at, 0), self.contract, call, LAND_WAIT)
-            .await
-            .context("ending the challenge")?;
+        self.call(chain, (at, 0), self.contract, call).await.context("ending the challenge")?;
         info!(challenge = id, "{done}");
         Ok(())
+    }
+
+    /// Returns whether a transaction that the challenger signed may still be pending (`Sender::pending`). While such a
+    /// transaction is stored, the challenger signs nothing new.
+    fn pending(&self) -> bool {
+        self.sender.as_ref().is_some_and(|sender| sender.pending().is_some())
+    }
+
+    /// Calls `to` with `input` from the challenger's account through its stored transactions (`Sender::call`), at the
+    /// nonce voted at the agreed block `at` plus `earlier`, and waits up to `LAND_WAIT` for it to land.
+    /// Error cases:
+    /// - as `Sender::call`'s
+    async fn call(
+        &mut self,
+        chain: &impl AvailabilityChain,
+        at: (BlockRef, u64),
+        to: Address,
+        input: Bytes,
+    ) -> anyhow::Result<()> {
+        let sender = self.sender.as_mut().context("a call needs the challenger")?;
+        sender.call(chain, at, to, input, LAND_WAIT).await.map(|_| ()).map_err(Failed::into_error)
     }
 }
 

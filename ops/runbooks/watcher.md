@@ -624,6 +624,18 @@ watcher then challenges again once three polls show that the challenge did not o
 The watcher opens one challenge at a time. It pages `watch_range_challenged` only once a majority
 of the custody providers shows the challenge open.
 
+The watcher writes each transaction that the challenger signs to
+`<data_dir>/availability-nonces.json` before it broadcasts it. A transaction may still be pending
+after its broadcast went unanswered. It may also be pending when its receipt did not show in time.
+While such a transaction is stored, the challenger signs nothing new. The watcher lets the
+transaction go once the chain has used its nonce.
+
+Every 30 seconds, the challenger sends a pending transaction again, signed at higher fees once the
+gas price has passed its fee cap. After ten minutes, it pages
+[`watch_challenger_held`](#watch_challenger_held). The file records the chain and the contract
+that it was written for. The watcher does not start on a file that stores transactions for another
+deployment. Once that chain has passed their nonces, move the file aside.
+
 The watcher strikes its challenge once the deadline passes unanswered. It closes its challenge once
 another dispute strikes the checkpoint, and so gets its bond back.
 
@@ -676,6 +688,12 @@ The voter keeps each decision, the reference range it was judged against and the
 commitment in `<data_dir>/vote/`. `engine vote --config <file> --show <challenge>` prints one. It
 commits its answer in the commit window, 12 hours at launch, and reveals it in the reveal window,
 the next 12 hours.
+
+The voter writes each transaction that it signs to `<data_dir>/vote/nonces.json` before it
+broadcasts it. While a stored transaction may still be pending, the voter signs nothing new. It
+sends a pending transaction again every 30 seconds, and pages `vote_held` after ten minutes. The
+file records the chain and the vote contract. The voter does not start on a file that stores
+transactions for another deployment. Once that chain has passed their nonces, move the file aside.
 
 Once the reveal window ends, the voter resolves every challenge that is still open, whether it
 voted or not. It closes one whose checkpoint another dispute struck. It then settles its own
@@ -1478,6 +1496,46 @@ with the new bond in `bond`. Follow the steps below in that case.
    ether for gas.
 2. If it is funded, check that the checkpoint is still inside its challenge window. The watcher
    tries again at each poll.
+
+### `watch_challenger_held`
+
+Warning. A transaction that the availability challenger signed has held back every new call for ten
+minutes or more. Its broadcast went unanswered, or its receipt did not show, and the chain has not
+used its nonce. The challenger opens, strikes and closes nothing until it does. The `account` field
+names the challenger, and the message gives the nonce and how long it has waited. The voter's
+`vote_held` alert is the same condition for the voter's account, and these steps apply to it too.
+
+Set `RPC` as [`watch_quote_false`](#watch_quote_false) describes.
+
+1. Read the account's balance and mined nonce:
+
+   ```shell
+   cast balance <account> --rpc-url $RPC
+   cast nonce <account> --rpc-url $RPC
+   ```
+
+   The first prints the balance in wei. The second prints the next nonce the chain expects.
+2. If the balance is low, send the account ether for gas. The challenger sends the transaction
+   again every 30 seconds, and signs it again with higher fees once the gas price passes its fee
+   cap.
+
+   **Changes the live system.** This is a transaction, and the owner must approve it.
+3. Otherwise, find each provider's reason for rejecting the transaction. Search the log for the line
+   below, with the alert's nonce in its `nonce` field:
+
+   ```text
+   a kept transaction of the availability challenger did not go out again
+   ```
+
+   For the voter, the line names the voter instead. A reason that names the balance or the fees is
+   fixed by step 2.
+4. Tell the owner if the providers reject the transaction for any other reason, or if the alert
+   still stands an hour after the account is funded. Give the alert's message and the log lines.
+   Do not move `availability-nonces.json`, or the voter's `vote/nonces.json`, aside while the
+   process runs, or while the chain has not passed its nonces.
+
+**How to tell it is resolved.** The alert resolves once the chain uses the nonce, and the log shows
+`no transaction that the availability challenger signed holds back its calls`.
 
 ### `watch_replay_refused`
 

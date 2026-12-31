@@ -25,7 +25,8 @@ impl<C: VoteChain> Voter<C> {
         if opening.status != OPEN || time >= opening.commitEnds {
             return Ok(true);
         }
-        let weight = weightAtCall { account: self.account.address, blockNumber: U256::from(opening.snapshotBlock) };
+        let weight =
+            weightAtCall { account: self.sender.account.address, blockNumber: U256::from(opening.snapshotBlock) };
         Ok(read(&self.chain, at, opening.staking, weight).await?.is_zero())
     }
 

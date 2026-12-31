@@ -51,6 +51,7 @@ mod held;
 pub(crate) mod inputs;
 mod judge;
 mod lines;
+pub(crate) mod nonces;
 mod prove;
 pub(crate) mod quotes;
 mod reads;
@@ -159,7 +160,7 @@ async fn watch(cfg: &WatchConfig, metrics: std::sync::Arc<crate::metrics::Metric
     }
     loop {
         watcher.step().await?;
-        watcher.availability().await;
+        watcher.availability().await?;
         watcher.quotes().await?;
         watcher.dispute().await;
     }
