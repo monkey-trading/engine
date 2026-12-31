@@ -50,6 +50,7 @@ pub(super) async fn load(setup: Option<&Setup>, dir: &Path, start: Option<Start>
             && setup.parent.has_checkpoint
             && checkpoint.seq <= setup.parent.seq
             && checkpoint.parent.is_some()
+            && !crate::checkpoints::history::past_cap(&checkpoint, setup.max_interval)
         {
             candidates.push(checkpoint);
         }

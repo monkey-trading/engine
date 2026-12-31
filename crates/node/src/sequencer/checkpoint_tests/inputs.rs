@@ -280,6 +280,6 @@ fn a_receipt_the_frontier_covered_after_a_links_seq_still_holds_the_link() {
     assert_eq!(link.vault.map(|vault| (vault.count, vault.oldest)), Some((0, Some(emitted))), "the replay saw it");
     assert!(deposits_held(&seq.engine, &seq.inputs, link).is_some(), "held by the receipt the replay saw");
     assert!(!link.covered_after_read(&seq.engine), "the replay read past the frontier that covered it");
-    let early = Rebuilt { link: link.link.clone(), vault: link.vault, count_through: Some(0) };
+    let early = Rebuilt { link: link.link.clone(), vault: link.vault, count_through: Some(0), end: None };
     assert!(early.covered_after_read(&seq.engine), "a frontier past the rebuild's last read");
 }

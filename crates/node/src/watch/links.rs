@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 
 use engine_core::eip712::B256;
+use engine_core::types::Millis;
 use futures_util::FutureExt;
 use tokio::task::JoinHandle;
 use tracing::warn;
@@ -25,9 +26,9 @@ pub(super) struct LinkRoots {
 
 /// A replay to a link's seq.
 enum Check {
-    Running(JoinHandle<anyhow::Result<CommandClaim>>),
-    /// What the copy replays to after the command at the seq.
-    Reached(CommandClaim),
+    Running(JoinHandle<anyhow::Result<(CommandClaim, Millis)>>),
+    /// What the copy replays to after the command at the seq, and that command's stamp.
+    Reached((CommandClaim, Millis)),
     /// The replay failed, so the root stays unchecked.
     Failed,
 }
@@ -44,7 +45,10 @@ impl LinkRoots {
         }
         let check = self.checks.entry(seq).or_insert_with(|| {
             let copy = follower.log_source().0;
-            let replay = move || LogClaims::new(&copy).command_claims(&[seq + 1]).map(|claims| claims[0]);
+            let replay = move || {
+                let claim = LogClaims::new(&copy).command_claims(&[seq + 1])?[0];
+                Ok((claim, crate::replay_audit::links::stamp_at(&copy, seq)?))
+            };
             Check::Running(tokio::task::spawn_blocking(replay))
         });
         if let Check::Running(handle) = check {
@@ -60,15 +64,16 @@ impl LinkRoots {
             };
         }
         Some(match check {
-            Check::Reached(claim) if claim.root != posted => Verdict::Differs { held: Some(claim.root) },
+            Check::Reached((claim, _)) if claim.root != posted => Verdict::Differs { held: Some(claim.root) },
             _ => Verdict::Matches,
         })
     }
 
-    /// The prefix the copy replays to at `seq`, once a replay to a rebuilt link there has reached it.
-    pub(super) fn reached_prefix(&self, seq: u64) -> Option<B256> {
+    /// The command prefix the copy's log holds after the command at `seq`, and that command's stamp, once a replay to a
+    /// rebuilt link there has reached them.
+    pub(super) fn reached(&self, seq: u64) -> Option<(B256, Millis)> {
         match self.checks.get(&seq) {
-            Some(Check::Reached(claim)) => Some(claim.prefix),
+            Some(Check::Reached((claim, stamp))) => Some((claim.logged, *stamp)),
             _ => None,
         }
     }

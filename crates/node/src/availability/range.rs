@@ -60,9 +60,10 @@ impl Interval {
     }
 }
 
-/// The checkpoint the log in `dir` holds at `seq`, with its interval's points; `None` when the log holds no v3
-/// checkpoint at `seq`, as an entry there or as a rebuilt link after it. Of several at `seq`, as a checkpoint an older
-/// release signed past the cap and the link rebuilt there, the one whose points root is `points`, else the first.
+/// Returns the checkpoint the log in `dir` holds at `seq`, with its interval's points. The checkpoint is an entry at
+/// `seq` or a rebuilt link after it. The log may hold several at `seq`, such as a checkpoint an older release signed
+/// past the cap and the link rebuilt there. Then the one whose points root is `points` is returned, or the first when
+/// none is. Returns `None` when the log holds no v3 checkpoint at `seq`.
 /// Error cases:
 /// - the log cannot be read, or holds no checkpoint entry to start the walk from that is local
 /// - the walk's prefix or points root differs from what the checkpoint entry signs
@@ -233,9 +234,9 @@ fn interval_at(
     Ok(Interval { seq, parent, v3, points: found })
 }
 
-/// The parent and v3 fields of the checkpoint at `seq`, if the log holds a v3 one: its entry there, or a rebuilt link
-/// at `seq`, which the log holds later, where the gate took it (`true`). Of several, the one whose points root is
-/// `points`, else the first.
+/// Returns the parent and v3 fields of the v3 checkpoint the log holds at `seq`, and whether it is a rebuilt link. A
+/// link stands later in the log, where the gate took it. Of several at `seq`, the one whose points root is `points` is
+/// returned, or the first when none is. Returns `None` when the log holds none.
 /// Error cases:
 /// - the log cannot be read
 fn checkpoint_at(

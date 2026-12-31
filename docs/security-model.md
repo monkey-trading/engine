@@ -1085,7 +1085,9 @@ signed over. The rebuild works as follows:
   snapshot at the anchor's own sequence number must hold the anchor's root. With no such snapshot,
   the replay starts from the log's first instruction.
 - The replay must reach the anchor's root at the anchor's instruction.
-- The replay must also reach the command prefix that the sequencer holds at the last instruction it
+- The replay reads on to the end of the log, so the links reach within one cap of the newest
+  instruction. The sequencer goes on while the replay runs.
+- The replay must reach the command prefix that the sequencer holds at the last instruction it
   reads. The prefix chains every instruction. This check therefore covers every instruction that
   the host's disk gave the replay.
 - The first link stands one interval cap after the anchor, and each later link one cap after the
@@ -4045,10 +4047,11 @@ bond is already higher, up to the escrow's cap. Challenges opened together there
 - A new signing key cannot start from a rebuilt link. The outgoing key put no seal on the link's
   instruction, and a new key's start anchors its log on a checkpoint entry the vault names. The
   gate signs a checkpoint over the last link at once, so this holds only for a short window.
-- Suppose the operator fails in the seconds between the vault taking the last link and taking the
-  checkpoint over it. A standby's takeover, or a promotion past a strike, then stops under the
-  Critical `takeover_at_rebuilt_link` and cuts nothing, until the outgoing operator posts that
-  checkpoint.
+- Suppose the operator fails between logging the last link and the vault taking the checkpoint
+  over it. A standby's takeover, a start under a new key or a promotion past a strike then stops
+  under the Critical `takeover_at_rebuilt_link` and cuts nothing. While the vault still names the
+  outgoing key, that operator can come back and post the checkpoint. Once the vault names a new
+  key, recovery needs a release that can start a new key from a link.
 - The bucket holds checkpoint tails for checkpoint entries only. While the vault's latest checkpoint
   is a rebuilt link that no later checkpoint has followed, `engine exit-proof` and `engine replay`
   cannot read through it from the bucket alone.

@@ -236,7 +236,8 @@ async fn build_trust_over(
         .transpose()?
         .unwrap_or_default();
     let (mut epochs, mut named) = (BTreeSet::new(), BTreeSet::new());
-    let candidates = checkpoint_candidates(path, (parent, gaps), (&mut epochs, &mut named))?;
+    let mut candidates = checkpoint_candidates(path, (parent, gaps), (&mut epochs, &mut named))?;
+    candidates.retain(|checkpoint| !crate::checkpoints::history::past_cap(checkpoint, chain.max_interval()));
     let chain_start = (parent, CheckpointParent::default(), &BTreeSet::new());
     let payouts = (epochs, BTreeSet::new());
     let authorities = match gaps {

@@ -69,7 +69,7 @@ fn a_root_the_copy_holds_matches_and_another_differs() {
 
 #[test]
 fn a_seq_the_copy_passed_with_no_root_there_differs_with_nothing_held() {
-    let mut copy = Copy { tip: Some(10), ..Copy::default() };
+    let mut copy = Copy { tip: Some(10), no_links: true, ..Copy::default() };
     let verdict = Checks::new(GRACE).judge(Judged::Checkpoint(7, hash(1)), &mut copy, Instant::now());
     assert_eq!(verdict, Verdict::Differs { held: None });
 }
@@ -149,23 +149,23 @@ fn an_empty_copy_names_the_range_from_the_first_command() {
     assert_eq!(verdict, Verdict::Missing { from: 0, to: 4 });
 }
 
-/// A posting at a seq the copy has passed with no root there waits while the copy has not passed the head the operator
-/// named when the posting was first judged, as a rebuilt link stands after the commands since its seq. Once the copy is
-/// past that head with still no root there, the posting differs.
+/// A posting at a seq the copy has passed with no root there waits, as a rebuilt link stands after the commands since
+/// its seq. It waits for a head the operator names after the posting was first judged, as the head before may predate
+/// the link, and for the copy to pass it. Then, with still no root there, the posting differs.
 #[test]
 fn a_passed_seq_waits_for_the_operators_head_before_it_differs() {
-    let mut copy = Copy { tip: Some(10), operator_head: Some(20), ..Copy::default() };
+    let mut copy = Copy { tip: Some(30), operator_head: Some(20), ..Copy::default() };
     let mut checks = Checks::new(GRACE);
     let now = Instant::now();
     let posted = Judged::Checkpoint(5, hash(1));
-    assert_eq!(checks.judge(posted, &mut copy, now), Verdict::Waiting, "the copy may still read a link there");
-    (copy.operator_head, copy.tip) = (Some(40), Some(20));
-    assert_eq!(checks.judge(posted, &mut copy, now), Verdict::Waiting, "a link may follow the head's command");
-    copy.tip = Some(21);
+    assert_eq!(checks.judge(posted, &mut copy, now), Verdict::Waiting, "the head the copy passed may predate the link");
+    copy.operator_head = Some(40);
+    assert_eq!(checks.judge(posted, &mut copy, now), Verdict::Waiting, "a link may follow the new head's command");
+    copy.tip = Some(41);
     assert_eq!(
         checks.judge(posted, &mut copy, now),
         Verdict::Differs { held: None },
-        "the copy passed the head the operator named when the posting was first judged"
+        "the copy passed a head the operator named after the posting was first judged"
     );
 }
 
@@ -202,6 +202,6 @@ fn a_wait_for_a_link_entry_runs_out_the_grace_across_judgments() {
     assert_eq!(checks.wait_for_head(posted, &copy, now), Some(Verdict::Waiting));
     assert_eq!(checks.judge(posted, &mut copy, now + GRACE), Verdict::Matches);
     assert_eq!(checks.wait_for_head(posted, &copy, now + GRACE), Some(Verdict::Missing { from: 11, to: 21 }));
-    copy.tip = Some(21);
-    assert_eq!(checks.wait_for_head(posted, &copy, now + GRACE), None, "the copy is past the head");
+    (copy.operator_head, copy.tip) = (Some(30), Some(31));
+    assert_eq!(checks.wait_for_head(posted, &copy, now + GRACE), None, "the copy is past a newer head");
 }

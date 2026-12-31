@@ -87,7 +87,14 @@ impl CheckpointRpc {
                     previous
                 }
             }
-            Some(previous) if previous.superseded => self.reserve_after_superseded(cp, &previous, latest_nonce).await?,
+            // A checkpoint past the cap from its parent, as an older release reserved before the gate rebuilt the
+            // missing links, the store refuses for good however it is sent.
+            Some(previous)
+                if previous.superseded
+                    || crate::checkpoints::history::past_cap(&previous.checkpoint, self.max_interval) =>
+            {
+                self.reserve_after_superseded(cp, &previous, latest_nonce).await?
+            }
             Some(previous) => {
                 ensure!(cp.seq > previous.checkpoint.seq, "checkpoint differs from its nonce reservation");
                 // Neither public latest inclusion nor an account nonce proves obsolescence.

@@ -38,8 +38,8 @@ pub(crate) fn cut_marked(dir: &Path, to: &Takeover) -> anyhow::Result<()> {
 /// Refuses a cut of the copy in `dir` back to `to`, a takeover's or a struck promotion's, when the copy holds that
 /// checkpoint only as a rebuilt link, under Critical `takeover_at_rebuilt_link`, cutting nothing. A new key cannot go on
 /// from a link: its outgoing key's run ends at the link's command with no `pq` seal there, and the start's journal
-/// frontier anchors only on a checkpoint entry the vault names. This happens only when the operator failed between the
-/// vault taking the last rebuilt link and the checkpoint over it.
+/// frontier anchors only on a checkpoint entry the vault names. This happens only when the operator failed between
+/// logging the last rebuilt link and the vault taking the checkpoint over it.
 /// Error cases:
 /// - the copy cannot be listed, or holds `to` only as a link
 pub(crate) fn refuse_link_target(dir: &Path, to: &Takeover) -> anyhow::Result<()> {
@@ -49,10 +49,10 @@ pub(crate) fn refuse_link_target(dir: &Path, to: &Takeover) -> anyhow::Result<()
     error!(
         alert = "takeover_at_rebuilt_link",
         seq = to.seq,
-        "the vault's checkpoint at seq {} is a rebuilt interval link, and the copy in {} holds no checkpoint entry \
-         after it that the vault took: a new key cannot go on from a link, so nothing is cut and this start stops; \
-         restart the outgoing operator if it can still run, so it posts the checkpoint over the link, and start again \
-         once the vault holds it",
+        "the checkpoint at seq {} that the copy in {} would be cut back to is a rebuilt interval link, which a new key \
+         cannot go on from: nothing is cut and this start stops; while the vault still names the outgoing key, restart \
+         the outgoing operator if it can still run, so it posts the checkpoint over the link, and start again once \
+         the vault holds it; after a signer change or a strike, recovery needs a release that starts from a link",
         to.seq,
         dir.display()
     );

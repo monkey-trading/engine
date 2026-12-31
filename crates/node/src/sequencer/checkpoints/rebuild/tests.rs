@@ -32,7 +32,7 @@ fn rebuilt(stamp: u64, vault: Option<Uncounted>) -> Rebuilt {
         v3: Some(v3),
     };
     let work = Work::capture(checkpoint, Default::default(), &engine_core::Engine::new());
-    Rebuilt { link: LinkEntry::sign(work, &EnclaveKey::test_key()).unwrap(), vault, count_through: Some(0) }
+    Rebuilt { link: LinkEntry::sign(work, &EnclaveKey::test_key()).unwrap(), vault, count_through: Some(0), end: None }
 }
 
 /// With no receipt from the link's vault count up, the block time the deposit scan has read through now bounds what

@@ -201,26 +201,10 @@ fn links_over_a_parent_the_gate_has_left_are_dropped() {
 fn a_rebuild_refuses_a_log_that_misses_the_anchors_root_or_the_sequencers_prefix() {
     let mut node = capped(Node::new("interval-links-refused"));
     withhold(&mut node, CAP + 2, CAP);
-    let seq = &node.seq;
     let anchor =
         CheckpointParent { has_checkpoint: true, seq: node.anchor.seq, root: node.anchor.root.parse().unwrap() };
-    let prefix = B256::from(seq.command_prefix);
-    let rebuild = |anchor, prefix| Rebuild {
-        log: node.dir.clone(),
-        snapshots: None,
-        domain: crate::log::CheckpointDomain { chain_id: seq.chain_id, vault: seq.vault },
-        key: seq.key.clone(),
-        plan: LinkPlan {
-            anchor,
-            max: CAP,
-            through: seq.last_seq().unwrap(),
-            epoch: seq.signer_epoch,
-            assignment: crate::log::Assignment::default(),
-        },
-        inputs: seq.inputs.clone(),
-        signers: BTreeMap::new(),
-        prefix,
-    };
+    let (through, prefix) = (node.seq.last_seq().unwrap(), B256::from(node.seq.command_prefix));
+    let rebuild = |anchor, prefix| rebuild_over(&node, anchor, (through, prefix));
     assert_eq!(rebuild(anchor, prefix).run().unwrap().len(), 1, "the log as the sequencer wrote it");
     let elsewhere = CheckpointParent { root: B256::repeat_byte(5), ..anchor };
     let e = rebuild(elsewhere, prefix).run().err().expect("another anchor root");
@@ -229,7 +213,37 @@ fn a_rebuild_refuses_a_log_that_misses_the_anchors_root_or_the_sequencers_prefix
     assert!(format!("{e:#}").contains("not the sequencer's"), "{e:#}");
 }
 
+/// A rebuild reads on past the command it was planned through to the log's end, taking a link at every boundary it
+/// passes, and names the last command it read with the prefix after it, which the gate holds to its own.
+#[test]
+fn a_rebuild_reads_on_to_the_logs_end() {
+    let mut node = capped(Node::new("interval-links-read-on"));
+    let held = withhold(&mut node, 4 * CAP + 2, CAP);
+    let a = node.anchor.seq;
+    let anchor = CheckpointParent { has_checkpoint: true, seq: a, root: node.anchor.root.parse().unwrap() };
+    let links = rebuild_over(&node, anchor, (a + CAP, held[&(a + CAP)].1)).run().unwrap();
+    let seqs: Vec<u64> = links.iter().map(|rebuilt| rebuilt.link.work.checkpoint.seq).collect();
+    assert_eq!(seqs, [a + CAP, a + 2 * CAP, a + 3 * CAP, a + 4 * CAP], "a link at every boundary to the log's end");
+    let end = (node.seq.last_seq().unwrap(), B256::from(node.seq.command_prefix));
+    assert_eq!(links[0].end, Some(end), "the last command read, with the sequencer's prefix there");
+}
+
 // ── Helpers ──
+
+/// A rebuild of `node`'s log over `anchor`, planned through the command at `through` with the prefix after it.
+fn rebuild_over(node: &Node, anchor: CheckpointParent, (through, prefix): (u64, B256)) -> Rebuild {
+    let seq = &node.seq;
+    Rebuild {
+        log: node.dir.clone(),
+        snapshots: None,
+        domain: crate::log::CheckpointDomain { chain_id: seq.chain_id, vault: seq.vault },
+        key: seq.key.clone(),
+        plan: LinkPlan { anchor, max: CAP, through, epoch: seq.signer_epoch, assignment: Default::default() },
+        inputs: seq.inputs.clone(),
+        signers: BTreeMap::new(),
+        prefix,
+    }
+}
 
 /// Withholds every checkpoint for `commands` ticks, as a retired signer does, then lets them be signed again, and
 /// returns the root, prefix and seal link the sequencer held at each boundary `cap` apart after the anchor.
@@ -272,4 +286,41 @@ fn logged_links(node: &Node) -> Vec<u64> {
         _ => None,
     });
     links.collect()
+}
+
+/// A link the worker superseded for its past signer epoch and the gate rebuilt at the same seq and root in a later
+/// epoch is not dead, nor is the link signed over it. One signed again in the dead link's own epoch is.
+#[test]
+fn a_link_rebuilt_in_a_later_epoch_is_not_dead() {
+    let link = |seq: u64, parent: Option<u64>, epoch: u64| {
+        let root = |seq: u64| B256::from([seq as u8; 32]);
+        let parent = parent.map(|seq| CheckpointParent { has_checkpoint: true, seq, root: root(seq) });
+        let v3 = crate::log::CheckpointV3 {
+            prefix: B256::ZERO,
+            stamp: 0,
+            inputs: B256::ZERO,
+            epoch,
+            assignment: Default::default(),
+            seal_link: B256::ZERO,
+            points: B256::ZERO,
+        };
+        let checkpoint = crate::log::Checkpoint {
+            parent,
+            seq,
+            root: format!("{:#x}", root(seq)),
+            signature: String::new(),
+            pq_signature: None,
+            signer: String::new(),
+            domain: None,
+            deferred_withdrawals: true,
+            v3: Some(v3),
+        };
+        Work::capture(checkpoint, Default::default(), &engine_core::Engine::new())
+    };
+    let mut dead = crate::checkpoints::Dead::default();
+    dead.kill(&link(20, Some(10), 1).checkpoint);
+    assert!(dead.takes(&link(30, Some(20), 1)), "the link over the dead one, in its epoch");
+    assert!(!dead.takes(&link(20, Some(10), 2)), "the link rebuilt in a later epoch");
+    assert!(!dead.takes(&link(30, Some(20), 2)), "the link over it, in that epoch");
+    assert!(dead.takes(&link(20, Some(10), 1)), "the dead link itself");
 }

@@ -75,7 +75,8 @@ impl CheckpointRpc {
     }
 
     /// Reserves `cp` after `previous`, whose checkpoint the vault refuses for good: `cp` must be signed over the same
-    /// parent, at a later seq. While nothing consumed the reserved nonce, `cp` takes it with every call that may still
+    /// parent, at a later seq, or, when the refused checkpoint is past the cap from that parent, at any seq: the first
+    /// link the gate rebuilt over it. While nothing consumed the reserved nonce, `cp` takes it with every call that may still
     /// consume it: `previous`'s reuse provenance and superseded calls, and its own call, which a send whose answer was
     /// lost may have sent with no hash saved. Once
     /// finalized history shows one of those consumed it, the refused call, one of its superseded calls or a call in
@@ -89,8 +90,9 @@ impl CheckpointRpc {
         latest_nonce: u64,
     ) -> anyhow::Result<Reservation> {
         let refused = &previous.checkpoint;
+        let past_cap = crate::checkpoints::history::past_cap(refused, self.max_interval);
         ensure!(
-            cp.seq > refused.seq && cp.parent == refused.parent,
+            (cp.seq > refused.seq || past_cap) && cp.parent == refused.parent,
             "checkpoint {} is not signed over refused checkpoint {}'s parent",
             cp.seq,
             refused.seq

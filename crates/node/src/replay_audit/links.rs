@@ -73,7 +73,7 @@ pub fn check(path: &Path) -> anyhow::Result<usize> {
 /// The stamp of the command at `seq` in the log at `path`, a directory or one file.
 /// Error cases:
 /// - the log cannot be read, or holds no command at `seq`
-fn stamp_at(path: &Path, seq: u64) -> anyhow::Result<engine_core::types::Millis> {
+pub(crate) fn stamp_at(path: &Path, seq: u64) -> anyhow::Result<engine_core::types::Millis> {
     let mut stamp = None;
     let find = |entry| match entry {
         LogEntry::Command(command) if command.sequenced.seq == seq => {

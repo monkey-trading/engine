@@ -20,6 +20,7 @@ const TAG: &[u8] = b"engine.rebuilt-link.v1";
 
 /// A rebuilt interval link as the log holds it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LinkEntry {
     /// The signed checkpoint and the custody work at its seq.
     pub(crate) work: Work,

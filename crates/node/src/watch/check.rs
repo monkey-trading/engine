@@ -67,10 +67,20 @@ pub(super) struct Checks {
     grace: Duration,
     /// When each posting first found the copy short of its commands at its present tip.
     waiting: BTreeMap<Judged, (Instant, Option<u64>)>,
-    /// For each posting that waits for a link entry: the head the operator named when it was first judged, and when
-    /// the copy's tip last moved, with that tip. A rebuilt link stands in the log after the commands since its seq, and
-    /// the operator logged it before posting it.
-    passed: BTreeMap<Judged, (u64, Instant, Option<u64>)>,
+    /// Each posting that waits for a link entry (`HeadWait`). A rebuilt link stands in the log after the commands since
+    /// its seq, and the operator logged it before posting it.
+    passed: BTreeMap<Judged, HeadWait>,
+}
+
+/// A posting's wait for the copy to pass a head the operator named after the posting was first judged.
+struct HeadWait {
+    /// The head the operator's last heartbeat named when the posting was first judged, which may predate the link.
+    first: Option<u64>,
+    /// The first head named after that, which the operator named after it logged the link.
+    target: Option<u64>,
+    /// When the copy's tip last moved, and that tip.
+    since: Instant,
+    tip: Option<u64>,
 }
 
 impl Checks {
@@ -124,23 +134,29 @@ impl Checks {
         }
     }
 
-    /// Whether the copy has still to pass the head the operator named when `what` was first judged: `Waiting`, then
-    /// `Missing` once the copy's tip has not moved for the grace, which a copy that stops taking commands runs out.
-    /// `None` once the copy is past that head.
+    /// Whether the copy has still to pass a head the operator named after `what` was first judged. The head the
+    /// operator named before may predate the link, and with none known the copy waits for one. `None` once the copy is
+    /// past such a head. Otherwise `Waiting`, then `Missing` once the copy's tip has not moved for the grace, which a
+    /// copy that stops taking commands, or an operator that names no newer head, runs out.
     pub(super) fn wait_for_head(&mut self, what: Judged, held: &impl Held, now: Instant) -> Option<Verdict> {
-        let tip = held.last_seq();
-        let waited = self.passed.entry(what).or_insert_with(|| (held.operator_head().unwrap_or(0), now, tip));
-        let head = waited.0;
-        if !tip.is_some_and(|tip| tip <= head) {
+        let (tip, head) = (held.last_seq(), held.operator_head());
+        let wait = self.passed.entry(what).or_insert(HeadWait { first: head, target: None, since: now, tip });
+        if wait.target.is_none() && head.is_some_and(|head| wait.first.is_none_or(|first| head > first)) {
+            wait.target = head;
+        }
+        if let (Some(target), Some(tip)) = (wait.target, tip)
+            && tip > target
+        {
             return None;
         }
-        if waited.2 != tip {
-            (waited.1, waited.2) = (now, tip);
+        if wait.tip != tip {
+            (wait.since, wait.tip) = (now, tip);
         }
-        if now.duration_since(waited.1) < self.grace {
+        if now.duration_since(wait.since) < self.grace {
             return Some(Verdict::Waiting);
         }
-        Some(Verdict::Missing { from: tip.map_or(0, |tip| tip + 1), to: head + 1 })
+        let to = wait.target.or(wait.first).unwrap_or(0) + 1;
+        Some(Verdict::Missing { from: tip.map_or(0, |tip| tip + 1), to })
     }
 
     /// Drops every wait that `keep` does not name.

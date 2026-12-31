@@ -149,6 +149,27 @@ fn fields(
     }
 }
 
+/// The judgment of `stored`, a posted link at `seq` the replica took no state at, on the prefix and stamp the copy's
+/// replay to `seq` reached.
+fn replayed_fields(
+    seq: u64,
+    stored: &crate::checkpoints::store::StoredCheckpoint,
+    prefix: B256,
+    stamp: engine_core::types::Millis,
+) -> Fields {
+    let compared = [
+        ("prefix", prefix.to_string(), B256::from(stored.prefix.0).to_string()),
+        ("stamp", stamp.to_string(), stored.stamp.to_string()),
+    ];
+    match compared.into_iter().find(|(_, held, vault)| held != vault) {
+        Some((field, held, vault)) => Fields::Differ(
+            field,
+            format!("rebuilt link {seq}'s {field} is {vault} in the vault, and the copy's replay reaches {held}"),
+        ),
+        None => Fields::Match,
+    }
+}
+
 impl<C: WatchChain> Watcher<'_, C> {
     /// Judges what `observed`, the events scanned so far and the postings still open show against the copy.
     /// Error cases:
@@ -209,13 +230,13 @@ impl<C: WatchChain> Watcher<'_, C> {
                 let mut verdict = verdict;
                 let compared = matches!(verdict, Verdict::Matches).then(|| {
                     let fields = fields(stored, follower.replica(), (seq, observed.epoch));
-                    // A link whose root and prefix the replay reaches matches, as an entry does.
-                    let reached = self.link_roots.reached_prefix(seq);
-                    match fields {
-                        Fields::Rebuilt if reached.is_some() && reached == stored.map(|s| B256::from(s.prefix.0)) => {
-                            Fields::Match
+                    // A link the copy replayed to is held to the prefix and stamp the replay reached there, as a
+                    // posting with no entry is; it stays unauthenticated only where the replay failed.
+                    match (fields, self.link_roots.reached(seq), stored) {
+                        (Fields::Rebuilt, Some((prefix, stamp)), Some(stored)) => {
+                            replayed_fields(seq, stored, prefix, stamp)
                         }
-                        fields => fields,
+                        (fields, ..) => fields,
                     }
                 });
                 // A link stands in the log after the commands since its seq. A copy that took the state where one may

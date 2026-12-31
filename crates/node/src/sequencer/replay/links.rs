@@ -18,7 +18,7 @@ use crate::sequencer::InputHold;
 use crate::sequencer::replay::Replay;
 
 /// The links a replay takes: one every `max` commands after `anchor`, the main chain's last checkpoint, through
-/// `through`.
+/// `through` at least, and on through every boundary the replay passes after it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LinkPlan {
     pub anchor: CheckpointParent,
@@ -32,13 +32,18 @@ pub(crate) struct LinkPlan {
 }
 
 impl LinkPlan {
-    /// The seqs of the links the plan takes, oldest first: each covers `max` commands after the one before it, the
+    /// The seqs of the links the plan requires, oldest first: each covers `max` commands after the one before it, the
     /// first after the anchor, and none is past `through`. With no anchor, the first covers the log's first `max`
     /// commands, as the store counts them (`CheckpointParent::interval_to`).
+    #[cfg(test)]
     pub(crate) fn boundaries(&self) -> impl Iterator<Item = u64> + '_ {
+        (0..).map(move |n| self.first() + n * self.max.max(1)).take_while(move |seq| *seq <= self.through)
+    }
+
+    /// The seq of the plan's first link, past `through` or not.
+    fn first(&self) -> u64 {
         let max = self.max.max(1);
-        let first = if self.anchor.has_checkpoint { self.anchor.seq + max } else { max - 1 };
-        (0..).map(move |n| first + n * max).take_while(move |seq| *seq <= self.through)
+        if self.anchor.has_checkpoint { self.anchor.seq + max } else { max - 1 }
     }
 }
 
@@ -79,24 +84,32 @@ pub(super) struct Taking {
     taken: Vec<TakenLink>,
     /// The command prefix after the command at `plan.through`, once the replay has applied it.
     through: Option<B256>,
-    /// The vault's input counter's count after the command at `plan.through`, once the replay has applied it.
-    count_through: Option<u64>,
+    /// The last command the replay applied.
+    last: Option<LastRead>,
+}
+
+/// The last command a replay applied: its seq, the command prefix after it, and the vault's input counter's count there.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LastRead {
+    pub seq: u64,
+    pub prefix: B256,
+    pub vault_count: Option<u64>,
 }
 
 impl Taking {
     /// A replay's start on `plan`, from a replay that has applied `applied` commands.
     pub(super) fn new(plan: LinkPlan, inputs: InputHold, applied: u64) -> Self {
-        let next = plan.boundaries().next();
+        let next = Some(plan.first());
         // A replay that starts right after the anchor, from a snapshot at it, took the anchor's state from the
         // snapshot, whose root its start checked; with no anchor, the log's start is it.
         let anchored = !plan.anchor.has_checkpoint || applied == plan.anchor.seq + 1;
         let taken = Vec::new();
-        Self { plan, inputs, parent: plan.anchor, next, anchored, taken, through: None, count_through: None }
+        Self { plan, inputs, parent: plan.anchor, next, anchored, taken, through: None, last: None }
     }
 
-    /// Whether every link of the plan is taken.
+    /// Whether every link the plan requires is taken.
     pub(super) fn done(&self) -> bool {
-        self.anchored && self.next.is_none()
+        self.anchored && self.next.is_none_or(|next| next > self.plan.through)
     }
 
     /// The links taken, oldest first.
@@ -131,11 +144,11 @@ impl Replay {
         self.taking.as_ref().and_then(|taking| taking.through)
     }
 
-    /// The links the replay took, oldest first, and the vault's input counter's count after the plan's last command.
-    pub(in crate::sequencer) fn take_links(&mut self) -> (Vec<TakenLink>, Option<u64>) {
+    /// The links the replay took, oldest first, and the last command it applied.
+    pub(in crate::sequencer) fn take_links(&mut self) -> (Vec<TakenLink>, Option<LastRead>) {
         let Some(taking) = self.taking.take() else { return (Vec::new(), None) };
-        let count = taking.count_through;
-        (taking.into_taken(), count)
+        let last = taking.last;
+        (taking.into_taken(), last)
     }
 
     /// Notes what the plan needs after the command at `seq`. At the anchor, the state's root must be the anchor's, and
@@ -212,13 +225,13 @@ impl Replay {
             });
             taking.taken.push(TakenLink { seq, root, parent, v3, work, vault });
             taking.parent = CheckpointParent { has_checkpoint: true, seq, root: B256::from(root) };
-            taking.next = plan.boundaries().find(|boundary| *boundary > seq);
+            taking.next = Some(seq + plan.max.max(1));
         }
         if seq == plan.through {
             taking.through = Some(prefix);
-            let counter = self.engine.input_counters().and_then(|counters| counters.vault);
-            taking.count_through = counter.map(|counter| counter.count);
         }
+        let counter = self.engine.input_counters().and_then(|counters| counters.vault);
+        taking.last = Some(LastRead { seq, prefix, vault_count: counter.map(|counter| counter.count) });
         self.taking = Some(taking);
         Ok(())
     }

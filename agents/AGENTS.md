@@ -1197,14 +1197,13 @@ an index: load only the rule whose hint matches the current action.
   reaches (`checkpoints/supersede.rs`, `sequencer/checkpoints/chains.rs`, a recovery sorting the log's
   checkpoints into the two in `sequencer/recovery/chains.rs`, and the custody audit's replay, given the store's cap,
   taking a checkpoint of exactly the cap over an earlier one as a fallback link that supersedes no checkpoint a gap's
-  edge proved, `Replay::hold_to_cap`); the limit #2057 closes is in `interval.rs`;
+  edge proved, `Replay::hold_to_cap`); the limit a signer's retirement leaves is in `interval.rs`;
   `sequencer/checkpoints/rebuild.rs` rebuilds the interval links a chain lacks. A thread of its own replays the log
   from the newest daily snapshot one of the log's signers signed, through `sequencer/replay/links.rs`. The gate logs
   each link as a `link` entry (`log/link.rs`). `Replay::apply_link` applies one in every replay. `replay_audit/links.rs`
   checks each link's root for `engine replay`. A watcher's replica takes the state where a link would stand
   (`LiveReplay::want_link_roots`), with `watch/links.rs` replaying its copy when it did not. `availability/range.rs`
-  answers a challenge of a link's range. Checkpoints are,
-  from V121, each signing the engine's inputs digest and held
+  answers a challenge of a link's range. From V121, each checkpoint signs the engine's inputs digest and is held
   while the carried stakes are mirrored again or the log records no counters and, with `[checkpoints] input_proof`,
   whose allowed lag the setup reads, until the input proof's sources are read and while one counts and the log does
   not count it from the configured contract, and while a counted source may hold an event older than the lag less 10 minutes
@@ -2867,7 +2866,8 @@ an index: load only the rule whose hint matches the current action.
   against the store (`withdrawal_scenario/window.rs`), and guardian pause and signer retirement scenario. In its
   interval links leg (`withdrawal_scenario/interval_links.rs`), a node on a store capped at two hundred commands stops
   between an interval's last command and its checkpoint entry. Its restart withholds checkpoints past the cap, then
-  rebuilds, logs and posts the missing link. A withdrawal approved before the stop then pays; `dev-exit.sh`, the exit against the latest checkpoint past its window on Anvil,
+  rebuilds, logs and posts the missing link. A withdrawal approved before the stop then pays; `dev-exit.sh`, the exit
+  against the latest checkpoint past its window on Anvil,
   which the vault took on both halves and the store's `latestPastWindow` names, a holder's senior notes included, from the stopped node's
   public log, after the API's proof passes the verifier's reads a wallet makes (`previewClaim` included) and matches the
   log's; `dev-sub-accounts.sh`, the sub-accounts scenarios: first, from `V98`, on a dev node on deterministic time

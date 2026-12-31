@@ -186,6 +186,14 @@ async fn history_with(
     Ok(history)
 }
 
+/// Whether `checkpoint` covers more than the store's interval cap `max` from its parent: the store never takes it, so
+/// it stands on no accepted chain. An older release signed such checkpoints after a missing interval link, before the
+/// gate rebuilt the link at an earlier seq; a chain that took one would refuse that link as out of order.
+pub(crate) fn past_cap(checkpoint: &Checkpoint, max: Option<u64>) -> bool {
+    let interval = checkpoint.parent.and_then(|parent| parent.interval_to(checkpoint.seq));
+    max.zip(interval).is_some_and(|(max, interval)| interval > max)
+}
+
 /// A signed-parent chain walked in log order from a start: each checkpoint extends the tip, or names an earlier link
 /// as its parent, beside the links after it, which only the key that signed all of them does, at a later seq than any
 /// of them: the node signs the next checkpoint over the parent of one the vault refused for good, and a fallback chain
@@ -287,6 +295,22 @@ mod tests {
         assert!(chain.take(&checkpoint(6, 9, 7)).is_err(), "a parent the chain never held");
         chain.take(&checkpoint(6, 1, 7)).unwrap();
         assert_eq!(chain.tip(), link(6), "back to the start");
+    }
+
+    /// A checkpoint an older release signed past the cap, then the links rebuilt at earlier seqs and logged after it:
+    /// the chain refuses the first link as out of order, and takes the links once the one past the cap is passed over.
+    #[test]
+    fn a_checkpoint_past_the_cap_is_passed_over_for_the_links_rebuilt_before_it() {
+        let (past, first, second) = (checkpoint(25, 10, 7), checkpoint(20, 10, 7), checkpoint(30, 20, 7));
+        assert!(past_cap(&past, Some(10)) && !past_cap(&first, Some(10)) && !past_cap(&past, None));
+        let mut chain = SignedChain::new(link(10));
+        chain.take(&past).unwrap();
+        assert!(chain.take(&first).is_err(), "a link at an earlier seq than the tip");
+        let mut chain = SignedChain::new(link(10));
+        for checkpoint in [&past, &first, &second].into_iter().filter(|cp| !past_cap(cp, Some(10))) {
+            chain.take(checkpoint).unwrap();
+        }
+        assert_eq!(chain.tip(), link(30));
     }
 
     /// A main chain and the fallback chain beside it, signed in turn while a main link is not final, each extends its

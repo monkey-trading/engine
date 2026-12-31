@@ -70,6 +70,27 @@ async fn a_stale_checkpoint_of_a_full_interval_is_sent_not_superseded() {
     assert!(server.state.lock().unwrap().sent.is_empty());
 }
 
+/// A checkpoint past the cap from its parent, which an older release reserved and the store refused, holds its nonce
+/// for the first link the gate rebuilt over that parent, at an earlier seq: the store refuses the one past the cap for
+/// good.
+#[tokio::test]
+async fn a_checkpoint_past_the_cap_passes_its_nonce_to_the_first_rebuilt_link() {
+    let dir = scratch_dir("submission-past-cap");
+    fs::create_dir_all(&dir).unwrap();
+    let server = Server::start(&dir).await;
+    let fresh = CHAIN_TIME * 1000;
+    let past = signed(MAX_INTERVAL + 5, CheckpointParent::default(), fresh, 1);
+    server.state.lock().unwrap().reject_send = true;
+    assert!(rpc(&server.url, &dir).with_max_interval(None).post(&past).await.is_err(), "the store refuses it");
+    server.state.lock().unwrap().reject_send = false;
+    let upgraded = rpc(&server.url, &dir).with_max_interval(Some(MAX_INTERVAL));
+    let link = signed(MAX_INTERVAL - 1, CheckpointParent::default(), fresh, 1);
+    upgraded.post(&link).await.unwrap();
+    let sent = server.state.lock().unwrap().sent.clone();
+    assert_eq!(sent.last().unwrap()["nonce"].as_str(), Some("0x7"), "on the nonce the checkpoint past the cap held");
+    assert_eq!(read_record(&dir)["checkpoint"], serde_json::to_value(&link).unwrap());
+}
+
 /// A retried post that finds its reservation already marked superseded makes the mark durable before it releases the
 /// work: a reservation that cannot be synced is an error, not `Superseded`, and nothing is released until it can.
 #[tokio::test]

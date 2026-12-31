@@ -44,7 +44,10 @@ pub(in crate::sequencer) struct Rebuild {
 impl Rebuild {
     /// Replays the log and returns the links of the plan, each signed over the one before it, oldest first. The
     /// sequencer may not have written the plan's last command to the log's file yet, nor all of the line holding it:
-    /// a read that ends before it is read again from the last entry applied, for up to `LOG_WAIT`.
+    /// a read that ends before it is read again from the last entry applied, for up to `LOG_WAIT`. The replay then reads
+    /// on to the log's end, taking a link at every boundary it passes, until a read takes fewer than `CAUGHT_UP`
+    /// commands: the sequencer goes on while the rebuild runs, and the links must reach within a cap of its tip, or the
+    /// next checkpoint passes the cap again. The gate holds the last command read to the sequencer's own prefix there.
     /// Error cases:
     /// - an entry fails to replay, or the replay does not reach the anchor's root
     /// - the log does not reach the plan's last command within `LOG_WAIT`, or reaches another prefix there than the
@@ -58,23 +61,7 @@ impl Rebuild {
         replay.taking_links(self.plan, crate::sequencer::InputHold { scanned, ..self.inputs.clone() });
         let waited = std::time::Instant::now();
         while !replay.reached_through() {
-            let (mut offset, mut failed) = (None, None);
-            let read = crate::log::read_from(&self.log, applied.map_or(0, |at: Offset| at.seq), |entry| {
-                offset = Some(crate::log::offset_of(offset, &entry)?);
-                // A replay from a snapshot, or one read again, goes on after the last entry it applied.
-                if applied.is_some_and(|applied| offset <= Some(applied)) {
-                    return Ok(());
-                }
-                if let Err(e) = replay.apply(&entry) {
-                    failed = Some(e);
-                    return Err(crate::log::Stop.into());
-                }
-                applied = offset;
-                if replay.reached_through() { Err(crate::log::Stop.into()) } else { Ok(()) }
-            });
-            if let Some(e) = failed {
-                return Err(e.context("replaying the log for the missing interval links"));
-            }
+            let read = self.read_on(&mut replay, &mut applied, true)?;
             if replay.reached_through() {
                 break;
             }
@@ -82,9 +69,14 @@ impl Rebuild {
                 waited.elapsed() < LOG_WAIT,
                 "the log does not reach seq {} within {LOG_WAIT:?}: {:?}",
                 self.plan.through,
-                read.err()
+                read.1.err()
             );
             std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        for _ in 0..READS_ON {
+            if self.read_on(&mut replay, &mut applied, false)?.0 < CAUGHT_UP {
+                break;
+            }
         }
         let reached = replay.through_prefix();
         ensure!(
@@ -94,12 +86,46 @@ impl Rebuild {
             self.prefix
         );
         ensure!(replay.links_taken(), "the log ends before the last interval link");
-        let (links, count_through) = replay.take_links();
+        let (links, last) = replay.take_links();
+        let end = last.map(|last| (last.seq, last.prefix));
+        let count_through = last.and_then(|last| last.vault_count);
         let signed = links.into_iter().map(|link| {
             let vault = link.vault;
-            Ok(Rebuilt { link: LinkEntry::sign(self.sign(link)?, &self.key)?, vault, count_through })
+            Ok(Rebuilt { link: LinkEntry::sign(self.sign(link)?, &self.key)?, vault, count_through, end })
         });
         signed.collect()
+    }
+
+    /// Reads the log from after `applied`, the last entry `replay` applied, to its end, or with `to_through` to the
+    /// plan's last command, applying each entry. Returns how many commands it applied and how the read ended: at a line
+    /// a crash or the writer cut short, as at the end of the file being written, or at its end.
+    /// Error cases:
+    /// - an entry fails to replay
+    fn read_on(
+        &self,
+        replay: &mut Replay,
+        applied: &mut Option<Offset>,
+        to_through: bool,
+    ) -> anyhow::Result<(u64, anyhow::Result<()>)> {
+        let (mut offset, mut failed, mut commands) = (None, None, 0);
+        let read = crate::log::read_from(&self.log, applied.map_or(0, |at: Offset| at.seq), |entry| {
+            offset = Some(crate::log::offset_of(offset, &entry)?);
+            // A replay from a snapshot, or one read again, goes on after the last entry it applied.
+            if applied.is_some_and(|applied| offset <= Some(applied)) {
+                return Ok(());
+            }
+            commands += u64::from(matches!(entry, LogEntry::Command(_)));
+            if let Err(e) = replay.apply(&entry) {
+                failed = Some(e);
+                return Err(crate::log::Stop.into());
+            }
+            *applied = offset;
+            if to_through && replay.reached_through() { Err(crate::log::Stop.into()) } else { Ok(()) }
+        });
+        match failed {
+            Some(e) => Err(e.context("replaying the log for the missing interval links")),
+            None => Ok((commands, read)),
+        }
     }
 
     /// The replay the rebuild starts from, and the offset of the snapshot's checkpoint entry it goes on after.
@@ -180,6 +206,8 @@ pub(in crate::sequencer) struct Rebuilt {
     pub link: LinkEntry,
     pub vault: Option<crate::sequencer::replay::links::Uncounted>,
     pub count_through: Option<u64>,
+    /// The last command the rebuild read, its seq and the command prefix after it, which the gate holds to its own.
+    pub end: Option<(u64, B256)>,
 }
 
 impl Rebuilt {
@@ -204,8 +232,9 @@ pub(crate) struct Links {
     /// the signer epoch they sign.
     ready: Vec<LinkEntry>,
     ready_epoch: u64,
-    /// When the last rebuild failed, after which the next waits `RETRY_AFTER`.
+    /// When the last rebuild failed, after which the next waits `RETRY_AFTER`, and how many failed in a row.
     failed_at: Option<std::time::Instant>,
+    failures: u32,
     /// Whether Warning `interval_links_rebuilding` is raised.
     raised: bool,
 }
@@ -228,8 +257,14 @@ struct Running {
 /// How long a rebuild waits for the log's file to hold the command it reads through.
 const LOG_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// How long after a failed rebuild the next starts.
+/// How long after a failed rebuild the next starts, doubled for each failure in a row, up to `RETRY_MOST`.
 const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+const RETRY_MOST: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+/// How many reads on to the log's end a rebuild makes past the plan's last command, each taking what the sequencer
+/// wrote while the one before ran, and the fewest commands a read takes for another to follow.
+const READS_ON: usize = 16;
+const CAUGHT_UP: u64 = 1_000;
 
 impl crate::sequencer::Sequencer {
     /// Whether the checkpoint at `seq` waits for the interval links its chain lacks. It waits when it would pass the
@@ -261,6 +296,29 @@ impl crate::sequencer::Sequencer {
                 info!(anchor = anchor.seq, "a deposit a rebuilt link leaves uncounted was finalized after the rebuild");
                 return Ok(true);
             }
+            // The commands the rebuild read past the plan's last one are the sequencer's own: the prefix after the last
+            // it read, which chains every one, is the one the sequencer retains there.
+            let prefixes = &self.prefixes;
+            let links = links.and_then(|links| {
+                if let Some((seq, prefix)) = links.first().and_then(|rebuilt| rebuilt.end) {
+                    let held = prefixes.prefix_at(seq);
+                    ensure!(
+                        held.is_none_or(|held| held == prefix),
+                        "the log replays to prefix {prefix} at seq {seq}, not the sequencer's {held:?}"
+                    );
+                }
+                Ok(links)
+            });
+            if let Ok(links) = &links
+                && let Some((seq, _)) = links.first().and_then(|rebuilt| rebuilt.end)
+                && prefixes.prefix_at(seq).is_none()
+            {
+                info!(
+                    seq,
+                    "the rebuild read to a command whose prefix the sequencer no longer retains: rebuilding again"
+                );
+                return Ok(true);
+            }
             // A deposit the live state holds that a link's state left uncounted for longer than the allowed lag would let a
             // proof strike the link, as it would a checkpoint the gate holds for its inputs.
             let links = links.and_then(|links| {
@@ -285,6 +343,7 @@ impl crate::sequencer::Sequencer {
                 Err(e) => {
                     error!(alert = "interval_links_rebuild_failed", "the missing interval links: {e:#}");
                     gate.links.failed_at = Some(self.clock.instant());
+                    gate.links.failures = gate.links.failures.saturating_add(1);
                     return Ok(true);
                 }
             }
@@ -304,6 +363,7 @@ impl crate::sequencer::Sequencer {
         let over =
             |parent: crate::log::CheckpointParent| parent.interval_to(seq).is_some_and(|interval| interval > max);
         if !(over(gate.parent) && over(gate.chains.tip())) {
+            gate.links.failures = 0;
             if gate.links.failed_at.take().is_some() {
                 info!(alert_resolved = "interval_links_rebuild_failed", "no checkpoint waits for interval links");
             }
@@ -313,9 +373,12 @@ impl crate::sequencer::Sequencer {
             return Ok(false);
         }
         let Some((log, snapshots)) = gate.links.paths.clone() else { return Ok(false) };
-        // A rebuild that failed is tried again a while later, not at every attempt.
+        // A rebuild that failed is tried again a while later, not at every attempt, and later each time it fails again:
+        // a boundary the gate's checks hold fails every rebuild alike.
         let now = self.clock.instant();
-        if gate.links.failed_at.is_some_and(|failed| now.saturating_duration_since(failed) < RETRY_AFTER) {
+        let doubled = RETRY_AFTER.saturating_mul(1 << gate.links.failures.saturating_sub(1).min(6));
+        let wait = doubled.min(RETRY_MOST);
+        if gate.links.failed_at.is_some_and(|failed| now.saturating_duration_since(failed) < wait) {
             return Ok(true);
         }
         // The links extend the main chain, which goes on from the parent once the store takes it. One the store refuses
@@ -405,7 +468,7 @@ impl crate::sequencer::Sequencer {
             gate.parent = link;
         }
         gate.chains.marker_due = true;
-        gate.links.raised = false;
+        (gate.links.raised, gate.links.failures) = (false, 0);
         info!(
             alert_resolved = "interval_links_rebuilding",
             "the rebuilt interval links are logged through seq {}: the next checkpoint is signed over it", last.seq
