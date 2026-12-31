@@ -121,6 +121,7 @@ case_ pull_request "prose" scripts/check-prose-test.sh
 case_ pull_request "docs_site prose" site/src/content/docs/introduction/faq.md
 each pull_request "docs_site" site/package-lock.json site/scripts/generate.mjs
 case_ pull_request "prose ci_changes docs_site" scripts/check-prose.py
+case_ pull_request "prose docs_site" docs/api.md
 # A file that the comment-only checker proves changes only comments runs its kind's short areas. A Rust file runs the
 # formatting check, the line-cap check, clippy on its crate and the prose check. A Solidity file runs the contracts'
 # tests. A change to one character of code runs the file's usual jobs.
@@ -467,10 +468,10 @@ for classifier in .github/workflows/ci.yaml .github/ci-areas.toml scripts/ci-are
 done
 case_ pull_request "$every" a-path-no-arm-names
 DIFF_FAILS=1 case_ pull_request "$every" README.md
-# A merge group runs what its diff against main needs, as a pull request does: a docs-only group runs only the prose
-# check, an engine-node-only group no engine-core job, a lockfile change the lanes of the crates its packages reach,
-# and a workflow change every job.
-case_ merge_group "prose" README.md docs/api.md ops/runbooks/alerts.md research/zkvm-replay/README.md
+# A merge group runs what its diff against main needs, as a pull request does: a docs-only group runs the prose check,
+# and the site's job when it changes `docs/api.md`. An engine-node-only group runs no engine-core job, a lockfile change
+# runs the lanes of the crates its packages reach, and a workflow change runs every job.
+case_ merge_group "prose docs_site" README.md docs/api.md ops/runbooks/alerts.md research/zkvm-replay/README.md
 case_ merge_group "snp_host" scripts/snp-launch.sh
 case_ merge_group "$node_code $feeds scenario_tests recovery_scale" crates/node/src/feeds/tests/toxicity.rs
 case_ merge_group "$node_code scenario_tests" crates/node/src/standby/tls/archive_tests.rs

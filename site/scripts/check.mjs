@@ -1,14 +1,16 @@
 // Checks the pages against the style the site keeps. Each page has a title and a description in its front matter.
 // Each page has at most 500 words of prose, and a topic page has at least 200. Tables, code blocks, headings and the
-// front matter are not counted.
-// Run from the site's directory: `node scripts/check.mjs [pages directory]`.
-import { readdirSync, readFileSync } from 'node:fs';
+// front matter are not counted. When the site has API pages, they must also list every route of the API reference
+// with its method.
+// Run from the site's directory: `node scripts/check.mjs [pages directory] [API reference]`.
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join, relative } from 'node:path';
 
 const MAX_WORDS = 500;
 const MIN_WORDS = 200;
 const root = process.argv[2] ?? fileURLToPath(new URL('../src/content/docs', import.meta.url));
+const apiReference = process.argv[3] ?? fileURLToPath(new URL('../../docs/api.md', import.meta.url));
 // The home page, the generated page and the stubs of the section being written have no minimum.
 const stubs = new Set([
   'how-it-is-built/architecture.md',
@@ -48,5 +50,19 @@ for (const path of pages(root)) {
   }
   if (words < MIN_WORDS && !exempt(name)) report(`${name}: ${words} words of prose, under ${MIN_WORDS}`);
   if (words > MAX_WORDS) report(`${name}: ${words} words of prose, over ${MAX_WORDS}`);
+}
+if (existsSync(join(root, 'reference/api'))) {
+  const sections = readFileSync(apiReference, 'utf8').split('## Every route');
+  if (sections.length < 2) throw new Error('The API reference has no "Every route" section');
+  const table = sections[1].split('\n## ')[0];
+  const routes = [...table.matchAll(/^\| ([A-Z]+) \| `([^`]+)` \|/gm)];
+  const apiPages = pages(join(root, 'reference/api')).map((path) => readFileSync(path, 'utf8')).join('\n');
+  for (const [, method, path] of routes) {
+    if (!apiPages.includes(`| ${method} | \`${path}\``)) report(`reference/api: no page lists ${method} ${path} in a route table`);
+  }
+  const documented = new Set(routes.map(([, method, path]) => `${method} ${path}`));
+  for (const [, method, path] of apiPages.matchAll(/^\| (GET|POST|PUT|PATCH|DELETE) \| `(\/[^`]+)` \|/gm)) {
+    if (!documented.has(`${method} ${path}`)) report(`reference/api: ${method} ${path} is not a route of the API reference`);
+  }
 }
 process.exit(failed ? 1 : 0);

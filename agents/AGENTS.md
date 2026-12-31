@@ -3176,10 +3176,10 @@ an index: load only the rule whose hint matches the current action.
   price sources table. `scripts/generate.mjs` writes the launch values page, including its price sources table,
   from `config/production-genesis.toml` on every build. The other pages state their figures in prose and tables, so
   a reviewer checks them against the genesis and the code. `scripts/check.mjs` holds each page to a title, a
-  description and its word range. A page starts with front matter, so it cannot carry the prose check's marker.
-  CI's `docs-site` job therefore passes each page's path to `scripts/check-prose.py`. The pages follow the
-  readme-writing skill. The dependencies are pinned in `package-lock.json`, and the Node version is pinned in
-  `.node-version`. Nothing deploys the site.
+  description and its word range. It also requires the API pages to list every route of `docs/api.md`. A page
+  starts with front matter, so it cannot carry the prose check's marker. CI's `docs-site` job therefore passes each
+  page's path to `scripts/check-prose.py`. The pages follow the readme-writing skill. The dependencies are pinned
+  in `package-lock.json`, and the Node version is pinned in `.node-version`. Nothing deploys the site.
 - **SECURITY.md** — the security policy: the private reporting channels, response times,
   containment, coordinated disclosure, safe harbour, the scope table, the findings that matter
   most, the operator-key rule, out of scope, what counts as a new finding, supported versions and

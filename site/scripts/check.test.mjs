@@ -16,10 +16,12 @@ const page = (count, front = 'title: A page\ndescription: What it covers.') => `
 function run(files) {
   const dir = mkdtempSync(join(tmpdir(), 'site-check-'));
   for (const [name, content] of Object.entries(files)) {
-    mkdirSync(dirname(join(dir, name)), { recursive: true });
-    writeFileSync(join(dir, name), content);
+    const path = name === 'api.md' ? join(dir, name) : join(dir, 'pages', name);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, content);
   }
-  const result = spawnSync('node', [script, dir], { encoding: 'utf8' });
+  mkdirSync(join(dir, 'pages'), { recursive: true });
+  const result = spawnSync('node', [script, join(dir, 'pages'), join(dir, 'api.md')], { encoding: 'utf8' });
   return { status: result.status, output: result.stdout };
 }
 
@@ -67,4 +69,22 @@ test('a page whose title is an empty quoted value fails', () => {
   const result = run({ 'a.md': page(320, 'title: ""\ndescription: What it covers.') });
   assert.equal(result.status, 1);
   assert.match(result.output, /a\.md: no title/);
+});
+
+const apiReference = '## Every route\n\n| Method | Path | Purpose |\n|---|---|---|\n| GET | `/v1/a` | A |\n| POST | `/v1/a` | B |\n\n## Next\n';
+const listing = '| GET | `/v1/a` | A |\n| POST | `/v1/a` | B |\n';
+const api = (body) => ({ 'api.md': apiReference, 'reference/api/routes.md': page(320) + body });
+
+test('API pages that list every route with its method pass', () => {
+  assert.equal(run(api(listing)).status, 0);
+});
+test('a route listed with another method does not count', () => {
+  const result = run(api('| GET | `/v1/a` | A |\n'));
+  assert.equal(result.status, 1);
+  assert.match(result.output, /no page lists POST \/v1\/a/);
+});
+test('a route table row that the API reference does not list fails', () => {
+  const result = run(api(`${listing}| DELETE | \`/v1/b\` | B |\n`));
+  assert.equal(result.status, 1);
+  assert.match(result.output, /DELETE \/v1\/b is not a route/);
 });

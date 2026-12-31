@@ -242,6 +242,12 @@ paths = ["site/*"]
 areas = ["docs_site"]
 
 [[rules]]
+# The API reference, whose routes the documentation site's page check requires its API pages to list.
+paths = ["docs/api.md"]
+areas = ["prose", "docs_site"]
+source = false
+
+[[rules]]
 # The public pages, any of which the prose check may list, and which no build reads.
 paths = ["README.md", "SECURITY.md", "docs/*", "research/*/README.md", "image/README.md", "crates/*/README.md"]
 areas = ["prose"]
