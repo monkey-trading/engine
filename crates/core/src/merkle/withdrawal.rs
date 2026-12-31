@@ -12,6 +12,11 @@ use crate::withdrawal::{QueuedWithdrawal, WithdrawalApproval, usdc_amount};
 
 const WITHDRAWAL_APPROVAL: u8 = 32;
 const WITHDRAWAL_QUEUE: u8 = 33;
+/// The length in bytes of the request seq that a queued withdrawal's leaf key hashes. The value is eight, because the
+/// key hashes the seq as a big-endian `u64`. A held deposit's key hashes its reference under the same kind byte, which
+/// is 33. In protocol version `V124` and later, the engine therefore rejects a custody reference of this length
+/// (`bounds::input`).
+pub const QUEUED_SEQ_BYTES: usize = size_of::<u64>();
 
 /// An exact payable approval and its root-to-leaf siblings against the last computed state root.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

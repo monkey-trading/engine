@@ -743,4 +743,11 @@ pub enum ProtocolVersion {
     ///
     /// The activation moves the parts one a unit. Nothing that a command does or emits changes.
     V123,
+    /// Custody references of eight bytes (`bounds::input`). A `Deposit`, `HouseCapital`, `AccessDeposit` or
+    /// `RetryDepositScreening` whose reference is exactly eight bytes long is rejected as `InputRefused` before it
+    /// acts. A held deposit's leaf and a queued withdrawal's leaf share a kind byte. A queued withdrawal's key hashes
+    /// the eight bytes of its request seq, so a held deposit with an eight-byte reference could take the same leaf. The
+    /// activation is rejected while a held or pending deposit that an earlier version recorded has such a reference
+    /// (`MigrationStep::EightByteHolds` and `EightBytePending`).
+    V124,
 }
