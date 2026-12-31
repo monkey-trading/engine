@@ -1385,7 +1385,8 @@ an index: load only the rule whose hint matches the current action.
   once final, on what the store kept as that poll read it, and settled only then, each judgment logged with its seq,
   whether it was final and its vault count (`inputs_judged`); Critical `watch_inputs_false` naming the seq, epoch, source and kind at every
   poll, kept in `inputs.json`, until a final block shows the vault no longer holds the checkpoint or its epoch struck
-  (`settled`). With `[prove]` (`watch/prove/`) it proves
+  (`settled`). `watch/short.rs` builds the whole config from the short form that `engine watch --release <dir>`
+  reads, and `following::operator_key_id` gives the operators' ML-DSA-65 key id. With `[prove]` (`watch/prove/`) it proves
   each conflict `FaultProof.strike` accepts among what it holds at each seq a page names, and at each kept head's,
   those read at a start included, against the other heads and the postings at its seq at once and against the copy once
   the copy has read past it (`gather.rs`): a posted checkpoint's or head's signed form from its posting transaction's
@@ -2184,7 +2185,9 @@ an index: load only the rule whose hint matches the current action.
   `Dockerfile` (static `engine`, kernel, busybox initramfs, OVMF, and the launch measurement, every
   input pinned),
   `init`, `kernel.config`, the `sev-snp-measure` pins, `apt.conf` (the Debian snapshot's apt
-  settings), and `retry`, which repeats each download after a failure. Its `README.md` covers the
+  settings), and `retry`, which repeats each download after a failure. `watcher/Dockerfile` builds the watcher
+  image. That image holds the enclave image's `engine` binary and the release's node configurations, and starts
+  `engine watch` from a short config (`docs/watching.md`). Its `README.md` covers the
   build, the variants, the attestation layout, booting on a host, and the release steps;
   `docs/enclave.md` covers what the guest takes from the host and the guest's clock.
 - **research/** — studies that set protocol parameters from data, outside the build and CI except the close-spread study's `fixtures/`, the benchmark-cap study's `fixtures/` and `results/refused.csv`, the cap study's `data/derived/market_mix.csv`, which the launch book reads, the portfolio-margin study's `results/proposal.toml` and `results/bounds.csv`, which engine-node's production genesis test reads, and each study's `README.md`, whose change runs the prose check.
@@ -2370,7 +2373,10 @@ an index: load only the rule whose hint matches the current action.
   refuses, witnesses missing an owner, an order, a position, a request nonce, a markout, a spread, a bet and a queued
   withdrawal refused or reaching the same claim, and a replay and a restart;
   `build-guest.sh`, the replay dispute's SP1 guest built reproducibly (`guest/README.md`); `build-prover-image.sh` and
-  `check-prover-image.sh`, which build and run the prover image, as the Commands section says; and `check-guest-deps.sh`,
+  `check-prover-image.sh`, which build and run the prover image, as the Commands section says;
+  `build-watcher-image.sh` and `check-watcher-image.sh`, which build and run the watcher image, as the Commands section
+  says; `oci-image.sh`, the image build that both build scripts source, in a BuildKit builder at a pinned version; and
+  `check-guest-deps.sh`,
   the guest's lockfile held to the workspace's for engine-core's dependencies but SP1's `sha3` patches; `dev-guest.sh`,
   the guest's dev scenario: the guest and its host built, a dev node with its keys sealed for a release under the mock
   TEE trading BTC, every checkpoint binding that release and each statement the deployment and release of the
@@ -2941,8 +2947,9 @@ an index: load only the rule whose hint matches the current action.
   the two workspaces' formatting and the host's clippy and tests on the pinned toolchain, then `engine-core`'s `guest_inputs` example writing each kind's input of the latest reference log, which
   `engine-guest execute` runs in SP1's executor to its native statement; on pushes to `main`, nightly and manual runs it
   builds a second time from another checkout path and `guest-compare` fails if the ELF or the program hash differ), and the enclave image (`image`
-  checks its download retries, builds it twice, and boots it under QEMU, `image-compare` fails if
-  the builds differ), on every push to `main`, every PR, every merge group of the merge queue, and
+  checks its download retries, builds it twice, boots it under QEMU, and builds the watcher image from each build.
+  The first run checks the watcher image with `scripts/check-watcher-image.sh`, and `image-compare` fails if the
+  builds of either image differ), on every push to `main`, every PR, every merge group of the merge queue, and
   nightly. A PR and a merge group build the package and the image once, and the image job also
   builds and boots the dev image; the second builds and the two compare jobs run on pushes to
   `main`, nightly, and on manual runs. The first job, `changes`, runs `scripts/ci-areas-test.py`, then sorts the
@@ -3063,15 +3070,17 @@ an index: load only the rule whose hint matches the current action.
   `release.yaml` runs on a `v*` tag and, as a dry run that publishes nothing, on `workflow_dispatch` with a
   `commit`: it calls `release-build.yaml`, whose `gate` refuses a tag but for `vMAJOR.MINOR.PATCH`, or `vMAJOR.MINOR.PATCH-rc.N`, a staging pre-release with staging's configurations and manifest only, on a commit of
   `main` with a passing push, nightly or manual `ci.yaml` run (`scripts/release-gate.sh`; a dry run warns instead),
-  builds the production image, the browser verifier, the replay dispute's guest and the protocol papers twice each
-  through the composite actions `ci.yaml`'s own builds use (`.github/actions/build-image`, `build-wasm-verifier`,
-  `build-guest`, `build-papers`, `compare-builds`). The release attaches the papers' PDFs, with their SHA-256 in
+  builds the production image with the watcher image, the browser verifier, the replay dispute's guest and the protocol
+  papers twice each through the composite actions `ci.yaml`'s own builds use (`.github/actions/build-image`,
+  `build-watcher-image`, `build-wasm-verifier`, `build-guest`, `build-papers`, `compare-builds`). The release publishes
+  the watcher image's sums as `engine-watcher.SHA256SUMS`, and attaches the papers' PDFs, with their SHA-256 in
   `papers.SHA256SUMS`. The `build-guest` action also builds the prover image, so the release's guest jobs and CI's guest
   job build the image beside the guest. A release, and CI's runs on a push to `main`, nightly and by hand, compare the
   two builds' archives. CI's guest job also runs the built image with `scripts/check-prover-image.sh`.
   `release-build.yaml` writes the configurations and manifests into the `release` artifact with
   `scripts/release-files.py`. It also writes the release notes there. The manifests pin the guest's program hash, its
-  ELF's SHA-256 and the prover image's digest in `[guest]` (`engine_verify::release::Guest`). On a tag only, the
+  ELF's SHA-256 and the prover image's digest in `[guest]` (`engine_verify::release::Guest`). They pin the watcher
+  image's digest in `[watcher]` (`engine_verify::release::Watcher`). On a tag only, the
   `publish` job of `release.yaml` attests every file with `actions/attest-build-provenance` and creates the draft
   release the owner publishes. That job is the only one
   holding `contents: write`, `id-token: write` and `attestations: write`. A rerun completes the draft, and the job
@@ -3103,7 +3112,10 @@ an index: load only the rule whose hint matches the current action.
   links; keep it in step with the commands' arguments in `crates/node/src/main.rs`, `carry/`,
   `flow_report/`, `exit/` and `admin/`. `proving.md` shows a watcher how to check the prover image a
   release publishes, copy it to a registry and prove a step with it. Keep it in step with
-  `guest/image/Dockerfile`, `scripts/build-prover-image.sh` and `engine-guest prove`.
+  `guest/image/Dockerfile`, `scripts/build-prover-image.sh` and `engine-guest prove`. `watching.md` tells anyone how
+  to run a watcher. It says what a watcher does and costs, and how its rewards are paid. It shows how to check the
+  watcher image a release publishes, write the short config and start the watcher with one command. Keep it in step
+  with `image/watcher/Dockerfile`, `crates/node/src/watch/short.rs` and the figures in the watcher runbook.
 - **SECURITY.md** — the security policy: the private reporting channels, response times,
   containment, coordinated disclosure, safe harbour, the scope table, the findings that matter
   most, the operator-key rule, out of scope, what counts as a new finding, supported versions and
@@ -3267,6 +3279,10 @@ Run from the repo root:
   git and jq. It compiles the host tool inside the build, so run it through the build slot.
   `scripts/check-prover-image.sh <guest-dir> <inputs-dir>` runs the built image on step inputs and needs Docker and
   xxd
+- The watcher image (`docs/watching.md`): `scripts/build-watcher-image.sh <image-dir> <out-dir>` builds it from the
+  committed tree and the enclave image in `<image-dir>`, and prints its digest. It needs Docker with buildx, cpio, git,
+  gzip and jq. `scripts/check-watcher-image.sh <watcher-dir> <deployment>` runs `engine watch --check` in the built
+  image, with no network, on a short config for that deployment. It needs Docker and Python 3.11 or later
 - The guest's per-step budget (`guest/README.md`): `scripts/guest-budget.sh [out dir]` on the SEV-SNP host builds the guest, writes the
   inputs with `cargo test --release -p engine-core --test guest_budget -- --ignored --nocapture` (`GUEST_BUDGET_DIR`,
   `GUEST_BUDGET_ACCOUNTS`, `GUEST_BUDGET_SCALE`), and executes each. It proves the fixed and families inputs and the
@@ -3366,8 +3382,10 @@ Run from the repo root:
   `python3`, OpenSSL 3, `curl`, and `jq`; loopback stand-ins only)
 - Log watcher: `cargo run -p engine-node -- watch --config config/watch.toml` (outside the enclave;
   `--allow-mock` accepts loopback HTTP and a certificate check that is off, dev only, refused in a
-  `production` build); its dev scenario: `./scripts/dev-watch.sh` (Anvil, Forge and installed Soldeer
-  dependencies; a dev node under trading load, then the watcher's legs through two restarts and a false checkpoint,
+  `production` build). `--release config/release --config <short config>` starts it from the short config, and
+  `--check` prints what a config watches and exits. Its dev scenario: `./scripts/dev-watch.sh` (Anvil, Forge and installed Soldeer
+  dependencies; a dev node under trading load, then the watcher's legs through two restarts, a watcher from the short
+  config over the node's own configuration, and a false checkpoint,
   its page bounded by the next block and a poll, and the proof leg, `./scripts/dev-watch-proves.sh`, which also
   runs alone), its input proofs' dev scenario: `./scripts/dev-input-proofs.sh` (Anvil, Forge, Python 3 and installed
   Soldeer dependencies; four Anvil chains, three false checkpoints proven and an honest reorganisation proving

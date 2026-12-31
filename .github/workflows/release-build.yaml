@@ -3,9 +3,10 @@ name: Release build
 # Builds and checks a release's files, and publishes nothing: release.yaml calls it for a tag and for a
 # dry run, and CI calls it as a dry run on a pull request or merge group in its `release` area. It
 # builds four things twice each, on separate runners, through the same actions that CI's own builds use. The four are:
-# the production image, the browser verifier, the replay dispute's guest with the prover image that holds it, and the
-# protocol papers. It fails if any pair differs by a byte. It then writes the configurations, release.toml and the
-# release notes into the `release` artifact. release.toml pins the guest's program hash and the prover image's digest.
+# the production image with the watcher image that runs its `engine`, the browser verifier, the replay dispute's guest
+# with the prover image that holds it, and the protocol papers. It fails if any pair differs by a byte. It then writes
+# the configurations, release.toml and the release notes into the `release` artifact. release.toml pins the guest's
+# program hash and the digests of the prover image and the watcher image.
 #
 # With `tag`, the commit must be the tag's, of `main`, with a passing ci.yaml run that ran every job
 # (a push to main, the nightly run or a manual run), and the configurations must carry no marker. A
@@ -69,6 +70,9 @@ jobs:
       - uses: ./.github/actions/build-image
         with:
           artifact: release-image-${{ matrix.run }}
+      - uses: ./.github/actions/build-watcher-image
+        with:
+          artifact: release-watcher-${{ matrix.run }}
 
   image-compare:
     needs: image
@@ -82,6 +86,9 @@ jobs:
       - uses: ./.github/actions/compare-builds
         with:
           prefix: release-image
+      - uses: ./.github/actions/compare-builds
+        with:
+          prefix: release-watcher
 
   # The second build runs from another checkout path, with a space in it, as CI's does.
   wasm-verifier:
@@ -226,9 +233,9 @@ jobs:
           set -euo pipefail
           files=out/release/files
           mkdir -p "$files"
-          # The loop copies each build's files, as its own SHA256SUMS lists them. The verifier's, the guest's and the
-          # papers' SHA256SUMS files are then copied under names of their own.
-          for build in image wasm-verifier guest papers; do
+          # The loop copies each build's files, as its own SHA256SUMS lists them. The SHA256SUMS files of the watcher
+          # image, the verifier, the guest and the papers are then copied under names of their own.
+          for build in image watcher wasm-verifier guest papers; do
             dir="out/release-$build-first"
             (cd "$dir" && sha256sum -c SHA256SUMS)
             while read -r _ file; do
@@ -237,6 +244,7 @@ jobs:
             done < "$dir/SHA256SUMS"
           done
           cp out/release-image-first/SHA256SUMS "$files/SHA256SUMS"
+          cp out/release-watcher-first/SHA256SUMS "$files/engine-watcher.SHA256SUMS"
           cp out/release-wasm-verifier-first/SHA256SUMS "$files/engine-verify.SHA256SUMS"
           cp out/release-guest-first/SHA256SUMS "$files/engine-guest.SHA256SUMS"
           cp out/release-papers-first/SHA256SUMS "$files/papers.SHA256SUMS"
@@ -245,7 +253,7 @@ jobs:
           if [[ "$PRERELEASE" == true ]]; then final+=(--staging); fi
           python3 -I scripts/release-files.py "${final[@]}" --guest "$files/engine-guest" \
             --guest-program "$(cat "$files/engine-guest.program")" --prover-image "$(cat "$files/engine-prover.digest")" \
-            "$NAME" "$files/measurement.json" "$files"
+            --watcher-image "$(cat "$files/engine-watcher.digest")" "$NAME" "$files/measurement.json" "$files"
 
           previous=$(git tag --merged "$SHA^" --list 'v*' --sort=-v:refname \
             | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
@@ -265,6 +273,9 @@ jobs:
             echo
             echo "Prover image: \`$(cat "$files/engine-prover.digest")\`, in the OCI archive \`engine-prover.tar\`. It proves"
             echo "a step of a replay dispute with the release's guest."
+            echo
+            echo "Watcher image: \`$(cat "$files/engine-watcher.digest")\`, in the OCI archive \`engine-watcher.tar\`. It"
+            echo "runs the release's \`engine watch\`, which checks the trading server's checkpoints against its log."
             echo
             echo "| File | SHA-256 |"
             echo "| --- | --- |"

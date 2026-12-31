@@ -1616,10 +1616,12 @@ jobs:
 
   # Builds the enclave image twice on separate runners with no shared cache, through the action the
   # release's builds also use, then boots it under QEMU: the production image must refuse mock
-  # providers, and the dev image must attest its config hash. `image-compare` fails if the two builds
-  # differ by a single byte. The first run also checks the build's download retries. A pull request and
-  # a merge group build it once, with the dev image; the second build and the comparison run on a push
-  # to main, nightly, and on a manual run.
+  # providers, and the dev image must attest its config hash. Each run also builds the watcher image
+  # from its enclave image, and the first run checks that the watcher image builds a config from
+  # staging's configurations. `image-compare` fails if the two builds of either image differ by a
+  # single byte. The first run also checks the build's download retries. A pull request and a merge
+  # group build it once, with the dev image; the second build and the comparison run on a push to
+  # main, nightly, and on a manual run.
   image:
     name: image (${{ matrix.run }})
     needs: changes
@@ -1646,6 +1648,9 @@ jobs:
       - uses: ./.github/actions/build-image
         with:
           artifact: image-${{ matrix.run }}
+      - uses: ./.github/actions/build-watcher-image
+        with:
+          artifact: watcher-${{ matrix.run }}
       # The release's file-writing step on the measurement this build wrote, so a change to the image
       # that the release would refuse (a dev variant, no Secure TSC, a renamed field) fails here and
       # not at a tag. Markers are only warned about, as in a dry run.
@@ -1658,7 +1663,7 @@ jobs:
           printf 'a stand-in for the guest' > "$RUNNER_TEMP/engine-guest"
           python3 -I scripts/release-files.py --guest "$RUNNER_TEMP/engine-guest" \
             --guest-program "0x$(printf '%064x' 1)" --prover-image "sha256:$(printf '%064x' 2)" \
-            ci out/image/measurement.json out/release-files
+            --watcher-image "$(cat out/watcher/engine-watcher.digest)" ci out/image/measurement.json out/release-files
           while read -r _ file; do
             [[ ! -e "out/release-files/$file" ]] || { echo "::error::the release's files and the image both write $file"; exit 1; }
           done < out/image/SHA256SUMS
@@ -1668,6 +1673,10 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends qemu-system-x86 xxd
       - name: Boot the image and check it refuses mock providers
         run: ./scripts/check-image.sh out/image
+      # Staging's configurations name a deployment with every value set, which the watcher image builds a config for.
+      - name: Run the watcher image's config check
+        if: matrix.run == 'first'
+        run: ./scripts/check-watcher-image.sh out/watcher staging
       - name: Build the dev image
         if: matrix.run == 'second' || github.event_name == 'pull_request' || github.event_name == 'merge_group'
         run: ./scripts/build-image.sh --variant dev out/image-dev
@@ -1688,6 +1697,9 @@ jobs:
       - uses: ./.github/actions/compare-builds
         with:
           prefix: image
+      - uses: ./.github/actions/compare-builds
+        with:
+          prefix: watcher
 
   # The release's build, called as a dry run, on a pull request or merge group that changes the release's
   # workflows or files: it builds the image and the browser verifier twice each, compares them, and

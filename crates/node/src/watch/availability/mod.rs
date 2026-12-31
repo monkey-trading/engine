@@ -97,7 +97,7 @@ pub struct ChallengerSection {
 }
 
 /// Five minutes: the operator's stream serves a range in seconds, and the archive within minutes.
-fn default_grace() -> Duration {
+pub(crate) fn default_grace() -> Duration {
     Duration::from_secs(300)
 }
 

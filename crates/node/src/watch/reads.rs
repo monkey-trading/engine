@@ -1,12 +1,15 @@
-//! What a poll does with its read of the chain: the posted head's ML-DSA half, what the checkpoint store keeps of each
-//! posting, and a failed read, after which nothing acts on the block the last poll read.
+//! What a poll does with what it reads from the chain. On a new signer epoch, the poll moves the follower to that
+//! epoch's ML-DSA-65 key. It checks the posted head's ML-DSA half and reads what the checkpoint store stores for each
+//! posting. After a read fails, nothing acts on the block that the last poll read.
 
 use std::collections::{BTreeSet, VecDeque};
 
+use alloy::primitives::Address;
 use engine_core::eip712::B256;
 use tracing::warn;
 
 use super::chain::{self, WatchChain};
+use super::following::operator_key_id;
 use super::{Watcher, note_readable, note_unreadable};
 use crate::custody::Observed;
 
@@ -20,6 +23,7 @@ impl<C: WatchChain> Watcher<'_, C> {
             Ok(observed) => {
                 note_readable(&mut self.unreadable);
                 self.signer = observed.signer;
+                self.follow_epoch_key(&observed).await;
                 self.observed = Some((observed.at, observed.time, observed.finalized));
                 // With no operator serving, a copy that trails what the vault accepted catches up from the bucket.
                 let posted: Vec<(u64, B256)> = self
@@ -47,6 +51,27 @@ impl<C: WatchChain> Watcher<'_, C> {
 }
 
 impl<C: WatchChain> Watcher<'_, C> {
+    /// Moves the follower to the ML-DSA-65 key of the vault's signer epoch once the epoch changes. It does nothing when
+    /// the config gives a key id. A promotion starts a new epoch under another key, so the watcher follows the new
+    /// operator with no restart. A failed read keeps the old key, and the next poll reads again.
+    pub(super) async fn follow_epoch_key(&mut self, observed: &Observed) {
+        if observed.epoch == self.key_epoch || self.cfg.follow.pq_key_id.is_some() {
+            return;
+        }
+        // `WatchConfig::validate` has parsed the vault, so a config the watcher runs on always holds an address.
+        let vault: Address = self.cfg.custody.vault.parse().expect("WatchConfig::validate parses custody.vault");
+        match operator_key_id(&self.chain, &self.cfg.follow, vault, observed).await {
+            Ok(key_id) => {
+                self.following.follow_key(key_id);
+                self.key_epoch = observed.epoch;
+            }
+            Err(e) => warn!(
+                epoch = observed.epoch,
+                "the ML-DSA-65 key id of the vault's new signer epoch did not read: {e:#}"
+            ),
+        }
+    }
+
     /// Checks the ML-DSA half of the head `LogHeads` holds, once per head, when the copy does not hold its link, under
     /// the key the copy's seals by the vault's signer verified under: a half that does not verify was signed by the
     /// ECDSA key alone. A head whose half cannot be checked is judged as posted, its page saying so, and checked again

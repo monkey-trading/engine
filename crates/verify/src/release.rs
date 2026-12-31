@@ -38,6 +38,9 @@ pub const MANIFEST_FORMAT: i64 = 2;
 /// program = "0x…"          # its SP1 program hash, which the timelock records for the release
 /// elf_sha256 = "0x…"       # the SHA-256 of its ELF
 /// prover_image = "sha256:…" # the digest of the prover image that holds it
+///
+/// [watcher]                # the release's watcher image
+/// image = "sha256:…"       # its digest
 /// ```
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -65,6 +68,9 @@ pub struct ReleaseManifest {
     /// The release's replay dispute guest; absent from a manifest of a release built before it had one.
     #[serde(default)]
     pub guest: Option<Guest>,
+    /// The release's watcher image; absent from a manifest of a release built before it had one.
+    #[serde(default)]
+    pub watcher: Option<Watcher>,
 }
 
 /// A release's replay dispute guest, as the release manifest's `[guest]` table records it. A proof about a checkpoint
@@ -81,6 +87,17 @@ pub struct Guest {
     /// identifies an image by its digest.
     #[serde(deserialize_with = "deserialize_image_digest")]
     pub prover_image: [u8; 32],
+}
+
+/// A release's watcher image, as the release manifest's `[watcher]` table records it. The image runs the release's
+/// `engine watch` from the short form of the watcher's config.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Watcher {
+    /// The SHA-256 of the watcher image's OCI manifest, written `sha256:<hex>`, the form in which a registry identifies
+    /// an image by its digest.
+    #[serde(deserialize_with = "deserialize_image_digest")]
+    pub image: [u8; 32],
 }
 
 /// The lowest security-version levels a reported TCB must carry, per component.
@@ -231,6 +248,9 @@ minimum_tcb = { boot_loader = 0, tee = 0, snp = 8, microcode = 115 }
 program = "0x1111111111111111111111111111111111111111111111111111111111111111"
 elf_sha256 = "0x2222222222222222222222222222222222222222222222222222222222222222"
 prover_image = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+
+[watcher]
+image = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
 "#;
 
     fn parsed() -> ReleaseManifest {
@@ -252,8 +272,12 @@ prover_image = "sha256:333333333333333333333333333333333333333333333333333333333
         assert_eq!(manifest.config_name(&[0xbb; 32]), None);
         let guest = Guest { program: [0x11; 32], elf_sha256: [0x22; 32], prover_image: [0x33; 32] };
         assert_eq!(manifest.guest, Some(guest));
+        assert_eq!(manifest.watcher, Some(Watcher { image: [0x44; 32] }));
         let before_guests = MANIFEST.split("\n[guest]").next().unwrap();
         assert_eq!(toml::from_str::<ReleaseManifest>(before_guests).unwrap().guest, None, "a release before guests");
+        let before_watchers = MANIFEST.split("\n[watcher]").next().unwrap();
+        let before_watchers = toml::from_str::<ReleaseManifest>(before_watchers).unwrap();
+        assert_eq!((before_watchers.guest, before_watchers.watcher), (Some(guest), None), "a release before watchers");
     }
 
     #[test]
@@ -271,6 +295,9 @@ prover_image = "sha256:333333333333333333333333333333333333333333333333333333333
         let no_image = MANIFEST.replacen(&format!("prover_image = \"sha256:{}\"\n", "3".repeat(64)), "", 1);
         let image_as_hex = MANIFEST.replacen("prover_image = \"sha256:", "prover_image = \"0x", 1);
         let short_image = MANIFEST.replacen("prover_image = \"sha256:33", "prover_image = \"sha256:", 1);
+        let no_watcher_image = MANIFEST.replacen(&format!("image = \"sha256:{}\"\n", "4".repeat(64)), "", 1);
+        let watcher_image_as_hex = MANIFEST.replacen("\nimage = \"sha256:", "\nimage = \"0x", 1);
+        let extra_watcher_key = MANIFEST.replacen("\nimage = ", "\nversion = 1\nimage = ", 1);
         for manifest in [
             long_digest.as_str(),
             bad_policy.as_str(),
@@ -285,6 +312,9 @@ prover_image = "sha256:333333333333333333333333333333333333333333333333333333333
             no_image.as_str(),
             image_as_hex.as_str(),
             short_image.as_str(),
+            no_watcher_image.as_str(),
+            watcher_image_as_hex.as_str(),
+            extra_watcher_key.as_str(),
         ] {
             assert!(toml::from_str::<ReleaseManifest>(manifest).is_err(), "accepted {manifest}");
         }

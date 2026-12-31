@@ -353,7 +353,8 @@ their output.
 - **The vault's checkpoints.** A log head is the sequence number of the server's newest instruction
   and a digest of the log up to it, which the server signs and posts on chain. `engine watch`
   replays the operator's log as it is published, and raises a Critical alert when a checkpoint or
-  log head posted on chain does not match the replay.
+  log head posted on chain does not match the replay. [Run a watcher](docs/watching.md) shows how to
+  start one from the watcher image that each release publishes.
 - **The enclave.** `engine verify-attestation` checks which code holds the signing key.
 - **A signed answer.** The enclave signs each answer twice, with ECDSA and with the post-quantum
   ML-DSA-65, over the request, its challenge and the answer. `engine verify-response` checks both
