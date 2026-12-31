@@ -126,14 +126,16 @@ fn a_restart_takes_the_logged_links_back_as_outstanding_checkpoints() {
     assert_eq!(seq.gate.as_ref().unwrap().parent.seq, next.seq, "the chain goes on from the checkpoint over them");
 }
 
-/// A restart of the key that rebuilt the links, while the vault's finalized checkpoint is the last of them, anchors its
-/// recovery on that link's signed checkpoint, though the log holds the link after later commands: the checkpoint worker
-/// checks the anchor's signature, which the state the replay took at the link's seq lacks.
+/// A restart while the vault's finalized checkpoint is the last rebuilt link anchors its recovery on that link. The
+/// anchor is the link's signed checkpoint and its work, as the checkpoint worker checks its signature. It is so where
+/// the log holds the link after later commands, and where the link follows its own command last, as a rebuild that
+/// finished before the next command logs it. The anchor's stamp is the link's command's.
 #[test]
 fn a_restart_while_the_vault_holds_a_link_anchors_on_its_signed_checkpoint() {
     let mut node = capped(Node::new("interval-links-anchor"));
     withhold(&mut node, 2 * CAP + 2, CAP);
-    let link = rebuilt(&mut node).pop().unwrap().checkpoint;
+    let work = rebuilt(&mut node).pop().unwrap();
+    let link = work.checkpoint.clone();
     node.seq.sequence(Command::Tick).unwrap().unwrap();
     node.seq.flush().unwrap();
     let Node { seq, dir, .. } = node;
@@ -141,11 +143,34 @@ fn a_restart_while_the_vault_holds_a_link_anchors_on_its_signed_checkpoint() {
     drop(seq);
     let parent = CheckpointParent { has_checkpoint: true, seq: link.seq, root: link.root.parse().unwrap() };
     let signer = Some(AccountId(EnclaveKey::test_key().address()));
-    let log = Sequencer::read_log_for_recovery(&dir, Some(domain), signer, Some(parent), |_| {}).unwrap();
-    assert!(log.replayed.engine.last_seq() > Some(link.seq), "commands follow the link's");
-    let anchor = log.replayed.recovery_anchor_work.expect("the recovery's anchor").checkpoint;
-    assert_eq!(anchor, link, "the link's signed checkpoint");
-    crate::checkpoints::signature::verify_domain(&anchor, domain).expect("a signature the worker checks");
+    let stamp = log_entries(&dir).into_iter().find_map(|entry| match entry {
+        LogEntry::Command(command) if command.sequenced.seq == link.seq => Some(command.sequenced.ts),
+        _ => None,
+    });
+    let anchored = |dir: &std::path::Path| {
+        let log = Sequencer::read_log_for_recovery(dir, Some(domain), signer, Some(parent), |_| {}).unwrap();
+        let anchor = log.replayed.recovery_anchor_work.as_ref().expect("the recovery's anchor");
+        assert_eq!(serde_json::to_value(anchor).unwrap(), serde_json::to_value(&work).unwrap(), "the link's work");
+        crate::checkpoints::signature::verify_domain(&anchor.checkpoint, domain)
+            .expect("a signature the worker checks");
+        assert_eq!(log.replayed.anchor_ts, stamp, "the stamp of the link's command");
+        log.replayed.engine.last_seq()
+    };
+    assert!(anchored(&dir) > Some(link.seq), "commands follow the link's");
+    // The same log ending at the link's command, with the link right after it.
+    let last = crate::test_support::scratch_dir("interval-links-anchor-last");
+    crate::test_support::copy_dir(&dir, &last);
+    let segments = crate::log::list_segments(&last).unwrap();
+    let [(_, segment)] = &segments[..] else { panic!("one segment") };
+    let text = std::fs::read_to_string(segment).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    let parsed = |line: &str| serde_json::from_str::<LogEntry>(line).unwrap();
+    let command =
+        lines.iter().position(|line| matches!(parsed(line), LogEntry::Command(c) if c.sequenced.seq == link.seq));
+    let entry = lines.iter().find(|line| matches!(parsed(line), LogEntry::Link(l) if l.work.checkpoint == link));
+    let kept: Vec<&str> = lines[..=command.unwrap()].iter().copied().chain(entry.copied()).collect();
+    std::fs::write(segment, kept.join("\n") + "\n").unwrap();
+    assert_eq!(anchored(&last), Some(link.seq), "the log ends at the link");
 }
 
 /// A takeover's cut to a checkpoint the copy holds as a rebuilt link is refused under Critical

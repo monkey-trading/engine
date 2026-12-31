@@ -320,9 +320,9 @@ impl Replay {
             );
         }
         self.points.keep(cp.seq, v3.prefix);
-        // The vault's checkpoint a recovery goes on from, held as this link, anchors it as a checkpoint entry there
-        // would: in place of the state the replay took at its seq with no entry (`anchor_unheld`), whose missing
-        // signature the checkpoint worker cannot check against the vault's.
+        // The vault's checkpoint may be this link, which a recovery goes on from. The link then anchors the recovery,
+        // as a checkpoint entry there would. It replaces the state the replay took at its seq with no entry
+        // (`anchor_unheld`). That state has no signature, and the checkpoint worker checks the anchor's signature.
         if !superseded
             && self.recovery_origin.is_some_and(|origin| {
                 origin.has_checkpoint && origin.seq == cp.seq && origin.root.to_string() == cp.root
