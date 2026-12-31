@@ -3643,7 +3643,9 @@ stored before it.
 
 The replays that run at once are the server's cores less two, at most four and at least one: two on the
 production guest's four vCPUs. The follower's pass, and the claims a game computes inside an opening
-or an answer, take a place among them too. The states take at most 2 GiB, compressed. Past that, the state
+or an answer, take a place among them too.
+
+The states take at most 2 GiB, compressed. Past that, the state
 stored or read longest ago goes first. Spare states are treated the same as any other state. So the
 states of old checkpoints go before a running game's spares. A replay whose state was removed starts
 from an older state, or from the newest daily snapshot that can be read.
@@ -3664,8 +3666,8 @@ nothing, because the directory also keeps snapshots of a history that the log wa
 and those miss honestly.
 
 The figures below were measured on a log of launch flow on the launch book of 100,000 accounts, with
-checkpoints 100,000 instructions apart, on a host limited to four cores as the production guest has,
-so that two replays ran at once. A state took 11 MB, compressed, and about two seconds to store.
+checkpoints 100,000 instructions apart. The host was limited to four cores, as the production guest
+is, so two replays ran at once. A state took 11 MB, compressed, and about two seconds to store.
 One challenge's first round of claims between instructions took 53 seconds. Its opening inside an
 instruction then took 34 seconds more.
 
