@@ -177,6 +177,7 @@ async fn watch(cfg: &WatchConfig) -> anyhow::Result<()> {
 /// Polls the watcher forever, handing `feed` the copy after each poll's availability part.
 /// Error cases:
 /// - a poll's step fails, as `Watcher::step` does
+/// - the disputes' task has stopped (`Watcher::dispute`)
 async fn watch_loop(watcher: &mut Watcher<'_, WatchReader>, feed: Option<&availability::Feed>) -> anyhow::Result<()> {
     loop {
         watcher.step().await?;
