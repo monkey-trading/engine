@@ -2801,7 +2801,8 @@ an index: load only the rule whose hint matches the current action.
   least the bar; or, in a window whose disks waited 0.5 ms or more for each I/O while the node wrote no more for each
   command than in a passing run, 3,400 bytes, an order median within its bar, the median hold of every sync and the
   generator's median lateness, or one whose node's own median for its filled market orders
-  (`engine_api_market_order_seconds`) stands within the bar and the hold, each window printing
+  (`engine_api_market_order_seconds`) stands within the bar and the hold, and in such a window that also stalled, an
+  order tail whose node's own tail stands within the bar and the longest hold through the stalls, each window printing
   every term and the rule that explained each breach, `storage/excuse.rs`), then
   the log replayed from the rebuilt book (`replay::replay_path_from`);
   `dev-soak.sh`, the soak dev scenario (`load_scenario/soak/`, #909): that load for hours at ten times launch flow on a node

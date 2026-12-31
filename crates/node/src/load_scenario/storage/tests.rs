@@ -250,6 +250,58 @@ fn a_slow_pace_excuses_the_order_median_by_the_generators_lateness_or_the_nodes_
     }
 }
 
+/// Ten-times window 4 of the ready run 52734047866, on slow disks: a 411 ms block of the probe's write over 2 of the
+/// window's 4,544 I/Os, through which the log's syncs held a command up to 537 ms, and 3.7 ms at the median over every
+/// sync. The client's order median of 29,289 µs and its tails of 691 and 900 ms stood past their bars and that hold.
+fn ten_times_window_4() -> (Vec<Breach>, Storage, Held) {
+    let breaches = vec![
+        breach("order_to_fill_us", "p50", 29_289.0, 7_850.0),
+        breach("order_to_fill_us", "p99", 691_439.0, 39_250.0),
+        breach("order_to_fill_us", "p999", 899_625.0, 157_000.0),
+        breach("stream_lag_ms", "p99", 427.0, 157.0),
+    ];
+    let io = DiskIo { ops: 4_544, bytes: 49 << 20, flushes: 0 };
+    let window = Waited { io_ms: Some(8_499.0), cpu_ms: Some(1_874.0), disk_io: Some(io) };
+    let block = block(411, 2, 0);
+    let stalls = vec![Stall { block, ended_us_before_cut: 1_000_000 }];
+    let storage = Storage { block, stalls, window, secs: 24.0, ..Storage::default() };
+    let (longest, median_any) = (Duration::from_millis(537), Duration::from_micros(3_700));
+    (breaches, storage, Held { longest, median: Duration::ZERO, longest_any: longest, median_any, syncs: 2_040 })
+}
+
+/// In a window whose storage stalled on its own, a slow pace excuses an order tail whose node's own tail stands within
+/// the tail's bar and the log's longest hold through the stalls, read at the highest bucket bound at or below their
+/// sum: 0.55 s for the p99 and 0.65 s for the p999 of ten-times window 4. Its node's median of 10.2 ms reads within the
+/// bar and the median hold, 11,550 µs, at the 11.5 ms bound. With the node's slowest order past 0.65 s, or with no
+/// stall, the tails are not excused, and the window is not.
+#[test]
+fn a_slow_pace_in_a_stalled_window_excuses_an_order_tail_by_the_nodes_own_tail() {
+    let (breaches, storage, held) = ten_times_window_4();
+    let slow = |slowest_ms: f64| {
+        let mut ms = vec![10.2; 120];
+        ms.extend([30.0; 76].iter().chain(&[400.0, 400.0, 500.0, slowest_ms]));
+        Slow { hold: held.median_any, lateness: Duration::ZERO, node: node_times(&ms) }
+    };
+    let (within, past) = (slow(600.0), slow(700.0));
+    assert_eq!(
+        decide(&breaches, Some(&storage), &held, Some(&within)),
+        [Rule::Node, Rule::Node, Rule::Node, Rule::Stall]
+    );
+    let excused = excuse(&breaches, &storage, &held, Some(&within)).expect("the node's own median and tails");
+    let reason = &excused.reason;
+    assert!(excused.stalled && reason.contains("blocked 411 ms"), "{reason}");
+    assert!(reason.ends_with("longest hold of 537 ms through the storage's stalls"), "{reason}");
+    assert!(reason.contains("own median for its market orders"), "{reason}");
+    let refused = decide(&breaches, Some(&storage), &held, Some(&past));
+    assert_eq!(refused, [Rule::Node, Rule::Node, Rule::Unexplained, Rule::Stall], "the p999 past 0.65 s");
+    assert_eq!(excuse(&breaches, &storage, &held, Some(&past)), None);
+    let quiet = Storage { stalls: Vec::new(), ..storage };
+    let unstalled = decide(&breaches, Some(&quiet), &held, Some(&within));
+    assert_eq!(unstalled, [Rule::Node, Rule::Unexplained, Rule::Unexplained, Rule::Unexplained], "no stall");
+    let unpaced = decide(&breaches, Some(&storage), &held, None);
+    assert_eq!(unpaced, [Rule::Unexplained, Rule::Unexplained, Rule::Unexplained, Rule::Stall], "no slow pace");
+}
+
 /// A pace is slow only when the disks waited `SLOW_IO` or more for each I/O and the node wrote no more for each
 /// command than `NODE_BYTES_PER_COMMAND`, as in the degraded window's 2.521 ms and 1,542 bytes.
 #[test]
