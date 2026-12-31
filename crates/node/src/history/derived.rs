@@ -28,15 +28,16 @@ use engine_core::types::{MarketId, Millis};
 use engine_core::{DerivedOutput, Engine};
 use prometheus_client::metrics::counter::Counter;
 use tokio::sync::watch;
-use tracing::{info, warn};
+use tracing::warn;
 
 use crate::history::binaries::BinaryTerms;
-use crate::log::{CommandEntry, LogEntry, LogReader, Manifest, Offset, Stop};
+use crate::log::{CommandEntry, LogEntry, LogReader, Manifest, Offset};
 
 mod start;
 pub(crate) use start::{apply_logged, engine_from, goes_on, terms_start};
 mod store;
 pub(crate) use store::RowsStore;
+mod terms;
 
 /// How many commands' derived rows stay in memory: a week of daily rollovers and daily settlements while each expiry
 /// is paid by one command, about 21 MB a rollover at the launch book's 440k positions and at most 3 MB a command paying
@@ -226,59 +227,6 @@ impl Deriver {
     /// This deriver, taking each command's strike listings into `terms`.
     pub(crate) fn with_terms(self, terms: Arc<BinaryTerms>) -> Self {
         Self { terms: Some(terms), ..self }
-    }
-
-    /// Folds `command`, which the index takes next, into the strikes' terms. Where the terms stop short of the
-    /// command before it, the log on the host from there is read for the listings between. When the terms hold no
-    /// command yet, they start from the live strikes of a daily snapshot from before the oldest row the history serves
-    /// (`terms_start`). The log's local window keeps the log after that snapshot on the host. A listing that cannot be
-    /// read is a Warning, and leaves the rows it would have named to go without a question. When the history stops
-    /// during the read, the command is not folded in, so the next start reads the log again from where the store
-    /// stopped.
-    fn observe_terms(&self, command: &CommandEntry) {
-        let Some(terms) = &self.terms else { return };
-        let seq = command.sequenced.seq;
-        let from = match terms.through() {
-            Some(through) if seq <= through => return,
-            Some(through) => through + 1,
-            None => {
-                let since = command.sequenced.ts.saturating_sub(terms.retention_ms());
-                let log = self.log.as_ref().map(|(dir, _)| dir.as_path());
-                let engine = terms_start(self.snapshots.as_deref(), log, seq, since);
-                terms.seed(&engine);
-                let from = engine.last_seq().map_or(0, |last| last + 1);
-                info!(seq, from, "the binary questions store holds no command, so it reads the log from seq {from}");
-                from
-            }
-        };
-        if from < seq
-            && let Some((dir, _)) = &self.log
-        {
-            let read = crate::log::read_from(dir, from, |entry| {
-                if self.stop.load(Ordering::Acquire) {
-                    return Err(Stop.into());
-                }
-                let LogEntry::Command(logged) = entry else { return Ok(()) };
-                let at = logged.sequenced.seq;
-                if at < from {
-                    return Ok(());
-                }
-                if at >= seq {
-                    return Err(Stop.into());
-                }
-                terms.fold(at, logged.events.as_deref().unwrap_or_default());
-                Ok(())
-            });
-            if let Err(e) = read
-                && !e.is::<Stop>()
-            {
-                warn!(seq, "the strikes listed before this command cannot be read from the log: {e:#}");
-            }
-            if self.stop.load(Ordering::Acquire) {
-                return;
-            }
-        }
-        terms.fold(seq, command.events.as_deref().unwrap_or_default());
     }
 
     /// This deriver, its replays starting from the daily snapshots in `dir`, when given.

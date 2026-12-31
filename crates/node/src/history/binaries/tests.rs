@@ -9,7 +9,7 @@ use tracing_subscriber::{Registry, fmt};
 
 use super::*;
 use crate::history::derived::{DerivedRows, Deriver};
-use crate::log::{CommandEntry, LogEntry, Manifest, SegmentedLog};
+use crate::log::{CommandEntry, LogEntry, Manifest, SegmentedLog, segment_seq};
 use crate::test_support::{Alert, Written, capture_alerts_and_resolutions, keep_callsites_interested, scratch_dir};
 
 const WEEK: Millis = 7 * 24 * 3_600_000;
@@ -159,6 +159,98 @@ fn a_line_the_host_changed_is_dropped_with_those_after_it_and_read_again_from_th
 }
 
 #[test]
+fn a_listing_that_failed_to_reach_the_file_is_read_again_from_the_log() {
+    let history = scratch_dir("binary-terms-failed");
+    let log = scratch_dir("binary-terms-failed-log");
+    let listings = [(2, vec![listed(7, 100)]), (3, vec![listed(8, 100)]), (4, vec![listed(9, 100)])];
+    let entries = logged(&log, &listings, 6);
+    let terms = BinaryTerms::open(&history, WEEK, &KEY);
+    for entry in &entries[..3] {
+        terms.fold(entry.sequenced.seq, entry.events.as_deref().unwrap());
+    }
+    // The next write fails, as on a full disk, because the handle the store writes through is read-only.
+    terms.inner.lock().unwrap().file = Some(File::open(history.join(FILE)).unwrap());
+    for entry in &entries[3..5] {
+        terms.fold(entry.sequenced.seq, entry.events.as_deref().unwrap());
+    }
+    assert!(terms.get(8).is_some() && terms.get(9).is_some(), "a reader is still served both from memory");
+    let text = std::fs::read_to_string(history.join(FILE)).unwrap();
+    assert!(!text.contains("\"market\":8") && !text.contains("\"market\":9"), "no line after the failure: {text}");
+    drop(terms);
+
+    let terms = Arc::new(BinaryTerms::open(&history, WEEK, &KEY));
+    assert_eq!(terms.through(), Some(2), "the marker after strike 7's listing is the last line");
+    let (_, manifest) = watch::channel(Manifest::default());
+    let mut deriver =
+        Deriver::new(watch::channel(DerivedRows::default()).1, Some((log, manifest))).with_terms(terms.clone());
+    deriver.rows(&entries[5]).unwrap();
+    assert_eq!(terms.get(8).and_then(|question| question.listed), Some(Offset { seq: 3, index: 0 }));
+    assert_eq!(terms.get(9).and_then(|question| question.listed), Some(Offset { seq: 4, index: 0 }));
+    assert_eq!(terms.through(), Some(5));
+}
+
+#[test]
+fn a_command_whose_later_listing_is_missing_is_read_again_from_the_log() {
+    let history = scratch_dir("binary-terms-partial");
+    let log = scratch_dir("binary-terms-partial-log");
+    let entries = logged(&log, &[(2, vec![listed(7, 100), listed(8, 100)])], 4);
+    let terms = BinaryTerms::open(&history, WEEK, &KEY);
+    for entry in &entries[..3] {
+        terms.fold(entry.sequenced.seq, entry.events.as_deref().unwrap());
+    }
+    drop(terms);
+    // Strike 8's line fails to reach the file and the node stops: only seq 0's marker and strike 7's line remain.
+    let text = std::fs::read_to_string(history.join(FILE)).unwrap();
+    let kept: String = text.split_inclusive('\n').take(2).collect();
+    assert!(kept.contains("\"market\":7") && !kept.contains("\"market\":8"));
+    std::fs::write(history.join(FILE), kept).unwrap();
+
+    let terms = Arc::new(BinaryTerms::open(&history, WEEK, &KEY));
+    assert_eq!(terms.through(), Some(1), "only the commands before strike 7's count as read");
+    let (_, manifest) = watch::channel(Manifest::default());
+    let mut deriver =
+        Deriver::new(watch::channel(DerivedRows::default()).1, Some((log, manifest))).with_terms(terms.clone());
+    deriver.rows(&entries[3]).unwrap();
+    assert_eq!(terms.get(8).and_then(|question| question.listed), Some(Offset { seq: 2, index: 1 }));
+    assert_eq!(terms.through(), Some(3));
+}
+
+#[test]
+fn a_log_that_cannot_be_read_holds_the_file_until_a_start_reads_it_again() {
+    let (history, log) = (scratch_dir("binary-terms-unread"), scratch_dir("binary-terms-unread-log"));
+    let listings = [(0, vec![listed(7, 100)]), (3, vec![listed(8, 100)]), (6, vec![listed(9, 100)])];
+    let entries = logged(&log, &listings, 8);
+    let terms = Arc::new(BinaryTerms::open(&history, WEEK, &KEY));
+    terms.fold(0, entries[0].events.as_deref().unwrap());
+    // The host no longer holds the log's first segment, which holds the command after the store's last.
+    let segments = std::fs::read_dir(&log).unwrap().map(|entry| entry.unwrap().path());
+    let mut first = segments.filter(|path| path.file_name().and_then(|name| segment_seq(name.to_str()?)) == Some(0));
+    let (first, aside) = (first.next().expect("the first segment"), history.join("first-segment"));
+    std::fs::rename(&first, &aside).unwrap();
+    let (_, manifest) = watch::channel(Manifest::default());
+    let deriver = || Deriver::new(watch::channel(DerivedRows::default()).1, Some((log.clone(), manifest.clone())));
+    let (_guard, mut alerts, mut resolved) = capture_alerts_and_resolutions();
+    deriver().with_terms(terms.clone()).rows(&entries[6]).unwrap();
+    // The store first starts again as an empty store does, from genesis with no snapshot, and that read fails too.
+    assert_eq!(names(&mut alerts, "alert"), ["binary_terms_unwritten", "binary_terms_unwritten"]);
+    assert_eq!((terms.get(8), terms.through()), (None, Some(6)), "the store goes on in memory");
+    assert!(terms.get(9).is_some(), "with the listings of the commands it reads");
+    deriver().with_terms(terms.clone()).rows(&entries[7]).unwrap();
+    drop(terms);
+    let text = std::fs::read_to_string(history.join(FILE)).unwrap();
+    assert!(!text.contains("\"market\":9"), "nothing is written while the store is held: {text}");
+
+    // The segment is back by the next start, which reads the commands the store skipped.
+    std::fs::rename(&aside, &first).unwrap();
+    let terms = Arc::new(BinaryTerms::open(&history, WEEK, &KEY));
+    assert_eq!(terms.through(), Some(0), "the file counts none of the commands the store skipped");
+    deriver().with_terms(terms.clone()).rows(&entries[7]).unwrap();
+    assert_eq!(terms.get(8).and_then(|question| question.listed), Some(Offset { seq: 3, index: 0 }));
+    assert!(terms.get(9).is_some());
+    assert_eq!(names(&mut resolved, "alert_resolved"), ["binary_terms_unwritten"]);
+}
+
+#[test]
 fn the_live_strikes_of_a_state_are_taken_once_and_kept_authenticated() {
     let dir = scratch_dir("binary-terms-seed");
     let terms = BinaryTerms::open(&dir, WEEK, &KEY);
@@ -228,7 +320,7 @@ fn a_file_that_cannot_be_read_is_rewritten_empty() {
 }
 
 #[test]
-fn a_file_that_cannot_be_written_raises_a_warning_until_a_write_succeeds() {
+fn a_file_that_cannot_be_written_raises_a_warning_until_a_rewrite_succeeds() {
     let dir = scratch_dir("binary-terms-unwritable");
     let terms = BinaryTerms::open(&dir, WEEK, &KEY);
     // The file cannot be opened while strike 7 is listed, and can be again by the time strike 8 is.
@@ -237,16 +329,23 @@ fn a_file_that_cannot_be_written_raises_a_warning_until_a_write_succeeds() {
     terms.fold(1, &[listed(7, 100)]);
     let raised = names(&mut alerts, "alert");
     assert!(!raised.is_empty() && raised.iter().all(|name| name == "binary_terms_unwritten"), "{raised:?}");
-    assert!(names(&mut resolved, "alert_resolved").is_empty());
     std::fs::remove_dir(dir.join(FILE)).unwrap();
     terms.fold(2, &[listed(8, 100)]);
+    assert!(!dir.join(FILE).exists(), "nothing is appended after the failure");
+    assert!(names(&mut resolved, "alert_resolved").is_empty());
+    // The next marker falls due as a rewrite of the whole file, and appends go on after it.
+    terms.fold(1 + MARK_EVERY, &[]);
     assert_eq!(names(&mut resolved, "alert_resolved"), ["binary_terms_unwritten"]);
-    terms.fold(3, &[listed(9, 100)]);
+    terms.fold(2 + MARK_EVERY, &[listed(9, 100)]);
     assert!(names(&mut resolved, "alert_resolved").is_empty(), "resolved once");
+    drop(terms);
+    let again = BinaryTerms::open(&dir, WEEK, &KEY);
+    assert!(again.get(7).is_some() && again.get(8).is_some() && again.get(9).is_some());
+    assert_eq!(again.through(), Some(2 + MARK_EVERY));
 }
 
 #[test]
-fn a_rewrite_that_fails_raises_a_warning_until_a_write_succeeds() {
+fn a_rewrite_that_fails_raises_a_warning_until_a_rewrite_succeeds() {
     let dir = scratch_dir("binary-terms-rewrite-fails");
     let terms = BinaryTerms::open(&dir, WEEK, &KEY);
     terms.fold(1, &[listed(7, 100)]);
@@ -263,7 +362,14 @@ fn a_rewrite_that_fails_raises_a_warning_until_a_write_succeeds() {
     assert!(names(&mut resolved, "alert_resolved").is_empty());
     std::fs::remove_dir(&temp).unwrap();
     terms.fold(2, &[listed(8, 100)]);
+    let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
+    assert!(!text.contains("\"market\":8"), "nothing is appended until a rewrite succeeds: {text}");
+    assert!(names(&mut resolved, "alert_resolved").is_empty());
+    terms.fold(1 + MARK_EVERY, &[]);
     assert_eq!(names(&mut resolved, "alert_resolved"), ["binary_terms_unwritten"]);
+    drop(terms);
+    let again = BinaryTerms::open(&dir, WEEK, &KEY);
+    assert!(again.get(7).is_some() && again.get(8).is_some(), "the rewritten file verifies");
 }
 
 /// Takes every line `lines` has received and returns the value each carries under `key`.
@@ -308,6 +414,24 @@ fn unlisted(strike: i64) -> BinaryListed {
 
 fn listed(market: MarketId, strike: i64) -> Event {
     Event::BinaryListed(BinaryListed { market, ..unlisted(strike) })
+}
+
+/// Writes a log of `count` commands to `dir`, two commands a segment, and returns its entries. A command at a seq
+/// `listings` names holds the events given there, and every other command an `AdminApplied`.
+fn logged(dir: &Path, listings: &[(u64, Vec<Event>)], count: u64) -> Vec<CommandEntry> {
+    let entries: Vec<CommandEntry> = (0..count)
+        .map(|seq| {
+            let events = listings.iter().find(|(at, _)| *at == seq).map(|(_, events)| events.clone());
+            command(seq, events.unwrap_or_else(|| vec![Event::AdminApplied]))
+        })
+        .collect();
+    let mut log =
+        SegmentedLog::open(dir, |_| Ok(())).unwrap().into_writer(2, watch::channel(Manifest::default()).0).unwrap();
+    for entry in &entries {
+        log.append(&LogEntry::Command(entry.clone())).unwrap();
+    }
+    log.flush().unwrap();
+    entries
 }
 
 fn command(seq: u64, events: Vec<Event>) -> CommandEntry {

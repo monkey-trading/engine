@@ -79,14 +79,22 @@ struct Inner {
     questions: BTreeMap<MarketId, Question>,
     /// The last command folded in, if any.
     through: Option<u64>,
-    /// The seq of the last marker the file holds.
+    /// The seq of the last marker or rewrite that the store tried. The next one falls due `MARK_EVERY` commands later.
     marked: Option<u64>,
     file: Option<File>,
     /// The tag of the last line the file holds, which the next line binds.
     last: [u8; TAG],
-    /// Whether Warning `binary_terms_unwritten` is open. It opens when the file cannot be read or written. It
-    /// resolves at the next write to the file that succeeds.
-    unwritten: bool,
+    /// Whether the file could not be read or written since the last write that succeeded. The store then appends
+    /// nothing until a rewrite succeeds, so no later line binds the line before the lost one. Warning
+    /// `binary_terms_unwritten` stays open while this holds.
+    failed: bool,
+    /// Whether a read of the log for the store failed in this run. The store then writes nothing to the file until the
+    /// next start, so the file never counts as read the commands that the store skipped. The next start reads them
+    /// again.
+    held: bool,
+    /// Whether this start has yet to fold in a command with every read and write succeeding. The first such command
+    /// resolves Warning `binary_terms_unwritten` if an earlier run left it open.
+    unsettled: bool,
 }
 
 /// Every live or settled strike's question the history can still name a row of.
@@ -105,15 +113,16 @@ impl BinaryTerms {
     pub fn open(history_dir: &Path, retention_ms: Millis, marks_key: &[u8; 32]) -> Self {
         let path = history_dir.join(FILE);
         let mac = file_mac(marks_key);
-        let mut inner = Inner { last: genesis(&mac), ..Inner::default() };
+        let mut inner = Inner { last: genesis(&mac), unsettled: true, ..Inner::default() };
         let text = read_text(&path);
         let mut dropped = text.is_none();
-        inner.unwritten = text.is_none();
+        inner.failed = text.is_none();
         if let Some(text) = text {
             for (n, text) in text.lines().enumerate() {
                 match verified(&mac, &inner.last, text) {
                     Some((tag, Line::Listed(question))) => {
-                        inner.through = inner.through.max(question.listed.map(|at| at.seq));
+                        // The file may lack this command's later listings, so only earlier commands count as read.
+                        inner.through = inner.through.max(question.listed.and_then(|at| at.seq.checked_sub(1)));
                         inner.questions.insert(question.market, question);
                         inner.last = tag;
                     }
@@ -181,9 +190,13 @@ impl BinaryTerms {
         }
     }
 
-    /// Takes the listings among `events`, those of the command at `seq`, which follows the last folded in.
+    /// Takes the listings among `events`, those of the command at `seq`, which follows the last folded in. The store
+    /// writes a marker after the listing lines of a command that lists strikes. A start therefore reads the command
+    /// again only when one of its lines is missing. While appends are stopped, the store rewrites the whole file
+    /// instead of writing each marker that falls due.
     pub(crate) fn fold(&self, seq: u64, events: &[Event]) {
         let mut inner = self.inner.lock().expect("the terms are never poisoned");
+        let mut lists = false;
         for (index, event) in events.iter().enumerate() {
             let Event::BinaryListed(BinaryListed { market, underlying, kind, strike, expiry_ms }) = event else {
                 continue;
@@ -198,11 +211,36 @@ impl BinaryTerms {
             };
             self.append(&mut inner, &Line::Listed(question.clone()));
             inner.questions.insert(*market, question);
+            lists = true;
         }
         inner.through = Some(seq);
-        if inner.marked.is_none_or(|marked| marked.saturating_add(MARK_EVERY) <= seq) {
+        if inner.held {
+            return;
+        }
+        let due = inner.marked.is_none_or(|marked| marked.saturating_add(MARK_EVERY) <= seq);
+        if inner.failed {
+            if due {
+                self.rewrite(&mut inner);
+            }
+        } else if lists || due {
             self.append(&mut inner, &Line::Through { seq });
             inner.marked = Some(seq);
+        }
+    }
+
+    /// Stops every write to the file until the next start, after a read of the log for the store failed.
+    pub(crate) fn hold(&self) {
+        self.inner.lock().expect("the terms are never poisoned").held = true;
+    }
+
+    /// Resolves Warning `binary_terms_unwritten` once this start has taken a command with every read and write
+    /// succeeding. The Warning is open only if an earlier run left it open. The alert router drops a resolution with no
+    /// open episode.
+    pub(crate) fn settle(&self) {
+        let mut inner = self.inner.lock().expect("the terms are never poisoned");
+        if inner.unsettled && !inner.failed && !inner.held {
+            inner.unsettled = false;
+            info!(alert_resolved = "binary_terms_unwritten", "the binary questions file is written again");
         }
     }
 
@@ -215,9 +253,15 @@ impl BinaryTerms {
             let before = newest.saturating_sub(self.retention_ms).saturating_sub(LISTED_AHEAD_MS);
             inner.questions.retain(|_, question| question.expiry_ms >= before);
         }
-        if inner.questions.len() == kept && !rewrite {
-            return;
+        if inner.questions.len() != kept || rewrite {
+            self.rewrite(&mut inner);
         }
+    }
+
+    /// Writes every question the store holds, and a marker of the last command folded in, as the whole file. A
+    /// failure raises Warning `binary_terms_unwritten`, and the store then appends nothing until a later rewrite
+    /// succeeds.
+    fn rewrite(&self, inner: &mut Inner) {
         let mut text = String::new();
         let mut last = genesis(&self.mac);
         let marker = inner.through.map(|seq| Line::Through { seq });
@@ -227,22 +271,33 @@ impl BinaryTerms {
             text.push_str(&tagged);
             last = tag;
         }
-        inner.last = last;
         inner.marked = inner.through;
+        inner.file = None;
         let temp = self.path.with_extension("jsonl.new");
         match fs::write(&temp, text).and_then(|()| fs::rename(&temp, &self.path)) {
-            Ok(()) => resolve_unwritten(&mut inner),
+            Ok(()) => {
+                inner.last = last;
+                resolve_unwritten(inner);
+            }
             Err(e) => {
-                warn!(alert = "binary_terms_unwritten", "{} cannot be rewritten: {e}", self.path.display());
-                inner.unwritten = true;
+                warn!(
+                    alert = "binary_terms_unwritten",
+                    "{} cannot be rewritten, so nothing is written to it until a rewrite succeeds: {e}",
+                    self.path.display()
+                );
+                inner.failed = true;
             }
         }
-        inner.file = None;
     }
 
-    /// Appends `entry` to the file; a failure is a Warning and leaves the terms in memory, which the next
-    /// start reads the log again for.
+    /// Appends `entry` to the file. A failure raises Warning `binary_terms_unwritten` and stops every later append
+    /// until a rewrite succeeds.
+    /// The terms stay in memory. A start reads the log again after the file's last marker, or from the command of the
+    /// file's last listing when that listing comes later.
     fn append(&self, inner: &mut Inner, entry: &Line) {
+        if inner.failed || inner.held {
+            return;
+        }
         if inner.file.is_none() {
             if let Some(dir) = self.path.parent() {
                 let _ = fs::create_dir_all(dir);
@@ -250,22 +305,28 @@ impl BinaryTerms {
             match OpenOptions::new().create(true).append(true).open(&self.path) {
                 Ok(file) => inner.file = Some(file),
                 Err(e) => {
-                    inner.unwritten = true;
-                    return warn!(alert = "binary_terms_unwritten", "{} cannot be opened: {e}", self.path.display());
+                    warn!(
+                        alert = "binary_terms_unwritten",
+                        "{} cannot be opened, so nothing is written to it until a rewrite succeeds: {e}",
+                        self.path.display()
+                    );
+                    inner.failed = true;
+                    return;
                 }
             }
         }
         let (text, tag) = tagged(&self.mac, &inner.last, entry);
         if let Some(file) = inner.file.as_mut() {
             match file.write_all(text.as_bytes()) {
-                Ok(()) => {
-                    inner.last = tag;
-                    resolve_unwritten(inner);
-                }
+                Ok(()) => inner.last = tag,
                 Err(e) => {
-                    warn!(alert = "binary_terms_unwritten", "{} cannot be written: {e}", self.path.display());
+                    warn!(
+                        alert = "binary_terms_unwritten",
+                        "{} cannot be written, so nothing is written to it until a rewrite succeeds: {e}",
+                        self.path.display()
+                    );
                     inner.file = None;
-                    inner.unwritten = true;
+                    inner.failed = true;
                 }
             }
         }
@@ -290,10 +351,10 @@ fn read_text(path: &Path) -> Option<String> {
     }
 }
 
-/// Resolves Warning `binary_terms_unwritten` if the warning is open. Each caller calls it after a write to the file
-/// succeeds.
+/// Clears `failed`, and resolves Warning `binary_terms_unwritten` if `failed` was set. Each caller calls it after a
+/// rewrite of the file succeeds.
 fn resolve_unwritten(inner: &mut Inner) {
-    if std::mem::take(&mut inner.unwritten) {
+    if std::mem::take(&mut inner.failed) {
         info!(alert_resolved = "binary_terms_unwritten", "the binary questions file is written again");
     }
 }
