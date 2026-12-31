@@ -16,11 +16,16 @@ use prometheus_client::registry::Registry;
 pub const LATENCY_BUCKETS: [f64; 16] =
     [0.000_05, 0.000_1, 0.000_25, 0.000_5, 0.001, 0.002_5, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0];
 
-/// A market order's bucket bounds, in seconds: the launch bar's among them, a millisecond apart to 10 ms and 2.5 ms
-/// apart to 20 ms, so a median read at a bound at or below a figure in that range is no more than that short of it.
-pub const MARKET_ORDER_BUCKETS: [f64; 28] = [
-    0.000_5, 0.001, 0.001_5, 0.002, 0.002_5, 0.003, 0.004, 0.005, 0.006, 0.007, 0.008, 0.009, 0.01, 0.012_5, 0.015,
-    0.017_5, 0.02, 0.025, 0.03, 0.04, 0.05, 0.075, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0,
+/// A market order's bucket bounds, in seconds: the launch bar's among them, half a millisecond apart from 5 ms to 20 ms,
+/// a millisecond apart to 30 ms, and 50 ms apart from 100 ms to 1 s. A quantile read at a bound at or below a figure in
+/// those ranges is then no more than that short of it, as the load scenario's excuses read the node's median and tails
+/// (`load_scenario::storage`).
+pub const MARKET_ORDER_BUCKETS: [f64; 72] = [
+    0.000_5, 0.001, 0.001_5, 0.002, 0.002_5, 0.003, 0.004, 0.005, 0.005_5, 0.006, 0.006_5, 0.007, 0.007_5, 0.008,
+    0.008_5, 0.009, 0.009_5, 0.01, 0.010_5, 0.011, 0.011_5, 0.012, 0.012_5, 0.013, 0.013_5, 0.014, 0.014_5, 0.015,
+    0.015_5, 0.016, 0.016_5, 0.017, 0.017_5, 0.018, 0.018_5, 0.019, 0.019_5, 0.02, 0.021, 0.022, 0.023, 0.024, 0.025,
+    0.026, 0.027, 0.028, 0.029, 0.03, 0.04, 0.05, 0.075, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6,
+    0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1.0, 2.5, 5.0,
 ];
 
 /// The latencies a client sees, and the sequencer's busy time.
