@@ -416,18 +416,30 @@ an index: load only the rule whose hint matches the current action.
   standing families (owner from the sub-account leaf, the owner's sub-accounts derived from the factory in index order
   to the first one absent) with every address-keyed leaf given or proven absent, each account's resting orders, pending markouts and
   open bet holdings complete against its count leaf (kind 44, `merkle/counts.rs`, absent while all zero; the account
-  leaf and `ExitVerifier` unchanged), every committed market's market and markout-spread leaves (each market apart
+  leaf and `ExitVerifier` unchanged), an account given in part having its positions, bets, open times and levels only at the
+  markets given and the keys a unit reads, the rest counted by its account and count leaves or proven absent, its
+  orders whole or only those read, and its pending markouts only those read by place, its count leaf counting the rest
+  (`account/held.rs`, `witness/entries.rs`, `Engine::markouts_left`; a read of one left out, or a fill's match against
+  the account's markouts, ends the step, `Missing::AccountEntry` or `Missing::Orders`; the builder finds them by a
+  trial step on a witness giving every account whole, which records each such read in place of ending, and gives what
+  it records, `account::Probe`, `Builder::prove`; a strike's entries its bets and any other market's its positions, open
+  times and levels, `Engine::holds_bets`), the markets a unit reads with their markout-spread leaves, the remaining state naming the rest, a read of one left out ending the step
+  (`TrackedMap::left_out`), the notes' market leaf marked at the witness's mark while a unit leaves what house NAV
+  reads as it was (`Given::notes_mark`), and no restore state kept, a unit that returns to a restore point standing on
+  its own witness of the point (`machine/horizon/mod.rs`) (each market apart
   from the engine's encoding as its leaf's fields and the JSON its state hash covers, `witness/markets.rs`, which the
   step hashes and rebuilds the market from, its spec and quotes kept as that JSON until a unit reads them (`lazy.rs`,
   `market::LazySpec`, `market/lazy/members.rs`), the part's subtree hashes taken once and only the written paths'
   again, `Part::rehash`, and the level index built only once a unit reads a level, `Engine::ensure_level_index`), and
   the remaining state, which names the market ids, each counted set's size (`merkle/sets.rs`, a sparse map's length the
-  committed one) and the entries of `V114`'s collections in leaves of their own, which every witness gives whole, no
-  two under one key; a market's trailing-stop peaks in a leaf of their own (kind 50, `merkle/peaks.rs`), its leaf keeping
-  the stops they cover and its holders, a binary strike's its contracts' (read from `V116` by every test of a market
+  committed one) and the entries of `V114`'s collections in leaves of their own, which every witness gives whole but
+  the market bounds a unit does not read, each named and proven held (`Given::bounds_left`, `OperatorBounds::left_out`),
+  no two under one key; a market's trailing-stop peaks in a leaf of their own (kind 50, `merkle/peaks.rs`), its leaf
+  keeping the stops they cover and its holders, a binary strike's its contracts' (read from `V116` by every test of a market
   for positions and a settlement's count of a strike's holders left, and a test of a market for levels reads its first
   holder's account, so no rebuilt index's emptiness or size decides a step outside the accounts read); peaks and
-  pending markouts a witness leaves out end the step if read (`tracked::Missing`); a period close's allocation unit
+  pending markouts a witness leaves out end the step if read (`tracked::Missing`), the queue holding only the markouts
+  given at their places in one of the committed length (`TrackedQueue::given`); a period close's allocation unit
   takes its weight from the witness with its path, checked against the continuation's accumulator
   (`WitnessError::Weight`), and is refused with none (`StepError::Unweighed`); a unit that notes, tests or checks the
   accounts a fill touched reads them from the parts of their trees the witness gives on the paths to its lists'
@@ -1298,6 +1310,7 @@ an index: load only the rule whose hint matches the current action.
   root vouch and only struck epochs' vouches pages Warning `standby_key_excluded` and asks no vouch for it
   (`standby/excluded.rs`). `node/member/standby/revouch.rs` holds the member's re-vouch of its standby key under each
   new signer epoch and Warning `standby_keys_single_epoch`, and `standby_key/chain/vouches.rs` reads the vouches.
+  `standby_key/chain/nameable.rs` counts the keys that a promotion past a strike could install, for that alert.
   A down successor (#596): handovers bind the turn's assignment at the latest agreed block
   (`handover/assigned.rs`; a skip's member records the skip beside the keys it seals for it, `assigned/skip_taken.rs`,
   by which its restart keeps its own provisional tail), which the holder checks before its stop and before the keys go and the
@@ -1573,18 +1586,18 @@ an index: load only the rule whose hint matches the current action.
   closes (the named member opening or taking over its own checkpoints' with its registry admin key pair); each game's
   play, each reserved defence's opening (which plays the game once it opens) and the settling pass a task of its own,
   which a poll starts and never waits for, with a reader of its own, at most `PLAYS_AT_ONCE`, openings first
-  (`defend/plays.rs`, `Did`), the relayer's sends (`defend/sends.rs`), each move replaying from the newest daily
-  snapshot (an engine copied, not replayed twice, where a step needs two, `LogClaims::copy`), which #2260 bounds to one
-  interval and
-  shares across a checkpoint's games; a move refused or missed under Critical
+  (`defend/plays.rs`, `Did`), the relayer's sends (`defend/sends.rs`). The state store, `States` in
+  `dispute/states.rs`, stores the engine states that moves replay from. A `Follower` fills it as it follows the log, and
+  so do the replays. `LogClaims::copy` copies an engine through its encoding for a step that needs two.
+  `sequencer::recovery_scale::dispute_bench` measures the moves at launch flow; a move refused or missed under Critical
   `replay_move_failed`, a lost defence under Critical `replay_defence_lost` once, a loss within a week of its
   challenge found at a start included);
   `engine watch`'s part (`watch/dispute/`: a posting counted challenged once its challenge lands and until a read past
   its landing block shows none, a restart's read of the challenges taking back the games it defends, and the games it
   holds played from the copy last seen once following stops, the copy's directory from the start (`opening_copy`), a
   posting the judge found false or a checkpoint to defend still one the copy reaches, and no posting judged once
-  following stops; every claim replayed from the copy's first command inline in the watcher's loop, which #2260 moves
-  to a verified daily snapshot and a task of its own); a command
+  following stops; its disputes run on a task of their own (`watch/dispute/task.rs`, `DisputeTask`), and each replay
+  starts from the states a follower of the copy keeps (`States`)); a command
   publication counting the entry's chunks or more, as a chunk landed twice leaves it, ended with one whole zero chunk
   the contract discards and published again (`availability::command::overruns`); the dispute endpoint's errors
   redacted of its URL's credentials; and the
@@ -1925,6 +1938,7 @@ an index: load only the rule whose hint matches the current action.
   it (`LogHeads.promotionAnchors`), `keyHolder` names no one from a struck epoch's heads or latches, starting its walk
   at the turn the epoch began in, and no standby
   key is promotable once a strike marked every epoch it rests on (`StandbyCheck.excluded`, which `promotable` asks).
+  `LogHeads.struckHolder` names the key holder that a strike of the current epoch would leave.
   `StandbyCheck` stores each key's vouches, with `addVouch` and `rootVouch` (`test/StandbyVouches.t.sol`). A
   promotion's scan reads each member's release as one word (`OperatorRegistry.releaseOf`), so a strike's
   `PROMOTION_GAS` covers it at the member limit.
@@ -2793,7 +2807,8 @@ an index: load only the rule whose hint matches the current action.
   least the bar; or, in a window whose disks waited 0.5 ms or more for each I/O while the node wrote no more for each
   command than in a passing run, 3,400 bytes, an order median within its bar, the median hold of every sync and the
   generator's median lateness, or one whose node's own median for its filled market orders
-  (`engine_api_market_order_seconds`) stands within the bar and the hold, each window printing
+  (`engine_api_market_order_seconds`) stands within the bar and the hold, and in such a window that also stalled, an
+  order tail whose node's own tail stands within the bar and the longest hold through the stalls, each window printing
   every term and the rule that explained each breach, `storage/excuse.rs`), then
   the log replayed from the rebuilt book (`replay::replay_path_from`);
   `dev-soak.sh`, the soak dev scenario (`load_scenario/soak/`, #909): that load for hours at ten times launch flow on a node

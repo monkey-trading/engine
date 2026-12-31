@@ -16,7 +16,7 @@ use reqwest::{Client, redirect};
 use serde_json::Value;
 
 use crate::history::marks::backfill::Candle;
-use crate::history::marks::backfill::vendor::serviced;
+use crate::history::marks::backfill::vendor::{segment, serviced};
 
 /// The most candles that the endpoint returns for one request, 300.
 const MAX_CANDLES: Millis = 300;
@@ -80,6 +80,7 @@ impl Candles {
     /// - the body is not UTF-8
     /// - a row does not parse
     /// - `between` fails, which fails the fetch with its error
+    /// - `product` is not one safe path segment (`segment`)
     pub async fn fetch_with(
         &self,
         product: &str,
@@ -89,12 +90,7 @@ impl Candles {
         service: Option<Duration>,
         mut between: impl FnMut() -> anyhow::Result<()>,
     ) -> anyhow::Result<Vec<Candle>> {
-        // The product holds only letters, digits, `-`, `_` and `.`, so it carries no `/`, `?` or `#`. A product made
-        // only of dots passes, and URL parsing then resolves it.
-        ensure!(
-            product.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')),
-            "the product {product:?} is not one safe path segment"
-        );
+        let product = segment(product)?;
         let span = format!("{product} {granularity}s {start}..{end}");
         let url = format!(
             "{}/products/{product}/candles?granularity={granularity}&start={}&end={}",

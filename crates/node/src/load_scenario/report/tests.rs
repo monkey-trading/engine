@@ -98,9 +98,9 @@ fn a_window_prints_its_batch_and_request_medians_batch_tails_busy_share_and_host
 /// A window's order figures give each term of its excuse, excused or not: the client's median of 18,014 µs, as in the
 /// degraded launch window `storage`'s tests take, beside the generator's times before each order's write, the most the
 /// bar, the log's median hold of 10.9 ms and the lateness excuse it to, and the node's own median for its filled
-/// market orders, 16,250 µs where its three orders replied between 15 and 17.5 ms, so 1,764 µs of the client's median
+/// market orders, 16,250 µs where its three orders replied between 16 and 16.5 ms, so 1,764 µs of the client's median
 /// was outside the node, and the most the node's median may stand at: the bar and the hold. That median is surely
-/// within 17.5 ms and not surely within less.
+/// within 16.5 ms and not surely within less. The node's own tails follow.
 #[test]
 fn a_windows_order_figures_give_every_term_of_its_excuse() {
     let metrics = Metrics::new();
@@ -118,13 +118,14 @@ fn a_windows_order_figures_give_every_term_of_its_excuse() {
         order_figures(&figures, &window, &slow),
         format!(
             "[p50_us=18014 bar_us={bar} lateness_p50_us=274 to_write_p50_us=1200 slow_bound_us={} node_p50_us=16250 \
-             node_orders=3 client_minus_node_us=1764 node_bound_us={}]",
+             node_orders=3 client_minus_node_us=1764 node_bound_us={} node_p99_us=16495 node_p999_us={:.0}]",
             bar + 11_174,
-            bar + 10_900
+            bar + 10_900,
+            window.market_order.quantile(0.999) * 1e6
         )
     );
     let node = &window.market_order;
-    assert!(node.surely_within(0.5, 0.017_5) && !node.surely_within(0.5, 0.017_4), "{node:?}");
+    assert!(node.surely_within(0.5, 0.016_5) && !node.surely_within(0.5, 0.016_4), "{node:?}");
     assert!(!Histogram::default().surely_within(0.5, 1.0), "no orders timed");
 }
 

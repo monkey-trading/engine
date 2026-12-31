@@ -187,7 +187,7 @@ impl crate::engine::Engine {
         let accounts = || self.accounts.iter();
         Touched {
             accounts: self.accounts.keys().copied().collect(),
-            markets: self.markets.keys().copied().collect(),
+            markets: (*self.markets).keys().copied().collect(),
             nonces: self.request_nonces.keys().copied().collect(),
             refs: self.credited_refs.iter().cloned().collect(),
             staking_refs: self.staking_refs.iter().cloned().collect(),
@@ -198,7 +198,7 @@ impl crate::engine::Engine {
             distributions: self.distributions.keys().copied().collect(),
             session_keys: self.session_keys.keys().copied().collect(),
             toxicity_scores: self.toxicity_scores.keys().copied().collect(),
-            markout_spreads: self.markout_spreads.keys().copied().collect(),
+            markout_spreads: (*self.markout_spreads).keys().copied().collect(),
             volumes: self.volumes.keys().copied().collect(),
             reversed_deposits: self.reversed_deposits.keys().copied().collect(),
             awards: self.awards.keys().copied().collect(),
@@ -222,19 +222,15 @@ impl crate::engine::Engine {
             note_queue: self.notes.as_ref().map(|notes| notes.queue.keys().copied().collect()).unwrap_or_default(),
             custody: self.custody_indexes.as_ref().map(|custody| custody.every_key()).unwrap_or_default(),
             changed: Changed {
-                // A place a micro-step's witness left empty is no leaf it gives (`witness`).
-                markouts: (*self.markouts)
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, markout)| !markout.elided)
-                    .map(|(position, _)| self.markout_base + position as u64)
-                    .collect(),
+                // A micro-step's witness gives some markouts, each a leaf, and the queue holds those (`TrackedQueue`).
+                markouts: self.markouts.held().map(|(position, _)| self.markout_base + position as u64).collect(),
+                // A step's witness gives some markets and entries (`TrackedMap::left_out`, `account::Held`).
                 positions: accounts()
                     .flat_map(|(id, acct)| {
-                        acct.positions.keys().chain(acct.binaries.keys()).map(|market| (*id, *market))
+                        acct.positions.given().chain(acct.binaries.given()).map(|(market, _)| (*id, *market))
                     })
                     .collect(),
-                orders: accounts().flat_map(|(id, acct)| acct.orders.keys().map(|order_id| (*id, *order_id))).collect(),
+                orders: accounts().flat_map(|(id, acct)| acct.orders.given().map(|(order, _)| (*id, *order))).collect(),
                 relaid: self.every_relaid(),
                 counts: self.counted_accounts(),
                 peaks: self.peaked_markets(),

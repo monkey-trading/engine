@@ -1,5 +1,5 @@
 use engine_core::Fixed;
-use engine_core::binary::BinarySettled;
+use engine_core::binary::{BinaryListed, BinarySettled, ExpiryKind};
 use engine_core::command::{Command, Sequenced};
 use engine_core::financing::ChargesTree;
 use engine_core::types::AccountId;
@@ -163,6 +163,51 @@ fn stored_payouts_are_taken_only_once_they_give_the_logged_roots_and_both_files_
     assert_eq!(store.derived(&alone).unwrap().expect("stored").rows.binary_payouts, paid);
 }
 
+#[test]
+fn an_empty_store_reads_the_log_from_the_newest_snapshot_before_the_retention() {
+    let (log, snapshots, history) = dirs("terms-recovery");
+    // Strike 7 is listed on day 4. The snapshot on day 7 holds no live strike, so the strike has settled by then.
+    // The history keeps three days, so on day 9 the rows of the strike's settlement on day 6 are still served.
+    // Strike 6, listed at genesis and not live on day 3, is read only by a start from genesis.
+    let entries = logged_days(&log, &[(0, 6), (4, 7)], 10, 100);
+    crate::daily_snapshots::publish_activated(&snapshots, 3, 3 * DAY);
+    crate::daily_snapshots::publish_activated(&snapshots, 7, 7 * DAY);
+    // The store held the strike until the host deleted its file.
+    let terms = BinaryTerms::open(&history, 3 * DAY, &[7; 32]);
+    for entry in &entries[..9] {
+        terms.fold(entry.sequenced.seq, entry.events.as_deref().unwrap());
+    }
+    drop(terms);
+    std::fs::remove_file(history.join("binaries.jsonl")).unwrap();
+
+    let terms = Arc::new(BinaryTerms::open(&history, 3 * DAY, &[7; 32]));
+    assert_eq!((terms.through(), terms.get(7)), (None, None));
+    deriving(log, snapshots, terms.clone()).rows(&entries[9]).unwrap();
+    assert_eq!(terms.get(7).and_then(|question| question.listed), Some(Offset { seq: 4, index: 0 }), "from day 3's");
+    assert!(terms.get(6).is_none(), "the log is read from day 3's snapshot, not from genesis");
+    assert_eq!(terms.through(), Some(9));
+}
+
+#[test]
+fn an_empty_store_on_a_trimmed_log_starts_at_the_oldest_snapshot_it_can_read_after() {
+    let (log, snapshots, history) = dirs("terms-recovery-trimmed");
+    // No snapshot is from before the oldest row served on day 9. The host no longer holds the log's first segment.
+    // Strike 5, listed at seq 7 and not live at day 7's snapshot, is read only by a start before that snapshot.
+    let entries = logged_days(&log, &[(7, 5), (8, 7)], 10, 2);
+    crate::daily_snapshots::publish_activated(&snapshots, 7, 7 * DAY);
+    crate::daily_snapshots::publish_activated(&snapshots, 8, 8 * DAY);
+    let first = std::fs::read_dir(&log).unwrap().map(|entry| entry.unwrap().path());
+    let first =
+        first.filter(|path| path.file_name().and_then(|name| crate::log::segment_seq(name.to_str()?)) == Some(0));
+    std::fs::remove_file(first.last().expect("the first segment")).unwrap();
+
+    let terms = Arc::new(BinaryTerms::open(&history, 3 * DAY, &[7; 32]));
+    deriving(log, snapshots, terms.clone()).rows(&entries[9]).unwrap();
+    assert!(terms.get(7).is_some(), "read after day 7's snapshot, the oldest the host can read the log after");
+    assert!(terms.get(5).is_none(), "the log is read from day 7's snapshot, not from an earlier point");
+    assert_eq!(terms.through(), Some(9));
+}
+
 // ── Helpers ──
 
 fn account(seed: u8) -> AccountId {
@@ -221,4 +266,46 @@ fn settled(market: u32, rows: &[BinaryPayoutRow]) -> Event {
 
 fn command(seq: u64, events: Vec<Event>) -> CommandEntry {
     CommandEntry { sequenced: Sequenced { seq, ts: 0, cmd: Command::Tick }, events: Some(events), seal: None }
+}
+
+/// A day in milliseconds, the time between two commands of `logged_days`.
+const DAY: Millis = 86_400_000;
+
+/// Returns three scratch directories named from `name`: a log, its daily snapshots and a history directory.
+fn dirs(name: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+    let scratch = |part: &str| crate::test_support::scratch_dir(&format!("{name}-{part}"));
+    (scratch("log"), scratch("daily"), scratch("history"))
+}
+
+/// Writes a log of `count` commands to `dir`, one a day from genesis, `segment` commands a segment, and returns its
+/// entries. Each `(seq, market)` in `strikes` lists that market's strike at that seq.
+fn logged_days(dir: &std::path::Path, strikes: &[(u64, u32)], count: u64, segment: u64) -> Vec<CommandEntry> {
+    let entries: Vec<CommandEntry> = (0..count)
+        .map(|seq| {
+            let listing = strikes.iter().find(|(at, _)| *at == seq).map(|(_, market)| {
+                let kind = ExpiryKind::Daily;
+                let (strike, expiry_ms) = (Fixed::from_int(100), 6 * DAY);
+                Event::BinaryListed(BinaryListed { market: *market, underlying: 1, kind, strike, expiry_ms })
+            });
+            let sequenced = Sequenced { seq, ts: seq as Millis * DAY, cmd: Command::Tick };
+            CommandEntry { sequenced, events: Some(vec![listing.unwrap_or(Event::AdminApplied)]), seal: None }
+        })
+        .collect();
+    let mut writer = crate::log::SegmentedLog::open(dir, |_| Ok(()))
+        .unwrap()
+        .into_writer(segment, watch::channel(Manifest::default()).0)
+        .unwrap();
+    for entry in &entries {
+        writer.append(&LogEntry::Command(entry.clone())).unwrap();
+    }
+    writer.flush().unwrap();
+    entries
+}
+
+/// Returns a deriver over the log in `log` and the daily snapshots in `snapshots`, folding listings into `terms`.
+fn deriving(log: std::path::PathBuf, snapshots: std::path::PathBuf, terms: Arc<BinaryTerms>) -> Deriver {
+    let (_, manifest) = watch::channel(Manifest::default());
+    Deriver::new(watch::channel(DerivedRows::default()).1, Some((log, manifest)))
+        .with_snapshots(Some(snapshots))
+        .with_terms(terms)
 }

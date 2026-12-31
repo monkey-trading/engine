@@ -107,6 +107,9 @@ impl Engine {
             ("held_deposits", self.held_deposits.read_log()),
             ("pending_deposits", self.pending_deposits.read_log()),
             ("markouts", self.markouts.read_log()),
+            ("markups", self.operator_bounds.markups.read_log()),
+            ("launch_bands", self.operator_bounds.launch_bands.read_log()),
+            ("proposed_listings", self.operator_bounds.proposed_listings.read_log()),
         ];
         if let Some(notes) = &self.notes {
             logs.extend([("note_holdings", notes.holdings.read_log()), ("note_queue", notes.queue.read_log())]);
@@ -140,9 +143,9 @@ impl Engine {
         kept
     }
 
-    /// Runs `read`, a check, with no read recorded: for reads a witness gives whole for another reason, as it gives an
-    /// account's own pending markouts once the account is read. A read of a part with a leaf of its own still sets the
-    /// part's flag.
+    /// Runs `read`, a check, with no read recorded. It is for reads of entries that a witness gives whole for another
+    /// reason. An example is an account's pending markouts, which the witness gives whole once the unit reads the
+    /// account's list of them. A read of a part with a leaf of its own still sets the part's flag.
     pub(crate) fn unrecorded<R>(&self, read: impl FnOnce() -> R) -> R {
         if !self.accounts.read_log().recording() {
             return read();

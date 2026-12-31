@@ -2,11 +2,12 @@
 //! memory, bounds what any micro-step of any command can ask of the guest. `scripts/guest-budget.sh` writes them with
 //! these tests, then executes and proves each on the SEV-SNP host.
 //!
-//! - `fixed/`: the worst fixed part. Every witness carries every committed market's market and markout-spread leaves
-//!   and the remaining-state leaf, so a state with the most markets listed at every size cap, a pending listing notice
-//!   and binary strikes up to the engine's cap prices the part of a step that no unit can avoid. The input is a
-//!   `Tick`'s first unit, which reads next to nothing else. Each part of the remaining state that has a leaf of its own
-//!   in protocol version `V123` and later is filled to its caps (`filled`).
+//! - `fixed/`: the worst fixed part, which no unit can avoid. Every witness carries the remaining-state leaf, which
+//!   names every market. It also carries the exit-terms leaf, the notes' market leaf and a path to the bounds leaf of
+//!   each market that it leaves out, with the part of the tree that proves them. The state therefore lists the most
+//!   markets at every size cap, and binary strikes up to the engine's cap. The input is a `Tick`'s first unit, which
+//!   reads next to nothing else. Each part of the remaining state that has a leaf of its own in protocol version `V123`
+//!   and later is filled to its caps (`filled`).
 //! - `families/`: the same state with two genuine families, each an owner and its sub-accounts, every account holding
 //!   positions in every market and bets, its volume tier's order slots taken by levels on up to half and resting orders
 //!   on the rest, and a unit whose two lists name one family each, on top of the fixed part. The guest does not bound

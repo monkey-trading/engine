@@ -174,6 +174,20 @@ async fn fetch_asks_the_stand_in_and_parses_its_rows() {
     assert_eq!(rows[0].close, fixed("2378.9"));
 }
 
+/// A symbol that is empty or holds only dots is rejected before any request, since URL parsing would move the request
+/// to another path. The base URL has no listener, so a request that went out would fail with another error.
+#[tokio::test]
+async fn a_symbol_of_dots_or_nothing_is_rejected_before_any_request() {
+    let candles = Candles::new("http://127.0.0.1:1").unwrap();
+    for symbol in ["", ".", "..", "..."] {
+        let error = candles.fetch_with(symbol, 60, 1_792_489_740_000, 1_792_489_800_000, None, || Ok(())).await;
+        let error = format!("{:#}", error.unwrap_err());
+        assert!(error.contains("not one safe path segment"), "{symbol:?}: {error}");
+        assert!(super::vendor::segment(symbol).is_err(), "{symbol:?}");
+    }
+    assert!(super::vendor::segment("BRK.B").is_ok() && super::vendor::segment("C:EURUSD").is_ok());
+}
+
 /// The venue rejects a request without a User-Agent with HTTP 400, so every fetch sends one.
 #[tokio::test]
 async fn fetch_sends_a_user_agent() {

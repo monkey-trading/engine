@@ -1,6 +1,6 @@
 //! Which of a window's breaches the runner's storage explains (`decide`), and the windows it excuses (`excuse`) and
 //! covers (`covered`): by the stalls the probe saw it make on its own, through the log's holds, or, for the order
-//! median alone, by the window's slow pace, through the node's own median.
+//! median and tails alone, by the window's slow pace, through the node's own median and tails.
 
 use std::time::Duration;
 
@@ -28,6 +28,11 @@ const NODE_BYTES_PER_COMMAND: f64 = 3_400.0;
 /// the bar holds and the cold, lapsing and queued traders' it leaves out, whose waits for the screening source can
 /// only raise the node's median, and a fresh trader's order that waited for the source counts in both. The node's own
 /// time is still held to the bar.
+///
+/// In a window whose storage also stalled on its own, the slow pace may excuse an order tail by the same rule: the
+/// node's own tail at the tail's quantile must stand within the bar and the longest hold of the log's syncs through the
+/// stalls, as the client's tail must for the stall alone to excuse it (`explained`). So the time outside the node is
+/// what it excuses at the tail too.
 #[derive(Clone, Debug, Default)]
 pub(in crate::load_scenario) struct Slow {
     pub hold: Duration,
@@ -50,7 +55,8 @@ pub(in crate::load_scenario) enum Rule {
     Stall,
     /// The window's slow pace, through the log's median hold and the generator's lateness (`Slow::bound_us`).
     Lateness,
-    /// The window's slow pace, through the node's own median (`Slow::node_bound_us`).
+    /// The window's slow pace, through the node's own median (`Slow::node_bound_us`), or for an order tail in a window
+    /// whose storage stalled, through the node's own tail (`Slow::node_tail_within`).
     Node,
     /// Neither.
     Unexplained,
@@ -83,6 +89,12 @@ impl Slow {
     fn node_within(&self, bar: f64) -> bool {
         self.node.surely_within(0.5, self.node_bound_us(bar) / 1e6)
     }
+
+    /// Whether at least the `share` of the node's timed market orders replied within a tail's `bar` and the log's
+    /// `longest` hold through the storage's stalls, both in microseconds, read as `node_within` reads the median.
+    fn node_tail_within(&self, share: f64, bar: f64, longest: Duration) -> bool {
+        self.node.surely_within(share, (bar + longest.as_micros() as f64) / 1e6)
+    }
 }
 
 impl Rule {
@@ -99,8 +111,9 @@ impl Rule {
 
 /// What explains each of `breaches`: a stall the probe saw the storage make on its own, in `storage`, through which
 /// the log's syncs, `held` (`syncs::LogSyncs::take`), held a command at least `STALLED` (`explained`); else, for the
-/// order median alone, the window's slow pace, `slow`, given only for a window whose pace is slow (`Pace::slow`): by
-/// the log's median hold and the generator's lateness, or else by the node's own median (`slowed`); else nothing.
+/// order median and tails alone, the window's slow pace, `slow`, given only for a window whose pace is slow
+/// (`Pace::slow`): the median by the log's median hold and the generator's lateness, or else by the node's own median,
+/// and a tail, in a window with such a stall, by the node's own tail (`slowed`); else nothing.
 pub(in crate::load_scenario) fn decide(
     breaches: &[Breach],
     storage: Option<&Storage>,
@@ -112,7 +125,7 @@ pub(in crate::load_scenario) fn decide(
         if stall && explained(breach, held) {
             Rule::Stall
         } else {
-            slow.and_then(|slow| slowed(breach, slow)).unwrap_or(Rule::Unexplained)
+            slow.and_then(|slow| slowed(breach, slow, stall.then_some(held.longest))).unwrap_or(Rule::Unexplained)
         }
     };
     breaches.iter().map(rule).collect()
@@ -148,24 +161,33 @@ pub(in crate::load_scenario) fn excuse(
         ));
     }
     if let Some(slow) = slow.filter(|_| rules.iter().any(|rule| matches!(rule, Rule::Lateness | Rule::Node))) {
+        let mut within = Vec::new();
         // A window has one order median, so one of the two explains it.
-        let within = if rules.contains(&Rule::Lateness) {
-            format!(
+        if by(Rule::Lateness).next().is_some() {
+            within.push(format!(
                 "the order median stood within its bar, the log's median hold of {:.1} ms and the generator's median \
                  lateness of {:.1} ms",
                 ms(slow.hold),
                 ms(slow.lateness)
-            )
-        } else {
-            format!(
+            ));
+        } else if by(Rule::Node).any(|breach| breach.quantile == "p50") {
+            within.push(format!(
                 "the node's own median for its market orders that filled stood within the bar and the log's median \
                  hold of {:.1} ms",
                 ms(slow.hold)
-            )
-        };
+            ));
+        }
+        if by(Rule::Node).any(|breach| breach.quantile != "p50") {
+            within.push(format!(
+                "the node's own tails for its market orders that filled stood within their bars and the log's longest \
+                 hold of {:.0} ms through the storage's stalls",
+                ms(held.longest)
+            ));
+        }
         reasons.push(format!(
             "the disks served each I/O slowly while the node wrote no more for each command than in a passing run, \
-             and {within}"
+             and {}",
+            within.join(", and ")
         ));
     }
     Some(Excuse { reason: reasons.join("; "), stalled: rules.contains(&Rule::Stall) })
@@ -208,15 +230,19 @@ fn explained(breach: &Breach, held: &Held) -> bool {
 
 /// How a window's slow pace, `slow`, explains `breach`, if it does: an order-to-fill median within its bar, the log's
 /// median hold and the generator's lateness (`Slow::bound_us`), or else whose node's own median stands within the bar
-/// and the hold (`Slow::node_bound_us`).
-fn slowed(breach: &Breach, slow: &Slow) -> Option<Rule> {
-    if (breach.budget, breach.quantile) != ("order_to_fill_us", "p50") {
-        None
-    } else if breach.figure <= slow.bound_us(breach.bar) {
-        Some(Rule::Lateness)
-    } else {
-        slow.node_within(breach.bar).then_some(Rule::Node)
-    }
+/// and the hold (`Slow::node_bound_us`). In a window whose storage stalled on its own, with `stalled` the longest hold
+/// of the log's syncs through those stalls, it also explains an order-to-fill tail whose node's own tail stands within
+/// the bar and that hold (`Slow::node_tail_within`).
+fn slowed(breach: &Breach, slow: &Slow, stalled: Option<Duration>) -> Option<Rule> {
+    let share = match (breach.budget, breach.quantile) {
+        ("order_to_fill_us", "p99") => 0.99,
+        ("order_to_fill_us", "p999") => 0.999,
+        ("order_to_fill_us", "p50") if breach.figure <= slow.bound_us(breach.bar) => return Some(Rule::Lateness),
+        ("order_to_fill_us", "p50") => return slow.node_within(breach.bar).then_some(Rule::Node),
+        _ => return None,
+    };
+    let longest = stalled?;
+    slow.node_tail_within(share, breach.bar, longest).then_some(Rule::Node)
 }
 
 /// `duration` in milliseconds.
@@ -231,7 +257,7 @@ fn held_by_a_stall(breach: &Breach) -> bool {
 
 /// Which of `windows` the storage covers: each excused one, and a neighbour of one its storage stalled over with
 /// breaches, all of them tails a stall can hold. A neighbour with no breach measured something, one with a median or
-/// busy-share breach is not a stall's, and a slow pace holds no tail.
+/// busy-share breach is not a stall's, and a window that a slow pace alone excused covers no neighbour.
 pub(in crate::load_scenario) fn covered(windows: &[Window]) -> Vec<bool> {
     let excused = |index: Option<usize>| {
         index.and_then(|index| windows.get(index)).and_then(|w| w.excused.as_ref()).is_some_and(|excuse| excuse.stalled)

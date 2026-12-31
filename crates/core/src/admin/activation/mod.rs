@@ -211,11 +211,11 @@ impl Engine {
     /// Whether this engine's state is one `migration` can be under way over: from the version in force, with the
     /// launch bands written of every listed market a walk still to run reads them of, unless `V52`'s walk still to run
     /// writes them first, so a continuation that skipped that walk, or part of it, is refused before a unit reads a
-    /// market with none. The listed markets are in every unit's witness.
+    /// market with none. It reads every listed market, so a step's witness gives them all.
     pub(crate) fn admits_migration(&self, migration: &Migration) -> bool {
         let banded = |id: &MarketId| self.operator_bounds.launch_bands.contains_key(id);
         migration.from == self.protocol_version
-            && (*self.markets).keys().all(|id| !migration.needs_bands(*id) || banded(id))
+            && self.markets.keys().all(|id| !migration.needs_bands(*id) || banded(id))
     }
 
     /// Starts the activation to `to` from the version in force: its checks and migrations run as the steps of a

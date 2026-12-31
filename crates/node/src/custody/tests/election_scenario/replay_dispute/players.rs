@@ -72,7 +72,12 @@ pub(super) fn defender(
         .collect();
     let (slot, key) = tokio::sync::watch::channel(Some(key.clone()));
     let prover = proves.then(|| Prover::stand_in(prover_key()));
-    let claims = LogClaims::new(&node.dir);
+    // As `dispute::spawn` builds them: the states a follower of the node's log stores, which the games replay from.
+    let states = Arc::new(crate::dispute::states::States::default());
+    let log = LogClaims::new(&node.dir);
+    let follower = crate::dispute::states::Follower::new(log.clone(), states.clone()).checking_roots();
+    tokio::spawn(follower.run(Duration::from_millis(200)));
+    let claims = log.with_states(states);
     let poll = (prover, Duration::from_millis(200));
     (Defender::new((reader, readers), endpoint(chain, relayer), deployment, key, claims, poll), slot)
 }
@@ -138,7 +143,7 @@ impl Watcher {
         chain.mine_at(chain.latest_timestamp().await + 1).await;
         let observed = self.reader.observe().await.expect("the agreed block");
         let block = (observed.at, observed.time, observed.finalized);
-        self.disputes.step(&self.reader, block, differs, Some(copy.to_path_buf())).await;
+        self.disputes.step(&self.reader, block, differs, Some(copy.to_path_buf())).await.expect("the states follow");
     }
 }
 

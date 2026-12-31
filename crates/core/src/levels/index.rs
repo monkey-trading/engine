@@ -162,7 +162,8 @@ impl Engine {
         let held: Vec<(AccountId, MarketId)> = self
             .accounts
             .iter()
-            .flat_map(|(account, acct)| acct.levels.keys().map(|market| (*account, *market)))
+            // A step's witness gives each account's levels in the markets it gives (`account::Held`).
+            .flat_map(|(account, acct)| acct.levels.given().map(|(market, _)| (*account, *market)))
             .collect();
         held.into_iter().for_each(|(account, market)| self.key_levels(account, market));
         if self.protocol_version >= ProtocolVersion::V96 {

@@ -48,6 +48,7 @@ async fn a_standby_key_whose_every_kept_epoch_is_struck_is_excluded() {
     chain.set(|chain| _ = chain.struck.remove(&1));
     assert!(!read(key).unwrap().unwrap());
 }
+mod nameable;
 mod vector;
 mod vouch;
 mod vouches;
@@ -118,6 +119,8 @@ struct ChainState {
     vouches: BTreeMap<Address, (bool, Vec<u64>)>,
     /// The schedule's check was deployed before kept vouches, so it reverts their reads.
     legacy_check: bool,
+    /// The current set's members as a promotion past a strike reads them (`nameable`).
+    set: nameable::SetState,
 }
 
 impl ChainState {
@@ -216,6 +219,7 @@ impl FakeChain {
             struck: BTreeSet::new(),
             vouches: BTreeMap::new(),
             legacy_check: false,
+            set: nameable::SetState::default(),
         }))
     }
 
@@ -445,6 +449,8 @@ fn answer(chain: &ChainState, to: Address, data: &[u8]) -> anyhow::Result<Vec<u8
         epochStruckCall::abi_encode_returns(&chain.struck.contains(&epochStruckCall::abi_decode(data)?.epoch))
     } else if to == crate::checkpoints::store::address(AccountId(VAULT.0.0)) && is::<checkpointEpochAtCall>(data) {
         checkpointEpochAtCall::abi_encode_returns(&chain.checkpoint_epoch)
+    } else if let Some(answer) = nameable::answer(chain, to, data) {
+        answer?
     } else {
         bail!("the fake chain does not answer this call to {to}")
     })

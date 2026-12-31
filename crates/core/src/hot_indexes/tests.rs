@@ -3,10 +3,12 @@
 
 use super::*;
 use crate::Fixed;
-use crate::account::Position;
+use crate::account::{EntryKind, LEFT_READS, Left, Position, Probe};
+use crate::closeout::Site;
 use crate::deposits::{CustodyCheckpoint, DepositBeneficiary, DepositReceipt, DepositStatus, RecordedDeposit};
 
 use alloy_primitives::B256;
+use std::cell::Cell;
 
 #[test]
 fn position_membership_tracks_open_flat_and_recovered_positions() {
@@ -128,4 +130,63 @@ fn a_level_index_built_once_read_holds_a_change_to_levels_made_while_unbuilt() {
     lazy.ensure_level_index();
     assert_eq!(index(&lazy), index(&kept));
     lazy.assert_level_keys_current();
+}
+
+/// A walk of every holder reads the holders index and the set of accounts whose positions a witness left out. It asks
+/// no account what a witness left out of it. The walk therefore touches only the holders it returns, at 2,000 accounts
+/// as at 1,000.
+#[test]
+fn a_walk_of_every_holder_asks_no_account_whether_a_witness_gave_it_in_part() {
+    let walk = |accounts: u32| {
+        let mut engine = Engine::new();
+        let position = Position { qty: Fixed::from_int(1), entry: Fixed::from_int(100) };
+        for index in 0..accounts {
+            let acct = engine.accounts.entry(numbered(index)).or_default();
+            // The first account of each tenth of the range holds a position, so ten holders are spread through the
+            // account order.
+            if index % (accounts / 10) == 0 {
+                acct.positions.insert(1, position);
+            }
+        }
+        engine.ensure_hot_indexes();
+        LEFT_READS.with(|reads| reads.set(0));
+        let (mut holders, mut after) = (0, None);
+        while let Some(account) = engine.next_holder(&Site::All, after) {
+            (holders, after) = (holders + 1, Some(account));
+        }
+        (holders, LEFT_READS.with(Cell::get))
+    };
+    assert_eq!(walk(1_000), (10, 0), "the holders walked, and the accounts asked what a witness left out");
+    assert_eq!(walk(2_000), (10, 0));
+}
+
+/// A walk of every holder visits an account whose positions a witness left out, between two holders given whole,
+/// before and after the indexes are rebuilt. It never visits an account that only a builder's trial marked, whose map
+/// holds every entry.
+#[test]
+fn a_walk_of_every_holder_visits_an_account_whose_positions_a_witness_left_out() {
+    let (holder, left_out, trial, last) = (numbered(1), numbered(2), numbered(3), numbered(4));
+    let mut engine = Engine::new();
+    let position = Position { qty: Fixed::from_int(1), entry: Fixed::from_int(100) };
+    for account in [holder, last] {
+        engine.accounts.entry(account).or_default().positions.insert(1, position);
+    }
+    let left = |owner, count, probe| Left { owner, kind: EntryKind::Position, count, absent: BTreeSet::new(), probe };
+    engine.accounts.entry(left_out).or_default().positions.set_left(left(left_out, Some(1), None));
+    engine.accounts.entry(trial).or_default().positions.set_left(left(trial, Some(0), Some(Probe::default())));
+    for rebuilt in [false, true] {
+        if rebuilt {
+            engine.hot_indexes = None;
+        }
+        engine.ensure_hot_indexes();
+        assert_eq!(engine.next_holder(&Site::All, Some(holder)), Some(left_out), "rebuilt: {rebuilt}");
+        assert_eq!(engine.next_holder(&Site::All, Some(left_out)), Some(last), "rebuilt: {rebuilt}");
+    }
+}
+
+/// Returns the account whose address starts with `index`.
+fn numbered(index: u32) -> AccountId {
+    let mut id = [0; 20];
+    id[..4].copy_from_slice(&index.to_be_bytes());
+    AccountId(id)
 }

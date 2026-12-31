@@ -5,10 +5,15 @@
 //! transaction to land while the next send submits. A burst of challenges therefore lands in about the time one
 //! transaction takes, not in that time for each.
 //!
-//! Each send reads the endpoint's `pending` count in its turn. Its nonce is the first one from that count that no
-//! transaction of this process still waits on (`flying`). Two sends therefore never share a nonce, even while the count
-//! has not yet seen the transactions in flight. A transaction the chain drops leaves its nonce free, and the count then
-//! gives that nonce to the next send. A refused estimate takes no nonce.
+//! Each send reads the endpoint's `pending` count in its turn. Its nonce is the first one from the larger of that count
+//! and the queue's `floor` that no transaction of this process still waits on (`flying`). Two sends therefore never
+//! share a nonce, even while the count has not yet seen the transactions in flight. The floor is one more than the
+//! highest nonce whose transaction landed, whether it succeeded or reverted. It keeps a landed nonce from being given
+//! again when an endpoint's count lags behind what has landed. A transaction the chain drops leaves its nonce free, and
+//! the count then gives that nonce to the next send. A wait that is dropped, or that ends without a landing, leaves the
+//! floor as it was. After a wait that lasted the whole time a send waits, the floor falls to a fresh count if that is
+//! lower. A landing the chain has since undone, as a reorganisation does, then leaves no gap that the floor holds open.
+//! A refused estimate takes no nonce.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -17,9 +22,10 @@ use alloy::primitives::Address;
 use alloy::rpc::types::{Filter, Log};
 use anyhow::Context;
 use tokio::sync::Notify;
+use tokio::time::Instant;
 use tracing::debug;
 
-use crate::dispute::chain::{Due, Refusal, Sends, Submits};
+use crate::dispute::chain::{Due, RECEIPT_WAIT, Refusal, Sends, Submits};
 
 /// One account's sends for the games it plays side by side, submitted in deadline order and waited for together. The
 /// queue is shared state behind a lock, not a task of its own. Each send holds its turn across its own awaits, and
@@ -41,12 +47,17 @@ struct Queue {
     submitting: bool,
     /// The nonces of this process's transactions that still wait to land.
     flying: BTreeSet<u64>,
+    /// One more than the highest nonce of this process's transactions that landed, whether they succeeded or reverted.
+    floor: u64,
 }
 
 impl Queue {
-    /// Returns the first nonce from `from` that no transaction of this process waits on.
+    /// Returns the first nonce from `from`, or from the floor when that is higher, that no transaction of this process
+    /// waits on.
     fn free_from(&self, from: u64) -> u64 {
-        (from..).find(|nonce| !self.flying.contains(nonce)).expect("fewer transactions in flight than nonces")
+        (from.max(self.floor)..)
+            .find(|nonce| !self.flying.contains(nonce))
+            .expect("fewer transactions in flight than nonces")
     }
 }
 
@@ -115,7 +126,8 @@ struct Turn {
 }
 
 impl Turn {
-    /// Returns the first nonce from `counted` that no transaction in flight holds. `counted` is the endpoint's count.
+    /// Returns the first nonce from `counted` that no transaction in flight holds and that has not landed. `counted` is
+    /// the endpoint's count.
     fn nonce(&self, counted: u64) -> u64 {
         lock(&self.queue).free_from(counted)
     }
@@ -139,6 +151,24 @@ impl Drop for Turn {
 struct Flying {
     queue: Arc<Mutex<Queue>>,
     nonce: u64,
+}
+
+impl Flying {
+    /// Ends the wait. When the transaction landed, the floor moves past its nonce before the guard frees it, so no send
+    /// sees the nonce free and uncounted.
+    fn end(self, landed: bool) {
+        if landed {
+            let mut queue = lock(&self.queue);
+            queue.floor = queue.floor.max(self.nonce + 1);
+        }
+    }
+
+    /// Lowers the floor to `counted`, a count read after a long wait, when that is lower. The count has then caught up
+    /// with every transaction that is still on the chain, so a floor above it holds a gap open.
+    fn lower_floor(&self, counted: u64) {
+        let mut queue = lock(&self.queue);
+        queue.floor = queue.floor.min(counted);
+    }
 }
 
 impl Drop for Flying {
@@ -165,11 +195,22 @@ impl<S: Submits> Sends for DeadlineSends<S> {
             debug!(nonce, counted, due, %hash, "submitted a replay dispute transaction");
             (hash, turn.fly(nonce))
         };
+        let waited = Instant::now();
         let landed = self.sends.landed(hash).await.with_context(|| format!("waiting at nonce {}", flying.nonce));
-        if matches!(&landed, Err(e) if !e.chain().any(|cause| cause.is::<Refusal>())) {
+        // A revert is a landing. A wait that ended another way did not land, and its nonce is free again.
+        let did_land = match &landed {
+            Ok(_) => true,
+            Err(e) => e.chain().any(|cause| cause.is::<Refusal>()),
+        };
+        if !did_land {
             debug!(nonce = flying.nonce, %hash, "a replay dispute transaction did not land: its nonce is free again");
+            if waited.elapsed() >= RECEIPT_WAIT
+                && let Ok(counted) = self.sends.pending_nonce().await
+            {
+                flying.lower_floor(counted);
+            }
         }
-        drop(flying);
+        flying.end(did_land);
         landed
     }
 

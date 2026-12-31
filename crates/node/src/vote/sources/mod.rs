@@ -396,10 +396,13 @@ fn feed_of(conn: &VenueConnection) -> Option<Feed> {
 
 /// `text` as one path segment, with nothing that could change a request's path or query.
 /// Error cases:
-/// - it is empty or holds a character outside letters, digits, `-`, `_`, `.` and `:`
-fn segment(text: &str) -> anyhow::Result<&str> {
+/// - it holds a character outside letters, digits, `-`, `_`, `.` and `:`
+/// - it is empty or holds only dots. URL parsing resolves `.` and `..` as steps through the path, and an empty
+///   segment doubles a slash.
+pub(super) fn segment(text: &str) -> anyhow::Result<&str> {
     ensure!(
-        !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':')),
+        text.chars().any(|c| c != '.')
+            && text.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':')),
         "the symbol {text:?} is not one path segment"
     );
     Ok(text)

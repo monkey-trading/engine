@@ -1,0 +1,106 @@
+//! Times the replay dispute's moves against launch flow, for the security model's figures. A log of launch flow on the
+//! launch book is followed as a side follows its log (`dispute::states::Follower`), storing a state at each checkpoint.
+//! Then 16, 4 and 1 games of the newest checkpoint at once, each on a thread of its own, compute the first round's
+//! claims between commands. Each then computes an opening's claims inside the checkpoint's last command, from the
+//! newest state the round stored before it. Each game's time to the round's claims, and then to the opening's, is
+//! printed, with the states' sizes, the time one state takes to encode and the process's resident memory. Each set of
+//! games starts with a store that holds the parent checkpoint's state alone, as a trading server's holds it when a
+//! challenge arrives.
+//!
+//! `REPLAY_BENCH_DIR` holds the book's encoding and the log, written on the first run as `replay_bench` writes them and
+//! read on each; `RECOVERY_LAUNCH_SECS` (an hour) sets how much flow, and `RECOVERY_ACCOUNTS` the book. The bench's node
+//! writes a checkpoint every 1,000 commands, with no chain to wait for, where a trading server waits for each to be
+//! final. The games' checkpoint is the newest. Its parent is the newest state at least `DISPUTE_BENCH_INTERVAL` commands
+//! (100,000, about 20 minutes of launch flow) before it.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use crate::dispute::claims::LogClaims;
+use crate::dispute::play::top_points;
+use crate::dispute::states::{Follower, States};
+use crate::sequencer::recovery_scale::bench::write;
+use crate::sequencer::recovery_scale::{Base, env, rss_mib};
+use crate::tee::EnclaveKey;
+
+/// Returns the points of a round between commands from `lo` to `hi` commands, with its ends.
+fn round(lo: u64, hi: u64) -> Vec<u64> {
+    let mut points: Vec<u64> = (0..=16).map(|i| lo + (hi - lo) * i / 16).collect();
+    points.dedup();
+    points
+}
+
+/// Returns each game's time, slowest first.
+fn times(mut taken: Vec<Duration>) -> String {
+    taken.sort_by(|a, b| b.cmp(a));
+    taken.iter().map(|took| format!("{:.1}", took.as_secs_f64())).collect::<Vec<_>>().join(",")
+}
+
+#[test]
+#[ignore = "the replay dispute's moves on the launch book, for the security model's figures"]
+fn dispute_moves_at_launch_flow() {
+    let dir = std::path::PathBuf::from(std::env::var("REPLAY_BENCH_DIR").expect("REPLAY_BENCH_DIR"));
+    if !dir.join("base.json").exists() {
+        write(&dir, Arc::new(EnclaveKey::test_key()));
+    }
+    let base = Base { encoded: std::fs::read_to_string(dir.join("base.json")).expect("the book's encoding") };
+    let followed = Arc::new(States::default());
+    // The book stands before the log's first command, at the zero prefix, as a carried genesis does.
+    followed.store(0, &base.engine(), ([0; 32], [0; 32]), 0).expect("the book encodes");
+    let log = LogClaims::new(&dir.join("log"));
+    let started = Instant::now();
+    let mut follower = Follower::new(log.clone().with_states(followed.clone()), followed.clone());
+    let applied = follower.pass().expect("the follower follows the log");
+    // Its engine is no game's: the games' memory is measured without it.
+    drop(follower);
+    let (held, bytes) = followed.held();
+    let checkpoints: Vec<u64> = held.iter().copied().filter(|at| *at > 0).collect();
+    println!(
+        "BENCH follow commands={applied} s={:.1} states={} state_mb={:.1}",
+        started.elapsed().as_secs_f64(),
+        checkpoints.len(),
+        bytes as f64 / held.len() as f64 / 1e6
+    );
+    let child = *checkpoints.last().expect("the log holds a checkpoint");
+    let interval = env("DISPUTE_BENCH_INTERVAL", 100_000u64);
+    // The newest state an interval before, or the oldest the budget left where none is.
+    let parent = checkpoints.iter().rev().copied().find(|at| at + interval <= child).unwrap_or(checkpoints[0]);
+    println!("BENCH interval parent={parent} child={child} commands={}", child - parent);
+    let stored = followed.before(parent).expect("the parent's state");
+    let parent_engine = stored.engine().expect("the parent's state decodes");
+    drop(followed);
+    let positions = round(parent, child);
+    for games in [16, 4, 1] {
+        // A store holding the parent's state alone, as a trading server's holds it once a challenge arrives: no claims
+        // and no state before the command stored by another set.
+        let states = Arc::new(States::default());
+        let encoding = Instant::now();
+        states.store(parent, &parent_engine, (stored.prefix, stored.logged), 0).expect("the parent's state encodes");
+        let encoded = encoding.elapsed();
+        let log = log.clone().with_states(states);
+        let threads: Vec<_> = (0..games)
+            .map(|_| {
+                let (log, positions) = (log.clone(), positions.clone());
+                std::thread::spawn(move || {
+                    let started = Instant::now();
+                    log.command_claims(&positions).expect("the first round's claims");
+                    let between = started.elapsed();
+                    let opened = Instant::now();
+                    let (mut engine, _, disputed) = log.before(child - 1).expect("the engine before the last command");
+                    let mut copy = LogClaims::copy(&engine).expect("a copy of the engine");
+                    disputed.halt(&mut copy).expect("the command's HALT");
+                    disputed.claims(&mut engine, &top_points(1 << 32)).expect("the command's claims");
+                    (between, opened.elapsed())
+                })
+            })
+            .collect();
+        let (between, opening): (Vec<_>, Vec<_>) = threads.into_iter().map(|thread| thread.join().unwrap()).unzip();
+        println!(
+            "BENCH games={games} keep_s={:.2} between_s=[{}] opening_s=[{}] rss_mib={}",
+            encoded.as_secs_f64(),
+            times(between),
+            times(opening),
+            rss_mib()
+        );
+    }
+}

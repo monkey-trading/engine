@@ -124,6 +124,7 @@ pub fn classify_transients() -> Vec<(&'static str, TransientClass)> {
         horizon: _,
         restore_states: _,
         emission_weights: _,
+        markouts_left: _,
         trace_units: _,
         lodged_held: _,
         lodged_probes: _,
@@ -150,6 +151,8 @@ pub fn classify_transients() -> Vec<(&'static str, TransientClass)> {
         ("restore_states", Witnessed),
         // The weights a period close has weighed, which the continuation commits and the witness gives.
         ("emission_weights", Witnessed),
+        // The count of each account's pending markouts the witness leaves out, which its count leaf commits.
+        ("markouts_left", Witnessed),
         ("trace_units", Irrelevant),
         // The parts in the tree at the last root. A root without a tree builds the tree afresh.
         ("lodged_held", Irrelevant),
@@ -263,6 +266,8 @@ impl Engine {
             emission_weights: _,
             // The accounts a fill touched, which the continuation commits by their trees' roots.
             filled_accounts: _,
+            // What a witness left out of an account's markouts, which its count leaf commits.
+            markouts_left: _,
             // Irrelevant: only `apply` sets it.
             trace_units,
             // Irrelevant. With no tree, a root builds the tree afresh, and each unit attaches new flags to the parts.

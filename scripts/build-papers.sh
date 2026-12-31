@@ -96,29 +96,34 @@ if $update_lock || [[ ! -d "$cache" ]]; then
   rm -rf "$cache"
   fresh=true
 fi
-# Checks the files the build read against the lock. On a failure it explains what to do, and returns the check's exit
-# status: 1 for a file the lock lacks, and 2 for a file whose SHA-256 differs from the lock's.
+# Checks the files the build read against the lock, and sets `status` to the check's exit status:
+# - 1 for a file the lock lacks;
+# - 2 for a file whose SHA-256 differs from the lock's;
+# - 3 for a bundle with another digest, or a cache that holds no file.
 check() {
-  local status=0
+  status=0
   "$root/scripts/check-papers-bundle.sh" "$cache/bundles/data" "$bundle_digest" "$lock" || status=$?
-  if (( status == 1 )); then
-    echo "build-papers: after a package change, run scripts/build-papers.sh --update-lock," \
-      "and review the lock's diff" >&2
-  fi
-  return "$status"
 }
 
 build
 if $update_lock; then
   "$root/scripts/check-papers-bundle.sh" --write "$cache/bundles/data" "$bundle_digest" "$lock"
-elif ! check; then
-  if $fresh; then
+else
+  check
+  if (( status != 0 )) && ! $fresh; then
+    echo "build-papers: the cache may hold files from an earlier build, so it is emptied and the papers built again" >&2
+    rm -rf "$cache"
+    build
+    check
+  fi
+  if (( status != 0 )); then
+    # Only a file the lock lacks is one that a new lock can take in.
+    if (( status == 1 )); then
+      echo "build-papers: after a package change, run scripts/build-papers.sh --update-lock," \
+        "and review the lock's diff" >&2
+    fi
     exit 1
   fi
-  echo "build-papers: the cache may hold files from an earlier build, so it is emptied and the papers built again" >&2
-  rm -rf "$cache"
-  build
-  check || exit 1
 fi
 
 (cd "$out" && digest "${papers[@]/%/.pdf}" > SHA256SUMS)

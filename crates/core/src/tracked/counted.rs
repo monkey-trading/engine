@@ -22,6 +22,7 @@ impl<K: Ord + Serialize, V> TrackedMap<K, V> {
         K: Borrow<T>,
     {
         self.reads.record(ReadMode::Iteration, || key_of(group), usize::try_from(entries).unwrap_or(usize::MAX));
+        self.refuse_left_out_in(&range);
         self.map.range(range)
     }
 }

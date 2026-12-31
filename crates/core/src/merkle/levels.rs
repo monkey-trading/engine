@@ -81,6 +81,7 @@ impl Engine {
         }
         positions
             .iter()
+            .filter(|(_, market)| !self.holds_bets(*market))
             .map(|&(account, market)| {
                 let levels = self.accounts.get(&account).and_then(|acct| acct.levels.get(&market)).copied();
                 ((account, market), levels)

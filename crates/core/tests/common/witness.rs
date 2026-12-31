@@ -38,7 +38,6 @@ pub struct Proved {
 /// whole engine's claim; `each` sees every unit proved before the whole engine runs it. Panics naming the seq and unit
 /// of the first that does not reach it.
 pub fn prove_log(log: &[Sequenced], mut each: impl FnMut(&Unit<'_>)) -> Proved {
-    quiet_missing();
     let (mut lead, mut whole) = (Engine::new(), Engine::new());
     let mut proved = Proved::default();
     for sequenced in log {
@@ -155,4 +154,9 @@ pub fn quiet_missing() {
             }
         }));
     });
+}
+
+/// Returns `account`'s key as the engine's encoding writes it, which is also the key that a witness's header uses.
+pub fn address(account: engine_core::types::AccountId) -> String {
+    serde_json::to_value(account).unwrap().as_str().unwrap().to_owned()
 }

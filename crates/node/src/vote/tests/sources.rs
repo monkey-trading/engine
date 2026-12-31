@@ -78,6 +78,15 @@ pub(crate) fn public(base_url: &str) -> Option<PublicSource> {
     Some(PublicSource { base_url: base_url.to_owned() })
 }
 
+/// A symbol that is empty or holds only dots is rejected, since URL parsing would move the request to another path.
+#[test]
+fn a_symbol_of_dots_or_nothing_is_rejected() {
+    for symbol in ["", ".", "..", "..."] {
+        assert!(crate::vote::sources::segment(symbol).is_err(), "{symbol:?}");
+    }
+    assert!(crate::vote::sources::segment("BTC-USD").is_ok() && crate::vote::sources::segment("C:EURUSD").is_ok());
+}
+
 #[tokio::test]
 async fn coinbase_trades_split_a_full_page_until_every_trade_in_the_window_is_read() {
     // Prices rise with time, so a page of only the newest trades would miss the window's lowest price.
@@ -206,8 +215,10 @@ async fn massive(quotes: BTreeMap<String, Vec<Value>>, bars: Value) -> String {
     serve(app).await
 }
 
-fn massive_sources(url: &str) -> Sources {
-    let dir = scratch_dir("vote-massive-key");
+/// Returns the sources reading Massive at `url`, its key written in the scratch directory `name`. Each test names its
+/// own, since tests run at once and a scratch directory is removed when it is created again.
+fn massive_sources(url: &str, name: &str) -> Sources {
+    let dir = scratch_dir(name);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("key"), "massive-key\n").unwrap();
     let massive = MassiveSource { base_url: url.to_owned(), api_key_file: dir.join("key") };
@@ -226,7 +237,7 @@ async fn massive_reads_quote_mids_of_each_feed_and_falls_back_to_its_bars() {
     let futures = vec![json!({"bid_price": 5000.25, "ask_price": 5000.75, "timestamp": ns(TS)})];
     let quotes = BTreeMap::from([("C:EUR-USD".to_owned(), forex), ("ESZ6".to_owned(), futures)]);
     let bars = json!({"AAPL": [{"t": WINDOW.from - WINDOW.from.rem_euclid(60_000), "o": 250.1, "h": 250.5, "l": 249.9, "c": 250.25}]});
-    let sources = massive_sources(&massive(quotes, bars).await);
+    let sources = massive_sources(&massive(quotes, bars).await, "vote-massive-key");
     let eur = product(Venue::Massive, "EUR-USD", Feed::Forex);
     // An empty side and a crossed book are no mid; the rest's mids are 1.0842 and 1.0846, across two pages.
     assert_eq!(sources.reference(&eur, WINDOW).await.unwrap(), reference(Kind::Quotes, "1.0842", "1.0846", 2));
@@ -300,7 +311,7 @@ async fn a_massive_window_quoted_only_crossed_gives_no_reference_and_its_bars_ar
     ]);
     let bar = |low: f64, high: f64| json!([{"t": WINDOW.from - WINDOW.from.rem_euclid(60_000), "l": low, "h": high}]);
     let bars = json!({"C:GBPUSD": bar(1.26, 1.27), "C:AUDUSD": bar(0.65, 0.66)});
-    let sources = massive_sources(&massive(quotes, bars).await);
+    let sources = massive_sources(&massive(quotes, bars).await, "vote-massive-crossed");
     let gbp = product(Venue::Massive, "GBP-USD", Feed::Forex);
     assert_eq!(sources.reference(&gbp, WINDOW).await.unwrap(), None, "every quote crossed, across two pages");
     // A quote with a side empty is not crossed: with no mid, the bars are read as before.

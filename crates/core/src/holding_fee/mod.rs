@@ -443,7 +443,7 @@ fn ceil_div(num: i128, den: i128) -> i128 {
 /// `after` units at `now`, the units held lending at most `last_hold` of age, moves it.
 pub(crate) fn move_open_time(
     version: ProtocolVersion,
-    opened_at: &mut BTreeMap<MarketId, Millis>,
+    opened_at: &mut crate::account::Held<MarketId, Millis>,
     market: MarketId,
     (held, after): (Fixed, Fixed),
     (now, last_hold): (Millis, Millis),

@@ -28,7 +28,7 @@ const LOG_WINDOW: u64 = 10_000;
 const GAS_MARGIN_DIVISOR: u64 = 4;
 /// A sent transaction is waited for six minutes. A congested chain can take a few minutes to land one, and six minutes
 /// is still well inside a move's 30 minutes.
-const RECEIPT_WAIT: Duration = Duration::from_secs(360);
+pub(crate) const RECEIPT_WAIT: Duration = Duration::from_secs(360);
 /// How often a sent transaction's receipt is asked for. Asking twice a second sees a move that lands within a block or
 /// two.
 const RECEIPT_POLL: Duration = Duration::from_millis(500);
@@ -551,3 +551,6 @@ mod tests {
         assert!(error.contains("<redacted>") && !error.contains("FAKE"), "{error}");
     }
 }
+
+#[cfg(test)]
+mod unknown_answers;

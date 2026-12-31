@@ -107,14 +107,11 @@ impl WatchReader<VaultRpc> {
 }
 
 impl<R: VaultReader + Send + Sync> WatchReader<R> {
-    /// The vault and log heads at the latest block a strict majority agrees on. The latest root is the store's record
-    /// at the latest seq, which never changes once posted, so two reads that straddle a new block, as a node answering
-    /// its newest block from its live state gives, cannot pair one checkpoint's seq with another's root; a seq whose
-    /// record the second read does not hold yet shows no latest checkpoint.
+    /// Admits the providers that serve the vault's chain, as `observe` does first, for a reader that reads contracts
+    /// with no observation of its own.
     /// Error cases:
-    /// - the providers serve another chain or hold no vault, or have no quorum on the block, the head or a
-    ///   call
-    pub(crate) async fn observe(&self) -> anyhow::Result<Observed> {
+    /// - the providers serve another chain or hold no vault, or have no quorum on their identity
+    pub(crate) async fn admit(&self) -> anyhow::Result<()> {
         let identity = self.quorum.identity().await?;
         ensure!(
             identity.chain_id == self.chain_id,
@@ -123,6 +120,18 @@ impl<R: VaultReader + Send + Sync> WatchReader<R> {
             self.chain_id
         );
         ensure!(identity.token.is_some(), "no vault answers on the custody quorum's chain");
+        Ok(())
+    }
+
+    /// The vault and log heads at the latest block a strict majority agrees on. The latest root is the store's record
+    /// at the latest seq, which never changes once posted, so two reads that straddle a new block, as a node answering
+    /// its newest block from its live state gives, cannot pair one checkpoint's seq with another's root; a seq whose
+    /// record the second read does not hold yet shows no latest checkpoint.
+    /// Error cases:
+    /// - the providers serve another chain or hold no vault, or have no quorum on the block, the head or a
+    ///   call
+    pub(crate) async fn observe(&self) -> anyhow::Result<Observed> {
+        self.admit().await?;
         let (posted, at) = self.quorum.posted_head(self.log_heads).await?;
         let block = QuorumBlock::at(&self.quorum, at).await?;
         let signer = call(&block, "watch_signer", self.vault, checkpointSignerCall {}).await?;

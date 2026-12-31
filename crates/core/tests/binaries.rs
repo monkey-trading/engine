@@ -97,3 +97,5 @@ mod settlement;
 mod split;
 #[path = "binaries/trading.rs"]
 mod trading;
+#[path = "binaries/witnessed.rs"]
+mod witnessed;

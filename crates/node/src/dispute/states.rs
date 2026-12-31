@@ -1,0 +1,320 @@
+//! Stores the engine states a replay dispute's replays start from, shared by every game a side plays.
+//!
+//! A follower replays the side's log as it grows, and stores the engine's state at each checkpoint it passes. A game's
+//! range runs from its checkpoint's parent. A move therefore replays at most the commands between two checkpoints, not
+//! those since a daily snapshot. A replay between commands also stores the state at the start of its round's range, and
+//! a spare at each point inside it that stands far enough before the next. The game's next round starts at one of those
+//! points, so it replays only its own range. A replay to the command a game narrowed to stores the state before that
+//! command. Every round inside the command starts from it, and replays no command at all.
+//!
+//! Each state is the engine's encoding, compressed with zstd. The states together take at most `STATES_BYTES`. Past
+//! that, the state stored or read longest ago goes first. Spare states are treated the same as any other state. The
+//! follower's states of old checkpoints therefore go before a running game's spares. A game reads its states every
+//! round, so a state a game plays from stays stored.
+//!
+//! The store also holds the claims each replay between commands computed, by the positions asked for. Games of one
+//! checkpoint ask for the same positions in their first round, and again in every round where their opponents claim
+//! alike. They compute those claims once, and a game asking while another computes waits for them. Games that narrow to
+//! one command replay to it once too. The first stores the state before it, and the others start from that state.
+//!
+//! Games replay on blocking threads, and a game waits for the replay another game runs to the same claims or command.
+//! The store is therefore shared behind locks, not owned by one task. At most `REPLAYS_AT_ONCE` replays run at once,
+//! each holding an engine. Many games at once therefore take a bounded share of the server's cores and memory. A game
+//! also holds up to two engines while it computes the claims inside its command, the one its replay returns and a copy
+//! of it, which the security model states.
+//!
+//! The states come from the host's files: the log and the daily snapshots. Each round's check that the copy stands at
+//! the claim the game agrees bounds what a wrong state can do. A round whose check fails makes the store forget the
+//! claims and the state it used. A base whose replay cannot apply the log's next command is false too: the store
+//! refuses it, and the replay starts again from an older base.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::io::{BufReader, BufWriter};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::time::Duration;
+
+use anyhow::Context;
+use engine_core::Engine;
+
+use crate::dispute::claims::CommandClaim;
+
+/// The most bytes the states take together, compressed: 2 GiB. At 100,000 accounts a state takes about 11 MB, so this
+/// holds about 190 states, a small share of the server's memory. The bench measures a state's size
+/// (`sequencer::recovery_scale::dispute_bench`).
+pub(crate) const STATES_BYTES: usize = 2 * 1024 * 1024 * 1024;
+/// The zstd level of a state's encoding. Level 1 compresses a state in about the time its encoding takes.
+const LEVEL: i32 = 1;
+/// The most sets of claims held: 256, each a few kilobytes, far more than the 16 games that play at once ask for in a
+/// round. The set asked for first goes first.
+const CLAIM_SETS: usize = 256;
+/// The most commands whose replay is ordered: 256, far more than the 16 games that play at once narrow to. The lowest
+/// goes first.
+const ORDERED_COMMANDS: usize = 256;
+/// The most replays between commands and to a command that run at once. It is four, one for each game of a challenge.
+/// Each replay holds an engine and a core. The follower's replay and the claims a game computes inside its command do
+/// not count toward this limit. On a server with few cores, the replays and the sequencer can therefore compete for
+/// cores.
+pub(crate) const REPLAYS_AT_ONCE: usize = 4;
+/// How often a follower passes over its log. A pass reads the log's last segment again. A few seconds behind the log is
+/// far less than a checkpoint interval.
+pub(crate) const FOLLOW_EVERY: Duration = Duration::from_secs(5);
+
+/// The claims at a set of positions once a replay has computed them, with the position the replay started from. A game
+/// computing them holds the lock, so a game asking for the same positions meanwhile waits for them.
+pub(crate) type Claimed = Arc<Mutex<Option<(Vec<CommandClaim>, u64)>>>;
+
+/// The lock a replay to one command holds, so a second game asking meanwhile waits. The first replay to the command
+/// stores the state before it, and the lock holds the position that replay started from.
+pub(crate) type Ordered = Arc<Mutex<Option<u64>>>;
+
+/// The engine's state after a number of commands, and the command prefixes there.
+pub(crate) struct State {
+    /// The commands applied.
+    pub position: u64,
+    /// The prefix over the events the replay computed.
+    pub prefix: [u8; 32],
+    /// The prefix over the events the log's entries carry.
+    pub logged: [u8; 32],
+    encoded: Vec<u8>,
+    used: AtomicU64,
+}
+
+impl State {
+    /// Returns an engine at this state. Its indexes are rebuilt, as those of a daily snapshot's engine are.
+    /// Error cases:
+    /// - the encoding does not decode
+    pub(crate) fn engine(&self) -> anyhow::Result<Engine> {
+        let decoder = zstd::stream::read::Decoder::new(self.encoded.as_slice()).context("starting libzstd")?;
+        let mut engine: Engine =
+            serde_json::from_reader(BufReader::new(decoder)).context("decoding a replay dispute state")?;
+        engine.rebuild_resting();
+        engine.restore_indexes();
+        Ok(engine)
+    }
+}
+
+/// The states, by the commands applied.
+pub(crate) struct States {
+    stored: Mutex<Stored>,
+    budget: usize,
+    claimed: Mutex<ClaimSets>,
+    /// The commands games replay to, each with the lock the first game to ask holds while it replays.
+    commands: Mutex<BTreeMap<u64, Ordered>>,
+    /// The replays running, which a replay waits on while `REPLAYS_AT_ONCE` run.
+    replaying: Mutex<usize>,
+    freed: Condvar,
+    /// The positions of the bases a replay found false. A daily snapshot standing at one starts no replay.
+    refused: Mutex<BTreeSet<u64>>,
+}
+
+/// A replay's place among those running at once, given up when it drops.
+pub(crate) struct Replaying<'a>(&'a States);
+
+impl Drop for Replaying<'_> {
+    fn drop(&mut self) {
+        *self.0.replaying.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        self.0.freed.notify_one();
+    }
+}
+
+/// The sets of claims, by the positions asked for, and the order they were first asked for in.
+#[derive(Default)]
+struct ClaimSets {
+    by_positions: BTreeMap<Vec<u64>, Claimed>,
+    asked: VecDeque<Vec<u64>>,
+}
+
+#[derive(Default)]
+struct Stored {
+    /// The history the states belong to, which rises each time the store forgets them all. A replay that started in an
+    /// earlier history stores nothing.
+    generation: u64,
+    by_position: BTreeMap<u64, Arc<State>>,
+    bytes: usize,
+    /// A count that rises at every read, which orders the states by when they were last used.
+    clock: u64,
+}
+
+impl std::fmt::Debug for States {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (positions, bytes) = self.held();
+        f.debug_struct("States").field("positions", &positions).field("bytes", &bytes).finish()
+    }
+}
+
+impl Default for States {
+    fn default() -> Self {
+        Self::new(STATES_BYTES)
+    }
+}
+
+impl States {
+    /// Returns an empty store that holds at most `budget` bytes of states.
+    pub(crate) fn new(budget: usize) -> Self {
+        Self {
+            stored: Mutex::default(),
+            budget,
+            claimed: Mutex::default(),
+            commands: Mutex::default(),
+            replaying: Mutex::default(),
+            freed: Condvar::new(),
+            refused: Mutex::default(),
+        }
+    }
+
+    /// Waits until fewer than `REPLAYS_AT_ONCE` replays run, then returns this one's place among them.
+    pub(crate) fn replaying(&self) -> Replaying<'_> {
+        let mut running = self.replaying.lock().unwrap_or_else(PoisonError::into_inner);
+        while *running >= REPLAYS_AT_ONCE {
+            running = self.freed.wait(running).unwrap_or_else(PoisonError::into_inner);
+        }
+        *running += 1;
+        Replaying(self)
+    }
+
+    /// Returns the lock a replay to the command at `seq` holds, so a second game asking meanwhile waits and then starts
+    /// from the state the first stored. Past `ORDERED_COMMANDS` commands, the lowest goes.
+    pub(crate) fn command(&self, seq: u64) -> Ordered {
+        let mut commands = self.commands.lock().unwrap_or_else(PoisonError::into_inner);
+        if !commands.contains_key(&seq) && commands.len() == ORDERED_COMMANDS {
+            commands.pop_first();
+        }
+        commands.entry(seq).or_default().clone()
+    }
+
+    /// Returns the slot of the claims at `positions`, empty until a replay fills it. Past `CLAIM_SETS`, the set asked
+    /// for first goes.
+    pub(crate) fn claims_at(&self, positions: &[u64]) -> Claimed {
+        let mut claimed = self.claimed.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(slot) = claimed.by_positions.get(positions) {
+            return slot.clone();
+        }
+        if claimed.asked.len() == CLAIM_SETS
+            && let Some(first) = claimed.asked.pop_front()
+        {
+            claimed.by_positions.remove(&first);
+        }
+        let slot = Claimed::default();
+        claimed.by_positions.insert(positions.to_vec(), slot.clone());
+        claimed.asked.push_back(positions.to_vec());
+        slot
+    }
+
+    /// Returns the newest state at or before `position`, and counts it as used.
+    pub(crate) fn before(&self, position: u64) -> Option<Arc<State>> {
+        let mut held = self.stored.lock().unwrap_or_else(PoisonError::into_inner);
+        held.clock += 1;
+        let clock = held.clock;
+        let state = held.by_position.range(..=position).next_back().map(|(_, state)| state.clone())?;
+        state.used.store(clock, Ordering::Relaxed);
+        Some(state)
+    }
+
+    /// Stores `engine`'s state after `position` commands, with the prefixes there, under the history `generation` the
+    /// replay read before it started. It stores nothing where a state is stored at that position, where the store has
+    /// forgotten that history, or where the state alone is larger than the budget. Past the budget, the states used
+    /// longest ago go, never the one just stored. Each state counts the memory its encoding holds.
+    /// Error cases:
+    /// - the engine does not encode
+    pub(crate) fn store(
+        &self,
+        position: u64,
+        engine: &Engine,
+        (prefix, logged): ([u8; 32], [u8; 32]),
+        generation: u64,
+    ) -> anyhow::Result<()> {
+        let present = |held: &Stored| held.generation != generation || held.by_position.contains_key(&position);
+        if present(&self.stored.lock().unwrap_or_else(PoisonError::into_inner)) {
+            return Ok(());
+        }
+        let encoder = zstd::stream::write::Encoder::new(Vec::new(), LEVEL).context("starting libzstd")?;
+        let mut writer = BufWriter::new(encoder);
+        serde_json::to_writer(&mut writer, engine).context("encoding a replay dispute state")?;
+        let encoder =
+            writer.into_inner().map_err(|e| anyhow::anyhow!("flushing a replay dispute state: {}", e.error()))?;
+        let mut encoded = encoder.finish().context("finishing a replay dispute state")?;
+        encoded.shrink_to_fit();
+        // A state larger than the whole budget is not stored: replays start from an earlier one.
+        if encoded.capacity() > self.budget {
+            return Ok(());
+        }
+        let mut held = self.stored.lock().unwrap_or_else(PoisonError::into_inner);
+        // Another replay may have stored this position while this one encoded, or the store forgot the history.
+        if present(&held) {
+            return Ok(());
+        }
+        held.clock += 1;
+        let state = State { position, prefix, logged, used: AtomicU64::new(held.clock), encoded };
+        held.bytes += state.encoded.capacity();
+        held.by_position.insert(position, Arc::new(state));
+        while held.bytes > self.budget {
+            let oldest = held
+                .by_position
+                .iter()
+                .filter(|(at, _)| **at != position)
+                .min_by_key(|(_, state)| state.used.load(Ordering::Relaxed))
+                .map(|(at, _)| *at);
+            let Some(oldest) = oldest else { break };
+            let gone = held.by_position.remove(&oldest).expect("a stored state");
+            held.bytes -= gone.encoded.capacity();
+        }
+        Ok(())
+    }
+
+    /// Forgets the claims at `positions`, which a round's check proved wrong.
+    pub(crate) fn forget_claims(&self, positions: &[u64]) {
+        let mut claimed = self.claimed.lock().unwrap_or_else(PoisonError::into_inner);
+        claimed.by_positions.remove(positions);
+        claimed.asked.retain(|asked| asked != positions);
+    }
+
+    /// Forgets the state at `position`, which a round's check proved wrong.
+    pub(crate) fn forget(&self, position: u64) {
+        let mut held = self.stored.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(gone) = held.by_position.remove(&position) {
+            held.bytes -= gone.encoded.capacity();
+        }
+    }
+
+    /// Refuses the base after `position` commands, which a replay found false: forgets the state stored there, and
+    /// refuses a daily snapshot there for every later replay. The refusal outlives `clear`: a snapshot refused wrongly
+    /// costs a replay no more than a start from an older base.
+    pub(crate) fn refuse(&self, position: u64) {
+        self.refused.lock().unwrap_or_else(PoisonError::into_inner).insert(position);
+        self.forget(position);
+    }
+
+    /// Whether a replay found the base after `position` commands false.
+    pub(crate) fn refused(&self, position: u64) -> bool {
+        self.refused.lock().unwrap_or_else(PoisonError::into_inner).contains(&position)
+    }
+
+    /// Returns the history the states belong to now. A replay reads it before it starts, and stores its states under
+    /// it.
+    pub(crate) fn generation(&self) -> u64 {
+        self.stored.lock().unwrap_or_else(PoisonError::into_inner).generation
+    }
+
+    /// Forgets every state, every set of claims and every ordered command's start, as after the log the states came from
+    /// was cut back or replaced.
+    pub(crate) fn clear(&self) {
+        let mut held = self.stored.lock().unwrap_or_else(PoisonError::into_inner);
+        *held = Stored { generation: held.generation + 1, ..Stored::default() };
+        drop(held);
+        *self.claimed.lock().unwrap_or_else(PoisonError::into_inner) = ClaimSets::default();
+        self.commands.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    }
+
+    /// Returns the positions stored and the bytes they take.
+    pub(crate) fn held(&self) -> (Vec<u64>, usize) {
+        let held = self.stored.lock().unwrap_or_else(PoisonError::into_inner);
+        (held.by_position.keys().copied().collect(), held.bytes)
+    }
+}
+
+mod follow;
+pub(crate) use follow::{Follower, Stopper};
+
+#[cfg(test)]
+mod tests;

@@ -228,11 +228,14 @@ impl Engine {
         let mut rebuilt = self.orders_by_market();
         let mut holders: BTreeMap<MarketId, std::collections::BTreeSet<AccountId>> = BTreeMap::new();
         for (account, held) in self.accounts.iter() {
-            for market in held.binaries.keys() {
+            for (market, _) in held.binaries.given() {
                 holders.entry(*market).or_default().insert(*account);
             }
         }
-        for (id, market) in self.markets.iter_mut() {
+        // Over the markets that a step's witness gives. Each market's index holds the orders that the witness gives,
+        // which may be only some of a market's orders. A read of a market's book therefore ends the step while any
+        // account's orders are left out (`HotIndexes::refuse_orders_left_out`).
+        for (id, market) in self.markets.given_mut() {
             market.resting = rebuilt.remove(id).unwrap_or_default();
             market.binary_holders = holders.remove(id).unwrap_or_default();
         }
@@ -252,7 +255,8 @@ impl Engine {
     fn orders_by_market(&self) -> BTreeMap<MarketId, BTreeMap<OrderId, AccountId>> {
         let mut by_market: BTreeMap<MarketId, BTreeMap<OrderId, AccountId>> = BTreeMap::new();
         for (account, held) in self.accounts.iter() {
-            for (order_id, order) in &held.orders {
+            // Over the orders a step's witness gives (`account::Held`).
+            for (order_id, order) in held.orders.given() {
                 by_market.entry(order.market).or_default().insert(*order_id, *account);
             }
         }

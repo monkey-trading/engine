@@ -14,11 +14,9 @@ use alloy_primitives::B256;
 
 use crate::Fixed;
 use crate::account::Position;
-use crate::binary::BINARY_ID_BASE;
 use crate::engine::Engine;
 use crate::merkle::tree::LeafUpdate;
 use crate::merkle::{json_hash, keccak};
-use crate::notes::NOTES_MARKET;
 use crate::types::{AccountId, MarketId};
 
 const BINARY_HOLDING: u8 = 43;
@@ -44,7 +42,7 @@ impl Engine {
     pub(super) fn binary_leaves(&self, positions: &BTreeSet<(AccountId, MarketId)>) -> Vec<LeafUpdate> {
         positions
             .iter()
-            .filter(|&&(_, market)| (BINARY_ID_BASE..NOTES_MARKET).contains(&market))
+            .filter(|&&(_, market)| self.holds_bets(market))
             .map(|&(account, market)| {
                 let holding = self.binary_holding(account, market).map(|holding| json_hash(&holding));
                 LeafUpdate::hashed(binary_holding_key(account, market), holding)
