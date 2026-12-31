@@ -1593,10 +1593,13 @@ The replay dispute game settles a challenge of a checkpoint whose state root the
 instructions do not produce. The challenger and each defender narrow the instructions down to one
 step of one instruction. A zero-knowledge proof of that step then decides the game.
 
-Two contracts make up the game. `ReplayDispute` takes the challenges and the moves, and
-`ReplayDisputeExtension` runs its rarer calls. `ReplayDispute` deploys two more contracts itself.
-`ReplayInit` computes where a disputed instruction's steps start, and `ReplayProofs` opens and
-decides the verification sessions of the proofs.
+Three contracts make up the game. `ReplayDispute` takes the challenges and the moves, and
+`ReplayDisputeExtension` runs its rarer calls. `ReplayDisputeTakeOver` hands a reserved defence on
+to another defender, and runs each call that the extension does not know.
+
+`ReplayDispute` deploys two more contracts itself. `ReplayInit` computes where a disputed
+instruction's steps start, and `ReplayProofs` opens and decides the verification sessions of the
+proofs.
 
 **The game is deployed unnamed.** The vault does not name it among its dispute contracts, so the
 game can take no bond, hold no checkpoint and strike nothing.
@@ -1606,7 +1609,7 @@ games.
 **Changes the live system.** The owner must approve each deployment. The proposed constructor
 values are in `[replay_dispute]` of [production-deployment.toml](production-deployment.toml).
 
-Neither contract has an owner. These are fixed at deployment:
+None of the three contracts has an owner. These are fixed at deployment:
 
 - the vault, the bond escrow and the availability contract;
 - the state root of an empty engine, from which a log's first checkpoint is disputed;
@@ -1623,7 +1626,7 @@ bond is 25,000 USDC at launch, and at most 200,000 USDC. The reserved defence po
 Run the commands from `contracts/` in a checkout of the release's commit. `<deployer>` is the
 keystore name of the account that deploys the launch contracts.
 
-Deploy the extension first. Its arguments are, in order:
+Deploy the take-over extension first. Its arguments are, in order:
 
 1. `$VAULT`, `$BOND_ESCROW` and `$AVAILABILITY`;
 2. `genesis_root`, the state root of an empty engine;
@@ -1631,17 +1634,25 @@ Deploy the extension first. Its arguments are, in order:
 4. `max_list_weight`.
 
 ```shell
-forge create src/ReplayDisputeExtension.sol:ReplayDisputeExtension --rpc-url $RPC --account <deployer> --broadcast --constructor-args $VAULT $BOND_ESCROW $AVAILABILITY 0x3015cc2d99d74b48829b4113878a737afc27da09f8f68c134672bd184b3ae31a "[1800,21600,3600]" 150
+forge create src/ReplayDisputeTakeOver.sol:ReplayDisputeTakeOver --rpc-url $RPC --account <deployer> --broadcast --constructor-args $VAULT $BOND_ESCROW $AVAILABILITY 0x3015cc2d99d74b48829b4113878a737afc27da09f8f68c134672bd184b3ae31a "[1800,21600,3600]" 150
+```
+
+Set `REPLAY_TAKE_OVER` to the address that the command prints. Then deploy the extension. It takes
+the take-over extension's arguments, with `$REPLAY_TAKE_OVER` after `$AVAILABILITY`:
+
+```shell
+forge create src/ReplayDisputeExtension.sol:ReplayDisputeExtension --rpc-url $RPC --account <deployer> --broadcast --constructor-args $VAULT $BOND_ESCROW $AVAILABILITY $REPLAY_TAKE_OVER 0x3015cc2d99d74b48829b4113878a737afc27da09f8f68c134672bd184b3ae31a "[1800,21600,3600]" 150
 ```
 
 Set `REPLAY_EXTENSION` to the address that the command prints. Then deploy the game. It takes the
-extension's arguments, with `$REPLAY_EXTENSION` after `$AVAILABILITY`, and `horizon_levels` last:
+take-over extension's arguments, with `$REPLAY_EXTENSION` after `$AVAILABILITY`, and
+`horizon_levels` last:
 
 ```shell
 forge create src/ReplayDispute.sol:ReplayDispute --rpc-url $RPC --account <deployer> --broadcast --constructor-args $VAULT $BOND_ESCROW $AVAILABILITY $REPLAY_EXTENSION 0x3015cc2d99d74b48829b4113878a737afc27da09f8f68c134672bd184b3ae31a "[1800,21600,3600]" 150 8
 ```
 
-Either constructor reverts in these cases:
+Each constructor reverts in these cases:
 
 - `InvalidTerms`, for a move time or a session time under 60 seconds or over 86,400 (1 day);
 - `InvalidTerms` too, for a proof window under 60 seconds or over 604,800 (7 days), or a list
@@ -1650,7 +1661,8 @@ Either constructor reverts in these cases:
   names another token;
 - `WrongVault` too, when the vault's checkpoint store names no holds.
 
-The game's constructor also reverts in these cases:
+The extension's constructor also reverts with `WrongExtension`, for a take-over extension deployed
+with other arguments than the extension's. The game's constructor also reverts in these cases:
 
 - `InvalidHorizon`, for a horizon of 0 or over 15;
 - `WrongExtension`, for an extension deployed with other arguments than the game's.
@@ -1659,6 +1671,7 @@ Set `REPLAY_DISPUTE` to the address that the command prints, and check it:
 
 ```shell
 cast call $REPLAY_DISPUTE 'extension()(address)' --rpc-url $RPC
+cast call $REPLAY_DISPUTE 'takeOverExtension()(address)' --rpc-url $RPC
 cast call $REPLAY_DISPUTE 'escrow()(address)' --rpc-url $RPC
 cast call $REPLAY_DISPUTE 'availability()(address)' --rpc-url $RPC
 cast call $REPLAY_DISPUTE 'genesisRoot()(bytes32)' --rpc-url $RPC
@@ -1671,20 +1684,21 @@ cast call $REPLAY_DISPUTE 'bondBurnBps()(uint16)' --rpc-url $RPC
 cast call $VAULT 'isDisputeContract(address)(bool)' $REPLAY_DISPUTE --rpc-url $RPC
 ```
 
-The commands print `$REPLAY_EXTENSION`, `$BOND_ESCROW` and `$AVAILABILITY`. They then print the
-genesis root, the three times, the list weight, the horizon and the share of
+The commands print `$REPLAY_EXTENSION`, `$REPLAY_TAKE_OVER`, `$BOND_ESCROW` and `$AVAILABILITY`.
+They then print the genesis root, the three times, the list weight, the horizon and the share of
 [production-deployment.toml](production-deployment.toml), then `false`.
 
-**If the game prints another availability contract than `$AVAILABILITY`, deploy the extension and
-the game again over `$AVAILABILITY`.** The game copies its share from the availability contract that
-it names, so a game deployed again over `$AVAILABILITY` prints that contract's share.
+**If the game prints another availability contract than `$AVAILABILITY`, deploy the take-over
+extension, the extension and the game again over `$AVAILABILITY`.** The game copies its share
+from the availability contract that it names, so a game deployed again over `$AVAILABILITY` prints
+that contract's share.
 
 **If the game prints `$AVAILABILITY` and another share, act as
 [Deploy the holds and availability challenges](#deploy-the-holds-and-availability-challenges) says
 for an availability contract with another share.** A game deployed again would copy the same share.
 
-**If anything else differs, deploy the extension and the game again.** Nothing refers to either
-until the timelock names the game.
+**If anything else differs, deploy the take-over extension, the extension and the game again.**
+Nothing refers to any of them until the timelock names the game.
 
 ## Name the replay dispute game
 
@@ -1740,6 +1754,11 @@ trading server and the watcher read the game's terms and find no challenge.
    challenger asks for an instruction that the defence opened with, the trading server's
    `[availability]` section publishes it.
 
+   If the member whose relayer holds the defence stops, the defence's moves go unmade. A move may
+   then wait half a move's time, 15 minutes at launch. The trading server that holds the key then
+   computes the move and takes the defence over. Its key signs the hand-over to its own relayer, and
+   it plays the defence from then on.
+
    The trading server stops if the game asks for instructions on another Availability contract than
    the one `[availability] contract` names.
 
@@ -1752,11 +1771,12 @@ trading server and the watcher read the game's terms and find no challenge.
    - **Other senders.** The relayer must differ from the checkpoint, log-head, seed relay and
      availability relayers, and from the liveness caller. A configuration that reuses one of them
      does not load, nor does one without `[checkpoints]`, `[log_heads]` and `[availability]`.
-   - **Failures.** The trading server pages `replay_defence_failed` when it cannot open the reserved
-     defence. It pages `replay_move_failed` when a move fails: the chain refuses it twice in a row,
-     it cannot be computed for a quarter of a move's time, or its time passes. It pages
-     `replay_defence_lost` once for each game that ends against its defence. A start also pages it
-     for a game that ended while the trading server was down, within a week of its challenge.
+   - **Failures.** The trading server pages `replay_defence_failed` when it cannot open or take
+     over the reserved defence. It pages `replay_move_failed` when a move fails: the chain refuses
+     it twice in a row, it cannot be computed for a quarter of a move's time, or its time passes.
+   - **Losses.** It pages `replay_defence_lost` once for each game that ends against its defence.
+     A start also pages it for a game that ended while the trading server was down, within a week
+     of its challenge.
    - **Payment.** A reserved defence that wins is paid the challenger's forfeited bond, less the
      escrow's inconclusive share, which goes to the vault as house capital. It posted no bond, so
      the game owes it nothing back. The bond escrow credits the payment to the relayer, and anyone
@@ -1764,6 +1784,10 @@ trading server and the watcher read the game's terms and find no challenge.
 
    The trading server raises `replay_challenged` for each open challenge of its checkpoints while
    it holds the turn.
+
+   The key moves with each turn, so the member that a checkpoint identifies may no longer hold it.
+   That member can defend its checkpoint by hand, as
+   [Take over a reserved defence by hand](#take-over-a-reserved-defence-by-hand) describes.
 
 2. Add `[dispute]` to the configuration of the operator's watcher, `engine watch`, so that it
    challenges a false checkpoint itself. [Replay disputes](watcher.md#replay-disputes) says what the
@@ -1852,6 +1876,94 @@ trading server and the watcher read the game's terms and find no challenge.
 
 **How to tell it is resolved.** The vault names the game, and the game's proofs contract names the
 step verifier and the record. The trading server and the watcher run with their sections.
+
+## Take over a reserved defence by hand
+
+Use this when a challenge of a checkpoint from your member's turn has a reserved defence that no one
+plays, and your member no longer holds the signing key. The member that holds the key may have
+stopped, or may not defend the checkpoint. A strike would then slash your member's self-bond.
+
+Your trading server pages nothing in this case. Watch the game's challenges of your turn's
+checkpoints while they are in their challenge window. The holder's trading server pages
+`replay_defence_failed` or `replay_move_failed`.
+
+Your member's admin key pair can then defend the checkpoint in one of two ways:
+
+- open the reserved defence while its slot is still empty, once half the first move's time has
+  passed;
+- take the defence over from a defender that has left a move unmade for half the move's time.
+
+The registry records the admin key pair only while your member is registered. Stay registered until
+the checkpoints of your last turn have left their challenge window.
+
+1. Read the challenge and its reserved game. The reserved defence of challenge `<id>` is game
+   `<id>` times four:
+
+   ```shell
+   CHALLENGE_TYPE='(address,uint64,uint8,uint8,uint8,bool,uint64,uint64,uint64,uint64,uint16,uint64,bytes32,bytes32,bytes32,uint256,(bytes32,bytes32),(bytes32,bytes32))'
+   GAME_TYPE='(address,uint8,uint8,bool,bool,bool,bool,bool,bool,bool,uint64,uint64,uint64,uint64,uint64,uint64,uint64,uint64,uint32,bytes32,(bytes32,bytes32),(bytes32,bytes32),(bytes32,bytes32),bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,uint256,uint256,address,uint256)'
+   cast call $REPLAY_DISPUTE "challengeOf(uint256)($CHALLENGE_TYPE)" <id> --rpc-url $RPC
+   cast call $REPLAY_DISPUTE "gameAt(uint256)($GAME_TYPE)" <game> --rpc-url $RPC
+   cast call $REPLAY_DISPUTE 'takenOverAt(uint256)(uint64)' <game> --rpc-url $RPC
+   ```
+
+   The first command prints the challenge as one tuple. Its third field is its status, `1` while it
+   is open, and its eighth is the time it opened, in Unix seconds. The second command prints the
+   game as one tuple:
+
+   - the first field is the defender, the zero address for an empty slot;
+   - the second is the stage: `1` for the claims between instructions, `2` for the opening, `3` for
+     the claims inside the instruction, `4` for the lists;
+   - the fourth is `true` while the challenger is to move;
+   - the ninth is `true` once the defender has posted its list;
+   - the thirteenth is the move's due time, in Unix seconds.
+
+   The third command prints the due time of the move in which the defence last changed hands, or
+   `0` if it never has.
+
+   Go on only in one of these two cases. The challenge's status must be `1` in both.
+
+   - **An empty slot.** The defender is the zero address, at least 15 minutes have passed since the
+     challenge opened, and fewer than 30. The third command's output then plays no part.
+   - **A stalled defender.** The defender owes the move: the stage is `1`, `2` or `3` with the fourth
+     field `false`, or the stage is `4` with the ninth field `false`. The fifth field is `false`, as
+     `true` means a publication has paused the game. The due time is less than 15 minutes away and
+     has not passed. The third command's output is not that due time, which would mean the move has
+     changed hands once already.
+
+2. Sign the hand-over offline with the member's admin key pair, as
+   [Operator candidates](operator-candidate.md) describes for a registration. Name the member's
+   relayer as the new defender:
+
+   ```shell
+   engine admin --config <member's config> --ledger --pq-key-file <admin ML-DSA-65 key file> \
+     sign-take-over --game <game> --last-hand-over <the third command's output> \
+     --from <the game's defender> --to <member's relayer>
+   ```
+
+   The command prints the digest, the admin key, both signatures and the game.
+
+3. Send the hand-over from any account you hold, signed as
+   [Tools on the administrative workstation](reference.md#tools-on-the-administrative-workstation)
+   describes:
+
+   ```shell
+   cast send $REPLAY_DISPUTE 'takeOver(uint256,address,bytes,bytes)' <game> <member's relayer> \
+     <signature> <pqSignature> --account <account> --rpc-url $RPC
+   ```
+
+   The transaction reverts in these cases:
+
+   - `NotStalled`, when the defender has not stalled yet, a publication has paused the game, the
+     move's due time has passed, or the move has already changed hands;
+   - `NotAuthorized`, when the pair is not your member's, as the registry records it;
+   - `DefencesClosed`, for an empty slot once the first move's time has passed;
+   - `WrongStage`, once the game has ended.
+
+**How to tell it is resolved.** Step 1's second command prints your member's relayer as the defender,
+in the tuple's first field.
+Your member's trading server then plays the defence from its log, as it plays any defence its
+relayer holds, and the next move lands before its due time.
 
 ## Move the registry to the first release
 

@@ -18,8 +18,9 @@ const MAX_HORIZON_LEVELS: u8 = 15;
 const MINUTE: u64 = 60;
 const HOUR: u64 = 3_600;
 
-/// `ReplayDisputeExtension`'s and `ReplayDispute`'s constructor values: the times in seconds, the most a side's list
-/// weighs, the rounds of 16 a command's micro-steps take and an empty engine's state root.
+/// `ReplayDisputeTakeOver`'s, `ReplayDisputeExtension`'s and `ReplayDispute`'s constructor values: the times in
+/// seconds, the most a side's list weighs, the rounds of 16 a command's micro-steps take and an empty engine's state
+/// root.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ReplayDispute {
@@ -87,12 +88,15 @@ fn the_runbooks_replay_dispute_deployment_carries_the_inputs() {
     let game = inputs().replay_dispute;
     let (root, times, weight, levels) = (game.genesis_root, game.times(), game.max_list_weight, game.horizon_levels);
     let terms = format!("{root} {times} {weight}");
-    let extension = format!("--constructor-args $VAULT $BOND_ESCROW $AVAILABILITY {terms}");
+    let take_over = format!("--constructor-args $VAULT $BOND_ESCROW $AVAILABILITY {terms}");
+    let extension = format!("--constructor-args $VAULT $BOND_ESCROW $AVAILABILITY $REPLAY_TAKE_OVER {terms}");
     let dispute = format!("--constructor-args $VAULT $BOND_ESCROW $AVAILABILITY $REPLAY_EXTENSION {terms} {levels}");
     let runbook = fs::read_to_string(RUNBOOK).unwrap();
-    for (contract, args) in
-        [("ReplayDisputeExtension.sol:ReplayDisputeExtension", extension), ("ReplayDispute.sol:ReplayDispute", dispute)]
-    {
+    for (contract, args) in [
+        ("ReplayDisputeTakeOver.sol:ReplayDisputeTakeOver", take_over),
+        ("ReplayDisputeExtension.sol:ReplayDisputeExtension", extension),
+        ("ReplayDispute.sol:ReplayDispute", dispute),
+    ] {
         let line = runbook.lines().find(|line| line.contains(contract)).expect("the runbook deploys the game");
         assert!(line.trim().ends_with(&args), "the runbook's {contract} deployment lacks `{args}`");
     }

@@ -221,8 +221,9 @@ account, deploy these in this order:
 9. `Availability` over the launch vault and the escrow, with the share;
 10. `PriceVote` over the launch vault and the escrow, with the share;
 11. `BondAppeal` over the launch vault and the price vote;
-12. `ReplayDisputeExtension` over the launch vault, the escrow and `Availability`;
-13. `ReplayDispute` over the same contracts and the extension.
+12. `ReplayDisputeTakeOver` over the launch vault, the escrow and `Availability`;
+13. `ReplayDisputeExtension` over the same contracts and the take-over extension;
+14. `ReplayDispute` over the same contracts and the extension.
 
 Plan the addresses with `cast compute-address`. Use the constructor values that these sections give:
 
@@ -234,8 +235,9 @@ Plan the addresses with `cast compute-address`. Use the constructor values that 
 - [Deploy the appeal contract](deploy-and-rollback.md#deploy-the-appeal-contract);
 - [Deploy the replay dispute game](deploy-and-rollback.md#deploy-the-replay-dispute-game).
 
-The replay dispute game and its extension come last, so the addresses planned before them hold.
-Nothing names either contract when it deploys, so neither needs a planned address.
+The replay dispute game and its two extensions come last, so the addresses planned before them
+hold. Nothing names any of the three contracts when it deploys, so none of them needs a planned
+address.
 
 The launch vault does not name the game among its dispute contracts. The game therefore takes no
 bond, holds no checkpoint and strikes nothing until the timelock names it. The same timelock batch

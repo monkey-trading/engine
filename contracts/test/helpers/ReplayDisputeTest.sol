@@ -9,6 +9,7 @@ import {StepStatement} from "../../src/IStepVerifier.sol";
 import {ReplayDispute} from "../../src/ReplayDispute.sol";
 import {ReplayDisputeExtension} from "../../src/ReplayDisputeExtension.sol";
 import {ReplayDisputeState} from "../../src/ReplayDisputeState.sol";
+import {ReplayDisputeTakeOver} from "../../src/ReplayDisputeTakeOver.sol";
 import {ReplayProofs} from "../../src/ReplayProofs.sol";
 import {Vault} from "../../src/Vault.sol";
 import {MockUSDC} from "../mocks/MockUSDC.sol";
@@ -53,6 +54,8 @@ abstract contract ReplayDisputeTest is AvailabilityTest {
 
     ReplayDispute internal game;
     ReplayDisputeExtension internal ext;
+    /// @dev The game, called as its take-over extension.
+    ReplayDisputeTakeOver internal taker;
     ReplayProofs internal proofs;
     StepVerifierStandIn internal verifier;
     ReleaseProgramsStandIn internal programs;
@@ -80,17 +83,18 @@ abstract contract ReplayDisputeTest is AvailabilityTest {
         address[] memory disputes = new address[](3);
         disputes[0] = vm.computeCreateAddress(address(this), nonce + 3);
         disputes[1] = disputer;
-        disputes[2] = vm.computeCreateAddress(address(this), nonce + 6);
+        disputes[2] = vm.computeCreateAddress(address(this), nonce + 7);
         vault = _vaultNaming(disputes, CheckpointHolds(vm.computeCreateAddress(address(this), nonce + 1)));
         holds = new CheckpointHolds(vault);
         escrow = new BondEscrow(usdc, address(vault), BOND, 25_000e6, REPLAY_BOND, FORFEIT_BPS, 8, 30 days);
         availability = new Availability(vault, escrow, DEADLINE, GAS_RATE, BOND_BURN_BPS);
         programs = new ReleaseProgramsStandIn();
         uint64[3] memory times = [MOVE, PROOF_WINDOW, SESSION];
-        ext = new ReplayDisputeExtension(vault, escrow, availability, GENESIS, times, WEIGHT);
+        taker = new ReplayDisputeTakeOver(vault, escrow, availability, GENESIS, times, WEIGHT);
+        ext = new ReplayDisputeExtension(vault, escrow, availability, taker, GENESIS, times, WEIGHT);
         game = new ReplayDispute(vault, escrow, availability, ext, GENESIS, times, WEIGHT, LEVELS);
         require(address(game) == disputes[2], "the game is named");
-        ext = ReplayDisputeExtension(address(game));
+        (ext, taker) = (ReplayDisputeExtension(address(game)), ReplayDisputeTakeOver(address(game)));
         proofs = game.proofs();
         verifier = new StepVerifierStandIn(vm.addr(PROVER_KEY), 1);
         _govern(address(proofs), abi.encodeCall(ReplayProofs.setVerifier, (verifier)));

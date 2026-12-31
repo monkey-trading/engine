@@ -35,6 +35,7 @@ pub(crate) use signer::AdminSigner;
 pub(crate) use signer::PqKey;
 mod secrets;
 mod staking;
+mod take_over;
 mod tls;
 mod worker_routing;
 use worker_routing::worker_routing;
@@ -115,6 +116,11 @@ pub async fn dispatch(args: AdminArgs, env: KeyEnv) -> anyhow::Result<()> {
             let cfg = NodeConfig::load(&args.config)?;
             let signer = args.keys.signer_as_itself(args.key_file.as_deref(), env).await?;
             registration::sign(&cfg, &signer, registration).await
+        }
+        AdminAction::SignTakeOver(take_over) => {
+            let cfg = NodeConfig::load(&args.config)?;
+            let signer = args.keys.signer_as_itself(args.key_file.as_deref(), env).await?;
+            take_over::sign(&cfg, &signer, take_over).await
         }
         AdminAction::PqKeygen { out } => pq_file::keygen(out, args.keys.passphrase_file(&env).as_deref()),
         _ => run(args, env).await.map(drop),

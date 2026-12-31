@@ -7,7 +7,7 @@ use clap::{ArgAction, Subcommand};
 use engine_core::emissions::TokenUnits;
 use engine_core::types::{AccountId, MarketId, Millis};
 
-use crate::admin::{admission, option_surface, registration, secrets};
+use crate::admin::{admission, option_surface, registration, secrets, take_over};
 
 /// The admin commands the operator may send.
 #[derive(Subcommand)]
@@ -255,4 +255,7 @@ pub enum AdminAction {
     /// registry the config names, offline, and print what `register` takes: the pair's ML-DSA-65 public key and both
     /// signatures over the digest naming the candidate, the pair and the key's next nonce.
     SignRegistration(registration::RegistrationArgs),
+    /// Sign offline, with both halves of an admin key pair, the hand-over of a reserved defence to a new defender, and
+    /// print what `takeOver` takes. The member a checkpoint identifies signs it to defend its own checkpoint.
+    SignTakeOver(take_over::TakeOverArgs),
 }

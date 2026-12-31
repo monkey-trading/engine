@@ -197,12 +197,12 @@ gas_rate = 64 # USDC base units per calldata byte, about $67 a MiB
 # watcher calibration (#1683) sets it.
 [input_proof]
 allowed_lag = 43200 # 12 hours
-# `ReplayDisputeExtension`'s and `ReplayDispute`'s constructors (deploy-and-rollback.md, "Deploy the replay dispute
-# game"), after the launch vault, the bond escrow and the availability contract, which both take first; the game alone
-# takes `horizon_levels`. Its challenges and open defences post `[bond_escrow]`'s replay bond; the reserved defence posts
-# none. The times are in seconds: each
-# move's time, from a minute to a day; the window in which a game's last step must be proven, from a minute to 7 days;
-# and a verification session's time, from a minute to a day. A side's list of what the disputed step reads weighs at
+# `ReplayDisputeTakeOver`'s, `ReplayDisputeExtension`'s and `ReplayDispute`'s constructors (deploy-and-rollback.md,
+# "Deploy the replay dispute game"), after the launch vault, the bond escrow and the availability contract, which all
+# three take first; the game alone takes `horizon_levels`. Its challenges and open defences post `[bond_escrow]`'s
+# replay bond; the reserved defence posts none. The times are in seconds: each move's time, from a minute to a day;
+# the window in which a game's last step must be proven, from a minute to 7 days; and a verification session's time,
+# from a minute to a day. A side's list of what the disputed step reads weighs at
 # most `max_list_weight`, at least 1. All are the owner's interim values (#1698). None can change once the game is
 # deployed, but for the horizon, which the vault's timelock may only raise. The game's address, the step verifier's and
 # the record of each release's guest program have no value here: the timelock's batch in "Name the replay dispute game"
