@@ -188,7 +188,9 @@ async fn watch(cfg: &WatchConfig) -> anyhow::Result<()> {
     }
 }
 
-/// The poll from which Warning `watch_store_cap_unread` pages while the store's interval cap is unread.
+/// The poll, the third, from which Warning `watch_store_cap_unread` pages while the store's interval cap is unread. A
+/// read that a provider takes a poll or two to answer pages nothing, as for the watcher's other reads that page after
+/// three polls.
 const CAP_UNREAD_POLLS: u32 = 3;
 
 /// How long the task reading the store's interval cap waits after a failed read before it reads again.

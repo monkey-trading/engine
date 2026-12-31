@@ -103,8 +103,8 @@ impl Dead {
     }
 
     /// Returns whether `work` is dead. It is dead when it was marked dead for itself, or is signed over a dead
-    /// checkpoint, which marks it dead too. Otherwise, at a dead checkpoint's seq and root, it is recorded as live there
-    /// (`revived`). It may be signed in a later epoch than the dead one, or over another parent.
+    /// checkpoint, which marks it dead too. Otherwise, at a dead checkpoint's seq and root, it is recorded as live
+    /// there (`revived`). It may be signed in a later epoch than the dead one, or over another parent.
     pub(crate) fn takes(&mut self, work: &Work) -> bool {
         let cp = &work.checkpoint;
         let (key, parent, epoch) = ((cp.seq, cp.root.clone()), parent_of(cp), epoch_of(cp));
@@ -128,10 +128,11 @@ impl Dead {
     /// Marks dead every checkpoint of `works` past `last` that no chain of them from `last` reaches. The vault can
     /// take none of them once `last` is final. `works` are taken in seq order.
     ///
-    /// A checkpoint over a dead parent, as `over_dead` judges it, is marked dead for its parent, whichever pass marked
-    /// that parent. Any other checkpoint off the chain is marked dead for itself. That includes one over a parent with a
-    /// live checkpoint recorded at its seq and root. A checkpoint the chain reaches stays alive unless it was marked dead
-    /// for itself, as its parent is on the chain.
+    /// `over_dead` says whether a checkpoint's parent is dead. A checkpoint off the chain over a dead parent is marked
+    /// dead for its parent, whichever pass marked that parent. Any other checkpoint off the chain is marked dead for
+    /// itself. That includes a checkpoint whose parent's seq and root have a live checkpoint recorded in the
+    /// checkpoint's epoch or an earlier one. A checkpoint whose parent is on the chain stays alive, unless it was
+    /// marked dead for itself.
     pub(crate) fn off_chain(&mut self, last: &Checkpoint, works: &[Work]) {
         let mut sorted: Vec<&Work> = works.iter().filter(|work| work.checkpoint.seq > last.seq).collect();
         sorted.sort_by_key(|work| work.checkpoint.seq);

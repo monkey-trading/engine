@@ -163,7 +163,8 @@ impl Points {
         self.points.range(low..=high).count()
     }
 
-    /// Returns the prefix kept at `seq` (`keep`). Returns `None` when the latest kept prefixes no longer hold one there.
+    /// Returns the prefix that `keep` stored at `seq`. Returns `None` when no prefix was stored at `seq`, or when it
+    /// was dropped, as only the latest `KEPT_CAPACITY` prefixes are stored.
     pub(crate) fn kept_at(&self, seq: u64) -> Option<B256> {
         self.kept.get(&seq).copied()
     }
