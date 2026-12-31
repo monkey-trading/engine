@@ -217,7 +217,9 @@ impl<C: WatchChain> Watcher<'_, C> {
         }
         let link_cap = self.link_cap;
         if let Some(follower) = self.following.follower() {
-            follower.want_link_roots(link_cap);
+            if let Some(cap) = link_cap {
+                follower.want_link_roots(cap);
+            }
             // A chain of links the vault takes next starts at its latest checkpoint.
             if let Some((seq, _)) = observed.latest {
                 follower.anchor_posted(seq);

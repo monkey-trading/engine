@@ -34,6 +34,8 @@ pub(super) struct Rooted {
     /// The store's interval cap, with which the replica takes the roots where the gate would rebuild a missing link
     /// (`want_link_roots`); `None` takes none.
     pub(super) link_cap: Option<u64>,
+    /// Whether the replica was told the store's cap, or that the store has none.
+    pub(super) cap_known: bool,
     /// The seqs of the latest checkpoint and link entries, newest last, which a rebuild's links would extend.
     pub(super) anchors: std::collections::VecDeque<u64>,
     /// The seqs one cap and more after each of `anchors`, where the replica takes the state root as it passes them.
@@ -100,10 +102,10 @@ impl LiveReplay {
     /// after the gate's parent still takes the state where a rebuild over it would stand.
     pub(crate) fn want_link_roots(&mut self, cap: Option<u64>) {
         let cap = cap.filter(|cap| *cap > 0);
-        if self.rooted.link_cap == cap {
+        if self.rooted.cap_known && self.rooted.link_cap == cap {
             return;
         }
-        self.rooted.link_cap = cap;
+        (self.rooted.link_cap, self.rooted.cap_known) = (cap, true);
         self.rooted.anchors.clear();
         self.rooted.link_wanted.clear();
         self.rooted.posted = None;
@@ -116,9 +118,13 @@ impl LiveReplay {
 
     /// Whether a rebuilt link may stand at `seq` under the store's cap: a whole number of caps after a checkpoint or
     /// link the replica knows of (`anchor_seqs`), or, over the log's start, one command short of a whole number of caps
-    /// (`LinkPlan::first`). With no cap, any seq.
+    /// (`LinkPlan::first`). Any seq while the replica has not been told the cap, and none under a store with no cap,
+    /// where the gate rebuilds no link.
     pub(crate) fn may_hold_link(&self, seq: u64) -> bool {
-        let Some(cap) = self.rooted.link_cap else { return true };
+        if !self.rooted.cap_known {
+            return true;
+        }
+        let Some(cap) = self.rooted.link_cap else { return false };
         let after = |anchor: u64| seq > anchor && (seq - anchor).is_multiple_of(cap);
         (seq + 1).is_multiple_of(cap) || self.anchor_seqs().any(after)
     }

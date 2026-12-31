@@ -154,16 +154,21 @@ pub(crate) async fn shutdown_signal() {
 async fn watch(cfg: &WatchConfig) -> anyhow::Result<()> {
     let chain = WatchReader::connect(&cfg.custody, cfg.log_heads).context("the custody quorum")?;
     let mut watcher = Watcher::open(cfg, chain).await?;
-    // A cap that cannot be read leaves each rebuilt link's root to a replay of the copy from its start (`links`), and
-    // any seq a place a link may stand at, so the read is tried again before each poll until it succeeds.
+    // Until the store's interval cap is read, a rebuilt link's root waits on a replay of the copy from its start
+    // (`links`). Any seq is then a place a link may stand. So the read is tried again before each poll, briefly, until
+    // it succeeds, and its failure is logged once.
     let vault = cfg.custody.vault.parse::<AccountId>().context("the custody section's vault")?;
-    let mut cap_read = false;
+    let mut warned = false;
     loop {
-        if !cap_read {
-            let limits = (Duration::from_secs(2), Duration::from_secs(10));
+        if watcher.link_cap.is_none() {
+            let limits = (Duration::from_millis(500), Duration::from_secs(2));
             match crate::custody::store_cap::read(&cfg.custody, vault, limits).await {
-                Ok(cap) => (watcher.link_cap, cap_read) = (cap, true),
-                Err(e) => warn!("the checkpoint store's interval cap is not read, so it is read again: {e:#}"),
+                Ok(cap) => watcher.link_cap = Some(cap),
+                Err(e) if !warned => {
+                    warn!("the checkpoint store's interval cap is not read, so it is read again at each poll: {e:#}");
+                    warned = true;
+                }
+                Err(_) => {}
             }
         }
         watcher.step().await?;
@@ -234,8 +239,9 @@ pub(crate) struct Watcher<'a, C> {
     /// The roots the copy replays to at rebuilt links' seqs that postings name (`links`).
     link_roots: links::LinkRoots,
     /// The checkpoint store's interval cap, at whose multiples after each checkpoint the replica takes the state a
-    /// rebuilt link would stand at (`LiveReplay::want_link_roots`); `None` with no cap or none read.
-    link_cap: Option<u64>,
+    /// rebuilt link would stand at (`LiveReplay::want_link_roots`). `Some(None)` for a store with no cap, where no link
+    /// stands, and `None` while no read has succeeded.
+    link_cap: Option<Option<u64>>,
 }
 
 /// The gas the prover keeps beyond an estimate for a strike's promotion, which the proof scenario holds to the deployed

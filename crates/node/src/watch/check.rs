@@ -72,10 +72,11 @@ pub(super) struct Checks {
     passed: BTreeMap<Judged, HeadWait>,
 }
 
-/// The longest a posting at a seq where a link may stand waits for the copy to pass the operator's heads, from its
-/// first judgment, whatever heads the operator names. Heads are the operator's own word. A false checkpoint's signer
-/// could name a head the copy never reaches while it streams commands, which would keep the grace from running. The
-/// bound leaves most of the challenge window for the dispute.
+/// The longest a posting at a seq where a link may stand waits for the copy to pass the operator's heads: fifteen
+/// minutes from its first judgment, whatever heads the operator names and whatever the configured grace. Heads are the
+/// operator's own word. A false checkpoint's signer could name a head the copy never reaches while it streams commands,
+/// which would keep the grace from running. Fifteen minutes leaves most of the hour-long challenge window for the
+/// dispute.
 pub(super) const LINK_WAIT_CEILING: Duration = Duration::from_secs(15 * 60);
 
 /// A posting's wait for the copy to pass a head the operator named after the posting was first judged.
@@ -176,9 +177,8 @@ impl Checks {
             (wait.since, wait.tip, wait.past_first) = (now, tip, past(wait.first));
         }
         let passed = wait.target.zip(tip).is_some_and(|(target, tip)| tip > target);
-        let ceiling = LINK_WAIT_CEILING.max(self.grace);
-        wait.over |=
-            passed || now.duration_since(wait.since) >= self.grace || now.duration_since(wait.started) >= ceiling;
+        let ceiling = now.duration_since(wait.started) >= LINK_WAIT_CEILING;
+        wait.over |= passed || ceiling || now.duration_since(wait.since) >= self.grace;
         (!wait.over).then_some(Verdict::Waiting)
     }
 

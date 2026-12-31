@@ -7419,14 +7419,14 @@ Known limits:
   number.
 - A rebuilt link stands in the log after the instructions that follow its sequence number. So
   where a link may stand, the watcher first waits before it raises the alert. That is a whole
-  number of interval caps after a checkpoint or link its copy holds, or anywhere when it could not
-  read the store's cap.
+  number of interval caps after a checkpoint or link its copy holds. Until the watcher has read the
+  store's cap, which it tries at each poll, it is anywhere. Under a store with no cap, no link stands.
 - The watcher waits while its copy catches up toward the head the operator named when the watcher
   first judged the posting. It then waits until the copy passes a newer head, or for the grace. A
   replay challenge of the posting waits with the alert.
 - Heads are the operator's own word, so the wait lasts at most 15 minutes from the watcher's first
-  judgment of the posting, whatever heads the operator names. A watcher whose copy is still catching
-  up after that pages the posting.
+  judgment of the posting. That holds whatever heads the operator names and whatever the configured
+  grace. A watcher whose copy is still catching up after that pages the posting.
 - A link signed again, or rebuilt over another parent, may carry another points root, epoch,
   assignment or signer at a sequence number where the copy holds a checkpoint. A posting that differs
   from the copy only in those fields waits the same way before the watcher raises

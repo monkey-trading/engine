@@ -108,7 +108,7 @@ pub(super) fn watcher<'a, C: WatchChain>(
         reread: Default::default(),
         link_roots: Default::default(),
         // Production's cap, at whose multiples no test posting stands, so a passed seq holds no rebuilt link.
-        link_cap: Some(1 << 20),
+        link_cap: Some(Some(1 << 20)),
         scan: Scan::after(settled),
         checks: Checks::new(cfg.log_grace),
         following: Following::over(open(copy), deployment, cfg.follow.clone()),
