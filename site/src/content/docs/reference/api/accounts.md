@@ -33,6 +33,4 @@ A `closeouts` entry has a `reach`. The value `at` gives the price, `due` means t
 
 A preview answers what an order would do if it were processed next and nothing moved. It uses the same pricing and checks as an order, and leaves out some checks. See docs/api.md: Previewing an order for which. The answer holds `seq`, the `fill` with its price and spread, and the account's `equity` and margins after the fill. It also holds `refused`, which is `null` when the order would execute or wait.
 
-`fill` is `null` when the order cannot be priced or waits for a market's reopening. The margins are then the account's current figures. 
-
 A multi-leg preview prices each leg against the house totals as they stand now, and then checks the margin once. The house is the account that takes the other side of every trade. Execution prices each leg after the earlier legs, so the preview and the order can differ in either direction.

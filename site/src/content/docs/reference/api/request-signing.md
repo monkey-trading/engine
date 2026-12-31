@@ -24,16 +24,18 @@ A signed request body carries an `auth` object with these fields.
 | Field | Meaning |
 | --- | --- |
 | `nonce` | The next nonce that applies to the signer. |
-| `expires_at` | The latest time at which the server may process the request, as a time in the units that the reference gives. |
+| `expires_at` | The latest time at which the server may process the request, as a time. See docs/api.md: The auth object for its unit. |
 | `signature` | The 65-byte secp256k1 signature `r ‖ s ‖ v`, as wallets return it. |
 
 ## Nonces and expiry
 
-A wallet-signed request normally carries the next nonce of the account it acts for. A sub-account has its own nonce sequence, although its owner signs. A session key has a sequence of its own. The nonce route answers for any address.
+A nonce is a counter that lets a signed request take effect once. The expiry is the time after which the trading server no longer accepts the request. Both are part of what the signer signs, so a changed value invalidates the signature.
 
-A request with a wrong nonce is rejected with 409, and the answer gives the expected value in `expected`. See docs/api.md: Signing requests for when a rejected request uses its nonce.
+The nonce route answers for any address. See docs/api.md: Nonces for which nonce each signer uses.
 
-The expiry limits how long a holder of a signed request can wait before delivering it. See docs/api.md: Signing requests for the expiry rules, including the exceptions for new wallets and withdrawal authorisations.
+See docs/api.md: Signing requests for the exact nonce and expiry rules.
+
+The expiry limits how long a holder of a signed request can wait before delivering it.
 
 ## Typed data
 

@@ -30,7 +30,7 @@ The launch settings set the signed request rates by volume tier. A 429 for a tie
 
 A wallet that has never been credited can send a declaration and then session key requests. Separate budgets limit them, and [the reference](https://github.com/monkey-trading/engine/blob/main/docs/api.md#accounts-that-have-never-been-credited) gives the production figures.
 
-The server screens many requests, such as orders, withdrawals and transfers, before they reach the log. It uses the decision of the access source that the configuration sets. A request that waits for the source holds a screening slot. When no slot is free, the server rejects the request with 503 `screening is at capacity`. [The reference](https://github.com/monkey-trading/engine/blob/main/docs/api.md#screening) lists the requests screened.
+The server screens some requests. It uses the decision of the access source that the configuration sets. A request that waits for the source holds a screening slot. When no slot is free, the server rejects the request with 503 `screening is at capacity`. [The reference](https://github.com/monkey-trading/engine/blob/main/docs/api.md#screening) lists the requests screened.
 
 ## Size, time and connection limits
 

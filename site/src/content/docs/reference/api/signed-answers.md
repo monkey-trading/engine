@@ -3,7 +3,7 @@ title: Signed answers
 description: How the enclave signs API answers, with the challenge, the response headers, the version 1 digest and the command that verifies an answer.
 ---
 
-The enclave signs the answers under `/v1`, so a client can check that an answer came from the attested enclave and answers the request that the client sent. Each answer carries two signatures over one digest, an ECDSA signature and an ML-DSA-65 signature. A client accepts the answer when both verify.
+The enclave signs the answers under `/v1`, so a client can check that an answer came from the attested enclave and answers the request that the client sent. A signed answer carries an ECDSA signature and an ML-DSA-65 signature. See docs/api.md: Signed answers for when answers are signed and how to verify them.
 
 The health, attestation, collateral and archive routes are not signed. [The reference](https://github.com/monkey-trading/engine/blob/main/docs/api.md#signed-answers) gives the full rules.
 

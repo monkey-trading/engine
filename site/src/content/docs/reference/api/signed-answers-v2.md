@@ -23,11 +23,7 @@ The enclave's key signed the history that the answer identifies. A checkpoint, l
 
 ## When an answer is unsigned
 
-The trading server signs its time while that time is trustworthy. It follows signed readings of independent time servers, and it stops signing when the latest reading is too old or the clock has drifted too far from it. A version 2 answer is also unsigned while the server has no log head to identify.
-
-Some answers are produced before the signing step, such as a 429 from the per-client rate limit, a 408 or 413 from reading the body, and a browser's preflight answer. A client treats an unsigned answer on a signed route as no answer.
-
-The stream is separate from HTTP answers. See [signed frames](/reference/api/signed-frames/) for chain points and the `heads=1` exception.
+See docs/api.md: Signed answers, When an answer is unsigned for the exact cases. A client treats an unsigned answer on a signed route as no answer.
 
 ## Confirming a rejection
 

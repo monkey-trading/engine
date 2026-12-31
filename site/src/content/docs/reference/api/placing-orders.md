@@ -1,9 +1,9 @@
 ---
 title: Placing orders
-description: How a client places, cancels and closes orders, with the request body, the order kinds and the events that the answer holds.
+description: How a client places and cancels orders and closes positions, with the request body, the order kinds and the events that the answer holds.
 ---
 
-A client places, cancels and closes orders by signing a request and posting it to a route below. The trading server records the request in the log and answers with the events that it produced, including events about other accounts that it produced at the same time. A client finds its own outcome by `account` and `client_id`.
+A client places and cancels orders, and closes positions, by signing a request and posting it to a route below. The trading server records the request in the log and answers with the events that it produced, including events about other accounts that it produced at the same time. A client finds its own outcome by `account` and `client_id`.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -29,7 +29,7 @@ A client places, cancels and closes orders by signing a request and posting it t
 | `{"kind": "limit", "price": "…"}` | Works until the execution price, including the spread, reaches `price` or better. |
 | `{"kind": "stop", "price": "…"}` | Works until the reference price reaches `price`. It is then triggered and executes at the prevailing price. |
 
-An accepted order produces `order_accepted` with its `client_id` and `order_id`, and a `fill` when it executes. A rejected order produces `order_rejected` with its `client_id` and a `reason`. Reasons include `insufficient_margin`, `slippage`, `market_closed` and `no_price`. A client matches events to its own order by `client_id` and `order_id`. [The reference](https://github.com/monkey-trading/engine/blob/main/docs/api.md#placing-an-order) lists the reasons.
+An accepted order produces `order_accepted` with its `client_id` and `order_id`, and a `fill` when it executes. A rejected order produces `order_rejected` with its `client_id` and a `reason`. Reasons include `insufficient_margin`, `slippage`, `market_closed` and `no_price`. [The reference](https://github.com/monkey-trading/engine/blob/main/docs/api.md#placing-an-order) lists the reasons.
 
 ## Cancelling
 
