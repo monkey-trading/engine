@@ -103,25 +103,26 @@ fn fields(
         return stored.check(other).map_or_else(differs, |()| Fields::Rebuilt);
     }
     // A checkpoint a gap's edge proved is compared on the prefix and stamp the replay took there, which nothing lets go
-    // of; another on the link the replica holds at its seq.
+    // of. Another is compared on the link the replica holds at its seq, or else on the checkpoint entry it verified
+    // there, as for a link at the seq of an entry whose command the replica no longer retains.
+    let entry = replica.verified_checkpoint(seq).and_then(|entry| entry.v3.as_ref());
     let held = match replica.proved(seq) {
         Some(proved) => Some((proved.prefix, proved.stamp.to_string())),
         None => replica.link_at(seq).map(|held| (held.link, held.ts.to_string())),
     };
-    if let Some((prefix, stamp)) = held {
-        // In the store's order; the inputs digest only where the replica holds it at the seq.
-        let inputs = replica.inputs_at(seq).map(|inputs| inputs.to_string());
-        let compared = [
-            Some(("prefix", prefix.to_string(), B256::from(stored.prefix.0).to_string())),
-            inputs.map(|inputs| ("inputs", inputs, B256::from(stored.inputs.0).to_string())),
-            Some(("stamp", stamp, stored.stamp.to_string())),
-        ];
-        if let Some((field, held, vault)) = compared.into_iter().flatten().find(|(_, held, vault)| held != vault) {
-            return Fields::Differ(
-                field,
-                format!("checkpoint {seq}'s {field} is {vault} in the vault, and the copy holds {held}"),
-            );
-        }
+    let held = held.or_else(|| entry.map(|v3| (v3.prefix, v3.stamp.to_string())));
+    // In the store's order; the inputs digest wherever the replica holds it at the seq.
+    let inputs = replica.inputs_at(seq).map(|inputs| inputs.to_string());
+    let compared = [
+        held.as_ref().map(|(prefix, _)| ("prefix", prefix.to_string(), B256::from(stored.prefix.0).to_string())),
+        inputs.map(|inputs| ("inputs", inputs, B256::from(stored.inputs.0).to_string())),
+        held.map(|(_, stamp)| ("stamp", stamp, stored.stamp.to_string())),
+    ];
+    if let Some((field, held, vault)) = compared.into_iter().flatten().find(|(_, held, vault)| held != vault) {
+        return Fields::Differ(
+            field,
+            format!("checkpoint {seq}'s {field} is {vault} in the vault, and the copy holds {held}"),
+        );
     }
     if link.is_some() {
         return Fields::Match;

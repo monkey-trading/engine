@@ -31,7 +31,8 @@ pub struct LinkEntry {
 }
 
 impl LinkEntry {
-    /// `work`, its link signed with both halves of `key`, which signed its checkpoint.
+    /// Returns `work` as a link entry, its accounting signed with both halves of `key`, the key that signed its
+    /// checkpoint.
     /// Error cases:
     /// - the work cannot be encoded, or the key fails to sign
     pub(crate) fn sign(work: Work, key: &EnclaveKey) -> anyhow::Result<Self> {

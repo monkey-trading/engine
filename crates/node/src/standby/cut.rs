@@ -38,8 +38,9 @@ pub(crate) fn cut_marked(dir: &Path, to: &Takeover) -> anyhow::Result<()> {
 /// Refuses a cut of the copy in `dir` back to `to`, a takeover's or a struck promotion's, when the copy holds that
 /// checkpoint only as a rebuilt link, under Critical `takeover_at_rebuilt_link`, cutting nothing. A new key cannot go on
 /// from a link: its outgoing key's run ends at the link's command with no `pq` seal there, and the start's journal
-/// frontier anchors only on a checkpoint entry the vault names. This happens only when the operator failed between
-/// logging the last rebuilt link and the vault taking the checkpoint over it.
+/// frontier anchors only on a checkpoint entry the vault names. This happens only when the operator failed after
+/// logging rebuilt links and before the vault took the checkpoint over the last. The vault takes each link, and then that
+/// checkpoint, one finality delay apart.
 /// Error cases:
 /// - the copy cannot be listed, or holds `to` only as a link
 pub(crate) fn refuse_link_target(dir: &Path, to: &Takeover) -> anyhow::Result<()> {

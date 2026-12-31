@@ -1132,7 +1132,8 @@ checkpoint entries. The availability responder answers a challenge of a link's r
 `link` entry.
 
 A rebuild that fails raises the Critical `interval_links_rebuild_failed`. The next rebuild starts a
-minute later. While a rebuild runs, the Warning `interval_links_rebuilding` stays raised.
+minute later, and each further failure in a row doubles the wait, up to an hour. While a rebuild
+runs, the Warning `interval_links_rebuilding` stays raised.
 
 ### Seals
 
@@ -4046,12 +4047,14 @@ bond is already higher, up to the escrow's cap. Challenges opened together there
   builds one from the log.
 - A new signing key cannot start from a rebuilt link. The outgoing key put no seal on the link's
   instruction, and a new key's start anchors its log on a checkpoint entry the vault names. The
-  gate signs a checkpoint over the last link at once, so this holds only for a short window.
-- Suppose the operator fails between logging the last link and the vault taking the checkpoint
-  over it. A standby's takeover, a start under a new key or a promotion past a strike then stops
-  under the Critical `takeover_at_rebuilt_link` and cuts nothing. While the vault still names the
-  outgoing key, that operator can come back and post the checkpoint. Once the vault names a new
-  key, recovery needs a release that can start a new key from a link.
+  trading server signs a checkpoint over the last link at once. But the vault takes each link, and
+  then that checkpoint, only once the one before it is final. So this holds for one finality delay
+  for each rebuilt link, and one more for the checkpoint over the last.
+- Suppose the operator fails in that window. A standby's takeover, a start under a new key or a
+  promotion past a strike then stops under the Critical `takeover_at_rebuilt_link` and cuts
+  nothing. While the vault still names the outgoing key, that operator can come back and post the
+  checkpoint. Once the vault names a new key, recovery needs a release that can start a new key
+  from a link.
 - The bucket holds checkpoint tails for checkpoint entries only. While the vault's latest checkpoint
   is a rebuilt link that no later checkpoint has followed, `engine exit-proof` and `engine replay`
   cannot read through it from the bucket alone.

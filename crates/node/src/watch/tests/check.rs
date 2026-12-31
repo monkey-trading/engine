@@ -169,15 +169,19 @@ fn a_passed_seq_waits_for_the_operators_head_before_it_differs() {
     );
 }
 
-/// A copy that stops short of the operator's head runs out the grace, and the posting's commands are missing.
+/// A posting at a passed seq where a link may stand waits at most the grace from its first judgment, though the copy
+/// keeps taking commands and the operator names no newer head. It then differs, and stays so at later judgments.
 #[test]
-fn a_copy_stalled_short_of_the_operators_head_runs_out_the_grace() {
+fn a_wait_for_a_link_at_a_passed_seq_ends_at_the_grace_and_stays_ended() {
     let mut copy = Copy { tip: Some(10), operator_head: Some(20), ..Copy::default() };
     let mut checks = Checks::new(GRACE);
     let now = Instant::now();
     let posted = Judged::Checkpoint(5, hash(1));
     assert_eq!(checks.judge(posted, &mut copy, now), Verdict::Waiting);
-    assert_eq!(checks.judge(posted, &mut copy, now + GRACE), Verdict::Missing { from: 11, to: 21 });
+    copy.tip = Some(15);
+    assert_eq!(checks.judge(posted, &mut copy, now + GRACE / 2), Verdict::Waiting, "the copy moves, the wait runs on");
+    assert_eq!(checks.judge(posted, &mut copy, now + GRACE), Verdict::Differs { held: None });
+    assert_eq!(checks.judge(posted, &mut copy, now + GRACE), Verdict::Differs { held: None }, "and stays ended");
 }
 
 /// A false root at a passed seq where no rebuilt link may stand differs at once, whatever head the operator names.
@@ -192,16 +196,20 @@ fn a_passed_seq_where_no_link_may_stand_differs_at_once() {
 }
 
 /// A posting that waits for a link entry where the copy took the state keeps its wait's start across judgments that
-/// find the root, so a copy stalled short of the operator's head runs out the grace.
+/// find the root, so the wait ends at the grace. A wait that ended on a newer head the copy passed stays ended.
 #[test]
-fn a_wait_for_a_link_entry_runs_out_the_grace_across_judgments() {
+fn a_wait_for_a_link_entry_ends_at_the_grace_across_judgments() {
     let mut copy = Copy { tip: Some(10), operator_head: Some(20), roots: [(5, hash(1))].into(), ..Copy::default() };
     let mut checks = Checks::new(GRACE);
     let (now, posted) = (Instant::now(), Judged::Checkpoint(5, hash(1)));
     assert_eq!(checks.judge(posted, &mut copy, now), Verdict::Matches);
     assert_eq!(checks.wait_for_head(posted, &copy, now), Some(Verdict::Waiting));
     assert_eq!(checks.judge(posted, &mut copy, now + GRACE), Verdict::Matches);
-    assert_eq!(checks.wait_for_head(posted, &copy, now + GRACE), Some(Verdict::Missing { from: 11, to: 21 }));
+    assert_eq!(checks.wait_for_head(posted, &copy, now + GRACE), None, "the grace ran from the first judgment");
+    let other = Judged::Checkpoint(6, hash(1));
+    assert_eq!(checks.wait_for_head(other, &copy, now), Some(Verdict::Waiting));
     (copy.operator_head, copy.tip) = (Some(30), Some(31));
-    assert_eq!(checks.wait_for_head(posted, &copy, now + GRACE), None, "the copy is past a newer head");
+    assert_eq!(checks.wait_for_head(other, &copy, now), None, "the copy is past a newer head");
+    copy.operator_head = Some(40);
+    assert_eq!(checks.wait_for_head(other, &copy, now), None, "and the wait stays ended");
 }

@@ -32,16 +32,10 @@ pub(crate) struct LinkPlan {
 }
 
 impl LinkPlan {
-    /// The seqs of the links the plan requires, oldest first: each covers `max` commands after the one before it, the
-    /// first after the anchor, and none is past `through`. With no anchor, the first covers the log's first `max`
-    /// commands, as the store counts them (`CheckpointParent::interval_to`).
-    #[cfg(test)]
-    pub(crate) fn boundaries(&self) -> impl Iterator<Item = u64> + '_ {
-        (0..).map(move |n| self.first() + n * self.max.max(1)).take_while(move |seq| *seq <= self.through)
-    }
-
-    /// The seq of the plan's first link, past `through` or not.
-    fn first(&self) -> u64 {
+    /// The seq of the plan's first link, past `through` or not: one cap after the anchor. With no anchor, the first link
+    /// covers the log's first `max` commands, as the store counts them (`CheckpointParent::interval_to`). Each later link
+    /// covers `max` commands after the one before it.
+    pub(crate) fn first(&self) -> u64 {
         let max = self.max.max(1);
         if self.anchor.has_checkpoint { self.anchor.seq + max } else { max - 1 }
     }

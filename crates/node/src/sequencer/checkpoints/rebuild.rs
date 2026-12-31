@@ -2,9 +2,10 @@
 //!
 //! A rebuild replays the log from the newest daily snapshot at or before its anchor whose signer's checkpoints the log
 //! holds, or from the log's first command when none stands there. The replay takes each link as it passes its boundary
-//! (`replay::links`). It must reach the anchor's root, and, at the last command it was asked to read through, the
-//! command prefix the sequencer holds there. That prefix chains every command, so the second check authenticates
-//! every command the host's log gave the replay. The rebuild then signs each link over the one before it.
+//! (`replay::links`). It must reach the anchor's root. At the last command it was asked to read through, it must reach
+//! the command prefix the sequencer holds there. It then reads on to the log's end, and the gate holds the last command
+//! it read to the sequencer's retained prefix there. A prefix chains every command, so these checks authenticate every
+//! command the host's log gave the replay. The rebuild then signs each link over the one before it.
 //!
 //! The gate logs each link where it takes them, as a `link` entry, after the commands since its seq. A replay of the
 //! log keeps each link's prefix, which the next checkpoint's points start from, and a recovery takes the links as
@@ -42,12 +43,15 @@ pub(in crate::sequencer) struct Rebuild {
 }
 
 impl Rebuild {
-    /// Replays the log and returns the links of the plan, each signed over the one before it, oldest first. The
-    /// sequencer may not have written the plan's last command to the log's file yet, nor all of the line holding it:
-    /// a read that ends before it is read again from the last entry applied, for up to `LOG_WAIT`. The replay then reads
-    /// on to the log's end, taking a link at every boundary it passes, until a read takes fewer than `CAUGHT_UP`
-    /// commands: the sequencer goes on while the rebuild runs, and the links must reach within a cap of its tip, or the
-    /// next checkpoint passes the cap again. The gate holds the last command read to the sequencer's own prefix there.
+    /// Replays the log and returns the links of the plan, each signed over the one before it, oldest first.
+    ///
+    /// The sequencer may not have written the plan's last command to the log's file yet, nor all of the line holding
+    /// it. A read that ends before that command is read again from the last entry applied, for up to `LOG_WAIT`.
+    ///
+    /// The sequencer goes on while the rebuild runs. The links must reach within a cap of its tip, or the next
+    /// checkpoint passes the cap again. So the replay then reads on to the log's end, taking a link at every boundary it
+    /// passes. It stops once a read takes fewer than `CAUGHT_UP` commands. The gate holds the last command read to the
+    /// sequencer's own prefix there.
     /// Error cases:
     /// - an entry fails to replay, or the replay does not reach the anchor's root
     /// - the log does not reach the plan's last command within `LOG_WAIT`, or reaches another prefix there than the
@@ -234,6 +238,7 @@ pub(crate) struct Links {
     ready_epoch: u64,
     /// When the last rebuild failed, after which the next waits `RETRY_AFTER`, and how many failed in a row.
     failed_at: Option<std::time::Instant>,
+    /// How many rebuilds in a row have failed, which sets the wait before the next.
     failures: u32,
     /// Whether Warning `interval_links_rebuilding` is raised.
     raised: bool,
@@ -257,13 +262,20 @@ struct Running {
 /// How long a rebuild waits for the log's file to hold the command it reads through.
 const LOG_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// How long after a failed rebuild the next starts, doubled for each failure in a row, up to `RETRY_MOST`.
+/// How long after a failed rebuild the next starts: a minute, doubled for each further failure in a row.
 const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The longest wait between failed rebuilds, an hour. A boundary the gate's checks hold fails every rebuild alike, and
+/// each rebuild replays up to a day of log beside the sequencer.
 const RETRY_MOST: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
-/// How many reads on to the log's end a rebuild makes past the plan's last command, each taking what the sequencer
-/// wrote while the one before ran, and the fewest commands a read takes for another to follow.
+/// How many reads on to the log's end a rebuild makes past the plan's last command, sixteen. Each read takes what the
+/// sequencer wrote while the one before ran, so each is shorter than the one before. Sixteen reads cover a rebuild
+/// sixteen times longer than the sequencer takes to write what the first read takes.
 const READS_ON: usize = 16;
+
+/// The fewest commands a read on takes for another to follow, a thousand. Fewer leave the links a thousand commands or
+/// so short of the tip, well within a cap.
 const CAUGHT_UP: u64 = 1_000;
 
 impl crate::sequencer::Sequencer {
@@ -272,8 +284,9 @@ impl crate::sequencer::Sequencer {
     /// command and its checkpoint entry. The first such attempt starts the links' rebuild from the gate's parent, and
     /// pages Warning `interval_links_rebuilding`. A later attempt takes the rebuild's links, drops them if the gate's
     /// parent or the signer epoch has moved since, and logs them once the liveness rule admits their seqs
-    /// (`log_links`). A rebuild that fails pages Critical `interval_links_rebuild_failed`, and the next starts a minute
-    /// later. Once no wait is due, the alerts raised resolve.
+    /// (`log_links`). A rebuild that fails pages Critical `interval_links_rebuild_failed`. The next starts a minute
+    /// later, and each further failure in a row doubles the wait, up to an hour. Once no wait is due, the alerts raised
+    /// resolve.
     /// Error cases:
     /// - the rebuild's thread cannot be started, or its links cannot be logged (`log_links`)
     pub(super) fn waits_for_links(&mut self, seq: u64) -> anyhow::Result<bool> {
@@ -296,8 +309,8 @@ impl crate::sequencer::Sequencer {
                 info!(anchor = anchor.seq, "a deposit a rebuilt link leaves uncounted was finalized after the rebuild");
                 return Ok(true);
             }
-            // The commands the rebuild read past the plan's last one are the sequencer's own: the prefix after the last
-            // it read, which chains every one, is the one the sequencer retains there.
+            // The commands the rebuild read past the plan's last one must be the sequencer's own. The prefix after the
+            // last it read chains every one, and must be the one the sequencer retains there.
             let prefixes = &self.prefixes;
             let links = links.and_then(|links| {
                 if let Some((seq, prefix)) = links.first().and_then(|rebuilt| rebuilt.end) {

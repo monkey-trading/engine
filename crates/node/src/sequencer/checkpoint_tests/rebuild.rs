@@ -228,6 +228,46 @@ fn a_rebuild_reads_on_to_the_logs_end() {
     assert_eq!(links[0].end, Some(end), "the last command read, with the sequencer's prefix there");
 }
 
+/// A link the worker superseded for its past signer epoch and the gate rebuilt at the same seq and root in a later
+/// epoch is not dead, nor is the link signed over it. One signed again in the dead link's own epoch is, and so is a
+/// later epoch's checkpoint over a dead one that was never signed again.
+#[test]
+fn a_link_rebuilt_in_a_later_epoch_is_not_dead() {
+    let link = |seq: u64, parent: Option<u64>, epoch: u64| {
+        let root = |seq: u64| B256::from([seq as u8; 32]);
+        let parent = parent.map(|seq| CheckpointParent { has_checkpoint: true, seq, root: root(seq) });
+        let v3 = crate::log::CheckpointV3 {
+            prefix: B256::ZERO,
+            stamp: 0,
+            inputs: B256::ZERO,
+            epoch,
+            assignment: Default::default(),
+            seal_link: B256::ZERO,
+            points: B256::ZERO,
+        };
+        let checkpoint = crate::log::Checkpoint {
+            parent,
+            seq,
+            root: format!("{:#x}", root(seq)),
+            signature: String::new(),
+            pq_signature: None,
+            signer: String::new(),
+            domain: None,
+            deferred_withdrawals: true,
+            v3: Some(v3),
+        };
+        Work::capture(checkpoint, Default::default(), &engine_core::Engine::new())
+    };
+    let mut dead = crate::checkpoints::Dead::default();
+    dead.kill(&link(20, Some(10), 1).checkpoint);
+    assert!(dead.takes(&link(30, Some(20), 1)), "the link over the dead one, in its epoch");
+    assert!(!dead.takes(&link(20, Some(10), 2)), "the link rebuilt in a later epoch");
+    assert!(!dead.takes(&link(30, Some(20), 2)), "the link over it, in that epoch");
+    assert!(dead.takes(&link(20, Some(10), 1)), "the dead link itself");
+    dead.kill(&link(50, Some(40), 1).checkpoint);
+    assert!(dead.takes(&link(60, Some(50), 2)), "a later epoch's checkpoint over one never signed again");
+}
+
 // ── Helpers ──
 
 /// A rebuild of `node`'s log over `anchor`, planned through the command at `through` with the prefix after it.
@@ -286,41 +326,4 @@ fn logged_links(node: &Node) -> Vec<u64> {
         _ => None,
     });
     links.collect()
-}
-
-/// A link the worker superseded for its past signer epoch and the gate rebuilt at the same seq and root in a later
-/// epoch is not dead, nor is the link signed over it. One signed again in the dead link's own epoch is.
-#[test]
-fn a_link_rebuilt_in_a_later_epoch_is_not_dead() {
-    let link = |seq: u64, parent: Option<u64>, epoch: u64| {
-        let root = |seq: u64| B256::from([seq as u8; 32]);
-        let parent = parent.map(|seq| CheckpointParent { has_checkpoint: true, seq, root: root(seq) });
-        let v3 = crate::log::CheckpointV3 {
-            prefix: B256::ZERO,
-            stamp: 0,
-            inputs: B256::ZERO,
-            epoch,
-            assignment: Default::default(),
-            seal_link: B256::ZERO,
-            points: B256::ZERO,
-        };
-        let checkpoint = crate::log::Checkpoint {
-            parent,
-            seq,
-            root: format!("{:#x}", root(seq)),
-            signature: String::new(),
-            pq_signature: None,
-            signer: String::new(),
-            domain: None,
-            deferred_withdrawals: true,
-            v3: Some(v3),
-        };
-        Work::capture(checkpoint, Default::default(), &engine_core::Engine::new())
-    };
-    let mut dead = crate::checkpoints::Dead::default();
-    dead.kill(&link(20, Some(10), 1).checkpoint);
-    assert!(dead.takes(&link(30, Some(20), 1)), "the link over the dead one, in its epoch");
-    assert!(!dead.takes(&link(20, Some(10), 2)), "the link rebuilt in a later epoch");
-    assert!(!dead.takes(&link(30, Some(20), 2)), "the link over it, in that epoch");
-    assert!(dead.takes(&link(20, Some(10), 1)), "the dead link itself");
 }

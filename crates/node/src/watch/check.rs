@@ -76,11 +76,12 @@ pub(super) struct Checks {
 struct HeadWait {
     /// The head the operator's last heartbeat named when the posting was first judged, which may predate the link.
     first: Option<u64>,
-    /// The first head named after that, which the operator named after it logged the link.
+    /// The first head named after that. The operator named it after it logged the link.
     target: Option<u64>,
-    /// When the copy's tip last moved, and that tip.
+    /// When the posting was first judged.
     since: Instant,
-    tip: Option<u64>,
+    /// Whether the wait has ended. An ended wait stays ended, so the posting's verdict does not flip back.
+    over: bool,
 }
 
 impl Checks {
@@ -110,7 +111,6 @@ impl Checks {
                     return waiting;
                 }
                 self.waiting.remove(&what);
-                self.passed.remove(&what);
                 match what {
                     Judged::Checkpoint(..) => Verdict::Differs { held: None },
                     Judged::Head(..) => Verdict::Unretained,
@@ -134,29 +134,19 @@ impl Checks {
         }
     }
 
-    /// Whether the copy has still to pass a head the operator named after `what` was first judged. The head the
-    /// operator named before may predate the link, and with none known the copy waits for one. `None` once the copy is
-    /// past such a head. Otherwise `Waiting`, then `Missing` once the copy's tip has not moved for the grace, which a
-    /// copy that stops taking commands, or an operator that names no newer head, runs out.
+    /// `Waiting` while the copy has still to pass a head the operator named after `what` was first judged, as the
+    /// head it named before may predate the link. `None` once the copy is past such a head, or once the grace has run
+    /// from the first judgment, whatever heads the operator named or did not: the copy has passed the posting's seq,
+    /// and the posting is then judged on what the copy holds. The wait ends once for each posting.
     pub(super) fn wait_for_head(&mut self, what: Judged, held: &impl Held, now: Instant) -> Option<Verdict> {
         let (tip, head) = (held.last_seq(), held.operator_head());
-        let wait = self.passed.entry(what).or_insert(HeadWait { first: head, target: None, since: now, tip });
+        let wait = self.passed.entry(what).or_insert(HeadWait { first: head, target: None, since: now, over: false });
         if wait.target.is_none() && head.is_some_and(|head| wait.first.is_none_or(|first| head > first)) {
             wait.target = head;
         }
-        if let (Some(target), Some(tip)) = (wait.target, tip)
-            && tip > target
-        {
-            return None;
-        }
-        if wait.tip != tip {
-            (wait.since, wait.tip) = (now, tip);
-        }
-        if now.duration_since(wait.since) < self.grace {
-            return Some(Verdict::Waiting);
-        }
-        let to = wait.target.or(wait.first).unwrap_or(0) + 1;
-        Some(Verdict::Missing { from: tip.map_or(0, |tip| tip + 1), to })
+        let passed = wait.target.zip(tip).is_some_and(|(target, tip)| tip > target);
+        wait.over |= passed || now.duration_since(wait.since) >= self.grace;
+        (!wait.over).then_some(Verdict::Waiting)
     }
 
     /// Drops every wait that `keep` does not name.

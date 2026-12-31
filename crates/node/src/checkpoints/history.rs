@@ -186,9 +186,10 @@ async fn history_with(
     Ok(history)
 }
 
-/// Whether `checkpoint` covers more than the store's interval cap `max` from its parent: the store never takes it, so
-/// it stands on no accepted chain. An older release signed such checkpoints after a missing interval link, before the
-/// gate rebuilt the link at an earlier seq; a chain that took one would refuse that link as out of order.
+/// Whether `checkpoint` covers more than the store's interval cap `max` from its parent. The store never takes such a
+/// checkpoint, so it stands on no accepted chain. An older release signed such checkpoints after a missing interval
+/// link, before the trading server rebuilt the link at an earlier seq. A chain that took one would refuse that link as
+/// out of order.
 pub(crate) fn past_cap(checkpoint: &Checkpoint, max: Option<u64>) -> bool {
     let interval = checkpoint.parent.and_then(|parent| parent.interval_to(checkpoint.seq));
     max.zip(interval).is_some_and(|(max, interval)| interval > max)

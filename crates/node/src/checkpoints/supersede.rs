@@ -13,13 +13,16 @@ use crate::checkpoints::{CheckpointChain, Poster, View, Work};
 use crate::log::{Checkpoint, CheckpointParent};
 use crate::sequencer::Request;
 
-/// The checkpoints the vault can never take, by seq and root, each with the signer epoch it was signed in: superseded,
-/// signed over one, or off the chains from a final checkpoint. Work over one of them is dropped as it arrives, as the
-/// sequencer may sign over one before it hears of it. A rebuilt link signed again in a later epoch has the same seq
-/// and root as the one superseded for its past epoch, and the vault takes it: a checkpoint signed in a later epoch than
-/// the dead one at its seq and root is not dead, nor is one signed over it.
+/// The checkpoints the vault can never take, by seq and root, each with the signer epoch it was signed in. A checkpoint
+/// is dead when it was superseded, signed over a dead one, or left off the chains from a final checkpoint. Work over a
+/// dead one is dropped as it arrives, as the sequencer may sign over one before it hears of it.
+///
+/// A rebuilt link signed again in a later epoch has the same seq and root as the one superseded for its past epoch,
+/// and the vault takes it. Such a checkpoint is not dead, and the set records it as signed again in that epoch
+/// (`revived`). A parent names only a seq and root, so a checkpoint over a dead one's seq and root is dead unless that
+/// checkpoint was signed again in the child's epoch or an earlier one.
 #[derive(Default)]
-pub(crate) struct Dead(BTreeMap<(u64, String), u64>);
+pub(crate) struct Dead(BTreeMap<(u64, String), u64>, BTreeMap<(u64, String), u64>);
 
 /// The signer epoch `checkpoint` signs, zero for one before v3.
 fn epoch_of(checkpoint: &Checkpoint) -> u64 {
@@ -48,22 +51,38 @@ impl Dead {
         self.dead_in(&(work.checkpoint.seq, work.checkpoint.root.clone()), epoch_of(&work.checkpoint))
     }
 
-    /// Whether `parent` names a checkpoint dead in some epoch: what a payout proved against there is gone.
+    /// Whether `parent` names a dead checkpoint that no later epoch signed again: a payout proved against its root is
+    /// gone.
     pub(crate) fn holds_parent(&self, parent: CheckpointParent) -> bool {
-        self.0.contains_key(&(parent.seq, parent.root.to_string()))
+        let key = (parent.seq, parent.root.to_string());
+        self.0.contains_key(&key) && !self.1.contains_key(&key)
     }
 
-    /// Whether `work` is dead or signed over a dead checkpoint, which makes it dead too.
+    /// Whether a checkpoint signed in `epoch` over `parent` is over a dead one: one dead at the parent's seq and root
+    /// that was not signed again in `epoch` or an earlier one.
+    fn over_dead(&self, parent: CheckpointParent, epoch: u64) -> bool {
+        let key = (parent.seq, parent.root.to_string());
+        parent.has_checkpoint && self.0.contains_key(&key) && !self.1.get(&key).is_some_and(|again| *again <= epoch)
+    }
+
+    /// Whether `work` is dead or signed over a dead checkpoint, which makes it dead too. A checkpoint signed again in a
+    /// later epoch than the dead one at its seq and root is recorded as signed again (`revived`).
     pub(crate) fn takes(&mut self, work: &Work) -> bool {
         let cp = &work.checkpoint;
-        let epoch = epoch_of(cp);
-        let over_dead = cp
-            .parent
-            .is_some_and(|parent| parent.has_checkpoint && self.dead_in(&(parent.seq, parent.root.to_string()), epoch));
+        let (key, epoch) = ((cp.seq, cp.root.clone()), epoch_of(cp));
+        let over_dead = cp.parent.is_some_and(|parent| self.over_dead(parent, epoch));
         if over_dead {
-            self.mark((cp.seq, cp.root.clone()), epoch);
+            self.mark(key, epoch);
+            return true;
         }
-        over_dead || self.holds(work)
+        if self.holds(work) {
+            return true;
+        }
+        if self.0.contains_key(&key) {
+            let again = self.1.entry(key).or_insert(epoch);
+            *again = (*again).min(epoch);
+        }
+        false
     }
 
     /// Marks dead every checkpoint of `works` past `last` that no chain of them from `last` reaches: none the vault
