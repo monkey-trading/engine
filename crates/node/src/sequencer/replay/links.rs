@@ -51,6 +51,9 @@ pub(crate) struct TakenLink {
     pub parent: CheckpointParent,
     pub v3: CheckpointV3,
     pub work: Work,
+    /// The vault's input counter's count at the link's seq, while the vault is counted: the live state bounds the
+    /// deposits it left uncounted (`checkpoints::rebuild`).
+    pub vault_count: Option<u64>,
 }
 
 /// A replay's progress through a plan: the parent of the next link, the next boundary, and the links taken.
@@ -120,9 +123,10 @@ impl Replay {
         self.taking.take().map(Taking::into_taken).unwrap_or_default()
     }
 
-    /// Takes what the plan needs after the command at `seq`: at the anchor, its prefix, once the state's root is the
-    /// anchor's; at a boundary, a link over the last link or the anchor, which the gate would sign there: its custody
-    /// prefix can be captured, and no input counter it holds could be proven stale (`checkpoints::inputs`).
+    /// Notes what the plan needs after the command at `seq`. At the anchor, the state's root must be the anchor's, and
+    /// the replay keeps the prefix there. At a boundary, the replay notes a link over the last link or the anchor. The
+    /// gate must be able to sign a checkpoint there: its deposit accounting can be captured, and no input counter it
+    /// holds could be proven stale (`checkpoints::inputs`).
     /// Error cases:
     /// - the replay does not reach the anchor's root, or passes a boundary before the anchor
     /// - the state at a boundary is one the gate withholds a checkpoint of, or its points cannot be computed
@@ -180,7 +184,8 @@ impl Replay {
             };
             let work = Work::capture(unsigned, self.accounting, &self.engine);
             let parent = taking.parent;
-            taking.taken.push(TakenLink { seq, root, parent, v3, work });
+            let vault_count = self.engine.input_counters().and_then(|counters| counters.vault).map(|vault| vault.count);
+            taking.taken.push(TakenLink { seq, root, parent, v3, work, vault_count });
             taking.parent = CheckpointParent { has_checkpoint: true, seq, root: B256::from(root) };
             taking.next = plan.boundaries().find(|boundary| *boundary > seq);
         }
@@ -194,12 +199,16 @@ impl Replay {
 
 impl Replay {
     /// Applies a rebuilt interval link, which the log holds after the commands since its seq
-    /// (`checkpoints::rebuild`). Its signer's signature over its custody work is checked (`LinkEntry::verify`), its
-    /// checkpoint's signature and signer as a checkpoint's are, and a superseded key's link the vault never accepted is
-    /// passed over as such a checkpoint is. So is its prefix, while the
-    /// replay still holds the prefix at its seq, and its root when its seq is the last command's. The replay keeps
-    /// its prefix, as the points of the checkpoint after it start there; a link is no point, so no counter starts
-    /// again. A recovery takes it as outstanding work when it extends the anchor or an outstanding checkpoint.
+    /// (`checkpoints::rebuild`).
+    ///
+    /// The replay checks the signature over the link's deposit accounting (`LinkEntry::verify`). It checks the
+    /// checkpoint's signature and signer as it checks a checkpoint entry's. A link that a superseded key signed and the
+    /// vault never accepted is passed over, as such a checkpoint entry is. The replay checks the link's prefix while
+    /// it still holds the prefix at the link's seq. It checks the root when the link's seq is the last command's.
+    ///
+    /// The replay keeps the link's prefix, from which the next checkpoint's points start. A link is no point, so no
+    /// counter starts again. A recovery accepts the link as outstanding work when it extends the anchor or an
+    /// outstanding checkpoint.
     /// Error cases:
     /// - the link is no v3 checkpoint, or its seq is past the last command's
     /// - its signature, domain or signer fails its check, or its prefix or root differs from the replay's

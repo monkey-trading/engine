@@ -84,23 +84,22 @@ fn fields(
     if stored.signer.is_zero() {
         return Fields::Match;
     }
-    if let Some(entry) = replica.verified_checkpoint(seq) {
-        return match stored.check(entry) {
-            Ok(()) => Fields::Match,
-            Err(e) => {
-                let field = e.downcast_ref::<crate::checkpoints::store::Differs>().map_or("record", |d| d.field);
-                Fields::Differ(field, format!("{e:#}"))
-            }
-        };
+    let differs = |e: anyhow::Error| {
+        let field = e.downcast_ref::<crate::checkpoints::store::Differs>().map_or("record", |d| d.field);
+        Fields::Differ(field, format!("{e:#}"))
+    };
+    // A rebuilt link at the seq stands for it when the store's record is the link's rather than the entry's, as when a
+    // promoted key rebuilt a seq the outgoing key had logged a checkpoint at and never posted.
+    let link = replica.rebuilt_link(seq).filter(|link| stored.check(link).is_ok());
+    if let Some(entry) = replica.verified_checkpoint(seq).filter(|_| link.is_none()) {
+        return stored.check(entry).map_or_else(differs, |()| Fields::Match);
+    }
+    if link.is_some() {
+        // Its root is checked where the replica took the state at its seq (`LiveReplay::want_link_roots`).
+        return if replica.root_at(seq).is_some() { Fields::Match } else { Fields::Rebuilt };
     }
     if let Some(link) = replica.rebuilt_link(seq) {
-        return match stored.check(link) {
-            Ok(()) => Fields::Rebuilt,
-            Err(e) => {
-                let field = e.downcast_ref::<crate::checkpoints::store::Differs>().map_or("record", |d| d.field);
-                Fields::Differ(field, format!("{e:#}"))
-            }
-        };
+        return stored.check(link).map_or_else(differs, |()| Fields::Rebuilt);
     }
     // A checkpoint a gap's edge proved is compared on the prefix and stamp the replay took there, which nothing lets go
     // of; another on the link the replica holds at its seq.
@@ -184,6 +183,10 @@ impl<C: WatchChain> Watcher<'_, C> {
         if let Some(why) = self.following.refused() {
             error!(alert = "watch_replay_refused", "the replay refused the operator's log and following ended: {why}");
             open.insert(Open::Refused);
+        }
+        let link_cap = self.link_cap;
+        if let Some(follower) = self.following.follower() {
+            follower.want_link_roots(link_cap);
         }
         let judged = self.following.follower().is_some();
         if let Some(follower) = self.following.follower() {

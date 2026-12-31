@@ -154,6 +154,13 @@ pub(crate) async fn shutdown_signal() {
 async fn watch(cfg: &WatchConfig) -> anyhow::Result<()> {
     let chain = WatchReader::connect(&cfg.custody, cfg.log_heads).context("the custody quorum")?;
     let mut watcher = Watcher::open(cfg, chain).await?;
+    // A cap that cannot be read leaves each rebuilt link's root to a replay of the copy from its start (`links`).
+    let vault = cfg.custody.vault.parse::<AccountId>().context("the custody section's vault")?;
+    let limits = (Duration::from_secs(2), Duration::from_secs(60));
+    watcher.link_cap = crate::custody::store_cap::read(&cfg.custody, vault, limits).await.unwrap_or_else(|e| {
+        warn!("the checkpoint store's interval cap is not read, so a rebuilt link is judged on a replay: {e:#}");
+        None
+    });
     loop {
         watcher.step().await?;
         watcher.availability().await;
@@ -222,6 +229,9 @@ pub(crate) struct Watcher<'a, C> {
     inputs: Option<inputs::Inputs>,
     /// The roots the copy replays to at rebuilt links' seqs that postings name (`links`).
     link_roots: links::LinkRoots,
+    /// The checkpoint store's interval cap, at whose multiples after each checkpoint the replica takes the state a
+    /// rebuilt link would stand at (`LiveReplay::want_link_roots`); `None` with no cap or none read.
+    link_cap: Option<u64>,
 }
 
 /// The gas the prover keeps beyond an estimate for a strike's promotion, which the proof scenario holds to the deployed
@@ -399,6 +409,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             head_checked: None,
             head_unread: None,
             link_roots: Default::default(),
+            link_cap: None,
             stored: BTreeMap::new(),
             stored_final: BTreeMap::new(),
             reread: VecDeque::new(),

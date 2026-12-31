@@ -34,8 +34,9 @@ pub(in crate::sequencer) struct Rebuild {
     pub plan: LinkPlan,
     /// What the gate holds a checkpoint to near the input proof's allowed lag, which each link is held to.
     pub inputs: crate::sequencer::InputHold,
-    /// The keys whose checkpoints the log holds, whose daily snapshots a rebuild may start from.
-    pub signers: std::collections::BTreeSet<engine_core::types::AccountId>,
+    /// The pairs whose daily snapshots a rebuild may start from: each key whose checkpoints the log holds, with the
+    /// ML-DSA key the log's seals adopted for it, and this node's own.
+    pub signers: std::collections::BTreeMap<engine_core::types::AccountId, crate::tee::SignerPair>,
     /// The sequencer's command prefix after the command at `plan.through`, which the replay must reach.
     pub prefix: B256,
 }
@@ -49,9 +50,12 @@ impl Rebuild {
     /// - the log does not reach the plan's last command within `LOG_WAIT`, or reaches another prefix there than the
     ///   sequencer's
     /// - the key fails to sign
-    pub(in crate::sequencer) fn run(self) -> anyhow::Result<Vec<Work>> {
+    pub(in crate::sequencer) fn run(self) -> anyhow::Result<Vec<Rebuilt>> {
         let (mut replay, mut applied) = self.start();
-        replay.taking_links(self.plan, self.inputs.clone());
+        // The vault's deposits a link leaves uncounted are bounded by the live state's receipts when the gate takes
+        // the links (`deposits_held`), as an earlier state holds none it had not scanned yet.
+        let scanned = crate::custody::ScanTime::fixed(u64::MAX);
+        replay.taking_links(self.plan, crate::sequencer::InputHold { scanned, ..self.inputs.clone() });
         let waited = std::time::Instant::now();
         while !replay.reached_through() {
             let (mut offset, mut failed) = (None, None);
@@ -90,14 +94,20 @@ impl Rebuild {
             self.prefix
         );
         ensure!(replay.links_taken(), "the log ends before the last interval link");
-        replay.take_links().into_iter().map(|link| self.sign(link)).collect()
+        let signed = replay.take_links().into_iter().map(|link| {
+            let vault_count = link.vault_count;
+            Ok(Rebuilt { link: LinkEntry::sign(self.sign(link)?, &self.key)?, vault_count })
+        });
+        signed.collect()
     }
 
-    /// The replay the rebuild starts from, and the offset of the snapshot's checkpoint entry it goes on after: the newest
-    /// daily snapshot at or before the anchor signed, on both halves, by a key whose checkpoints the log holds, as a
-    /// promoted key's predecessor signed those it holds, or else the log's first command. The replay pins no signer,
-    /// as a log a promotion moved to another key holds checkpoints of both: the anchor's root and the sequencer's
-    /// prefix authenticate what it reads (`run`).
+    /// The replay the rebuild starts from, and the offset of the snapshot's checkpoint entry it goes on after.
+    ///
+    /// The replay starts from the newest daily snapshot at or before the anchor that one of `signers` signed. Both of
+    /// its signatures must verify under the pair held for that signer. A snapshot at the anchor's own seq must hold
+    /// the anchor's root. With no such snapshot, the replay starts at the log's first command. The replay pins no
+    /// signer, as a log a promotion moved to another key holds checkpoints of both. The anchor's root and the
+    /// sequencer's prefix authenticate what it reads (`run`).
     fn start(&self) -> (Replay, Option<Offset>) {
         let empty = || Replay::with_trust(Some(self.domain), None);
         let Some(dir) = &self.snapshots else { return (empty(), None) };
@@ -108,6 +118,13 @@ impl Rebuild {
             let opened = opened.and_then(|signed| {
                 let crate::daily_snapshots::DailySnapshot { checkpoint, engine, carried, .. } = signed.snapshot;
                 let carried = carried.context("the daily snapshot carries no replay state")?;
+                // A replay from a snapshot at the anchor passes no command there, so the snapshot holds the root check.
+                let anchor = self.plan.anchor;
+                ensure!(
+                    checkpoint.seq != anchor.seq || checkpoint.root.parse::<B256>()? == anchor.root,
+                    "the daily snapshot at the anchor's seq {} holds another root than the anchor's",
+                    anchor.seq
+                );
                 empty().resume(engine, carried, checkpoint, *offset)
             });
             match opened {
@@ -123,23 +140,20 @@ impl Rebuild {
         (empty(), None)
     }
 
-    /// The pair the daily snapshot at `path` must be signed by: its checkpoint's signer, one of `signers`, with the
-    /// ML-DSA key the snapshot carries, which the ECDSA half binds (`daily_snapshots::open_signed`).
+    /// The pair the daily snapshot at `path` must be signed by: the one `signers` holds for its checkpoint's signer.
     /// Error cases:
-    /// - the snapshot cannot be read, or its checkpoint's signer is none of `signers`
+    /// - the snapshot cannot be read, or `signers` holds no pair for its checkpoint's signer
     fn signer_of(&self, path: &std::path::Path) -> anyhow::Result<crate::tee::SignerPair> {
         let covering = crate::daily_snapshots::covering(path)?;
         let address: engine_core::types::AccountId = covering.checkpoint.signer.parse()?;
-        ensure!(self.signers.contains(&address), "its checkpoint's signer {address} signed none of the log's");
-        let key = engine_wire::PqPublicKey::from_base64(&covering.signed.pq_public_key)?;
-        Ok(crate::tee::SignerPair { address, pq_key_id: B256::from(key.key_id()) })
+        self.signers.get(&address).copied().with_context(|| format!("no ML-DSA key is held for its signer {address}"))
     }
 
     /// Signs `link` with the rebuild's key over its parent, and puts the signed checkpoint in its work.
     /// Error cases:
     /// - the key fails to sign
     fn sign(&self, link: crate::sequencer::replay::links::TakenLink) -> anyhow::Result<Work> {
-        let crate::sequencer::replay::links::TakenLink { seq, root, parent, v3, mut work } = link;
+        let crate::sequencer::replay::links::TakenLink { seq, root, parent, v3, mut work, vault_count: _ } = link;
         let (signature, pq_signature) = self.key.sign_checkpoint_v3(self.domain, seq, &root, parent, &v3)?.fields();
         work.checkpoint = Checkpoint {
             parent: Some(parent),
@@ -156,6 +170,12 @@ impl Rebuild {
     }
 }
 
+/// A link the rebuild signed, with the vault's input counter's count at its seq (`TakenLink::vault_count`).
+pub(in crate::sequencer) struct Rebuilt {
+    link: LinkEntry,
+    vault_count: Option<u64>,
+}
+
 /// The gate's interval links while they are rebuilt: the directories a rebuild reads, and its stage.
 #[derive(Default)]
 pub(crate) struct Links {
@@ -164,17 +184,27 @@ pub(crate) struct Links {
     /// A rebuild running on a thread of its own, the parent and signer epoch it was planned over, and where it gives
     /// its links.
     running: Option<Running>,
-    /// Links rebuilt over the gate's parent, waiting for a member to confirm the last one's seq (`links_admitted`).
-    ready: Vec<Work>,
+    /// Links rebuilt over the gate's parent, waiting for a member to confirm the last one's seq (`links_admitted`), and
+    /// the signer epoch they sign.
+    ready: Vec<LinkEntry>,
+    ready_epoch: u64,
     /// When the last rebuild failed, after which the next waits `RETRY_AFTER`.
     failed_at: Option<std::time::Instant>,
+}
+
+impl Links {
+    /// Whether a rebuild runs.
+    #[cfg(test)]
+    pub(crate) fn rebuilding(&self) -> bool {
+        self.running.is_some()
+    }
 }
 
 /// A rebuild on its thread.
 struct Running {
     anchor: crate::log::CheckpointParent,
     epoch: u64,
-    results: std::sync::mpsc::Receiver<anyhow::Result<Vec<Work>>>,
+    results: std::sync::mpsc::Receiver<anyhow::Result<Vec<Rebuilt>>>,
 }
 
 /// How long a rebuild waits for the log's file to hold the command it reads through.
@@ -206,6 +236,19 @@ impl crate::sequencer::Sequencer {
             };
             let (anchor, epoch) = (running.anchor, running.epoch);
             gate.links.running = None;
+            // A deposit the live state holds that a link's state left uncounted for longer than the allowed lag would let a
+            // proof strike the link, as it would a checkpoint the gate holds for its inputs.
+            let links = links.and_then(|links| {
+                for rebuilt in &links {
+                    if let Some(why) = deposits_held(&self.engine, &self.inputs, rebuilt) {
+                        anyhow::bail!(
+                            "the link at seq {} would sign input counters a proof could strike: {why}",
+                            rebuilt.link.work.checkpoint.seq
+                        );
+                    }
+                }
+                Ok(links.into_iter().map(|rebuilt| rebuilt.link).collect::<Vec<_>>())
+            });
             match links {
                 // A parent the worker superseded, or a new signer epoch, while the rebuild ran leaves its links on no
                 // chain the store takes: the next attempt plans again from where the gate stands.
@@ -213,7 +256,7 @@ impl crate::sequencer::Sequencer {
                     info!(anchor = anchor.seq, "the rebuilt interval links no longer extend the gate's parent");
                     return Ok(true);
                 }
-                Ok(links) => gate.links.ready = links,
+                Ok(links) => (gate.links.ready, gate.links.ready_epoch) = (links, epoch),
                 Err(e) => {
                     error!(alert = "interval_links_rebuild_failed", "the missing interval links: {e:#}");
                     gate.links.failed_at = Some(self.clock.instant());
@@ -221,8 +264,9 @@ impl crate::sequencer::Sequencer {
                 }
             }
         }
-        if let Some(last) = gate.links.ready.last().map(|work| work.checkpoint.seq) {
-            if gate.links.ready.first().and_then(|work| work.checkpoint.parent) != Some(gate.parent) {
+        if let Some(last) = gate.links.ready.last().map(|link| link.work.checkpoint.seq) {
+            let parent = gate.links.ready.first().and_then(|link| link.work.checkpoint.parent);
+            if parent != Some(gate.parent) || gate.links.ready_epoch != self.signer_epoch {
                 gate.links.ready.clear();
                 return Ok(true);
             }
@@ -257,7 +301,8 @@ impl crate::sequencer::Sequencer {
         let plan = LinkPlan { anchor, max, through: seq, epoch, assignment };
         let domain = CheckpointDomain { chain_id: self.chain_id, vault: self.vault };
         let prefix = B256::from(self.command_prefix);
-        let (key, inputs, signers) = (self.key.clone(), self.inputs.clone(), self.snapshot_signers.clone());
+        let (key, inputs) = (self.key.clone(), self.inputs.clone());
+        let signers = self.snapshot_pairs();
         let rebuild = Rebuild { log, snapshots, domain, key, plan, inputs, signers, prefix };
         let (send, results) = std::sync::mpsc::channel();
         std::thread::Builder::new()
@@ -275,6 +320,20 @@ impl crate::sequencer::Sequencer {
         let gate = self.gate.as_mut().expect("checked above");
         gate.links.running = Some(Running { anchor, epoch, results });
         Ok(true)
+    }
+
+    /// The pairs a rebuild may start from a daily snapshot of: this node's own, and each other key whose checkpoints the
+    /// log holds with the ML-DSA key the log's seals adopted for it.
+    fn snapshot_pairs(&self) -> std::collections::BTreeMap<engine_core::types::AccountId, crate::tee::SignerPair> {
+        let adopted = self.signer_pq_keys.iter().filter(|(signer, _)| self.snapshot_signers.contains(signer));
+        let mut pairs: std::collections::BTreeMap<_, _> = adopted
+            .map(|(signer, key)| {
+                (*signer, crate::tee::SignerPair { address: *signer, pq_key_id: B256::from(key.key_id()) })
+            })
+            .collect();
+        let own = self.key.pair();
+        pairs.insert(own.address, own);
+        pairs
     }
 
     /// Whether the liveness rule admits a checkpoint at `seq`, as it admits each signed checkpoint
@@ -297,16 +356,17 @@ impl crate::sequencer::Sequencer {
     /// Error cases:
     /// - a link is not a v3 checkpoint, or its root is not hex
     /// - the log cannot be written, or the registry is poisoned (`publish_link`)
-    fn log_links(&mut self, links: Vec<Work>) -> anyhow::Result<()> {
+    fn log_links(&mut self, links: Vec<LinkEntry>) -> anyhow::Result<()> {
         let Some(last) = links.last() else { return Ok(()) };
-        let last = super::chains::as_parent(&last.checkpoint)?;
-        let signed =
-            links.iter().map(|work| super::chains::as_parent(&work.checkpoint)).collect::<anyhow::Result<Vec<_>>>()?;
+        let last = super::chains::as_parent(&last.work.checkpoint)?;
+        let signed = links.iter().map(|link| super::chains::as_parent(&link.work.checkpoint));
+        let signed = signed.collect::<anyhow::Result<Vec<_>>>()?;
         info!(links = links.len(), last = last.seq, "the missing interval links are rebuilt and logged");
-        for work in links {
-            let v3 = work.checkpoint.v3.as_ref().context("a rebuilt link is not a v3 checkpoint")?;
-            self.points.keep(work.checkpoint.seq, v3.prefix);
-            self.record(LogEntry::Link(LinkEntry::sign(work.clone(), &self.key)?))?;
+        for link in links {
+            let v3 = link.work.checkpoint.v3.as_ref().context("a rebuilt link is not a v3 checkpoint")?;
+            self.points.keep(link.work.checkpoint.seq, v3.prefix);
+            let work = link.work.clone();
+            self.record(LogEntry::Link(link))?;
             self.snapshot_work.push(work.clone());
             self.publish_link(work)?;
         }
@@ -326,3 +386,25 @@ impl crate::sequencer::Sequencer {
         Ok(())
     }
 }
+
+/// Why a proof could strike `rebuilt` for the vault's deposits, if it could. The live `engine`'s receipts at deposit
+/// ids from the link's vault count up, and the block time the deposit scan has read through now, bound the deposits its
+/// state left uncounted. One emitted more than the allowed lag, less `INPUT_LAG_MARGIN`, before the link's stamp holds
+/// the link, as the gate holds a checkpoint for its inputs (`checkpoints::inputs`).
+fn deposits_held(
+    engine: &engine_core::Engine,
+    inputs: &crate::sequencer::InputHold,
+    rebuilt: &Rebuilt,
+) -> Option<String> {
+    let (count, lag) = (rebuilt.vault_count?, inputs.lag?);
+    let stamp = rebuilt.link.work.checkpoint.v3.as_ref().map_or(0, |v3| v3.stamp / 1_000);
+    let scanned = inputs.scanned.read().unwrap_or_default();
+    let since = engine.oldest_deposit_from(count).map_or(scanned, |oldest| oldest.min(scanned));
+    let held_from = since.saturating_add(lag.as_secs()).saturating_sub(super::inputs::INPUT_LAG_MARGIN.as_secs());
+    (held_from < stamp).then(|| {
+        format!("a deposit from {since} s is uncounted at its state, and the allowed lag runs out before its stamp {stamp} s")
+    })
+}
+
+#[cfg(test)]
+mod tests;

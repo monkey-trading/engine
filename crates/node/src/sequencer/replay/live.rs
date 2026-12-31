@@ -201,11 +201,13 @@ impl LiveReplay {
                     ts: command.sequenced.ts,
                     sealer: command.seal.as_ref().map(|seal| seal.signer),
                 });
-                if self.rooted.wanted.remove(&command.sequenced.seq) {
-                    self.take_root(command.sequenced.seq);
+                let seq = command.sequenced.seq;
+                if self.rooted.wanted.remove(&seq) | self.rooted.link_wanted.remove(&seq) {
+                    self.take_root(seq);
                 }
             }
             LogEntry::Checkpoint(checkpoint) => {
+                self.anchor_link_roots(checkpoint.seq);
                 self.retained.checkpoint(checkpoint);
                 self.record_entry_root(checkpoint);
                 let engine = &self.replay.engine;
@@ -234,11 +236,13 @@ impl LiveReplay {
                 let work = &link.work;
                 if let Some(v3) = &work.checkpoint.v3 {
                     let stamp = Millis::try_from(v3.stamp).unwrap_or(Millis::MAX);
-                    self.checkpoints.entry(work.checkpoint.seq).or_insert((work.clone(), stamp));
+                    self.checkpoints.insert(work.checkpoint.seq, (work.clone(), stamp));
                 }
                 let unsigned =
                     crate::log::Checkpoint { signature: String::new(), pq_signature: None, ..work.checkpoint.clone() };
-                self.rooted.links.entry(work.checkpoint.seq).or_insert(unsigned);
+                // A later link at the same seq, as a rebuild in a new signer epoch logs one, replaces the earlier.
+                self.rooted.links.insert(work.checkpoint.seq, unsigned);
+                self.anchor_link_roots(work.checkpoint.seq);
                 if self.checkpoints.len() > RETAINED_CHECKPOINTS {
                     self.checkpoints.pop_first();
                     self.complete = false;

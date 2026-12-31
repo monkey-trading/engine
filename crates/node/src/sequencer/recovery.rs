@@ -385,6 +385,7 @@ impl Sequencer {
             snapshot_work: resumed.work.clone(),
             snapshot_anchor_work: recovery_anchor_work.clone(),
             snapshot_signers: checkpoint_signers,
+            signer_pq_keys: cover.keys().clone(),
             captures: snapshots::Captures::publishing(cfg.daily_snapshots.as_deref(), dedup_checkpoint_seq, fold),
             marks: Default::default(),
             pipeline: None,

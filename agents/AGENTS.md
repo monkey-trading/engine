@@ -1201,9 +1201,10 @@ an index: load only the rule whose hint matches the current action.
   `sequencer/checkpoints/rebuild.rs` rebuilds the interval links a chain lacks. A thread of its own replays the log
   from the newest daily snapshot one of the log's signers signed, through `sequencer/replay/links.rs`. The gate logs
   each link as a `link` entry (`log/link.rs`). `Replay::apply_link` applies one in every replay. `replay_audit/links.rs`
-  checks each link's root for `engine replay`, and `watch/links.rs` for the watcher. `availability/range.rs` answers a
-  challenge of a link's range,
-  from V121 each signing the engine's inputs digest and held
+  checks each link's root for `engine replay`. A watcher's replica takes the state where a link would stand
+  (`LiveReplay::want_link_roots`), with `watch/links.rs` replaying its copy when it did not. `availability/range.rs`
+  answers a challenge of a link's range. Checkpoints are,
+  from V121, each signing the engine's inputs digest and held
   while the carried stakes are mirrored again or the log records no counters and, with `[checkpoints] input_proof`,
   whose allowed lag the setup reads, until the input proof's sources are read and while one counts and the log does
   not count it from the configured contract, and while a counted source may hold an event older than the lag less 10 minutes
@@ -2863,8 +2864,8 @@ an index: load only the rule whose hint matches the current action.
   with a 60 s challenge window and a 10% cap a withdrawal refused inside its checkpoint's window and paid after it and
   one past the cap refused until its checkpoint is no longer young and then paid, each refusal read as of a mined block
   from the authorization's issue time, the payouts read's times checked
-  against the store (`withdrawal_scenario/window.rs`), a node on a store capped at eight commands stopped between an
-  interval's last command and its checkpoint entry, whose restart withholds its checkpoints past the cap, then
+  against the store (`withdrawal_scenario/window.rs`), a node on a store capped at two hundred commands stopped between
+  an interval's last command and its checkpoint entry, whose restart withholds its checkpoints past the cap, then
   rebuilds, logs and posts the missing link and pays a withdrawal approved before the stop
   (`withdrawal_scenario/interval_links.rs`), and guardian
   pause and signer retirement scenario; `dev-exit.sh`, the exit against the latest checkpoint past its window on Anvil,

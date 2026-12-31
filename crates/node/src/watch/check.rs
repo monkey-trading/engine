@@ -84,10 +84,21 @@ impl Checks {
                 if found == wanted { Verdict::Matches } else { Verdict::Differs { held: Some(found) } }
             }
             Shown::Gone => {
+                // A rebuilt link stands after the commands that follow its seq, so a copy that holds the head's command
+                // may still lack the link after it: the copy waits to pass that head, under the grace a copy short of
+                // a posting's commands has, which a copy that stops taking commands runs out.
                 if let Judged::Checkpoint(..) = what {
                     let head = *self.passed.entry(what).or_insert_with(|| held.operator_head().unwrap_or(0));
-                    if held.last_seq().is_some_and(|tip| tip < head) {
-                        return Verdict::Waiting;
+                    let tip = held.last_seq();
+                    if tip.is_some_and(|tip| tip <= head) {
+                        let waited = self.waiting.entry(what).or_insert((now, tip));
+                        if waited.1 != tip {
+                            *waited = (now, tip);
+                        }
+                        if now.duration_since(waited.0) < self.grace {
+                            return Verdict::Waiting;
+                        }
+                        return Verdict::Missing { from: tip.map_or(0, |tip| tip + 1), to: head + 1 };
                     }
                 }
                 self.waiting.remove(&what);

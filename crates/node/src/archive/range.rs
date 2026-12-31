@@ -166,12 +166,14 @@ pub(crate) fn piece_bytes(dir: &Path, view: &Manifest, index: u64, seq: u64) -> 
     Ok(piece)
 }
 
-/// The root of the checkpoint `view`'s copy holds at `seq`, read from its completed segments in `dir`; `None` when
-/// the copy holds no checkpoint there.
+/// The root of the checkpoint `view`'s copy holds at `seq`, read from its completed segments in `dir`: its entry
+/// there, or else a rebuilt link at `seq`, which the copy holds after the commands since its seq. `None` when the
+/// copy holds neither.
 /// Error cases:
 /// - as `range_bytes`, with no completed segment holding `seq`
 pub(crate) fn checkpoint_root(dir: &Path, view: &Manifest, seq: u64) -> anyhow::Result<Option<String>> {
-    ensure!(seq < view.unlisted_from()?, "seq {seq} is not in a completed segment yet");
+    let completed = view.unlisted_from()?;
+    ensure!(seq < completed, "seq {seq} is not in a completed segment yet");
     let mut root = None;
     entries_of((dir, &BTreeMap::new()), view, seq..=seq, |head, line| {
         if head.entry == "checkpoint"
@@ -182,6 +184,18 @@ pub(crate) fn checkpoint_root(dir: &Path, view: &Manifest, seq: u64) -> anyhow::
         }
         Ok(())
     })?;
+    if root.is_none() {
+        entries_of((dir, &BTreeMap::new()), view, seq..=completed - 1, |head, line| {
+            if root.is_none()
+                && head.entry == "link"
+                && let LogEntry::Link(link) = serde_json::from_slice(line).context("a rebuilt link")?
+                && link.work.checkpoint.seq == seq
+            {
+                root = Some(link.work.checkpoint.root);
+            }
+            Ok(())
+        })?;
+    }
     Ok(root)
 }
 

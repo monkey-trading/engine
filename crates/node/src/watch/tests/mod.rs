@@ -14,6 +14,7 @@ mod gap;
 mod heads;
 mod inputs;
 mod late;
+mod links;
 mod operator_key;
 mod poll;
 mod prove;

@@ -62,3 +62,64 @@ pub fn check(path: &Path) -> anyhow::Result<usize> {
     }
     Ok(links.len())
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::checkpoints::Work;
+    use crate::log::{Assignment, CheckpointParent, CheckpointV3, LinkEntry};
+    use crate::tee::EnclaveKey;
+
+    /// The node's latest reference log, a single file.
+    fn reference() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/reference/v120.jsonl")
+    }
+
+    /// A copy of the reference log with a rebuilt link at seq 3 appended, signing `root` and `prefix`.
+    fn with_link(name: &str, root: B256, prefix: B256) -> PathBuf {
+        let dir = crate::test_support::scratch_dir(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("log.jsonl");
+        let key = EnclaveKey::test_key();
+        let v3 = CheckpointV3 {
+            prefix,
+            stamp: 0,
+            inputs: B256::ZERO,
+            epoch: 1,
+            assignment: Assignment::default(),
+            seal_link: B256::ZERO,
+            points: B256::ZERO,
+        };
+        let checkpoint = Checkpoint {
+            parent: Some(CheckpointParent::default()),
+            seq: 3,
+            root: root.to_string(),
+            signature: String::new(),
+            pq_signature: None,
+            signer: key.address_hex(),
+            domain: None,
+            deferred_withdrawals: true,
+            v3: Some(v3),
+        };
+        let work = Work::capture(checkpoint, Default::default(), &engine_core::Engine::new());
+        let link = LogEntry::Link(LinkEntry::sign(work, &key).unwrap());
+        let text = std::fs::read_to_string(reference()).unwrap();
+        std::fs::write(&path, format!("{text}{}\n", serde_json::to_string(&link).unwrap())).unwrap();
+        path
+    }
+
+    /// A link at the root and prefix the log's commands give at its seq is checked; one at another root or prefix is
+    /// refused, naming the field.
+    #[test]
+    fn a_link_is_held_to_the_root_and_prefix_the_logs_commands_give() {
+        assert_eq!(check(&reference()).unwrap(), 0, "a log with no link checks none");
+        let claim = LogClaims::new(&reference()).command_claims(&[4]).unwrap()[0];
+        assert_eq!(check(&with_link("links-true", claim.root, claim.logged)).unwrap(), 1);
+        let wrong_root = check(&with_link("links-root", B256::repeat_byte(9), claim.logged)).unwrap_err();
+        assert!(wrong_root.to_string().contains("signs root"), "{wrong_root:#}");
+        let wrong_prefix = check(&with_link("links-prefix", claim.root, B256::repeat_byte(9))).unwrap_err();
+        assert!(wrong_prefix.to_string().contains("signs prefix"), "{wrong_prefix:#}");
+    }
+}

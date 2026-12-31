@@ -105,8 +105,15 @@ impl Engine {
     /// its counter has yet to consume, from its count up, a receipt with no event counting as zero; `None` with none.
     pub fn oldest_uncounted_deposit(&self) -> Option<u64> {
         let counter = self.input_counter(InputSource::Vault)?;
+        self.oldest_deposit_from(counter.count)
+    }
+
+    /// The earliest emission time, in seconds, among the live receipts at deposit ids from `count` up, a receipt with
+    /// no event counting as zero; `None` with none. With an earlier state's count, it bounds what that state left
+    /// uncounted among the receipts this one holds.
+    pub fn oldest_deposit_from(&self, count: u64) -> Option<u64> {
         let coverage = self.coverage().expect("indexes initialised");
-        let references = coverage.by_id.range(counter.count..).flat_map(|(_, held)| held);
+        let references = coverage.by_id.range(count..).flat_map(|(_, held)| held);
         let recorded =
             references.map(|reference| self.deposits.get(reference).expect("an indexed receipt is recorded"));
         recorded.map(|recorded| recorded.receipt.event.map_or(0, |event| event.time)).min()

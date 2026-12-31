@@ -14,6 +14,8 @@ use super::*;
 use crate::checkpoints::{Registry, Work};
 use crate::log::{CheckpointParent, LogEntry, PrefixRing};
 use crate::sequencer::SequencerConfig;
+use crate::sequencer::checkpoints::rebuild::Rebuild;
+use crate::sequencer::replay::links::LinkPlan;
 use crate::test_support::{log_entries, sample_around};
 
 /// A boundary whose checkpoint was withheld leaves every later checkpoint past the store's cap. The next attempt
@@ -107,6 +109,60 @@ fn a_restart_takes_the_logged_links_back_as_outstanding_checkpoints() {
     assert_eq!(recovered[1..], expected, "the anchor, then the links and the checkpoint over the last");
     seq.trust(sample_around(clock.as_ref())).unwrap();
     assert_eq!(seq.gate.as_ref().unwrap().parent.seq, next.seq, "the chain goes on from the checkpoint over them");
+}
+
+/// Links a rebuild gives once the gate's parent has moved, as a supersession moves it while the rebuild runs, extend no
+/// chain the store takes: the gate drops them, logs and posts none, and plans again from where it stands.
+#[test]
+fn links_over_a_parent_the_gate_has_left_are_dropped() {
+    let mut node = capped(Node::new("interval-links-moved"));
+    withhold(&mut node, 2 * CAP + 2, CAP);
+    node.seq.checkpoint().unwrap();
+    assert!(node.seq.gate.as_ref().unwrap().links.rebuilding(), "the first attempt starts a rebuild");
+    let moved = CheckpointParent { has_checkpoint: true, seq: node.anchor.seq + 1, root: B256::repeat_byte(7) };
+    node.seq.gate.as_mut().unwrap().parent = moved;
+    let started = Instant::now();
+    while node.seq.gate.as_ref().unwrap().links.rebuilding() {
+        node.seq.checkpoint().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(60), "the rebuild answers within a minute");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(logged_links(&node).is_empty(), "no link over the parent the gate left is logged");
+    assert!(node.queued.try_recv().is_err(), "nor posted");
+}
+
+/// A rebuild signs no link over a log that does not replay to the anchor's root, nor over one that does not reach the
+/// sequencer's command prefix at its last command, which chains every command the host's log gave it.
+#[test]
+fn a_rebuild_refuses_a_log_that_misses_the_anchors_root_or_the_sequencers_prefix() {
+    let mut node = capped(Node::new("interval-links-refused"));
+    withhold(&mut node, CAP + 2, CAP);
+    let seq = &node.seq;
+    let anchor =
+        CheckpointParent { has_checkpoint: true, seq: node.anchor.seq, root: node.anchor.root.parse().unwrap() };
+    let prefix = B256::from(seq.command_prefix);
+    let rebuild = |anchor, prefix| Rebuild {
+        log: node.dir.clone(),
+        snapshots: None,
+        domain: crate::log::CheckpointDomain { chain_id: seq.chain_id, vault: seq.vault },
+        key: seq.key.clone(),
+        plan: LinkPlan {
+            anchor,
+            max: CAP,
+            through: seq.last_seq().unwrap(),
+            epoch: seq.signer_epoch,
+            assignment: crate::log::Assignment::default(),
+        },
+        inputs: seq.inputs.clone(),
+        signers: BTreeMap::new(),
+        prefix,
+    };
+    assert_eq!(rebuild(anchor, prefix).run().unwrap().len(), 1, "the log as the sequencer wrote it");
+    let elsewhere = CheckpointParent { root: B256::repeat_byte(5), ..anchor };
+    let e = rebuild(elsewhere, prefix).run().err().expect("another anchor root");
+    assert!(format!("{e:#}").contains("not the anchor's"), "{e:#}");
+    let e = rebuild(anchor, B256::repeat_byte(6)).run().err().expect("another prefix");
+    assert!(format!("{e:#}").contains("not the sequencer's"), "{e:#}");
 }
 
 // ── Helpers ──

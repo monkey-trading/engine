@@ -65,6 +65,35 @@ pub(crate) fn at_seq(dir: &Path, seq: u64) -> anyhow::Result<Vec<Signed>> {
             Err(e) => return Err(e).with_context(|| format!("reading the copy at seq {seq}")),
         }
     }
+    // A rebuilt link at `seq` stands in the log after the commands since its seq.
+    if passed && !found.iter().any(|signed| matches!(signed.kind, crate::watch::prove::artefact::Kind::Checkpoint)) {
+        found.extend(link_at(&files[last..], seq)?);
+    }
+    Ok(found)
+}
+
+/// The rebuilt link at `seq` the segment files `files` hold, as an artefact, if any.
+/// Error cases:
+/// - a segment cannot be read, or an entry does not parse
+fn link_at(files: &[(u64, std::path::PathBuf)], seq: u64) -> anyhow::Result<Option<Signed>> {
+    let mut found = None;
+    for (_, path) in files {
+        let read = read_file(path, |entry| match entry {
+            LogEntry::Link(link) if link.work.checkpoint.seq == seq && link.work.checkpoint.v3.is_some() => {
+                match Signed::entry(&link.work.checkpoint) {
+                    Ok(signed) => found = Some(signed),
+                    Err(e) => debug!(seq, "the copy's rebuilt link is not an artefact: {e:#}"),
+                }
+                Err(Stop.into())
+            }
+            _ => Ok(()),
+        });
+        match read {
+            Ok(()) => {}
+            Err(e) if e.downcast_ref::<Stop>().is_some() => break,
+            Err(e) => return Err(e).with_context(|| format!("reading the copy for a link at seq {seq}")),
+        }
+    }
     Ok(found)
 }
 

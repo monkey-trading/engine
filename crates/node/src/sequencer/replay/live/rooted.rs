@@ -31,9 +31,56 @@ pub(super) struct Rooted {
     /// replay checked its signature and, where it still held them, its prefix, but not its root: the log holds it
     /// after the replay passed its seq.
     pub(super) links: BTreeMap<u64, crate::log::Checkpoint>,
+    /// The store's interval cap, with which the replica takes the roots where the gate would rebuild a missing link
+    /// (`want_link_roots`); `None` takes none.
+    pub(super) link_cap: Option<u64>,
+    /// The seqs of the latest checkpoint and link entries, newest last, which a rebuild's links would extend.
+    pub(super) anchors: std::collections::VecDeque<u64>,
+    /// The seqs one cap and more after each of `anchors`, where the replica takes the state root as it passes them.
+    pub(super) link_wanted: BTreeSet<u64>,
 }
 
+/// How many checkpoint and link entries back the replica takes roots after, as a rebuild's links extend the gate's
+/// parent, which may be a main checkpoint before the fallback chain's newest link.
+const LINK_ANCHORS: usize = 4;
+
+/// How many caps after each anchor the replica takes a root at: a rebuild of that many links.
+const LINK_ROOTS_AHEAD: u64 = 16;
+
 impl LiveReplay {
+    /// Has the replica take the state root, inputs digest and counters at each seq a rebuilt link would stand at under
+    /// the store's interval `cap`: one cap and more after each of the latest checkpoint and link entries
+    /// (`checkpoints::rebuild`). A link the log holds only after the commands since its seq is then judged on the state
+    /// the replica took there. The entries the replay passed before it was told the cap count too, so a copy opened
+    /// after the gate's parent still takes the state where a rebuild over it would stand.
+    pub(crate) fn want_link_roots(&mut self, cap: Option<u64>) {
+        let cap = cap.filter(|cap| *cap > 0);
+        if self.rooted.link_cap == cap {
+            return;
+        }
+        self.rooted.link_cap = cap;
+        self.rooted.anchors.clear();
+        self.rooted.link_wanted.clear();
+        let passed: BTreeSet<u64> = self.rooted.entries.keys().chain(self.rooted.links.keys()).copied().collect();
+        let latest: Vec<u64> = passed.into_iter().rev().take(LINK_ANCHORS).collect();
+        for seq in latest.into_iter().rev() {
+            self.anchor_link_roots(seq);
+        }
+    }
+
+    /// Takes `seq`, a checkpoint or link entry's seq, as an anchor a rebuild's links would extend.
+    pub(super) fn anchor_link_roots(&mut self, seq: u64) {
+        let Some(cap) = self.rooted.link_cap else { return };
+        let rooted = &mut self.rooted;
+        rooted.anchors.push_back(seq);
+        if rooted.anchors.len() > LINK_ANCHORS {
+            rooted.anchors.pop_front();
+        }
+        let tip = self.replay.engine.last_seq().unwrap_or(0);
+        let boundaries = rooted.anchors.iter().flat_map(|anchor| (1..=LINK_ROOTS_AHEAD).map(move |k| anchor + k * cap));
+        rooted.link_wanted = boundaries.filter(|boundary| *boundary > tip).collect();
+    }
+
     /// Has the replica take the state root after the command at `seq` as it passes it, for a posted checkpoint
     /// the copy may hold no entry for. A seq the replica is at takes it now. `false` for one it has passed, whose
     /// state is gone unless a checkpoint entry at `seq` holds its root (`root_at`).

@@ -190,9 +190,33 @@ pub(crate) fn truncate_to_checkpoint(dir: &Path, seq: u64, root: &str) -> anyhow
         }
     }
     let Some((index, end)) = target else {
+        // A rebuilt link at `seq` stands in the log after the commands since its seq, so the cut keeps the log through
+        // the command at `seq`, which the link's root is the state after, and drops the link with what follows.
+        if holds_link(&files[first..], seq, root) {
+            return truncate_after_command(dir, seq);
+        }
         bail!("the log in {} holds no checkpoint at seq {seq} with root {root}", dir.display());
     };
     cut_after(dir, &files, index, end)
+}
+
+/// Whether the segment files `files` hold a rebuilt link at `seq` with `root`. A read that fails before it finds one,
+/// as at a line a crash cut short, finds none, and the cut refuses as for a log with no checkpoint there.
+fn holds_link(files: &[(u64, std::path::PathBuf)], seq: u64, root: &str) -> bool {
+    let mut found = false;
+    for (_, path) in files {
+        let _ = crate::log::read_file(path, |entry| match entry {
+            LogEntry::Link(link) if link.work.checkpoint.seq == seq && link.work.checkpoint.root == root => {
+                found = true;
+                Err(crate::log::Stop.into())
+            }
+            _ => Ok(()),
+        });
+        if found {
+            return true;
+        }
+    }
+    false
 }
 
 /// Truncates the log in `dir` before its first command after the one at `seq`, keeping every entry at `seq`: a

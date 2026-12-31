@@ -153,6 +153,12 @@ impl Follower {
         &self.replica
     }
 
+    /// Has the replica take the state where a rebuilt link would stand under the store's interval `cap`
+    /// (`LiveReplay::want_link_roots`).
+    pub(crate) fn want_link_roots(&mut self, cap: Option<u64>) {
+        self.replica.want_link_roots(cap);
+    }
+
     /// The replica, for a test that moves it as a long replay would.
     #[cfg(test)]
     pub(crate) fn replica_mut(&mut self) -> &mut LiveReplay {

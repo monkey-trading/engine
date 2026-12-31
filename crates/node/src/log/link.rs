@@ -1,7 +1,8 @@
-//! A rebuilt interval link as the log holds it (`LogEntry::Link`): the signed checkpoint at an earlier seq, the custody
-//! work at that seq, and the signer's hybrid signature over the work. The checkpoint's own signature covers the
-//! checkpoint alone, so this one covers the accounting a recovery takes from the entry: a host that alters it in a
-//! copy fails every replay that reads the copy.
+//! A rebuilt interval link as the log holds it (`LogEntry::Link`).
+//!
+//! The entry holds the signed checkpoint at an earlier seq and the deposit accounting at that seq. It also holds the
+//! signer's hybrid signature over that accounting. The checkpoint's own signature covers the checkpoint alone. This
+//! one covers the accounting a recovery reads from the entry, so a copy whose host altered it fails every replay.
 
 use anyhow::Context;
 use engine_core::eip712::B256;
@@ -39,8 +40,9 @@ impl LinkEntry {
         Ok(Self { work, signature, pq_public_key, pq_signature })
     }
 
-    /// Checks that the key that signed the link's checkpoint signed its work, with both halves: ECDSA recovers the
-    /// checkpoint's signer over a digest that names the ML-DSA key the entry carries, and ML-DSA verifies under it.
+    /// Checks that the key that signed the link's checkpoint also signed its accounting, with both halves. The ECDSA
+    /// half must recover the checkpoint's signer, over a digest that names the ML-DSA key the entry carries. The
+    /// ML-DSA half must verify under that key.
     /// Error cases:
     /// - the checkpoint names no signer, the work cannot be encoded, the carried key is none, or a half does not verify
     pub(crate) fn verify(&self) -> anyhow::Result<()> {

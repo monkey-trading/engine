@@ -54,12 +54,17 @@ pub(crate) async fn check(
     let at = chain.observe(View::Finalized, &[]).await?;
     at.validate(&[])?;
     let Some(latest) = at.state.checkpoint.as_ref().map(|(seq, _)| *seq) else { return Ok(StoredReport::default()) };
-    let entries = super::pq::scan(path, |entry| {
-        Ok(match entry {
-            LogEntry::Checkpoint(cp) if cp.v3.is_some() && cp.seq <= latest => Some(cp),
-            _ => None,
-        })
-    })?;
+    let entries =
+        super::pq::scan(path, |entry| {
+            Ok(match entry {
+                // A rebuilt link is a checkpoint the store may hold, at its own seq.
+                LogEntry::Checkpoint(cp)
+                | LogEntry::Link(crate::log::LinkEntry {
+                    work: crate::checkpoints::Work { checkpoint: cp, .. }, ..
+                }) if cp.v3.is_some() && cp.seq <= latest => Some(cp),
+                _ => None,
+            })
+        })?;
     let posted: Vec<bool> = stream::iter(&entries)
         .map(|cp| {
             let at = &at;
