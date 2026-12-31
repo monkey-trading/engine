@@ -154,3 +154,24 @@ fn a_clients_items_take_a_share_of_the_places_held_and_never_the_streams() {
     assert_eq!(clients, 1_024, "a client's items hold a quarter of the places");
     assert!(frames.at(1, 10_000).is_empty() && !frames.at(1, 13_999).is_empty(), "the client's oldest go first");
 }
+
+#[test]
+fn a_stream_frame_replaces_a_clients_copy_of_it_and_keeps_the_streams_place() {
+    use crate::watch::evidence::Frames;
+    use crate::watch::prove::artefact::{Kind, Signed, Source};
+
+    let item = |seq: u64, source: Source| {
+        let head = engine_wire::Head { epoch: 1, turn: 1, position: 1, seq, prefix: [seq as u8; 32] };
+        let halves = (alloy::primitives::Bytes::from(vec![1; 65]), alloy::primitives::Bytes::new());
+        Signed::v2(Kind::Frame, (&head, B256::repeat_byte(7)), halves, source)
+    };
+    let mut frames = Frames::shared();
+    // A client sends the frame before the stream delivers it, and then fills its share.
+    frames.hold(item(5, Source::Client));
+    assert!(!frames.hold(item(5, Source::Stream)), "the frame is held already");
+    assert_eq!(frames.at(1, 5)[0].source, Source::Stream, "as the stream's");
+    for seq in 10_000..12_000 {
+        frames.hold(item(seq, Source::Client));
+    }
+    assert!(!frames.at(1, 5).is_empty(), "the client's flood does not let the stream's frame go");
+}

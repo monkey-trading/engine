@@ -93,14 +93,20 @@ pub(super) struct Holding<T> {
     order: VecDeque<(u64, u64)>,
     /// The keys of the client's items held, oldest first.
     from_clients: VecDeque<(u64, u64)>,
-    /// How many of a client's items may be held, which only the memory shared with the stream's frames limits.
+    /// The most client items held. It is `usize::MAX` where the places are not shared with the stream's frames.
     client_share: usize,
     fresh: BTreeSet<(u64, u64)>,
 }
 
 impl<T> Default for Holding<T> {
     fn default() -> Self {
-        Self { held: BTreeMap::new(), order: VecDeque::new(), from_clients: VecDeque::new(), client_share: usize::MAX, fresh: BTreeSet::new() }
+        Self {
+            held: BTreeMap::new(),
+            order: VecDeque::new(),
+            from_clients: VecDeque::new(),
+            client_share: usize::MAX,
+            fresh: BTreeSet::new(),
+        }
     }
 }
 
@@ -116,7 +122,15 @@ impl<T: Evidence> Holding<T> {
     pub(super) fn hold(&mut self, item: T) -> bool {
         let key = item.key();
         let at = self.held.entry(key).or_default();
-        if at.iter().any(|held| held.covers(&item)) {
+        if let Some(covering) = at.iter().position(|held| held.covers(&item)) {
+            // The stream's item replaces a client's that covers it, so that the client's share, not the stream's
+            // places, is what a flood of public frames uses up.
+            if at[covering].from_client() && !item.from_client() {
+                at[covering] = item;
+                if let Some(place) = self.from_clients.iter().position(|held| *held == key) {
+                    self.from_clients.remove(place);
+                }
+            }
             return false;
         }
         let from_client = item.from_client();
@@ -144,7 +158,8 @@ impl<T: Evidence> Holding<T> {
         true
     }
 
-    /// Lets go the oldest item at `key`, of a client's when `client`, and its place in the order.
+    /// Lets go the oldest item at `key` that is from a client when `client` is true, or is not when it is false. It
+    /// also lets go its place in the order.
     fn let_go(&mut self, key: (u64, u64), client: bool) {
         let Some(at) = self.held.get_mut(&key) else { return };
         let Some(position) = at.iter().position(|held| held.from_client() == client) else { return };
@@ -158,7 +173,8 @@ impl<T: Evidence> Holding<T> {
         }
     }
 
-    /// Lets go the oldest item at `key`, which has left the order already, and says whether it was a client's.
+    /// Lets go the oldest item at `key`, whose place has left the order already. It returns whether the item was from
+    /// a client, or none when no item is held at `key`.
     fn let_go_first(&mut self, key: (u64, u64)) -> Option<bool> {
         let at = self.held.get_mut(&key)?;
         let gone = at.remove(0).from_client();

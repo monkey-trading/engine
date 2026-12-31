@@ -640,8 +640,8 @@ The watcher reads the vault's signing key for a signer epoch once, and stores it
 checks an answer's ECDSA signature with no read, so a forged signature costs no read. A frame that
 no chain point signs has no ML-DSA signature, so it costs no read after that.
 
-When the signature is made under the operator's attested ML-DSA key, and the vault records that key
-for the epoch, the watcher checks the signature itself. That costs one call of the chain, once for each
+When the signature is made under the operator's attested ML-DSA key, which the watcher reads once at
+its start, and the vault records that key for the epoch, the watcher checks the signature itself. That costs one call of the chain, once for each
 epoch, and no more.
 
 For any other signature, the vault's verifier checks it, which costs up to three calls of the chain.
@@ -661,7 +661,8 @@ Some ways remain to use up what all clients share. Each makes genuine submission
   queue of checks.
 
 Records that clients submit take at most a quarter of the 4,096 places in which the watcher holds
-evidence in memory. They cannot shorten how long the stream's frames stay held.
+evidence in memory. When a client sends a frame that the stream also carries, the stream's copy
+replaces it, so that the frame keeps the stream's place.
 
 To learn each client's real address, put the route behind a pass-through proxy and list the proxy:
 

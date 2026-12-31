@@ -577,3 +577,31 @@ async fn each_limit_that_rejects_clients_raises_its_warning() {
     assert_eq!(intake_full.submit(client, &body(&record(0xaa, 2))).await.status, 503);
     assert_eq!(raised(&mut alerts), ["watch_submit_unwritable"]);
 }
+
+#[tokio::test]
+async fn an_address_that_opens_more_connections_than_its_share_is_closed_before_the_handshake() {
+    let dir = dir("watch-submit-connection-rate");
+    certificate(&dir);
+    let listen = ListenSection { connections_per_minute: 2, ..listen(&dir) };
+    let (intake, _) = intake(&dir, &listen);
+    let listener = Listener::bind(&listen, intake).await.expect("the route binds");
+    let route = listener.address;
+    assert_eq!(post_behind_proxy(route, None, &record(0xaa, 1)).await, Some(204));
+    assert_eq!(post_behind_proxy(route, None, &record(0xaa, 2)).await, Some(204));
+    assert_eq!(post_behind_proxy(route, None, &record(0xaa, 3)).await, None, "the third connection is closed");
+    drop(listener);
+}
+
+#[tokio::test]
+async fn a_trusted_proxys_connection_with_no_header_raises_its_warning() {
+    let (_guard, mut alerts, _logs) = capture_alerts_and_logs();
+    let dir = dir("watch-submit-proxy-alert");
+    certificate(&dir);
+    let proxy = ProxyProtocolSection { trusted: vec!["127.0.0.0/8".parse().unwrap()] };
+    let listen = ListenSection { proxy_protocol: Some(proxy), ..listen(&dir) };
+    let (intake, _) = intake(&dir, &listen);
+    let listener = Listener::bind(&listen, intake).await.expect("the route binds");
+    assert_eq!(post_behind_proxy(listener.address, None, &record(0xaa, 1)).await, None);
+    assert_eq!(raised(&mut alerts), ["watch_submit_proxy_refused"]);
+    drop(listener);
+}
