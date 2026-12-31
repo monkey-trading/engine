@@ -35,6 +35,8 @@ pub(super) struct Relayer {
     pub openings: Mutex<Vec<u64>>,
     /// The reserved games taken over, in order.
     pub takeovers: Mutex<Vec<u64>>,
+    /// The take-overs submitted, refused ones included.
+    pub takeover_attempts: Mutex<u32>,
 }
 
 impl Relayer {
@@ -53,6 +55,7 @@ impl Relayer {
             held: tokio::sync::Semaphore::new(0),
             openings: Mutex::default(),
             takeovers: Mutex::default(),
+            takeover_attempts: Mutex::default(),
         }
     }
 }
@@ -76,6 +79,14 @@ impl Submits for Relayer {
         tokio::time::sleep(Duration::from_millis(5)).await;
         self.sending.store(false, Ordering::SeqCst);
         let mut chain = self.chain.0.lock().unwrap();
+        if data[..4] == takeOverCall::SELECTOR {
+            *self.takeover_attempts.lock().unwrap() += 1;
+        }
+        if data[..4] == takeOverCall::SELECTOR && chain.another_takes_over {
+            // Another process with the same relayer took the defence first, and the game refuses this one.
+            (chain.head.defender, chain.taken_over_at) = (RELAYER, chain.head.due);
+            return Err(Refusal("the take-over's transaction 0x04 reverted: NotStalled".to_owned()).into());
+        }
         if data[..4] == takeOverCall::SELECTOR && chain.holder_moves_first {
             // The holder's move lands first: it is the challenger's move, and the game refuses the take-over.
             chain.head.challengerToMove = true;
