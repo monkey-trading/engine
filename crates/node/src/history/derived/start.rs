@@ -12,6 +12,7 @@ use std::path::Path;
 use anyhow::{Context, ensure};
 use engine_core::Engine;
 use engine_core::event::Event;
+use engine_core::types::Millis;
 use tracing::{info, warn};
 
 use crate::daily_snapshots::{self, Listed};
@@ -35,6 +36,34 @@ pub(crate) fn engine_from(snapshots: Option<&Path>, fits: impl Fn(&Listed) -> bo
         }
     }
     Engine::new()
+}
+
+/// Returns the engine that the binary questions store starts from when it holds no command, before the command at
+/// `seq`. `since` is the oldest instant whose rows the history serves.
+///
+/// The store starts at the newest daily snapshot stamped before `since` after which the host holds the log in `log`.
+/// A strike with a served row was live at that snapshot, or was listed after it. When the host holds no such
+/// snapshot, the store starts from genesis if the host holds the log from its start. Otherwise it starts at the oldest
+/// snapshot before `seq` after which the host holds the log, which is the earliest point the host can read the log
+/// from. With no log to read, it starts at the newest snapshot before `seq`.
+pub(crate) fn terms_start(snapshots: Option<&Path>, log: Option<&Path>, seq: u64, since: Millis) -> Engine {
+    let Some(log) = log else { return engine_from(snapshots, |listing| listing.seq < seq) };
+    let held = |from: u64| crate::log::ensure_local(log, from).is_ok();
+    let engine = engine_from(snapshots, |listing| listing.seq < seq && listing.ts < since && held(listing.seq + 1));
+    if engine.last_seq().is_some() || held(0) {
+        return engine;
+    }
+    let oldest = snapshots.and_then(|dir| oldest(dir, |listing| listing.seq < seq && held(listing.seq + 1)));
+    engine_from(snapshots, |listing| oldest.as_ref().is_some_and(|oldest| listing.seq <= oldest.seq))
+}
+
+/// Returns the oldest snapshot listed in `dir` that `fits` and whose file the host holds. Returns none when there is
+/// none, or when the listing cannot be read.
+fn oldest(dir: &Path, fits: impl Fn(&Listed) -> bool) -> Option<Listed> {
+    let listed = daily_snapshots::read_manifest(dir).ok()?;
+    listed
+        .into_iter()
+        .find(|listing| fits(listing) && daily_snapshots::canonical(listing) && dir.join(&listing.file).exists())
 }
 
 /// The newest `ATTEMPTS` snapshots listed in `dir` that `fits` and whose file the host holds, newest first; none when
