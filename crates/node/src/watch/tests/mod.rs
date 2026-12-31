@@ -1,5 +1,5 @@
 //! Tests of the watcher: its judgments, its walk over the vault's events, its checks against a real follower's
-//! copy, the client's v2 answers it keeps, and its config.
+//! copy, what it tells the quote check, the client's v2 answers it keeps, and its config.
 
 mod bucket;
 mod chain;
@@ -17,6 +17,7 @@ mod late;
 mod operator_key;
 mod poll;
 mod prove;
+mod quotes;
 mod short;
 mod stored;
 mod stream_frames;

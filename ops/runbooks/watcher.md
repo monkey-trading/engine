@@ -44,6 +44,7 @@ copy of the log.
 - [The operator's watcher](#the-operators-watcher)
 - [Availability challenges](#availability-challenges)
 - [Price challenges](#price-challenges)
+- [Quote checks](#quote-checks)
 - [Appeals](#appeals)
 - [Replay disputes](#replay-disputes)
 - [Alerts](#alerts)
@@ -721,8 +722,11 @@ then polls the vote every `poll_interval`, 30 seconds by default.
 - **The staker's own account.** Its weight is its own stake, with its pending unstake and
   self-bond, at the block before the challenge opened. Stake it delegates still counts, and only
   this account can cast it. The account must differ from the accounts that `[prove]`,
-  `[availability.challenger]` and `[dispute]` send from, and the voter refuses to start on such a
-  config.
+  `[availability.challenger]`, `[quotes.challenger]` and `[dispute]` send from. The voter rejects a
+  config that shares one.
+
+  To compare the accounts, the voter reads those sections' key files, so the voter's user must be
+  able to read them.
 
   Run exactly one voter for each staking key. A second voter under the same key takes the first's
   nonces. It cannot reveal a commitment that the first made, since each voter draws its own salt.
@@ -750,6 +754,322 @@ settled. A losing answer loses that 10%. A commitment never revealed loses 1%, s
 through the reveal window. `vote_unrevealed` fires when less than a quarter of the window is left. An
 inconclusive answer is never slashed. It is paid only when the vote ends inconclusive with quorum. A
 winning answer shares the losers' slashes, in MONKEY, and its side's share of the bond, in USDC.
+
+## Quote checks
+
+With `[quotes]` in its config, the watcher checks every venue quote in the log against its own
+record of the same source. The watcher opens the venue connections that the trading server's
+published config names, and reads them with the trading server's own feed code. It stores each
+source's books by the venue's time.
+
+The watcher checks each quote once the quote's window has closed. The window and the tolerance come
+from the current rule set that `PriceVote` holds. At launch the window is 30 seconds either side of
+the quote's time. The proposed tolerance for crypto is 15 basis points (bps). A basis point is a
+hundredth of a percent.
+
+The watcher reads the rule set at every poll. A poll that cannot read it checks and challenges
+nothing, and the quotes wait for a poll that can.
+
+The watcher compares the quote with the lowest and highest mid that its record holds for the source
+in the window. When the quote lies more than the tolerance outside that range, the watcher checks
+it again on the venue's published history, as `engine vote` reads it. The second check runs five
+minutes after the window ends, once the venue has published that history.
+
+The watcher reads at most one history from each venue at a time, at the request rate that the venue
+allows, such as 100 requests a minute for Massive. It reads the venues at once, so a venue whose
+history fails holds back no other venue's quotes. Each read runs beside the polls, so no poll waits
+for one. A read ends within about 35 minutes, since each request has 30 seconds and a read makes at
+most 65 requests. A read in progress does not survive a restart.
+
+A quote outside both ranges is false. The watcher logs `the logged quote is false` for it, and
+pages `watch_quote_false` for its market and source. When the config has a `[quotes.challenger]`
+section, the watcher also challenges the quote on `PriceVote`.
+
+Before the watcher pages or challenges a quote, it reads the quote again from its checked copy of
+the log, as a voter does. It reads each false quote again whenever its copy is checked afresh,
+with or without a challenger, and after each start. The watcher lets the quote go when the copy no
+longer holds it.
+
+The watcher also reads the market's asset class at the quote's `seq` from the same copy, as a voter
+does. If the class differs from the one the quote was judged under, the watcher judges the quote
+again under the new class's tolerance. Until both checks find it false again, it no longer counts
+towards `watch_quote_false`. If no listing gives the market a class, the watcher lets the quote go.
+
+A vote judges a challenge by the rule set that applies when the challenge opens. At every poll, the
+watcher compares each quote's window and tolerance with those of the current rule set. When either
+has moved, the watcher judges the quote again under the current rule set, on its record and on the
+published history. Until both checks find the quote false again, it no longer counts towards
+`watch_quote_false`. The watcher lets a quote go when the current rule set puts it inside.
+
+While a quote's window stays the same, the watcher judges the quote again on the range that its
+first check stored. The record may not hold that window any more, since the record starts empty at
+each start. When the window moves, the watcher judges the quote on its record's range over the new
+window. If the record holds no book of the new window, the watcher lets the quote go and counts it
+as unchecked. The published history alone therefore never makes a quote false.
+
+A new rule set can leave a false quote's window and tolerance as they were. The quote then stays
+false. Once its checked copy confirms the quote, the watcher logs `the logged quote is false` again,
+with the new rule set's version as `rules`.
+
+The second check makes a false challenge less likely, but it cannot make a challenge certain to win.
+
+**How the watcher challenges.**
+
+- A challenge names the checkpoint that covers the quote. That is a checkpoint the vault holds
+  whose range of commands includes the quote's. The watcher's own check of checkpoints must also
+  have found that checkpoint's root and command prefix to be its copy's at that `seq`. The watcher
+  therefore never challenges a quote in a checkpoint over another history.
+- A checkpoint whose entry the copy lacks, which raises `watch_checkpoint_unauthenticated`, still
+  counts when its root and prefix match.
+- The watcher stores each checkpoint that its check has agreed in `<data_dir>/judged.json`. The file
+  also stores each checkpoint that the check has not agreed, whether its root differs or its
+  commands have not reached the copy. Only an agreed checkpoint covers a quote. Any of them lets a
+  quote go once the checkpoint is past its challenge window.
+- The watcher stores a checkpoint in `judged.json` for at most a day. It drops a checkpoint sooner
+  only at a poll that reads the checkpoint for a stored quote. The checkpoint must then be past its
+  window, and no quote that the watcher still stores in `<data_dir>/quotes.json` may lie in its
+  range of commands. Every other checkpoint stays for the full day.
+- The watcher writes `judged.json` before it records that its walk of the chain has passed the
+  checkpoint. A quote found false after its checkpoint left the chain's recent events can therefore
+  still be challenged in it.
+- Each challenge names the rule set that judged the quote. It also names the price bond that the
+  watcher read and approved, as the most that the challenge pays.
+- `PriceVote` rejects the challenge with `RulesChanged` when another rule set applies by the time
+  the challenge lands. It rejects the challenge with `BondAboveMax` when the bond has risen above
+  the maximum that the challenge specifies. A lower bond does not stop the challenge.
+- Just before it sends a challenge, the watcher reads the current rule set, the covering checkpoint
+  and the price bond again at the latest block. It sends nothing, and raises no alert, in three
+  cases:
+  - Another rule set applies. The next poll judges the quote again under that rule set.
+  - The store holds another checkpoint at the covering `seq`. The next poll finds the checkpoint
+    over the quote again.
+  - The bond has risen above the one the watcher read. The next poll approves the higher bond, if
+    the allowance falls short of it, and challenges again.
+- The watcher sends at most one challenge in each poll. It writes each transaction it signs to
+  `<data_dir>/nonces.json` before it broadcasts it, and sends nothing more until the chain has used
+  that transaction's nonce. No two of its transactions therefore share a nonce, and no checkpoint is
+  challenged while an earlier transaction waits.
+- The file names its chain and vault. The watcher does not start on a file that stores transactions
+  for another deployment, because they may still hold the challenger's nonces on that chain. Once
+  that chain has passed their nonces, move the file aside.
+- Every 30 seconds, the watcher sees to each waiting transaction. It sends a waiting challenge again
+  only while it would still challenge the quote now:
+  - the quote is still paged false, and the chain shows no challenge of it;
+  - the challenge's checkpoint still covers the quote, and the rule set that the challenge names
+    still judges it;
+  - the watcher's checked copy still holds the quote, under the same asset class;
+  - the latest block still holds that rule set and checkpoint, and a price bond no higher than the
+    one that the challenge names.
+- The watcher checks these conditions in that order. While the checked copy cannot yet say whether
+  it holds the quote under the same asset class, the challenge waits. The watcher then neither sends
+  it again nor reads the latest block for it.
+- During that wait, the watcher still finds a changed checkpoint at the next poll. It can miss a new
+  rule set, but only within the ten minutes that it waits for a sent challenge to show on chain.
+- When a condition fails, the watcher sends a transfer of nothing to the challenger at the
+  challenge's nonce, while the challenger's balance pays for it. Otherwise it sends nothing in the
+  challenge's place, and the challenge can still land. Until the chain uses the nonce, either
+  transaction can land. A challenge that lands first opens, unless `PriceVote` rejects it with
+  `RulesChanged` or `BondAboveMax`.
+- A reorganisation of the chain can undo a transaction after the watcher has let it go. The chain
+  then waits for a nonce below the waiting transactions, which nothing would send. Once such a gap
+  has stood for 30 seconds, the watcher fills each missing nonce with a transfer of nothing to the
+  challenger.
+- When the gas price has passed a waiting transaction's fee cap, the watcher signs it again at its
+  nonce with higher fees, while the challenger's balance pays for them. The call is unchanged, so a
+  challenge still names the same rule set and bond.
+- While every provider rejects a waiting challenge, `watch_quote_challenge_refused` stands with
+  their reasons, until the chain shows the quote challenged. The watcher logs each rejection of any
+  other waiting transaction. Once a transaction has held back the challenges for ten minutes, the
+  watcher pages `watch_quote_challenger_held`.
+- Before it sends a challenge, the watcher also writes down how many challenges the vote holds. The
+  watcher may restart, or fail to broadcast, before it records whether its challenge landed. It then
+  looks for a challenge from its own account among those that the vote opened after that count.
+- The watcher looks through 64 of those challenges in each poll. It sends no second challenge of
+  the quote until it has looked through them all.
+- A challenge whose landing cannot be read is counted as sent. The watcher waits up to ten minutes
+  for it to show on chain before it challenges the same quote again.
+- A challenge that reverts is not counted, and raises no alert. When the latest block holds another
+  rule set, another checkpoint or a higher bond, the watcher's log line names it. The line also says
+  what the next poll does, as in the three cases above. For any other revert, the next poll tries
+  the challenge again.
+- While one challenge of a checkpoint is open, the other false quotes in that checkpoint wait. One
+  upheld challenge strikes the checkpoint, so a second challenge of it is not needed.
+- When no checkpoint has covered a quote outside the watcher's record for an hour, the watcher
+  writes a warning to its log. The quote cannot be challenged until a checkpoint covers it.
+- Once the chain shows a challenge, the watcher reads it at every poll while it is open. If a
+  reorganisation of the chain undoes the challenge, the watcher pages the quote again and
+  challenges it again.
+- Once the vote has ended, the watcher lets the quote go, but no sooner than an hour after it first
+  saw the challenge. It does not challenge the quote again, whatever the outcome. The vote can end
+  inconclusive, or the challenge can close because another dispute struck the checkpoint.
+- The watcher lets a false quote go once a checkpoint that the vault holds over it is past its
+  challenge window, whether or not the watcher agreed that checkpoint.
+- The watcher stores the quotes that wait for their second check in `<data_dir>/quotes.json`. The
+  file also records whether each quote was paged or challenged. It also records each decision to
+  let a quote go while that decision waits for the copy to be checked.
+- Such a decision stands only while the current rule set has the version that the decision was made
+  under, and gives the quote the same window and tolerance. A reorganisation of the chain can put
+  other terms under the same version. Otherwise the watcher drops the decision and judges the quote
+  again under the current rule set.
+- After a restart, the watcher checks each stored quote again and challenges no quote a second time.
+  It pages the false quotes again, which the alert routing counts as the same episode.
+- The watcher stores at most 64 such quotes for each market and source, and 10,000 in all. Past a
+  limit, a new quote further outside the record takes the place of a stored one. The stored quote
+  that gives up its place is the one nearest the record's range among those that may give it up. A
+  quote may not give up its place once both checks find it false, or once a challenge of it is sent
+  or seen on chain.
+- The quote that gives up its place, or a new quote no further out, counts as unchecked, and the
+  watcher pages `watch_quotes_dropped`.
+- Among the quotes whose history has not been tried yet, the one furthest outside the record is read
+  first.
+- At its first poll after a start, the watcher resolves the quote alerts of every market and source
+  that has no false quote. It also resolves again each `watch_source_unchecked` that it resolved in
+  the last day. A resolution that the earlier run logged and the alert routing never received is
+  then logged again. A resolution of an alert that is not open pages nothing.
+
+**What the watcher cannot check.**
+
+- A quote from a source that the watcher does not record raises `watch_source_unchecked`. The
+  watcher names at most 64 such sources, each for a market that a listing or its record names. It
+  counts the rest under one `other` market and source, in the alert and in the metric.
+- A quote whose window holds no book in the watcher's record is counted as unchecked, and raises
+  nothing. The quotes of a connection that was down are counted in this way, and so are the quotes
+  older than the record.
+- The record holds only the books that the watcher read within a window. A quiet venue's book is
+  dated again at each answered ping for five seconds after it was read, and no longer. A quote in a
+  window that a venue sent no update in therefore counts as unchecked. The venue published nothing
+  in that window either, so a vote could not judge such a quote.
+- The record stores each book at its exact time for ten minutes. When a venue sends several books
+  with the same time, each of their mids counts in the range. For an older quote, the record stores
+  each second's lowest and highest mid, and uses only the seconds that lie wholly inside the window.
+  That range is narrower, so more of those quotes go on to the history check. Such a quote adds
+  nothing to the distance metrics.
+- A quote stamped more than a second after its command's time is counted as unchecked at once. The
+  trading server's engine rejects such a quote.
+- The record starts empty at each start, so the watcher checks only the quotes logged after it
+  starts.
+
+At each start, the watcher reads the quotes logged after the start at once. It reads the listings
+logged before the start in a scan of its own, which takes about as long as reading the copy from
+disk. A quote of a market whose asset class only that scan can give waits until the scan ends. The
+watcher then logs `the copy's listings before the quote check's start are read, so the quotes that
+waited for them are checked`.
+
+Each section of the config has its own role:
+
+- `[quotes.keys]` gives the watcher's own vendor keys for the live connections, each under the
+  secret name that the node config's connection names. A connection that names its key by an
+  environment variable takes the entry under that variable's name. The watcher never reads a key
+  from its own environment. A connection whose key is not given is not opened.
+- `[quotes.sources.<venue>]` gives each venue's published history, as `engine vote` reads it. The
+  watcher reads the published history of Coinbase, Kraken, Massive and Alpaca only. Each of those
+  venues that the watcher opens a connection to needs a section, and the watcher does not start
+  without it.
+- Another venue, such as Bitstamp, needs no section. A quote from such a venue that lies outside
+  the record cannot be checked a second time. It counts as unchecked, and is never paged or
+  challenged.
+- `[quotes.challenger]` gives the challenger's key file.
+
+**Give the watcher a vendor account of its own.** A keyed vendor allows one live connection for each
+account. A key that the trading server uses would end the trading server's own connection, and
+leave its markets unpriced.
+
+```toml
+[quotes]
+price_vote = "0x…"                                   # the deployment's PriceVote contract
+node_config = "/etc/engine-watch/production.toml"   # the release's published node config
+retention = "2h"                                     # how long each source's books are stored
+
+[quotes.keys]
+massive_api_key = "/etc/engine-watch/massive.key"   # named as the node config's connection names it
+alpaca_key_id = "/etc/engine-watch/alpaca-key-id"
+alpaca_secret_key = "/etc/engine-watch/alpaca-secret-key"
+
+[quotes.sources.coinbase]
+base_url = "https://api.coinbase.com"
+
+[quotes.sources.kraken]
+base_url = "https://api.kraken.com"
+
+[quotes.sources.massive]
+base_url = "https://api.massive.com"
+api_key_file = "/etc/engine-watch/massive.key"
+
+[quotes.sources.alpaca]
+base_url = "https://data.alpaca.markets"
+key_id_file = "/etc/engine-watch/alpaca-key-id"
+secret_key_file = "/etc/engine-watch/alpaca-secret-key"
+
+[quotes.challenger]
+key_file = "/etc/engine-watch/price-challenger.key"
+```
+
+At the start, the watcher logs `the watcher checks the log's venue quotes`, with the challenger's
+address and each connection that it does not open.
+
+**What each class needs.** The watcher reads each class from the same vendor as the trading server.
+
+| Class | Live books | Published history | Cost |
+| --- | --- | --- | --- |
+| Crypto | Coinbase's and Kraken's public feeds | Their public trades and candles | None |
+| FX, index, commodity and futures | Massive's feeds, with the watcher's own key | Massive's quotes and bars | A Massive plan that serves quotes, about $100 a month |
+| US shares | Alpaca's consolidated (SIP) feed, with the watcher's own key pair | Alpaca's quotes and bars | An Alpaca plan that serves the SIP feed, about $100 a month |
+
+The watcher shares each vendor with the trading server, so a vendor's outage blinds both of them at
+once. A watcher on a second vendor for each class would not depend on that vendor, as
+[the watcher calibration](../../research/watcher-calibration/README.md) describes.
+
+**What a challenger needs.**
+
+- **An account of its own.** The account must differ from every other account that the watcher and
+  `engine vote` send from. The watcher and the voter each reject a config that shares
+  one.
+- **USDC for the price bond,** $25,000 at launch. The watcher approves the bond to `PriceVote`
+  itself.
+- **Ether for gas.** A challenge takes one transaction. When the allowance falls short of the bond,
+  the watcher first sends an approval.
+
+A challenge holds the checkpoint and every later one until the vote ends. A false challenge
+therefore delays payments, and loses its bond.
+
+When a vote returns the bond, the bond escrow holds it as a credit for the challenger. The watcher
+does not pay that credit out. Pay it out as step 2 of
+[`watch_quote_challenge_refused`](#watch_quote_challenge_refused) describes.
+
+**The feed alerts are the watcher's own.** The watcher reads its connections with the trading
+server's feed code, so those connections raise the trading server's feed alerts, such as
+`venue_feed_down` and `venue_symbol_silent`. In the watcher's log, these alerts concern the
+watcher's own connections and keys, not the trading server's. Check the watcher's keys and its
+vendor plans first.
+
+The watcher records every symbol that its connections name. Its own copy of the engine lists each
+market from the newest listing in the log, on the contract that the listing makes the front at the
+current time. Its connections therefore treat those symbols as the trading server's feeds do:
+
+- A quiet symbol of the contract that the trading server prices from, or of the next contract,
+  raises `venue_symbol_silent`.
+- A symbol of a contract that the newest listing no longer names, such as one that has rolled off,
+  raises no feed alert and is not expected to quote. Nor does a symbol of a contract more than one
+  roll ahead. The watcher still records their books.
+- If the watcher's copy of the engine cannot list a market's newest listing at all, the watcher
+  logs a warning naming the market. It records the market's books, and expects none of its symbols
+  to quote.
+
+**Metrics.** These metrics are labelled by market:
+
+- `engine_watch_quote_checked_total` counts the quotes checked.
+- `engine_watch_quote_difference_bps` holds how far each quote lay from the book that the record
+  holds at its time.
+- `engine_watch_quote_largest_difference_bps` is the largest such distance since the start.
+- `engine_watch_quote_challenges_total` counts the challenges sent.
+
+`engine_watch_quote_unchecked_total` counts the quotes that could not be checked, by market and
+source. It includes each quote outside the record whose published history cannot judge it, such as
+a quote from a venue whose history the watcher does not read. It also includes each quote outside
+the record whose window a new rule set moves to one in which the record holds no book.
+
+The watcher counts each such quote once, when it lets the quote go. Such a quote also counts in
+`engine_watch_quote_checked_total`.
 
 ## Appeals
 
@@ -1463,6 +1783,277 @@ not be able to pay for a proof. The alert names the `account`. Fund it as step 2
 [Set it up](#set-it-up) describes. While the balance is low the watcher reads it at every poll, so the
 alert resolves at the first poll after the account is funded.
 
+### `watch_quote_false`
+
+Critical. The log holds false quotes from one source for one market. Each lies more than its
+tolerance outside both the watcher's record of the source and the source's published history. The
+`market` and `source` fields name the market and the source.
+
+The message gives how many quotes there are and the first and last `seq`. It also gives the latest
+quote's mid, time and futures contract, with the record's range and the history's range. It ends
+with the version of the rule set that judged that quote. When the config has a `[quotes.challenger]`
+section, the watcher challenges each quote on `PriceVote` itself.
+
+The watcher raises the alert at every poll while one such quote is neither challenged nor let go.
+The alert resolves once the chain shows each of them challenged, from any account. A quote also
+stops counting once a checkpoint that the vault holds over it is past its challenge window, and
+once the watcher's copy no longer holds it.
+
+Set the variables for the commands below. Run the `cast` calls from any host with an RPC provider
+for the deployment's chain:
+
+```shell
+export RPC=https://...                    # one of the watcher's custody providers
+export PRICE_VOTE=0x...                   # the watcher's quotes.price_vote
+export USDC=$(cast call $PRICE_VOTE 'usdc()(address)' --rpc-url $RPC)
+export ESCROW=$(cast call $PRICE_VOTE 'escrow()(address)' --rpc-url $RPC)
+```
+
+Each `cast call` prints an address.
+
+1. Find each false quote in the watcher's log. For each quote, the watcher logs
+   `the logged quote is false`, with its `seq`, `market`, `source` and `rules`. The message gives
+   its mid, its time and its futures contract, if it has one.
+
+   `rules` is the version of the rule set that judged the quote, which a challenge must name. The
+   watcher logs the line again when another rule set judges the quote false. Use the latest line
+   for each quote, by its `seq` and `source`.
+2. Find the checkpoint that covers each quote. The watcher logs its `seq` as `covered`, and its
+   `root`, in the line `the checkpoint that covers a quote outside the watcher's record` for the
+   same `seq`. With no such line, no checkpoint that the watcher has agreed covers the quote yet,
+   and the quote cannot be challenged until one does.
+3. Check that the rule set that judged the quote still applies. This call prints the current rule
+   set's version:
+
+   ```shell
+   cast call $PRICE_VOTE 'rulesVersion()(uint256)' --rpc-url $RPC
+   ```
+
+   If it prints a number other than the quote's `rules` from step 1, do not challenge the quote.
+   The watcher judges it again under the current rule set. It logs a new
+   `the logged quote is false` line for the quote if the quote is still false. Start again from
+   step 1 with that line.
+4. If the watcher has no challenger, or its challenge has not landed, challenge the quote from any
+   funded account before the checkpoint's window closes:
+
+   ```shell
+   RULES=<rules>
+   BOND=$(cast call $ESCROW 'bondOf(uint8)(uint256)' 1 --json --rpc-url $RPC | jq -r '.[0]')
+   cast send $USDC 'approve(address,uint256)' $PRICE_VOTE $BOND --rpc-url $RPC --account <account>
+   cast send $PRICE_VOTE 'challenge(uint64,(uint64,uint32,string,string,uint64,string),uint256,uint256)' \
+     <checkpoint> '(<seq>,<market>,"<source>","<mid>",<ts>,"<contract>")' $RULES $BOND \
+     --rpc-url $RPC --account <account>
+   ```
+
+   `<rules>` is the quote's `rules` from step 1, and `<checkpoint>` is the covering checkpoint's
+   `seq` from step 2. The quote's fields are the ones that step 1 found. Write the mid exactly as
+   the message writes it, and leave `<contract>` empty for a quote with no futures contract. The
+   account must hold the bond in USDC, and ether for gas.
+
+   Each `cast send` prints a receipt whose `status` is `1 (success)`. If the challenge reverts with
+   `AlreadyChallenged` or `AlreadyDecided`, the quote has been challenged already.
+
+   If it reverts with `RulesChanged`, another rule set applied by the time it landed. Start again
+   from step 1. If it reverts with `BondAboveMax`, the bond rose above the one you read. Run the
+   whole block again, including the approval.
+
+   **Changes the live system.** These are transactions, and the owner must approve them.
+5. Tell the operator. Check the trading server's feeds for the source, as
+   [Find what is down](feed-and-custody-failures.md#find-what-is-down) describes.
+
+**How to tell it is resolved.** For each quote, the watcher logs
+`the false quote is challenged in the checkpoint`, with its `seq` and the `checkpoint`. The alert
+resolves at the poll after the last of them.
+
+### `watch_quote_challenge_refused`
+
+Warning. The chain rejects the watcher's challenge of one or more false quotes from one source for
+one market, or the providers reject its broadcast. The `market` and `source` fields name the
+quotes, and the message names their `seq`. The alert stands only while the current poll reads a
+rejection.
+
+The message for a rejected challenge gives the challenger's USDC and the price bond, in base units,
+which are millionths of a USDC. The chain also rejects a challenge of a quote that another account
+has challenged already, or that a vote has decided. The message for a rejected broadcast gives each
+provider's reason, such as funds too low for gas.
+
+The chain also rejects a challenge when another rule set applies, or when the price bond has risen
+above the one the watcher read. That rejection raises no alert. After a new rule set, the watcher
+judges the quote again at the next poll. After a bond rise, the next poll approves the higher bond
+and challenges again.
+
+Set `RPC`, `PRICE_VOTE`, `USDC` and `ESCROW` as [`watch_quote_false`](#watch_quote_false) describes.
+
+1. Read the challenger's balance, the bond and any credit that the bond escrow holds for the
+   challenger:
+
+   ```shell
+   cast call $USDC 'balanceOf(address)(uint256)' <challenger> --rpc-url $RPC
+   cast call $ESCROW 'bondOf(uint8)(uint256)' 1 --rpc-url $RPC
+   cast call $ESCROW 'claimable(address)(uint256)' <challenger> --rpc-url $RPC
+   ```
+
+   Each call prints an amount in base units. `<challenger>` is the address that the watcher logs at
+   the start, in `the watcher checks the log's venue quotes`.
+2. If the escrow holds a credit, pay it out to the challenger:
+
+   ```shell
+   cast send $ESCROW 'claim(address)' <challenger> --rpc-url $RPC --account <account>
+   ```
+
+   `<account>` is any funded account. The credit goes to the challenger whoever sends the call. The
+   receipt's `status` is `1 (success)`, and the challenger's balance rises by the credit.
+
+   **Changes the live system.** This is a transaction, and the owner must approve it.
+3. If the balance is still below the bond, send the challenger USDC for the bond, and ether for gas:
+
+   ```shell
+   cast send $USDC 'transfer(address,uint256)' <challenger> <amount> --rpc-url $RPC --account <funder>
+   cast send <challenger> --value 0.05ether --rpc-url $RPC --account <funder>
+   ```
+
+   `<amount>` is the bond less the balance, in base units.
+
+   **Changes the live system.** These are transactions, and the owner must approve them.
+4. Check that the covering checkpoint is still inside its challenge window. This call prints the
+   Unix time in seconds from which the checkpoint is past its window:
+
+   ```shell
+   cast call $(cast call $PRICE_VOTE 'store()(address)' --rpc-url $RPC) 'payableFrom(uint64)(uint256)' <checkpoint> --rpc-url $RPC
+   ```
+
+   `<checkpoint>` is the covering checkpoint's `seq`, as step 2 of
+   [`watch_quote_false`](#watch_quote_false) finds it. Compare the time with `date +%s`. The watcher
+   tries again at each poll.
+
+**How to tell it is resolved.** The alert resolves once the watcher's challenge lands, once the
+chain shows each quote challenged by any account, or once the watcher lets the quotes go.
+
+### `watch_quote_challenger_held`
+
+Warning. A transaction that the price challenger signed has held back every new challenge for ten
+minutes or more. The chain has not used the transaction's nonce, and the watcher sends no
+challenge until it does. The `account` field names the challenger, and the message gives the nonce
+and how long it has waited.
+
+Set `RPC` as [`watch_quote_false`](#watch_quote_false) describes.
+
+1. Read the account's balance and mined nonce:
+
+   ```shell
+   cast balance <account> --rpc-url $RPC
+   cast nonce <account> --rpc-url $RPC
+   ```
+
+   The first prints the balance in wei. The second prints the next nonce the chain expects.
+2. If the balance is low, send the account ether for gas. The watcher sends the transaction again
+   every 30 seconds, and signs it again with higher fees once the gas price passes its fee cap.
+
+   **Changes the live system.** This is a transaction, and the owner must approve it.
+3. If `cast nonce` printed a lower nonce than the alert's, a transaction below the waiting one is
+   missing. A reorganisation of the chain can undo a transaction after the watcher has let it go.
+   The watcher fills each missing nonce with a transfer of nothing, and logs this line with the
+   `nonce` field:
+
+   ```text
+   a nonce below the challenger's kept transactions that nothing holds is filled with a transfer of nothing
+   ```
+
+   If the log says instead that the challenger's balance pays for no transfer to fill a nonce, fund
+   the account as step 2 describes.
+4. Otherwise, find each provider's reason for rejecting the transaction. Search the watcher's log
+   for the line below, with the alert's nonce in its `nonce` field:
+
+   ```text
+   every provider refuses the challenger's kept transaction
+   ```
+
+   A reason that names the balance or the fees is fixed by step 2. A waiting challenge's rejection
+   also raises [`watch_quote_challenge_refused`](#watch_quote_challenge_refused), whose steps apply.
+5. Tell the owner if the providers reject the transaction for any other reason, or if the alert
+   still stands an hour after the account is funded. Give the alert's message and the log lines.
+   Do not move `nonces.json` aside while the watcher runs, or while the chain has not passed its
+   nonces.
+
+**How to tell it is resolved.** The alert resolves once the chain uses the nonce, and the watcher
+logs `no transaction the challenger signed holds back its challenges`.
+
+### `watch_quote_rules_unread`
+
+Warning. The watcher has not read the current rule set of the `PriceVote` contract that the
+`contract` field names for three polls in a row. Until it reads it, the watcher checks and
+challenges no quote. The quotes wait, and the watcher checks them once it reads the rule set. The
+message gives the read's error.
+
+Set `RPC` as [`watch_quote_false`](#watch_quote_false) describes.
+
+1. Check that `quotes.price_vote` names the deployment's `PriceVote`. This call prints the rule
+   set's version, a number of 1 or more:
+
+   ```shell
+   cast call <contract> 'rulesVersion()(uint256)' --rpc-url $RPC
+   ```
+
+   An error, or empty output, means the address holds no `PriceVote`. Correct `quotes.price_vote`,
+   and restart the watcher.
+2. If the call answers, check the watcher's custody providers, as
+   [Feed and custody failures](feed-and-custody-failures.md) describes.
+
+**How to tell it is resolved.** The watcher logs `the price vote's current rule set reads`, and the
+alert resolves.
+
+### `watch_quotes_dropped`
+
+Warning. In the last poll the watcher let go quotes from one source for one market that lie outside
+its record. It already stores as many such quotes as it may. The `market` and `source` fields name
+them, and the message gives how many. A false quote among those let go is neither paged nor
+challenged. The watcher stores the quotes furthest outside its record, and the quotes that both
+checks found false or that a challenge protects.
+
+Many quotes outside the record at once mean one of two things. Either the watcher's own record of
+the source has gone wrong, or the log holds many quotes the source did not show. A quote let go
+under the limit of 10,000 in all may name a source other than the one that fills the list.
+
+1. Check the watcher's own connection to the source. Look in the watcher's log for
+   `venue_feed_down`, `venue_symbol_silent` or `venue_stale` naming the source. If one is open,
+   follow [The feed alerts are the watcher's own](#quote-checks), and fix the watcher's key or plan.
+2. If the connection is healthy, read how far the quotes lie from the record:
+
+   ```shell
+   curl -s http://<metrics listen>/metrics | grep 'engine_watch_quote_largest_difference_bps{market="<market>"}'
+   ```
+
+   `<metrics listen>` is the watcher's `[metrics].listen`. A distance far past the tolerance on a
+   healthy connection means the log holds quotes the source did not show.
+3. In that case, tell the operator and the owner at once. Each `watch_quote_false` that follows
+   names quotes that both checks found false. Challenge them by hand if the watcher has no
+   challenger, as [`watch_quote_false`](#watch_quote_false) describes.
+
+**How to tell it is resolved.** The alert resolves at the first poll that lets go no quote from the
+source for the market.
+
+### `watch_source_unchecked`
+
+Warning. The log holds quotes from a source that the watcher does not record, so the watcher cannot
+check them. The `market` and `source` fields name the market and the source. Past the 64 sources
+that the watcher names, and for a market that no listing or record names, both fields are `other`.
+
+1. Check that the watcher's `quotes.node_config` is the current release's published config. Download
+   the current release's files, and compare:
+
+   ```shell
+   gh release download v<version> --repo monkey-trading/engine --dir <release>
+   diff <release>/production.toml <the file that quotes.node_config names>
+   ```
+
+   No output means the files are the same. Otherwise replace the watcher's file with the release's,
+   and restart the watcher.
+2. Check that `[quotes.keys]` gives a key for each connection that names one. The watcher logs each
+   connection that it does not open at the start, in `the watcher checks the log's venue quotes`.
+
+**How to tell it is resolved.** The alert resolves ten minutes after the last quote from the source
+that the watcher could not check.
+
 ### `watch_stopped`
 
 Critical. The watcher stopped, so the vault is no longer watched. The message gives the cause. Start
@@ -1494,14 +2085,18 @@ successor's archive.
 
 This watcher is the first of the paid watchers' parts. It does not:
 
-- challenge false prices on chain;
 - check the input counters without `input_proof` in its config;
+- check the venue quotes without `[quotes]` in its config, or those logged before it started;
+- challenge a false quote without `[quotes.challenger]` in its config;
 - prove a replay dispute's last step, which another prover must prove within the proof window;
-- recompute prices from public sources beyond the quotes `engine vote` judges;
 - prove a version 2 answer or frame at a `seq` where it holds no other signed record of that epoch;
 - hold a version 1 answer or frame as evidence, since it names no history;
 - check a head older than the latest that `LogHeads` holds;
 - check a head that the copy has passed by more than 65,536 commands, which it no longer retains.
 
-A watcher can be wrong in one direction only: it can miss a fault. It never makes one up, since each
-page names the posted value and the copy's value at one `seq`.
+A watcher's check of checkpoints and heads can be wrong in one direction only. It can miss a fault,
+but it never makes one up, since each page names the posted value and the copy's value at one
+`seq`.
+
+The quote check is different. A quote that both of the watcher's checks find outside its tolerance
+can still be judged inside by the vote, and the watcher's challenge then loses its bond.

@@ -17,7 +17,7 @@ use engine_core::engine::MarketState;
 use engine_core::market::ListedSource;
 use engine_core::types::MarketId;
 use tokio::time::Instant;
-use tracing::{error, info};
+use tracing::{debug, error, info};
 
 use crate::feeds::venue::VenueFeed;
 
@@ -95,6 +95,10 @@ impl VenueFeed {
         self.hold_sources(mismatched, unnamed);
         // A symbol whose market `listings` holds, and that neither source alert holds back, reasserts its health, which
         // ends an episode an earlier run left open; one whose market `listings` does not hold waits for the answer.
+        // A feed that sends every symbol raises neither alert, so it has no episode to end.
+        if self.send_held {
+            return;
+        }
         let (venue, feed) = (self.conn.venue.name(), self.conn.url.as_str());
         for (symbol, instrument) in
             self.instruments.iter().filter(|(_, instrument)| listings.contains_key(&instrument.market))
@@ -110,7 +114,8 @@ impl VenueFeed {
 
     /// Withholds the `mismatched` symbols, each with the symbol the listing names its source under, under Critical
     /// `feed_source_mismatch`, and holds back the `unnamed` ones under Warning `feed_source_unnamed`: each alerted once
-    /// as it is newly held, and resolved and taken again as it is released.
+    /// as it is newly held, and resolved and taken again as it is released. A feed that sends every symbol
+    /// (`Held::send_held`) logs both at debug level instead.
     pub(super) fn hold_sources(&mut self, mismatched: BTreeMap<String, String>, unnamed: BTreeSet<String>) {
         let message = "the market's listing does not name this source for the symbol's instrument, so its quotes are \
                        held back";
@@ -124,6 +129,10 @@ impl VenueFeed {
         for symbol in added {
             let instrument = &self.instruments[&symbol];
             let (market, listed) = (instrument.market, &mismatched[&symbol]);
+            if self.send_held {
+                debug!(reason = MISMATCH, venue, feed, symbol, market, listed, "sent all the same");
+                continue;
+            }
             let what =
                 instrument.contract.as_ref().map_or("product".to_owned(), |c| format!("symbol for contract {c}"));
             error!(
@@ -138,7 +147,11 @@ impl VenueFeed {
         }
         for symbol in released {
             let market = self.instruments[&symbol].market;
-            info!(alert_resolved = MISMATCH, venue, feed, symbol, market, "no longer withheld for a mismatch");
+            if self.send_held {
+                debug!(reason = MISMATCH, venue, feed, symbol, market, "no longer withheld for a mismatch");
+            } else {
+                info!(alert_resolved = MISMATCH, venue, feed, symbol, market, "no longer withheld for a mismatch");
+            }
             self.last_quote.insert(symbol, Instant::now());
         }
     }

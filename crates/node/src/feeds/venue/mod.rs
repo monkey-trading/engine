@@ -43,7 +43,7 @@ mod sources;
 pub use sources::{Listings, listings};
 pub(crate) use sources::{MISMATCH, contradicts, pending_sources};
 mod setup;
-pub use setup::tls_config;
+pub use setup::{Timing, tls_config};
 mod status;
 use setup::next_backoff;
 pub use status::run_reporting;
@@ -114,29 +114,6 @@ pub(super) struct Book {
     pub ts: Millis,
 }
 
-/// How often a venue task sequences a symbol's latest quote, how it times out and reconnects, and
-/// how old a quote may be and still count as the venue quoting.
-#[derive(Debug, Clone, Copy)]
-pub struct Timing {
-    /// The rate a symbol's quotes may be sequenced at: one per interval, with a burst of a few first. A book update
-    /// that moves the mid sequences its symbol's quote at once while the budget lasts; past it, updates coalesce to the
-    /// newest and wait for the budget to refill, so venue messages a hostile host floods in cannot amplify sequencer
-    /// load past this rate. One that repeats the mid waits until the engine's quote is half of `stale_after` or the
-    /// market's `max_age_ms` old, whichever is shorter.
-    pub interval: Duration,
-    /// The deadline for a read: the login, the subscription, and each message after, whatever its
-    /// market's hours (but for a venue that may go quiet, once subscribed and while no market it
-    /// quotes is open, see `Adapter::may_go_quiet`), or longer for a venue with a slower heartbeat (see `Adapter::read_timeout`).
-    pub timeout: Duration,
-    pub reconnect_min: Duration,
-    pub reconnect_max: Duration,
-    pub stale_after: Duration,
-    /// How often a connection pings its venue (see `delay`).
-    pub ping_interval: Duration,
-    /// How far behind a connection's stream may be, by its pings, before what it reads counts as no quote.
-    pub max_delay: Duration,
-}
-
 /// What a venue symbol quotes: a market, and for a market priced from futures, one contract.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Instrument {
@@ -195,6 +172,10 @@ struct VenueFeed {
     /// Symbols for a contract the market does not take now, one it has rolled off or one beyond the
     /// next: held back like `held_back`, without an alert.
     idle: BTreeSet<String>,
+    /// Whether the feed sends the quotes of every symbol (`Held::send_held`). That includes the symbols that
+    /// `held_back` and `idle` name, which are still not expected to quote. It also includes the symbols of a market
+    /// that `schedules` holds closed.
+    send_held: bool,
     /// Each market's trading hours, as the engine last confirmed them.
     schedules: Arc<BTreeMap<MarketId, Schedule>>,
     /// Each market's `max_age_ms`, as the engine last confirmed it. Until a market has one, none of
@@ -265,6 +246,7 @@ impl VenueFeed {
             confirming: None,
             held_back: BTreeMap::new(),
             idle: BTreeSet::new(),
+            send_held: Held::never().send_held,
             schedules: Arc::default(),
             max_age: BTreeMap::new(),
             sent: BTreeMap::new(),

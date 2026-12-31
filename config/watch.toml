@@ -111,8 +111,9 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # copy short, before the watcher challenges.
 # grace = "5m"
 # [availability.challenger]
-# A file holding the challenger's private key in hex, funded with ether for gas and USDC for the capped bond: an account
-# apart from `[prove]`'s and `[dispute]`'s, which the watcher refuses to share, and `[vote]`'s, which the voter refuses.
+# A file holding the challenger's private key in hex, funded with ether for gas and USDC for the capped bond. The
+# account must differ from the accounts of `[prove]`, `[dispute]` and `[quotes.challenger]`, which the watcher checks.
+# It must also differ from `[vote]`'s, which the voter checks.
 # key_file = "data/watch-challenger.key"
 
 # The deployment's `ReplayDispute` game, in which the watcher challenges each checkpoint whose root its replay does not
@@ -120,9 +121,9 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # has none.
 # [dispute]
 # contract = "0x..."
-# A file holding the account's private key in hex, funded with ether for gas and USDC for the replay bonds: an account
-# apart from `[prove]`'s and `[availability.challenger]`'s, which the watcher refuses to share, and `[vote]`'s, which
-# the voter refuses.
+# A file holding the account's private key in hex, funded with ether for gas and USDC for the replay bonds. The
+# account must differ from the accounts of `[prove]`, `[availability.challenger]` and `[quotes.challenger]`, which the
+# watcher checks. It must also differ from `[vote]`'s, which the voter checks.
 # key_file = "data/watch-dispute.key"
 # Whether to defend a challenge of a checkpoint whose root the copy reaches.
 # defend = false
@@ -135,8 +136,9 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # [vote]
 # The deployment's `PriceVote` contract.
 # contract = "0x0000000000000000000000000000000000000000"
-# A file holding the staker's own private key in hex: the account whose stake votes, funded with ether for gas, apart
-# from `[prove]`'s, `[availability.challenger]`'s and `[dispute]`'s accounts, which the voter refuses to share.
+# A file that holds the staker's own private key in hex. The account's stake votes, and the account is funded with
+# ether for gas. The account must be apart from `[prove]`'s, `[availability.challenger]`'s, `[quotes.challenger]`'s and
+# `[dispute]`'s accounts. The voter rejects an account that any of them uses.
 # key_file = "data/vote.key"
 # The release's node config, as the release wrote it: its `[feeds.venues]` connections name each venue's product for
 # each market and contract. Only its `[feeds]` section is read.
@@ -163,3 +165,46 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # base_url = "https://data.alpaca.markets"
 # key_id_file = "data/alpaca-key-id"
 # secret_key_file = "data/alpaca-secret-key"
+
+# The check of every venue quote in the log. The watcher opens the connections that the release's node config names,
+# and records each source's books itself. It checks each quote against that record, under the `PriceVote` contract's
+# current rule set. It checks a quote outside the record again on the venue's published history. It pages
+# `watch_quote_false` for a quote outside both. With `[quotes.challenger]`, it also challenges that quote. The section
+# is optional, and absent here. Uncomment it with the deployment's values.
+# [quotes]
+# The deployment's `PriceVote` contract.
+# price_vote = "0x0000000000000000000000000000000000000000"
+# The release's node config, as the release wrote it. The watcher opens its `[feeds.venues]` connections and lists its
+# `[genesis]` markets. It reads only those sections.
+# node_config = "config/release/production.toml"
+# How long each source's books are stored, at least ten minutes. The default is "2h".
+# retention = "2h"
+# The watcher's own vendor keys, each in a file. Each key goes under the secret name that the node config's connection
+# names. For a connection that names its key by an environment variable, the key goes under the variable's name. The
+# watcher never reads its own environment. A connection whose key is not given is not opened. Use a vendor account of
+# the watcher's own. A keyed vendor allows one live connection per account, so the trading server's key would end the
+# trading server's connection.
+# [quotes.keys]
+# massive_api_key = "data/massive.key"
+# alpaca_key_id = "data/alpaca-key-id"
+# alpaca_secret_key = "data/alpaca-secret-key"
+# The venues whose published history the watcher checks a quote outside the record on, each at its REST API's origin.
+# The watcher reads the published history of Coinbase, Kraken, Massive and Alpaca only. Each of those venues that the
+# watcher opens a connection to needs a section, or the watcher does not start. Another venue needs none. Its quotes
+# outside the record count as unchecked, and are never paged or challenged.
+# [quotes.sources.coinbase]
+# base_url = "https://api.coinbase.com"
+# [quotes.sources.kraken]
+# base_url = "https://api.kraken.com"
+# [quotes.sources.massive]
+# base_url = "https://api.massive.com"
+# api_key_file = "data/massive.key"
+# [quotes.sources.alpaca]
+# base_url = "https://data.alpaca.markets"
+# key_id_file = "data/alpaca-key-id"
+# secret_key_file = "data/alpaca-secret-key"
+# [quotes.challenger]
+# A file that holds the challenger's private key in hex. Fund the account with ether for gas and USDC for the price
+# bond. The account must be apart from every other account that the watcher and the voter send from. The watcher
+# rejects a key that another of its sections uses, and the voter rejects the challenger's account.
+# key_file = "data/quote-challenger.key"

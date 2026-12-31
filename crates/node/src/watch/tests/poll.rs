@@ -14,9 +14,8 @@ use crate::watch::chain::{HeadVerdict, Scan, WatchChain};
 use crate::watch::check::{Checks, Held};
 use crate::watch::evidence::Heads;
 use crate::watch::following::{Deployment, Following};
-use crate::watch::judge::Seen;
-use crate::watch::state::StateFile;
 use crate::watch::{WatchConfig, Watcher, note_readable, note_unreadable};
+use crate::watch::{judge::Seen, state::StateFile};
 use engine_wire::PqPublicKey;
 
 pub(super) const FALSE_ROOT: B256 = B256::new([0x66; 32]);
@@ -132,6 +131,7 @@ pub(super) fn watcher<'a, C: WatchChain>(
         disputes: None,
         observed: None,
         inputs: None,
+        quotes: Default::default(),
     }
 }
 

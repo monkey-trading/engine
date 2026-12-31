@@ -139,6 +139,11 @@ fn a_book_read_after_a_given_stamp_is_raised_to_it_unless_a_closure_lies_between
     assert_eq!(feed.after_given("BTC", quote("100", T + 2_400)), quote("100", T + 2_400));
     feed.standing.given.remove("BTC");
     assert_eq!(feed.after_given("BTC", quote("100", T + 1_500)), quote("100", T + 1_500));
+    // A feed that sends every symbol raises a changed book past a closure that its engine's hours hold, in the same way
+    // as it re-dates the book before it. It does not raise a book from behind.
+    feed.send_held = true;
+    assert_eq!(feed.after_given("AAPL", quote("101", T + 1_500)), quote("101", T + 2_200));
+    assert_eq!(feed.after_given("AAPL", quote("101", T + 500)), quote("101", T + 500), "from behind");
 }
 
 #[test]
@@ -363,6 +368,24 @@ fn a_book_a_leading_venue_clock_stamped_inside_a_closure_is_not_redated_into_the
     assert!(buffered.values().all(|pending| !pending.waiting()), "nothing buffered");
     assert!(feed.standing.books.is_empty(), "the book is forgotten");
     assert_eq!(feed.standing.given_for("btcusd"), None, "no stamp given");
+}
+
+#[test]
+fn a_feed_that_sends_every_symbol_redates_a_book_of_a_market_its_hours_hold_closed_and_of_a_held_symbol() {
+    const AAPL: MarketId = 40;
+    let (mut feed, adapter) = bitstamp_on(AAPL);
+    feed.send_held = true;
+    let read = now_ms();
+    // The market's hours, as the feed's engine holds them, close it from before the book was read.
+    feed.schedules = Arc::new(BTreeMap::from([(AAPL, around_the_clock(Some((read - 1_000, read + 60_000))))]));
+    feed.idle.insert("btcusd".into());
+    let read_at = Instant::now();
+    feed.standing.hold_at("btcusd", quote("100", read), read, read_at, read_at, 0);
+    let mut buffered = BTreeMap::new();
+    let answered = ping(0, read_at + MS * 500, read + 500);
+    assert!(feed.redate_books(answered, &adapter, &mut buffered), "re-dated as the node's feed would not");
+    let redated = buffered.get_mut("btcusd").expect("buffered").take().map(|(quote, _)| quote.ts);
+    assert_eq!(redated, Some(read + 500));
 }
 
 #[test]

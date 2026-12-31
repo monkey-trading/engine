@@ -140,7 +140,8 @@ case_ pull_request "contracts" "$minter"
 sed 's|max_delay|max_delay_ms|' "$root/$delay" > "$SHOW_DIR/head:$delay"
 packages pull_request "engine-node" "engine-node" "$delay"
 unset SHOW_DIR
-case_ pull_request "$node_code $feeds scenario_tests recovery_scale" crates/node/src/feeds/tests/toxicity.rs
+case_ pull_request "$node_code $feeds scenario_tests recovery_scale daily_rotation vault_deposits" \
+  crates/node/src/feeds/tests/toxicity.rs
 for hybrid_tls in crates/node/src/standby/tls/archive_tests.rs crates/node/src/tls/provider/tests.rs \
   crates/node/src/tls/tests/key_exchange.rs crates/node/src/feeds/venue/transport/tests.rs; do
   case_ pull_request "$node_code scenario_tests" "$hybrid_tls"
@@ -318,13 +319,13 @@ workflow_case "engine-verify alone builds with the feature other crates turn on 
 packages pull_request "engine-node engine-verify engine-verify-wasm" "engine-node engine-verify engine-verify-wasm" \
   crates/verify/src/lib.rs
 each pull_request "$node_code scenario_tests dashboard_data metrics_alerts snapshot_restart node_load soak recovery_scale \
-  engine_build" crates/node/src/stats/mod.rs crates/node/src/metrics/latency.rs crates/node/src/storage/watch.rs
+  engine_build daily_rotation" crates/node/src/stats/mod.rs crates/node/src/metrics/latency.rs crates/node/src/storage/watch.rs
 case_ pull_request "$node_code scenario_tests dashboard_data metrics_alerts snapshot_restart node_load soak recovery_scale \
   venue_load engine_build" crates/node/src/monitor/mod.rs
 # A metric a scenario scrapes runs that scenario where it is registered and served.
 each pull_request "$node_code scenario_tests dashboard_data metrics_alerts snapshot_restart node_load soak recovery_scale \
-  venue_load vault_deposits acme alert_outbox ct_watch production_secrets engine_build" crates/node/src/metrics/mod.rs \
-  crates/node/src/metrics/listener.rs
+  venue_load vault_deposits acme alert_outbox ct_watch production_secrets engine_build daily_rotation" \
+  crates/node/src/metrics/mod.rs crates/node/src/metrics/listener.rs
 case_ pull_request "$node_code metrics_alerts alert_outbox ct_watch production_secrets engine_build" crates/node/src/alerts/mod.rs
 case_ pull_request \
   "$node_code scenario_tests dashboard_data production_secrets vault_deposits ct_watch signed_api short_turns engine_build" \
@@ -462,7 +463,8 @@ DIFF_FAILS=1 case_ pull_request "$every" README.md
 # and a workflow change every job.
 case_ merge_group "prose" README.md docs/api.md ops/runbooks/alerts.md research/zkvm-replay/README.md
 case_ merge_group "snp_host" scripts/snp-launch.sh
-case_ merge_group "$node_code $feeds scenario_tests recovery_scale" crates/node/src/feeds/tests/toxicity.rs
+case_ merge_group "$node_code $feeds scenario_tests recovery_scale daily_rotation vault_deposits" \
+  crates/node/src/feeds/tests/toxicity.rs
 case_ merge_group "$node_code scenario_tests" crates/node/src/standby/tls/archive_tests.rs
 packages merge_group "engine-node" "engine-node" crates/node/src/feeds/tests/toxicity.rs
 case_ merge_group "$every" README.md .github/workflows/ci.yaml

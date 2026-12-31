@@ -1495,8 +1495,11 @@ an index: load only the rule whose hint matches the current action.
   a game that ended against it, its challenge ended or not (`dispute/alerts.rs`), every transaction a provider took
   counted against the poll's nonce (`call_counted`), the logs it checks against the game's hashes read from
   every provider that answers (`WatchReader::logs`), proving with a stand-in prover where one is named, which a
-  `production` build refuses;
-  `ops/runbooks/watcher.md`, and its replay pace on the launch book in `sequencer/recovery_scale/watch_bench.rs`.
+  `production` build refuses. With `[quotes]`, it checks every venue quote in the log against its own record of the
+  venue and against the venue's published history. The module docs of `watch/quotes/` give the rules. With
+  `[quotes.challenger]`, it also challenges a false quote on `PriceVote`. Its dev scenario is
+  `scripts/dev-watch-quotes.sh`. Its runbook is `ops/runbooks/watcher.md`, and its replay pace on the launch book is
+  in `sequencer/recovery_scale/watch_bench.rs`.
   `engine vote` (`vote/`, #1696) is a staker's voter in `PriceVote`'s challenges, a process of its own on the watcher's
   config (`[vote]`, which both processes check at load and only it acts on) and outside the enclave: at one agreed
   block a poll (`vote/chain.rs`, `custody/watch_reader/vote.rs`) it decides each open challenge from the watcher's
@@ -2742,7 +2745,10 @@ an index: load only the rule whose hint matches the current action.
   `[prove]` over a copy of the node's log warns `watch_balance_low` until funded, keeps the head `LogHeads` holds,
   commits against a checkpoint forged with epoch 2's key in the block after its posting and strikes in the block
   after that, the vault strikes and pauses, a copier of the submitted proof is paid nothing, and, once the window has
-  passed, the watcher's recipient holds the half of the member's self-bond that is not held for an appeal;
+  passed, the watcher's recipient holds the half of the member's self-bond that is not held for an appeal; then the
+  quote leg, `dev-watch-quotes.sh`, the engine-node lib test `price_vote/watched.rs`. A watcher with `[quotes]` records
+  the venue that a dev node prices from. It finds a quote 40 bps off, which only the node was fed, and challenges it on
+  `PriceVote`. The stakers uphold the challenge;
   `dev-input-proofs.sh`, the engine-node lib test `custody/tests/election_scenario/inputs.rs`, each leg on an Anvil of
   its own whose vault names `InputProof` (the scenario chain's, at the least lag, an hour) beside `FaultProof`: a node
   whose mock enclave signs counts its inputs and posts checkpoints, and with the custody quorum's proxies paused
@@ -3393,7 +3399,7 @@ Run from the repo root:
   dependencies; a dev node under trading load, then the watcher's legs through two restarts, a watcher from the short
   config over the node's own configuration, and a false checkpoint,
   its page bounded by the next block and a poll, and the proof leg, `./scripts/dev-watch-proves.sh`, which also
-  runs alone), its input proofs' dev scenario: `./scripts/dev-input-proofs.sh` (Anvil, Forge, Python 3 and installed
+  runs alone, and the quote leg, `./scripts/dev-watch-quotes.sh`, which also runs alone), its input proofs' dev scenario: `./scripts/dev-input-proofs.sh` (Anvil, Forge, Python 3 and installed
   Soldeer dependencies; four Anvil chains, three false checkpoints proven and an honest reorganisation proving
   nothing), and its
   replay pace on the launch book: `REPLAY_BENCH_DIR=<dir> cargo test -p engine-node --lib
