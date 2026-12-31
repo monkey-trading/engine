@@ -42,14 +42,14 @@ impl Role {
 /// copy.
 pub(crate) type Feed = watch::Sender<Option<LogSource>>;
 
-/// A log handed to the responder through a feed, for as long as the copy that holds it stays open. Dropping it takes
-/// the log back, unless the feed has been handed another log since.
-pub(crate) struct Handed {
+/// A log handed to the responder through a feed, for as long as its writer holds it open: a serving run's log or a
+/// copy. Dropping it takes the log back, unless the feed has been handed another log since.
+pub(crate) struct HandedLog {
     feed: Feed,
     manifest: watch::Receiver<crate::log::Manifest>,
 }
 
-impl Handed {
+impl HandedLog {
     /// Hands `log` to the responder through `feed`.
     pub(crate) fn new(feed: &Feed, log: LogSource) -> Self {
         let manifest = log.manifest.clone();
@@ -58,7 +58,7 @@ impl Handed {
     }
 }
 
-impl Drop for Handed {
+impl Drop for HandedLog {
     fn drop(&mut self) {
         self.feed.send_if_modified(|held| {
             let ours = held.as_ref().is_some_and(|log| log.manifest.same_channel(&self.manifest));
@@ -107,28 +107,35 @@ impl<C: Pin, S: Sending> Responder<C, S> {
         self.log.clone().ok_or_else(|| anyhow::anyhow!("no log to answer from"))
     }
 
-    /// Returns whether the responder may send its next call for challenge `id`.
+    /// Returns whether the responder may send its next call for challenge `id`, which the poll read as `challenge`.
     ///
-    /// Neither role may once a writer has handed the feed another log, or none, since this poll took its log. The
-    /// poster may otherwise always send. A copy may send only while the challenge is still open at the latest agreed
-    /// block, so it stops once another publisher's range stands. A copy's first call raises Warning
-    /// `availability_published_from_copy`, which ends with the challenge.
+    /// The poster may send while the feed still holds the log this poll took. A copy reads the challenge again first.
+    /// It may send only while the same challenge is still open and a third of its deadline has passed, so it stops
+    /// once another publisher's range stands. The feed is checked last, after those reads. A copy's first call raises
+    /// Warning `availability_published_from_copy`, which ends with the challenge.
     /// Error cases:
     /// - the chain cannot be read
     pub(super) async fn may_send(&mut self, id: u64, challenge: &Challenge) -> anyhow::Result<bool> {
+        if self.log.as_ref().is_some_and(|log| log.role == Role::Copy) {
+            let deadline = self.book.deadline.unwrap_or_default();
+            let block = self.chain.latest().await?;
+            let now = block.challenge(self.contract, id).await?;
+            let due = now.status == OPEN && super::book::same_challenge(&now, challenge);
+            if !due || block.time() < answers_from(now.dueAt, deadline) {
+                info!(
+                    challenge = id,
+                    seq = challenge.seq,
+                    status = now.status,
+                    "the challenge no longer waits on a copy"
+                );
+                return Ok(false);
+            }
+        }
         if !self.still_handed() {
             info!(challenge = id, seq = challenge.seq, "the log changed: the next poll answers from the new one");
             return Ok(false);
         }
-        if self.log.as_ref().is_none_or(|log| log.role == Role::Poster) {
-            return Ok(true);
-        }
-        let status = self.chain.latest().await?.challenge(self.contract, id).await?.status;
-        if status != OPEN {
-            info!(challenge = id, seq = challenge.seq, status, "another publication answered the challenge");
-            return Ok(false);
-        }
-        if self.copied.insert(id) {
+        if self.log.as_ref().is_some_and(|log| log.role == Role::Copy) && self.copied.insert(id) {
             warn!(
                 alert = "availability_published_from_copy",
                 challenge = id,

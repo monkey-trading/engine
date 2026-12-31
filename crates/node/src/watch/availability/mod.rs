@@ -96,8 +96,8 @@ pub struct AvailabilityWatch {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChallengerSection {
-    /// A file holding the account's secp256k1 private key in hex, read once at the start and never logged: an account
-    /// apart from `[prove]`'s and `[dispute]`'s, which the start refuses to share (`apart`).
+    /// A file holding the account's secp256k1 private key in hex, read once at the start and never logged. The account
+    /// is apart from every other account the watcher sends from, which the start checks (`apart`).
     pub key_file: PathBuf,
 }
 

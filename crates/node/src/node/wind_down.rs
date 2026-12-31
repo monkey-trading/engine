@@ -30,7 +30,7 @@ pub(super) struct Running {
     pub store: Option<Arc<KeyStore>>,
     pub published: Published,
     /// The run's log as handed to the availability responder, which the end of the run takes back.
-    pub answering: Option<crate::availability::Handed>,
+    pub answering: Option<crate::availability::HandedLog>,
 }
 
 /// Supervises `running` until it ends, then drains the sequencer and reports how the start ended; a confirmed handover

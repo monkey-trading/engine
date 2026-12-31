@@ -8,7 +8,7 @@ use alloy::primitives::{Address, U256};
 use engine_core::types::AccountId;
 
 use super::super::chain::AvailabilityContracts;
-use super::{Chain, Node, PUBLISHED, Watcher, challenge, claimableCall, hasCheckpointAtCall, holdsAtCall, responder};
+use super::{Chain, Node, PUBLISHED, Watcher, challenge, claimableCall, hasCheckpointAtCall, holdsAtCall};
 use crate::availability::Role;
 use crate::availability::chain::deadlineCall;
 use crate::config::CustodySection;
@@ -17,13 +17,14 @@ use crate::standby::Follower;
 use crate::test_support::{SEGMENT_COMMANDS, scratch_dir, wait_for};
 use crate::watch::availability::CopyView;
 
-/// Ticks the node to a checkpoint after `after`, which the watcher, its copy held at `after`, challenges as challenge
-/// `id`. The node's responder is not stepped again, as if the node in office had stopped. A member's copy, opened from
-/// the node's segments as a member's follower opens its copy, answers through a responder in the copy role from
-/// Anvil's account 7: nothing before a third of the deadline, the whole range after it. Returns the checkpoint's seq.
+/// Ticks the node to a checkpoint after `after`, and returns that checkpoint's seq. The watcher, its copy held at
+/// `after`, challenges it as challenge `id`. The node's responder is not stepped again, as if the node in office had
+/// stopped. A member's copy is opened from the node's segments, as a member's follower opens its copy. The member's
+/// responder runs as a member's node runs it, from Anvil's account 7. It sends nothing before a third of the deadline
+/// has passed, and publishes the whole range after it.
 pub(super) async fn member_publishes(
     (chain, store, contracts): (&Chain, Address, AvailabilityContracts),
-    (node, watcher, custody): (&mut Node, &mut Watcher, &CustodySection),
+    (node, watcher): (&mut Node, &mut Watcher),
     (signer, seqs, after): (AccountId, &[u64], u64),
     id: u64,
 ) -> u64 {
@@ -41,25 +42,26 @@ pub(super) async fn member_publishes(
     assert_eq!((opened.seq, opened.index), (newest, 0), "the watcher's challenge of the newest checkpoint");
     println!("PASS: the watcher challenges checkpoint {newest}, and the node in office stops answering");
 
-    // The member's process-wide responder, which its open copy is handed to as a member's open hands it.
+    // The member's process-wide responder, built and spawned as a member's node spawns it from its config, and its
+    // copy handed to it as a member's open hands it.
     let relayer = chain.accounts[7];
+    let cfg = member_config(chain, super::custody(chain, node), contracts, relayer);
     let (feed, fed) = tokio::sync::watch::channel(None);
-    follower.answer_availability(&feed);
-    assert_eq!(fed.borrow().as_ref().map(|log| log.role), Some(Role::Copy), "the copy answers as a copy");
     let handed = fed.clone();
-    let mut member = responder(chain, custody, contracts, relayer, fed);
-    member.step().await.expect("a poll");
+    let mut tasks = tokio::task::JoinSet::new();
+    crate::availability::spawn(&cfg, fed, &mut tasks).expect("the member's responder");
+    follower.answer_availability(&feed);
+    assert_eq!(handed.borrow().as_ref().map(|log| log.role), Some(Role::Copy), "the copy answers as a copy");
+    // Several of its polls pass with nothing sent, a third of the deadline not yet passed.
+    tokio::time::sleep(Duration::from_secs(2)).await;
     let waiting = challenge(chain, contracts.availability, id).await;
     assert!(!waiting.bounded && waiting.status == super::OPEN, "the member sends nothing before a third has passed");
     let deadline = chain.view(contracts.availability, deadlineCall {}).await;
     let opened_at = opened.dueAt - deadline;
     chain.mine_at((opened_at + deadline / 3).max(chain.latest_timestamp().await + 1)).await;
     wait_for("the member's copy publishes the range", async {
-        loop {
-            member.step().await.unwrap_or_else(|e| println!("a poll failed: {e:#}"));
-            if challenge(chain, contracts.availability, id).await.status == PUBLISHED {
-                break;
-            }
+        while challenge(chain, contracts.availability, id).await.status != PUBLISHED {
+            assert!(tasks.try_join_next().is_none(), "the member's responder runs for the process's life");
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
     })
@@ -75,5 +77,27 @@ pub(super) async fn member_publishes(
     );
     drop(follower);
     assert!(handed.borrow().is_none(), "closing the member's copy takes it back from the responder");
+    tasks.abort_all();
     newest
+}
+
+/// The member's node config: the scenario's custody, a checkpoint endpoint that signs for `relayer` on Anvil, the
+/// LogHeads contract the responder pins its reads to, and `[availability]` from `relayer`, polled every 200 ms.
+fn member_config(
+    chain: &Chain,
+    custody: CustodySection,
+    contracts: AvailabilityContracts,
+    relayer: Address,
+) -> crate::config::NodeConfig {
+    let mut cfg = crate::test_support::dev_config();
+    cfg.custody = custody;
+    let checkpoints =
+        format!("rpc_url = {:?}\nrelayer = '{relayer:#x}'\nretry_interval = '40ms'\nrpc_timeout = '5s'", chain.url);
+    cfg.checkpoints = Some(toml::from_str(&checkpoints).expect("the checkpoint section"));
+    let log_heads = format!("contract = '{:#x}'\nrelayer = '{:#x}'", contracts.log_heads, chain.accounts[6]);
+    cfg.log_heads = Some(toml::from_str(&log_heads).expect("the log heads section"));
+    let availability =
+        format!("contract = '{:#x}'\nrelayer = '{relayer:#x}'\npoll_interval = '200ms'", contracts.availability);
+    cfg.availability = Some(toml::from_str(&availability).expect("the availability section"));
+    cfg
 }

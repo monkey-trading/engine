@@ -192,7 +192,7 @@ async fn dev_scenario_a_challenged_range_is_published_and_an_unanswered_one_stri
 
     // 8. The node in office stops answering, and a member's copy publishes the range.
     let held = (signer, &[earlier, later, after][..], after);
-    let newest = copy::member_publishes((&chain, store, contracts), (&mut node, &mut watcher, &custody), held, 2).await;
+    let newest = copy::member_publishes((&chain, store, contracts), (&mut node, &mut watcher), held, 2).await;
 
     // 9. A forged checkpoint goes unanswered and strikes once the deadline passes.
     let forged = forge(&chain, &signing, store).await;

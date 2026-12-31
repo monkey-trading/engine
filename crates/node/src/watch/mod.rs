@@ -155,12 +155,21 @@ async fn watch(cfg: &WatchConfig) -> anyhow::Result<()> {
     let chain = WatchReader::connect(&cfg.custody, cfg.log_heads).context("the custody quorum")?;
     let mut watcher = Watcher::open(cfg, chain).await?;
     let (responder, feed) = availability::respond::for_config(cfg)?.unzip();
-    // The responder polls beside the loop, so a publication waiting for its calls holds none of the loop's work.
+    // The responder runs as a task of its own, so neither it nor the loop holds the other's work. It ends with the
+    // watcher.
     match responder {
-        Some(responder) => tokio::select! {
-            outcome = watch_loop(&mut watcher, feed.as_ref()) => outcome,
-            outcome = responder.run() => outcome.and_then(|()| anyhow::bail!("the availability responder stopped")),
-        },
+        Some(responder) => {
+            let mut answering = tokio::spawn(responder.run());
+            let outcome = tokio::select! {
+                outcome = watch_loop(&mut watcher, feed.as_ref()) => outcome,
+                joined = &mut answering => match joined {
+                    Ok(outcome) => outcome.and_then(|()| anyhow::bail!("the availability responder stopped")),
+                    Err(e) => Err(anyhow::anyhow!("the availability responder failed: {e}")),
+                },
+            };
+            answering.abort();
+            outcome
+        }
         None => watch_loop(&mut watcher, None).await,
     }
 }
@@ -269,8 +278,9 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
     /// - the data directory or the progress file cannot be read or written, or the copy cannot be opened
     /// - `[prove]`'s key file cannot be read, or holds a key of the deployment's (`prove::Prover::open`)
     /// - `[prove.client.listen]`'s certificate and key cannot be read, or its address cannot be bound
-    /// - `[availability]`'s directory or its challenger's key file cannot be read, or two of `[prove]`,
-    ///   `[availability.challenger]` and `[dispute]` share an account (`availability::apart`)
+    /// - `[availability]`'s directory or a key file of its own cannot be read, or two of `[prove]`,
+    ///   `[availability.challenger]`, `[availability.responder]` and `[dispute]` share an account
+    ///   (`availability::apart`)
     /// - `input_proof` has no code, serves another vault, or is not one of the vault's dispute contracts
     ///   (`inputs::Refused`)
     pub(super) async fn open(cfg: &'a WatchConfig, chain: C) -> anyhow::Result<Self> {

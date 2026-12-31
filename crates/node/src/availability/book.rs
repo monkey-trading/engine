@@ -98,7 +98,7 @@ impl Book {
 
 /// Whether `a` and `b`, read at one id, are the same challenge: a reorganisation can put another there. A bound moves
 /// only the range, and an outcome only the status.
-fn same_challenge(a: &Challenge, b: &Challenge) -> bool {
+pub(super) fn same_challenge(a: &Challenge, b: &Challenge) -> bool {
     (a.challenger, a.seq, a.points, a.postedAt, a.epoch, a.dueAt)
         == (b.challenger, b.seq, b.points, b.postedAt, b.epoch, b.dueAt)
 }

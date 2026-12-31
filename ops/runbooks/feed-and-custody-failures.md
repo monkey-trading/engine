@@ -1122,9 +1122,9 @@ the range only while the range is still unpublished, and stops once another publ
 stands. It raises `availability_published_from_copy` when it starts to publish, because the trading
 server in office did not answer in time.
 
-The bond pays only the publication that stands. A copy whose publication does not stand pays its
-own gas, up to about $0.60 a range. Keep each member's, standby's and watcher's relayer funded as
-you keep the trading server's.
+The bond pays only the publication that stands. A copy whose publication does not stand pays its own
+gas, about $0.60 for a 1 MiB range and more for a larger one. Keep each member's, standby's and
+watcher's relayer funded as you keep the trading server's.
 
 The relayer must differ from the checkpoint and log-head relayers and from the liveness caller. No
 alert watches its balance. Keep it funded for a few ranges at a hundred times today's gas price,

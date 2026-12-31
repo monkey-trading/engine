@@ -3351,7 +3351,8 @@ get in each other's way. Nothing checks that two processes use different relayer
 one would move each other's publication, so each operator configures its own.
 
 The forfeited bond pays only the publication that stands. A copy whose publication does not stand
-therefore pays its own gas for what it sent, up to about a dollar a range at the prices above.
+therefore pays its own gas for what it sent. That is about a dollar for a 1 MiB range at the prices
+above, and more for a larger range.
 
 Each responder raises Warning `availability_challenged` for every open challenge. It raises Critical
 `availability_unanswered` once half the deadline has passed, unless its log holds no entry at the

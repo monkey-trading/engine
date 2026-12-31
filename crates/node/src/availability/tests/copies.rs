@@ -178,11 +178,11 @@ async fn a_copy_answers_only_once_a_third_of_the_deadline_has_passed() {
 fn a_handed_log_is_taken_back_when_its_copy_closes_unless_another_was_handed_since() {
     let own = OwnLog::write("availability-handed");
     let (feed, fed) = tokio::sync::watch::channel(None);
-    let handed = Handed::new(&feed, own.copy());
+    let handed = HandedLog::new(&feed, own.copy());
     assert!(fed.borrow().is_some(), "handed");
     drop(handed);
     assert!(fed.borrow().is_none(), "taken back when the copy closes");
-    let handed = Handed::new(&feed, own.copy());
+    let handed = HandedLog::new(&feed, own.copy());
     // The serving run's log, from a writer of its own.
     let serving = LogSource::poster(own.dir.clone(), tokio::sync::watch::channel(Default::default()).1);
     feed.send_replace(Some(serving));

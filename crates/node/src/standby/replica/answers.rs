@@ -1,7 +1,7 @@
 //! The copy a follower hands the availability responder, for as long as the follower holds it open.
 
 use super::Follower;
-use crate::availability::{Feed, Handed, LogSource};
+use crate::availability::{Feed, HandedLog, LogSource};
 
 impl Follower {
     /// Hands this copy to the availability responder through `feed`, as a copy, unless it has already. The responder
@@ -9,7 +9,7 @@ impl Follower {
     pub(crate) fn answer_availability(&mut self, feed: &Feed) {
         if self.availability.is_none() {
             let log = LogSource::copy(self.dir.clone(), self.manifest.clone());
-            self.availability = Some(Handed::new(feed, log));
+            self.availability = Some(HandedLog::new(feed, log));
         }
     }
 }

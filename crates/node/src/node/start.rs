@@ -295,7 +295,7 @@ pub(super) async fn serve_node(
         // The process's availability responder answers as the poster while this run serves, until it winds down.
         let answering = delivered.availability.as_ref().map(|feed| {
             let log = crate::availability::LogSource::poster(cfg.node.log_dir.clone(), manifest_rx.clone());
-            crate::availability::Handed::new(feed, log)
+            crate::availability::HandedLog::new(feed, log)
         });
         let promoted = ready.as_ref().and_then(|r| r.promoted);
         // Startup has committed through recovery: move the seeded marks cache into place, attach the

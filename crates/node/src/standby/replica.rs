@@ -52,7 +52,7 @@ pub(crate) struct Follower {
     gaps: Option<crate::availability::gaps::GapLog>,
     /// The copy as handed to the availability responder (`answer_availability`), which closing the follower takes
     /// back.
-    availability: Option<crate::availability::Handed>,
+    availability: Option<crate::availability::HandedLog>,
 }
 
 impl Follower {

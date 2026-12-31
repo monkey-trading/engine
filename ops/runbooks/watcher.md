@@ -1145,9 +1145,11 @@ fields named below.
 
 With `[availability.responder]`, the watcher also raises the availability alerts that a trading
 server raises: `availability_challenged`, `availability_published_from_copy` and Critical
-`availability_unanswered`. Each names `answers_as = "copy"`. Follow
-[Availability challenges](feed-and-custody-failures.md#availability-challenges). For the watcher, a
-failed publication most often means that the responder account is out of ether.
+`availability_unanswered`. The first and the last name `answers_as = "copy"`. The second names
+the challenge, the checkpoint's sequence number and the responder account as `relayer`.
+
+Follow [Availability challenges](feed-and-custody-failures.md#availability-challenges). For the
+watcher, a failed publication most often means that the responder account is out of ether.
 
 ### `watch_root_mismatch`
 

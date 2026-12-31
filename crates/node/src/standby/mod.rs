@@ -167,10 +167,12 @@ async fn serve(cfg: &NodeConfig, standby: &StandbySection, feed: &crate::availab
     backfill::prepare(&archive, &operator, dir, (domain, cfg.node.replay_workers), trust).await?;
     let (mut writer, mut copied) =
         open_copy(dir, cfg.node.segment_commands.max(1), Chain::new(domain, operator.enclave))?;
+    // The availability responder answers from the copy that the writer holds open, until the guard beside it goes.
     let answer_from = |writer: &LogWriter| {
-        feed.send_replace(Some(crate::availability::LogSource::copy(dir.to_path_buf(), writer.subscribe_manifest())));
+        let log = crate::availability::LogSource::copy(dir.to_path_buf(), writer.subscribe_manifest());
+        crate::availability::HandedLog::new(feed, log)
     };
-    answer_from(&writer);
+    let mut answering = answer_from(&writer);
     info!(operator = %operator.origin, enclave = %operator.enclave, "standby following the operator in effect");
     // When the followed operator last moved: its successor may take a while to serve.
     let mut moved_at: Option<std::time::Instant> = None;
@@ -192,7 +194,7 @@ async fn serve(cfg: &NodeConfig, standby: &StandbySection, feed: &crate::availab
                     continue;
                 };
                 writer.flush().context("flushing the copy before the takeover")?;
-                feed.send_replace(None);
+                drop(answering);
                 drop(writer);
                 let checked = (domain, (signers, backfill::identities(cfg, operator.enclave)), cfg.node.replay_workers);
                 let origins = operator.archive();
@@ -287,11 +289,11 @@ async fn serve(cfg: &NodeConfig, standby: &StandbySection, feed: &crate::availab
             StintAction::Rollback(evidence) => {
                 // A promotion went on from the outgoing signer's last clean seal: the copy's tail past it is provisional.
                 if let Some(seq) = cut::standby_cut(&mut provisional, dir, operator.enclave, &copied) {
-                    feed.send_replace(None);
+                    drop(answering);
                     drop(writer);
                     let (segments, followed) = (cfg.node.segment_commands.max(1), Chain::new(domain, operator.enclave));
                     (writer, copied) = cut::reopen_at_seal(dir, seq, segments, followed)?;
-                    answer_from(&writer);
+                    answering = answer_from(&writer);
                     continue;
                 }
                 if let Some(paged) = follow_failed.take() {

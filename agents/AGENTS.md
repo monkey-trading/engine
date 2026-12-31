@@ -1136,12 +1136,13 @@ an index: load only the rule whose hint matches the current action.
   `/v1/accounts/{address}/preview`, an order's price, requirements after it and refusal read on the API's engine
   copy (`api/preview.rs`), the
   signed quote ladder's steps at the account's own band bounds, each step's verdict its own size's and the close's
-  carrying its own (`api/stream/quotes/ladder.rs`), the availability responder (`availability/`, `[availability]`; one a process,
-  `availability::spawn` from `node/run.rs`, answering from the log a writer hands its `Feed`: as the poster from the
-  serving run's (`node/start.rs`), and as a copy from a following member's or a standby's (`Follower::answer_availability`,
-  `standby/mod.rs`), which closing the copy takes back (`Handed`); a copy waits a third of the deadline and reads the
-  challenge again before each call, `copy.rs`, `tests/copies.rs`, Warning `availability_published_from_copy`; open
-  challenges of checkpoints its log holds as posted, read through the custody quorum, each range's points walked from the log
+  carrying its own (`api/stream/quotes/ladder.rs`), the availability responder (`availability/`, `[availability]`). One runs for
+  the process's life (`availability::spawn`, `node/run.rs`). It answers from the log a writer hands its `Feed`, as the
+  poster from the serving run's (`node/start.rs`) and as a copy from a following member's or a standby's
+  (`Follower::answer_availability`, `standby/mod.rs`). The writer's end takes the log back (`HandedLog`). A copy waits
+  a third of the deadline, and reads the challenge again before each call (`copy.rs`, `tests/copies.rs`, Warning
+  `availability_published_from_copy`). It reads open challenges of checkpoints its log holds as posted through the
+  custody quorum, each range's points walked from the log
   (`range.rs`), bounded and published from `availability.relayer` through the checkpoint endpoint in calls that fit a
   transaction, resuming from the relayer's track on chain and never over a call that may still land (`pieces.rs`,
   `chain.rs`), a start's read reaching back a page a poll to the first challenge past its deadline, Warning
@@ -1495,10 +1496,10 @@ an index: load only the rule whose hint matches the current action.
   shows it open and Warning `watch_challenge_refused` for a refusal no open or published range explains, striking its
   challenge unanswered at the deadline and closing it once another dispute struck the checkpoint, and after an answer
   challenging nothing more until its copy moves unless the copy holds the answered range, every challenge read again
-  until two hours past its deadline, a start refused on a challenger account that is `[prove]`'s or `[dispute]`'s
-  (`watch/availability/`); with `[availability.responder]` it answers challenges from its copy as a copy, through the
-  node's responder in a task beside its loop, from an account of its own whose nonce is voted at a block no older than
-  its last call's (`watch/availability/respond.rs`); with `[dispute]` (`watch/dispute/`, from #1698) it challenges, once a read back of every
+  until two hours past its deadline, a start refused on a challenger account that another of its senders uses
+  (`watch/availability/`). With `[availability.responder]` it answers challenges from its copy as a copy. The node's
+  responder runs in a task of its own, from an account of its own. Each nonce is voted at a block no older than its
+  last call's (`watch/availability/respond.rs`). With `[dispute]` (`watch/dispute/`, from #1698) it challenges, once a read back of every
   challenge shows none of its own for the posting (seq, signer epoch and posting time), each posting it judges
   `watch_root_mismatch` inside its window from a key of its own (held apart from `[prove]`'s and
   `[availability.challenger]`'s, `apart`) with the root and prefix its copy reaches there, once the copy stands at the
@@ -2676,11 +2677,11 @@ an index: load only the rule whose hint matches the current action.
   node's log and `engine replay --published`'s check holds the log to it; a watcher's copy that nothing else served
   the range takes it from chain, then the node's later entries without the checkpoint entry it withheld at the range's
   end, its roots the vault's; `engine replay` over the log without the range's whole segments replays from the
-  watcher's files and from chain to the whole log's state, naming the gap; the node stops answering right after the
-  watcher challenges its newest checkpoint, and a member's copy of its log, opened as a follower, publishes the range
-  from a relayer of its own once a third of the deadline has passed, the hold ending and nothing struck
-  (`availability/copy.rs`); and a checkpoint forged with the node's key, challenged at four times the bond, goes
-  unanswered and the watcher strikes it at the deadline, returning its bond;
+  watcher's files and from chain to the whole log's state, naming the gap. The node then stops answering right after
+  the watcher challenges its newest checkpoint. A member's copy of its log, opened as a follower, publishes the range
+  through the responder a member's node spawns, from a relayer of its own, once a third of the deadline has passed. The
+  hold ends and nothing is struck (`availability/copy.rs`). Last, a checkpoint forged with the node's key, challenged
+  at four times the bond, goes unanswered and the watcher strikes it at the deadline, returning its bond;
   `dev-price-vote.sh`, the price vote scenario on Anvil: the vault names a `PriceVote` over the bond escrow, with
   one-minute commit and reveal periods the scenario warps past, the registry follows it and three stakers, staking
   MONKEY 50:30:20, each run the voter `engine vote` runs, over the custody quorum, its own key, the dev node's log as

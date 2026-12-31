@@ -60,8 +60,8 @@ pub(crate) struct Delivered {
     /// Where each log writer the node runs hands its manifest to the archive's uploader, which runs with
     /// the bucket's delivered keys.
     pub archive: Option<crate::archive::Sources>,
-    /// Where each log writer the node runs hands its log to the process's availability responder: the serving
-    /// sequencer's as the poster, and a following member's copy as a copy.
+    /// Where each log writer the node runs hands its log to the process's availability responder. The serving
+    /// sequencer hands its log, as the poster's. A following member hands its copy, as a copy's.
     pub availability: Option<crate::availability::Feed>,
 }
 

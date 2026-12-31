@@ -17,7 +17,7 @@ use crate::watch::prove::account::{Account, Gas};
 /// How often a sent transaction's receipt is asked for.
 const RECEIPT_EVERY: Duration = Duration::from_millis(500);
 /// The most gas a transaction's limit names, its margin included: Arbitrum's per-transaction limit.
-const MAX_LIMIT: u64 = 32_000_000;
+pub(crate) const MAX_LIMIT: u64 = 32_000_000;
 
 /// Why a call failed: before its transaction went out, which takes no nonce, or after, which takes the nonce it was
 /// signed at whether it reverted or has not landed yet.
@@ -90,8 +90,9 @@ pub(crate) async fn call_counted(
 }
 
 /// Checks that each account `cfg`'s senders send from is apart from the others. Two senders at one account would take
-/// each other's nonces. The senders are the proofs' (`[prove]`), the availability challenges' (`[availability.challenger]`),
-/// the availability answers' (`[availability.responder]`) and the replay disputes' (`[dispute]`). Read from the key files before anything else the start reads.
+/// each other's nonces. The senders are the proofs' (`[prove]`), the availability challenges'
+/// (`[availability.challenger]`), the availability answers' (`[availability.responder]`) and the replay disputes'
+/// (`[dispute]`). The start reads the key files for this before it reads anything else.
 /// Error cases:
 /// - a key file cannot be read or holds no key, or two hold one account's key
 pub(crate) fn apart(cfg: &WatchConfig) -> anyhow::Result<()> {

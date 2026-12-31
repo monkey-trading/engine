@@ -1,4 +1,4 @@
-//! The node's answer to a replay dispute game's request of one command of its own checkpoint
+//! The node's answer to a replay dispute game's request of one command of a checkpoint its log, or its copy, holds
 //! (`Availability.requestCommand`): the entry at the request's seq, read from the log, published in its 64 KiB chunks
 //! from wherever the relayer's publication stands, one chunk a call, the last call giving the end of the chunk before
 //! it only when the last chunk is too short to hold the seal's ending, which the contract then reads from it, and no

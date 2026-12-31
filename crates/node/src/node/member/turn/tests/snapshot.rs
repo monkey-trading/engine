@@ -136,7 +136,7 @@ async fn a_member_hands_the_copy_it_opens_to_the_archives_uploader() {
 }
 
 /// A member hands the copy it opens to the availability responder, which answers from it as a copy while the member
-/// follows, and hands it none while the copy opens.
+/// follows.
 #[tokio::test]
 async fn a_member_hands_the_copy_it_opens_to_the_availability_responder_as_a_copy() {
     let fixture = Fixture::start("member-availability", true).await;

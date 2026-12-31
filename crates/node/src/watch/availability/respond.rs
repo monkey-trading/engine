@@ -8,6 +8,7 @@
 
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use alloy::primitives::{Address, B256, Bytes};
 use anyhow::{Context, anyhow, bail};
@@ -21,10 +22,8 @@ use crate::custody::{StandbyReader, WatchReader};
 use crate::standby::Follower;
 use crate::vote::chain::VoteChain;
 use crate::watch::WatchConfig;
+use crate::watch::availability::account::MAX_LIMIT;
 use crate::watch::prove::account::{Account, Gas};
-
-/// The most gas a transaction's limit names, its margin included: Arbitrum's per-transaction limit.
-const MAX_LIMIT: u64 = 32_000_000;
 
 /// The account the watcher publishes challenged ranges from: funded with ether for gas.
 #[derive(Debug, Deserialize)]
@@ -35,9 +34,9 @@ pub struct ResponderSection {
     pub key_file: PathBuf,
 }
 
-/// The watcher's responder, with the feed that hands it the copy, which the watcher's loop sets (`hand`). The responder
-/// runs as a task of its own beside the loop, so a publication that waits for its calls to land never holds the
-/// watcher's other work.
+/// The watcher's responder, with the feed that the watcher's loop hands its copy through (`hand`). The watcher spawns
+/// the responder as a task of its own, so a publication that waits for its calls to land holds none of the loop's work,
+/// and the loop's blocking work holds none of the responder's.
 pub(crate) type WatchResponder = (Responder<StandbyReader, AccountSending>, Feed);
 
 /// The responder `cfg`'s `[availability.responder]` names, if any, polling at the watcher's `poll_interval`.
@@ -76,8 +75,8 @@ pub(crate) struct AccountSending<C = WatchReader> {
     chain: C,
     /// The block the last call landed in.
     landed_at: Mutex<u64>,
-    /// The call sent that has not landed, with when it went out.
-    pending: Mutex<Option<(B256, Instant)>>,
+    /// The call that may have gone out and has not landed, with when it was sent and how long it may stay pending.
+    pending: Mutex<Option<(B256, Instant, Duration)>>,
 }
 
 impl<C: VoteChain + Send + Sync> AccountSending<C> {
@@ -123,9 +122,17 @@ impl<C: VoteChain + Send + Sync> Sending for AccountSending<C> {
         let (price, priority) = self.chain.fees().await?;
         let limit = gas.saturating_add(gas / 4).min(MAX_LIMIT);
         let sent = self.account.sign(nonce, Gas::at(price, priority, limit), to, input);
-        self.chain.send(&sent.raw).await?;
+        // Recorded before it goes out: a provider can take it though every answer fails, and it may land later.
         let waited = Instant::now();
-        *self.pending.lock().expect("the pending call's lock is never poisoned") = Some((sent.hash, waited));
+        *self.pending.lock().expect("the pending call's lock is never poisoned") =
+            Some((sent.hash, waited, PENDING_LIMIT));
+        if let Err(e) = self.chain.send(&sent.raw).await {
+            // Every provider refused it, so it most likely never went out: it counts as dropped once a call's wait
+            // passes with no receipt.
+            *self.pending.lock().expect("the pending call's lock is never poisoned") =
+                Some((sent.hash, waited, RECEIPT_WAIT));
+            return Err(e);
+        }
         loop {
             match self.chain.landed(sent.hash).await? {
                 Some((ok, block)) => {
@@ -145,13 +152,13 @@ impl<C: VoteChain + Send + Sync> Sending for AccountSending<C> {
 
     async fn settle(&self) -> anyhow::Result<Option<u64>> {
         let pending = *self.pending.lock().expect("the pending call's lock is never poisoned");
-        let Some((hash, sent)) = pending else { return Ok(None) };
+        let Some((hash, sent, limit)) = pending else { return Ok(None) };
         match self.chain.landed(hash).await? {
             Some((_, block)) => {
                 self.landed(Some(block));
                 Ok(Some(block))
             }
-            None if sent.elapsed() >= PENDING_LIMIT => {
+            None if sent.elapsed() >= limit => {
                 self.landed(None);
                 warn!(%hash, "a publication call never landed: it counts as dropped");
                 Ok(None)

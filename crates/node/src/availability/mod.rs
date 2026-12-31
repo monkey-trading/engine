@@ -8,14 +8,17 @@
 //! challenge is still open.
 //!
 //! Every `[availability] poll_interval`, the responder reads the contract at the latest block the custody quorum agrees
-//! on: each challenge opened since its last read, and, from its start, those whose deadline has not passed, read back
-//! from the newest a page a poll until one past its deadline. It raises Warning `availability_challenged` for every open
-//! challenge. For each one naming a checkpoint its log holds as posted, the checkpoint entry's points root the
-//! challenge's, it publishes the range from its relayer: the range's endpoint points with their paths first, then its
-//! entries in calls that each fit a transaction, from wherever the relayer's publication on chain stands, so a restart
-//! or a dropped call goes on from there, and never while a call this process sent may still land. A call sent before a
-//! restart can land late and leave the publication where the log cannot go on; the responder then fills it out to its
-//! end, which the contract discards, and publishes again.
+//! on. It reads each challenge opened since its last read. From its start, it also reads back from the newest those
+//! whose deadline has not passed, a page a poll, until one past its deadline. It raises Warning `availability_challenged`
+//! for every open challenge.
+//!
+//! The responder answers a challenge that names a checkpoint its log holds as posted, with the challenge's points root.
+//! It publishes the range from its relayer. The range's endpoint points go first, with their paths. Its entries follow,
+//! in calls that each fit a transaction. The responder goes on from wherever the relayer's publication on chain stands,
+//! so a restart or a dropped call goes on from there. It sends nothing while a call it sent may still land.
+//!
+//! A call sent before a restart can land late, and leave the publication where the log cannot go on. The responder
+//! then fills the publication out to its end, which the contract discards, and publishes again.
 //!
 //! Past half the deadline with the challenge still open, it raises Critical `availability_unanswered`, unless the log
 //! holds no entry at the checkpoint's seq or holds it with another points root: such a challenge cannot be answered
@@ -35,7 +38,7 @@ use tokio::time::{MissedTickBehavior, interval};
 use tracing::{debug, info, warn};
 
 use crate::availability::chain::{Challenge, OPEN, Reads, Sending};
-pub(crate) use crate::availability::copy::{Feed, Handed, Role};
+pub(crate) use crate::availability::copy::{Feed, HandedLog, Role};
 use crate::availability::pieces::{CALL_PIECES, Place, calls_from};
 use crate::availability::range::{Interval, RangeEntry};
 use crate::config::NodeConfig;
@@ -266,7 +269,17 @@ impl<C: Pin, S: Sending> Responder<C, S> {
                 }
             };
             // A copy leaves the first third of the deadline to the node in office.
-            if fenced || (role == Role::Copy && time < copy::answers_from(challenge.dueAt, deadline)) {
+            let from = copy::answers_from(challenge.dueAt, deadline);
+            if role == Role::Copy && time < from {
+                debug!(
+                    challenge = id,
+                    seq = challenge.seq,
+                    from,
+                    "a copy answers once a third of the deadline has passed"
+                );
+                continue;
+            }
+            if fenced {
                 continue;
             }
             let answered = match challenge.command {
