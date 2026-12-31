@@ -3631,6 +3631,55 @@ chain shows sixteen challenges opening their defences and sending their first mo
 minutes. Those four minutes are the time of two landings, one for the defences and one for the
 first moves. The time each move takes to compute comes on top.
 
+Each side stores the engine's state at each checkpoint it passes, as it follows its own copy of the
+log. A replay starts from the newest state stored before the place it needs. A move therefore
+replays at most the instructions between two checkpoints. A round also stores the state at the start
+of its range, and a spare state at each of its points that stands at least 4,096 instructions before
+the next. The game's next round starts at one of those points, so it replays only its own range.
+
+Games of one checkpoint that ask for the same claims compute them once. Games that narrow to one
+instruction replay to it once. Every later round inside that instruction starts from the state
+stored before it.
+
+At most four replays run at once. The states take at most 2 GiB, compressed. Past that, the state
+stored or read longest ago goes first. Spare states are treated the same as any other state. So the
+states of old checkpoints go before a running game's spares. A replay whose state was removed starts
+from an older state, or from the newest daily snapshot that can be read.
+
+A round whose copy does not stand at the agreed claim at its start forgets the claims and the states
+it used. A round that fails only at its end keeps the state at its start, which the agreed claim
+proved. The trading server also checks the root its follower reaches at each of its own checkpoints.
+A root that differs makes it forget every state and follow its log again from the daily snapshot. A
+root that still differs on that pass is false, and the follower follows on past it.
+
+A daily snapshot is the host's file too. A snapshot is false when the root of the first checkpoint
+after it differs from the one its replay reaches, or when its next instruction does not apply to it.
+A game's round whose replay does not stand at the agreed claim at its start proves the snapshot it
+started from false as well.
+
+The trading server refuses a false snapshot and replays from an older one. A false snapshot pages
+nothing, because the directory also keeps snapshots of a history that the log was cut back from,
+and those miss honestly.
+
+The figures below were measured on a log of launch flow on the launch book of 100,000 accounts, with
+checkpoints 100,000 instructions apart. A state took 11 MB, compressed, and between one and three
+seconds to store. One challenge's first round of claims between instructions took 36 seconds. Its
+opening inside an instruction then took 12 seconds more.
+
+Four challenges of one checkpoint at once took 38 seconds for that round. Their openings then took
+from 14 to 21 seconds more. Sixteen challenges at once took 30 seconds for the round, which they
+computed once, and from 18 to 52 seconds more for their openings. Each is far inside the first
+move's 30 minutes.
+
+Each measured group was one, four or sixteen games of one checkpoint. Every opening the bench
+measured is inside the same instruction, so the first game's replay to it served the others. Games
+whose openings are inside different instructions each replay separately to their own instruction.
+A move's opening first checks its starting state against the agreed claim. That check builds one
+more state tree. The bench's opening omits the check.
+
+The bench process's resident memory after each group finished was at most 3.3 GiB. The figures come
+from a shared 15-core machine that was running other builds.
+
 The challenger must win every game to strike the checkpoint, and the first defence to win ends the
 challenge. The cap bounds the proofs that an honest challenger of a false root must make to four,
 one for each game. The reserved defence means that an open defender who loses on purpose cannot
@@ -3812,13 +3861,21 @@ bond is already higher, up to the escrow's cap. Challenges opened together there
 - The game keeps each move's claims only as a hash, which the next move gives again. A side reads
   the claims and lists the other side posted from the game's logs. It checks them against the hashes
   the game keeps, but it needs an endpoint that serves those logs.
-- Each side computes every claim by replaying its own copy of the log. The trading server starts
-  from its newest daily snapshot that stands early enough, which can be nearly a day of instructions
-  back. Its concurrent games share its cores and memory, so many challenges at once can still make
-  one of its moves late.
-- The watcher replays its copy from the log's first instruction for every claim, and follows and
-  judges nothing while it replays. On a long log one replay can take longer than a move's time, so
-  the watcher can miss its own moves.
+- Each side computes every claim by replaying its own copy of the log from a state it stored. After
+  a start, the trading server's follower replays its log from its newest daily snapshot, storing a
+  state at each checkpoint it passes. Until it passes the checkpoint before a move's range, the move
+  replays from that snapshot, which can be nearly a day of instructions back.
+- The watcher replays its whole copy when it starts, before it follows. That replay checks seals on
+  several threads, at about 6,300 instructions a second, so a month of launch flow takes about ten
+  hours.
+- Its dispute follower then replays the copy again from its first instruction, at the first dispute
+  poll. That replay runs on one thread. A round's replay on the launch book ran at about 2,700
+  instructions a second, which puts the same month at about a day. Until both replays end, the
+  watcher sends no challenge, defence or move. It misses every move due before then, and loses
+  those games.
+- A game holds up to two engines while it computes the claims inside its instruction, beside the
+  four replays that may run at once. Games of many checkpoints at once share the server's cores and
+  memory, so a game's move can still be late.
 - Each move first checks that the copy stands at the claim the game agrees at the round's start, so
   a copy the host changed plays no move.
 - The trading server never raises a transaction's fee. A transaction that the chain keeps waiting

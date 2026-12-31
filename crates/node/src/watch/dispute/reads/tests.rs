@@ -118,6 +118,10 @@ fn disputes() -> crate::watch::dispute::Disputes {
         reopen: Default::default(),
         games: Default::default(),
         copy: std::path::PathBuf::from("/data/copy"),
+        states: Default::default(),
+        follower: None,
+        followed: None,
+        stop: crate::dispute::states::Stopper(Default::default()),
     }
 }
 

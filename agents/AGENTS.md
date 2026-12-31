@@ -1570,18 +1570,18 @@ an index: load only the rule whose hint matches the current action.
   closes (the named member opening or taking over its own checkpoints' with its registry admin key pair); each game's
   play, each reserved defence's opening (which plays the game once it opens) and the settling pass a task of its own,
   which a poll starts and never waits for, with a reader of its own, at most `PLAYS_AT_ONCE`, openings first
-  (`defend/plays.rs`, `Did`), the relayer's sends (`defend/sends.rs`), each move replaying from the newest daily
-  snapshot (an engine copied, not replayed twice, where a step needs two, `LogClaims::copy`), which #2260 bounds to one
-  interval and
-  shares across a checkpoint's games; a move refused or missed under Critical
+  (`defend/plays.rs`, `Did`), the relayer's sends (`defend/sends.rs`). The state store, `States` in
+  `dispute/states.rs`, stores the engine states that moves replay from. A `Follower` fills it as it follows the log, and
+  so do the replays. `LogClaims::copy` copies an engine through its encoding for a step that needs two.
+  `sequencer::recovery_scale::dispute_bench` measures the moves at launch flow; a move refused or missed under Critical
   `replay_move_failed`, a lost defence under Critical `replay_defence_lost` once, a loss within a week of its
   challenge found at a start included);
   `engine watch`'s part (`watch/dispute/`: a posting counted challenged once its challenge lands and until a read past
   its landing block shows none, a restart's read of the challenges taking back the games it defends, and the games it
   holds played from the copy last seen once following stops, the copy's directory from the start (`opening_copy`), a
   posting the judge found false or a checkpoint to defend still one the copy reaches, and no posting judged once
-  following stops; every claim replayed from the copy's first command inline in the watcher's loop, which #2260 moves
-  to a verified daily snapshot and a task of its own); a command
+  following stops; its disputes run on a task of their own (`watch/dispute/task.rs`, `DisputeTask`), and each replay
+  starts from the states a follower of the copy keeps (`States`)); a command
   publication counting the entry's chunks or more, as a chunk landed twice leaves it, ended with one whole zero chunk
   the contract discards and published again (`availability::command::overruns`); the dispute endpoint's errors
   redacted of its URL's credentials; and the

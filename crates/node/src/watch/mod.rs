@@ -156,7 +156,7 @@ async fn watch(cfg: &WatchConfig) -> anyhow::Result<()> {
     loop {
         watcher.step().await?;
         watcher.availability().await;
-        watcher.dispute().await;
+        watcher.dispute()?;
     }
 }
 
@@ -212,8 +212,8 @@ pub(crate) struct Watcher<'a, C> {
     prover: Option<prove::Prover>,
     /// The availability challenges' published ranges and the watcher's own challenges, with `[availability]`.
     availability: Option<availability::Watch>,
-    /// The watcher's replay disputes, with `[dispute]`.
-    disputes: Option<dispute::Disputes>,
+    /// The watcher's replay disputes on a task of their own, with `[dispute]`.
+    disputes: Option<dispute::DisputeTask>,
     /// The agreed block the last poll read, its time and the final block then; none once a poll's read fails, so
     /// nothing acts on an older block until a poll reads again.
     observed: Option<(BlockRef, u64, Option<BlockRef>)>,
@@ -358,11 +358,17 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         let client = cfg.prove.as_ref().and_then(|prove| prove.client.as_ref());
         let client = client.map(|client| client::ClientFile::open(client.answers.clone(), dir));
         let copy = dispute::opening_copy(following.follower().map(|follower| follower.log_source().0), dir);
-        let disputes = cfg
-            .dispute
-            .as_ref()
-            .map(|section| dispute::Disputes::open(section, cfg.custody.chain_id, copy))
-            .transpose()?;
+        let disputes = match &cfg.dispute {
+            Some(section) => {
+                let disputes = dispute::Disputes::open(section, cfg.custody.chain_id, copy)?;
+                // The disputes read through a reader of their own, so their reads wait on none of the main loop's. Its
+                // quorum has a name of its own, so its alerts' episodes are its own.
+                let reader = WatchReader::connect_as(&cfg.custody, cfg.log_heads, "watch_dispute")
+                    .context("the disputes' custody quorum")?;
+                Some(dispute::DisputeTask::spawn(disputes, reader))
+            }
+            None => None,
+        };
         let mut watcher = Self {
             availability,
             disputes,
