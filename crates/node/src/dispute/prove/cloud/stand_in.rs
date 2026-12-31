@@ -285,13 +285,14 @@ async fn answer(State(stand_in): State<StandIn>, method: Method, uri: Uri, body:
             json_answer(json!({ "name": name }))
         }
         (Method::GET, ["storage", "v1", "b", bucket, "o", name]) => {
-            let mut stand = stand_in.lock();
-            if stand.failing_object_reads > 0 {
-                stand.failing_object_reads -= 1;
-                return StatusCode::SERVICE_UNAVAILABLE.into_response();
-            }
-            let wait = stand.slow_part_reads;
-            drop(stand);
+            let wait = {
+                let mut stand = stand_in.lock();
+                if stand.failing_object_reads > 0 {
+                    stand.failing_object_reads -= 1;
+                    return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                }
+                stand.slow_part_reads
+            };
             let name = decode(name);
             if name.contains("/parts/") && !wait.is_zero() {
                 tokio::time::sleep(wait).await;
