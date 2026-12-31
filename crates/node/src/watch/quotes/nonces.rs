@@ -271,6 +271,25 @@ impl Nonces {
         });
     }
 
+    /// Removes `nonce` from the gap, once a transfer of nothing fills it. The checker fills a gap in ascending order,
+    /// so the filled nonce is the gap's first. The gap ends once its last nonce is filled.
+    pub(crate) fn filled(&mut self, nonce: u64) {
+        if let Some((gap, _)) = &mut self.gap
+            && gap.start == nonce
+        {
+            gap.start += 1;
+        }
+        if self.gap.as_ref().is_some_and(|(gap, _)| gap.is_empty()) {
+            self.gap = None;
+        }
+    }
+
+    /// Forgets the gap after a read of the mined nonce failed. A gap from an earlier read may be filled already, so the
+    /// checker fills nothing until a read shows the gap again.
+    pub(crate) fn mined_unread(&mut self) {
+        self.gap = None;
+    }
+
     /// Returns the gap below the lowest stored nonce, once it has stood for `RESEND_MS` at `now_ms`, by the watcher's
     /// clock. Such a gap held a transaction that landed and was released, and that a reorganisation then undid.
     /// Nothing sends that transaction again.
@@ -304,5 +323,41 @@ impl Nonces {
         write_whole(&self.path, &serde_json::to_vec(&kept)?).context(Unsaved)?;
         self.kept = kept;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloy::primitives::Bytes;
+    use k256::ecdsa::SigningKey;
+
+    use super::*;
+    use crate::watch::prove::account::{Account, Gas};
+
+    /// Returns a transfer of nothing that the test's account signs at `nonce`.
+    fn transfer(account: &Account, nonce: u64) -> Signed {
+        let sent = account.sign(nonce, Gas::at(10, 1, 21_000), account.address, Bytes::new());
+        let checkpoint = CheckpointId { seq: 5, root: B256::ZERO, prefix: B256::ZERO };
+        let quote = (1, 1, "coinbase".to_owned(), "1".to_owned(), 0, None);
+        let (challenges, counted, refused) = (Vec::new(), false, None);
+        Signed { sent, kind: Kind::Transfer, quote, checkpoint, rules: 1, kept_at: 0, challenges, counted, refused }
+    }
+
+    #[test]
+    fn a_filled_nonce_leaves_the_gap_and_a_failed_nonce_read_forgets_the_gap() {
+        let dir = crate::test_support::scratch_dir("quote-nonces-gap");
+        std::fs::create_dir_all(&dir).unwrap();
+        let account = Account::from_key(SigningKey::from_slice(&[0x71; 32]).unwrap(), 31_337);
+        let mut nonces = Nonces::open(&dir, (31_337, Address::ZERO)).unwrap();
+        nonces.keep(account.address, transfer(&account, 2)).unwrap();
+        nonces.saw_mined(0, 0);
+        assert_eq!(nonces.gap(RESEND_MS), Some(0..2));
+        nonces.filled(0);
+        assert_eq!(nonces.gap(RESEND_MS), Some(1..2), "the filled nonce leaves the gap");
+        nonces.filled(1);
+        assert_eq!(nonces.gap(RESEND_MS), None, "the gap ends once its last nonce is filled");
+        nonces.saw_mined(0, 0);
+        nonces.mined_unread();
+        assert_eq!(nonces.gap(RESEND_MS), None, "a failed nonce read forgets the gap");
     }
 }

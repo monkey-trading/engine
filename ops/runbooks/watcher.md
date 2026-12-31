@@ -874,7 +874,9 @@ The second check makes a false challenge less likely, but it cannot make a chall
 - A reorganisation of the chain can undo a transaction after the watcher has let it go. The chain
   then waits for a nonce below the waiting transactions, which nothing would send. Once such a gap
   has stood for 30 seconds, the watcher fills each missing nonce with a transfer of nothing to the
-  challenger.
+  challenger. It fills each missing nonce once.
+- While a read of the challenger's nonce fails, the watcher fills no gap. It still sees to its
+  waiting transactions every 30 seconds.
 - When the gas price has passed a waiting transaction's fee cap, the watcher signs it again at its
   nonce with higher fees, while the challenger's balance pays for them. The call is unchanged, so a
   challenge still names the same rule set and bond.

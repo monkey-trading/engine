@@ -12,7 +12,8 @@
 //! - that a stored challenge is sent again only while its quote would be challenged at that time, and waits, logged
 //!   once, while every other check passes and the copy alone cannot say;
 //! - that a stored challenge past its checkpoint's challenge window gives its nonce to a transfer;
-//! - that a nonce below the stored ones that nothing holds is filled;
+//! - that a nonce below the stored ones that nothing holds is filled, once, even while the nonce reads fail, and that
+//!   a nonce a stored transaction holds is not filled;
 //! - that a start rejects what another deployment stored.
 
 use std::time::Duration;
@@ -412,4 +413,38 @@ async fn a_kept_challenge_past_its_checkpoints_window_gives_its_nonce_to_a_trans
     assert_eq!(checker.nonces.kept()[0].kind, Kind::Transfer, "the challenge is not sent again");
     assert_eq!(last_sent(&fake), Some((challenger(), 0, 0)), "a transfer of nothing takes its nonce");
     assert_eq!(counted(&checker), 1, "and the challenge stays counted");
+}
+
+#[tokio::test]
+async fn a_filled_nonce_is_filled_once_while_the_nonce_reads_fail() {
+    let dir = data_dir("watch-quotes-kept-gap-reads-fail");
+    let fake = Fake::holding(&[5, 8]);
+    let (mut checker, clock) = clocked(&dir);
+    checker.suspects.extend([judged(3, true), judged(7, true)]);
+    poll(&mut checker, &fake, &[5, 8]).await;
+    // The challenge at nonce 0 lands and is released. The next, at nonce 1, goes nowhere and is stored.
+    *fake.drops.lock().unwrap() = true;
+    poll(&mut checker, &fake, &[]).await;
+    // A reorganisation undoes the first, and the gap at nonce 0 is filled once it has stood a resend period.
+    (*fake.unmined.lock().unwrap(), *fake.mined.lock().unwrap()) = (true, 0);
+    *fake.drops.lock().unwrap() = false;
+    poll(&mut checker, &fake, &[]).await;
+    clock.advance(Duration::from_millis(RESEND_MS as u64));
+    poll(&mut checker, &fake, &[]).await;
+    // The challenger's nonce reads then fail over several resends.
+    *fake.nonce_fails.lock().unwrap() = true;
+    for _ in 0..3 {
+        clock.advance(Duration::from_millis(RESEND_MS as u64));
+        poll(&mut checker, &fake, &[]).await;
+    }
+    let at_zero = checker.nonces.kept().iter().filter(|kept| kept.sent.nonce == 0).count();
+    assert_eq!(at_zero, 1, "one transfer stored at nonce 0");
+}
+
+#[tokio::test]
+async fn a_nonce_that_a_stored_transaction_holds_is_not_filled() {
+    let (_dir, fake, mut checker, _clock) = kept_challenge("watch-quotes-kept-fill-held").await;
+    checker.fill(&fake, (LATEST, challenger()), 0).await.unwrap();
+    assert_eq!(checker.nonces.kept().len(), 1, "nothing more stored at the challenge's nonce");
+    assert!(fake.sent.lock().unwrap().is_empty(), "and nothing sent");
 }

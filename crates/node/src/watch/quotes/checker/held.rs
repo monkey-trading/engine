@@ -92,6 +92,7 @@ impl Checker {
             Ok(mined) => mined,
             Err(e) => {
                 warn!("whether the challenger's transactions hold a nonce cannot be read, so it sends nothing: {e:#}");
+                self.nonces.mined_unread();
                 return Ok(true);
             }
         };
@@ -185,17 +186,22 @@ impl Checker {
     /// the chain's fees. No stored transaction holds that nonce. Nothing sends again the transaction there that a
     /// reorganisation undid, so the transfer takes its place. The transfer is stored before it is sent, under the
     /// quote, checkpoint and rule set of the transaction that it unblocks. Sends nothing when the balance does not pay
-    /// for the transfer.
+    /// for the transfer. Does nothing when a stored transaction holds the nonce already. Removes the nonce from the gap
+    /// once the transfer is stored.
     /// Error cases:
     /// - The fees, a transfer's estimate or the balance cannot be read.
     /// - No stored transaction lies above the nonce.
     /// - The transfer cannot be stored (`nonces::Unsaved`).
-    async fn fill(
+    pub(super) async fn fill(
         &mut self,
         chain: &impl VoteChain,
         (at, account): (BlockRef, Address),
         nonce: u64,
     ) -> anyhow::Result<()> {
+        // A gap read before a transaction was stored at its nonce can name that nonce. Nothing more fills it.
+        if self.nonces.kept().iter().any(|signed| signed.sent.nonce == nonce) {
+            return Ok(());
+        }
         let challenger = self.challenger.as_ref().context("the challenger's account")?;
         let blocked = self.nonces.kept().iter().min_by_key(|signed| signed.sent.nonce).cloned();
         let blocked = blocked.context("no kept transaction above the nonce")?;
@@ -216,6 +222,7 @@ impl Checker {
             "a nonce below the challenger's kept transactions that nothing holds is filled with a transfer of nothing"
         );
         self.nonces.keep(account, transfer.clone())?;
+        self.nonces.filled(nonce);
         if let Err(e) = chain.send(&transfer.sent.raw).await {
             warn!(nonce, %hash, "the transfer that fills a nonce did not go out: {e:#}");
         }

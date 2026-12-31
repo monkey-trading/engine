@@ -63,6 +63,8 @@ pub(super) struct Fake {
     /// Whether every provider fails to answer a broadcast that it takes all the same. `drops` says whether no provider
     /// answers a broadcast and none takes it.
     pub(super) broadcast_fails: Mutex<bool>,
+    /// Whether every read of the challenger's mined nonce fails.
+    pub(super) nonce_fails: Mutex<bool>,
     pub(super) drops: Mutex<bool>,
     /// Whether the agreed block leaves out the calls sent since this flag was set, in the same way as an agreed block
     /// behind their landing does.
@@ -116,6 +118,7 @@ impl Default for Fake {
             refuses: Mutex::new(false),
             ignores: Mutex::new(false),
             broadcast_fails: Mutex::new(false),
+            nonce_fails: Mutex::new(false),
             drops: Mutex::new(false),
             unmined: Mutex::new(false),
             stalls: Mutex::new(false),
@@ -318,6 +321,7 @@ impl AvailabilityChain for Fake {
     }
 
     async fn nonce(&self, _: BlockRef, _: Address) -> anyhow::Result<u64> {
+        anyhow::ensure!(!*self.nonce_fails.lock().unwrap(), "no quorum on the challenger's nonce");
         Ok(*self.mined.lock().unwrap())
     }
 
