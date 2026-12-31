@@ -10,6 +10,10 @@
 //! failing `loop` check, so a reader finds the watcher behind while one of its stages runs long. A snapshot that the
 //! loop has not updated for `SIGN_GRACE` past the interval is not signed at all. A watcher whose loop has stopped
 //! therefore signs no new status, and a reader finds it silent once its newest status is two intervals old.
+//!
+//! The watcher starts signing before its start is over, since a start can take hours. Until the start is over, the
+//! watcher signs a starting status (`Snapshot::put_starting`), which no age limit applies to. Its `follow` check fails
+//! and says what the start waits for, so a reader finds the watcher behind rather than silent.
 
 pub(in crate::watch) mod key;
 mod report;
@@ -19,7 +23,9 @@ mod tests;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use engine_wire::watcher::{STATUS_INTERVAL_MS, STATUS_VERSION, StatusSigner, WatcherStatus, status_digest};
+use engine_wire::watcher::{
+    CheckStatus, Providers, STATUS_INTERVAL_MS, STATUS_VERSION, StatusSigner, WatcherStatus, status_digest,
+};
 use tokio::sync::watch;
 use tracing::{info, warn};
 
@@ -78,11 +84,19 @@ impl Default for Board {
     }
 }
 
+/// A status in the snapshot, with when the watcher put it. A starting status, which the watcher puts before its loop
+/// has run, has no age limit.
+struct Held {
+    status: WatcherStatus,
+    at: Instant,
+    starting: bool,
+}
+
 /// The watcher's loop's end of the snapshot's channel. The loop puts its newest state there, with when it put it.
-pub(in crate::watch) struct Snapshot(watch::Sender<Option<(WatcherStatus, Instant)>>);
+pub(in crate::watch) struct Snapshot(watch::Sender<Option<Held>>);
 
 /// The signing task's end of the snapshot's channel.
-pub(in crate::watch) struct Snapshots(watch::Receiver<Option<(WatcherStatus, Instant)>>);
+pub(in crate::watch) struct Snapshots(watch::Receiver<Option<Held>>);
 
 /// Returns the two ends of an empty snapshot's channel.
 pub(in crate::watch) fn snapshot() -> (Snapshot, Snapshots) {
@@ -99,16 +113,39 @@ impl Snapshot {
     /// Puts `status` in the snapshot, as of `at`. It replaces the status before it whether or not the signing task
     /// still reads the channel.
     fn put_at(&self, status: WatcherStatus, at: Instant) {
-        self.0.send_replace(Some((status, at)));
+        self.0.send_replace(Some(Held { status, at, starting: false }));
+    }
+
+    /// Puts a starting status in the snapshot, which the watcher signs while it starts. The status is `frame` with a
+    /// failing `follow` check. The check's reason says that the watcher is starting, and `waiting` gives what the start
+    /// waits for. `providers` is what the start knows of the chain providers.
+    pub(in crate::watch) fn put_starting(&self, frame: &WatcherStatus, providers: Providers, waiting: &str) {
+        let mut status = frame.clone();
+        status.checks = vec![CheckStatus {
+            name: "follow".to_owned(),
+            working: false,
+            detail: Some(format!("the watcher is starting, and {waiting}")),
+        }];
+        status.providers = providers;
+        self.0.send_replace(Some(Held { status, at: Instant::now(), starting: true }));
+    }
+}
+
+#[cfg(test)]
+impl Snapshot {
+    /// Returns whether the snapshot holds a starting status.
+    pub(in crate::watch) fn is_starting(&self) -> bool {
+        self.0.borrow().as_ref().is_some_and(|held| held.starting)
     }
 }
 
 impl Snapshots {
-    /// Returns the status in the snapshot and its age at `now`, if the loop has put one.
-    fn latest(&self, now: Instant) -> Option<(WatcherStatus, Duration)> {
+    /// Returns the status in the snapshot, its age at `now` and whether it is a starting status, if the watcher has put
+    /// one.
+    fn latest(&self, now: Instant) -> Option<(WatcherStatus, Duration, bool)> {
         let held = self.0.borrow();
-        let (status, at) = held.as_ref()?;
-        Some((status.clone(), now.saturating_duration_since(*at)))
+        let held = held.as_ref()?;
+        Some((held.status.clone(), now.saturating_duration_since(held.at), held.starting))
     }
 }
 
@@ -171,12 +208,13 @@ impl Signer {
 
     /// Signs the snapshot's status when a status is due at `now`, which is a wall-clock time and a monotonic one. A
     /// snapshot older than `limits.late` gets a failing `loop` check, and one older than `limits.unsigned` is not
-    /// signed. Returns whether it signed.
+    /// signed. A starting status is signed whatever its age. Returns whether it signed.
     fn sign_due(&mut self, snapshots: &Snapshots, limits: Limits, (wall, now): (SystemTime, Instant)) -> bool {
         if !self.due(now) {
             return false;
         }
-        let Some((mut status, age)) = snapshots.latest(now) else { return false };
+        let Some((mut status, age, starting)) = snapshots.latest(now) else { return false };
+        let age = if starting { Duration::ZERO } else { age };
         if age > limits.unsigned {
             if !std::mem::replace(&mut self.stale, true) {
                 warn!(
@@ -190,7 +228,7 @@ impl Signer {
             info!("the watcher signs its status again, as its loop has finished a stage");
         }
         if age > limits.late {
-            status.checks.push(engine_wire::watcher::CheckStatus {
+            status.checks.push(CheckStatus {
                 name: "loop".to_owned(),
                 working: false,
                 detail: Some(format!("the watcher has not finished a stage for {} s", age.as_secs())),
@@ -238,7 +276,7 @@ pub(in crate::watch) fn status_frame(signer: StatusSigner, chain_id: u64, vault:
         operator_head_seq: None,
         checkpoint: None,
         checks: Vec::new(),
-        providers: engine_wire::watcher::Providers { total: 0, majority: false },
+        providers: Providers { total: 0, majority: false },
         proving: None,
     }
 }

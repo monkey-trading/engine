@@ -46,13 +46,22 @@ impl Below {
         }
     }
 
-    /// Ends the episode that this process raised, if one is open, as the node stops reading the watchers. A member
-    /// stops at the end of its turn, and the member in the next turn reads the watchers and raises its own episode.
+    /// Raises the alert for a list that names no watcher, because no watcher is then known to check the trading server.
+    pub(super) fn raise_empty(&mut self) {
+        self.raised = true;
+        warn!(
+            alert = "watchers_below_two",
+            "[[watchers]] lists no watcher, so no watcher is known to check this trading server's checkpoints"
+        );
+    }
+
+    /// Ends the episode that this process raised, if one is open, as the node's turn ends. The member in the next turn
+    /// reports the watchers and raises its own episode.
     pub(super) fn stop(&mut self) {
         if std::mem::replace(&mut self.raised, false) {
             info!(
                 alert_resolved = "watchers_below_two",
-                "this node no longer reads the watchers, as at the end of its turn; the node that serves reads them"
+                "this node's turn has ended, so it no longer reports the watchers; the node in its turn reports them"
             );
         }
     }

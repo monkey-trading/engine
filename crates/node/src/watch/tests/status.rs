@@ -123,3 +123,137 @@ async fn the_status_reports_each_failing_check_with_its_reason() {
     assert_eq!(names, [("follow", true), ("availability", false)]);
     assert_eq!(checks[1].detail.as_deref(), Some("the availability challenges could not be read: no quorum"));
 }
+
+/// A chain whose providers never agree on a block, as when most of them are down.
+struct Unagreed;
+
+impl crate::watch::chain::WatchChain for Unagreed {
+    async fn observe(&self) -> anyhow::Result<Observed> {
+        anyhow::bail!("no majority of the providers agreed on a block")
+    }
+
+    async fn checkpoints(
+        &self,
+        _: u64,
+        _: u64,
+        _: crate::custody::BlockRef,
+    ) -> anyhow::Result<(Vec<crate::custody::PostedCheckpoint>, crate::custody::BlockRef)> {
+        unreachable!("no read follows a failed observation")
+    }
+
+    async fn header(&self, _: u64) -> anyhow::Result<crate::custody::BlockRef> {
+        unreachable!("no read follows a failed observation")
+    }
+
+    async fn signers(
+        &self,
+        _: crate::custody::BlockRef,
+        _: u64,
+    ) -> anyhow::Result<std::collections::BTreeSet<engine_core::types::AccountId>> {
+        unreachable!("no read follows a failed observation")
+    }
+
+    async fn stored(&self, _: crate::custody::BlockRef, _: u64) -> anyhow::Result<StoredCheckpoint> {
+        unreachable!("no read follows a failed observation")
+    }
+
+    async fn head_verdict(
+        &self,
+        _: crate::custody::BlockRef,
+        _: (u64, (u64, B256)),
+        _: Option<&engine_wire::PqPublicKey>,
+    ) -> anyhow::Result<crate::watch::chain::HeadVerdict> {
+        unreachable!("no read follows a failed observation")
+    }
+}
+
+/// A watcher whose providers do not agree signs and serves a starting status while its start waits for them. The
+/// status's `follow` check fails and says what the start is doing, and no majority of the providers agreed. A reader
+/// therefore finds the watcher behind, not silent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_starting_watcher_serves_a_status_that_says_what_it_waits_for() {
+    let (operator, dir) = (scratch_dir("watch-status-starting-operator"), scratch_dir("watch-status-starting-data"));
+    ticks(&operator, 2).await;
+    let mut cfg = config(&dir);
+    let key = rcgen::KeyPair::generate().unwrap();
+    let certificate = rcgen::CertificateParams::new(vec!["localhost".into()]).unwrap().self_signed(&key).unwrap();
+    std::fs::write(dir.join("cert.pem"), certificate.pem()).unwrap();
+    std::fs::write(dir.join("key.pem"), key.serialize_pem()).unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let listen = format!(
+        "address = \"127.0.0.1:{port}\"\ncertificate = {:?}\nkey = {:?}\n",
+        dir.join("cert.pem"),
+        dir.join("key.pem")
+    );
+    cfg.listen = Some(toml::from_str(&listen).unwrap());
+    let total = cfg.custody.evm.as_ref().unwrap().providers.len() as u32;
+
+    let opening = crate::watch::Watcher::open_over(&cfg, Unagreed, open(&operator));
+    let read = async {
+        let client = reqwest::Client::builder().danger_accept_invalid_certs(true).build().unwrap();
+        let url = format!("https://localhost:{port}/v1/status");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            if let Ok(answer) = client.get(&url).send().await
+                && answer.status() == 200
+            {
+                return answer;
+            }
+            assert!(std::time::Instant::now() < deadline, "no status served while the watcher starts");
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    };
+    let answer = tokio::select! {
+        opened = opening => panic!("the start finished with no providers: {:?}", opened.err()),
+        answer = read => answer,
+    };
+    let header = |name: &str| answer.headers()[name].to_str().unwrap().to_owned();
+    let (ecdsa, pq) = (
+        header(engine_wire::watcher::STATUS_SIGNATURE_HEADER),
+        header(engine_wire::watcher::STATUS_SIGNATURE_PQ_HEADER),
+    );
+    let body = answer.bytes().await.unwrap();
+    let key = crate::watch::status::StatusKey::load_or_create(&cfg.data_dir).unwrap();
+    let vault: engine_core::types::AccountId = cfg.custody.vault.parse().unwrap();
+    let listed = engine_wire::watcher::ListedWatcher {
+        address: key.address(),
+        pq_key_id: key.pq_public_key().key_id(),
+        chain_id: cfg.custody.chain_id,
+        vault: vault.0,
+    };
+    let status = engine_wire::watcher::verify_status(&body, &ecdsa, &pq, &listed).unwrap();
+    assert_eq!(status.providers, engine_wire::watcher::Providers { total, majority: false });
+    let [follow] = &status.checks[..] else { panic!("one check: {:?}", status.checks) };
+    assert_eq!((follow.name.as_str(), follow.working), ("follow", false));
+    let detail = follow.detail.as_deref().unwrap();
+    // The first status is signed as the start begins, so it says either that the watcher reads the chain or that it
+    // waits for its providers.
+    let reading = ["the watcher is starting, and reads the chain", "the watcher is starting, and waits for a majority"];
+    assert!(reading.iter().any(|start| detail.starts_with(start)), "{detail}");
+    let now = status.signed_at_ms;
+    let engine_wire::watcher::Health::Behind { reasons } = engine_wire::watcher::health(&status, now, now) else {
+        panic!("a starting watcher is behind")
+    };
+    assert!(reasons.iter().any(|reason| reason.contains("the watcher is starting")), "{reasons:?}");
+}
+
+/// The end of the start replaces the starting status with the watcher's own, which the loop then keeps up to date.
+#[tokio::test]
+async fn the_end_of_the_start_replaces_the_starting_status() {
+    let (operator, dir) = (scratch_dir("watch-status-started-operator"), scratch_dir("watch-status-started-data"));
+    ticks(&operator, 12).await;
+    let (seq, root) = checkpoints(&operator)[0];
+    let observed = Observed {
+        at: block(20),
+        time: 0,
+        signer: signer(),
+        epoch: 1,
+        latest: Some((seq, root)),
+        head: None,
+        finalized: Some(block(20)),
+    };
+    let cfg = config(&dir);
+    let chain = Scripted { observed, verdict: None, asked: Default::default(), events: vec![posted(seq, root, 5)] };
+    let watcher = crate::watch::Watcher::open_over(&cfg, chain, open(&operator)).await.unwrap();
+    assert!(!watcher.status.is_starting(), "the watcher's own status replaced the starting status");
+}

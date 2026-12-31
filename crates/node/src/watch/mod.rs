@@ -343,6 +343,25 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         let settled = kept.as_ref().map_or(evm.start_block.saturating_sub(1), |kept| kept.settled_through);
         let carried: Vec<(u64, B256)> = kept.map(|kept| kept.open).unwrap_or_default();
         let range = evm.max_block_range;
+        // The watcher signs and serves its status from the moment it starts, since a start can take hours. Until the
+        // start is over, it signs a starting status that says what the start waits for (`Snapshot::put_starting`).
+        let client = cfg.prove.as_ref().and_then(|prove| prove.client.as_ref());
+        let signer = status::Signer::open(dir)?;
+        let board = signer.board();
+        let status_frame = status::status_frame(signer.signer(), cfg.custody.chain_id, &cfg.custody.vault);
+        let (status, snapshots) = status::snapshot();
+        let total = evm.providers.len() as u32;
+        let providers = |majority| engine_wire::watcher::Providers { total, majority };
+        status.put_starting(&status_frame, providers(false), "reads the chain");
+        let limits = status::Limits::for_poll(cfg.poll_interval);
+        let signing = Some(tokio::spawn(status::sign_from(signer, snapshots, limits)));
+        let route = match &cfg.listen {
+            Some(listen) => {
+                let answers = client.map(|client| client.answers.clone());
+                Some(submit::Route::bind(listen, answers, board, cfg.poll_interval).await?)
+            }
+            None => None,
+        };
         let mut scan = Scan::after(settled);
         let mut unreadable = None;
         let (observed, signers, key_id, refused, lag) = loop {
@@ -366,11 +385,14 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
                 Err(e) if e.is::<inputs::Refused>() || e.is::<following::KeyUnrecorded>() => return Err(e),
                 Err(e) => {
                     note_unreadable(&mut unreadable, cfg.log_grace, &e);
+                    let waiting = "waits for a majority of its chain providers to agree";
+                    status.put_starting(&status_frame, providers(false), waiting);
                     sleep(START_RETRY).await;
                 }
             }
         };
         note_readable(&mut unreadable);
+        status.put_starting(&status_frame, providers(true), "replays its copy of the log");
         let prover = cfg
             .prove
             .as_ref()
@@ -412,6 +434,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
                 Following::open(&dir.join(COPY_DIR), deployment, &cfg.follow, enclave, at_start).await?
             }
         };
+        status.put_starting(&status_frame, providers(true), "checks what it read from the chain at its start");
         let ranges = crate::availability::published::Ranges::default();
         let availability = match &cfg.availability {
             Some(section) => Some(availability::Watch::open(section, dir, cfg.custody.chain_id, ranges.clone())?),
@@ -425,20 +448,6 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         }
         // Only a watcher that proves asks for v2 frames, which it proves with.
         let frame_rx = cfg.prove.as_ref().map(|_| following.frames());
-        let client = cfg.prove.as_ref().and_then(|prove| prove.client.as_ref());
-        let signer = status::Signer::open(dir)?;
-        let board = signer.board();
-        let status_frame = status::status_frame(signer.signer(), cfg.custody.chain_id, &cfg.custody.vault);
-        let (status, snapshots) = status::snapshot();
-        let limits = status::Limits::for_poll(cfg.poll_interval);
-        let signing = Some(tokio::spawn(status::sign_from(signer, snapshots, limits)));
-        let route = match &cfg.listen {
-            Some(listen) => {
-                let answers = client.map(|client| client.answers.clone());
-                Some(submit::Route::bind(listen, answers, board, cfg.poll_interval).await?)
-            }
-            None => None,
-        };
         let client = client.map(|client| client::ClientFile::open(client.answers.clone(), dir));
         let copy = dispute::opening_copy(following.follower().map(|follower| follower.log_source().0), dir);
         let disputes = match &cfg.dispute {
@@ -499,6 +508,11 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         watcher.judge(&observed)?;
         watcher.prove(&observed).await?;
         watcher.prove_inputs(&observed).await?;
+        // The start is over. The watcher's own state replaces the starting status, and the route passes submissions on.
+        watcher.report();
+        if let Some(route) = &watcher.route {
+            route.started();
+        }
         Ok(watcher)
     }
 

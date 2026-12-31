@@ -188,21 +188,32 @@ fn below_two_healthy_raises_once_and_two_resolve_it() {
 }
 
 /// An empty list raises `watchers_below_two` in a production build and pages nothing in a development one. Neither
-/// starts any reads.
+/// starts any reads. The production build holds the episode in a task of the turn, and the episode ends when the turn's
+/// tasks stop.
 #[tokio::test]
-async fn an_empty_list_pages_only_in_a_production_build() {
-    let (_guard, mut alerts) = crate::test_support::capture_alerts();
+async fn an_empty_list_pages_only_in_a_production_build_until_the_turn_ends() {
+    let (_guard, mut alerts, mut resolved) = capture_alerts_and_resolutions();
     let metrics = Arc::new(crate::metrics::Metrics::new());
     let mut tasks = tokio::task::JoinSet::new();
     let every = (Duration::from_secs(10), Duration::from_secs(1));
-    for production in [false, true] {
-        let feed = Feed::new(&[], DEPLOYMENT, Arc::new(TestClock::at(NOW as i64)), None);
-        assert!(super::spawn_every(feed, metrics.clone(), &mut tasks, every, production).unwrap().is_none());
-    }
+    let feed = Feed::new(&[], DEPLOYMENT, Arc::new(TestClock::at(NOW as i64)), None);
+    assert!(super::spawn_every(feed, metrics.clone(), &mut tasks, every, false).unwrap().is_none());
+    assert!(alerts.try_recv().is_err(), "the development build pages nothing");
+    assert!(tasks.is_empty(), "the development build starts no task");
+
+    let feed = Feed::new(&[], DEPLOYMENT, Arc::new(TestClock::at(NOW as i64)), None);
+    assert!(super::spawn_every(feed, metrics, &mut tasks, every, true).unwrap().is_none());
     let page = alerts.try_recv().expect("the production build's page");
     assert_eq!(page["alert"], "watchers_below_two");
-    assert!(alerts.try_recv().is_err(), "the development build pages nothing");
-    assert!(tasks.is_empty(), "no reads start");
+    assert_eq!(tasks.len(), 1, "a task of the turn holds the episode");
+    tokio::task::yield_now().await;
+    assert!(resolved.try_recv().is_err(), "the episode stays open while the turn runs");
+
+    // The turn ends, and its tasks stop.
+    tasks.abort_all();
+    while tasks.join_next().await.is_some() {}
+    let end = resolved.try_recv().expect("the episode ends with the turn");
+    assert!(crate::alerts::resolution::ends_episode(&page, &end), "{page:?} {end:?}");
 }
 
 /// The node stores each watcher's state as it last logged it, and logs a watcher again only when its state changes.

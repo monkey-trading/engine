@@ -37,12 +37,8 @@ const EVALUATE_EVERY: Duration = Duration::from_secs(1);
 const MAX_STATUS_BYTES: usize = 64 * 1024;
 
 /// Starts the reads of `feed`'s watchers in `tasks`, each recorded through its writer in `writers`, and returns the
-/// feed. Returns none when the config lists no watcher. A production build then raises `watchers_below_two`, and that
-/// episode stays open when the member's turn ends. Only a later start that lists watchers can end it, in one of two
-/// ways:
-/// - once two of its listed watchers are healthy;
-/// - when the later start's own turn ends, if it has read each listed watcher by then.
-///
+/// feed. Returns none when the config lists no watcher. A production build then raises `watchers_below_two`, and the
+/// episode ends when the turn's tasks stop. Every episode of the alert ends that way.
 /// Error cases:
 /// - a watcher's HTTP client cannot be built
 pub(crate) fn spawn(
@@ -67,12 +63,15 @@ pub(crate) fn spawn_every(
 ) -> anyhow::Result<Option<Feed>> {
     let listed = feed.listed();
     if listed.is_empty() {
-        // No watcher is known to be healthy, so a production node raises the episode that two healthy watchers end.
+        // No watcher is known to be healthy, so a production node raises the alert. A task of the turn holds the
+        // episode, so that the episode ends when the turn's tasks stop.
         if production {
-            warn!(
-                alert = "watchers_below_two",
-                "[[watchers]] lists no watcher, so no watcher is known to check this trading server's checkpoints"
-            );
+            let mut stopping = Stopping { metrics, below: Below::default() };
+            stopping.below.raise_empty();
+            tasks.spawn(async move {
+                let _stopping = stopping;
+                std::future::pending::<(&'static str, anyhow::Result<()>)>().await
+            });
         }
         return Ok(None);
     }
@@ -132,9 +131,9 @@ async fn run(
     }
 }
 
-/// What the reads leave behind when they stop, as when a member's turn ends and its tasks are dropped. The gauge is
-/// cleared, so that a member that follows its successor exports no watcher states that it no longer reads. The
-/// `watchers_below_two` episode that the reads raised ends.
+/// What the turn's watcher tasks leave behind when they stop, as when a member's turn ends and its tasks are dropped.
+/// The gauge is cleared, so that a member that follows its successor exports no watcher states that it no longer reads.
+/// The `watchers_below_two` episode that the tasks raised ends.
 struct Stopping {
     metrics: Arc<Metrics>,
     below: Below,

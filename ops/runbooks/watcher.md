@@ -310,7 +310,8 @@ these cases:
   - no operator serves the stream;
   - an operator's log stopped extending the watcher's copy, and the watcher has not followed an
     operator since;
-  - the replay rejected the operator's log, after which the check fails for good.
+  - the replay rejected the operator's log, after which the check fails for good;
+  - the watcher is starting.
 - `prove`:
   - a proof failed, and its signer epoch still has something to prove;
   - the signed form of a checkpoint that a proof needs cannot be read;
@@ -331,6 +332,15 @@ A status also carries a failing `loop` check when the watcher's loop has not fin
 `poll_interval` and 60 seconds more. A stage that waits for its transactions can cause this. The
 watcher signs no status at all once its loop has not finished a stage for `poll_interval` and 10
 minutes more.
+
+A start can take hours, so the watcher signs and serves a starting status from the moment it starts.
+The starting status's only check is a failing `follow` check, whose reason says what the start is
+doing. The watcher first reads the chain. While a majority of its chain providers do not agree, the
+status says so. The watcher then replays its copy of the log, and finally checks what it read at
+its start.
+
+A reader therefore finds a starting watcher `behind`, not `silent`. The watcher's own status
+replaces the starting status once the start is over.
 
 The watcher serves its newest status at `GET /v1/status` on its HTTPS listener, which the `[listen]`
 section sets up. With `[prove.client]` too, the listener also accepts clients' answers
@@ -398,13 +408,8 @@ newest status that verified. The metric `engine_watchers` counts the watchers in
 `watchers_below_two` fires while fewer than two listed watchers are healthy.
 
 Only the trading server in its turn reads the watchers. A member that follows its successor exports
-no watcher states. An episode of `watchers_below_two` that its reads raised ends when its turn ends.
-An episode raised because `[[watchers]]` lists no watcher stays open when the turn ends. Only a
-later start of the same trading server, with watchers listed, can end it. That start ends the
-episode in one of two ways:
-
-- once two of its listed watchers are healthy;
-- when its own turn ends, if it has read each listed watcher by then.
+no watcher states. Each episode of `watchers_below_two` that a trading server raised ends when its
+turn ends. That includes an episode raised because `[[watchers]]` lists no watcher.
 
 A web page can read each listed watcher's status directly, without the trading server. The browser
 verifier exports `verifyWatcherStatus`, which checks a status against the listed pair and the
@@ -1989,8 +1994,6 @@ its state.
    address is reachable from the trading server, and that its certificate is valid. The `reason`
    names the last read's failure, such as a refused connection. These causes leave a running
    watcher silent too:
-   - A watcher that is starting serves nothing until it has read the chain and replayed its copy,
-     which can take hours ([What it costs and needs](#what-it-costs-and-needs)).
    - A watcher whose loop has not finished a stage for 10 minutes signs no status. Its log shows
      `the watcher stopped signing its status`.
    - A watcher whose host clock runs more than about 20 seconds behind the trading server's clock
@@ -2002,6 +2005,11 @@ its state.
      alert was raised, or the operator's log does not extend the watcher's copy. Follow
      [`watch_follow_failed`](#watch_follow_failed), or read the watcher's log for
      `operator_log_rollback`.
+   - A failing `follow` check can say that the watcher is starting, and what the start is doing. A
+     start that waits for a majority of the chain providers points to the watcher's `[custody]`
+     providers. A start that replays the copy can take hours: about ten hours for a month of launch
+     flow ([What it costs and needs](#what-it-costs-and-needs)). Escalate a replay that has run for
+     twice that long.
    - A failing `follow` check can say that the replay rejected the operator's log. The log does not
      replay, so follow [`watch_replay_refused`](#watch_replay_refused).
    - A proving account below its minimum needs funds. Send ether to the account in the status's

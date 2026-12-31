@@ -51,6 +51,8 @@ pub(in crate::watch) struct Route {
     /// When the served certificate expires, in seconds since the Unix epoch.
     not_after: Option<i64>,
     expiring: ThrottledAlert,
+    /// The sender that marks the watcher's start as over, when the route accepts submissions.
+    started: Option<tokio::sync::watch::Sender<bool>>,
 }
 
 impl Route {
@@ -69,13 +71,17 @@ impl Route {
         let (intake, received) = match answers {
             Some(answers) => {
                 let (sender, received) = queue(queue_length(poll_interval));
-                (Some(Intake::new(listen, answers, sender)), Some(received))
+                let (intake, started) = Intake::new(listen, answers, sender).starting();
+                (Some(intake), Some((received, started)))
             }
             None => (None, None),
         };
+        let (received, started) = received.unzip();
         let listener = Listener::bind(listen, intake, board).await?;
         let not_after = expiry(&listen.certificate);
-        Ok(Self::from_parts(received, listen.chain_reads_per_minute, Some(listener), not_after))
+        let mut route = Self::from_parts(received, listen.chain_reads_per_minute, Some(listener), not_after);
+        route.started = started;
+        Ok(route)
     }
 
     /// Creates a route over `received` that allows `reads` chain calls a minute.
@@ -89,7 +95,14 @@ impl Route {
             "watch_submit_certificate_expiring",
             "the watcher's HTTPS certificate expires within 14 days; replace its files and restart the watcher",
         );
-        Self { received, reads: Window::new(reads), listener, not_after, expiring }
+        Self { received, reads: Window::new(reads), listener, not_after, expiring, started: None }
+    }
+
+    /// Marks the watcher's start as over, from which the route passes submissions on to the poll loop.
+    pub(in crate::watch) fn started(&self) {
+        if let Some(started) = &self.started {
+            started.send_replace(true);
+        }
     }
 
     /// Returns whether the task that accepts connections has ended.

@@ -121,6 +121,34 @@ fn the_task_signs_a_fresh_snapshot_when_due_and_no_stale_one() {
     assert!(!stage.working);
 }
 
+/// A starting status is signed whatever its age, since a start can take hours, and it carries no `loop` check. Its
+/// only check is the failing `follow` check that says what the start waits for.
+#[test]
+fn a_starting_status_is_signed_whatever_its_age() {
+    let mut signer = Signer::open(&dir("watch-status-starting-age")).unwrap();
+    let board = signer.board();
+    let (snapshot, snapshots) = snapshot();
+    let poll = Duration::from_secs(5);
+    let limits = Limits::for_poll(poll);
+    let frame = status(&signer);
+    let providers = engine_wire::watcher::Providers { total: 3, majority: false };
+    let put = Instant::now();
+    snapshot.put_starting(&frame, providers, "waits for a majority of its chain providers to agree");
+    let hours = put + Duration::from_secs(10 * 3600);
+    let wall = UNIX_EPOCH + Duration::from_millis(1_800_000_000_000);
+    assert!(signer.sign_due(&snapshots, limits, (wall, hours)), "a starting status ten hours old is signed");
+    let published = board.latest().unwrap();
+    let signed = verify_status(&published.body, &published.ecdsa, &published.pq, &listed(&signer)).unwrap();
+    let [follow] = &signed.checks[..] else { panic!("one check: {:?}", signed.checks) };
+    assert_eq!((follow.name.as_str(), follow.working), ("follow", false));
+    assert_eq!(
+        follow.detail.as_deref(),
+        Some("the watcher is starting, and waits for a majority of its chain providers to agree")
+    );
+    assert_eq!(signed.providers, providers);
+    assert!(!signer.stale, "a starting status is never too old to sign");
+}
+
 /// The listener serves the newest status with both signatures to any page, answers 503 before the first, and answers
 /// the evidence route 404 on a watcher that accepts no answers.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
