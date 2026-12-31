@@ -11,6 +11,9 @@ const COPY: Address = Address::repeat_byte(0xcd);
 /// A publisher's track, with the entries it published and the open entry's bytes.
 type Kept = (Track, Vec<Vec<u8>>, Vec<u8>);
 
+/// What runs once a publisher has made a number of publish calls.
+type Hook = (Address, usize, Box<dyn FnOnce() + Send>);
+
 /// The contract the fake keeps: the block's time and number, the challenges and each publisher's track. With
 /// `stands_after`, the challenge's range stands once that publisher has made that many publish calls, as if another
 /// publisher's range had landed between them.
@@ -21,8 +24,13 @@ struct Contract {
     challenges: Vec<Challenge>,
     tracks: BTreeMap<Address, Kept>,
     publishes: BTreeMap<Address, usize>,
+    /// Every publish call each publisher sent, the refused included, and every block read.
+    attempts: BTreeMap<Address, usize>,
+    reads: usize,
     stands_after: Option<(Address, usize)>,
     fail_after: Option<(Address, usize)>,
+    /// Runs once that publisher has made that many publish calls.
+    on_publish: Option<Hook>,
 }
 
 #[derive(Clone, Default)]
@@ -40,6 +48,7 @@ impl Pin for Shared {
     type Block<'a> = At;
 
     async fn latest(&self) -> anyhow::Result<At> {
+        self.0.lock().unwrap().reads += 1;
         Ok(At(self.0.clone()))
     }
 }
@@ -82,6 +91,7 @@ impl Sending for Publisher {
             return Ok(contract.number);
         }
         let call = publishCall::abi_decode(&data).expect("a bound or a publish");
+        *contract.attempts.entry(self.address).or_default() += 1;
         let made = contract.publishes.get(&self.address).copied().unwrap_or(0);
         anyhow::ensure!(contract.fail_after != Some((self.address, made)), "the endpoint refuses the publication");
         let index = call.id.to::<usize>() - 1;
@@ -93,7 +103,14 @@ impl Sending for Publisher {
         if contract.stands_after == Some((self.address, made + 1)) {
             contract.challenges[index].status = 2;
         }
-        Ok(contract.number)
+        let number = contract.number;
+        let due = contract.on_publish.as_ref().is_some_and(|(at, calls, _)| (*at, *calls) == (self.address, made + 1));
+        let hook = due.then(|| contract.on_publish.take()).flatten();
+        drop(contract);
+        if let Some((_, _, hook)) = hook {
+            hook();
+        }
+        Ok(number)
     }
 
     async fn settle(&self) -> anyhow::Result<Option<u64>> {
@@ -148,11 +165,47 @@ async fn a_copy_answers_only_once_a_third_of_the_deadline_has_passed() {
     assert_eq!(shared.published(COPY), own.entries(1), "the copy publishes the whole range");
     assert_eq!(shared.0.lock().unwrap().challenges[0].status, 2, "the copy's range stands");
     copy.step().await.unwrap();
-    let ended: Vec<String> = std::iter::from_fn(|| resolutions.try_recv().ok())
-        .map(|resolved| resolved["alert_resolved"].to_string())
-        .collect();
-    assert!(ended.iter().any(|alert| alert.contains("availability_published_from_copy")), "{ended:?}");
+    // Each resolution ends the episode its alert opened, under the fields the alert was raised with.
+    let ended: Vec<_> = std::iter::from_fn(|| resolutions.try_recv().ok()).collect();
+    for alert in [&raised, &published] {
+        let ends = |resolved: &&_| crate::alerts::resolution::ends_episode(alert, resolved);
+        assert!(ended.iter().any(|resolved| ends(&resolved)), "{alert:?} ends in {ended:?}");
+    }
     assert!(alerts.try_recv().is_err(), "nothing more raised");
+}
+
+#[test]
+fn a_handed_log_is_taken_back_when_its_copy_closes_unless_another_was_handed_since() {
+    let own = OwnLog::write("availability-handed");
+    let (feed, fed) = tokio::sync::watch::channel(None);
+    let handed = Handed::new(&feed, own.copy());
+    assert!(fed.borrow().is_some(), "handed");
+    drop(handed);
+    assert!(fed.borrow().is_none(), "taken back when the copy closes");
+    let handed = Handed::new(&feed, own.copy());
+    // The serving run's log, from a writer of its own.
+    let serving = LogSource::poster(own.dir.clone(), tokio::sync::watch::channel(Default::default()).1);
+    feed.send_replace(Some(serving));
+    drop(handed);
+    assert_eq!(fed.borrow().as_ref().map(|log| log.role), Some(Role::Poster), "another log handed since stays");
+}
+
+#[tokio::test]
+async fn a_copy_sends_nothing_more_once_its_log_changes() {
+    let own = OwnLog::write("availability-copy-log-changes");
+    let shared = Shared::default();
+    let mut challenge = own.challenge(1);
+    apply_bounds(&mut challenge, &bounds::bounds(&own.interval.points, 1).unwrap());
+    shared.open(challenge);
+    shared.0.lock().unwrap().time += DEADLINE / 3;
+    let (feed, fed) = tokio::sync::watch::channel(Some(own.copy()));
+    let sends = shared.publisher(COPY);
+    let following = Responder::following(shared.clone(), sends, (CONTRACT, COPY), fed, Duration::from_secs(1));
+    let mut copy = following.with_call_bytes(2_000);
+    // The copy's writer goes after its second call: the member closed it.
+    shared.0.lock().unwrap().on_publish = Some((COPY, 2, Box::new(move || drop(feed.send_replace(None)))));
+    copy.step().await.unwrap();
+    assert_eq!(shared.0.lock().unwrap().attempts[&COPY], 2, "no call once the log changed");
 }
 
 #[tokio::test]
@@ -181,7 +234,7 @@ async fn a_copy_stops_once_another_publishers_range_stands() {
     }
     copy.step().await.unwrap();
     let contract = shared.0.lock().unwrap();
-    assert_eq!(contract.publishes[&COPY], 2, "no call after the range stands");
+    assert_eq!(contract.attempts[&COPY], 2, "no call after the range stands");
     assert!(contract.tracks[&COPY].1.len() < own.entries(1).len(), "the copy's own publication stays partial");
 }
 
@@ -222,7 +275,11 @@ async fn a_responder_with_no_log_reads_and_sends_nothing() {
     let mut copy = Responder::following(shared.clone(), sends, (CONTRACT, COPY), fed, Duration::from_secs(1));
     shared.0.lock().unwrap().time += DEADLINE / 3;
     copy.step().await.unwrap();
-    assert_eq!(shared.0.lock().unwrap().number, 0, "nothing sent with no log");
+    let read_and_sent = {
+        let contract = shared.0.lock().unwrap();
+        (contract.number, contract.reads)
+    };
+    assert_eq!(read_and_sent, (0, 0), "nothing read or sent with no log");
     feed.send_replace(Some(own.copy()));
     copy.step().await.unwrap();
     assert!(shared.0.lock().unwrap().challenges[0].bounded, "answered once a writer hands it the copy");

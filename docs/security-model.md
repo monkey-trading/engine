@@ -3336,10 +3336,10 @@ may still land. A call sent before a restart can still land late, and leave the 
 its log cannot go on. The trading server then fills the publication out to its end, which the
 contract discards, and publishes again.
 
-Any copy of the log answers too, so an outage of the trading server in office loses no challenge
-while another copy is up. A rotation-set member answers from its copy between its turns, and so does
-a standby. The log watcher, `engine watch`, answers from its copy when its config names a responder
-account. A checkpoint is struck only when no copy answers by the deadline.
+Any copy of the log answers too. A rotation-set member answers from its copy between its turns, and
+so does a standby. The log watcher, `engine watch`, answers from its copy when its config names a
+responder account. An outage of one trading server therefore does not strike a checkpoint while
+another copy answers by the deadline.
 
 A copy answers only once a third of the deadline has passed, 40 minutes at launch. It publishes only
 while the challenge is still open, and it reads the challenge again before each call. So it stops

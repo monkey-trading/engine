@@ -965,9 +965,10 @@ these:
   handover, until their first quotes arrive.
 - It pins the latest posted log head as its replica passes that head.
 - With `[availability]`, it answers availability challenges from its copy, from its own
-  `availability.relayer`. It publishes a range only once a third of the deadline has passed with the
-  range still unpublished, as [Availability challenges](feed-and-custody-failures.md#availability-challenges)
-  describes. Keep that relayer funded between turns too.
+  `availability.relayer`. It waits until a third of the deadline has passed. It then publishes the
+  range only while the range is still unpublished, as
+  [Availability challenges](feed-and-custody-failures.md#availability-challenges) describes. Keep
+  that relayer funded between turns too.
 - It quotes its standby key's attestation afresh, with fresh vendor collateral. It does so 15
   minutes before each turn boundary, and a day before the collateral's revocation list lapses. It
   serves the newest quote on its handover endpoint once the quote verifies.

@@ -154,12 +154,26 @@ pub(crate) async fn shutdown_signal() {
 async fn watch(cfg: &WatchConfig) -> anyhow::Result<()> {
     let chain = WatchReader::connect(&cfg.custody, cfg.log_heads).context("the custody quorum")?;
     let mut watcher = Watcher::open(cfg, chain).await?;
-    let mut responder = availability::WatchResponder::for_config(cfg)?;
+    let (responder, feed) = availability::respond::for_config(cfg)?.unzip();
+    // The responder polls beside the loop, so a publication waiting for its calls holds none of the loop's work.
+    match responder {
+        Some(responder) => tokio::select! {
+            outcome = watch_loop(&mut watcher, feed.as_ref()) => outcome,
+            outcome = responder.run() => outcome.and_then(|()| anyhow::bail!("the availability responder stopped")),
+        },
+        None => watch_loop(&mut watcher, None).await,
+    }
+}
+
+/// Polls the watcher forever, handing `feed` the copy after each poll's availability part.
+/// Error cases:
+/// - a poll's step fails, as `Watcher::step` does
+async fn watch_loop(watcher: &mut Watcher<'_, WatchReader>, feed: Option<&availability::Feed>) -> anyhow::Result<()> {
     loop {
         watcher.step().await?;
         watcher.availability().await;
-        if let Some(responder) = &mut responder {
-            responder.step(watcher.following.follower().map(|follower| &*follower)).await;
+        if let Some(feed) = feed {
+            availability::respond::hand(feed, watcher.following.follower());
         }
         watcher.dispute()?;
     }

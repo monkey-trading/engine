@@ -29,6 +29,8 @@ pub(super) struct Running {
     pub released: Option<watch::Receiver<Released>>,
     pub store: Option<Arc<KeyStore>>,
     pub published: Published,
+    /// The run's log as handed to the availability responder, which the end of the run takes back.
+    pub answering: Option<crate::availability::Handed>,
 }
 
 /// Supervises `running` until it ends, then drains the sequencer and reports how the start ended; a confirmed handover
@@ -51,7 +53,10 @@ pub(super) async fn wind_down(
         released,
         store,
         published,
+        answering,
     } = running;
+    // The responder answers from the run's log until the run has wound down, when this drops.
+    let _answering = answering;
     let mut supervised = supervise(supervised, routing, (&mut drain_rx, &handover_stop_tx), replacement).await;
     // The sequencer's drain waits for every request sender to drop: this one is spent.
     drop(handover_stop_tx);

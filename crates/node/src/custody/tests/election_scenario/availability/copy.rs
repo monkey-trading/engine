@@ -9,7 +9,7 @@ use engine_core::types::AccountId;
 
 use super::super::chain::AvailabilityContracts;
 use super::{Chain, Node, PUBLISHED, Watcher, challenge, claimableCall, hasCheckpointAtCall, holdsAtCall, responder};
-use crate::availability::LogSource;
+use crate::availability::Role;
 use crate::availability::chain::deadlineCall;
 use crate::config::CustodySection;
 use crate::log::CheckpointDomain;
@@ -32,7 +32,7 @@ pub(super) async fn member_publishes(
     super::gap::copy_files(&node.dir, &dir);
     let domain = CheckpointDomain { chain_id: 31_337, vault: AccountId(chain.vault.into()) };
     let open = || Follower::open(&dir, SEGMENT_COMMANDS, domain, signer, [signer].into(), None, |_| {});
-    let follower = tokio::task::block_in_place(open).expect("the member's copy opens");
+    let mut follower = tokio::task::block_in_place(open).expect("the member's copy opens");
     assert!(follower.tip().is_some_and(|(seq, _)| seq >= newest), "the member's copy holds the checkpoint");
     let held_short = CopyView { head: Some(after), dir: node.dir.clone(), manifest: node.state.manifest.clone() };
     let postings: Vec<u64> = seqs.iter().copied().chain([newest]).collect();
@@ -41,8 +41,13 @@ pub(super) async fn member_publishes(
     assert_eq!((opened.seq, opened.index), (newest, 0), "the watcher's challenge of the newest checkpoint");
     println!("PASS: the watcher challenges checkpoint {newest}, and the node in office stops answering");
 
+    // The member's process-wide responder, which its open copy is handed to as a member's open hands it.
     let relayer = chain.accounts[7];
-    let mut member = responder(chain, custody, contracts, relayer, LogSource::copy(dir.clone(), follower.manifest()));
+    let (feed, fed) = tokio::sync::watch::channel(None);
+    follower.answer_availability(&feed);
+    assert_eq!(fed.borrow().as_ref().map(|log| log.role), Some(Role::Copy), "the copy answers as a copy");
+    let handed = fed.clone();
+    let mut member = responder(chain, custody, contracts, relayer, fed);
     member.step().await.expect("a poll");
     let waiting = challenge(chain, contracts.availability, id).await;
     assert!(!waiting.bounded && waiting.status == super::OPEN, "the member sends nothing before a third has passed");
@@ -68,5 +73,7 @@ pub(super) async fn member_publishes(
         "PASS: a member's copy published checkpoint {newest}'s range from its own relayer a third of the way to the \
          deadline; the hold ended and nothing was struck"
     );
+    drop(follower);
+    assert!(handed.borrow().is_none(), "closing the member's copy takes it back from the responder");
     newest
 }

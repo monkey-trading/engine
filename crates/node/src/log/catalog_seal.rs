@@ -53,11 +53,6 @@ impl PendingCatalogSeal {
 }
 
 impl LogWriter {
-    /// A receiver of the manifest this writer publishes, as the readers of a copy whose writer handed out none take it.
-    pub(crate) fn subscribe_manifest(&self) -> tokio::sync::watch::Receiver<crate::log::Manifest> {
-        self.manifest.subscribe()
-    }
-
     /// Captures synced bytes before the flush frontier is made visible to disk backfill.
     /// Error cases:
     /// - no exact active checkpoint, missing catalog or missing serialized write ownership

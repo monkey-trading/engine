@@ -190,11 +190,6 @@ pub(super) async fn serve_node(
         if let Some(archive) = &delivered.archive {
             archive.send_replace(Some(manifest_rx.clone()));
         }
-        // The process's availability responder answers as the poster while this run serves.
-        if let Some(feed) = &delivered.availability {
-            let log = crate::availability::LogSource::poster(cfg.node.log_dir.clone(), manifest_rx.clone());
-            feed.send_replace(Some(log));
-        }
         let (signing_tx, signing_rx) = watch::channel(true);
         let (turn_store, turn_vault) = turn_keys::turn_parts(cfg, store.as_ref())?;
         let (turn_generations, generations) = watch::channel(Default::default());
@@ -297,6 +292,11 @@ pub(super) async fn serve_node(
             (turn_store, turn_vault, turn_generations, log_check_due),
             (custody, history, published, mut status, mut seq, derived),
         ) = *sequenced;
+        // The process's availability responder answers as the poster while this run serves, until it winds down.
+        let answering = delivered.availability.as_ref().map(|feed| {
+            let log = crate::availability::LogSource::poster(cfg.node.log_dir.clone(), manifest_rx.clone());
+            crate::availability::Handed::new(feed, log)
+        });
         let promoted = ready.as_ref().and_then(|r| r.promoted);
         // Startup has committed through recovery: move the seeded marks cache into place, attach the
         // sequencer's live mark reports, and start the supervised task that writes them and backfills.
@@ -335,7 +335,7 @@ pub(super) async fn serve_node(
         let struck = liveness::spawn_checkpoints(&mut tasks, checkpoint_setup, &tx, recovery, final_signer);
         super::release_program::spawn(cfg, store.as_deref(), &mut tasks)?;
         crate::price_challenges::spawn(cfg, &mut tasks)?;
-        crate::dispute::spawn_responders(cfg, (held, &key), &mut tasks);
+        crate::dispute::spawn_key_hold(cfg, (held, &key), &mut tasks);
         let released = log_heads_setup.as_ref().map(|setup| setup.released.subscribe());
         if let Some(setup) = log_heads_setup {
             tasks.spawn(setup.spawn(tx.clone(), trusted()));
@@ -498,6 +498,7 @@ pub(super) async fn serve_node(
             released,
             store,
             published,
+            answering,
         }))
     })
     .await?;

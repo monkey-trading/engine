@@ -44,10 +44,11 @@ mod standing;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use crate::availability::Feed;
 pub(crate) use crate::watch::prove::account::Account;
 pub(crate) use account::{Failed, apart, call_counted};
 use chain::AvailabilityChain;
-pub(crate) use respond::{ResponderSection, WatchResponder};
+pub(crate) use respond::ResponderSection;
 pub(crate) use standing::standing_ranges;
 
 // The bond's and the challenges' reads and the approval, as `contracts/src/Availability.sol`, `BondEscrow.sol` and

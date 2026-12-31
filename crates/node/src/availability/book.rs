@@ -1,4 +1,4 @@
-//! What the responder has read of the contract's challenges, poll by poll.
+//! This module keeps what the responder has read of the contract's challenges, poll by poll.
 
 use std::collections::BTreeMap;
 

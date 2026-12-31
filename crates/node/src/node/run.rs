@@ -3,8 +3,10 @@
 //! process's own tasks, one each for its life, while a member follows as well as while it holds a
 //! turn: the metrics listener, bound once, the disk watcher, the seed relayer with `[seed_relay]`, and
 //! with `[archive]` the log archive's uploader, beside it the log's local window with `local_window`, with
-//! `[daily_snapshots]`, the daily snapshots' uploader, and with `[replay_dispute]` the defence of its checkpoints,
-//! which plays a defence a member opened after it hands over; any of them stopping ends the process.
+//! `[daily_snapshots]`, the daily snapshots' uploader, with `[availability]` the availability responder, which answers
+//! as the poster while a run serves and from the member's copy while it follows, and with `[replay_dispute]` the
+//! defence of its checkpoints, which plays a defence a member opened after it hands over; any of them stopping ends the
+//! process.
 
 use std::sync::Arc;
 
@@ -73,8 +75,8 @@ pub(crate) async fn run_with_cpu(
         delivered.archive = Some(sources);
         process.spawn(async move { ("log archive uploader", uploader.run().await) });
     }
-    // One availability responder for the process's life, as the poster while a run serves and from the member's copy
-    // while it follows: each writer hands it its log.
+    // One availability responder runs for the process's life. Each writer hands it its log. It answers as the poster
+    // while a run serves, and from the member's copy while the member follows.
     let (feed, fed) = tokio::sync::watch::channel(None);
     crate::availability::spawn(&cfg, fed, &mut process)?;
     delivered.availability = Some(feed);

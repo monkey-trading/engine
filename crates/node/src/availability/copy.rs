@@ -1,14 +1,16 @@
-//! Answers from a copy of the log. A challenge's range can be published by anyone who holds it, since the contract
-//! checks every entry against the checkpoint's points. So every node that follows a copy of the log answers too: a
-//! rotation-set member between its turns, a standby, and `engine watch` with `[availability.responder]`.
+//! This module answers availability challenges from a copy of the log.
 //!
-//! A copy leaves the first third of a challenge's deadline to the node in office, so in the usual case only that node
-//! pays for the range. After that, a copy publishes the range from its own relayer, on its own track. Before each call
-//! it reads the challenge again, so it stops once another publisher's range stands. The contract pays only the
-//! publication that stands, so a copy that publishes part of a range pays for that part's gas itself.
+//! Anyone who holds a challenge's range can publish it, since the contract checks every entry against the checkpoint's
+//! points. So every node that follows a copy of the log answers too. These are a rotation-set member between its
+//! turns, a standby, and `engine watch` with `[availability.responder]`.
 //!
-//! The poster answers at once. A node that serves and then follows answers as the poster while it serves and as a copy
-//! while it follows, through one responder, so its relayer never sends for both at once.
+//! A copy leaves the first third of a challenge's deadline to the node in office. In the usual case, only that node
+//! then pays for the range. After the first third, a copy publishes the range from its own relayer, on its own track.
+//! Before each call it reads the challenge again, so it stops once another publisher's range stands. The contract pays
+//! only the publication that stands. A copy that publishes part of a range therefore pays for that part's gas itself.
+//!
+//! The poster answers at once. A node that serves and then follows runs one responder. It answers as the poster while
+//! it serves, and as a copy while it follows. Its relayer therefore never sends for both roles at once.
 
 use tokio::sync::watch;
 use tracing::{info, warn};
@@ -40,36 +42,84 @@ impl Role {
 /// copy.
 pub(crate) type Feed = watch::Sender<Option<LogSource>>;
 
-/// The time from which a copy answers a challenge due at `due`: a third of `deadline` after the challenge opened.
+/// A log handed to the responder through a feed, for as long as the copy that holds it stays open. Dropping it takes
+/// the log back, unless the feed has been handed another log since.
+pub(crate) struct Handed {
+    feed: Feed,
+    manifest: watch::Receiver<crate::log::Manifest>,
+}
+
+impl Handed {
+    /// Hands `log` to the responder through `feed`.
+    pub(crate) fn new(feed: &Feed, log: LogSource) -> Self {
+        let manifest = log.manifest.clone();
+        feed.send_replace(Some(log));
+        Self { feed: feed.clone(), manifest }
+    }
+}
+
+impl Drop for Handed {
+    fn drop(&mut self) {
+        self.feed.send_if_modified(|held| {
+            let ours = held.as_ref().is_some_and(|log| log.manifest.same_channel(&self.manifest));
+            if ours {
+                *held = None;
+            }
+            ours
+        });
+    }
+}
+
+/// Returns the time from which a copy answers a challenge due at `due`, a third of `deadline` after it opened.
 pub(crate) fn answers_from(due: u64, deadline: u64) -> u64 {
     due.saturating_sub(deadline).saturating_add(deadline / 3)
 }
 
 impl<C: Pin, S: Sending> Responder<C, S> {
-    /// Takes the log the feed holds for this poll, and returns its role, or none while no writer runs. What the
+    /// Takes the log that the feed holds for this poll, and returns its role, or none while no writer runs. What the
     /// responder read from an earlier log is dropped once the feed changes, since another log may hold other entries.
     pub(super) fn refresh_log(&mut self) -> Option<Role> {
-        if self.feed.has_changed().unwrap_or(false) {
+        // One read of the channel both marks the log seen and says whether it changed, so no change falls between.
+        let log = self.feed.borrow_and_update();
+        if log.has_changed() {
             self.owned.clear();
             self.ranges.clear();
         }
-        self.log = self.feed.borrow_and_update().clone();
+        self.log = log.clone();
+        drop(log);
         self.log.as_ref().map(|log| log.role)
     }
 
-    /// The log this poll answers from.
+    /// Returns whether the feed still holds the log this poll took. It reads the value, not the channel's version, so a
+    /// feed whose sender has gone counts as holding no log.
+    fn still_handed(&self) -> bool {
+        match (&*self.feed.borrow(), &self.log) {
+            (Some(held), Some(taken)) => held.role == taken.role && held.manifest.same_channel(&taken.manifest),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
+    /// Returns the log this poll answers from.
     /// Error cases:
     /// - no writer has handed the responder a log
     pub(super) fn in_use(&self) -> anyhow::Result<LogSource> {
         self.log.clone().ok_or_else(|| anyhow::anyhow!("no log to answer from"))
     }
 
-    /// Whether the responder may send its next call for challenge `id`. The poster always may. A copy may only while
-    /// the challenge is still open at the latest agreed block, so it stops once another publisher's range stands. Its
-    /// first call raises Warning `availability_published_from_copy`, which ends with the challenge.
+    /// Returns whether the responder may send its next call for challenge `id`.
+    ///
+    /// Neither role may once a writer has handed the feed another log, or none, since this poll took its log. The
+    /// poster may otherwise always send. A copy may send only while the challenge is still open at the latest agreed
+    /// block, so it stops once another publisher's range stands. A copy's first call raises Warning
+    /// `availability_published_from_copy`, which ends with the challenge.
     /// Error cases:
     /// - the chain cannot be read
-    pub(super) async fn copy_may_send(&mut self, id: u64, challenge: &Challenge) -> anyhow::Result<bool> {
+    pub(super) async fn may_send(&mut self, id: u64, challenge: &Challenge) -> anyhow::Result<bool> {
+        if !self.still_handed() {
+            info!(challenge = id, seq = challenge.seq, "the log changed: the next poll answers from the new one");
+            return Ok(false);
+        }
         if self.log.as_ref().is_none_or(|log| log.role == Role::Poster) {
             return Ok(true);
         }
@@ -100,6 +150,7 @@ impl<C: Pin, S: Sending> Responder<C, S> {
                 alert_resolved = "availability_published_from_copy",
                 challenge = id,
                 seq = challenge.seq,
+                relayer = %self.relayer,
                 "the challenge ended, status {}",
                 challenge.status
             );

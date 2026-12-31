@@ -1136,13 +1136,12 @@ an index: load only the rule whose hint matches the current action.
   `/v1/accounts/{address}/preview`, an order's price, requirements after it and refusal read on the API's engine
   copy (`api/preview.rs`), the
   signed quote ladder's steps at the account's own band bounds, each step's verdict its own size's and the close's
-  carrying its own (`api/stream/quotes/ladder.rs`), the availability responder (`availability/`, `[availability]`, one for the
-  process's life, `availability::spawn` from `node/run.rs`, answering from the log each writer hands its `Feed`: the
-  serving run's as the poster (`node/start.rs`), at once, and a following member's copy (`node/member/turn/open.rs`)
-  or a standby's (`standby/mod.rs`) as a copy, only once a third of the deadline has passed and, reading the challenge
-  again before each call, while it is open, Warning `availability_published_from_copy` once a copy publishes
-  (`copy.rs`, `tests/copies.rs`): open challenges of checkpoints its log holds as posted, read through the custody
-  quorum, each range's points walked from the log
+  carrying its own (`api/stream/quotes/ladder.rs`), the availability responder (`availability/`, `[availability]`; one a process,
+  `availability::spawn` from `node/run.rs`, answering from the log a writer hands its `Feed`: as the poster from the
+  serving run's (`node/start.rs`), and as a copy from a following member's or a standby's (`Follower::answer_availability`,
+  `standby/mod.rs`), which closing the copy takes back (`Handed`); a copy waits a third of the deadline and reads the
+  challenge again before each call, `copy.rs`, `tests/copies.rs`, Warning `availability_published_from_copy`; open
+  challenges of checkpoints its log holds as posted, read through the custody quorum, each range's points walked from the log
   (`range.rs`), bounded and published from `availability.relayer` through the checkpoint endpoint in calls that fit a
   transaction, resuming from the relayer's track on chain and never over a call that may still land (`pieces.rs`,
   `chain.rs`), a start's read reaching back a page a poll to the first challenge past its deadline, Warning
@@ -1497,8 +1496,9 @@ an index: load only the rule whose hint matches the current action.
   challenge unanswered at the deadline and closing it once another dispute struck the checkpoint, and after an answer
   challenging nothing more until its copy moves unless the copy holds the answered range, every challenge read again
   until two hours past its deadline, a start refused on a challenger account that is `[prove]`'s or `[dispute]`'s
-  (`watch/availability/`), and with `[availability.responder]` answers challenges from its copy as a copy, the node's
-  responder over its follower's copy, sending from an account of its own (`watch/availability/respond.rs`); with `[dispute]` (`watch/dispute/`, from #1698) it challenges, once a read back of every
+  (`watch/availability/`); with `[availability.responder]` it answers challenges from its copy as a copy, through the
+  node's responder in a task beside its loop, from an account of its own whose nonce is voted at a block no older than
+  its last call's (`watch/availability/respond.rs`); with `[dispute]` (`watch/dispute/`, from #1698) it challenges, once a read back of every
   challenge shows none of its own for the posting (seq, signer epoch and posting time), each posting it judges
   `watch_root_mismatch` inside its window from a key of its own (held apart from `[prove]`'s and
   `[availability.challenger]`'s, `apart`) with the root and prefix its copy reaches there, once the copy stands at the

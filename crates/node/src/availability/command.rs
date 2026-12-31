@@ -79,8 +79,8 @@ impl<C: Pin, S: Sending> Responder<C, S> {
         }
         let of = calls.len() + from;
         for (index, call) in calls.into_iter().enumerate() {
-            // A copy stops once another publisher's entry stands.
-            if !self.copy_may_send(id, challenge).await? {
+            // A copy stops once another publisher's entry stands, and either role once the log changes.
+            if !self.may_send(id, challenge).await? {
                 return Ok(());
             }
             self.landed = self.sending.send(self.contract, call.abi_encode()).await?;

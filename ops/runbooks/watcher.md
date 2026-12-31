@@ -28,7 +28,7 @@ served, from another account of its own. That account's transactions approve a c
 challenge the range, and strike or close the watcher's own challenge once that challenge can no
 longer be answered.
 
-With `[availability.responder]`, the watcher also answers challenges from its copy, from a third
+With `[availability.responder]`, the watcher also answers challenges from its copy, from another
 account of its own. It publishes a challenged range that its copy holds once a third of the deadline
 has passed with the range still unpublished.
 
@@ -37,7 +37,7 @@ votes the staker's stake in price challenges, judging each challenged quote from
 and the venue's published history.
 
 With `[dispute]`, the watcher also challenges a checkpoint whose root its replay does not reach, on
-the replay dispute game. It does so from a third account of its own, and plays the game from its
+the replay dispute game. It does so from another account of its own, and plays the game from its
 copy of the log.
 
 - [What it checks](#what-it-checks)
@@ -800,10 +800,12 @@ log, as a rotation-set member and a standby do. The trading server in office ans
 watcher waits until a third of the deadline has passed, 40 minutes at launch, so in the usual case
 it sends nothing.
 
-If the range is still unpublished then, and its copy holds the checkpoint, the watcher publishes the
-range from the responder account. It reads the challenge again before each call, and stops once
-another publisher's range stands. It raises Warning `availability_published_from_copy` when it
-publishes, and Critical `availability_unanswered` past half the deadline.
+The watcher publishes only a range that its copy holds. It publishes from the responder account,
+and only while the range is still unpublished. It reads the challenge again before each call. It
+stops once another publisher's range stands.
+
+It raises Warning `availability_published_from_copy` when it publishes. It raises Critical
+`availability_unanswered` when the range is still unpublished past half the deadline.
 
 ```toml
 [availability.responder]
@@ -813,7 +815,8 @@ key_file = "/etc/engine-watch/responder.key"   # the account's private key in he
 Fund the account with ether for gas, about 0.05 ether. A range of 1 MiB takes about 21 million gas.
 A lost challenge's bond pays only the publication that stands, so the watcher pays its own gas for a
 publication that another publisher finishes first. The account must differ from every other account
-the watcher or the voter sends from, which each refuses to start on.
+that the watcher or the voter sends from. The watcher and the voter each refuse to start when it
+does not.
 
 ## Price challenges
 
@@ -1126,8 +1129,9 @@ game's instruction deposits, at most 40,000 USDC.
 Keep the key file readable by the watcher alone. The watcher never logs it. Two senders at one
 account take each other's nonces, so use an account of its own:
 
-- The account must differ from the `[prove]` and `[availability.challenger]` accounts. The watcher
-  refuses to start when two of its sections name one account.
+- The account must differ from the `[prove]`, `[availability.challenger]` and
+  `[availability.responder]` accounts. The watcher refuses to start when two of its sections name
+  one account.
 - The account must also differ from the staker's account that `engine vote` sends from. The voter
   refuses to start when its account is one that the watcher sends from.
 
@@ -1138,6 +1142,12 @@ credits out. Anyone pays a credit out with `claim(<account>)` on the contract th
 
 [Alerts](alerts.md#log-watcher) lists each alert with its level. The log of the watcher carries the
 fields named below.
+
+With `[availability.responder]`, the watcher also raises the availability alerts that a trading
+server raises: `availability_challenged`, `availability_published_from_copy` and Critical
+`availability_unanswered`. Each names `answers_as = "copy"`. Follow
+[Availability challenges](feed-and-custody-failures.md#availability-challenges). For the watcher, a
+failed publication most often means that the responder account is out of ether.
 
 ### `watch_root_mismatch`
 

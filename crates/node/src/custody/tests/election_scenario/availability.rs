@@ -136,7 +136,7 @@ async fn dev_scenario_a_challenged_range_is_published_and_an_unanswered_one_stri
 
     // 3. The node's responder publishes the range in several transactions, and the hold ends.
     let poster = LogSource::poster(node.dir.clone(), node.state.manifest.clone());
-    let mut responder = responder(&chain, &custody, contracts, relayer, poster);
+    let mut responder = responder(&chain, &custody, contracts, relayer, tokio::sync::watch::channel(Some(poster)).1);
     wait_for("the range published", async {
         loop {
             responder.step().await.unwrap_or_else(|e| println!("a poll failed: {e:#}"));
@@ -308,15 +308,15 @@ async fn challenge(chain: &Chain, availability: Address, id: u64) -> Challenge {
     chain.view(availability, challengeOfCall { id: U256::from(id) }).await
 }
 
-/// An availability responder over the chain, answering from `log` as its role says and publishing from `relayer`
-/// through Anvil's unlocked account, in calls of at most 2,000 bytes of pieces, so a range of a few commands takes
-/// several transactions.
+/// An availability responder over the chain, answering from the log `fed` holds as its role says, as a node's
+/// process-wide responder does, and publishing from `relayer` through Anvil's unlocked account. Its calls carry at
+/// most 2,000 bytes of pieces, so a range of a few commands takes several transactions.
 fn responder(
     chain: &Chain,
     custody: &CustodySection,
     contracts: super::chain::AvailabilityContracts,
     relayer: Address,
-    log: LogSource,
+    fed: tokio::sync::watch::Receiver<Option<LogSource>>,
 ) -> Responder<StandbyReader, Endpoint> {
     let reader = StandbyReader::connect_named(custody, contracts.log_heads, "availability").expect("a reader");
     let checkpoints: CheckpointSection = toml::from_str(&format!(
@@ -327,7 +327,7 @@ fn responder(
     let section: AvailabilitySection =
         toml::from_str(&format!("contract = '{:#x}'\nrelayer = '{relayer:#x}'", contracts.availability)).unwrap();
     let endpoint = Endpoint::new(&checkpoints, &section, 31_337).expect("an endpoint");
-    Responder::new(reader, endpoint, (section.contract, relayer), log, Duration::from_millis(200))
+    Responder::following(reader, endpoint, (section.contract, relayer), fed, Duration::from_millis(200))
         .with_call_bytes(2_000)
 }
 

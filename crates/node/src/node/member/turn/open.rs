@@ -170,7 +170,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         // The operator's chain points verify under the key its attestation binds once this enclave's checks pass.
         let checks = (self.cfg.tee.provider, self.cfg.tee.cpu_models.clone(), self.sealer.platform()?);
         let keys = crate::standby::OperatorKeys::attested(checks, self.operator_keys.clone());
-        let follower = follower.with_operator_keys(keys);
+        let mut follower = follower.with_operator_keys(keys);
         // A replica from a snapshot observed none of the copy before it, where the history index may have stopped.
         if let Some(seq) = snapshot_seq {
             history.observe_before(dir, seq);
@@ -186,9 +186,10 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         if let Some(archive) = self.delivered.and_then(|delivered| delivered.archive.as_ref()) {
             archive.send_replace(Some(follower.manifest()));
         }
-        // While the member follows, the availability responder answers from its copy, as a copy.
+        // While the member follows, the availability responder answers from its copy, as a copy, until the follower
+        // closes.
         if let Some(feed) = self.delivered.and_then(|delivered| delivered.availability.as_ref()) {
-            feed.send_replace(Some(crate::availability::LogSource::copy(dir.to_path_buf(), follower.manifest())));
+            follower.answer_availability(feed);
         }
         info!(seq = ?follower.replica().last_seq(), elapsed = ?started.elapsed(), "built the replica from the copy");
         Ok((follower, stats, history, marks))

@@ -89,9 +89,9 @@ pub(crate) async fn call_counted(
     }
 }
 
-/// Whether the accounts `cfg`'s senders send from, its proofs' (`[prove]`), its availability challenges'
-/// (`[availability.challenger]`), its availability answers' (`[availability.responder]`) and its replay disputes'
-/// (`[dispute]`), are each apart from the others: two senders at one account would take each other's nonces. Read from the key files before anything else the start reads.
+/// Checks that each account `cfg`'s senders send from is apart from the others. Two senders at one account would take
+/// each other's nonces. The senders are the proofs' (`[prove]`), the availability challenges' (`[availability.challenger]`),
+/// the availability answers' (`[availability.responder]`) and the replay disputes' (`[dispute]`). Read from the key files before anything else the start reads.
 /// Error cases:
 /// - a key file cannot be read or holds no key, or two hold one account's key
 pub(crate) fn apart(cfg: &WatchConfig) -> anyhow::Result<()> {

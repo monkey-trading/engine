@@ -9,6 +9,7 @@ use alloy::primitives::{Address, FixedBytes, U256};
 use alloy::sol_types::SolCall;
 
 use super::*;
+use crate::availability::book::START_SCAN;
 use crate::availability::chain::{Bounds, Challenge, Track, boundCall, publishCall};
 use crate::availability::range::tests_support::OwnLog;
 use crate::test_support::{capture_alerts, capture_alerts_and_resolutions};

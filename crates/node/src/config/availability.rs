@@ -1,5 +1,6 @@
-//! `[availability]`: the node's answer to availability challenges of its own checkpoints, published through the
-//! checkpoint endpoint from a relayer of its own.
+//! This module holds `[availability]`, the node's answers to availability challenges. The node publishes a challenged
+//! range through the checkpoint endpoint from a relayer of its own. It answers at once while it serves, and from its
+//! copy of the log once a third of the deadline has passed while it follows.
 
 use std::time::Duration;
 
@@ -9,8 +10,8 @@ use serde::Deserialize;
 
 use crate::config::NodeConfig;
 
-/// The node's availability answers: it reads the `Availability` contract's open challenges through the custody quorum
-/// and publishes the range of each one against a checkpoint its log holds.
+/// The node's availability answers. The node reads the `Availability` contract's open challenges through the custody
+/// quorum. It publishes the range of each one against a checkpoint that its log, or its copy of the log, holds.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AvailabilitySection {

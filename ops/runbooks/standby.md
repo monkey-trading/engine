@@ -101,12 +101,17 @@ with the operator's trading server or with the operator.
    - With `operator.rotation_enabled = true`, the configuration also needs `[log_heads]`, as every
      rotation-set member's does.
    - With `[availability]`, the standby answers availability challenges from its copy, from
-     `availability.relayer` through its checkpoint endpoint. It publishes a range only once a third of
-     the deadline has passed with the range still unpublished, as
+     `availability.relayer` through its checkpoint endpoint. It waits until a third of the deadline
+     has passed. It then publishes the range only while the range is still unpublished, as
      [Availability challenges](feed-and-custody-failures.md#availability-challenges) describes.
-   - Give the standby an `availability.relayer` of its own, apart from the candidate's trading
-     server's, and fund it with about 0.05 ether. Two processes that publish from one relayer each
-     move the other's publication, so neither may finish in time.
+   - Give the standby an `availability.relayer` of its own. It must differ from the relayer of the
+     candidate's trading server. Fund it with about 0.05 ether. Two processes that publish from one
+     relayer each move the other's publication, so neither may finish in time.
+   - The standby's `[checkpoints]` endpoint must hold that relayer's account, as
+     [Checkpoint endpoint](feed-and-custody-failures.md#checkpoint-endpoint) describes. Check it with
+     `cast rpc eth_accounts --rpc-url <endpoint>`, which must list the relayer. A standby whose
+     endpoint does not hold it cannot publish. It raises `availability_unanswered` once a challenge
+     that it should answer reaches half its deadline.
 
    ```toml
    [standby]

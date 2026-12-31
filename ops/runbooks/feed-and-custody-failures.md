@@ -1117,10 +1117,10 @@ Every other trading server that follows a copy of the log answers too: a rotatio
 its turns, and a standby, each from its own `availability.relayer`. So does `engine watch` with an
 `[availability.responder]` key.
 
-A copy waits until a third of the deadline has passed, 40 minutes at launch. It then publishes the
-range only while it is still unpublished, and stops once another publisher's range stands. It raises
-`availability_published_from_copy` when it publishes, because the trading server in office did not
-answer in time.
+A copy waits until a third of the deadline has passed, 40 minutes at launch. The copy then publishes
+the range only while the range is still unpublished, and stops once another publisher's range
+stands. It raises `availability_published_from_copy` when it starts to publish, because the trading
+server in office did not answer in time.
 
 The bond pays only the publication that stands. A copy whose publication does not stand pays its
 own gas, up to about $0.60 a range. Keep each member's, standby's and watcher's relayer funded as
@@ -1161,9 +1161,11 @@ signer, pauses payments and slashes the named member's self-bond, as
 
    **Changes the live system.** Funding the relayer is a transfer, and the owner must approve it.
 
-4. If the trading server logs that the challenge names a checkpoint its log does not hold, it cannot
-   answer it. A checkpoint the vault holds that this log does not is not this trading server's
-   history. Treat it as an incident, as [Incident response](incident-response.md) describes.
+4. If the trading server in office logs that the challenge names a checkpoint its log does not
+   hold, it cannot answer it. A checkpoint that the vault holds and this log does not is not this
+   trading server's history. Treat it as an incident, as [Incident response](incident-response.md)
+   describes. A copy that trails the log logs the same line until it catches up, which is no
+   incident.
 
 5. If `availability_published_from_copy` fired, find out why the trading server in office did not
    answer. Its own `availability_challenged` and `availability_unanswered` alerts, or their absence,

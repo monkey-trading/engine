@@ -1,7 +1,13 @@
-//! The responder's alerts: `availability_challenged` once a challenge opens, `availability_unanswered` once one the log
-//! can answer passes half its deadline unpublished, and, from a copy, `availability_published_from_copy` once it
-//! publishes (`copy`). Each names whether the node answers as the poster or from a copy, and each ends when the
-//! challenge is no longer open.
+//! This module raises and resolves the responder's alerts.
+//!
+//! - `availability_challenged` fires once a challenge opens.
+//! - `availability_unanswered` fires once a challenge that the log can answer passes half its deadline unpublished.
+//! - `availability_published_from_copy` fires once a copy starts to publish (`copy`).
+//!
+//! The first two name the role the responder answers in. Each alert ends when the challenge is no longer open, under
+//! the fields it was raised with.
+
+use std::collections::btree_map::Entry;
 
 use tracing::{error, info, warn};
 
@@ -19,7 +25,8 @@ impl<C: Pin, S: Sending> Responder<C, S> {
         (answerable, role): (bool, Role),
     ) {
         let (seq, index, due, answers_as) = (challenge.seq, challenge.index, challenge.dueAt, role.name());
-        if self.challenged.insert(id) {
+        if let Entry::Vacant(raised) = self.challenged.entry(id) {
+            raised.insert(role);
             let command = challenge.firstSeq;
             if challenge.command {
                 warn!(
@@ -40,7 +47,12 @@ impl<C: Pin, S: Sending> Responder<C, S> {
                 );
             }
         }
-        if answerable && time >= due.saturating_sub(deadline / 2) && self.unanswered.insert(id) {
+        let unanswered = self.unanswered.entry(id);
+        if answerable
+            && time >= due.saturating_sub(deadline / 2)
+            && let Entry::Vacant(raised) = unanswered
+        {
+            raised.insert(role);
             if challenge.command {
                 let command = challenge.firstSeq;
                 error!(
@@ -72,19 +84,21 @@ impl<C: Pin, S: Sending> Responder<C, S> {
         self.ranges.remove(&id);
         self.foreign.remove(&id);
         self.unjoined.remove(&id);
-        if self.challenged.remove(&id) {
+        if let Some(role) = self.challenged.remove(&id) {
             info!(
                 alert_resolved = "availability_challenged",
                 challenge = id,
                 seq,
+                answers_as = role.name(),
                 "the challenge ended, status {status}"
             );
         }
-        if self.unanswered.remove(&id) {
+        if let Some(role) = self.unanswered.remove(&id) {
             info!(
                 alert_resolved = "availability_unanswered",
                 challenge = id,
                 seq,
+                answers_as = role.name(),
                 "the challenge ended, status {status}"
             );
         }

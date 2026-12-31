@@ -90,11 +90,9 @@ pub(crate) fn stand_in(path: &std::path::Path) -> anyhow::Result<Prover> {
     Ok(Prover::stand_in(key))
 }
 
-/// Starts a run's part in the vault's dispute games, for as long as it serves: with `[replay_dispute]`, the hold of
-/// `key` in `held`, under which the process's defender (`spawn`) opens the reserved defences of the run's checkpoints.
-/// The availability responder runs for the process's life (`availability::spawn`), and answers as the poster while a
-/// run serves.
-pub(crate) fn spawn_responders(
+/// Holds the run's `key` in `held` for as long as the run serves, with `[replay_dispute]`. Under that key, the
+/// process's defender (`spawn`) opens the reserved defences of the run's checkpoints.
+pub(crate) fn spawn_key_hold(
     cfg: &NodeConfig,
     (held, key): (&KeyHeld, &Arc<EnclaveKey>),
     tasks: &mut tokio::task::JoinSet<(&'static str, anyhow::Result<()>)>,

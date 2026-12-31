@@ -1,10 +1,11 @@
-//! The node's answers to availability challenges (`contracts/src/Availability.sol`). A challenge names a checkpoint the
-//! vault holds and one range of its commands, between two of its prefix points, and holds the checkpoint and every later
-//! one until the range is published on chain; left unpublished by its deadline, the checkpoint is struck.
+//! The node's answers to availability challenges (`contracts/src/Availability.sol`). A challenge names a checkpoint
+//! the vault holds and one range of its commands, between two of its prefix points. It holds the checkpoint and every
+//! later one until the range is published on chain. A range left unpublished by its deadline strikes the checkpoint.
 //!
-//! The responder answers from the log a writer hands it (`LogSource`): as the poster, from the log of the node in
-//! office, or from a copy of the log, as a following member, a standby and `engine watch` hold one (`copy`). A copy
-//! answers only once a third of the deadline has passed and while the challenge is still open.
+//! The responder answers from the log that a writer hands it (`LogSource`). As the poster, it answers from the log of
+//! the node in office. As a copy, it answers from a copy of the log, which a following member, a standby and
+//! `engine watch` each hold (`copy`). A copy answers only once a third of the deadline has passed, and only while the
+//! challenge is still open.
 //!
 //! Every `[availability] poll_interval`, the responder reads the contract at the latest block the custody quorum agrees
 //! on: each challenge opened since its last read, and, from its start, those whose deadline has not passed, read back
@@ -34,7 +35,7 @@ use tokio::time::{MissedTickBehavior, interval};
 use tracing::{debug, info, warn};
 
 use crate::availability::chain::{Challenge, OPEN, Reads, Sending};
-pub(crate) use crate::availability::copy::{Feed, Role};
+pub(crate) use crate::availability::copy::{Feed, Handed, Role};
 use crate::availability::pieces::{CALL_PIECES, Place, calls_from};
 use crate::availability::range::{Interval, RangeEntry};
 use crate::config::NodeConfig;
@@ -45,8 +46,6 @@ use crate::standby_key::chain::StandbyChain;
 mod alerts;
 mod book;
 use book::Book;
-#[cfg(test)]
-use book::START_SCAN;
 pub(crate) mod bounds;
 pub(crate) mod chain;
 pub(crate) mod command;
@@ -131,10 +130,11 @@ pub(crate) struct Responder<C, S> {
     /// Each open challenge's range, once read from the log, with the checkpoint and first and last seqs it was read
     /// for: a reorganisation can put another challenge at the same id.
     ranges: BTreeMap<u64, ReadRange>,
-    /// The open challenges `availability_challenged` and `availability_unanswered` have been raised for, and the
+    /// The open challenges `availability_challenged` and `availability_unanswered` have been raised for, each with the
+    /// role it was raised in, which its resolution names again, and the
     /// foreign ones logged.
-    challenged: BTreeSet<u64>,
-    unanswered: BTreeSet<u64>,
+    challenged: BTreeMap<u64, Role>,
+    unanswered: BTreeMap<u64, Role>,
     foreign: BTreeSet<u64>,
     /// The open command requests whose prefixes the log's entry does not join, logged once: a defence that posted
     /// other prefixes asked for them, its game is its own, and nothing pages for them.
@@ -180,8 +180,8 @@ impl<C: Pin, S: Sending> Responder<C, S> {
             book: Book::default(),
             owned: BTreeMap::new(),
             ranges: BTreeMap::new(),
-            challenged: BTreeSet::new(),
-            unanswered: BTreeSet::new(),
+            challenged: BTreeMap::new(),
+            unanswered: BTreeMap::new(),
             foreign: BTreeSet::new(),
             unjoined: BTreeSet::new(),
             copied: BTreeSet::new(),
@@ -241,7 +241,7 @@ impl<C: Pin, S: Sending> Responder<C, S> {
             let judged = self.ownership(id, &challenge).await;
             // A command request is judged against the log before it can page: one it does not join pages nothing.
             let pages = time >= challenge.dueAt.saturating_sub(deadline / 2)
-                && !self.unanswered.contains(&id)
+                && !self.unanswered.contains_key(&id)
                 && !self.unjoined.contains(&id);
             if challenge.command
                 && pages
@@ -331,7 +331,7 @@ impl<C: Pin, S: Sending> Responder<C, S> {
         }
         if !challenge.bounded {
             let bounds = bounds::bounds(&interval.points, challenge.index as usize)?;
-            if !self.copy_may_send(id, challenge).await? {
+            if !self.may_send(id, challenge).await? {
                 return Ok(());
             }
             self.landed = self.sending.send(self.contract, chain::bound_call(id, bounds)).await?;
@@ -372,7 +372,7 @@ impl<C: Pin, S: Sending> Responder<C, S> {
                 place.seq
             );
             let filler = pieces::abandon(place, challenge.endSeq);
-            if !self.copy_may_send(id, challenge).await? {
+            if !self.may_send(id, challenge).await? {
                 return Ok(());
             }
             self.landed = self.sending.send(self.contract, chain::publish_call(id, filler)).await?;
@@ -380,8 +380,8 @@ impl<C: Pin, S: Sending> Responder<C, S> {
         };
         let total = calls.len();
         for (sent, call) in calls.into_iter().enumerate() {
-            // A copy stops once another publisher's range stands.
-            if !self.copy_may_send(id, challenge).await? {
+            // A copy stops once another publisher's range stands, and either role once the log changes.
+            if !self.may_send(id, challenge).await? {
                 return Ok(());
             }
             self.landed = self.sending.send(self.contract, chain::publish_call(id, call)).await?;
@@ -392,11 +392,13 @@ impl<C: Pin, S: Sending> Responder<C, S> {
     }
 }
 
-/// The responder `[availability]` names, if any, answering from the log each writer the node runs hands `feed`: the
-/// serving sequencer's as the poster, and a following member's or a standby's copy as a copy (`Feed`). It reads the
-/// custody quorum at the block the LogHeads contract's read agrees and sends through the checkpoint endpoint from the
-/// availability relayer. One responder serves for the process's life in both roles, so the two never send from the
-/// relayer at once.
+/// Returns the responder that `[availability]` names, if any. It answers from the log that each writer the node runs
+/// hands `feed` (`Feed`). The serving sequencer hands its log, which the responder answers from as the poster. A
+/// following member or a standby hands its copy, which the responder answers from as a copy.
+///
+/// The responder reads the custody quorum at the block that the LogHeads contract's read agrees on. It sends from the
+/// availability relayer through the checkpoint endpoint. One responder serves the process in both roles, so the relayer
+/// never has two senders at once.
 /// Error cases:
 /// - the section is set without `[checkpoints]` or `[log_heads]`, or the reader or endpoint cannot be built
 pub(crate) fn for_config(

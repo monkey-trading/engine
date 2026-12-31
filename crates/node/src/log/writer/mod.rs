@@ -93,6 +93,11 @@ impl SyncJob {
 }
 
 impl LogWriter {
+    /// Returns a receiver of the manifest that this writer publishes. A copy's readers take one from its writer.
+    pub(crate) fn subscribe_manifest(&self) -> tokio::sync::watch::Receiver<crate::log::Manifest> {
+        self.manifest.subscribe()
+    }
+
     /// Collects retired catalog versions under the same catalog owner, in at most
     /// `MAX_CATALOG_GC_TURNS` bounded turns, stopping once a turn makes no progress. A live catalog
     /// left full by a failed fold is folded here first, so the retry runs once per checkpoint.

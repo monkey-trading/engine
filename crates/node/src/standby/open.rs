@@ -1,4 +1,4 @@
-//! Opening a copy of the log for appends, as the standby and a member's follower do.
+//! This module opens a copy of the log for appends, as the standby and a member's follower do.
 
 use anyhow::ensure;
 
