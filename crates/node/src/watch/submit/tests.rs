@@ -12,7 +12,7 @@ use tokio::sync::mpsc;
 use super::server::Listener;
 use super::{Check, Intake, Verdict};
 use crate::config::ProxyProtocolSection;
-use crate::test_support::scratch_dir;
+use crate::test_support::{capture_alerts_and_logs, scratch_dir};
 use crate::watch::ListenSection;
 use crate::watch::client::{ClientFile, ClientKind, ClientRecord};
 
@@ -49,6 +49,7 @@ fn listen(dir: &std::path::Path) -> ListenSection {
         proxy_protocol: None,
         requests_per_minute: 10,
         bytes_per_minute: 256 * 1024,
+        connections_per_minute: 30,
         total_bytes_per_minute: 4 * 1024 * 1024,
         max_file_bytes: 1 << 30,
         max_body_bytes: 64 * 1024,
@@ -73,7 +74,7 @@ fn stand_in(mut received: mpsc::Receiver<Check>) {
 }
 
 fn intake(dir: &std::path::Path, listen: &ListenSection) -> (Intake, PathBuf) {
-    let (sender, received) = super::service::queue();
+    let (sender, received) = super::service::queue(64);
     stand_in(received);
     let answers = dir.join("client.jsonl");
     (Intake::new(listen, answers.clone(), sender), answers)
@@ -126,7 +127,7 @@ async fn a_submission_that_verifies_is_appended_and_every_other_stores_nothing()
 async fn a_route_with_no_watcher_behind_it_or_a_full_queue_answers_503_at_once() {
     let dir = dir("watch-submit-gone");
     let client: IpAddr = CLIENT.parse().unwrap();
-    let (sender, received) = super::service::queue();
+    let (sender, received) = super::service::queue(64);
     drop(received);
     let intake = Intake::new(&listen(&dir), dir.join("client.jsonl"), sender);
     assert_eq!(intake.submit(client, &body(&record(0xaa, 5))).await.status, 503);
@@ -331,9 +332,10 @@ fn trusting() -> Arc<rustls::ClientConfig> {
     Arc::new(config)
 }
 
-/// Posts `record` to the route at `route` as the client a PROXY protocol header names, or with no header, and gives the
-/// status line's code.
-async fn post_behind_proxy(route: SocketAddr, client: Option<&str>, record: &ClientRecord) -> Option<u16> {
+/// Sends `request`, bytes of HTTP, to the route at `route` over TLS after a PROXY protocol header that names `client`, or
+/// with no header, and returns the status code of the answer. It returns none when the route closes the connection
+/// without one.
+async fn raw_request(route: SocketAddr, client: Option<&str>, request: &[u8]) -> Option<u16> {
     use ppp::v2::{Builder, Command, Protocol, Version};
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
@@ -347,17 +349,27 @@ async fn post_behind_proxy(route: SocketAddr, client: Option<&str>, record: &Cli
     }
     let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
     let mut tls = tokio_rustls::TlsConnector::from(trusting()).connect(name, tcp).await.ok()?;
+    tls.write_all(request).await.ok()?;
+    let mut answer = Vec::new();
+    // The route closes after one request, and a close without a TLS close notice is an error after the answer.
+    tls.read_to_end(&mut answer).await.ok();
+    String::from_utf8_lossy(&answer).split(' ').nth(1)?.parse().ok()
+}
+
+/// Returns a request that posts `record` as JSON.
+fn post_request(record: &ClientRecord) -> Vec<u8> {
     let body = body(record);
     let head = format!(
         "POST /v1/evidence HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
         body.len()
     );
-    tls.write_all(head.as_bytes()).await.ok()?;
-    tls.write_all(&body).await.ok()?;
-    let mut answer = Vec::new();
-    // The route closes after one request, and a close without a TLS close notice is an error after the answer.
-    tls.read_to_end(&mut answer).await.ok();
-    String::from_utf8_lossy(&answer).split(' ').nth(1)?.parse().ok()
+    [head.as_bytes(), &body].concat()
+}
+
+/// Posts `record` to the route at `route` as the client a PROXY protocol header names, or with no header, and gives
+/// the status line's code.
+async fn post_behind_proxy(route: SocketAddr, client: Option<&str>, record: &ClientRecord) -> Option<u16> {
+    raw_request(route, client, &post_request(record)).await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -471,4 +483,97 @@ async fn a_full_file_is_answered_503_and_left_as_it_was() {
     let full = intake.submit(client, &body(&record(0xaa, 2))).await;
     assert_eq!((full.status, full.retry_after), (503, Some(30)));
     assert_eq!(std::fs::read(&answers).unwrap(), kept, "nothing is appended");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_peer_outside_the_trusted_ranges_counts_as_itself_and_cannot_name_a_client() {
+    let dir = dir("watch-submit-untrusted");
+    certificate(&dir);
+    let proxy = ProxyProtocolSection { trusted: vec!["198.51.100.0/24".parse().unwrap()] };
+    let listen = ListenSection { proxy_protocol: Some(proxy), requests_per_minute: 2, ..listen(&dir) };
+    let (intake, _) = intake(&dir, &listen);
+    let listener = Listener::bind(&listen, intake).await.expect("the route binds");
+    let route = listener.address;
+    // A header from a peer that is no proxy is no header: the bytes fail the TLS handshake.
+    assert_eq!(post_behind_proxy(route, Some("203.0.113.5:4000"), &record(0xaa, 1)).await, None);
+    // A plain connection counts under the peer's own address, whatever a header would have said.
+    assert_eq!(post_behind_proxy(route, None, &record(0xaa, 2)).await, Some(204));
+    assert_eq!(post_behind_proxy(route, None, &record(0xaa, 3)).await, Some(204));
+    assert_eq!(
+        post_behind_proxy(route, None, &record(0xaa, 4)).await,
+        Some(429),
+        "two requests are this address's share"
+    );
+    drop(listener);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chunked_body_is_answered_411_and_a_body_that_stalls_408() {
+    let dir = dir("watch-submit-bodies");
+    certificate(&dir);
+    let listen = listen(&dir);
+    let (intake, _) = intake(&dir, &listen);
+    let listener = Listener::bind(&listen, intake).await.expect("the route binds");
+    let route = listener.address;
+    let chunked = b"POST /v1/evidence HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n\
+                    Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n";
+    assert_eq!(raw_request(route, None, chunked).await, Some(411));
+    let no_length = b"POST /v1/evidence HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n\r\n";
+    assert_eq!(raw_request(route, None, no_length).await, Some(411));
+    // The head names a body of 100 bytes that never comes.
+    let stalled = b"POST /v1/evidence HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n\
+                    Content-Length: 100\r\n\r\n";
+    assert_eq!(raw_request(route, None, stalled).await, Some(408));
+    drop(listener);
+}
+
+/// Returns the names of the alerts raised so far.
+fn raised(alerts: &mut mpsc::UnboundedReceiver<crate::test_support::Alert>) -> Vec<String> {
+    let mut names = Vec::new();
+    while let Ok(alert) = alerts.try_recv() {
+        names.push(alert.get("alert").cloned().unwrap_or_default());
+    }
+    names
+}
+
+#[tokio::test]
+async fn each_limit_that_rejects_clients_raises_its_warning() {
+    let (_guard, mut alerts, _logs) = capture_alerts_and_logs();
+    let client: IpAddr = CLIENT.parse().unwrap();
+
+    // The stored records for the minute.
+    let dir_stored = dir("watch-submit-alert-stored");
+    let listen_stored = ListenSection { stored_per_minute: 1, ..listen(&dir_stored) };
+    let (intake_stored, _) = intake(&dir_stored, &listen_stored);
+    assert_eq!(intake_stored.submit(client, &body(&record(0xaa, 1))).await.status, 204);
+    assert_eq!(intake_stored.submit(client, &body(&record(0xaa, 2))).await.status, 503);
+    assert_eq!(raised(&mut alerts), ["watch_submit_saturated"]);
+
+    // The queue of checks.
+    let dir_queue = dir("watch-submit-alert-queue");
+    let (sender, _held) = mpsc::channel(1);
+    let queue = Arc::new(Intake::new(&listen(&dir_queue), dir_queue.join("client.jsonl"), sender));
+    let waiting = tokio::spawn({
+        let queue = queue.clone();
+        async move { queue.submit(client, &body(&record(0xaa, 1))).await }
+    });
+    tokio::task::yield_now().await;
+    assert_eq!(queue.submit(client, &body(&record(0xaa, 2))).await.status, 503);
+    assert_eq!(raised(&mut alerts), ["watch_submit_saturated"]);
+    waiting.abort();
+
+    // The bytes that all clients share.
+    let dir_bytes = dir("watch-submit-alert-bytes");
+    let listen_bytes = ListenSection { total_bytes_per_minute: 100, ..listen(&dir_bytes) };
+    let (intake_bytes, _) = intake(&dir_bytes, &listen_bytes);
+    assert_eq!(intake_bytes.submit(client, &body(&record(0xaa, 1))).await.status, 429);
+    assert_eq!(raised(&mut alerts), ["watch_submit_saturated"]);
+
+    // A file that is full.
+    let dir_full = dir("watch-submit-alert-full");
+    let listen_full = ListenSection { max_file_bytes: 100, ..listen(&dir_full) };
+    let (intake_full, _) = intake(&dir_full, &listen_full);
+    assert_eq!(intake_full.submit(client, &body(&record(0xaa, 1))).await.status, 204);
+    assert_eq!(intake_full.submit(client, &body(&record(0xaa, 2))).await.status, 503);
+    assert_eq!(raised(&mut alerts), ["watch_submit_unwritable"]);
 }

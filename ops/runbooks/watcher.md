@@ -611,7 +611,8 @@ A 503 has one of these causes:
 
 - the chain cannot be read, or has no finalized block, or the watcher has not read it yet;
 - the signer epoch has not begun at the watcher's last read, or at its last finalized block;
-- the minute's chain calls or stored records are spent, or the queue of checks is full;
+- the minute's chain calls or stored records are spent, or the queue of checks is full, which holds what
+  the poll answers in 30 seconds, at most 256 submissions;
 - the watcher did not answer within 30 seconds;
 - the client's file is full, is locked by another process, or cannot be written.
 
@@ -626,6 +627,7 @@ These settings of `[prove.client.listen]` bound what the route accepts. Each has
 | --- | --- | --- |
 | `requests_per_minute` | 10 | Requests from one client address. An IPv6 client counts by its /64. |
 | `bytes_per_minute` | 262144 | Body bytes from one client address. |
+| `connections_per_minute` | 30 | Connections from one client address. The route closes a connection beyond it before its handshake. |
 | `total_bytes_per_minute` | 4194304 | Bytes of the lines of records that all clients send and the route has not appended. |
 | `max_body_bytes` | 65536 | The longest body, which is the longest line the watcher reads. |
 | `chain_reads_per_minute` | 36 | Calls of the chain that submissions may make. It is at least 4. |
@@ -641,7 +643,7 @@ Each address may have three records in a minute that do not verify. A record tha
 checked counts too. An address gets one more allowance every 20 seconds, and `Retry-After` says
 when.
 
-The route holds each address to 8 connections and all clients to 256. A connection takes one request
+The route holds each address to 8 open connections and all clients to 256. A connection takes one request
 and lasts at most a minute. The Warning `watch_submit_connections_full` means all 256 were open.
 
 The watcher reads the vault's signing key for a signer epoch once, and stores it. After that it

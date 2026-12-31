@@ -128,7 +128,7 @@ async fn the_poll_answers_a_few_submissions_skips_the_abandoned_and_stops_when_t
     let send = |seq: u64, kind: &str| {
         let (reply, verdict) = tokio::sync::oneshot::channel();
         let signed = signed(&record(&key, kind, seq, [seq as u8; 32], false));
-        sender.try_send(Check { signed, reply }).unwrap();
+        sender.try_send(Check { signed, reply, span: tracing::Span::none() }).unwrap();
         verdict
     };
 
