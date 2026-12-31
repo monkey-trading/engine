@@ -126,10 +126,12 @@ impl Dead {
     }
 
     /// Marks dead every checkpoint of `works` past `last` that no chain of them from `last` reaches. The vault can
-    /// take none of them once `last` is final. `works` are taken in seq order. A checkpoint over a dead parent, as `over_dead`
-    /// judges it, is marked dead for its parent, whichever pass marked the parent. Any other is marked dead for itself,
-    /// as one over a parent revived there is. A checkpoint the chain reaches stays alive unless it was marked dead for
-    /// itself. Its parent is alive, whatever the set held there.
+    /// take none of them once `last` is final. `works` are taken in seq order.
+    ///
+    /// A checkpoint over a dead parent, as `over_dead` judges it, is marked dead for its parent, whichever pass marked
+    /// that parent. Any other checkpoint off the chain is marked dead for itself. That includes one over a parent with a
+    /// live checkpoint recorded at its seq and root. A checkpoint the chain reaches stays alive unless it was marked dead
+    /// for itself, as its parent is on the chain.
     pub(crate) fn off_chain(&mut self, last: &Checkpoint, works: &[Work]) {
         let mut sorted: Vec<&Work> = works.iter().filter(|work| work.checkpoint.seq > last.seq).collect();
         sorted.sort_by_key(|work| work.checkpoint.seq);

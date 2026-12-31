@@ -4052,11 +4052,12 @@ bond is already higher, up to the escrow's cap. Challenges opened together there
   accounting waited for a canonical scan.
 - The trading server serves no account or exit proof at a rebuilt link's root. `engine exit-proof`
   builds one from the log.
-- A new signing key cannot start from a rebuilt link. The outgoing key put no seal on the link's
-  instruction, and a new key's start anchors its log on a checkpoint entry the vault names. The
-  trading server signs a checkpoint over the last link at once. But the vault takes each link, and
-  then that checkpoint, only once the one before it is final. So this holds for one finality delay
-  for each rebuilt link, and one more for the checkpoint over the last.
+- A new signing key cannot start from a rebuilt link. The outgoing key's run of `pq` seals may end
+  at the link's instruction with no `pq` seal there. A new key's start anchors its log on a
+  checkpoint entry the vault names, and a link is no entry.
+- The trading server signs a checkpoint over the last link at once. But the vault takes each link,
+  and then that checkpoint, only once the one before it is final. So this holds for one finality
+  delay for each rebuilt link, and one more for the checkpoint over the last.
 - Suppose the operator fails in that window. A standby's takeover, a start under a new key or a
   promotion past a strike then stops under the Critical `takeover_at_rebuilt_link` and cuts
   nothing. While the vault still names the outgoing key, that operator can come back and post the

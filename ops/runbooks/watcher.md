@@ -1133,7 +1133,7 @@ that the published log does not. Or the log may have been cut back and extended 
 
 ### `watch_store_cap_unread`
 
-Warning. The watcher has not read the checkpoint store's interval cap after three polls. It reads
+Warning. The watcher has not read the checkpoint store's interval cap by its third poll. It reads
 the cap through the custody providers, on a task of its own, until a read succeeds. Until then, it
 judges a posted rebuilt link only by replaying its copy from the first instruction. A posting at any
 passed sequence number also waits up to 15 minutes for a link before it pages.
