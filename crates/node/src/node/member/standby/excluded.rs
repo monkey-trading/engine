@@ -5,10 +5,11 @@ use tracing::warn;
 use super::Standby;
 
 impl Standby {
-    /// Whether the schedule holds this member's standby key but never promotes it, because a struck signer epoch vouched
-    /// for it (`standby_key::chain::excluded`). The schedule never registers a key twice, so the member asks no vouch for
-    /// it and pages Warning `standby_key_excluded` once, naming the restart that seals a new key. A failed read counts as
-    /// not excluded, so the registration goes on as before.
+    /// Whether the schedule holds this member's standby key but never promotes it (`standby_key::chain::excluded`). The
+    /// key has no root vouch and a strike marked the epoch of every vouch it holds, or it was once the vault's signer.
+    /// The schedule never registers a key twice, so the member asks for no vouch for it. It pages Warning
+    /// `standby_key_excluded` once, naming the restart that seals a new key. A failed read counts as not excluded, so
+    /// the registration goes on as before.
     pub(super) async fn excluded(&mut self) -> bool {
         let key = self.keys.address();
         match crate::standby_key::chain::excluded(&self.chain, &self.domain, self.candidate, key).await {
@@ -16,8 +17,9 @@ impl Standby {
                 if !std::mem::replace(&mut self.excluded, true) {
                     warn!(
                         alert = "standby_key_excluded",
-                        "a struck signer epoch vouched for the standby key {key}, so no promotion installs it and the \
-                         schedule takes no new registration of it: restart this member, which seals a new standby key"
+                        "no promotion installs the standby key {key}. It has no root vouch and a strike marked the \
+                         epoch of every vouch it holds, or it was once the vault's signer, and the schedule takes no \
+                         new registration of it. Restart this member, which seals a new standby key"
                     );
                 }
                 true

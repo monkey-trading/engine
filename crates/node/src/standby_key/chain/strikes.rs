@@ -4,11 +4,12 @@
 use alloy::primitives::Address;
 use alloy::sol;
 use alloy::sol_types::SolCall;
+use anyhow::Context;
 use engine_core::types::AccountId;
 
 use super::{AgreedBlock, StandbyChain, StandbyDomain, call, checkpointEpochAtCall, struckEpochCall};
 
-// As the schedule and the store declare them from strikes on: a schedule from before returns four words, and a store
+// As the schedule and the store declare them from strikes on. A schedule from before returns four words, and a store
 // from before has no `standbyExcluded`.
 sol! {
     function standbyOf(address candidate)
@@ -16,10 +17,11 @@ sol! {
     function standbyExcluded(address key, uint64 vouchedUnder) external view returns (bool);
 }
 
-/// Whether the schedule holds `key` as `candidate`'s standby key but never promotes it, because a struck signer epoch
-/// vouched for it, directly or through keys it vouched for, or the key was once the vault's signer
-/// (`CheckpointStore.standbyExcluded`), at the latest agreed block. The schedule never registers the key again. False
-/// on contracts deployed before strikes, which record no vouching epoch.
+/// Returns whether the schedule holds `key` as `candidate`'s standby key but never promotes it, at the latest agreed
+/// block. The schedule's check answers it (`StandbyCheck.excluded`). A check with no `excluded` leaves the answer to
+/// the store, by the epoch of the key's registration (`CheckpointStore.standbyExcluded`). A store with no
+/// `standbyExcluded` answers neither, and the key reads as promotable. The schedule never registers the key again, and
+/// the check takes no further vouch for it.
 /// Error cases:
 /// - a read fails for another reason than such contracts
 pub(crate) async fn excluded(
@@ -35,12 +37,15 @@ pub(crate) async fn excluded(
     if record.key != Address::from(key.0) {
         return Ok(false);
     }
+    let check = super::vouches::check_address(&block, domain).await?;
+    if let Some(excluded) = super::vouches::check_excludes(&block, check, record.key).await? {
+        return Ok(excluded);
+    }
     let store = crate::checkpoints::store::address(AccountId(domain.vault.0.0));
     let call = standbyExcludedCall { key: record.key, vouchedUnder: record.vouchedUnder };
-    match block.call("standby_excluded", store, call.abi_encode().into()).await {
-        Ok(out) => Ok(standbyExcludedCall::abi_decode_returns(&out)?),
-        Err(e) if format!("{e:#}").contains("revert") => Ok(false),
-        Err(e) => Err(e),
+    match block.call_or_revert("standby_excluded_by_store", store, call.abi_encode().into()).await? {
+        Some(out) => Ok(standbyExcludedCall::abi_decode_returns(&out)?),
+        None => Ok(false),
     }
 }
 
@@ -53,11 +58,9 @@ pub(super) async fn retired_through(
     domain: &StandbyDomain,
     seq: u64,
 ) -> anyhow::Result<bool> {
-    let retired = match call(block, "standby_struck_epoch", domain.vault, struckEpochCall {}).await {
-        Ok(retired) => retired,
-        Err(e) if format!("{e:#}").contains("revert") => return Ok(false),
-        Err(e) => return Err(e),
-    };
+    let read = block.call_or_revert("standby_struck_epoch", domain.vault, struckEpochCall {}.abi_encode().into());
+    let Some(out) = read.await? else { return Ok(false) };
+    let retired = struckEpochCall::abi_decode_returns(&out).context("decoding standby_struck_epoch")?;
     if retired == 0 {
         return Ok(false);
     }

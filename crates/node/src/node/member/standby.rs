@@ -84,6 +84,16 @@ pub(crate) struct Standby {
     operator_keys: crate::standby::HeldKeys,
     /// The process's clock, which the member link and the standby certificate read.
     clock: Arc<dyn Clock>,
+    /// The liveness caller's account, with `[liveness]`, which sends the signer's vouches for the key (`revouch`).
+    sending: Option<Arc<Endpoint>>,
+    /// The attempts to have the key vouched for under the current signer epoch (`revouch`).
+    revouching: revouch::Revouching,
+    /// Whether the member warned that it has no caller to send a vouch from.
+    unsent: bool,
+    /// The `standby_keys_single_epoch` episode.
+    single_epoch: revouch::SingleEpoch,
+    /// This member's own next turn's boundary, as the member loop last read it.
+    own_next: Option<Millis>,
 }
 
 /// Whether a member runs the rule's standby side: rotation on, `[log_heads]`, EVM custody, sealing.
@@ -187,6 +197,12 @@ impl Standby {
             StandbyStart::Promoted { keys, promotion } => (keys, Some(promotion)),
         };
         let (keys, copy) = (Arc::new(keys), Copy::default());
+        let sending = match (&cfg.liveness, &cfg.checkpoints) {
+            (Some(liveness), Some(checkpoints)) => {
+                Some(Arc::new(Endpoint::new(checkpoints, liveness, cfg.custody.chain_id)?))
+            }
+            _ => None,
+        };
         let attestor = crate::node::keys::attestor_for(cfg.tee.provider, &crate::tee::clock::GuestClock::default())?;
         let tee = (cfg.tee.provider, cfg.tee.processor.clone(), cfg.tee.kds_base.clone());
         let quote = attestation::quote((keys.clone(), candidate, domain), tee, Arc::from(attestor), collateral);
@@ -215,6 +231,11 @@ impl Standby {
             sends,
             operator_keys,
             clock,
+            sending,
+            revouching: revouch::Revouching::default(),
+            unsent: false,
+            single_epoch: revouch::SingleEpoch::default(),
+            own_next: None,
         };
         let samples = standby.samples.subscribe();
         standby.spawn(cfg, samples)?;
@@ -312,6 +333,11 @@ impl Standby {
         self.spawn(cfg, samples)
     }
 
+    /// Takes this member's own next turn's boundary from the member loop's latest read, `None` while none is drawn.
+    pub(crate) fn own_turn_at(&mut self, own_next: Option<Millis>) {
+        self.own_next = own_next;
+    }
+
     /// Takes the member's latest trusted time sample, for the vouches the member link answers.
     pub(crate) fn sampled(&self, sample: Sample) {
         self.samples.send_replace(Some(sample));
@@ -372,7 +398,9 @@ impl Standby {
     /// promotable and no written registration's vouch is still good: from `operator`'s API first,
     /// then from each member of the turn in effect's set on its handover endpoint. Quotes the vouch's request
     /// with `attestor` at `reached`, trusted time's lower bound, serving it on the member link only while the
-    /// link serves no attestation: the task beside the link quotes the one it serves (`attestation`).
+    /// link serves no attestation: the task beside the link quotes the one it serves (`attestation`). Once the key
+    /// is promotable, it sends the signer's vouch under each new signer epoch (`revouch`). First it watches the set's
+    /// keys for `standby_keys_single_epoch`.
     /// Error cases:
     /// - none: a failed read or vouch is retried at the next call
     pub(crate) async fn register(
@@ -382,6 +410,11 @@ impl Standby {
         reached: Millis,
         operator: Option<&Followed>,
     ) {
+        // Close to its own turn, the member leaves both to later calls, so neither delays its take.
+        let quiet = self.own_next.is_some_and(|next| next.saturating_sub(reached) < revouch::quiet_before_turn_ms());
+        if !quiet {
+            self.watch_single_epoch().await;
+        }
         let read: BoxFuture<'_, anyhow::Result<Option<AccountId>>> = Box::pin(async {
             let block = self.chain.latest().await?;
             promotable(&block, &self.domain, self.candidate).await
@@ -396,6 +429,9 @@ impl Standby {
                 }
                 // The operator takes this member's statuses on both halves of the key once it verifies the
                 // key's attestation, which the member link answers with from the task beside it.
+                if !quiet {
+                    self.revouch(quoting, attestor, reached, operator).await;
+                }
                 return;
             }
             Ok(_) if self.excluded().await => return,
@@ -465,4 +501,5 @@ pub(in crate::node::member) use keep::unauthenticated_tail;
 mod orphans;
 mod registration;
 pub(crate) mod renewal;
+mod revouch;
 mod vouching;

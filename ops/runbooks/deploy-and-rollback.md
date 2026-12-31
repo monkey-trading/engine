@@ -116,6 +116,11 @@ new one.
      one, as [Register your standby key](operator-candidate.md#register-your-standby-key) describes.
      Until that lands, admit its new enclave for its next take, as
      [Admit your enclave for a take](operator-candidate.md#admit-your-enclave-for-a-take) describes.
+
+     Have the timelock root-vouch every member's new key in one batch, as step 3 of that procedure
+     describes. Until the batch lands, every new key rests on the current epoch alone, so a strike of
+     that epoch would leave no member promotable. Each member's trading server raises
+     `standby_keys_single_epoch` meanwhile.
   3. Move to the new `engine admin`, benchmark worker and `engine ct-watch`. Keep the previous
      release's binaries.
 
@@ -2520,6 +2525,9 @@ runbook and the ones it links, is `release-staging.toml`'s, and in production `r
       - Each member's enclave seals a standby key, and pages `standby_unregistered` with its
         registration. Its candidate sends the registration, as
         [Register your standby key](operator-candidate.md#register-your-standby-key) describes.
+      - The timelock gives every member's standby key a root vouch in one batch, as step 3 of
+        [Register your standby key](operator-candidate.md#register-your-standby-key) describes. A
+        strike of the first epoch then still leaves the members promotable.
    9. Once the registry's epoch has ended, call its `closeEpoch()`. Closing the epoch adopts the
       three as a rotation set, which takes effect seven days later, the registry's notice with a
       finality margin of 0. Draw each turn from its draw deadline, as

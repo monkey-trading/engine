@@ -22,6 +22,20 @@ impl Standby {
         request: &VouchRequest,
         operator: Option<&Followed>,
     ) -> Option<StandbyRegistration> {
+        if let Some(registration) = self.vouched_by_operator(request, operator).await {
+            return Some(registration);
+        }
+        self.vouched_by_member(request).await
+    }
+
+    /// The first usable registration for `request` from the operator alone: a serving operator's own vouch, then a
+    /// vouch from `operator`'s API. A member vouches with its standby key, never with the vault's signer key, so a
+    /// re-vouch under a new signer epoch asks no member (`revouch`).
+    pub(super) async fn vouched_by_operator(
+        &self,
+        request: &VouchRequest,
+        operator: Option<&Followed>,
+    ) -> Option<StandbyRegistration> {
         if let Some(own) = &self.vouching {
             match own.vouch(request).await.map(|reply| self.usable(request, reply)) {
                 Ok(usable) => match usable.await {
@@ -40,6 +54,11 @@ impl Standby {
                 Err(e) => warn!(operator = %operator.origin, "the operator did not vouch for the standby key: {e:#}"),
             }
         }
+        None
+    }
+
+    /// The first usable registration for `request` from a member of the turn's set but this one.
+    async fn vouched_by_member(&self, request: &VouchRequest) -> Option<StandbyRegistration> {
         let members = self.turn_members().await.unwrap_or_default();
         let ask = Request::Vouch { request: Box::new(request.clone()) };
         for member in members.iter().filter(|member| member.candidate != self.candidate && !member.endpoint.is_empty())

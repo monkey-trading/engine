@@ -10,6 +10,7 @@ use anyhow::{bail, ensure};
 use engine_core::types::Millis;
 
 use super::chain::strikes::{standbyExcludedCall, standbyOfCall as standbyRecordCall, standbyOfReturn};
+use super::chain::vouches::{epochStruckCall, excludedCall, standbyCheckCall, vouchesOfCall, vouchesOfReturn};
 use super::chain::{
     AgreedBlock, AssignmentReturn, CandidateReturn, RevisionReturn, StandbyChain, StandbyDomain, TurnReturn,
     assignmentHeadOfCall, assignmentHeadOfReturn, candidateOfCall, checkpointEpochAtCall, checkpointSignerCall,
@@ -25,26 +26,38 @@ use crate::test_support::scratch_dir;
 mod seal;
 mod standing;
 
-/// A standby key the schedule holds reads as excluded once a strike struck the epoch that vouched for it, and another
-/// key the candidate's record does not name never does.
+/// A standby key the schedule holds reads as excluded once a strike struck the epoch of every vouch it keeps, unless it
+/// keeps a root vouch, and another key the candidate's record does not name never does.
 #[tokio::test]
-async fn a_standby_key_a_struck_epoch_vouched_for_is_excluded() {
+async fn a_standby_key_whose_every_kept_epoch_is_struck_is_excluded() {
     let chain = FakeChain::new();
     let key = AccountId([0x5e; 20]);
     chain.set(|chain| _ = chain.promotable.insert(Address::from(CANDIDATE.0), Address::from(key.0)));
     let read = |key| futures_util::FutureExt::now_or_never(excluded(&chain, &DOMAIN, CANDIDATE, key));
     assert!(!read(key).unwrap().unwrap(), "no strike");
     chain.set(|chain| _ = chain.struck.insert(1));
-    assert!(read(key).unwrap().unwrap(), "the record's epoch, 1, is struck");
+    assert!(read(key).unwrap().unwrap(), "the key's one epoch, 1, is struck");
+    chain.set(|chain| _ = chain.vouches.insert(Address::from(key.0), (false, vec![1, 2])));
+    assert!(!read(key).unwrap().unwrap(), "epoch 2 is not struck");
+    chain.set(|chain| _ = chain.vouches.insert(Address::from(key.0), (true, vec![1])));
+    assert!(!read(key).unwrap().unwrap(), "a root vouch");
     assert!(!read(AccountId([0x77; 20])).unwrap().unwrap(), "a key the record does not name");
+    // A check deployed before kept vouches leaves the answer to the store, by the registration's epoch.
+    chain.set(|chain| chain.legacy_check = true);
+    assert!(read(key).unwrap().unwrap(), "the registration's epoch, 1, is struck");
+    chain.set(|chain| _ = chain.struck.remove(&1));
+    assert!(!read(key).unwrap().unwrap());
 }
 mod vector;
 mod vouch;
+mod vouches;
 
 const CHAIN_ID: u64 = 42161;
 const VAULT: Address = Address::repeat_byte(0x7a);
 const REGISTRY: Address = Address::repeat_byte(0x6b);
 const SCHEDULE: Address = Address::repeat_byte(0x5c);
+/// The schedule's standby check.
+const CHECK: Address = Address::repeat_byte(0x5d);
 const DOMAIN: StandbyDomain =
     StandbyDomain { chain_id: CHAIN_ID, vault: VAULT, registry: REGISTRY, schedule: SCHEDULE };
 /// The member whose standby keys the tests seal.
@@ -98,8 +111,20 @@ struct ChainState {
     struck_epoch: u64,
     /// The signer epoch of the checkpoint every promotion fixed (`CheckpointStore.checkpointEpochAt`).
     checkpoint_epoch: u64,
-    /// The signer epochs a strike struck, whose vouches the store excludes (`CheckpointStore.standbyExcluded`).
+    /// The signer epochs a strike struck (`CheckpointStore.epochStruck`).
     struck: BTreeSet<u64>,
+    /// Each standby key's vouches, its root vouch and its signer epochs (`StandbyCheck.vouchesOf`). A key not here
+    /// holds one vouch, epoch 1's.
+    vouches: BTreeMap<Address, (bool, Vec<u64>)>,
+    /// The schedule's check was deployed before kept vouches, so it reverts their reads.
+    legacy_check: bool,
+}
+
+impl ChainState {
+    /// `key`'s kept vouches.
+    fn vouches_of(&self, key: Address) -> (bool, Vec<u64>) {
+        self.vouches.get(&key).cloned().unwrap_or((false, vec![1]))
+    }
 }
 
 /// A chain whose latest block's answers a test sets.
@@ -151,6 +176,15 @@ impl AgreedBlock for FakeBlock<'_> {
         }
         answer(&chain, to, &data).map(Bytes::from)
     }
+
+    /// `call`, a revert answering `None`, as a quorum of providers that agree on it votes.
+    async fn call_or_revert(&self, operation: &'static str, to: Address, data: Bytes) -> anyhow::Result<Option<Bytes>> {
+        match self.call(operation, to, data).await {
+            Ok(out) => Ok(Some(out)),
+            Err(e) if format!("{e:#}").contains("reverted") => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
 }
 
 impl FakeChain {
@@ -180,6 +214,8 @@ impl FakeChain {
             struck_epoch: 0,
             checkpoint_epoch: 1,
             struck: BTreeSet::new(),
+            vouches: BTreeMap::new(),
+            legacy_check: false,
         }))
     }
 
@@ -392,9 +428,21 @@ fn answer(chain: &ChainState, to: Address, data: &[u8]) -> anyhow::Result<Vec<u8
         revisionOfCall::abi_encode_returns(&revisionOfReturn { candidate: assignment.candidate, revision })
     } else if to == VAULT && is::<struckEpochCall>(data) {
         struckEpochCall::abi_encode_returns(&chain.struck_epoch)
+    } else if to == SCHEDULE && is::<standbyCheckCall>(data) {
+        standbyCheckCall::abi_encode_returns(&CHECK)
+    } else if to == CHECK && chain.legacy_check {
+        bail!("execution reverted")
     } else if to == crate::checkpoints::store::address(AccountId(VAULT.0.0)) && is::<standbyExcludedCall>(data) {
         let call = standbyExcludedCall::abi_decode(data)?;
         standbyExcludedCall::abi_encode_returns(&chain.struck.contains(&call.vouchedUnder))
+    } else if to == CHECK && is::<excludedCall>(data) {
+        let (root, epochs) = chain.vouches_of(excludedCall::abi_decode(data)?.key);
+        excludedCall::abi_encode_returns(&(!root && epochs.iter().all(|epoch| chain.struck.contains(epoch))))
+    } else if to == CHECK && is::<vouchesOfCall>(data) {
+        let (root, epochs) = chain.vouches_of(vouchesOfCall::abi_decode(data)?.key);
+        vouchesOfCall::abi_encode_returns(&vouchesOfReturn { root, epochs })
+    } else if to == crate::checkpoints::store::address(AccountId(VAULT.0.0)) && is::<epochStruckCall>(data) {
+        epochStruckCall::abi_encode_returns(&chain.struck.contains(&epochStruckCall::abi_decode(data)?.epoch))
     } else if to == crate::checkpoints::store::address(AccountId(VAULT.0.0)) && is::<checkpointEpochAtCall>(data) {
         checkpointEpochAtCall::abi_encode_returns(&chain.checkpoint_epoch)
     } else {

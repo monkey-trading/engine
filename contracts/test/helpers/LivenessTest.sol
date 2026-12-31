@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.36;
 
+import {StdStorage, stdStorage} from "forge-std/Test.sol";
+
 import {LogHeads, hybridHeadDigest} from "../../src/LogHeads.sol";
 import {OperatorSchedule} from "../../src/OperatorSchedule.sol";
 import {PqVerifier} from "../../src/PqVerifier.sol";
@@ -12,11 +14,15 @@ import {ScheduleTest} from "./ScheduleTest.sol";
 /// an `ArbSys` stand-in at 0x64 whose block number the tests move apart from `block.number`, and
 /// helpers that sign `engine.log-head.v2` heads, witness slots and lapse the operator.
 abstract contract LivenessTest is ScheduleTest {
+    using stdStorage for StdStorage;
+
     MockArbSys internal constant ARB = MockArbSys(address(0x64));
     uint64 internal constant INTERVAL = 60;
     uint64 internal constant MISSES = 5;
     /// @dev An ML-DSA-65 half for the tests that keep the vault's accepting verifier, which takes anything.
     bytes internal constant UNCHECKED_PQ = "unchecked ML-DSA-65 half";
+    /// @dev The store's slots `_keepEveryVouch` writes struck flags into.
+    StdStorage private struckSlots;
 
     address internal alice = makeAddr("alice");
     address internal bob = makeAddr("bob");
@@ -163,6 +169,39 @@ abstract contract LivenessTest is ScheduleTest {
         _nextSlot(10, 240);
         _witnessFromNow(MISSES);
         _nextSlot(5, 240);
+    }
+
+    /// @dev Has each of `members`' standby keys hold `KEPT_VOUCHES` vouches, of epochs 100 to 103, with the first three
+    /// struck in the store's own storage. Epoch 103's vouch takes the place of the registration's epoch 1, the lowest, so
+    /// its field comes first and the unstruck epoch 102's last. Each exclusion check therefore reads every field and the
+    /// store's real flags, and no other check of a strike reads these epochs.
+    function _keepEveryVouch(address[] memory members) internal {
+        for (uint64 epoch = 100; epoch <= 103; ++epoch) {
+            vm.mockCall(address(vault), abi.encodeWithSignature("signerEpoch()"), abi.encode(epoch));
+            for (uint256 i = 0; i < members.length; ++i) {
+                (address key,,,,) = schedule.standbyOf(members[i]);
+                if (key == address(0) || schedule.promotable(members[i]) != key) continue;
+                uint64 expiry = uint64(block.timestamp + 1 days);
+                Vouch memory vouch =
+                    _vouch(_signerKey(), members[i], key, registry.candidateOf(members[i]).release, 2, expiry);
+                schedule.standbyCheck().addVouch(members[i], 2, expiry, vouch.signature, vouch.pqSignature);
+            }
+        }
+        vm.clearMockedCalls();
+        for (uint256 i = 0; i < members.length; ++i) {
+            (address key,,,,) = schedule.standbyOf(members[i]);
+            if (key == address(0)) continue;
+            (, uint64[] memory epochs) = schedule.standbyCheck().vouchesOf(key);
+            assertEq(epochs.length, 4, "every key holds four vouches");
+            assertEq(epochs[0], 103, "epoch 103's vouch in epoch 1's place, read first");
+        }
+        uint64[3] memory struck = [uint64(100), 101, 103];
+        for (uint256 i; i < 3; ++i) {
+            struckSlots.target(address(vault.checkpointStore()))
+                .sig("epochStruck(uint64)")
+                .with_key(uint256(struck[i]))
+                .checked_write(true);
+        }
     }
 
     /// @dev The private key of the vault's current signer.
