@@ -13,7 +13,7 @@ use tracing::info;
 
 use crate::vote::copy::{Held, checked, held_at};
 use crate::vote::decide::held;
-use crate::watch::quotes::check::{self, Rebased, Rules, Suspect};
+use crate::watch::quotes::check::{self, Deferred, Rebased, Rules, Suspect};
 use crate::watch::quotes::checker::Checker;
 use crate::watch::quotes::checker::settle::Fate;
 use crate::watch::quotes::checker::suspects::{Quoted, quoted};
@@ -68,15 +68,16 @@ impl Checker {
     /// The fate of `suspect`, its own rule set `rules`, once a check under its class finds it should end as `how`, as
     /// the class the current copy gives its market at its seq allows: ended where the copy gives that class, judged
     /// again under another, and let go as the copy says where it holds no such quote or gives no class. While the class
-    /// cannot be read, the check is kept in its progress (`Progress::ends`), and the suspect goes no further until it
-    /// is decided. No suspect ends on a check under a class the copy no longer gives it.
+    /// cannot be read, the check is kept in its progress with the rule set it was made under (`Progress::ends`), and
+    /// the suspect goes no further until it is decided or the rule set moves, which drops it. No suspect ends on a
+    /// check under a class the copy no longer gives it, or under a rule set no longer current.
     /// Error cases:
     /// - the copy or its mark cannot be read, which keeps the check too
     pub(super) fn decided(&mut self, suspect: &mut Suspect, rules: &Rules, how: String) -> anyhow::Result<Fate> {
         let copied = match self.copied(suspect, false, rules) {
             Ok(copied) => copied,
             Err(e) => {
-                suspect.progress.ends = Some(how);
+                suspect.progress.ends = Some(Deferred { rules: rules.version, how });
                 return Err(e);
             }
         };
@@ -84,7 +85,7 @@ impl Checker {
             Copied::Holds => Fate::End(how),
             Copied::Gone(why) => Fate::End(why),
             Copied::Waits => {
-                suspect.progress.ends = Some(how);
+                suspect.progress.ends = Some(Deferred { rules: rules.version, how });
                 Fate::Keep
             }
             Copied::Reclassed => Fate::Keep,

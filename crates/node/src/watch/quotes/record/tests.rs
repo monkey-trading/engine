@@ -74,6 +74,27 @@ fn a_quiet_book_still_holds_its_mid_in_every_second_read() {
 }
 
 #[test]
+fn the_book_at_a_time_is_the_latest_given_at_or_before_it_whatever_order_the_books_come_in() {
+    // 100 at a second's start and again half a second later, then 101 from 250 ms in, come in behind them: at 800 ms
+    // the book is still the repeated 100.
+    let record = record_of(3_600_000, &[(10_000, "100"), (10_500, "100"), (10_250, "101")]);
+    let seen = record.seen(&key(), Window { from: 10_000, to: 10_900 }, 10_800).unwrap();
+    assert_eq!((seen.lo, seen.hi, seen.at), (mid("100"), mid("101"), Some(mid("100"))));
+    assert_eq!(record.seen(&key(), Window { from: 10_000, to: 10_900 }, 10_300).unwrap().at, Some(mid("101")));
+}
+
+#[test]
+fn a_series_past_its_most_books_lets_its_oldest_go_and_answers_from_their_seconds() {
+    let books: Vec<(Millis, &str)> =
+        (0..=MAX_BOOKS as Millis).map(|n| (n, if n == 0 { "99" } else { "100" })).collect();
+    let record = record_of(3_600_000, &books);
+    let series = &record.series[&key()];
+    assert_eq!((series.books.len(), series.pruned), (MAX_BOOKS, true));
+    let seen = record.seen(&key(), Window { from: 0, to: 999 }, 500).unwrap();
+    assert_eq!((seen.lo, seen.hi, seen.at), (mid("99"), mid("100"), None), "the first second, from its bucket");
+}
+
+#[test]
 fn an_older_window_falls_back_to_the_seconds_wholly_within_it_with_no_book_at_the_quotes_time() {
     // Eleven minutes of books later, the exact books no longer reach back to the window, so its seconds answer.
     let mut books = vec![(10_100, "100"), (10_900, "102"), (11_500, "99"), (13_200, "101")];

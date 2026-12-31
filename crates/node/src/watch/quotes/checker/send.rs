@@ -5,39 +5,27 @@
 //! count, a run of them a poll, sending nothing until the run has reached the vote's count (`Challenged::Searching`).
 //! One that went out is counted, landed or with its landing not known; one the chain mined and reverted, or the
 //! providers or the estimate refused, counts nothing, and its count is let go; one whose broadcast no provider took and
-//! not every provider refused, which one that did not answer may hold all the same, keeps its count. While a
-//! transaction the challenger signed, a challenge or an approval, may still hold its nonce, nothing new goes out
-//! (`nonces`), whatever the reads of the vote show. Every refusal is withdrawn as the poll starts, and only one the
-//! poll reads, the estimate's or the providers' of the challenge or its approval, keeps
-//! `watch_quote_challenge_refused` raised.
+//! not every provider refused, which one that did not answer may hold all the same, keeps its count, and is counted
+//! once its receipt or a search shows it (`held`). While a transaction the challenger signed, a challenge or an
+//! approval, may still hold its nonce, nothing new goes out (`nonces`, `held`), whatever the reads of the vote show.
+//! Every refusal is withdrawn as the poll starts, and only one the poll reads, the estimate's or the providers' of the
+//! challenge, its approval or a kept transaction sent again, keeps `watch_quote_challenge_refused` raised.
 
 use tracing::{info, warn};
 
-use crate::custody::BlockRef;
 use crate::metrics::MarketLabel;
 use crate::vote::chain::VoteChain;
 use crate::watch::quotes::alerts::Refusal;
-use crate::watch::quotes::challenge::{self, Challenged, Opened, Prepared};
+use crate::watch::quotes::challenge::{self, Challenged, Keeper, Opened, Prepared};
 use crate::watch::quotes::check::Suspect;
 use crate::watch::quotes::checker::Checker;
 use crate::watch::quotes::checker::copied::Copied;
 use crate::watch::quotes::checker::settle::{Fate, Round, taken};
 use crate::watch::quotes::checker::suspects::{Quoted, quoted};
+use crate::watch::quotes::judged::CheckpointId;
+use crate::watch::quotes::nonces::Unsaved;
 
 impl Checker {
-    /// Whether a transaction the challenger signed may still hold its nonce at the agreed block `at`, so nothing new
-    /// goes out this poll (`Nonces::hold`); so too while that cannot be read.
-    pub(super) async fn held(&mut self, chain: &impl VoteChain, at: BlockRef) -> bool {
-        let Some(account) = self.challenger.as_ref().map(|account| account.address) else { return false };
-        match self.nonces.hold(chain, at, account, self.clock.now_ms()).await {
-            Ok(held) => held,
-            Err(e) => {
-                warn!("whether the challenger's transactions hold a nonce cannot be read, so it sends nothing: {e:#}");
-                true
-            }
-        }
-    }
-
     /// `suspect`'s challenge step: none while its checkpoint is busy, a transaction the challenger signed may still
     /// hold its nonce, the poll has tried one already or it is not yet paged, and only once the checked copy still
     /// holds it; a challenge prepared is sent after the step (`send`).
@@ -65,7 +53,9 @@ impl Checker {
         };
         let named = suspect.named();
         let ids = (suspect.progress.challenge, suspect.progress.challenges_before);
-        match challenge::challenged(chain, at, self.vote, (posting.epoch, &named), ids).await? {
+        let shown = challenge::challenged(chain, at, self.vote, (posting.epoch, &named), ids).await?;
+        self.count_shown(suspect, shown)?;
+        match shown {
             Challenged::Open(id) => {
                 taken(suspect, (seq, Some(id)), time);
                 round.busy.insert(seq);
@@ -89,7 +79,7 @@ impl Checker {
             // A search that has looked through every id the vote counts finds the challenge sent gone.
             Challenged::No => suspect.progress.challenges_before = None,
         }
-        if self.challenger.is_none() || round.held || std::mem::replace(&mut round.tried, true) {
+        if self.challenger.is_none() || round.nonce_held || std::mem::replace(&mut round.tried, true) {
             return Ok(Fate::Keep);
         }
         match self.copied(suspect, true, &round.rules)? {
@@ -99,11 +89,14 @@ impl Checker {
         }
         let Some(account) = &self.challenger else { return Ok(Fate::Keep) };
         let judged_by = (covered, suspect.rules_version);
-        let from = (self.vote, account, &mut self.nonces);
-        match challenge::prepare(chain, (at, &mut round.sent), from, judged_by, &named).await? {
+        let now_ms = self.clock.now_ms();
+        let mut keeper = Keeper { nonces: &mut self.nonces, quote: quoted(suspect), time, now_ms };
+        match challenge::prepare(chain, (at, &mut round.sent), (self.vote, account, &mut keeper), judged_by, &named)
+            .await?
+        {
             Prepared::Ready { challenges } => {
                 suspect.progress.challenges_before = Some(challenges);
-                round.ready = Some((quoted(suspect), seq));
+                round.ready = Some((quoted(suspect), covered));
             }
             Prepared::Refused { balance, bond } => self.alerts.refused(suspect, Refusal::Funds { balance, bond }),
             Prepared::ApprovalRefused(why) => {
@@ -129,23 +122,26 @@ impl Checker {
         Ok(Fate::Keep)
     }
 
-    /// Sends the challenge prepared at this poll of the suspect of `quote` in the checkpoint at `checkpoint`, once the
-    /// kept file holds the count kept before it.
+    /// Sends the challenge prepared at this poll of the suspect of `quote` in the checkpoint `covered`, once the kept
+    /// file holds the count kept before it.
     /// Error cases:
-    /// - the kept file cannot be written
+    /// - the kept file cannot be written, or the challenge cannot be kept (`nonces::Unsaved`)
     pub(super) async fn send(
         &mut self,
         chain: &impl VoteChain,
         round: &mut Round,
-        (quote, checkpoint): (Quoted, u64),
+        (quote, covered): (Quoted, CheckpointId),
     ) -> anyhow::Result<()> {
         self.save()?;
         let (at, time) = round.observed;
+        let now_ms = self.clock.now_ms();
         let Self { suspects, challenger, vote, metrics, dirty, alerts, nonces, .. } = self;
         let (Some(account), Some(suspect)) = (challenger.as_ref(), suspects.get_mut(&quote)) else { return Ok(()) };
-        let named = suspect.named();
-        let from = (*vote, account, nonces);
-        let opened = challenge::send_challenge(chain, (at, &mut round.sent), from, checkpoint, &named).await;
+        let (named, judged_by, checkpoint) = (suspect.named(), (covered, suspect.rules_version), covered.seq);
+        let mut keeper = Keeper { nonces, quote, time, now_ms };
+        let opened =
+            challenge::send_challenge(chain, (at, &mut round.sent), (*vote, account, &mut keeper), judged_by, &named)
+                .await;
         *dirty = true;
         let (seq, market, source) = (suspect.seq, suspect.market, &suspect.source);
         match opened {
@@ -197,6 +193,7 @@ impl Checker {
                 "the watcher's challenge of the false quote may not have gone out, and is looked for on chain before \
                  it is sent again: {why}"
             ),
+            Err(e) if e.is::<Unsaved>() => return Err(e),
             Err(e) => {
                 suspect.progress.challenges_before = None;
                 warn!(

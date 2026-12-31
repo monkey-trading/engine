@@ -195,7 +195,8 @@ impl VenueFeed {
     /// Re-dates into `buffered`, for `emit` to sequence, each standing book the answer to `ping`
     /// vouches for (see the module), noting its deadline from that ping. A book whose symbol is held
     /// back, whose market has not stayed open since its stamp, or whose kept book no longer tops out
-    /// at its mid is forgotten instead. Nothing is re-dated once the answer itself is past
+    /// at its mid is forgotten instead; a feed that sends every symbol (`Held::send_held`) re-dates
+    /// the first two all the same, as `emit` sends them. Nothing is re-dated once the answer itself is past
     /// `timing.max_delay`. Returns whether any book was.
     pub(super) fn redate_books(
         &mut self,
@@ -218,7 +219,7 @@ impl VenueFeed {
             let market = self.instruments[&symbol].market;
             let why = if !self.sends(&symbol) {
                 Some("its symbol is held back")
-            } else if !self.open_throughout(market, read_ts, now.max(venue_ts)) {
+            } else if !self.send_held && !self.open_throughout(market, read_ts, now.max(venue_ts)) {
                 Some("its market has not stayed open since it")
             } else if !adapter.tops_at(&symbol, quote.mid) {
                 Some("the kept book has no top at its mid")

@@ -31,7 +31,7 @@ use crate::watch::quotes::challenge::{
     QuoteName, allowanceCall, approveCall, balanceOfCall, bondOfCall, challengeCall, decidedCall, hasCheckpointAtCall,
     openChallengeCall, rulesVersionCall, subjectOfCall, usdcCall,
 };
-use crate::watch::quotes::check::{Progress, Suspect};
+use crate::watch::quotes::check::{Deferred, Progress, Suspect};
 use crate::watch::quotes::judged::{CheckpointId, Judged, Judgment};
 use crate::watch::quotes::record::SeriesKey;
 use crate::watch::quotes::state::{Unchecked, Unrecorded};
@@ -42,6 +42,7 @@ mod courses;
 mod fake;
 mod history;
 mod judged;
+mod kept;
 mod restarts;
 
 const VOTE: Address = Address::repeat_byte(0x7e);
@@ -118,7 +119,7 @@ fn checker_clocked(dir: &Path, challenger: bool, sources: Sources, clock: Arc<Te
         clock,
         challenger: challenger.then_some(account),
         kept: KeptFile::in_dir(dir),
-        nonces: Nonces::open(dir).unwrap(),
+        nonces: Nonces::open(dir, (31_337, VAULT)).unwrap(),
     })
     .unwrap()
 }
@@ -161,6 +162,16 @@ async fn poll_at(checker: &mut Checker, fake: &Fake, time: u64, agreed: &[u64]) 
 /// One poll of `checker` over `fake` at `time`, at a new agreed block, the judge having found `judged` since the last,
 /// the checkpoints it found kept in the checker's data directory as the watcher keeps them.
 async fn poll_judged(checker: &mut Checker, fake: &Fake, time: u64, judged: &[((u64, B256), Judgment)]) {
+    poll_result(checker, fake, time, judged).await.unwrap();
+}
+
+/// `poll_judged`, giving what the poll came to.
+async fn poll_result(
+    checker: &mut Checker,
+    fake: &Fake,
+    time: u64,
+    judged: &[((u64, B256), Judgment)],
+) -> anyhow::Result<()> {
     let dir = checker.copy().parent().expect("the data directory").to_path_buf();
     checker.read_listings();
     let mut found = Judged::open(&dir).unwrap();
@@ -168,8 +179,9 @@ async fn poll_judged(checker: &mut Checker, fake: &Fake, time: u64, judged: &[((
         found.note(*posting, *judgment, time);
     }
     fake.mine();
-    checker.poll(fake, (AT, time), &mut found).await.unwrap();
+    checker.poll(fake, (AT, time), &mut found).await?;
     found.save().unwrap();
+    Ok(())
 }
 
 /// The checkpoints the judge found, as `dir` keeps them.

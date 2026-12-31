@@ -366,6 +366,24 @@ fn a_book_a_leading_venue_clock_stamped_inside_a_closure_is_not_redated_into_the
 }
 
 #[test]
+fn a_feed_that_sends_every_symbol_redates_a_book_of_a_market_its_hours_hold_closed_and_of_a_held_symbol() {
+    const AAPL: MarketId = 40;
+    let (mut feed, adapter) = bitstamp_on(AAPL);
+    feed.send_held = true;
+    let read = now_ms();
+    // The market's hours, as the feed's engine holds them, close it from before the book was read.
+    feed.schedules = Arc::new(BTreeMap::from([(AAPL, around_the_clock(Some((read - 1_000, read + 60_000))))]));
+    feed.idle.insert("btcusd".into());
+    let read_at = Instant::now();
+    feed.standing.hold_at("btcusd", quote("100", read), read, read_at, read_at, 0);
+    let mut buffered = BTreeMap::new();
+    let answered = ping(0, read_at + MS * 500, read + 500);
+    assert!(feed.redate_books(answered, &adapter, &mut buffered), "re-dated as the node's feed would not");
+    let redated = buffered.get_mut("btcusd").expect("buffered").take().map(|(quote, _)| quote.ts);
+    assert_eq!(redated, Some(read + 500));
+}
+
+#[test]
 fn an_answer_for_a_held_back_symbol_forgets_its_book() {
     let (mut feed, adapter) = bitstamp();
     let now = now_ms();

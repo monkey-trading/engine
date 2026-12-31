@@ -59,6 +59,9 @@ pub(super) struct Fake {
     pub(super) sent: Mutex<Vec<(Address, u64, Bytes)>>,
     /// The calls the agreed block counts, those sent before the poll.
     pub(super) mined: Mutex<u64>,
+    /// The chain's gas price and priority fee, and the challenger's ether.
+    pub(super) fees: Mutex<(u128, u128)>,
+    pub(super) balance: Mutex<U256>,
 }
 
 impl Default for Fake {
@@ -94,6 +97,8 @@ impl Default for Fake {
             refuses_broadcast: Mutex::new(None),
             sent: Mutex::new(Vec::new()),
             mined: Mutex::new(0),
+            fees: Mutex::new((10, 1)),
+            balance: Mutex::new(U256::from(10).pow(U256::from(18))),
         }
     }
 }
@@ -267,7 +272,7 @@ impl AvailabilityChain for Fake {
     }
 
     async fn fees(&self) -> anyhow::Result<(u128, u128)> {
-        Ok((10, 1))
+        Ok(*self.fees.lock().unwrap())
     }
 
     async fn send(&self, raw: &Bytes) -> anyhow::Result<()> {
@@ -319,7 +324,7 @@ impl VoteChain for Fake {
     }
 
     async fn balance(&self, _: BlockRef, _: Address) -> anyhow::Result<U256> {
-        unreachable!("the quote check reads no ether balance")
+        Ok(*self.balance.lock().unwrap())
     }
 
     async fn committers(&self, _: Address, _: u64, _: (u64, u64, u64)) -> anyhow::Result<Committers> {

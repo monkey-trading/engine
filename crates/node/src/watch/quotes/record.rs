@@ -5,9 +5,11 @@
 //! before the window does not stand in it, since the connection may have dropped since and missed a move; past the
 //! exact books, only the seconds wholly within the window count, and the record names no book at the quote's time. The
 //! feeds send a quiet venue's book again at each answered ping for `MAX_BOOK_SILENCE` (5 s) after it was read
-//! (`feeds::venue::standing`), and the record keeps a repeated mid once in each later second, so the book reaches a
-//! window that starts within that span. A series quiet past it holds no book in a later window, and its quotes there
-//! count unchecked: the venue published nothing there either, so no vote could find them outside.
+//! (`feeds::venue::standing`), and the record keeps every book it is given, a repeated mid included, so the book
+//! reaches a window that starts within that span. A series quiet past it holds no book in a later window, and its
+//! quotes there count unchecked: the venue published nothing there either, so no vote could find them outside. The book
+//! at any time is the latest given at or before it, whatever order the books come in, as two connections can feed one
+//! series (Coinbase's two quote as one source), and one may come in behind a later one.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,6 +20,10 @@ use crate::vote::sources::Window;
 
 /// How far behind a series' newest quote the record keeps each book at its exact time, within the retention.
 const EXACT_MS: Millis = 600_000;
+/// The most books a series keeps at their exact times: past it, the oldest go, and windows they covered fall back to
+/// their seconds. A feed sends each symbol at most one book every 10 ms after a burst of eight, so two connections at
+/// that pace for `EXACT_MS` stay within it, at about 40 bytes a book, or 5 MiB a series at most.
+const MAX_BOOKS: usize = 1 << 17;
 /// A second of venue time.
 const SECOND_MS: Millis = 1_000;
 
@@ -41,9 +47,10 @@ struct Bucket {
 #[derive(Debug, Default)]
 struct Series {
     buckets: BTreeMap<i64, Bucket>,
-    /// Each mid read that differs from the book before it, or is the first read in a later second than that book's,
-    /// by venue time, and the one before the last `EXACT_MS`: so the book at any time from the first is the latest at
-    /// or before it, and a second with no entry is one the connection read nothing in.
+    /// Each mid read, by venue time, for the last `EXACT_MS` and the one before, at most `MAX_BOOKS`: so the book at
+    /// any time from the first is the latest at or before it, however late a book came in, and a second with no entry
+    /// is one the connection read nothing in. A repeated mid is kept too, as a book that comes in later at an earlier
+    /// time would otherwise stand in its place.
     books: BTreeMap<Millis, Fixed>,
     /// Whether books older than the first were let go: until they are, the books hold every one the series read.
     pruned: bool,
@@ -145,13 +152,10 @@ impl Record {
         while series.buckets.first_key_value().is_some_and(|(second, _)| *second < oldest) {
             series.buckets.pop_first();
         }
-        let before = series.books.range(..=ts).next_back();
-        if before.is_none_or(|(at, book)| *book != mid || at.div_euclid(SECOND_MS) != second) {
-            series.books.insert(ts, mid);
-        }
+        series.books.insert(ts, mid);
         let span = EXACT_MS.min(self.retention);
         let cutoff = series.books.keys().next_back().expect("a book was just taken").saturating_sub(span);
-        while series.books.keys().nth(1).is_some_and(|ts| *ts <= cutoff) {
+        while series.books.keys().nth(1).is_some_and(|ts| *ts <= cutoff) || series.books.len() > MAX_BOOKS {
             series.books.pop_first();
             series.pruned = true;
         }
