@@ -159,11 +159,13 @@ impl VaultRpc {
         Ok((price.to(), priority))
     }
 
-    /// Sends the signed transaction `raw`. Returns the hash that the endpoint gives for it, or the reason with which
-    /// the endpoint rejected it. An error answer that says nothing of the transaction, such as a rate limit's, is not
-    /// a rejection (`about_the_transaction`).
+    /// Sends the signed transaction `raw`. Returns the hash that the endpoint gives for it, or the definite answer
+    /// with which the endpoint did not take it. That answer either rejects the transaction or says that the endpoint
+    /// holds it already (`about_the_transaction`).
     /// Error cases:
-    /// - The request fails in a way other than the endpoint's rejection, or it times out.
+    /// - The request fails, or it times out.
+    /// - The endpoint gives any other error answer, such as a timeout's, a gateway's or a rate limit's. Such an answer
+    ///   is ambiguous, because the endpoint may hold the transaction all the same.
     pub(crate) async fn send_raw(&self, raw: &Bytes) -> anyhow::Result<Result<B256, String>> {
         self.deadline("eth_sendRawTransaction", async {
             match self.client.request::<_, B256>("eth_sendRawTransaction", (raw,)).await {
@@ -211,24 +213,52 @@ impl VaultRpc {
     }
 }
 
-/// The JSON-RPC error codes of an answer that says only that the endpoint could not take the request. They are:
-///
-/// - a resource that the endpoint lacks, -32002;
-/// - a method that it does not serve, -32004 and -32601;
-/// - a limit passed, -32005;
-/// - its own failure, -32603.
-const SAYS_NOTHING: [i64; 5] = [-32002, -32004, -32005, -32601, -32603];
-/// The words of an answer that tell only that the endpoint is limited, overloaded or out of its allowance.
-const LIMITED: [&str; 7] =
-    ["rate limit", "too many requests", "limit exceeded", "request limit", "capacity", "quota", "throttl"];
+/// The words of an answer that rejects the transaction itself. An endpoint that answers so does not hold the
+/// transaction. Each entry is lowercase, and matches anywhere in the answer's message.
+const REJECTED: [&str; 14] = [
+    "nonce too low",
+    "nonce too high",
+    "insufficient funds",
+    "invalid signature",
+    "invalid sender",
+    "gas too low",
+    "exceeds block gas limit",
+    "transaction underpriced",
+    "less than block base fee",
+    "exceeds the configured cap",
+    "invalid chain id",
+    "oversized data",
+    "transaction type not supported",
+    "max priority fee per gas higher than max fee per gas",
+];
+/// EIP-1474's JSON-RPC error code for a rejected transaction.
+const TRANSACTION_REJECTED: i64 = -32003;
+/// The words of an answer that says the endpoint holds the transaction already. An endpoint that is sent a transaction
+/// again answers so.
+const HELD: [&str; 3] = ["already known", "known transaction", "alreadyknown"];
 
-/// Returns whether an endpoint's error answer to a transaction's broadcast says something of the transaction, as a
-/// rejection of it does. The answer has the code `code` and the message `message`. An answer that tells only that the
-/// endpoint could not take the request, by its code or its words (`SAYS_NOTHING`, `LIMITED`), tells no more than no
-/// answer. The endpoint may hold the transaction all the same.
+/// Returns whether an endpoint's error answer to a transaction's broadcast says something definite of the
+/// transaction. The answer has the code `code` and the message `message`.
+///
+/// An answer is definite when it rejects the transaction itself, by its words (`REJECTED`) or by its code
+/// (`TRANSACTION_REJECTED`). An answer that says the endpoint holds the transaction already (`HELD`) is definite too.
+///
+/// Every other error answer is ambiguous, such as a timeout's, a gateway's or a rate limit's. The endpoint may hold the
+/// transaction all the same, so the caller keeps the transaction and sends it again. An answer that names a replacement
+/// is ambiguous as well, because another transaction holds the nonce in the endpoint's pool.
 fn about_the_transaction(code: i64, message: &str) -> bool {
     let message = message.to_ascii_lowercase();
-    !SAYS_NOTHING.contains(&code) && !LIMITED.iter().any(|words| message.contains(words))
+    if message.contains("replacement") {
+        return false;
+    }
+    held_already(&message) || code == TRANSACTION_REJECTED || REJECTED.iter().any(|words| message.contains(words))
+}
+
+/// Returns whether `reason`, an endpoint's answer to a transaction's broadcast, says that the endpoint holds the
+/// transaction already (`HELD`).
+pub(crate) fn held_already(reason: &str) -> bool {
+    let reason = reason.to_ascii_lowercase();
+    HELD.iter().any(|known| reason.contains(known))
 }
 
 #[cfg(test)]
@@ -236,14 +266,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_error_answer_that_says_nothing_of_the_transaction_is_no_refusal_of_it() {
+    fn only_an_answer_that_rejects_or_holds_the_transaction_is_definite() {
         assert!(about_the_transaction(-32000, "nonce too low: next nonce 4, tx nonce 3"));
         assert!(about_the_transaction(-32000, "insufficient funds for gas * price + value"));
-        assert!(about_the_transaction(-32003, "transaction rejected"));
-        assert!(!about_the_transaction(-32005, "limit exceeded"), "a rate limit, by its code");
+        assert!(about_the_transaction(-32000, "invalid sender"));
+        assert!(about_the_transaction(-32000, "max fee per gas less than block base fee"));
+        assert!(about_the_transaction(-32003, "transaction rejected"), "EIP-1474's code");
+        assert!(about_the_transaction(-32000, "already known"), "the endpoint holds it");
+        assert!(!about_the_transaction(-32005, "limit exceeded"), "a rate limit");
         assert!(!about_the_transaction(-32603, "internal error"), "the endpoint's own failure");
         assert!(!about_the_transaction(-32000, "Your app has exceeded its compute units per second capacity"));
-        assert!(!about_the_transaction(429, "Too Many Requests"), "a rate limit, by its words");
+        assert!(!about_the_transaction(429, "Too Many Requests"));
+        assert!(!about_the_transaction(-32000, "request timed out"), "a timeout that may have forwarded it");
+        assert!(!about_the_transaction(-32000, "504 Gateway Timeout"), "a gateway's timeout");
+        assert!(!about_the_transaction(-32000, "something went wrong"), "an answer that it does not recognise");
+        assert!(!about_the_transaction(-32000, "replacement transaction underpriced"), "another holds the nonce");
+    }
+
+    #[test]
+    fn an_answer_saying_the_endpoint_holds_the_transaction_already_is_recognised() {
+        assert!(held_already("already known"));
+        assert!(held_already("ALREADY_EXISTS: AlreadyKnown"));
+        assert!(held_already("known transaction: 0xab"));
+        assert!(!held_already("nonce too low: next nonce 4, tx nonce 3"));
+        assert!(!held_already("insufficient funds for gas * price + value"));
     }
 
     #[test]

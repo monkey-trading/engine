@@ -17,7 +17,7 @@ use tracing::debug;
 
 use crate::custody::evm::{BlockRef, VaultReader};
 use crate::custody::rpc::VaultRpc;
-use crate::custody::rpc::transactions::Receipt;
+use crate::custody::rpc::transactions::{Receipt, held_already};
 use crate::custody::watch_reader::WatchReader;
 use crate::watch::availability::chain::BroadcastRefused;
 
@@ -218,9 +218,10 @@ impl WatchReader<VaultRpc> {
 /// Returns what the providers' `answers` to a transaction's broadcast come to. The transaction is taken once one
 /// provider took it or already holds it.
 /// Error cases:
-/// - Every provider answered with a rejection. The error is `BroadcastRefused`, naming each rejection.
-/// - No provider took the transaction, and some provider did not answer. Such a provider may hold the transaction, so
-///   the error is not `BroadcastRefused`. It names the rejections and the providers that did not answer.
+/// - Every provider answered with a definite rejection. The error is `BroadcastRefused`, naming each rejection.
+/// - No provider took the transaction, and some provider did not answer or gave an ambiguous answer, such as a
+///   timeout's. Such a provider may hold the transaction, so the error is not `BroadcastRefused`. It names the
+///   rejections and the providers that did not answer definitely.
 fn broadcast(answers: Vec<Result<Result<B256, String>, String>>) -> anyhow::Result<()> {
     let (mut refusals, mut failures) = (Vec::new(), Vec::new());
     for answer in answers {
@@ -235,13 +236,6 @@ fn broadcast(answers: Vec<Result<Result<B256, String>, String>>) -> anyhow::Resu
         return Err(anyhow::Error::new(BroadcastRefused(refusals.join("; "))));
     }
     bail!("no provider took the transaction's broadcast, refused by {refusals:?} and unanswered by {failures:?}")
-}
-
-/// Returns whether `reason`, a provider's rejection of a transaction, says that the provider already holds the
-/// transaction. A provider that is sent the transaction again says so.
-fn held_already(reason: &str) -> bool {
-    let reason = reason.to_ascii_lowercase();
-    ["already known", "known transaction", "alreadyknown"].iter().any(|known| reason.contains(known))
 }
 
 /// The value more than half of `providers` answered, of the `values` those that answered gave.
@@ -405,14 +399,5 @@ mod tests {
         assert!(!broadcast(vec![down(), down()]).unwrap_err().is::<BroadcastRefused>());
         assert!(broadcast(vec![refused(), down(), Ok(Ok(B256::ZERO))]).is_ok(), "one took it");
         assert!(broadcast(vec![Ok(Err("already known".to_owned())), down()]).is_ok(), "one holds it");
-    }
-
-    #[test]
-    fn a_refusal_saying_the_provider_holds_the_transaction_already_counts_as_taken() {
-        assert!(held_already("already known"));
-        assert!(held_already("ALREADY_EXISTS: AlreadyKnown"));
-        assert!(held_already("known transaction: 0xab"));
-        assert!(!held_already("nonce too low: next nonce 4, tx nonce 3"));
-        assert!(!held_already("insufficient funds for gas * price + value"));
     }
 }

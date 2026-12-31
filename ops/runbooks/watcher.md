@@ -871,6 +871,11 @@ The second check makes a false challenge less likely, but it cannot make a chall
 - When the gas price has passed a waiting transaction's fee cap, the watcher signs it again at its
   nonce with higher fees, while the challenger's balance pays for them. The call is unchanged, so a
   challenge still names the same rule set and bond.
+- The watcher lets a transaction go only when every provider rejects it. An answer counts as a
+  rejection only when it names the transaction's fault, such as a nonce that is too low, funds that
+  are too low or an invalid signature. Any other error answer, such as a timeout or a gateway's
+  error, may come from a provider that took the transaction. The watcher then keeps the transaction
+  and sends it again.
 - While every provider rejects a waiting challenge, `watch_quote_challenge_refused` stands with
   their reasons, until the chain shows the quote challenged. The watcher logs each rejection of any
   other waiting transaction. Once a transaction has held back the challenges for ten minutes, the
