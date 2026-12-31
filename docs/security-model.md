@@ -3774,9 +3774,15 @@ first moves. The time each move takes to compute comes on top.
 
 Each side stores the engine's state at each checkpoint it passes, as it follows its own copy of the
 log. A replay starts from the newest state stored before the place it needs. A move therefore
-replays at most the instructions between two checkpoints. A round also stores the state at the start
-of its range, and a spare state at each of its points that stands at least 4,096 instructions before
-the next. The game's next round starts at one of those points, so it replays only its own range.
+replays at most the instructions between two checkpoint entries.
+
+A round also stores the state at the start of its range, and a spare state at each of its points
+that stands at least 4,096 instructions before the next. The game's next round starts at one of
+those points, so it replays only its own range.
+
+A rebuilt link is not a checkpoint entry, so a move in a game over a link replays from the entry its
+run of links extends. That can be several interval caps back, and #2561 tracks storing a state at
+each link.
 
 Games of one checkpoint that ask for the same claims compute them once. Games that narrow to one
 instruction replay to it once. Every later round inside that instruction starts from the state

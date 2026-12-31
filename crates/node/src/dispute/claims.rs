@@ -153,10 +153,12 @@ impl LogClaims {
     }
 
     /// Returns the claims after each of `positions` commands, in ascending order, each with the inputs digest after the
-    /// commands and the input counters behind it. It replays once, with no stored states, as a watcher's replay to a
-    /// rebuilt link's seq does.
+    /// commands and the input counters behind it. The replay starts from the newest stored state or daily snapshot this
+    /// log has, or from the first command when it has neither. Its callers build the log with `LogClaims::new`, so
+    /// their replays start from the first command. The function stores no state.
     /// Error cases:
-    /// - as `command_claims`
+    /// - as `command_claims`, but a base whose next command does not apply fails the call, with no retry from an older
+    ///   one
     pub(crate) fn command_states(
         &self,
         positions: &[u64],

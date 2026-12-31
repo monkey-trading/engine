@@ -1515,7 +1515,8 @@ alert resolves at the first poll after the account is funded.
 ### `replay_states_stalled`
 
 Warning. Before each dispute poll, at most every five seconds, the watcher reads its copy from where
-it last read, and stores the engine's state at each checkpoint. Its moves replay from those states.
+it last read. It stores the engine's state at each checkpoint entry, but not at a rebuilt link. Its
+moves replay from those states.
 Ten reads in a row failed. The message names the reason, such as a segment of the copy that cannot
 be read, or a missing instruction.
 
