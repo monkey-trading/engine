@@ -6677,9 +6677,10 @@ Every member's trading server watches the current set, and raises the alert
 `standby_keys_single_epoch` while no promotable key in that set rests on more than the current
 epoch. A root vouch counts, and so does another epoch that no strike has marked.
 
-The count leaves out the member that the turn took its keys from. It also leaves out each member
-that held an assignment of the current turn or the one before it. A promotion past a strike may pass
-over any of them.
+The count takes only the keys that a promotion past a strike of the current epoch could install. It
+leaves out each member that held an assignment of the current turn, or that held the turn's keys.
+It also leaves out the member that the promotion treats as holding the struck epoch's key. And it
+leaves out each member that the registry does not list under the admin key that its set adopted.
 
 When every member's standby key rests only on a struck epoch, no member is promotable. In that case,
 withdrawals stay paused until the timelock's `setSigner` installs the next enclave, after the

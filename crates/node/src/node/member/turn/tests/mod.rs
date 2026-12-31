@@ -54,6 +54,7 @@ mod rollback;
 mod snapshot;
 mod stop;
 mod take;
+mod upkeep;
 mod warm;
 
 // ── Helpers ──
