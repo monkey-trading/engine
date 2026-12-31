@@ -38,6 +38,10 @@ of the log that is published on chain. With the key of a second account, the wat
 a range that the operator has not served. The trading server must then publish that range on chain
 before a deadline, or the checkpoint is struck. A challenge posts a bond in USDC.
 
+With the key of another account, the watcher also answers challenges. A third of the way to a
+challenge's deadline, the watcher publishes the range from its own copy of the log if the trading
+server has not.
+
 The watcher does not publish a status that others can read.
 
 A replay dispute challenges a checkpoint whose state root the log does not produce. The challenger
@@ -81,6 +85,9 @@ machine, as [Proving a replay dispute's step](proving.md) describes.
   for that maximum and with ETH for gas. A challenge is lost when the trading server publishes the
   range in time, and its bond then pays the publisher and the operator. A challenge that the
   trading server does not answer in time gets its bond back, with the operator's self-bond.
+- **Gas, for a watcher that answers challenges.** Publishing a range of 1 MiB takes about 21
+  million gas. Fund the account with about 0.05 ETH. The watcher pays its own gas when another
+  publisher finishes the range first.
 - **A machine for replay disputes.** A replay dispute's proof needs a machine with more than 37.4
   GiB of memory. The cost of a proof on cloud machines has not been measured.
 
@@ -170,11 +177,12 @@ test -s watcher.key && rm watcher.json
 The fourth command prints the account's address, which you fund with ETH on the deployment's
 chain. The commands need `cast` from Foundry 1.8 or later. If `watcher.key` is empty, the commands
 keep `watcher.json`, and you copy the key from it by hand. For a watcher that challenges, create a
-second account the same way, with `challenger.key` in place of `watcher.key`.
+second account the same way, with `challenger.key` in place of `watcher.key`. For a watcher that
+answers challenges, create another account with `responder.key`.
 
 **Never use an operator's key or a trading server's key here.** The watcher does not start with a
 proving key that the vault records as a signing key, or that the operator registry names as an
-operator's admin key. It checks the challenging key only against the proving key.
+operator's admin key. It checks the challenging and answering keys only against its other keys.
 
 Write `watcher.toml` in the same directory:
 
@@ -200,9 +208,11 @@ key_file = "watcher.key"
   `recipient = "<address>"` in `[prove]` sends rewards to another address, such as a wallet whose
   key is not on the watcher's host. Rewards otherwise go to the account itself.
 - `[challenge]`, with `key_file = "challenger.key"`, makes the watcher challenge a range that the
-  operator has not served, from the second account. The watcher does not start when the two
-  sections name the same account. With neither `[prove]` nor `[challenge]`, the watcher only posts
-  alerts.
+  operator has not served, from the second account.
+- `[respond]`, with `key_file = "responder.key"`, makes the watcher publish a challenged range that
+  the trading server has not published, from the account that answers.
+- The watcher does not start when two of these sections name the same account. With none of
+  `[prove]`, `[challenge]` and `[respond]`, the watcher only posts alerts.
 
 These optional settings change the defaults:
 
@@ -230,7 +240,7 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/watch" \
 ```
 
 The check reads nothing from the network. It prints the chain and vault, the operators the watcher
-follows, the contracts it checks, and the accounts it proves and challenges from. It exits with an
+follows, the contracts it checks, and the accounts it proves, challenges and answers from. It exits with an
 error that names the problem when the config is wrong.
 
 This command starts the watcher, and restarts it when it stops or the host restarts:
