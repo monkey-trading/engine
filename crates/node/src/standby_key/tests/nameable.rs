@@ -54,8 +54,12 @@ fn answered(chain: &ChainState, to: Address, data: &[u8]) -> anyhow::Result<Opti
         Members::setOfCall::abi_encode_returns(&Members::setOfReturn { epoch: 0, effectiveAt: 0, candidates, weights })
     } else if to == SCHEDULE && is::<Members::memberOfCall>(data) {
         let index = usize::try_from(Members::memberOfCall::abi_decode(data)?.index)?;
-        let (candidate, adminKey) = set.members.get(index).copied().unwrap_or_default();
-        Members::memberOfCall::abi_encode_returns(&Members::SetMember { candidate, adminKey, cumulative: U256::ZERO })
+        let (candidate, admin_key) = set.members.get(index).copied().unwrap_or_default();
+        Members::memberOfCall::abi_encode_returns(&Members::SetMember {
+            candidate,
+            adminKey: admin_key,
+            cumulative: U256::ZERO,
+        })
     } else if to == SCHEDULE && is::<Members::heldTurnCall>(data) {
         Members::heldTurnCall::abi_encode_returns(
             &set.assigned.contains(&Members::heldTurnCall::abi_decode(data)?.candidate),
@@ -121,9 +125,12 @@ async fn the_count_takes_only_the_keys_a_struck_promotion_could_install() {
         chain.promotable.remove(&keyless);
     });
     assert_eq!(count(&chain).await, Some(Nameable { epoch: 2, keys: 1, beyond: 1 }), "epoch 1 is not struck");
+    let key = chain.0.lock().unwrap().promotable[&nameable];
+    chain.set(|chain| _ = chain.vouches.insert(key, (false, vec![2])));
+    assert_eq!(count(&chain).await, Some(Nameable { epoch: 2, keys: 1, beyond: 0 }), "the current epoch alone");
+    chain.set(|chain| _ = chain.vouches.remove(&key));
     chain.set(|chain| _ = chain.struck.insert(1));
     assert_eq!(count(&chain).await, Some(Nameable { epoch: 2, keys: 1, beyond: 0 }), "epoch 1 is struck");
-    let key = chain.0.lock().unwrap().promotable[&nameable];
     chain.set(|chain| _ = chain.vouches.insert(key, (false, vec![1, 2, 3])));
     assert_eq!(count(&chain).await, Some(Nameable { epoch: 2, keys: 1, beyond: 1 }), "epoch 3 is not struck");
     chain.set(|chain| _ = chain.vouches.insert(key, (true, vec![2])));

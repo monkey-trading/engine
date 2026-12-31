@@ -54,15 +54,15 @@ pub(crate) struct Nameable {
     pub beyond: usize,
 }
 
-/// Counts at `block` the promotable standby keys of the current set that a promotion past a strike of the current
-/// signer epoch could install, and those of them that rest on more than the epoch. The count leaves out the members
-/// that such a promotion passes over:
-/// - each member that held an assignment of the current turn, or the turn's keys;
-/// - the member that the epoch's key holder would be once the epoch is struck (`LogHeads.struckHolder`);
+/// Returns the count at `block` of the keys that a promotion past a strike could install (`Nameable`). These are the
+/// promotable standby keys of the current set, with the current signer epoch read as struck. The count leaves out
+/// the members that such a promotion passes over:
+/// - each member that held an assignment of the current turn, or that held the turn's keys;
+/// - the member that the promotion treats as holding the struck epoch's key (`LogHeads.struckHolder`);
 /// - each member that the registry does not list under the admin key that its set adopted.
 ///
-/// A log heads contract with no `struckHolder` leaves out the member that its `keyHolder` names. `None` before a turn
-/// is drawn, and when the check has no `vouchesOf`. Members are read `KEY_READS` at a time.
+/// Against a log heads contract with no `struckHolder`, it leaves out the member that `keyHolder` names. It returns
+/// `None` before a turn is drawn, and when the check has no `vouchesOf`. It reads members `KEY_READS` at a time.
 /// Error cases:
 /// - a read fails, or its return does not decode
 pub(crate) async fn nameable_keys(
@@ -105,9 +105,9 @@ pub(crate) async fn nameable_keys(
     Ok(Some(Nameable { epoch, keys: keys.len(), beyond: read.into_iter().filter(|rests| *rests).count() }))
 }
 
-/// The candidate that the current signer epoch's key holder would be once a strike marked the epoch
-/// (`LogHeads.struckHolder`), read from the schedule's log heads contract at `block`. A contract with no
-/// `struckHolder` gives its `keyHolder`.
+/// Returns the candidate that a promotion past a strike of the current signer epoch treats as holding that epoch's
+/// key (`LogHeads.struckHolder`). It reads the schedule's log heads contract at `block`. Against a contract with no
+/// `struckHolder`, it returns the contract's `keyHolder`.
 /// Error cases:
 /// - a read fails for another reason, or its return does not decode
 async fn struck_holder(block: &impl AgreedBlock, domain: &StandbyDomain) -> anyhow::Result<Address> {

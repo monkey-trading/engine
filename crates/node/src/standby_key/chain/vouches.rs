@@ -14,7 +14,8 @@ use crate::standby_key::vouch::StandbyRegistration;
 
 /// The most keys whose vouches are read at the same time when the set's keys are read. It is eight, the same as the
 /// number of members read at the same time (`MEMBER_READS`). A set at the member limit then reads in about thirteen
-/// rounds.
+/// rounds. The count of the keys that a struck promotion could install (`nameable_keys`) reads its members eight at a
+/// time too.
 pub(super) const KEY_READS: usize = 8;
 
 // As the schedule and its check declare them once the check stores each key's vouches. An older schedule deployed a

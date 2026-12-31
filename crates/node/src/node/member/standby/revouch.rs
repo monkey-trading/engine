@@ -9,6 +9,7 @@
 use std::time::{Duration, Instant};
 
 use alloy::primitives::Address;
+use anyhow::Context;
 use engine_core::types::Millis;
 use futures_util::future::BoxFuture;
 use tracing::{info, warn};
@@ -37,10 +38,13 @@ const WATCH_DEADLINE: Duration = Duration::from_secs(30);
 /// vouched for. It is three minutes, which is longer than a read and an attempt take together. Neither then delays
 /// the member's take of the turn.
 const QUIET_BEFORE_TURN: Duration = Duration::from_secs(3 * 60);
+/// The longest that an attempt may spend quoting the key and asking the operator for its vouch. It is fifteen
+/// seconds, one stint. A skip that names the member while an attempt runs waits for it, so the ask is bounded.
+const ASK_DEADLINE: Duration = Duration::from_secs(15);
 
-/// Returns whether a member that follows may read the set's keys and try to have its key vouched for at `reached`,
-/// trusted time's lower bound, with its own next turn's boundary at `own_next`. It may unless that boundary is less
-/// than `QUIET_BEFORE_TURN` away.
+/// Returns whether a member that follows may read the set's keys and try to have its key vouched for. `reached` is
+/// trusted time's lower bound, and `own_next` is the boundary of the member's own next turn. The member may unless
+/// that boundary is less than `QUIET_BEFORE_TURN` away.
 pub(in crate::node::member) fn upkeep_allowed(own_next: Option<Millis>, reached: Millis) -> bool {
     let quiet = Millis::try_from(QUIET_BEFORE_TURN.as_millis()).unwrap_or(Millis::MAX);
     own_next.is_none_or(|next| next.saturating_sub(reached) >= quiet)
@@ -160,9 +164,11 @@ impl SingleEpoch {
 impl Standby {
     /// Reads the set's keys for `standby_keys_single_epoch` (`watch_single_epoch`). Then, while the last registration
     /// pass found the key promotable, has the key vouched for under the current signer epoch (`revouch`), asking
-    /// `operator`. Quotes the request at `reached`, trusted time's lower bound. The member loop calls it only on a pass
-    /// that follows, outside the quiet span before the member's own turn (`upkeep_allowed`), so it never delays the
-    /// take of a turn.
+    /// `operator`. Quotes the request at `reached`, trusted time's lower bound.
+    ///
+    /// The member loop calls it only on a pass that follows, outside the quiet span before the member's own turn
+    /// (`upkeep_allowed`). A take never waits for it, but a skip that names the member during it does. That wait is at
+    /// most `WATCH_DEADLINE` for the read, `ASK_DEADLINE` for the ask and the time a send takes.
     pub(in crate::node::member) async fn upkeep(
         &mut self,
         quoting: &Quoting<'_>,
@@ -215,13 +221,23 @@ impl Standby {
             Attempt::Ask(due, sending) => (due, sending),
         };
         self.revouching.attempted(due.epoch, now);
-        let asked = request(quoting, attestor, &self.keys, &self.domain, self.candidate, reached).await;
-        let request = match asked {
-            Ok(request) => request,
-            Err(e) => return warn!("quoting the standby key for a vouch failed: {e:#}"),
+        let ask = async {
+            let asked = request(quoting, attestor, &self.keys, &self.domain, self.candidate, reached).await;
+            let request = asked.context("quoting the standby key for a vouch")?;
+            anyhow::Ok(self.vouched_by_operator(&request, operator).await)
         };
-        let Some(registration) = self.vouched_by_operator(&request, operator).await else {
-            return warn!(epoch = due.epoch, "the operator did not vouch for the standby key: asking again later");
+        let registration = match tokio::time::timeout(ASK_DEADLINE, ask).await {
+            Ok(Ok(Some(registration))) => registration,
+            Ok(Ok(None)) => {
+                return warn!(epoch = due.epoch, "the operator did not vouch for the standby key: asking again later");
+            }
+            Ok(Err(e)) => return warn!("{e:#}"),
+            Err(_) => {
+                return warn!(
+                    epoch = due.epoch,
+                    "asking for the standby key's vouch took longer than {ASK_DEADLINE:?}"
+                );
+            }
         };
         if !signers_vouch(&due, Address::from(registration.voucher.address.0)) {
             let voucher = registration.voucher.address;
@@ -239,12 +255,12 @@ impl Standby {
         }
     }
 
-    /// Reads, every `WATCH_EVERY`, how many standby keys of the current set that a promotion past a strike of the
-    /// current signer epoch could install rest on more than that epoch, for `standby_keys_single_epoch`
-    /// (`nameable_keys`). The members and their vouches are read at one block. Nothing is noted before a turn is
-    /// drawn, or when the check has no `vouchesOf`. A read that fails or passes `WATCH_DEADLINE` leaves the episode as
-    /// it was.
-    async fn watch_single_epoch(&mut self) {
+    /// Reads the current set's standby keys for `standby_keys_single_epoch`, every `WATCH_EVERY`. It counts the keys
+    /// that a promotion past a strike of the current signer epoch could install, and those of them that rest on more
+    /// than that epoch (`nameable_keys`). The members and their vouches are read at one block. Nothing is noted before
+    /// a turn is drawn, or when the check has no `vouchesOf`. A read that fails or passes `WATCH_DEADLINE` leaves the
+    /// episode as it was.
+    pub(super) async fn watch_single_epoch(&mut self) {
         let now = Instant::now();
         if !self.single_epoch.due(now) {
             return;

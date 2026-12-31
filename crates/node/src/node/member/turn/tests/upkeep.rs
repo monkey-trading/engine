@@ -21,10 +21,11 @@ fn taken() -> ScheduledTurn {
     }
 }
 
-/// A pass that takes a turn, as a retried take or a skip's take does, never runs the upkeep, and nor does one that
-/// holds. A pass that follows runs it unless its own turn's boundary is less than three minutes away.
+/// The member loop's predicate (`Holding::upkeep`) allows no upkeep on a pass that takes a turn, as a retried take or
+/// a skip's take does, nor on one that holds. It allows one on a pass that follows unless its own turn's boundary is
+/// less than three minutes away.
 #[test]
-fn only_a_following_pass_outside_the_quiet_span_runs_the_upkeep() {
+fn the_predicate_allows_the_upkeep_only_on_a_following_pass_outside_the_quiet_span() {
     assert!(!Holding::Take(taken()).upkeep(REACHED), "a take");
     assert!(!Holding::Hold.upkeep(REACHED), "a hold");
     assert!(Holding::Follow(None, None).upkeep(REACHED), "no own turn drawn");

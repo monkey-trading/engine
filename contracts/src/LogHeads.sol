@@ -388,7 +388,8 @@ contract LogHeads {
         return _keyHolder(true);
     }
 
-    /// @dev `keyHolder`. When `assumeStruck` is true, it reads the vault's signer epoch as one that a strike marked.
+    /// @dev Returns what `keyHolder` returns. When `assumeStruck` is true, it reads the vault's signer epoch as one
+    /// that a strike marked, as `struckHolder` needs.
     function _keyHolder(bool assumeStruck) private view returns (address holder, uint64 epoch) {
         OperatorRegistry registry = vault.registry();
         OperatorSchedule schedule = registry.schedule();
@@ -436,7 +437,8 @@ contract LogHeads {
 
     /// @dev Whether a head latched turn `turn`'s assignment at `position` under an epoch no strike marked: a struck
     /// epoch's heads may be another history's, so they name no key holder. A latch under epoch `assumed` counts as
-    /// struck too. `assumed` is zero when no epoch is read as struck.
+    /// struck too. `assumed` is zero when no epoch is read as struck. The vault's signer epochs start at 1, so no
+    /// latch records epoch zero.
     function _latched(CheckpointStore store, uint64 turn, uint16 position, uint64 assumed) private view returns (bool) {
         Latch storage latch = latches[turn][position];
         return latch.at != 0 && latch.signerEpoch != assumed && !store.epochStruck(latch.signerEpoch);

@@ -144,6 +144,9 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
         }
         if served && let Ok(reached) = reached {
             open.register(&Quoting::from(&self.cfg.tee), self.attestor.as_ref(), reached, operator).await;
+        } else {
+            // A pass that does not register reads nothing on which a re-vouch could rest.
+            open.listed = false;
         }
         Ok(Kept::Follow)
     }

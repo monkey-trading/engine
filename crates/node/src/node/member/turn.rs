@@ -92,7 +92,7 @@ impl Holding {
 
     /// Returns whether the pass may read the set's keys and try a re-vouch at `reached` (`Standby::upkeep`). Only a
     /// pass that follows may, outside the quiet span before the member's own turn (`upkeep_allowed`). A pass that
-    /// takes a turn, a skip's included, or holds never does, so neither delays the take.
+    /// holds never does. Nor does a pass that takes a turn, including a turn that a skip gave the member.
     fn upkeep(&self, reached: Millis) -> bool {
         match self {
             Self::Follow(_, own_next) => crate::node::member::standby::upkeep_allowed(*own_next, reached),

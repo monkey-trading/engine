@@ -1138,8 +1138,9 @@ contract OperatorScheduleTest is ScheduleTest {
     function _cool() internal {
         vm.cool(address(registry));
         vm.cool(address(staking));
+        address check = address(schedule.standbyCheck());
         vm.cool(address(schedule));
-        vm.cool(address(schedule.standbyCheck()));
+        vm.cool(check);
         vm.cool(address(receiver));
         vm.cool(address(vault));
     }

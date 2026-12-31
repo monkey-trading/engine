@@ -624,7 +624,7 @@ contract FaultProofStrikeTest is StrikeTest {
         (address holder,) = logHeads.keyHolder();
         assertEq(holder, carol, "carol's fresh head names her");
         (address predicted, uint64 epoch) = logHeads.struckHolder();
-        assertEq(predicted, promoted, "a strike would name the promoted member");
+        assertEq(predicted, promoted, "a strike would leave the promoted member as the key holder");
         assertEq(epoch, 2);
         CheckpointStore.Checkpoint memory c = _checkpoint(head.seq, "root");
         c.prefix = keccak256("another prefix");
