@@ -3679,6 +3679,8 @@ the round, and from 93 to 212 seconds more for their openings. Each is far insid
 Each measured group was one, four or sixteen games of one checkpoint, each opening a different
 instruction. A move's opening first checks its starting state against the agreed claim, which builds
 a state tree, and then builds the tree of its copy for its claims. The bench's opening does both.
+With every opening inside one instruction, the openings of sixteen games took from 81 to 199 seconds,
+so the openings do not share their work.
 
 The peak resident memory of the bench process, sampled while each group ran, was 8.0 GiB for one
 game, 12.8 GiB for four and 29.7 GiB for sixteen. An opening's engine is held while it waits for its
