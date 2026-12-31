@@ -71,6 +71,7 @@ pub(super) async fn load(setup: Option<&Setup>, dir: &Path, start: Option<Start>
             CheckpointParent::default()
         }
     };
+    let candidates = crate::checkpoints::history::last_at_each(candidates);
     let (chain, at, domain) = (&setup.poster.chain, &setup.observation, setup.poster.domain);
     let prior = start.as_ref().map(|(_, _, prior)| prior.clone()).unwrap_or_default();
     accepted_history(chain, at, domain, (setup.parent, from, &prior), &candidates, (epochs, earlier)).await

@@ -345,14 +345,12 @@ impl Prover {
 
     /// What the copy holds at `seq`, read from its segments once the copy has reached it, and kept once the copy has
     /// read past it, when a checkpoint entry at the seq can no longer arrive; nothing before; none while it cannot be
-    /// read. A rebuilt link at the seq arrives later, after the commands since its seq: once the replica has read one,
-    /// a kept read that holds no checkpoint is read again.
+    /// read. A rebuilt link at the seq arrives later, after the commands since its seq, beside an entry there or not.
+    /// Once the replica has read one, a read kept from before it is read again.
     fn copy_at(&mut self, dir: &std::path::Path, follower: &Follower, seq: u64) -> Option<Vec<Signed>> {
-        let checkpointed = |held: &[Signed]| {
-            held.iter().any(|signed| matches!(signed.kind, crate::watch::prove::artefact::Kind::Checkpoint))
-        };
-        if let Some(held) = self.copy.get(&seq) {
-            if checkpointed(held) || follower.replica().rebuilt_link(seq).is_none() {
+        let linked = follower.replica().rebuilt_link(seq).is_some();
+        if let Some((held, read_linked)) = self.copy.get(&seq) {
+            if *read_linked || !linked {
                 return Some(held.clone());
             }
             self.copy.remove(&seq);
@@ -361,7 +359,7 @@ impl Prover {
         match tokio::task::block_in_place(|| crate::watch::prove::copy::at_seq(dir, seq)) {
             Ok(held) => {
                 if tip > seq {
-                    self.copy.insert(seq, held.clone());
+                    self.copy.insert(seq, (held.clone(), linked));
                 }
                 Some(held)
             }

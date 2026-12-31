@@ -80,6 +80,9 @@ pub(super) struct Taking {
     through: Option<B256>,
     /// The last command the replay applied.
     last: Option<LastRead>,
+    /// The keys whose links the replay applies. A rebuild's replay pins no signer, and a link another key signed could
+    /// otherwise put its prefix where a link the replay takes stands (`apply_link`).
+    signers: std::collections::BTreeSet<AccountId>,
 }
 
 /// The last command a replay applied: its seq, the command prefix after it, and the vault's input counter's count there.
@@ -97,8 +100,8 @@ impl Taking {
         // A replay that starts right after the anchor, from a snapshot at it, took the anchor's state from the
         // snapshot, whose root its start checked; with no anchor, the log's start is it.
         let anchored = !plan.anchor.has_checkpoint || applied == plan.anchor.seq + 1;
-        let taken = Vec::new();
-        Self { plan, inputs, parent: plan.anchor, next, anchored, taken, through: None, last: None }
+        let (taken, signers) = (Vec::new(), Default::default());
+        Self { plan, inputs, parent: plan.anchor, next, anchored, taken, through: None, last: None, signers }
     }
 
     /// Whether every link the plan requires is taken.
@@ -114,9 +117,16 @@ impl Taking {
 
 impl Replay {
     /// Has this replay take the links of `plan` as it applies the commands at their boundaries (`links`). Each link is
-    /// held to `inputs`, the same hold the gate applies to a checkpoint.
-    pub(in crate::sequencer) fn taking_links(&mut self, plan: LinkPlan, inputs: InputHold) {
-        let taking = Taking::new(plan, inputs, self.commands);
+    /// held to `inputs`, the same hold the gate applies to a checkpoint. The replay passes over a link the log holds
+    /// that none of `signers` signed.
+    pub(in crate::sequencer) fn taking_links(
+        &mut self,
+        plan: LinkPlan,
+        inputs: InputHold,
+        signers: std::collections::BTreeSet<AccountId>,
+    ) {
+        let mut taking = Taking::new(plan, inputs, self.commands);
+        taking.signers = signers;
         if taking.anchored && plan.anchor.has_checkpoint {
             self.points.keep(plan.anchor.seq, B256::from(self.command_prefix));
         }
@@ -251,6 +261,10 @@ impl Replay {
     pub(super) fn apply_link(&mut self, link: &crate::log::LinkEntry) -> anyhow::Result<()> {
         let (work, cp) = (&link.work, &link.work.checkpoint);
         let signer: AccountId = cp.signer.parse()?;
+        // A rebuild's replay applies only the links of the keys whose checkpoints the log holds.
+        if self.taking.as_ref().is_some_and(|taking| !taking.signers.contains(&signer)) {
+            return Ok(());
+        }
         // The ML-DSA key the replay holds a seal of the signer's to: the identity it was given for the signer, a key or
         // its id, or the key a verified seal adopted. A replay given no identity checks the ML-DSA half of neither.
         link.verify(self.origin.cover().key_id(&signer))?;

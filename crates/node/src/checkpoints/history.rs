@@ -195,6 +195,18 @@ pub(crate) fn past_cap(checkpoint: &Checkpoint, max: Option<u64>) -> bool {
     max.zip(interval).is_some_and(|(max, interval)| interval > max)
 }
 
+/// `checkpoints` in log order with only the last at each seq and root. A link the gate rebuilt in a later signer epoch
+/// has the seq and root of the one superseded for its past epoch, and the vault takes the later one. The two stand for
+/// one history, and a chain that took both would refuse the second as out of order.
+pub(crate) fn last_at_each(checkpoints: Vec<Checkpoint>) -> Vec<Checkpoint> {
+    let mut last = std::collections::BTreeMap::new();
+    for (index, checkpoint) in checkpoints.iter().enumerate() {
+        last.insert((checkpoint.seq, checkpoint.root.to_lowercase()), index);
+    }
+    let kept: BTreeSet<usize> = last.into_values().collect();
+    checkpoints.into_iter().enumerate().filter(|(index, _)| kept.contains(index)).map(|(_, cp)| cp).collect()
+}
+
 /// A signed-parent chain walked in log order from a start: each checkpoint extends the tip, or names an earlier link
 /// as its parent, beside the links after it, which only the key that signed all of them does, at a later seq than any
 /// of them: the node signs the next checkpoint over the parent of one the vault refused for good, and a fallback chain
@@ -309,6 +321,21 @@ mod tests {
         assert!(chain.take(&first).is_err(), "a link at an earlier seq than the tip");
         let mut chain = SignedChain::new(link(10));
         for checkpoint in [&past, &first, &second].into_iter().filter(|cp| !past_cap(cp, Some(10))) {
+            chain.take(checkpoint).unwrap();
+        }
+        assert_eq!(chain.tip(), link(30));
+    }
+
+    /// Links signed again in a later epoch at the seqs and roots of the ones superseded stand for one history: the
+    /// chain takes the last at each, and refuses the two together.
+    #[test]
+    fn the_last_link_at_each_seq_and_root_stands() {
+        let (first, second) = (checkpoint(20, 10, 7), checkpoint(30, 20, 7));
+        let logged = vec![first.clone(), second.clone(), first, second];
+        let mut chain = SignedChain::new(link(10));
+        assert!(logged.iter().try_for_each(|checkpoint| chain.take(checkpoint)).is_err(), "both epochs' links");
+        let mut chain = SignedChain::new(link(10));
+        for checkpoint in &last_at_each(logged) {
             chain.take(checkpoint).unwrap();
         }
         assert_eq!(chain.tip(), link(30));

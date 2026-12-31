@@ -78,12 +78,13 @@ struct HeadWait {
     first: Option<u64>,
     /// The first head named after that. The operator named it after it logged the link.
     target: Option<u64>,
-    /// When the grace started, and the copy's tip then. The grace runs from when the copy passed `first`, or from the
-    /// first judgment with no head known. Until the copy passes `first`, it starts over whenever the copy's tip moves,
-    /// as the copy is catching up toward the link.
+    /// When the grace started, and the copy's tip then. The grace runs from when the copy passed `first`. Until then,
+    /// it starts over whenever the copy's tip moves, as the copy is catching up toward the link. With no head known yet,
+    /// as at a watcher's start before the stream's first heartbeat, the first head named sets both `first` and
+    /// `target`, as the operator named it after the posting was first judged.
     since: Instant,
     tip: Option<u64>,
-    /// Whether the copy has passed `first`, or no head was known.
+    /// Whether the copy has passed `first`.
     past_first: bool,
     /// Whether the wait has ended. An ended wait stays ended, so the posting's verdict does not flip back.
     over: bool,
@@ -145,7 +146,7 @@ impl Checks {
     /// and the posting is then judged on what the copy holds. The wait ends once for each posting.
     pub(super) fn wait_for_head(&mut self, what: Judged, held: &impl Held, now: Instant) -> Option<Verdict> {
         let (tip, head) = (held.last_seq(), held.operator_head());
-        let past = |first: Option<u64>| first.is_none_or(|first| tip.is_some_and(|tip| tip > first));
+        let past = |first: Option<u64>| first.zip(tip).is_some_and(|(first, tip)| tip > first);
         let wait = self.passed.entry(what).or_insert(HeadWait {
             first: head,
             target: None,
@@ -154,6 +155,10 @@ impl Checks {
             past_first: past(head),
             over: false,
         });
+        // The first head named after a first judgment that knew none is one the operator named after the posting.
+        if wait.first.is_none() && head.is_some() {
+            (wait.first, wait.target) = (head, head);
+        }
         if wait.target.is_none() && head.is_some_and(|head| wait.first.is_none_or(|first| head > first)) {
             wait.target = head;
         }

@@ -62,7 +62,8 @@ impl Rebuild {
         // The vault's deposits a link leaves uncounted are bounded by the live state's receipts when the gate takes
         // the links (`deposits_held`), as an earlier state holds none it had not scanned yet.
         let scanned = crate::custody::ScanTime::fixed(u64::MAX);
-        replay.taking_links(self.plan, crate::sequencer::InputHold { scanned, ..self.inputs.clone() });
+        let inputs = crate::sequencer::InputHold { scanned, ..self.inputs.clone() };
+        replay.taking_links(self.plan, inputs, self.signers.keys().copied().collect());
         let waited = std::time::Instant::now();
         while !replay.reached_through() {
             let read = self.read_on(&mut replay, &mut applied, true)?;

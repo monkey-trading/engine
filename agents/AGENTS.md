@@ -1197,12 +1197,7 @@ an index: load only the rule whose hint matches the current action.
   reaches (`checkpoints/supersede.rs`, `sequencer/checkpoints/chains.rs`, a recovery sorting the log's
   checkpoints into the two in `sequencer/recovery/chains.rs`, and the custody audit's replay, given the store's cap,
   taking a checkpoint of exactly the cap over an earlier one as a fallback link that supersedes no checkpoint a gap's
-  edge proved, `Replay::hold_to_cap`); the limit a signer's retirement leaves is in `interval.rs`, and the interval
-  links a chain lacks rebuilt from the log on a thread of its own and logged as `link` entries
-  (`sequencer/checkpoints/rebuild.rs`, `sequencer/replay/links.rs`, `log/link.rs`, `Replay::apply_link`), checked
-  for `engine replay` by `replay_audit/links.rs` and by a watcher where its replica took the state
-  (`LiveReplay::want_link_roots`) or by a replay of its copy (`watch/links.rs`), a link's range answered by
-  `availability/range.rs` and a takeover's cut to a link refused (`standby::refuse_link_target`),
+  edge proved, `Replay::hold_to_cap`); the limit a signer's retirement leaves is in `interval.rs`,
   from V121 each signing the engine's inputs digest and held
   while the carried stakes are mirrored again or the log records no counters and, with `[checkpoints] input_proof`,
   whose allowed lag the setup reads, until the input proof's sources are read and while one counts and the log does
@@ -1224,6 +1219,12 @@ an index: load only the rule whose hint matches the current action.
   prefix as the bytes it holds, bounded FIFO reissue scheduling
   (`sequencer/payout_schedule.rs`), public queue/account-position reads, and an account's unpaid
   payouts with their latest authorizations (`api/payouts.rs`, answered from the sequencer's memory).
+  The interval links a chain lacks are rebuilt from the log on a thread of its own (`sequencer/checkpoints/rebuild.rs`,
+  `sequencer/replay/links.rs`). The gate logs each as a `link` entry (`log/link.rs`), and every replay applies it
+  (`Replay::apply_link`). `engine replay` checks each link with `replay_audit/links.rs`. A watcher checks it on the
+  state its replica took at the link's seq (`LiveReplay::want_link_roots`), or by a replay of its copy
+  (`watch/links.rs`). `availability/range.rs` answers a challenge of a link's range. A takeover's cut to a link is
+  refused (`standby::refuse_link_target`).
   From #594, the log check before withdrawals (`log_check/`, `sequencer/log_check.rs`, `node/log_check.rs`):
   while a daily turn is in effect whose set names two or more members, which turning rotation off leaves
   until an installation ends the turns, a withdrawal is signed only for an approval at or below the head the last check verified, #14's posted root still

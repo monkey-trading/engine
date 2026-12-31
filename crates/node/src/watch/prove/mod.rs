@@ -111,7 +111,7 @@ pub(crate) struct Prover {
     heads: BTreeMap<(u64, u64, B256), (Signed, Pair)>,
     head_search: Option<((u64, u64, B256), search::Search)>,
     /// What the copy holds at each seq read so far.
-    copy: BTreeMap<u64, Vec<Signed>>,
+    copy: BTreeMap<u64, (Vec<Signed>, bool)>,
     /// The kept heads' epochs and seqs still to judge, each until it is judged against the copy.
     waiting: BTreeSet<(u64, u64)>,
     /// The epochs whose `watch_proof_failed` episode may be open, with when their proof is tried again; and the pairs

@@ -7410,6 +7410,13 @@ Known limits:
 - A sequence number that the replay has passed with no entry, and that the watcher was not asked for
   in time, shows no root. The watcher then raises `watch_root_mismatch`, naming that sequence
   number.
+- A rebuilt link stands in the log after the instructions that follow its sequence number. So
+  where a link may stand, the watcher first waits before it raises the alert. That is a whole
+  number of interval caps after a checkpoint or link its copy holds, or anywhere when it could not
+  read the store's cap.
+- The watcher waits while its copy catches up toward the head the operator named when the watcher
+  first judged the posting. It then waits until the copy passes a newer head, or for the grace. A
+  replay challenge of the posting waits with the alert.
 - The watcher checks the latest head that `LogHeads` holds at each poll, and heads that the stream
   carries. A head that the copy has passed by more than 65,536 commands is no longer retained, and
   is not checked.

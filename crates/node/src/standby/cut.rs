@@ -19,7 +19,7 @@ use crate::log::{LogEntry, MANIFEST, segment_seq, truncate_to_checkpoint};
 
 /// Truncates the copy in `dir` after the checkpoint `to` names, behind the marker.
 /// Error cases:
-/// - the copy holds `to` only as a rebuilt link (`refuse_link_target`)
+/// - the copy holds a rebuilt link at `to`'s seq and root (`refuse_link_target`)
 /// - the marker cannot be written, synced or removed, or the truncation fails
 pub(crate) fn cut_marked(dir: &Path, to: &Takeover) -> anyhow::Result<()> {
     refuse_link_target(dir, to)?;
@@ -43,7 +43,7 @@ pub(crate) fn cut_marked(dir: &Path, to: &Takeover) -> anyhow::Result<()> {
 /// logging rebuilt links and before the vault took the checkpoint over the last. The vault takes each link, and then that
 /// checkpoint, one finality delay apart.
 /// Error cases:
-/// - the copy cannot be listed, or holds `to` only as a link
+/// - the copy cannot be listed, or holds a link at `to`'s seq and root
 pub(crate) fn refuse_link_target(dir: &Path, to: &Takeover) -> anyhow::Result<()> {
     if !crate::log::truncate::link_at(dir, to.seq, &to.root)? {
         return Ok(());

@@ -220,3 +220,20 @@ fn a_wait_for_a_link_entry_ends_at_the_grace_across_judgments() {
     copy.operator_head = Some(40);
     assert_eq!(checks.wait_for_head(other, &copy, now), None, "and the wait stays ended");
 }
+
+/// A link wait that began with no head known, as at a watcher's start before the stream's first heartbeat, goes on
+/// while the copy catches up, and waits for the copy to pass the first head the operator then names.
+#[test]
+fn a_wait_begun_with_no_head_waits_for_the_first_head_named() {
+    let mut copy = Copy { tip: Some(10), ..Copy::default() };
+    let mut checks = Checks::new(GRACE);
+    let (now, posted) = (Instant::now(), Judged::Checkpoint(5, hash(1)));
+    assert_eq!(checks.judge(posted, &mut copy, now), Verdict::Waiting, "no head known");
+    copy.tip = Some(15);
+    assert_eq!(checks.judge(posted, &mut copy, now + GRACE), Verdict::Waiting, "the copy moves");
+    copy.operator_head = Some(30);
+    copy.tip = Some(20);
+    assert_eq!(checks.judge(posted, &mut copy, now + 2 * GRACE), Verdict::Waiting, "short of the first head named");
+    copy.tip = Some(31);
+    assert_eq!(checks.judge(posted, &mut copy, now + 2 * GRACE), Verdict::Differs { held: None });
+}

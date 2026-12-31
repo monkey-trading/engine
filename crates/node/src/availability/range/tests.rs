@@ -118,7 +118,7 @@ fn a_rebuilt_links_interval_is_read_from_the_log() {
 }
 
 /// Where the log holds a checkpoint entry an older release signed past the cap and a rebuilt link at the same seq, the
-/// interval read for a challenge is the one whose points root the challenge names.
+/// interval read for a challenge is the one whose points root the challenge names, and a cut to that seq is refused.
 #[test]
 fn a_challenges_points_root_picks_the_link_or_the_entry_at_its_seq() {
     let dir = scratch_dir("availability-range-both");
@@ -138,6 +138,10 @@ fn a_challenges_points_root_picks_the_link_or_the_entry_at_its_seq() {
     assert_eq!((found.parent.seq, found.v3.points), (1199, linked));
     let found = interval(&dir, &manifest, 2199, Some(entry.points)).unwrap().expect("the entry's interval");
     assert_eq!((found.parent.has_checkpoint, found.v3.points), (false, entry.points));
+    // A takeover's cut to that seq and root is refused for the link, though the entry before it shares them.
+    let root = |seq: u64| format!("0x{}", hex::encode([seq as u8; 32]));
+    assert!(crate::log::truncate::link_at(&dir, 2199, &root(2199)).unwrap(), "the link beside the entry");
+    assert!(!crate::log::truncate::link_at(&dir, 1199, &root(1199)).unwrap(), "an entry alone");
 }
 
 /// The first range a copy lacks counts every checkpoint entry after the parent as a point, a superseded one the vault
