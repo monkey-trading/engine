@@ -44,7 +44,7 @@ mod check;
 mod client;
 mod config;
 pub(crate) mod dispute;
-pub use self::config::WatchConfig;
+pub use self::config::{ListenSection, WatchConfig};
 mod evidence;
 mod following;
 mod held;
@@ -55,6 +55,7 @@ mod prove;
 mod reads;
 mod short;
 mod state;
+mod submit;
 #[cfg(test)]
 mod tests;
 
@@ -178,6 +179,11 @@ pub(crate) struct Watcher<'a, C> {
     frame_rx: Option<tokio::sync::mpsc::UnboundedReceiver<KeptFrame>>,
     /// The client's file of v2 answers and frames, for a watcher that proves (`[prove.client]`).
     client: Option<client::ClientFile>,
+    /// The route clients submit answers and frames on (`[prove.client.listen]`), with what it sent that waits to be
+    /// checked.
+    route: Option<submit::Route>,
+    /// The agreed block the last proving read, which a submission is checked at.
+    latest: Option<Observed>,
     state: StateFile,
     /// The checkpoints judged to match that this pass or the open postings still hold, so a pass over the same
     /// events asks nothing of the copy again.
@@ -238,6 +244,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
     /// Error cases:
     /// - the data directory or the progress file cannot be read or written, or the copy cannot be opened
     /// - `[prove]`'s key file cannot be read, or holds a key of the deployment's (`prove::Prover::open`)
+    /// - `[prove.client.listen]`'s certificate and key cannot be read, or its address cannot be bound
     /// - `[availability]`'s directory or its challenger's key file cannot be read, or two of `[prove]`,
     ///   `[availability.challenger]` and `[dispute]` share an account (`availability::apart`)
     /// - `input_proof` has no code, serves another vault, or is not one of the vault's dispute contracts
@@ -356,6 +363,10 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         // Only a watcher that proves asks for v2 frames, which it proves with.
         let frame_rx = cfg.prove.as_ref().map(|_| following.frames());
         let client = cfg.prove.as_ref().and_then(|prove| prove.client.as_ref());
+        let route = match client.and_then(|client| client.listen.as_ref().map(|listen| (client, listen))) {
+            Some((client, listen)) => Some(submit::Route::bind(listen, client.answers.clone()).await?),
+            None => None,
+        };
         let client = client.map(|client| client::ClientFile::open(client.answers.clone(), dir));
         let copy = dispute::opening_copy(following.follower().map(|follower| follower.log_source().0), dir);
         let disputes = cfg
@@ -378,6 +389,8 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             frames: evidence::Frames::default(),
             frame_rx,
             client,
+            route,
+            latest: None,
             state,
             matched: BTreeSet::new(),
             open_postings: carried.iter().map(|posting| (*posting, judge::Seen::Carried)).collect(),
@@ -406,10 +419,17 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         Ok(watcher)
     }
 
+    /// Returns the address that the evidence route listens on, once it is bound (`[prove.client.listen]`).
+    #[cfg(test)]
+    pub(crate) fn submission_address(&self) -> Option<std::net::SocketAddr> {
+        self.route.as_ref().and_then(submit::Route::address)
+    }
+
     /// One poll: reads the chain while the copy follows the operator, then judges what the chain shows and proves
     /// what it can.
     /// Error cases:
     /// - the progress, a head or the proofs' progress cannot be written
+    /// - the task that accepts connections on the evidence route has ended
     pub(crate) async fn step(&mut self) -> anyhow::Result<()> {
         let started = Instant::now();
         let (poll, enclave) = (self.cfg.poll_interval, self.signer);
@@ -444,6 +464,15 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
                 })
                 .await
         };
+        // The submissions that waited during the poll are answered whole, not inside the read, which ends when the poll
+        // does and would cut a check short.
+        if let Some(route) = self.route.as_mut() {
+            anyhow::ensure!(!route.ended(), "the evidence route stopped, so clients can hand the watcher nothing");
+            route.check_certificate(std::time::SystemTime::now());
+            if let Some(prover) = self.prover.as_mut() {
+                route.serve((prover, &self.chain, self.latest.as_ref()), &self.answers).await;
+            }
+        }
         // What could not be written is written at every poll, whatever the stream and the chain do.
         self.heads.retry();
         self.answers.retry();

@@ -211,7 +211,7 @@ impl NodeConfig {
     /// - genesis lists a market id, a market symbol, or a benchmark name twice
     /// - the engine would reject a genesis command (see `check_genesis`)
     /// - `[api.tls.acme]` fails validation (see `AcmeSection::validate`)
-    /// - `[api.proxy_protocol]` fails validation (see `ProxyProtocolSection::validate`)
+    /// - `[api.proxy_protocol]` fails validation (see `ProxyProtocolSection::validate_in`)
     /// - `[tee.sealing]` fails validation (see `validate_sealing`)
     /// - `[archive]` fails validation (see `ArchiveSection::validate` and `ArchiveSection::validate_window`)
     /// - a field names a secret no listener can receive (see `validate_secrets`)

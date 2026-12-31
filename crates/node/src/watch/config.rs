@@ -82,13 +82,99 @@ pub struct ProveSection {
     pub client: Option<ClientSection>,
 }
 
-/// Where clients hand a watcher that proves their v2 answers and frames.
+/// Says where clients hand a watcher that proves their v2 answers and frames.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClientSection {
-    /// The file clients append their v2 answers and frames to, one JSON line each (`watch::client`), read at every
-    /// poll.
+    /// The file that clients append their v2 answers and frames to, one JSON line each (`watch::client`). The watcher
+    /// reads it at every poll.
     pub answers: PathBuf,
+    /// When this is set, the watcher also serves `POST /v1/evidence` over HTTPS and appends each answer or frame that
+    /// verifies to the file (`watch::submit`). When it is absent, the watcher reads only what clients append
+    /// themselves.
+    #[serde(default)]
+    pub listen: Option<ListenSection>,
+}
+
+/// Describes the HTTPS route on which a watcher accepts clients' v2 answers and frames (`watch::submit`).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListenSection {
+    /// The address that the route listens on. Port 0 picks a free port, which tests read back.
+    pub address: std::net::SocketAddr,
+    /// The PEM file of the certificate chain that the route serves, leaf first.
+    pub certificate: PathBuf,
+    /// The PEM file of the certificate's private key.
+    pub key: PathBuf,
+    /// The browser origins that may submit, each as `https://host`. By default the list is empty, so no page may submit.
+    #[serde(default)]
+    pub allowed_origins: Vec<String>,
+    /// The ranges of a pass-through proxy whose PROXY protocol v2 header names each client, as `[api.proxy_protocol]`
+    /// does for a trading server. A connection from one of the ranges must begin with a header, and the route believes
+    /// the header only from there. When this is absent, each client is the peer of its connection.
+    #[serde(default)]
+    pub proxy_protocol: Option<crate::config::ProxyProtocolSection>,
+    /// How many requests one client address may send in a minute.
+    #[serde(default = "default_requests")]
+    pub requests_per_minute: u32,
+    /// How many body bytes one client address may send in a minute.
+    #[serde(default = "default_address_bytes")]
+    pub bytes_per_minute: u64,
+    /// How many body bytes all clients together may send in a minute, counted for bodies that parse as a record.
+    #[serde(default = "default_total_bytes")]
+    pub total_bytes_per_minute: u64,
+    /// The length at which the client's file counts as full. The route then answers 503 until the operator empties the
+    /// file in place (`ops/runbooks/watcher.md`).
+    #[serde(default = "default_file")]
+    pub max_file_bytes: u64,
+    /// The longest body that the route accepts. It is at most the longest line that the watcher reads
+    /// (`lines::MAX_LINE`).
+    #[serde(default = "default_body")]
+    pub max_body_bytes: usize,
+    /// How many calls of the chain submissions may make in a minute. An epoch's signing key costs one call, and an
+    /// ML-DSA signature costs up to three calls of the vault's verifier. A request that needs more calls than are
+    /// left is answered 503.
+    #[serde(default = "default_chain_reads")]
+    pub chain_reads_per_minute: u32,
+    /// How many records the route may append to the client's file in a minute. It is at most what the poll reads in
+    /// that time, which is `client::MAX_LINES` a poll. A request over it is answered 503.
+    #[serde(default = "default_stored")]
+    pub stored_per_minute: u32,
+}
+
+/// Returns the default of `requests_per_minute`.
+const fn default_requests() -> u32 {
+    10
+}
+
+/// Returns the default of `bytes_per_minute`.
+const fn default_address_bytes() -> u64 {
+    256 * 1024
+}
+
+/// Returns the default of `total_bytes_per_minute`.
+const fn default_total_bytes() -> u64 {
+    4 * 1024 * 1024
+}
+
+/// Returns the default of `max_file_bytes`.
+const fn default_file() -> u64 {
+    1024 * 1024 * 1024
+}
+
+/// Returns the default of `max_body_bytes`.
+const fn default_body() -> usize {
+    64 * 1024
+}
+
+/// Returns the default of `chain_reads_per_minute`.
+const fn default_chain_reads() -> u32 {
+    36
+}
+
+/// Returns the default of `stored_per_minute`.
+const fn default_stored() -> u32 {
+    120
 }
 
 /// Whose log is followed.
@@ -166,6 +252,8 @@ impl WatchConfig {
     /// - a production build is given `danger_accept_invalid_certs`
     /// - a webhook route names no environment variable
     /// - `[prove]` names a zero fault proof contract or recipient, or a zero minimum balance
+    /// - `[prove.client.listen]` fails `ListenSection::validate`, its `stored_per_minute` is more than a poll reads, or
+    ///   a production run is given a proxy range that holds loopback or is wider than a proxy's
     /// - `input_proof` is the zero address
     /// - `[vote]` fails its checks (`VoterSection::validate`)
     pub(super) fn validate(&self, allow_mock: bool) -> anyhow::Result<()> {
@@ -216,6 +304,76 @@ impl WatchConfig {
                 "prove.recipient is the zero address: a reward would be paid to nobody"
             );
             ensure!(!prove.min_balance.is_zero(), "prove.min_balance must be non-zero");
+            if let Some(listen) = prove.client.as_ref().and_then(|client| client.listen.as_ref()) {
+                listen.validate()?;
+                // The route may append at most what the poll reads: 16 lines a poll, at the poll interval.
+                let polls = (60.0 / self.poll_interval.as_secs_f64().max(0.001)).floor();
+                ensure!(
+                    f64::from(listen.stored_per_minute) <= polls * crate::watch::client::MAX_LINES as f64,
+                    "prove.client.listen.stored_per_minute is more than a poll reads: {} lines every {:?}",
+                    crate::watch::client::MAX_LINES,
+                    self.poll_interval
+                );
+                if !allow_mock && let Some(proxy) = &listen.proxy_protocol {
+                    proxy.refuse_unsafe_in("prove.client.listen.proxy_protocol")?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl ListenSection {
+    /// Checks the limits are usable, the proxies are named and the origins are origins.
+    /// Error cases:
+    /// - a limit is zero, the body limit is over `lines::MAX_LINE`, or a byte limit is under the body limit
+    /// - the trusted proxies are none or every address
+    /// - an origin is not `https://host` or `http://host`, is not in lower case, has a path, or names its scheme's default
+    ///   port
+    pub(super) fn validate(&self) -> anyhow::Result<()> {
+        ensure!(self.requests_per_minute > 0, "prove.client.listen.requests_per_minute must be non-zero");
+        ensure!(self.bytes_per_minute > 0, "prove.client.listen.bytes_per_minute must be non-zero");
+        ensure!(self.total_bytes_per_minute > 0, "prove.client.listen.total_bytes_per_minute must be non-zero");
+        let one_answer = (crate::watch::submit::SIGNER_READS + crate::watch::submit::PQ_READS) as u32;
+        ensure!(
+            self.chain_reads_per_minute >= one_answer,
+            "prove.client.listen.chain_reads_per_minute must be at least {one_answer}, the calls that one answer with an \
+             ML-DSA signature may need"
+        );
+        ensure!(self.stored_per_minute > 0, "prove.client.listen.stored_per_minute must be non-zero");
+        ensure!(self.max_file_bytes > 0, "prove.client.listen.max_file_bytes must be non-zero");
+        ensure!(
+            (1..=crate::watch::lines::MAX_LINE).contains(&self.max_body_bytes),
+            "prove.client.listen.max_body_bytes must be from 1 to {} bytes, the longest line the watcher reads",
+            crate::watch::lines::MAX_LINE
+        );
+        let (body, address, total) = (self.max_body_bytes as u64, self.bytes_per_minute, self.total_bytes_per_minute);
+        ensure!(
+            address >= body && total >= body,
+            "prove.client.listen: bytes_per_minute and total_bytes_per_minute must each be at least max_body_bytes, or a \
+             body of that size could never be accepted"
+        );
+        if let Some(proxy) = &self.proxy_protocol {
+            proxy.validate_in("prove.client.listen.proxy_protocol")?;
+        }
+        for origin in &self.allowed_origins {
+            let host = origin.strip_prefix("https://").or_else(|| origin.strip_prefix("http://"));
+            // A browser sends an origin as a lower-case scheme and host with an optional port, and nothing else.
+            let spelled = |host: &str| {
+                !host.is_empty()
+                    && host.chars().all(|c| {
+                        c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-' | ':' | '[' | ']')
+                    })
+            };
+            // A browser leaves out the port when it is the scheme's default, so an allowed origin that includes that
+            // port never matches.
+            let default_port = origin.ends_with(if origin.starts_with("https://") { ":443" } else { ":80" });
+            ensure!(
+                host.is_some_and(spelled) && !default_port,
+                "prove.client.listen.allowed_origins names {origin:?}, which is not an origin like https://host. Write \
+                 the scheme and host in lower case, with no port or a port other than the scheme's default, which is \
+                 443 for https and 80 for http"
+            );
         }
         Ok(())
     }

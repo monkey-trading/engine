@@ -1408,7 +1408,8 @@ an index: load only the rule whose hint matches the current action.
   verified frame, however it ends, though not one held open on bare heads (`liveness/link/frames.rs`), and a client's
   file of answers and frames (`[prove.client]`, `watch/client.rs`: read as bytes, 16 lines that parse, 1,024 in
   all and 4 MiB a poll, how far kept in `client.json`, never past an answer not yet written nor a line memory
-  alone holds, which a restart reads again), each line kept only once the halves it carries verify under the
+  alone holds, which a restart reads again),
+  each line kept only once the halves it carries verify under the
   vault's signer of its epoch (`prove/v2.rs`), a line naming what is held, or older than every answer held once
   they are full, not checked, a line naming the copy's link, or at a seq past its tip, held in memory as the
   stream's frames are, judged again each poll as the copy advances and written once another history meets it at
@@ -1497,6 +1498,9 @@ an index: load only the rule whose hint matches the current action.
   every provider that answers (`WatchReader::logs`), proving with a stand-in prover where one is named, which a
   `production` build refuses;
   `ops/runbooks/watcher.md`, and its replay pace on the launch book in `sequencer/recovery_scale/watch_bench.rs`.
+  With `[prove.client.listen]`, the watcher also accepts a client's v2 answer or frame on `POST /v1/evidence` over
+  HTTPS (`watch/submit/`). The poll loop checks each submission with `Prover::submitted`, and `ops/runbooks/watcher.md`
+  gives the route's limits.
   `engine vote` (`vote/`, #1696) is a staker's voter in `PriceVote`'s challenges, a process of its own on the watcher's
   config (`[vote]`, which both processes check at load and only it acts on) and outside the enclave: at one agreed
   block a poll (`vote/chain.rs`, `custody/watch_reader/vote.rs`) it decides each open challenge from the watcher's

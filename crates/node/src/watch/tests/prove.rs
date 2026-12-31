@@ -47,6 +47,8 @@ pub(super) struct Proving {
     /// Whether the vault's and its verifier's reads have no quorum, and how many of them were asked.
     pub unreadable: AtomicBool,
     pub reads: AtomicUsize,
+    /// Whether the vault's verifier rejects every ML-DSA half.
+    pub pq_rejects: AtomicBool,
     /// The first block at which the vault names the test key for each epoch: before it, no signer.
     pub begun_at: u64,
 }
@@ -63,6 +65,7 @@ impl Proving {
             reverts: AtomicBool::new(false),
             unreadable: AtomicBool::new(false),
             reads: AtomicUsize::new(0),
+            pq_rejects: AtomicBool::new(false),
             begun_at: 0,
         }
     }
@@ -115,7 +118,8 @@ impl WatchChain for Proving {
                 return Ok(Address::repeat_byte(0xd5).abi_encode().into());
             }
             if verifyCall::abi_decode(&data).is_ok() {
-                return Ok(alloy::primitives::FixedBytes::<4>::from(verifyCall::SELECTOR).abi_encode().into());
+                let verdict = if self.pq_rejects.load(Ordering::Relaxed) { [0xff; 4] } else { verifyCall::SELECTOR };
+                return Ok(alloy::primitives::FixedBytes::<4>::from(verdict).abi_encode().into());
             }
         }
         // The fault proof's and the store's zero state: no commitment, no struck epoch, no reward.

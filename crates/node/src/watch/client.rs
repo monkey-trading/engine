@@ -81,7 +81,7 @@ pub(super) struct Batch {
 
 /// One line of the file: a v2 answer's or frame's fields, as `FaultProof` reads them, and the halves of its signature,
 /// `pq_signature` empty for a frame no chain point signs.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ClientRecord {
     pub kind: ClientKind,
@@ -98,7 +98,7 @@ pub(crate) struct ClientRecord {
 }
 
 /// Whether a line is an answer or a frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ClientKind {
     Answer,
@@ -288,6 +288,12 @@ fn save(path: &Path, progress: &Progress) -> anyhow::Result<()> {
 }
 
 impl ClientRecord {
+    /// Encodes the line that holds the record in the client's file. The line is the record's fields as compact JSON,
+    /// with no newline in it. Encoding cannot fail, because every field is a number, a name or a hex string.
+    pub(crate) fn line(&self) -> Vec<u8> {
+        serde_json::to_vec(self).expect("a record's fields encode")
+    }
+
     /// The artefact it names, from a client.
     pub(crate) fn signed(&self) -> Signed {
         let kind = match self.kind {
