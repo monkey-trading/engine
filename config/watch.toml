@@ -109,8 +109,9 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # copy short, before the watcher challenges.
 # grace = "5m"
 # [availability.challenger]
-# A file holding the challenger's private key in hex, funded with ether for gas and USDC for the capped bond: an account
-# apart from `[prove]`'s and `[dispute]`'s, which the watcher refuses to share, and `[vote]`'s, which the voter refuses.
+# A file holding the challenger's private key in hex, funded with ether for gas and USDC for the capped bond. The
+# account must differ from the accounts of `[prove]`, `[dispute]` and `[quotes.challenger]`, which the watcher checks.
+# It must also differ from `[vote]`'s, which the voter checks.
 # key_file = "data/watch-challenger.key"
 
 # The deployment's `ReplayDispute` game, in which the watcher challenges each checkpoint whose root its replay does not
@@ -118,9 +119,9 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # has none.
 # [dispute]
 # contract = "0x..."
-# A file holding the account's private key in hex, funded with ether for gas and USDC for the replay bonds: an account
-# apart from `[prove]`'s and `[availability.challenger]`'s, which the watcher refuses to share, and `[vote]`'s, which
-# the voter refuses.
+# A file holding the account's private key in hex, funded with ether for gas and USDC for the replay bonds. The
+# account must differ from the accounts of `[prove]`, `[availability.challenger]` and `[quotes.challenger]`, which the
+# watcher checks. It must also differ from `[vote]`'s, which the voter checks.
 # key_file = "data/watch-dispute.key"
 # Whether to defend a challenge of a checkpoint whose root the copy reaches.
 # defend = false
