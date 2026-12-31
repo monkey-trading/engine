@@ -107,7 +107,9 @@ pub async fn run(mut cfg: NodeConfig, mut telemetry: Telemetry, start: crate::Ke
     // It also answers availability challenges from its copy, as a copy, from its own relayer.
     let (feed, fed) = tokio::sync::watch::channel(None);
     let availability = crate::availability::for_config(&cfg, fed)?;
-    let following = async {
+    // On the heap. Each layer below holds the future it wraps once in each of its arms. A caller builds this
+    // function's future by value, so its size takes that much of the caller's stack (`tests/size.rs`).
+    let following = Box::pin(async {
         match delivered.listener {
             Some(listener) => tokio::select! {
                 outcome = serve(&cfg, &standby, &feed) => outcome,
@@ -115,7 +117,7 @@ pub async fn run(mut cfg: NodeConfig, mut telemetry: Telemetry, start: crate::Ke
             },
             None => serve(&cfg, &standby, &feed).await,
         }
-    };
+    });
     let following = async {
         match availability {
             Some(responder) => tokio::select! {

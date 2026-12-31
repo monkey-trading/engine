@@ -455,5 +455,6 @@ mod durable;
 mod frames;
 mod heads;
 mod points;
+mod size;
 mod takeover;
 mod torn;
