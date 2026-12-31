@@ -328,8 +328,8 @@ fn the_check_names_a_full_configs_replay_dispute_account() {
     }
     // A watcher with the release's prover says that it proves the games' last steps.
     let prover = crate::config::ProverSection::Local(crate::config::LocalProver {
-        engine_guest: "engine-guest".into(),
-        guests: vec!["guest".into()],
+        engine_guest: release.write("engine-guest", ""),
+        guests: vec![release.write("guest", "")],
         work_dir: "prover".into(),
         at_once: std::num::NonZeroUsize::MIN,
     });
@@ -347,14 +347,12 @@ fn the_check_names_a_full_configs_replay_dispute_account() {
 #[test]
 fn a_dispute_plays_the_deployments_replay_dispute_game_with_its_prover() {
     let release = Release::new();
-    let game = format!(
-        "[replay_dispute]\ncontract = \"{REPLAY_DISPUTE}\"\nrelayer = \"0x9191919191919191919191919191919191919191\"\n"
-    );
+    let game = replay_dispute();
     release.write("production.toml", &node_config(VAULT, "a.example", &format!("{}{game}", contracts(true))));
-    let key = release.write("disputer.key", SECOND_TEST_KEY);
-    let dispute = format!("{PROVIDERS_AND_ALERTS}\n[dispute]\nkey_file = \"{}\"\n{CLOUD_PROVER}", key.display());
+    let dispute = release.dispute();
     let cfg = release.resolve(&dispute).expect("a dispute is accepted");
     let played = cfg.dispute.as_ref().expect("the watcher plays the replay dispute game");
+    let key = release.dir.join("disputer.key");
     assert_eq!((played.contract, played.key_file.as_path(), played.defend), (REPLAY_DISPUTE, &*key, false));
     assert!(matches!(played.prover, Some(crate::config::ProverSection::Cloud(_))), "{:?}", played.prover);
     let env = |var: &str| (var == "WATCH_CRITICAL_URL").then(|| "https://hooks.example/critical".to_owned());
@@ -372,6 +370,54 @@ fn a_dispute_plays_the_deployments_replay_dispute_game_with_its_prover() {
         release.resolve(&dispute),
         "production.toml names no [replay_dispute] contract for [dispute] to play",
     );
+}
+
+/// The check reads the files that the dispute's prover reads at its start. A cloud prover's key file that is missing,
+/// or that holds no usable key, fails the check without quoting the file. So does a local prover's missing guest.
+#[test]
+fn the_check_reads_the_files_the_dispute_prover_starts_with() {
+    let release = Release::new();
+    let game = replay_dispute();
+    release.write("production.toml", &node_config(VAULT, "a.example", &format!("{}{game}", contracts(true))));
+    let mut cfg = release.resolve(&release.dispute()).expect("a dispute is accepted");
+    let env = |var: &str| (var == "WATCH_CRITICAL_URL").then(|| "https://hooks.example/critical".to_owned());
+    check(&cfg, false, env).expect("a usable key passes the check");
+
+    std::fs::remove_file(release.dir.join("release").join("prover-key.json")).unwrap();
+    let missing = format!("{:#}", check(&cfg, false, env).unwrap_err());
+    assert!(missing.contains("reading the service account key"), "{missing}");
+    release.write("prover-key.json", r#"{ "private_key": "SECRET-PEM-BODY" }"#);
+    let unusable = format!("{:#}", check(&cfg, false, env).unwrap_err());
+    assert!(unusable.contains("is not a JSON object with client_email"), "{unusable}");
+    assert!(!unusable.contains("SECRET-PEM-BODY"), "the message quotes the key: {unusable}");
+
+    let missing_guest = release.dir.join("no-guest");
+    cfg.dispute.as_mut().unwrap().prover = Some(crate::config::ProverSection::Local(crate::config::LocalProver {
+        engine_guest: release.write("engine-guest", ""),
+        guests: vec![missing_guest.clone()],
+        work_dir: "prover".into(),
+        at_once: std::num::NonZeroUsize::MIN,
+    }));
+    let refused = format!("{:#}", check(&cfg, false, env).unwrap_err());
+    assert!(refused.contains(&format!("reads {}, which is no file", missing_guest.display())), "{refused}");
+}
+
+/// A release's `[replay_dispute]` is read as the node's own section, so a renamed key or a missing one fails the read,
+/// whether or not the short config sets `[dispute]`.
+#[test]
+fn a_releases_replay_dispute_section_with_an_unknown_or_missing_key_fails_the_read() {
+    let release = Release::new();
+    let dispute = release.dispute();
+    let contract = format!("contract = \"{REPLAY_DISPUTE}\"\n");
+    for (section, refused) in [
+        (replay_dispute().replace("relayer =", "relayers ="), "unknown field `relayers`"),
+        (format!("{}poll_interva = \"5s\"\n", replay_dispute()), "unknown field `poll_interva`"),
+        (replay_dispute().replace(&contract, ""), "missing field `contract`"),
+    ] {
+        release.write("production.toml", &node_config(VAULT, "a.example", &format!("{}{section}", contracts(true))));
+        assert_refused(release.resolve(PROVIDERS_AND_ALERTS), refused);
+        assert_refused(release.resolve(&dispute), refused);
+    }
 }
 
 // ── Helpers ──
@@ -404,10 +450,27 @@ impl Release {
         resolve(&self.write("watcher.toml", text), &self.dir.join("release"), false)
     }
 
+    /// Returns a short config that plays the replay dispute game from the second test account, with a cloud prover whose
+    /// key file, `prover-key.json` in the release's directory, holds a usable key.
+    fn dispute(&self) -> String {
+        let key = self.write("disputer.key", SECOND_TEST_KEY);
+        let (_, json) = crate::dispute::prove::cloud::stand_in::service_key("https://oauth2.example/token");
+        let prover_key = self.write("prover-key.json", &String::from_utf8(json).unwrap());
+        let prover = CLOUD_PROVER.replace("\"prover-key.json\"", &format!("\"{}\"", prover_key.display()));
+        format!("{PROVIDERS_AND_ALERTS}\n[dispute]\nkey_file = \"{}\"\n{prover}", key.display())
+    }
+
     /// `resolve`, as with `--allow-mock`.
     fn resolve_mock(&self, text: &str) -> anyhow::Result<WatchConfig> {
         resolve(&self.write("watcher.toml", text), &self.dir.join("release"), true)
     }
+}
+
+/// A release configuration's `[replay_dispute]` section, which names the deployment's `ReplayDispute` game.
+fn replay_dispute() -> String {
+    format!(
+        "[replay_dispute]\ncontract = \"{REPLAY_DISPUTE}\"\nrelayer = \"0x9191919191919191919191919191919191919191\"\n"
+    )
 }
 
 /// Asserts `result` failed with an error naming `expected`.

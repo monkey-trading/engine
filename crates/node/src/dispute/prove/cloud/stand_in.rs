@@ -89,28 +89,34 @@ struct Instance {
     stopped: bool,
 }
 
+/// Returns a new service account key's RSA public key and the key's JSON, as Google issues it, with `token_uri` as its
+/// token endpoint.
+pub(crate) fn service_key(token_uri: &str) -> (Vec<u8>, Vec<u8>) {
+    use aws_lc_rs::encoding::AsDer;
+    use aws_lc_rs::signature::KeyPair as _;
+    let key = aws_lc_rs::rsa::KeyPair::generate(aws_lc_rs::rsa::KeySize::Rsa2048).expect("an RSA key");
+    let der: aws_lc_rs::encoding::Pkcs8V1Der<'_> = key.as_der().expect("the key's PKCS #8 DER");
+    let body = base64::engine::general_purpose::STANDARD.encode(der.as_ref());
+    let lines: Vec<&str> = body.as_bytes().chunks(64).map(|line| std::str::from_utf8(line).expect("base64")).collect();
+    let pem = format!("-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n", lines.join("\n"));
+    let key_json = json!({
+        "type": "service_account",
+        "client_email": "prover@p.iam.gserviceaccount.com",
+        "private_key": pem,
+        "token_uri": token_uri,
+    });
+    (key.public_key().as_ref().to_vec(), serde_json::to_vec(&key_json).expect("the key's JSON"))
+}
+
 impl StandIn {
     /// Starts a stand-in whose instances run `runner`, with a service account key of its own, `key_json`.
     pub(crate) async fn start(runner: Runner) -> Self {
-        use aws_lc_rs::encoding::AsDer;
-        use aws_lc_rs::signature::KeyPair as _;
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("a loopback port");
         let url = format!("http://{}", listener.local_addr().expect("the port's address"));
-        let key = aws_lc_rs::rsa::KeyPair::generate(aws_lc_rs::rsa::KeySize::Rsa2048).expect("an RSA key");
-        let der: aws_lc_rs::encoding::Pkcs8V1Der<'_> = key.as_der().expect("the key's PKCS #8 DER");
-        let body = base64::engine::general_purpose::STANDARD.encode(der.as_ref());
-        let lines: Vec<&str> =
-            body.as_bytes().chunks(64).map(|line| std::str::from_utf8(line).expect("base64")).collect();
-        let pem = format!("-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n", lines.join("\n"));
-        let key_json = json!({
-            "type": "service_account",
-            "client_email": "prover@p.iam.gserviceaccount.com",
-            "private_key": pem,
-            "token_uri": format!("{url}/token"),
-        });
-        let key_json = Arc::new(serde_json::to_vec(&key_json).expect("the key's JSON"));
+        let (public_key, key_json) = service_key(&format!("{url}/token"));
+        let key_json = Arc::new(key_json);
         let stand = Stand {
-            public_key: key.public_key().as_ref().to_vec(),
+            public_key,
             runner,
             objects: BTreeMap::new(),
             instances: BTreeMap::new(),

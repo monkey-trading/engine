@@ -32,9 +32,9 @@ use serde::Deserialize;
 
 use crate::alerts::{Routes, Severity};
 use crate::config::{
-    AcmeSection, ArchiveSection, AvailabilitySection, CheckpointSection, CustodySection, LogHeadsSection,
-    LoggingSection, MetricsSection, OutboxSection, ProverSection, ReplayDisputeSection, RpcProviderSection,
-    WebhookRoute, ether,
+    AcmeSection, ArchiveSection, AvailabilitySection, CheckpointSection, CloudCredentials, CustodySection,
+    LogHeadsSection, LoggingSection, MetricsSection, OutboxSection, ProverSection, ReplayDisputeSection,
+    RpcProviderSection, WebhookRoute, ether,
 };
 use crate::watch::availability::{AvailabilityWatch, ChallengerSection, ResponderSection, default_grace};
 use crate::watch::config::{
@@ -362,6 +362,7 @@ fn vault_of(released: &Released) -> anyhow::Result<(u64, Address)> {
 /// - a route's variable holds no valid webhook URL, or no Critical route is set without `allow_mock`
 /// - a key file of `[prove]`, the challenger, the responder or `[dispute]` holds no key, or two hold one account's key
 ///   (`availability::apart`)
+/// - a file that the dispute's prover reads at its start is missing or unusable (`check_prover`)
 pub(super) fn check(
     cfg: &WatchConfig,
     allow_mock: bool,
@@ -369,6 +370,9 @@ pub(super) fn check(
 ) -> anyhow::Result<String> {
     let routes = Routes::from_routes(&cfg.alerts.critical, &cfg.alerts.warning, env)?;
     crate::watch::availability::apart(cfg)?;
+    if let Some(prover) = cfg.dispute.as_ref().and_then(|dispute| dispute.prover.as_ref()) {
+        check_prover(prover)?;
+    }
     ensure!(
         allow_mock || routes.has(Severity::Critical),
         "no alerts.critical webhook: nobody would be paged for a false checkpoint"
@@ -434,4 +438,26 @@ pub(super) fn check(
         format!("data: {}", cfg.data_dir.display()),
     ]
     .join("\n"))
+}
+
+/// Checks the files that a dispute's prover reads at its start, which the watcher image holds none of: a cloud prover's
+/// key file, which must hold a key the backend can use, and a local prover's `engine-guest` and guest programs. No
+/// message quotes the key.
+/// Error cases:
+/// - a cloud prover's key file cannot be read or holds no usable key
+/// - a local prover's `engine_guest` or a guest is not a file
+fn check_prover(prover: &ProverSection) -> anyhow::Result<()> {
+    match prover {
+        ProverSection::Cloud(cloud) => {
+            if let CloudCredentials::File(path) = &cloud.credentials {
+                crate::dispute::prove::cloud::check_key_file(path).context("dispute.prover.credentials")?;
+            }
+        }
+        ProverSection::Local(local) => {
+            for path in std::iter::once(&local.engine_guest).chain(&local.guests) {
+                ensure!(path.is_file(), "the dispute's local prover reads {}, which is no file", path.display());
+            }
+        }
+    }
+    Ok(())
 }

@@ -119,6 +119,23 @@ struct Inner {
     instances: Gauge,
 }
 
+/// Reads the service account key in the file at `path`. No message quotes the key.
+/// Error cases:
+/// - the file cannot be read, or holds no usable key (`ServiceKey::parse`)
+fn key_from_file(path: &Path) -> Result<ServiceKey, String> {
+    std::fs::read(path)
+        .map_err(|e| format!("reading the service account key {}: {e}", path.display()))
+        .and_then(|json| ServiceKey::parse(&json).map_err(|e| format!("{e:#}")))
+}
+
+/// Checks that the file at `path` holds a service account key that the backend can use, as `Cloud::new` reads it.
+/// `engine watch --check` calls it. No message quotes the key.
+/// Error cases:
+/// - the file cannot be read, or holds no usable key
+pub(crate) fn check_key_file(path: &Path) -> anyhow::Result<()> {
+    key_from_file(path).map(|_| ()).map_err(anyhow::Error::msg)
+}
+
 impl Cloud {
     /// Returns the backend that `section` configures, calling `endpoints`. The service account key comes from the file
     /// the section names, or from the delivered secret it names in `secrets`. A backend whose key is missing proves
@@ -134,10 +151,7 @@ impl Cloud {
     ) -> anyhow::Result<Self> {
         // Each failure says whether it pages. A secret that no bundle delivered pages `secret_missing` instead.
         let key = match &section.credentials {
-            CloudCredentials::File(path) => std::fs::read(path)
-                .map_err(|e| format!("reading the service account key {}: {e}", path.display()))
-                .and_then(|json| ServiceKey::parse(&json).map_err(|e| format!("{e:#}")))
-                .map_err(|why| (true, why)),
+            CloudCredentials::File(path) => key_from_file(path).map_err(|why| (true, why)),
             CloudCredentials::Secret(name) => match secrets.and_then(|values| values.get(name)) {
                 None => Err((
                     false,
