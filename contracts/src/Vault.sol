@@ -18,7 +18,7 @@ import {PqVerifier} from "./PqVerifier.sol";
 // The keccak-256 of the exit verifier's blueprint: the byte 0xfe, which keeps it from running, then `ExitVerifier`'s
 // creation code. The vault creates its exit verifier from the blueprint's code, so this hash fixes the verifier's
 // code. `test/ExitVerifierBlueprint.t.sol` holds it to the build.
-bytes32 constant EXIT_VERIFIER_BLUEPRINT_CODEHASH = 0x2eec837d36c1209f1e17113fbe9cad6a9f63feff96accbf279cd7fa39766ba22;
+bytes32 constant EXIT_VERIFIER_BLUEPRINT_CODEHASH = 0x33a0c63755b842bb1a0e4d22b0fbed601bf835815a865fbe7d9035a8ee635057;
 
 /// @title Vault
 /// @notice Holds the engine's USDC collateral. The chain handles custody only: the engine credits

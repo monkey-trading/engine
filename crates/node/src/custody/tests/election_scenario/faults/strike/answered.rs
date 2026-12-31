@@ -4,8 +4,8 @@
 //! last seq. The client hands the answer to a watcher configured to prove, in its file of answers, after a line whose
 //! ML-DSA half another answer's signature replaced. The watcher passes that line over, and proves the answer against
 //! the head `LogHeads` holds at the seq: it commits, strikes, and pages `watch_proof_submitted`. The vault strikes
-//! epoch 2 and pauses. The strike slashes the member's whole self-bond. The fault proof burns half of the bond and
-//! keeps the rest as the reward.
+//! epoch 2 and pauses. The strike slashes the member's whole self-bond. The fault proof holds half of the bond for the
+//! member's appeal and keeps the rest as the reward.
 
 use std::time::Duration;
 

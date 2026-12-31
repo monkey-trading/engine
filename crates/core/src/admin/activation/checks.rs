@@ -1,11 +1,15 @@
 //! The steps an activation checks before it changes anything: deposit finality's preconditions, the version and the
 //! keys it needs, the parameters and listings as it leaves them, from `V26` the terminal holds, and the payout capacity
 //! and total staked it will put in force; then the custody finality activation's lock of the legacy credits.
+//!
+//! An activation from protocol version `V123` or earlier to `V124` or later also checks the references of the held
+//! and pending deposits.
 
 use crate::admin::activation::{Member, Migration, MigrationStep, StepFlow, activation_command};
 use crate::command::{AdminCommand, Command};
 use crate::deposits::{DepositStatus, legacy_chain_reference};
 use crate::engine::Engine;
+use crate::merkle::QUEUED_SEQ_BYTES;
 use crate::protocol::ProtocolVersion;
 
 /// Why deposit finality refuses to start, or a custody finality activation to apply.
@@ -20,6 +24,8 @@ impl Engine {
             MigrationStep::Checks => refused_or_next(self.activation_checks(migration.to)),
             MigrationStep::TerminalHolds => self.terminal_holds(migration),
             MigrationStep::TerminalConflicts => self.terminal_conflicts(migration),
+            MigrationStep::EightByteHolds => self.eight_byte_references(migration, false),
+            MigrationStep::EightBytePending => self.eight_byte_references(migration, true),
             MigrationStep::DistributionCash => refused_or_next(self.distribution_cash(migration)),
             MigrationStep::StakedTotal => self.staked_total(migration),
             MigrationStep::LegacyLocks => match activation_command(cmd) {
@@ -91,6 +97,40 @@ impl Engine {
         };
         if recorded.uncredited.is_some_and(|hold| hold.reason.holds_deposit()) {
             migration.carried.held.insert(recorded.receipt.transaction_reference());
+        }
+        migration.member = Some(Member::Reference(reference.clone()));
+        StepFlow::More
+    }
+
+    /// Reads the next deposit after the walk's cursor. It reads one deposit in each unit. When `pending` is false, it
+    /// reads the held deposits. When `pending` is true, it reads the pending deposits. It does nothing unless the
+    /// activation is from protocol version `V123` or earlier to `V124` or later. It rejects the activation at a deposit
+    /// whose reference is `QUEUED_SEQ_BYTES` long.
+    ///
+    /// In `V124` and later, no held deposit has such a reference, because its leaf key could be a queued withdrawal's
+    /// (`bounds::input`). No pending deposit has one either. A pending deposit with such a reference leaves the pending
+    /// deposits only through a `RetryDepositScreening` command. In protocol version `V124` and later, that command is
+    /// rejected for an eight-byte reference. The deposit would therefore stay pending permanently. A log that has such
+    /// a deposit needs a fresh start rather than a guessed repair.
+    fn eight_byte_references(&self, migration: &mut Migration, pending: bool) -> StepFlow {
+        if !migration.crosses(ProtocolVersion::V124) {
+            return StepFlow::Next;
+        }
+        let next = if pending {
+            self.pending_deposits.next_after(migration.reference()).map(|(reference, _)| reference)
+        } else {
+            self.held_deposits.next_after(migration.reference()).map(|(reference, _)| reference)
+        };
+        let Some(reference) = next else { return StepFlow::Next };
+        // A held or pending deposit's leaf binds its receipt, where one backs it. A step rebuilds the leaf of each
+        // deposit its witness gives and checks it against the leaf the state root commits. The witness therefore needs
+        // the receipt beside the deposit. The unit reads the receipt so that the witness gives it.
+        self.deposits.get(reference);
+        if reference.len() == QUEUED_SEQ_BYTES {
+            let kind = if pending { "pending" } else { "held" };
+            return StepFlow::Refused(format!(
+                "a {kind} deposit's custody reference is {QUEUED_SEQ_BYTES} bytes, the length of a queued withdrawal's seq"
+            ));
         }
         migration.member = Some(Member::Reference(reference.clone()));
         StepFlow::More

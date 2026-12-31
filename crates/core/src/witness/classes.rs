@@ -176,7 +176,10 @@ impl LeafKind {
     ];
 
     /// The byte the kind's keys start with. Two pairs share one, told apart by their ids' lengths: the eligibility
-    /// declaration and the withdrawal approval (32), and the held deposit and the queued withdrawal (33).
+    /// declaration and the withdrawal approval (32), and the held deposit and the queued withdrawal (33). A queued
+    /// withdrawal's id is eight bytes long. In protocol version `V124` and later, the engine rejects a custody
+    /// reference of that length, so it records no new held deposit under one (`bounds::input`). A log from an earlier
+    /// version may still hold such a deposit.
     pub fn byte(self) -> u8 {
         use LeafKind::*;
         match self {

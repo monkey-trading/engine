@@ -1,6 +1,8 @@
-//! Importing a previous run's cache into the seed file: the rows whose authentication tags verify
-//! under that file's run key, re-tagged under this run's, and the backfill markers of markets that
-//! lost none — the provider-seeded rows and the markers being what the log cannot rebuild.
+//! This module imports a previous run's cache into the seed file. It imports the rows whose tags verify under that
+//! file's run key, re-tagged under this run's key. It also imports the backfill markers of markets that lost no
+//! rows. The provider-seeded rows and the markers are what the log cannot rebuild.
+//!
+//! This module does not import a daily snapshot's frozen copy. `frozen` imports that.
 
 use std::path::Path;
 
@@ -15,28 +17,32 @@ use crate::history::marks::store::setup::read_epoch;
 use crate::history::marks::store::{Row, Store, chain, read_only, store, tag};
 
 impl Store {
-    /// Imports the cache at `prior`, which a previous run left at `path`'s final name: its rows
-    /// whose authentication tags verify under that file's own run key, and backfill markers, both
-    /// with INSERT OR IGNORE, so log-derived rows the replay will re-derive never overwrite what
-    /// the log proves (a full recovery's reset deletes them; `[snapshots]` keeps them). Each
-    /// imported row is re-tagged under this run's key, with the tag of the row below it as
-    /// imported, so the prior run's versions of these rows no longer verify and no stale record
-    /// of a predecessor's tag is carried over.
-    /// Rows the host altered, or a run under another key wrote, fail verification and are dropped with a warning,
-    /// never imported, and so is the backfill marker of each market that lost one, so a configured backfill seeds
-    /// that market again. A prior file of another schema version is skipped: this build cannot
-    /// authenticate its rows, and a configured backfill re-seeds the rest (a full recovery re-derives
-    /// what the log proves). One transaction; the prior file is opened read-only and never modified.
+    /// Imports the cache at `prior`, which a previous run left.
+    ///
+    /// The import reads the rows whose tags verify under that file's own run key, and the backfill markers. Both go in
+    /// with INSERT OR IGNORE, so log-derived rows that the replay will re-derive never overwrite what the log proves. A
+    /// full recovery's reset deletes those rows, and a start with `[snapshots]` leaves them in place. Each imported row
+    /// is re-tagged under this run's key. The prior run's versions of these rows therefore fail verification.
+    ///
+    /// Rows that the host altered, or that a run under another key wrote, fail verification. They are dropped with a
+    /// warning and never imported. The backfill marker of each market that lost a row is dropped too, so a configured
+    /// backfill seeds that market again. A prior file of another schema version is skipped, because this build cannot
+    /// authenticate its rows. A configured backfill then seeds the rest again, and a full recovery re-derives what the
+    /// log proves. The import runs in one transaction. The prior file is opened read-only and never modified.
+    /// A prior file that cannot be opened or read is skipped with an alert, and the function returns 0.
     /// Error cases:
-    /// - the prior file cannot be read
+    /// - the destination's schema check fails
+    /// - a pair's floor or head cannot be read
+    /// - a pair does not match its committed anchor
+    /// - an insert fails
+    /// - the import's transaction cannot start or commit
     pub fn import_prior(&mut self, prior: &Path) -> anyhow::Result<usize> {
         if !prior.exists() {
             return Ok(0);
         }
-        // The prior file is derived and rebuildable: anything about it that cannot be read and
-        // authenticated — a wrong schema, undecodable columns — makes it unavailable, not a boot
-        // failure. The log re-derives what it proves, a configured backfill re-seeds the rest,
-        // and activation replaces the file.
+        // The prior file is derived and can be rebuilt. Anything about it that cannot be read and authenticated makes
+        // it unavailable, not a boot failure. Examples are a wrong schema and columns that do not decode. The log
+        // re-derives what it proves, a configured backfill seeds the rest again, and activation replaces the file.
         let from = match read_only(prior) {
             Ok(from) => from,
             Err(e) => {
@@ -173,8 +179,10 @@ impl Store {
         chain::check_anchors(&tx, &prior_anchors, &pairs)?;
         let mut imported = 0;
         let mut dropped = 0;
-        // The markets any of whose prior rows was dropped: their backfill markers are not imported, so the backfill
-        // seeds what was lost again. A key change drops every row, and with it every marker.
+        // This set holds the markets with at least one dropped prior row. Their backfill markers are not imported, so
+        // the backfill seeds what was lost again. A key change drops every row that the other key wrote, and with those
+        // rows the markers of the markets they belonged to. A market with a marker and no rows loses nothing, so it
+        // keeps its marker.
         let mut lost = std::collections::BTreeSet::new();
         {
             let mut insert = tx
@@ -183,7 +191,7 @@ impl Store {
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 )
                 .context("preparing the prior marks import")?;
-            // The row last imported, whose new tag the next row of its pair records.
+            // This value holds the row imported last. The next row of its pair records that row's new tag.
             let mut below: Option<((u32, Resolution), Millis, [u8; 16])> = None;
             for (market, resolution, bucket, open, high, low, close, provenance, prev, stored, prev_tag) in rows {
                 let resolution = match u8::try_from(resolution).ok().and_then(Resolution::from_tag) {
@@ -222,8 +230,8 @@ impl Store {
                     lost.insert(i64::from(market));
                     continue;
                 }
-                // The row's link must name the row imported just below it; any other shape is a
-                // gap, which the chain validation that follows the import refuses.
+                // The row's link must point to the row imported just below it. Any other shape is a gap, which the
+                // chain validation after the import rejects.
                 let prev_tag = match (prev, below) {
                     (None, _) => None,
                     (Some(prev), Some((pair, bucket_below, tag_below)))

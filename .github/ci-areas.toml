@@ -1081,7 +1081,8 @@ paths = [
   "scripts/dev-operator-faults.sh", "scripts/dev-bounty-awards.sh", "scripts/dev-vault-move.sh",
   "scripts/dev-watch-proves.sh",
   "scripts/dev-availability.sh", "scripts/dev-price-vote.sh", "scripts/dev-replay-dispute.sh",
-  "scripts/dev-watch-proves.sh", "scripts/dev-input-proofs.sh", "scripts/dev-watch-quotes.sh",
+  "scripts/dev-watch-proves.sh", "scripts/dev-input-proofs.sh", "scripts/dev-bond-appeal.sh",
+  "scripts/dev-watch-quotes.sh",
 ]
 areas = ["daily_rotation"]
 

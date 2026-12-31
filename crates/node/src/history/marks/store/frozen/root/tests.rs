@@ -1,5 +1,6 @@
-//! The root over a frozen copy's rows binds each row's key and every column it stores, takes rows only in key
-//! order, and stays the value an earlier build wrote into its snapshots.
+//! These tests check the root over a frozen copy's rows. The root binds each row's key and every column the row
+//! stores. It accepts rows only in key order. Its value for given rows never changes, because a start checks each
+//! snapshot's copy against the root that the snapshot carries.
 
 use super::*;
 
@@ -8,8 +9,9 @@ const BASE: Millis = 1_792_489_860_000;
 /// A change to one column of a row.
 type Change = fn(&mut SnapRow);
 
-/// A root over a minute row and the minute after it, which names it below and binds its tag, and
-/// changing any column of the second row, or its key, changes the root.
+/// Builds a root over a minute row and the minute after it, whose link points to the first row. The second row stores
+/// a predecessor tag, and the root hashes that stored value.
+/// Changing any column of the second row, or its key, changes the root.
 #[test]
 fn the_root_binds_each_rows_key_and_every_column_it_stores() {
     let next = || row(BASE + 60_000, Some(BASE), Some([1; 16]));
@@ -38,13 +40,13 @@ fn the_root_binds_each_rows_key_and_every_column_it_stores() {
     }
     assert_ne!(root_of(2, Resolution::S1, |_| {}), base, "the root does not bind the market");
     assert_ne!(root_of(1, Resolution::H1, |_| {}), base, "the root does not bind the resolution");
-    // A text moved from one column into the next is another row: each column is length-prefixed.
+    // Text moved from one column into the next gives another row, because each column is length-prefixed.
     let moved = root_of(1, Resolution::M1, |row| (row.open, row.high) = ("6700067100".into(), String::new()));
     assert_ne!(moved, base);
 }
 
-/// A row that does not come after the last one in key order, a negative bucket's included, is refused, and the
-/// builder never sees it.
+/// A row that does not come after the last one in key order is rejected, including one with a negative bucket. The
+/// builder never sees such a row.
 #[test]
 fn rows_out_of_key_order_are_refused() {
     let mut root = Root::default();
@@ -66,7 +68,7 @@ fn rows_out_of_key_order_are_refused() {
     assert!(signed.add(1, Resolution::S1, &row(-2_000, None, None)).is_err(), "a negative bucket orders below zero");
 }
 
-/// No rows give the empty trie's root, and two rows give the root this build's snapshots carry, which a start of a
+/// No rows give the empty trie's root. Two rows give the root that this build's snapshots carry, which a start of a
 /// later build checks their copies against.
 #[test]
 fn the_root_is_the_one_snapshots_carry() {
@@ -79,7 +81,7 @@ fn the_root_is_the_one_snapshots_carry() {
 
 // ── Helpers ──
 
-/// A log-derived row at `bucket` naming `prev` below it and binding `prev_tag`.
+/// Returns a log-derived row at `bucket` whose link points to `prev` and binds `prev_tag`.
 fn row(bucket: Millis, prev: Option<Millis>, prev_tag: Option<[u8; 16]>) -> SnapRow {
     SnapRow {
         bucket,

@@ -11,12 +11,14 @@ interface IBurnableToken {
 }
 
 /// @title BondBurn
-/// @notice Burns a fixed share of every slashed self-bond, whoever proves the fault. A member holds the key it signs
-/// with, so it can commit to a proof against itself, or challenge its own checkpoint, before it cheats. Without a burn,
-/// the member would win its whole slashed bond back. With one, every proven fault costs the member the burned share,
-/// and the prover or challenger is paid the rest.
-/// @notice Each dispute contract burns the share with the MONKEY token's `burn` function, which lowers MONKEY's total
-/// supply by the same amount.
+/// @notice Sets a fixed share of every slashed self-bond aside to be burned, whoever proves the fault. `Availability`
+/// burns the share at once. Every other dispute contract holds it for the member's appeal first (`BondHolds`), and
+/// burns it unless the member appeals and MONKEY stakers uphold the appeal (`BondAppeal`). The prover or challenger
+/// is paid the rest of the bond.
+/// @notice A member holds the key it signs with, so it can commit to a proof against itself, or challenge its own
+/// checkpoint, before it cheats. Without a burn, the member would win its whole slashed bond back. With one, every
+/// proven fault costs the member the burned share, unless stakers uphold its appeal.
+/// @notice A burn calls the MONKEY token's `burn` function, which lowers MONKEY's total supply by the same amount.
 /// @dev Each dispute contract that slashes a self-bond receives the share in its constructor and stores it for its
 /// life. The replay dispute game reads the share of the availability contract it is deployed over.
 library BondBurn {

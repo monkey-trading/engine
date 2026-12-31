@@ -651,6 +651,8 @@ jobs:
         run: ./scripts/dev-input-proofs.sh
       - name: Run the price vote dev scenario
         run: ./scripts/dev-price-vote.sh
+      - name: Run the appeal dev scenario
+        run: ./scripts/dev-bond-appeal.sh
       - name: Run the replay dispute dev scenario
         run: ./scripts/dev-replay-dispute.sh
       - name: Keep the scenario nodes' logs
@@ -1536,16 +1538,53 @@ jobs:
         with:
           prefix: wasm-verifier
 
+  # Builds what the guest's dev scenario runs from the node: engine-node's library tests and the `engine` binary.
+  # Compiling the library's tests takes about 17 GiB at its peak, more than the guest job's scenario may hold beside the
+  # guest's builds, so this job builds them on a runner of its own, as the other jobs that compile them do.
+  guest-node:
+    needs: changes
+    if: needs.changes.outputs.guest == 'true' && needs.changes.outputs.draft != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: engine-lib
+          save-if: false
+          cache-on-failure: true
+      - name: Build the node's library tests and binary
+        run: |
+          set -euo pipefail
+          tests=$(cargo test --locked -p engine-node --lib --no-run --message-format=json \
+            | jq -r 'select(.reason == "compiler-artifact" and .target.name == "engine_node" and .profile.test)
+              | .executable')
+          cargo build --locked -p engine-node
+          mkdir -p out/guest-node
+          cp "$tests" out/guest-node/engine-node-lib-tests
+          cp target/debug/engine out/guest-node/engine
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: guest-node
+          path: out/guest-node
+          retention-days: 3
+          compression-level: 1
+          if-no-files-found: error
+
   # Builds the replay dispute's SP1 guest and its program hash through the action the release's builds also use,
   # checks the guest's workspaces' formatting and lints its host, writes the guest's input for the first micro-step of
   # each kind of the latest reference log, from V116 on, beside the statement each must make, computed natively, and
   # runs the guest on each in SP1's executor, which must commit that statement. The action also builds the prover
   # image in Docker, and the job runs that image on the same inputs. It then runs the guest's dev scenario, proving
-  # nothing. A pull request and a merge group build it once; a push to main, the nightly run and a manual run
-  # build it twice, the second from another checkout path, and `guest-compare` fails if the two differ.
+  # nothing, on the node's tests and binary that `guest-node` builds. A pull request and a merge group build it once;
+  # a push to main, the nightly run and a manual run build it twice, the second from another checkout path, and
+  # `guest-compare` fails if the two differ.
   guest:
     name: guest (${{ matrix.run }})
-    needs: changes
+    needs: [changes, guest-node]
     if: needs.changes.outputs.guest == 'true' && needs.changes.outputs.draft != 'true'
     strategy:
       fail-fast: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
@@ -1599,13 +1638,22 @@ jobs:
       - name: Run the prover image on each input
         if: matrix.run == 'first'
         run: ./scripts/check-prover-image.sh out/guest out/guest-inputs
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: matrix.run == 'first'
+        with:
+          name: guest-node
+          path: out/guest-node
       # A CI runner's memory holds no compressed proof, so the scenario runs every input in SP1's executor and proves
-      # none.
+      # none. It runs the node's tests and binary that `guest-node` built.
       - name: Run the guest dev scenario
         if: matrix.run == 'first'
         env:
           GUEST_PROVE: "0"
-        run: ./scripts/dev-guest.sh
+          GUEST_NODE_TESTS: out/guest-node/engine-node-lib-tests
+          GUEST_NODE_ENGINE: out/guest-node/engine
+        run: |
+          chmod +x out/guest-node/engine-node-lib-tests out/guest-node/engine
+          ./scripts/dev-guest.sh
 
   guest-compare:
     needs: [changes, guest]
@@ -2579,6 +2627,23 @@ jobs:
           gh run cancel ${{ github.run_id }} \
             || echo "::warning::Run not cancelled (read-only fork token, or an API error); other jobs continue."
 
+  cancel-guest-node:
+    needs: guest-node
+    if: failure() && needs.guest-node.result == 'failure'
+      && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh run cancel ${{ github.run_id }} \
+            || echo "::warning::Run not cancelled (read-only fork token, or an API error); other jobs continue."
+
   cancel-guest:
     needs: guest
     if: failure() && needs.guest.result == 'failure'
@@ -2825,7 +2890,7 @@ jobs:
   # `scripts/ci-changes-test.sh`.
   ci-passed:
     if: always()
-    needs: [changes, fmt, file-loc, clippy, test-core, test-rest, test-production, reference-examples, reference-logs, reference-logs-frozen, cargo-deny, contracts, dev-vault-deposits, dev-sub-accounts, dev-daily-rotation, dev-short-turns, dev-trace-horizon, dev-stark-verifier, engine-build, dev-metrics-alerts, dev-alert-outbox, dev-ct-watch, dev-browser-origin, dev-dashboard-data, dev-proxy-protocol, dev-scenario-tests, dev-batch-orders, dev-snapshot-restart, dev-rwa-feeds, dev-cme-feeds, dev-share-feeds, dev-toxicity, dev-venue-load, dev-load, dev-soak, dev-recovery-scale, dev-loss-trigger, dev-attestation-verifier, dev-signed-api, dev-production-secrets, dev-log-heads, dev-watch, dev-acme, wasm-verifier, wasm-verifier-compare, guest, guest-compare, image, image-compare, release-dry-run, release-checks, review-delta, merge-approval, ci-changes, snp-host, prose, papers]
+    needs: [changes, fmt, file-loc, clippy, test-core, test-rest, test-production, reference-examples, reference-logs, reference-logs-frozen, cargo-deny, contracts, dev-vault-deposits, dev-sub-accounts, dev-daily-rotation, dev-short-turns, dev-trace-horizon, dev-stark-verifier, engine-build, dev-metrics-alerts, dev-alert-outbox, dev-ct-watch, dev-browser-origin, dev-dashboard-data, dev-proxy-protocol, dev-scenario-tests, dev-batch-orders, dev-snapshot-restart, dev-rwa-feeds, dev-cme-feeds, dev-share-feeds, dev-toxicity, dev-venue-load, dev-load, dev-soak, dev-recovery-scale, dev-loss-trigger, dev-attestation-verifier, dev-signed-api, dev-production-secrets, dev-log-heads, dev-watch, dev-acme, wasm-verifier, wasm-verifier-compare, guest-node, guest, guest-compare, image, image-compare, release-dry-run, release-checks, review-delta, merge-approval, ci-changes, snp-host, prose, papers]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -2872,7 +2937,7 @@ jobs:
                "dev-attestation-verifier": "attestation_verifier",
                "dev-signed-api": "signed_api", "dev-production-secrets": "production_secrets", "dev-log-heads": "log_heads", "dev-watch": "watch",
                "dev-acme": "acme", "wasm-verifier": "wasm_verifier", "wasm-verifier-compare": "wasm_verifier",
-               guest: "guest", "guest-compare": "guest", image: "image",
+               "guest-node": "guest", guest: "guest", "guest-compare": "guest", image: "image",
                "image-compare": "image", "release-dry-run": "release", "release-checks": "release",
                "review-delta": "agent_scripts", "merge-approval": "merge_approval",
                "ci-changes": "ci_changes", "snp-host": "snp_host", prose: "prose", papers: "papers"} as $area
@@ -2883,7 +2948,7 @@ jobs:
                "dev-snapshot-restart", "dev-rwa-feeds", "dev-toxicity", "dev-venue-load", "dev-load", "dev-soak",
                "dev-recovery-scale", "dev-loss-trigger", "dev-cme-feeds", "dev-share-feeds", "dev-attestation-verifier",
                "dev-signed-api", "dev-production-secrets", "dev-log-heads", "dev-watch", "dev-acme", "wasm-verifier",
-               "guest", "image", "release-dry-run"] as $long
+               "guest-node", "guest", "image", "release-dry-run"] as $long
             | ($ENV.EVENT == "pull_request" or $ENV.EVENT == "merge_group") as $change
             | ($run.draft == "true" and $ENV.DRAFT == "true") as $draft
             | all(to_entries[]; .value.result == "success"

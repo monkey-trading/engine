@@ -83,7 +83,7 @@ fn the_runbooks_price_vote_deployment_carries_the_inputs() {
         "the move does not deploy the price vote"
     );
     assert!(
-        moving.contains("\"[$FAULT_PROOF,$INPUT_PROOF,$AVAILABILITY,$PRICE_VOTE]\""),
+        moving.contains("\"[$FAULT_PROOF,$INPUT_PROOF,$AVAILABILITY,$PRICE_VOTE,$BOND_APPEAL]\""),
         "the launch vault does not name the price vote among its dispute contracts"
     );
     assert!(

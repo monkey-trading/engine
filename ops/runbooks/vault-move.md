@@ -98,6 +98,7 @@ export BOND_ESCROW=0x...       # the launch BondEscrow, which holds challenge bo
 export HOLDS=0x...             # the launch CheckpointHolds: cast call $STORE 'holds()(address)'
 export AVAILABILITY=0x...      # the launch Availability: availability.contract
 export PRICE_VOTE=0x...        # the launch PriceVote: price_vote.contract, and [vote] contract for engine vote
+export BOND_APPEAL=0x...       # the launch BondAppeal, which hears appeals of held self-bond shares
 export CANDIDATE=0x...         # the launch operator's candidate account
 export ADMIN_KEY=0x...         # the launch operator's admin key: operator.public_key's address
 export ADMIN_PQ_KEY_ID=0x...   # its ML-DSA-65 key's id: operator.pq_public_key's, jq -r .key_id <its key file>
@@ -147,8 +148,8 @@ schedule, so both must be the alpha's `init-emissions` values.
 
 The sixth command simulates a burn of nothing from the minter's address and prints `0x`. It reverts
 for a MONKEY that has no `burn` function. Each dispute contract calls that function to burn its share
-of a slashed self-bond. The simulation needs a sender other than the zero address, since the token
-rejects a burn from the zero address.
+of a slashed self-bond, at once or once no appeal of the share is upheld. The simulation needs a
+sender other than the zero address, since the token rejects a burn from the zero address.
 
 **Approval:** the owner, as part of the alpha's deployment.
 
@@ -214,13 +215,14 @@ account, deploy these in this order:
 3. `LogHeads` for the launch vault;
 4. `OperatorSchedule` over the kept registry, the kept `SeedReceiver` and the new `LogHeads`;
 5. `ParameterVote` over the new schedule;
-6. `FaultProof` for the launch vault, with the share of a slashed self-bond to burn;
+6. `FaultProof` for the launch vault, with the share of a slashed self-bond to hold for an appeal;
 7. `InputProof` for the launch vault, with the allowed lag and the share;
 8. `BondEscrow` for the launch vault on real USDC;
 9. `Availability` over the launch vault and the escrow, with the share;
 10. `PriceVote` over the launch vault and the escrow, with the share;
-11. `ReplayDisputeExtension` over the launch vault, the escrow and `Availability`;
-12. `ReplayDispute` over the same contracts and the extension.
+11. `BondAppeal` over the launch vault and the price vote;
+12. `ReplayDisputeExtension` over the launch vault, the escrow and `Availability`;
+13. `ReplayDispute` over the same contracts and the extension.
 
 Plan the addresses with `cast compute-address`. Use the constructor values that these sections give:
 
@@ -229,6 +231,7 @@ Plan the addresses with `cast compute-address`. Use the constructor values that 
 - [Deploy the bond escrow](deploy-and-rollback.md#deploy-the-bond-escrow);
 - [Deploy the holds and availability challenges](deploy-and-rollback.md#deploy-the-holds-and-availability-challenges);
 - [Deploy the price vote](deploy-and-rollback.md#deploy-the-price-vote);
+- [Deploy the appeal contract](deploy-and-rollback.md#deploy-the-appeal-contract);
 - [Deploy the replay dispute game](deploy-and-rollback.md#deploy-the-replay-dispute-game).
 
 The replay dispute game and its extension come last, so the addresses planned before them hold.
@@ -262,9 +265,9 @@ They are the tuple `(900,3600,1000,86400,$HOLDS,1048576)` from `[vault]` in
 - the most instructions that a checkpoint may cover after its parent, 1,048,576.
 
 The last argument is the list of dispute contracts that the vault names. It holds the launch
-`FaultProof`, `InputProof`, `Availability` and `PriceVote`, written `"[$FAULT_PROOF,$INPUT_PROOF,$AVAILABILITY,$PRICE_VOTE]"`.
-Their addresses and the holds' address are planned with the others, so they are known before the
-vault deploys.
+`FaultProof`, `InputProof`, `Availability`, `PriceVote` and `BondAppeal`, written
+`"[$FAULT_PROOF,$INPUT_PROOF,$AVAILABILITY,$PRICE_VOTE,$BOND_APPEAL]"`. Their addresses and the
+holds' address are planned with the others, so they are known before the vault deploys.
 
 The vault creates its exit verifier at its CREATE nonce 1, and its checkpoint store at nonce 2,
 where the trading server will look for the store. It creates its deposit counter, `DepositInputs`,
@@ -330,7 +333,7 @@ value, deploy the launch vault again.
 
 Check that the vault names the launch fault proof and input proof, which must have deployed at
 their planned addresses. Check also that the input proof holds the allowed lag, and that both
-contracts burn the share:
+contracts hold the share for an appeal:
 
 ```shell
 cast call $VAULT 'isDisputeContract(address)(bool)' $FAULT_PROOF --rpc-url $RPC
@@ -369,6 +372,10 @@ cast call $VAULT 'usdc()(address)' --rpc-url $RPC
 
 The first command prints `$VAULT`, and the other two print the same token. If either differs, deploy
 the escrow again.
+
+Check the appeal contract with the checks that
+[Deploy the appeal contract](deploy-and-rollback.md#deploy-the-appeal-contract) lists. If it is at
+another address, deploy the launch vault again.
 
 Check the replay dispute game with the checks that
 [Deploy the replay dispute game](deploy-and-rollback.md#deploy-the-replay-dispute-game) lists. The

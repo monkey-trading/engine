@@ -40,9 +40,9 @@ import {Vault} from "./Vault.sol";
 /// frame carries its ML-DSA-65 half only when a chain point signs it, and a seal carries ECDSA alone.
 /// @notice A strike whose artefacts all carry both halves pays, once per epoch. The first such proof of an epoch from a
 /// recipient committed to it in an earlier block (`commit`) slashes the whole self-bond of the member the artefacts'
-/// turn assignments name into this contract, through `Staking.slashBond`. This contract burns `bondBurnBps` of the
-/// bond and keeps the rest as the epoch's reward. The reward goes to the
-/// recipient of the earliest commitment among the epoch's paying proofs that name that member, submitted until the
+/// turn assignments name into this contract, through `Staking.slashBond`. This contract holds `bondBurnBps` of the
+/// bond for the member's appeal and keeps the rest as the epoch's reward. The reward goes to the recipient of the
+/// earliest commitment among the epoch's paying proofs that name that member, submitted until the
 /// vault's challenge window has passed since the first, and `settle` pays it from then. An artefact names the member
 /// of the assignment at the turn and position it signs, if that assignment held office under the epoch; one that did
 /// not names no one. Two assignments naming two members, a member with no self-bond, and a proof that includes a seal
@@ -125,7 +125,7 @@ contract FaultProof is StrikeReward, InputRecords {
     /// is also the zero address when `hybrid` is false. `recipient` is the recipient that this proof made the epoch's
     /// reward go to. It is the zero address when this proof did not win the reward for its recipient. `taken` is the
     /// MONKEY this proof slashed from `member`'s self-bond. It is zero for every proof except the epoch's first paying
-    /// proof. `bondBurnBps` of `taken` is burned, and the rest is the reward.
+    /// proof. `bondBurnBps` of `taken` is held for the member's appeal, and the rest is the reward.
     event EquivocationProven(
         uint64 indexed epoch,
         uint64 seq,
@@ -151,7 +151,8 @@ contract FaultProof is StrikeReward, InputRecords {
     error NotAnAnswer(Kind kind);
 
     /// @param vault_ The vault whose signer history and checkpoints the proofs are checked against.
-    /// @param bondBurnBps_ The share of each slashed self-bond to burn, in basis points, from 1 to 9,999.
+    /// @param bondBurnBps_ The share of each slashed self-bond to hold for the member's appeal, in basis points, from
+    /// 1 to 9,999.
     constructor(Vault vault_, uint16 bondBurnBps_) StrikeReward(vault_, bondBurnBps_) {}
 
     /// @notice Proves the fault `a` and `b` show under `epoch`, and returns the member it names.
@@ -202,8 +203,8 @@ contract FaultProof is StrikeReward, InputRecords {
     /// which anyone may call again if it cannot yet.
     /// @return epoch The signer epoch struck.
     /// @return member The member the artefacts name, zero for none.
-    /// @return taken The MONKEY this proof slashed from the member's self-bond. `bondBurnBps` of it is burned, and the
-    /// rest is the epoch's reward.
+    /// @return taken The MONKEY this proof slashed from the member's self-bond. `bondBurnBps` of it is held for the
+    /// member's appeal, and the rest is the epoch's reward.
     /// @dev Reverts unless each artefact decodes as its kind, each artefact's ECDSA half recovers the vault's signer of
     /// its epoch (`InvalidSigner`), both name one epoch and seq and conflict there (`NotConflicting`), each
     /// checkpoint's and head's ML-DSA-65 half, and each answer's and frame's that has one, verifies under the epoch's

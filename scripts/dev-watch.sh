@@ -28,8 +28,8 @@
 #      checkpoint with epoch 2's key at a seq the node's log seals otherwise. In the next block, the watcher commits to
 #      a proof of the forged checkpoint against the head that the node posted to LogHeads. The watcher strikes in the
 #      block after that. The vault then strikes epoch 2 and pauses. A copier of the submitted proof is paid nothing.
-#      The fault proof burns half of the member's self-bond. Once the challenge window passes, the watcher's recipient
-#      holds the other half.
+#      The fault proof holds half of the member's self-bond for the member's appeal. Once the challenge window passes,
+#      the watcher's recipient holds the other half.
 #   7. a watcher's quote check runs on the price vote scenario's Anvil stage (`scripts/dev-watch-quotes.sh`, an
 #      engine-node lib test). The node prices BTC-USD and ETH-USD from a loopback stand-in for Kraken. The watcher
 #      records its own connection to another stand-in. Honest books for WATCH_HONEST_MINUTES minutes, 60 by default,

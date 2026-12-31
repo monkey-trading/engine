@@ -13,7 +13,7 @@ use crate::command::AdminCommand;
 use crate::engine::Engine;
 use crate::event::{Event, Events};
 use crate::governance::{Limit, MAX_RESTRICTIONS, MarketBaseline, ParamsBaseline, Restriction, command_hash};
-use crate::market::{MarketSpec, Tier};
+use crate::market::{LazySpec, MarketSpec, Tier};
 use crate::operator_bounds::within_half;
 use crate::params::ProtocolParams;
 use crate::protocol::ProtocolVersion;
@@ -51,6 +51,16 @@ impl MarketBaseline {
             margin_tiers: spec.margin_tiers.clone(),
             house_cap_bps: spec.house_cap_bps,
             house_cap_floor: spec.house_cap_floor,
+        }
+    }
+
+    /// Returns the restricted fields of a listed market's spec. While the spec is encoded, it reads each field alone, so
+    /// a comparison with a baseline does not decode the whole spec.
+    fn read(spec: &LazySpec) -> Self {
+        Self {
+            margin_tiers: spec.margin_tiers().to_vec(),
+            house_cap_bps: spec.house_cap_bps(),
+            house_cap_floor: spec.house_cap_floor(),
         }
     }
 
@@ -208,7 +218,7 @@ impl Engine {
             Some(id) => {
                 let Some(market) = self.markets.get(&id) else { return };
                 if let Some(baseline) = self.governance.market_baselines.get_mut(&id) {
-                    *baseline = MarketBaseline::of(&market.spec);
+                    *baseline = MarketBaseline::read(&market.spec);
                     self.restrict();
                 }
             }
@@ -268,13 +278,13 @@ impl Engine {
             if !held_markets.contains(&id) {
                 let baseline =
                     governance.market_baselines.remove(&id).expect("ids hold only baselines and held markets");
-                if MarketBaseline::of(&market.spec) != baseline {
+                if MarketBaseline::read(&market.spec) != baseline {
                     baseline.write(&mut markets.get_mut(&id).expect("listed").spec);
                 }
                 continue;
             }
             let baseline =
-                governance.market_baselines.entry(id).or_insert_with(|| MarketBaseline::of(&market.spec)).clone();
+                governance.market_baselines.entry(id).or_insert_with(|| MarketBaseline::read(&market.spec)).clone();
             let mut strict = baseline;
             for restriction in restrictions.values() {
                 if let Limit::Market { market, margin_tiers, house_cap_bps, house_cap_floor } = &restriction.limit
@@ -289,7 +299,7 @@ impl Engine {
                         house_cap_floor.map_or(strict.house_cap_floor, |floor| floor.min(strict.house_cap_floor));
                 }
             }
-            if MarketBaseline::of(&market.spec) != strict {
+            if MarketBaseline::read(&market.spec) != strict {
                 strict.write(&mut markets.get_mut(&id).expect("listed").spec);
             }
         }

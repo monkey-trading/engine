@@ -95,6 +95,52 @@ pub fn filled(engine: &Engine, per_cent: usize, version: ProtocolVersion) -> Eng
     engine
 }
 
+/// Returns the filled `engine` with one restriction due to lapse while every other one still applies. At a lapse,
+/// `restrict` merges each restriction's table of margin bands with its baseline's (`stricter_tiers`). A merge needs
+/// each table's last band to be unbounded. Each restriction and each baseline therefore gets a table of
+/// `MAX_MARGIN_BANDS` bands whose last band is unbounded. A vote that restricts only margin bands leaves a market's
+/// house cap and floor at the baseline's values. Each restricted market therefore gets the restriction's margin bands
+/// and the baseline's house cap and floor. The first restriction's baseline becomes its market's own values, and every
+/// other restriction lapses a day after the engine's time. At the next `Tick`, the first restriction alone lapses and
+/// writes its market's values back. Every other restricted market keeps its values, so the `Tick` only compares them
+/// with their restrictions.
+pub fn lapsing_one(engine: &Engine) -> Engine {
+    let mut state = serde_json::to_value(engine).expect("the engine encodes");
+    let later = engine.now() + 24 * 60 * 60 * 1000;
+    let bands: Vec<Value> = (0..MAX_MARGIN_BANDS)
+        .map(|n| {
+            let up_to = if n + 1 < MAX_MARGIN_BANDS { json!(((n + 1) * 1_000).to_string()) } else { Value::Null };
+            json!({ "up_to": up_to, "bps": 100 + n })
+        })
+        .collect();
+    let restrictions = state["governance"]["restrictions"].as_object().expect("the fill holds restrictions").clone();
+    for (proposal, restriction) in &restrictions {
+        let market = restriction["limit"]["market"].to_string();
+        state["governance"]["restrictions"][proposal]["limit"]["margin_tiers"] = json!(bands);
+        state["governance"]["market_baselines"][&market]["margin_tiers"] = json!(bands);
+        // A restriction may name a synthetic market, which is not listed.
+        let Some(spec) = state["markets"].get_mut(&market).map(|market| &mut market["spec"]) else { continue };
+        let own = json!({
+            "margin_tiers": spec["margin_tiers"],
+            "house_cap_bps": spec["house_cap_bps"],
+            "house_cap_floor": spec.get("house_cap_floor").cloned().unwrap_or_else(|| json!("0")),
+        });
+        // The fill's baselines set a house cap of 1,000 bps and no floor.
+        spec["margin_tiers"] = json!(bands);
+        spec["house_cap_bps"] = json!(1_000);
+        spec["house_cap_floor"] = json!("0");
+        if proposal == "0" {
+            state["governance"]["market_baselines"][&market] = own;
+        } else {
+            state["governance"]["restrictions"][proposal]["expires_at"] = json!(later);
+        }
+    }
+    let mut engine: Engine = serde_json::from_value(state).expect("the engine decodes");
+    engine.rebuild_resting();
+    engine.restore_indexes();
+    engine
+}
+
 /// Returns the binary terms of `terms` for each underlying of `underlyings`, with every list at its cap.
 fn binary_terms(terms: &Value, underlyings: &[MarketId]) -> Value {
     let template = terms["underlyings"][0].clone();

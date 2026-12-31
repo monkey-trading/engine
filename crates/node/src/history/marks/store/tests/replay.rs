@@ -1,8 +1,9 @@
-//! Replayed interior rows: an older authentic version of a row with a row above it, put back by
-//! the host while the node runs, is refused at serve time — whether the row was rewritten after
-//! the row above arrived (a gap filled under it, a late sample merged into it), which the
-//! committed anchors pin by tag, or only grew while it was the head, which the row above vouches
-//! for by the tag it recorded.
+//! These tests check replayed interior rows. While the node runs, the host puts back an older authentic version of a
+//! row that has a row above it, and the read rejects it at serve time. Two cases are covered:
+//!
+//! - The row was rewritten after the row above arrived, because a gap was filled under it or a late sample merged
+//!   into it. The committed anchors pin such a row by its tag.
+//! - The row only grew while it was the head. The row above vouches for it by the tag that the row above recorded.
 
 use rusqlite::Connection;
 use rusqlite::types::Value;
@@ -14,7 +15,7 @@ const MIN: i64 = 60_000;
 const HOUR: i64 = 3_600_000;
 const COLUMNS: &str = "bucket, open, high, low, close, provenance, prev_bucket, tag, prev_tag";
 
-/// Every stored column of one 1m row of market 1, as the host would copy it.
+/// Returns the columns in `COLUMNS` of one 1m row of market 1, as the host would copy it.
 fn capture(path: &std::path::Path, bucket: i64) -> Vec<Value> {
     Connection::open(path)
         .unwrap()
@@ -26,7 +27,7 @@ fn capture(path: &std::path::Path, bucket: i64) -> Vec<Value> {
         .unwrap()
 }
 
-/// The host puts a copied row back, over whatever now holds its bucket.
+/// Puts a copied row back, as the host would, over whatever holds its bucket at that moment.
 fn restore(path: &std::path::Path, row: &[Value]) {
     Connection::open(path)
         .unwrap()
@@ -53,7 +54,7 @@ async fn page(store: &Store, from: i64, to: i64) -> anyhow::Result<MarksPage> {
     store.reader().page(1, Resolution::M1, from, to, 100, 100).await
 }
 
-/// Every window refuses, naming a replayed row.
+/// Checks that every window is rejected with an error that reports a replayed row.
 async fn assert_refused(store: &Store, windows: &[(i64, i64)]) {
     for &(from, to) in windows {
         let err = page(store, from, to).await.expect_err("served a replayed row");
@@ -67,19 +68,20 @@ async fn assert_refused(store: &Store, windows: &[(i64, i64)]) {
 #[tokio::test]
 async fn a_gap_filled_under_a_row_cannot_be_undone_by_restoring_the_row() {
     let (path, mut store) = fresh_store_at("marks-replay-gap", Retentions::defaults());
-    // Live marks write A and C, and the host captures C's row; D follows, so C is interior.
+    // The buckets A to D are at 0, 1, 2 and 3 minutes after `BASE`. Live marks write A and C, and the host captures
+    // C's row. D follows, so C is interior.
     store.observe(&[(1, BASE, fixed("1")), (1, BASE + 2 * MIN, fixed("3"))]).unwrap();
     let captured = capture(&path, BASE + 2 * MIN);
     store.observe(&[(1, BASE + 3 * MIN, fixed("4"))]).unwrap();
     // A backfill inserts B and C re-links to B.
     store.seed(&[seed_at(BASE + MIN, "2")], BASE + 3 * MIN).unwrap();
     assert_eq!(page(&store, i64::MIN, i64::MAX).await.unwrap().entries.len(), 4);
-    // The host deletes B and puts C's captured row back: neighbors unchanged, every tag and link
+    // The host deletes B and puts C's captured row back. The neighbors are unchanged, and every tag and link is
     // authentic on its own.
     delete(&path, BASE + MIN);
     restore(&path, &captured);
-    // Any window holding C refuses, and so does one that ends below it and would hide B: the row
-    // above a window vouches for the span it closes.
+    // Any window that holds C is rejected. So is a window that ends below C and would hide B, because the row above a
+    // window vouches for the span it closes.
     let c = BASE + 2 * MIN;
     assert_refused(
         &store,
@@ -97,7 +99,7 @@ async fn an_earlier_ohlc_of_a_bucket_that_grew_while_it_was_the_head_is_refused(
     store.observe(&[(1, BASE + MIN, fixed("9"))]).unwrap();
     store.observe(&[(1, BASE + 2 * MIN, fixed("4"))]).unwrap();
     assert!(page(&store, i64::MIN, i64::MAX).await.is_ok());
-    // The head moved on, so the row above vouches for the bucket's final content.
+    // The head advanced, so the row above vouches for the bucket's final content.
     restore(&path, &early);
     let at = BASE + MIN;
     assert_refused(&store, &[(i64::MIN, i64::MAX), (at, at), (BASE, at), (at, BASE + 10 * MIN)]).await;
@@ -107,12 +109,12 @@ async fn an_earlier_ohlc_of_a_bucket_that_grew_while_it_was_the_head_is_refused(
 async fn an_earlier_version_of_a_row_a_late_sample_merged_into_is_refused() {
     let (path, mut store) = fresh_store_at("marks-replay-late", Retentions::defaults());
     store.observe(&[(1, BASE, fixed("1")), (1, BASE + MIN, fixed("5")), (1, BASE + 2 * MIN, fixed("4"))]).unwrap();
-    // The row above recorded B's tag as it stands now; a late sample then rewrites B.
+    // The row above recorded B's current tag. A late sample then rewrites B.
     let before = capture(&path, BASE + MIN);
     store.observe(&[(1, BASE + MIN + 1_000, fixed("9"))]).unwrap();
     let after = page(&store, BASE + MIN, BASE + MIN).await.unwrap();
     assert_eq!(after.entries[0].high, fixed("9"));
-    // Restoring the version the row above recorded passes that row's check; the pin refuses it.
+    // Restoring the version that the row above recorded passes that row's check, but the pin rejects it.
     restore(&path, &before);
     let at = BASE + MIN;
     assert_refused(&store, &[(i64::MIN, i64::MAX), (at, at), (BASE, at), (at, BASE + 10 * MIN), (BASE, at - 1)]).await;
@@ -127,7 +129,7 @@ async fn head_merges_pin_nothing_and_a_prune_drops_the_pins_below_the_floor() {
         store.observe(&[*sample]).unwrap();
     }
     assert_eq!(pinned(&store), 0, "live marks at the head pin nothing");
-    // A backfill under the floor pins the row it re-links, and the next prune that passes it drops the pin.
+    // A backfill under the floor pins the row it re-links, and the next prune that passes the row drops the pin.
     store.seed(&[seed_at(BASE - MIN, "1"), seed_at(BASE - 2 * MIN, "1")], BASE).unwrap();
     assert_eq!(pinned(&store), 1);
     store.observe(&[(1, BASE + 2 * HOUR, fixed("3"))]).unwrap();
@@ -148,8 +150,8 @@ async fn a_reset_re_binds_the_survivors_and_clears_the_pins() {
     assert_eq!(entries.iter().map(|entry| entry.ts).collect::<Vec<_>>(), [BASE + MIN, BASE + 2 * MIN]);
 }
 
-/// The issue's scenario to the letter: C is still the head when the backfill inserts B, so the
-/// re-link of C is not covered by a successor's record; D arrives after.
+/// The test names four buckets, A to D, at 0, 1, 2 and 3 minutes after `BASE`. C is still the head when the backfill
+/// inserts B, so no successor's record covers the re-link of C. D arrives after the backfill.
 #[tokio::test]
 async fn a_head_re_linked_by_a_backfill_cannot_be_restored_once_a_row_follows() {
     let (path, mut store) = fresh_store_at("marks-replay-issue", Retentions::defaults());
@@ -164,7 +166,8 @@ async fn a_head_re_linked_by_a_backfill_cannot_be_restored_once_a_row_follows() 
     assert_refused(&store, &[(i64::MIN, i64::MAX), (c, c), (BASE, c), (BASE, BASE + MIN), (BASE, BASE)]).await;
 }
 
-/// The writer does not bless a restored row by re-tagging it: a prune that re-floors it refuses.
+/// The writer does not bless a restored row by re-tagging it. A prune that would make the row the new floor is
+/// rejected.
 #[tokio::test]
 async fn a_prune_refuses_to_re_floor_a_restored_pinned_row() {
     let (path, mut store) = fresh_store_at("marks-replay-prune-pinned", hour_retentions());
@@ -174,13 +177,13 @@ async fn a_prune_refuses_to_re_floor_a_restored_pinned_row() {
     store.seed(&[seed_at(BASE + MIN, "2")], BASE + 3 * MIN).unwrap();
     delete(&path, BASE + MIN);
     restore(&path, &captured);
-    // The flush expires A only; C's link names it, so only the pin stands between C and the floor.
+    // The flush expires A only. C's link points to A, so only the pin stands between C and the floor.
     let err = store.observe(&[(1, BASE + HOUR + 30_000, fixed("5"))]).expect_err("re-floored a restored row");
     assert!(format!("{err:#}").contains("not the version committed for it"), "{err:#}");
 }
 
-/// The same with no pin: the restored row is an earlier version of a bucket that grew as the head,
-/// and only the row above it knows.
+/// Tests the case of `a_prune_refuses_to_re_floor_a_restored_pinned_row` with no pin. The restored row is an earlier
+/// version of a bucket that grew as the head, and only the row above it knows.
 #[tokio::test]
 async fn a_prune_refuses_to_re_floor_an_earlier_version_of_a_grown_bucket() {
     let (path, mut store) = fresh_store_at("marks-replay-prune-grown", hour_retentions());
@@ -213,7 +216,8 @@ async fn a_backfill_refuses_to_bind_the_tag_of_an_earlier_version() {
     store.observe(&[(1, BASE + MIN, fixed("9"))]).unwrap();
     store.observe(&[(1, BASE + 5 * MIN, fixed("4"))]).unwrap();
     restore(&path, &early);
-    // G would record the restored row's tag as its predecessor's, hiding the substitution.
+    // The seeded row G would record the restored row's tag as its predecessor's tag, which would hide the
+    // substitution.
     let err = store.seed(&[seed_at(BASE + 3 * MIN, "2")], BASE + 5 * MIN).expect_err("bound a stale predecessor");
     assert!(format!("{err:#}").contains("not the version the row above it recorded"), "{err:#}");
 }
@@ -228,8 +232,8 @@ async fn a_prune_pins_the_new_floor_and_pages_across_it_serve() {
     assert!(store.prior_anchors().pins((1, Resolution::M1)).contains_key(&(BASE + MIN)), "the floor is pinned");
 }
 
-/// A restart imports the prior run's rows without its pins; the import re-tags them, each
-/// recording the tag of the row below it as imported, so the chain reads without them.
+/// A restart imports the prior run's rows without the prior run's pins. The import re-tags the rows. Each row records
+/// the tag of the row below it as imported. The chain therefore reads without the pins.
 #[tokio::test]
 async fn an_imported_chain_with_rewritten_rows_reads_without_the_prior_runs_pins() {
     let prior_dir = scratch_dir("marks-replay-import-prior");
@@ -246,8 +250,8 @@ async fn an_imported_chain_with_rewritten_rows_reads_without_the_prior_runs_pins
     assert_eq!(page(&store, i64::MIN, i64::MAX).await.unwrap().entries.len(), 4);
 }
 
-/// A live sample that fills a gap above a restored row would record the restored row's tag as its
-/// predecessor's, hiding the substitution from the row above.
+/// A live sample that fills a gap above a restored row would record the restored row's tag as its predecessor's tag.
+/// That would hide the substitution from the row above.
 #[tokio::test]
 async fn a_late_sample_filling_a_gap_refuses_to_bind_a_restored_predecessor() {
     let (path, mut store) = fresh_store_at("marks-replay-gap-fill-stale", Retentions::defaults());
@@ -274,8 +278,8 @@ async fn a_backfill_refuses_to_re_link_a_restored_successor() {
     assert!(format!("{err:#}").contains("not the version the row above it recorded"), "{err:#}");
 }
 
-/// The record a write trusts is itself authenticated: a successor edited to name the restored
-/// row's tag fails, whatever it is later restored to.
+/// The record that a write trusts is itself authenticated. A successor edited to record the restored row's tag fails,
+/// whatever it is later restored to.
 #[tokio::test]
 async fn a_forged_successor_record_does_not_clear_a_restored_row_for_the_prune() {
     let (path, mut store) = fresh_store_at("marks-replay-forged-record", hour_retentions());
@@ -296,8 +300,8 @@ async fn a_forged_successor_record_does_not_clear_a_restored_row_for_the_prune()
     assert!(format!("{err:#}").contains("fails authentication"), "{err:#}");
 }
 
-/// A row captured in an earlier run authenticates under that run's key only: after a restart the
-/// host cannot put back a stretch of rows from before it.
+/// A row captured in an earlier run authenticates only under that run's key. After a restart, the host therefore
+/// cannot put back a stretch of rows from before the restart.
 #[tokio::test]
 async fn rows_captured_in_an_earlier_run_do_not_verify_in_the_next() {
     let prior_dir = scratch_dir("marks-replay-run-one");
@@ -323,9 +327,9 @@ async fn rows_captured_in_an_earlier_run_do_not_verify_in_the_next() {
     }
 }
 
-/// The import's rows verify for the rest of the run unless the recovery reset re-keys the cache:
-/// the host copies two adjacent rows after the import, the replay writes corrected ones, and the
-/// copies come back.
+/// The imported rows verify for the rest of the run unless the recovery reset re-keys the cache. In this test, the
+/// host copies two adjacent rows after the import, the replay writes corrected rows, and the host puts the copies
+/// back.
 #[tokio::test]
 async fn rows_captured_before_the_recovery_reset_do_not_verify_after_it() {
     let prior_dir = scratch_dir("marks-replay-reset-prior");
@@ -339,8 +343,8 @@ async fn rows_captured_before_the_recovery_reset_do_not_verify_after_it() {
     store.import_prior(&prior_path).unwrap();
     store.validate_chains().unwrap();
     let (b, c) = (capture(&path, BASE + MIN), capture(&path, BASE + 2 * MIN));
-    // Full recovery: the reset removes the log-derived rows, and the replay writes the log's marks,
-    // which differ from the imported ones.
+    // In a full recovery, the reset removes the log-derived rows, and the replay writes the log's marks, which differ
+    // from the imported ones.
     store.reset_log_derived().unwrap();
     store.observe(&[(1, BASE, fixed("1")), (1, BASE + MIN, fixed("7")), (1, BASE + 2 * MIN, fixed("3"))]).unwrap();
     store.observe(&[(1, BASE + 3 * MIN, fixed("4"))]).unwrap();
@@ -353,8 +357,8 @@ async fn rows_captured_before_the_recovery_reset_do_not_verify_after_it() {
     }
 }
 
-/// A replay flush that re-links a provider-seeded row already re-linked by an earlier flush checks
-/// the rows it just wrote against this transaction's tag, not the pin the transaction began with.
+/// A replay flush can re-link a provider-seeded row that an earlier flush already re-linked. The flush checks the
+/// rows it just wrote against this transaction's tag, not against the pin that the transaction began with.
 #[tokio::test]
 async fn consecutive_replay_flushes_below_a_seeded_row_all_commit() {
     let mut store = fresh_store("marks-replay-consecutive", Retentions::defaults());
@@ -365,7 +369,7 @@ async fn consecutive_replay_flushes_below_a_seeded_row_all_commit() {
     assert_eq!(page(&store, i64::MIN, i64::MAX).await.unwrap().entries.len(), 6);
 }
 
-/// A head the backfill re-linked is pinned, and a live mark merging into it moves its pin with it.
+/// A head that the backfill re-linked is pinned, and a live mark that merges into it moves its pin with it.
 #[tokio::test]
 async fn a_live_mark_merging_into_a_pinned_head_keeps_it_readable_and_the_old_row_refused() {
     let (path, mut store) = fresh_store_at("marks-replay-pinned-head", Retentions::defaults());
@@ -381,8 +385,8 @@ async fn a_live_mark_merging_into_a_pinned_head_keeps_it_readable_and_the_old_ro
     assert_refused(&store, &[(i64::MIN, i64::MAX), (c, c), (BASE, c)]).await;
 }
 
-/// A backfill reads its candles, then live flushes move retention on; its seed must not bring back
-/// the buckets those flushes expired, which the host could then replace with copies of the old rows.
+/// A backfill reads its candles, and live flushes then advance the retention. The seed must not bring back the
+/// buckets that those flushes expired, because the host could then replace them with copies of the old rows.
 #[tokio::test]
 async fn a_seed_that_began_before_a_flush_cannot_recreate_the_buckets_it_expired() {
     let mut store = fresh_store("marks-replay-seed-late", hour_retentions());
@@ -400,7 +404,7 @@ async fn emptying_a_pair_drops_its_pins() {
     store.observe(&[(1, BASE + 3 * MIN, fixed("4"))]).unwrap();
     store.seed(&[seed_at(BASE + MIN, "2")], BASE + 3 * MIN).unwrap();
     assert!(!store.prior_anchors().pins((1, Resolution::M1)).is_empty());
-    // Another market's flush, two hours on, expires every row market 1 holds.
+    // Another market's flush, two hours later, expires every 1m row that market 1 holds.
     store.observe(&[(2, BASE + 2 * HOUR, fixed("5"))]).unwrap();
     let anchors = store.prior_anchors();
     assert!(anchors.get(&(1, Resolution::M1)).is_none());
@@ -430,8 +434,8 @@ async fn a_cache_file_with_a_damaged_run_key_is_rebuilt_empty() {
     assert!(page(&store, i64::MIN, i64::MAX).await.unwrap().entries.is_empty());
 }
 
-/// Startup keys the store from a nonce it draws itself: a cache the host left or planted at the
-/// seed path, with a nonce of its choosing, is refused instead of adopted.
+/// Startup derives the store's key from a nonce that it draws itself. A cache that the host left or planted at the
+/// seed path, with a nonce of the host's choosing, is rejected instead of adopted.
 #[tokio::test]
 async fn a_new_cache_is_never_created_over_an_existing_one() {
     let (path, mut store) = fresh_store_at("marks-replay-create-over", Retentions::defaults());

@@ -8,6 +8,7 @@ import {Math} from "@openzeppelin-contracts/utils/math/Math.sol";
 import {ARB_SYS, ArbSys} from "./ArbSys.sol";
 import {BondBurn} from "./BondBurn.sol";
 import {BondEscrow} from "./BondEscrow.sol";
+import {BondHolds} from "./BondHolds.sol";
 import {CheckpointHolds} from "./CheckpointHolds.sol";
 import {CheckpointStore} from "./CheckpointStore.sol";
 import {LogHeads} from "./LogHeads.sol";
@@ -41,9 +42,10 @@ import {Vault} from "./Vault.sol";
 /// `quorumBps` of the total weight. A vote in which no weight is revealed never has quorum. With quorum, an outside
 /// majority upholds the challenge. The checkpoint's signer epoch is then struck through the vault's checkpoint store,
 /// and the bond returns to the challenger. The member that the checkpoint identifies loses its whole self-bond.
-/// `bondBurnBps` of the self-bond is burned (`BondBurn`), and the challenger is paid the rest. While the strike paused
-/// the vault, the schedule is asked to promote at once. A member that challenges its own quote wins back only the part
-/// of its self-bond that is not burned. An inside majority rejects the challenge. The hold then ends, and the bond is
+/// `bondBurnBps` of the self-bond is held for the member's appeal (`BondHolds`), and the challenger is paid the rest.
+/// The held share is burned unless MONKEY stakers uphold the appeal (`BondAppeal`). While the strike paused the vault,
+/// the schedule is asked to promote at once. A member that challenges its own quote wins back only the part of its
+/// self-bond that is not held. An inside majority rejects the challenge. The hold then ends, and the bond is
 /// forfeited to the inside voters. Anything else is inconclusive. The hold then ends, and the escrow forfeits its
 /// inconclusive share of the bond. With quorum, the forfeit goes to every voter that revealed. Without
 /// quorum it pays no one who could have opened or voted in the challenge: it goes to the vault as house capital
@@ -60,7 +62,7 @@ import {Vault} from "./Vault.sol";
 /// @dev No admin and no upgrade. The vault's timelock may only set new rule values within the bounds the constructor
 /// fixed, each set kept under a new version. The vault must name this contract among its dispute contracts, its store
 /// must name the vault's holds, and the vault must name the operator registry whose staking contract weighs the votes.
-contract PriceVote {
+contract PriceVote is BondHolds {
     using SafeERC20 for IERC20;
 
     /// @notice A challenge's state.
@@ -225,7 +227,8 @@ contract PriceVote {
     uint32 private immutable minWindow;
     uint32 private immutable maxWindow;
     uint16 private immutable maxToleranceBps;
-    /// @notice The share of each slashed self-bond that is burned, in basis points, from 1 to 9,999.
+    /// @notice The share of each slashed self-bond that is held for the member's appeal and burned unless the appeal
+    /// is upheld, in basis points, from 1 to 9,999.
     uint16 public immutable bondBurnBps;
 
     /// @notice The challenges opened so far; ids run from 1.
@@ -270,8 +273,8 @@ contract PriceVote {
     event Revealed(uint256 indexed id, address indexed voter, Answer answer, uint256 counted);
     /// @notice Challenge `id` resolved as `outcome`, with or without `quorum`, on the counted weight revealed for each
     /// answer; the bond forfeited `forfeited` USDC base units, and `member`, the member the checkpoint names where the
-    /// outcome reaches it, lost `memberSlashed` of its self-bond. `bondBurnBps` of `memberSlashed` was burned, and the
-    /// rest was paid to the challenger.
+    /// outcome reaches it, lost `memberSlashed` of its self-bond. `bondBurnBps` of `memberSlashed` was held for the
+    /// member's appeal, and the rest was paid to the challenger.
     event Resolved(
         uint256 indexed id,
         Outcome outcome,
@@ -348,7 +351,8 @@ contract PriceVote {
     /// @param bounds_ The bounds of every rule set: `1 <= minWindow <= maxWindow <= MAX_WINDOW` and a tolerance bound
     /// from 1 to `BPS`.
     /// @param rules_ The first rule set, version 1, within `bounds_`.
-    /// @param bondBurnBps_ The share of each slashed self-bond to burn, in basis points, from 1 to 9,999.
+    /// @param bondBurnBps_ The share of each slashed self-bond to hold for the member's appeal, in basis points, from
+    /// 1 to 9,999.
     constructor(
         Vault vault_,
         BondEscrow escrow_,
@@ -692,8 +696,8 @@ contract PriceVote {
 
     /// @dev Ends challenge `id` upheld. The checkpoint's signer epoch is struck while the hold still keeps the
     /// checkpoint unsettled. The hold then ends, and the bond returns to the challenger. The named member's self-bond
-    /// is slashed. `bondBurnBps` of it is burned, and the challenger is paid the rest. While the strike paused the
-    /// vault, the schedule is asked to promote.
+    /// is slashed. `bondBurnBps` of it is held for the member's appeal, and the challenger is paid the rest. While the
+    /// strike paused the vault, the schedule is asked to promote.
     function _uphold(uint256 id, Challenge storage c) private {
         decided[c.subject] = true;
         (, bool paused) = store.strike(c.epoch);
@@ -707,7 +711,7 @@ contract PriceVote {
             try c.staking.slashBond(member, type(uint256).max, address(this)) returns (uint256 taken) {
                 slashed = taken;
                 IERC20 monkey = c.staking.monkey();
-                uint256 rest = BondBurn.burn(monkey, member, taken, bondBurnBps);
+                uint256 rest = _hold(member, c.epoch, taken, bondBurnBps);
                 if (rest != 0) monkey.safeTransfer(c.challenger, rest);
             } catch (bytes memory reason) {
                 // A refusal names its reason; a call that failed with none, as one run out of gas does, would let the
@@ -865,5 +869,15 @@ contract PriceVote {
     function _blockNumber() private view returns (uint256) {
         (bool ok, bytes memory answer) = address(ARB_SYS).staticcall(abi.encodeCall(ArbSys.arbBlockNumber, ()));
         return ok && answer.length == 32 ? abi.decode(answer, (uint256)) : block.number;
+    }
+
+    /// @dev Returns whether the vault names `caller` as a dispute contract.
+    function _isDisputeContract(address caller) internal view override returns (bool) {
+        return vault.isDisputeContract(caller);
+    }
+
+    /// @dev Returns the MONKEY token the vault's registry's staking contract holds.
+    function _holdToken() internal view override returns (IERC20) {
+        return vault.registry().staking().monkey();
     }
 }

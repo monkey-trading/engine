@@ -1,7 +1,7 @@
 //! The price vote a scenario's vault names among its dispute contracts: `PriceVote` over the vault and its bond escrow,
 //! with the contract's shortest commit and reveal periods, a minute each, which the scenario warps past, and the
 //! deployment's quorum, slash, rule bounds and first rule set (`[price_vote]` in `ops/runbooks/production-deployment.toml`).
-//! The price vote burns the deployment's share of a slashed self-bond.
+//! The price vote holds the deployment's share of a slashed self-bond for the member's appeal.
 
 use alloy::primitives::Address;
 use alloy::rpc::client::RpcClient;

@@ -418,13 +418,10 @@ an index: load only the rule whose hint matches the current action.
   open bet holdings complete against its count leaf (kind 44, `merkle/counts.rs`, absent while all zero; the account
   leaf and `ExitVerifier` unchanged), every committed market's market and markout-spread leaves (each market apart
   from the engine's encoding as its leaf's fields and the JSON its state hash covers, `witness/markets.rs`, which the
-  step hashes and rebuilds the market from, its spec and quotes kept as that JSON until a unit reads them (one given at a length not its own ends the step
-  if read, `Missing::Value`),
-  `lazy.rs`, `market::LazySpec`, the members of a spec that a unit reads from the spec's JSON alone,
-  `market/lazy/members.rs`, the part's subtree hashes taken once and only the written paths' again,
-  `Part::rehash`, and the level index built only once a unit reads a level, `Engine::ensure_level_index`), and the
-  remaining
-  state, which names the market ids, each counted set's size (`merkle/sets.rs`, a sparse map's length the
+  step hashes and rebuilds the market from, its spec and quotes kept as that JSON until a unit reads them (`lazy.rs`,
+  `market::LazySpec`, `market/lazy/members.rs`), the part's subtree hashes taken once and only the written paths'
+  again, `Part::rehash`, and the level index built only once a unit reads a level, `Engine::ensure_level_index`), and
+  the remaining state, which names the market ids, each counted set's size (`merkle/sets.rs`, a sparse map's length the
   committed one) and the entries of `V114`'s collections in leaves of their own, which every witness gives whole, no
   two under one key; a market's trailing-stop peaks in a leaf of their own (kind 50, `merkle/peaks.rs`), its leaf keeping
   the stops they cover and its holders, a binary strike's its contracts' (read from `V116` by every test of a market
@@ -1952,9 +1949,12 @@ an index: load only the rule whose hint matches the current action.
   with an ML-DSA half, so a frame no chain point signs strikes and pays nothing (`test/FaultProofAnswers.t.sol`, and
   `test/SignedAnswerVector.t.sol` over `test/fixtures/signed-answer-v2.json`, which the node's
   `api/signing_v2_tests.rs` writes). The reward, its commitment, settlement and the promotion are
-  `src/StrikeReward.sol`, which `InputProof` shares. `src/BondBurn.sol` burns a share of every self-bond a dispute
-  contract slashes, and its documentation gives the rule and its limits (`test/BondBurn.t.sol`).
-  `production-deployment.toml`'s `[bond_burn]` sets the share.
+  `src/StrikeReward.sol`, which `InputProof` shares. `src/BondBurn.sol` burns a share of each self-bond that
+  `Availability` slashes, and its documentation gives the rule and its limits (`test/BondBurn.t.sol`).
+  `src/BondHolds.sol` is where the other dispute contracts hold that share for an appeal. `src/BondAppeal.sol` is the
+  dispute contract that hears a member's appeal of a held share and releases or burns it (`test/BondAppeal.t.sol`,
+  `test/BondAppealStrike.t.sol`). `production-deployment.toml`'s `[bond_burn]` sets the share, and `[bond_appeal]` the
+  appeal period.
   `src/SeedSchedule.sol` fixes each operator turn's seed epoch, for the `turnLength` fixed at deployment (a day
   in production; a divisor of a day of at least five minutes for a development stack, whose turns `OperatorSchedule`
   takes from its receiver)
@@ -2667,6 +2667,8 @@ an index: load only the rule whose hint matches the current action.
   less the forfeit, which the vault books as house capital, and no voter is paid; a quote two stand-ins contradict is
   upheld by their 80%, striking the epoch, retiring the signer, returning the bond and slashing the inside voter 10%,
   which the node mirrors and the outside voters claim pro rata; and the node's log replays;
+  `dev-bond-appeal.sh`, the appeal scenario (`faults/strike/appealed.rs`) on the strike scenario's Anvil stage. A price
+  challenge strikes a member, and the other members uphold the member's appeal of the held half, which returns it;
   `dev-replay-dispute.sh`, the replay dispute scenario on Anvil (`custody/tests/election_scenario/replay_dispute.rs`):
   the timelock names the game with the stand-in verifier and program record; a liar challenges a dev node's honest
   checkpoint, the node's reserved defence plays it, on past the end of the run that opened it, to the last
@@ -2743,10 +2745,10 @@ an index: load only the rule whose hint matches the current action.
   `[prove]` over a copy of the node's log warns `watch_balance_low` until funded, keeps the head `LogHeads` holds,
   commits against a checkpoint forged with epoch 2's key in the block after its posting and strikes in the block
   after that, the vault strikes and pauses, a copier of the submitted proof is paid nothing, and, once the window has
-  passed, the watcher's recipient holds the half of the member's self-bond that is not burned; then the quote leg, `dev-watch-quotes.sh`,
-  the engine-node lib test `price_vote/watched.rs`. A watcher with `[quotes]` records the venue that a dev node
-  prices from. It finds a quote 40 bps off, which only the node was fed, and challenges it on `PriceVote`. The
-  stakers uphold the challenge;
+  passed, the watcher's recipient holds the half of the member's self-bond that is not held for an appeal; then the
+  quote leg, `dev-watch-quotes.sh`, the engine-node lib test `price_vote/watched.rs`. A watcher with `[quotes]` records
+  the venue that a dev node prices from. It finds a quote 40 bps off, which only the node was fed, and challenges it on
+  `PriceVote`. The stakers uphold the challenge;
   `dev-input-proofs.sh`, the engine-node lib test `custody/tests/election_scenario/inputs.rs`, each leg on an Anvil of
   its own whose vault names `InputProof` (the scenario chain's, at the least lag, an hour) beside `FaultProof`: a node
   whose mock enclave signs counts its inputs and posts checkpoints, and with the custody quorum's proxies paused
@@ -2926,16 +2928,16 @@ an index: load only the rule whose hint matches the current action.
   #1683 sizes them, and `InputProof`'s allowed lag, an interim 12 hours until #1683 sets it, with a test that holds
   each to the decision
   and to the contracts' limits, and the deploy runbook's `init-emissions`, `init-staking`, rotation contract, input
-  proof and bond escrow deployments, and both runbooks' vaults naming the input proof, to the file. It also holds the
-  share of a slashed self-bond that the dispute contracts burn (`[bond_burn]`), which
-  `crates/node/tests/production_deployment/bond_burn.rs` checks.
+  proof and bond escrow deployments, and both runbooks' vaults naming the input proof, to the file. `[bond_burn]` holds the
+  share of a slashed self-bond that is held or burned, and `[bond_appeal]` the appeal period. The tests
+  `crates/node/tests/production_deployment/bond_burn.rs` and `bond_appeal.rs` check them.
 - **.github/workflows/** — `ci.yaml`: fmt, the file line cap, clippy (and of the node with its `ledger` feature, on libudev), tests in parallel jobs, `engine-core`'s in `scripts/test-core.sh`'s groups (`test-core`, a matrix with a timeout at least 1.7 times each group's median time on `main`, so a typical run takes at most 60% of it, and at least 1.4 times its longest) and every other crate's whose lane runs (`test-rest`), and the node's
   production-build tests, the reference-log examples' tests, the reference-log replay and
   invariant tests on x86_64 and aarch64 Linux, the unchanged-reference-log check, `cargo-deny` (also over the guest's two
   workspaces, under `guest/deny.toml`),
   the contracts' `forge fmt --check` / build /
   test, each job installing the contract dependencies and fetching the pinned solc (by compiling `src/ArbSys.sol`) through `image/retry` (five attempts, a persistent failure still failing the job), the vault deposit and RPC quorum dev scenario with the checkpoint, MONKEY emissions, minter's released emissions and
-  deposit finality scenarios, the MONKEY staking, launch values, operator election, operator's share, stake slashing, bond escrow, staking reads, seed relay, standby and handover dev scenarios, the daily rotation, parameter votes, bug bounty awards, move to a new vault, operator faults, log watcher's proof, availability and price vote dev scenarios (`dev-daily-rotation`), the short-turns build's clippy, turn tests and dev scenario (`dev-short-turns`), the short-horizon build's refusal by a production build, clippy and dev scenario (`dev-trace-horizon`), the SP1 proof verifier's differential tool's formatting, lints and check and its dev scenario (`dev-stark-verifier`), the enclave key
+  deposit finality scenarios, the MONKEY staking, launch values, operator election, operator's share, stake slashing, bond escrow, staking reads, seed relay, standby and handover dev scenarios, the daily rotation, parameter votes, bug bounty awards, move to a new vault, operator faults, log watcher's proof, availability, price vote and appeal dev scenarios (`dev-daily-rotation`), the short-turns build's clippy, turn tests and dev scenario (`dev-short-turns`), the short-horizon build's refusal by a production build, clippy and dev scenario (`dev-trace-horizon`), the SP1 proof verifier's differential tool's formatting, lints and check and its dev scenario (`dev-stark-verifier`), the enclave key
   lifecycle dev scenario, the signed withdrawal and FIFO dev
   scenario, the exit dev scenario, the API and direct-vault access enforcement dev scenario, the sub-accounts dev scenario
   (`dev-sub-accounts`), the
@@ -3690,6 +3692,9 @@ Run from the repo root:
   vault that names its holds and a `PriceVote`, three stakers' voters against loopback Coinbase stand-ins, and a
   rejected, an inconclusive and an upheld challenge with their payouts and slash, then the node's log replayed; under a
   minute once built; CI runs it in the daily rotation job)
+- Appeal dev scenario: `./scripts/dev-bond-appeal.sh`. A price challenge strikes a member on Anvil, and the other
+  members uphold the member's appeal of the held half. It needs what the price vote scenario needs, and CI runs it in
+  the daily rotation job.
 - Replay dispute dev scenario: `./scripts/dev-replay-dispute.sh` (the same requirements; a dev node, its defender and
   responder, the watcher's dispute part and stand-in liars playing the game on Anvil with the stand-in prover; CI runs
   it in the daily rotation job)

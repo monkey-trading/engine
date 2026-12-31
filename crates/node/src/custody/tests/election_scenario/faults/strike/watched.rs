@@ -8,11 +8,12 @@
 //! 3. when a thief holding epoch 2's key posts a checkpoint at that seq over another history, commits to the proof of
 //!    the checkpoint against the head in the next block and strikes from the block after, pages
 //!    `watch_proof_submitted` with the strike's transaction, and the vault strikes epoch 2 and pauses. The strike
-//!    slashes the member's whole self-bond, burns half of it and holds the rest for the watcher's recipient;
+//!    slashes the member's whole self-bond, holds half of it for the member's appeal and holds the rest for the
+//!    watcher's recipient;
 //! 4. a second watcher that copies the submitted proof, committing to it for its own recipient once it has seen it, is
 //!    paid nothing;
 //! 5. once the challenge window has passed, the watcher settles the reward and its recipient holds the half of the
-//!    bond that was not burned.
+//!    bond that is not held for the appeal.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -139,8 +140,8 @@ async fn dev_scenario_a_watcher_proves_an_equivocating_signer_and_is_paid() {
     let commit_gas = gas_from(&chain, account, committed).await;
     println!(
         "PASS: posted in block {posted}, the forged checkpoint was committed against in block {committed} and struck in \
-         block {struck}, within two blocks: epoch 2 struck and paused, half of the {} MONKEY self-bond burned and the \
-         rest held for the watcher's recipient; the commitment took {commit_gas} gas and the strike {}",
+         block {struck}, within two blocks: epoch 2 struck and paused, half of the {} MONKEY self-bond held for an \
+         appeal and the rest for the watcher's recipient; the commitment took {commit_gas} gas and the strike {}",
         stage::BOND,
         strike.gas_used
     );
@@ -193,9 +194,20 @@ async fn dev_scenario_a_watcher_proves_an_equivocating_signer_and_is_paid() {
 /// promotion makes a member's standby key epoch 2's signer, the node posts epoch-2 checkpoints, stops with its log
 /// copied, and its real prefix at its last seq lands on `LogHeads` as the turn's heartbeat.
 pub(super) async fn proving(name: &str) -> Proving {
+    proving_on(name, false).await
+}
+
+/// Builds the same stage as `proving`. When `price_vote` is true, the store also records the vault's holds. The vault
+/// lists an availability contract and a price vote among its dispute contracts, and both post bonds through one bond
+/// escrow (`Chain::start_with_price_vote`).
+pub(super) async fn proving_on(name: &str, price_vote: bool) -> Proving {
     let signing = Arc::new(EnclaveKey::generate());
     let deployer = SigningKey::from_slice(&[0x42; 32]).expect("the dev operator key");
-    let mut chain = Chain::start_with_window(&signing, &deployer, WINDOW_SECS).await;
+    let mut chain = if price_vote {
+        Chain::start_with_price_vote(&signing, &deployer, WINDOW_SECS).await
+    } else {
+        Chain::start_with_window(&signing, &deployer, WINDOW_SECS).await
+    };
     chain.hybrid_operator = true;
     let contracts = stage::schedule(&mut chain).await;
     let mut node = Node::start_posting_checkpoints(&chain, signing.clone()).await;

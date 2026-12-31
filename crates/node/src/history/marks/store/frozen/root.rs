@@ -1,11 +1,24 @@
-//! The root a daily snapshot carries over the rows of its frozen marks copy (`Frozen::root`): the root of an
-//! Ethereum Merkle-Patricia trie over the rows, built by alloy-trie's `HashBuilder` from keys in order, which holds
-//! only the path to the last key it took, so a copy of any size is hashed, and checked, in one pass that holds one
-//! row at a time. A row's key is its market (4 bytes), its resolution's storage tag (1 byte) and its bucket (8 bytes,
-//! the sign bit flipped so the bytes order as the numbers do), big-endian: the order the copy is read in, by market,
-//! resolution and bucket. Its value is the keccak-256 of `ROW_TAG` and every other column the row stores, each
-//! length-prefixed or flagged: its OHLC, its provenance, the bucket it names below it, its tag and the tag it binds.
-//! A row changed, added, removed or moved to another key gives another root.
+//! This module computes the root that a daily snapshot carries over the rows of its frozen marks copy, as
+//! `Frozen::root`.
+//!
+//! The root is the root of an Ethereum Merkle-Patricia trie over the rows. Alloy-trie's `HashBuilder` builds it from
+//! keys in order, and holds only the path to the last key it accepted. A copy of any size is therefore hashed, and
+//! checked, in one pass.
+//!
+//! A row's key is big-endian and has three parts:
+//!
+//! - the market, 4 bytes;
+//! - the resolution's storage tag, 1 byte;
+//! - the bucket, 8 bytes, with the sign bit flipped so that the bytes sort in the same order as the numbers.
+//!
+//! Keys therefore sort in the order the copy is read, by market, resolution and bucket. A row's value is the
+//! keccak-256 of `ROW_TAG` and every other column the row stores. The OHLC prices and the provenance are
+//! length-prefixed. The bucket the row links to below it and the tag it binds are flagged. The row's tag is hashed as
+//! its 16 bytes.
+//!
+//! A row that is changed, added, removed or moved to another key gives another root.
+//!
+//! This module does not read the copy. `walk` reads it and adds each row to the root.
 
 use alloy_trie::{HashBuilder, Nibbles};
 use anyhow::ensure;
@@ -16,10 +29,10 @@ use sha3::{Digest, Keccak256};
 use crate::history::marks::Resolution;
 use crate::history::marks::store::SnapRow;
 
-/// What a row's value hashes first, which no other hash the node makes starts with.
+/// The bytes that a row's value hashes first. No other hash that the node makes starts with them.
 const ROW_TAG: &[u8] = b"engine.marks.frozen.row.v1";
 
-/// A row's key in the trie: its market, resolution tag and bucket, ordered as the copy is read.
+/// A row's key in the trie, made of its market, resolution tag and bucket, and ordered as the copy is read.
 type Key = [u8; 13];
 
 /// The root over a frozen copy's rows, built as they are read in key order.
@@ -30,7 +43,7 @@ pub(super) struct Root {
 }
 
 impl Root {
-    /// Takes `row`, of `market` at `resolution`, which must come after the last row taken.
+    /// Adds `row`, of `market` at `resolution`, to the trie. The row must come after the last row added.
     /// Error cases:
     /// - the row does not come after the last one in key order
     pub(super) fn add(&mut self, market: MarketId, resolution: Resolution, row: &SnapRow) -> anyhow::Result<()> {
@@ -40,19 +53,19 @@ impl Root {
             "the frozen {market} {resolution:?} bucket at {} is out of order",
             row.bucket
         );
-        // In order, as checked above, which `add_leaf` asserts.
+        // The key is in order, as checked above. `add_leaf` asserts that order.
         self.builder.add_leaf(Nibbles::unpack(key), value(row).as_slice());
         self.last = Some(key);
         Ok(())
     }
 
-    /// The root over the rows taken: alloy-trie's empty root over none.
+    /// Returns the root over the rows added. With no rows, it returns alloy-trie's empty root.
     pub(super) fn finish(mut self) -> B256 {
         self.builder.root()
     }
 }
 
-/// The key of the row of `market` at `resolution` and `bucket`.
+/// Returns the key of the row of `market` at `resolution` and `bucket`.
 fn key(market: MarketId, resolution: Resolution, bucket: Millis) -> Key {
     let mut key = [0; 13];
     key[..4].copy_from_slice(&market.to_be_bytes());
@@ -61,7 +74,7 @@ fn key(market: MarketId, resolution: Resolution, bucket: Millis) -> Key {
     key
 }
 
-/// The value of `row`: the keccak-256 of `ROW_TAG` and every column it stores besides its key.
+/// Returns the value of `row`, the keccak-256 of `ROW_TAG` and every column the row stores besides its key.
 fn value(row: &SnapRow) -> B256 {
     let mut hash = Keccak256::new();
     hash.update(ROW_TAG);

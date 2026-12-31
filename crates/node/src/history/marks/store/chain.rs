@@ -1,11 +1,16 @@
-//! The chained index over the marks cache: every bucket of one (market, resolution) pair names
-//! the bucket below it (`prev_bucket`, NULL for the chain's floor), and every row's tag binds
-//! that name, so a host that deletes, reorders, or rolls rows back breaks the chain the next
-//! read walks. The writer maintains the invariant inside each transaction — validating the
-//! touched pairs' committed floor and head before touching them, and re-linking only over what
-//! the transaction itself deleted or inserted — because a chain that no longer matches its
-//! committed anchor, or a predecessor reference the writer did not move, is host tampering that
-//! reads must keep seeing, never something the writer heals.
+//! This module maintains the chained index over the marks cache.
+//!
+//! A pair is one market at one resolution, and its rows form one chain. Each row stores a link, `prev_bucket`, that
+//! points to the bucket below it. The link is NULL for the chain's lowest row, its floor. The chain's highest row is
+//! its head. Every row's tag binds its link. A host that deletes, reorders or rolls back rows therefore breaks the
+//! chain, and the next read that iterates over the chain detects the break.
+//!
+//! The writer maintains this invariant inside each transaction. It validates the committed floor and head of each
+//! pair before it touches the pair. It re-links rows only over what the transaction itself deleted or inserted. A
+//! chain that does not match its committed anchor shows host tampering. So does a predecessor link that the
+//! writer did not move. Reads must keep seeing such tampering, so the writer never heals it.
+//!
+//! This module does not merge log marks into buckets. `merge` does that on the live write path.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,8 +24,8 @@ use crate::history::marks::store::merge;
 use crate::history::marks::store::{ChainAnchor, ChainAnchors, ChainHead, Seed, SnapRow};
 use crate::history::marks::{Provenance, Retentions};
 
-/// The tag a stored row must carry: an HMAC of every stored field, including the chain link, so
-/// a row the host rewrote fails verification before it can be served, merged, or re-linked.
+/// Checks that a stored row carries its tag, an HMAC of every stored field, including the chain link. A row that the
+/// host rewrote therefore fails verification before it can be served, merged or re-linked.
 /// Error cases:
 /// - the tag does not match the stored fields
 pub(crate) fn verify_row(
@@ -34,13 +39,13 @@ pub(crate) fn verify_row(
     Ok(())
 }
 
-/// The statement `retag` runs, prepared once by a caller that re-tags many rows.
+/// The statement that `retag` runs. A caller that re-tags many rows prepares it once.
 pub(crate) const RETAG: &str = "UPDATE marks SET prev_bucket = ?4, tag = ?5, prev_tag = ?6
      WHERE market = ?1 AND resolution = ?2 AND bucket = ?3";
 
-/// Re-links `row` to `below` (the bucket below it, with the tag that row carries), keeping its
-/// content: updates the chain link and the tag that binds it, through `update` prepared from
-/// `RETAG` in the transaction that reasons over the chain. Returns the row's new tag.
+/// Re-links `row` to `below` and leaves the row's content unchanged. `below` is the bucket below the row, with the tag
+/// that the bucket's row carries. The function updates the chain link and the tag that binds it, through `update`. The
+/// caller prepares `update` from `RETAG`, in the transaction that reads the chain. Returns the row's new tag.
 /// Error cases:
 /// - the update fails
 pub(crate) fn retag_with(
@@ -60,7 +65,7 @@ pub(crate) fn retag_with(
     Ok(tag)
 }
 
-/// `retag_with` for a single row.
+/// Runs `retag_with` for a single row.
 /// Error cases:
 /// - the update fails
 pub(crate) fn retag(
@@ -75,16 +80,25 @@ pub(crate) fn retag(
     retag_with(&mut update, mac, market, resolution, row, below)
 }
 
-/// Requires the stored row at `bucket` with `tag` to be the version this node last wrote for it
-/// before a write builds on it, re-tags it, or binds its tag into a new row: the host can put an
-/// older authentic version back, and a write that kept its content under a new tag would bless it.
-/// A row this transaction rewrote (`written`) is current by construction; a pinned row must carry
-/// its pin; any other row with a row above it must be the tag that row recorded, once that row
-/// itself authenticates and carries its pin; and a row with nothing above it is the head, which the
-/// committed head anchor already checked.
+/// Checks that the stored row at `bucket`, with `tag`, is the version this node last wrote for it. A write calls this
+/// function before it builds on the row, re-tags it, or binds its tag into a new row.
+///
+/// The host can put an older authentic version of a row back. A write that kept that content under a new tag would
+/// bless it. The rules depend on the row:
+///
+/// - A row that this transaction rewrote, listed in `written`, is current by construction.
+/// - A pinned row must carry its pin.
+/// - Any other row with a row above it must carry the tag that the row above recorded. The row above must itself
+///   authenticate. The row above must also carry its pin, unless this transaction rewrote the row above.
+/// - A row with nothing above it is the head, which the committed head anchor already checked.
+///
 /// Error cases:
-/// - the row is not the pinned version, or not the one the authentic row above it recorded, or the
-///   row above it fails authentication
+/// - the row is not the pinned version
+/// - the row is not the one that the authentic row above it recorded
+/// - the row above it cannot be read
+/// - the row above it fails authentication
+/// - the row above it is not the version committed for it
+/// - the row above it does not link to the row
 pub(crate) fn ensure_current(
     mac: &hmac::Hmac<sha2::Sha256>,
     tx: &Transaction,
@@ -110,8 +124,8 @@ pub(crate) fn ensure_current(
         .optional()
         .with_context(|| format!("reading the {market} {resolution:?} chain above {bucket}"))?;
     let Some(above) = above else { return Ok(()) };
-    // The record is only as good as the row that holds it: a forged one fails here, and a stale
-    // one fails its own pin.
+    // The recorded tag is only as good as the row that holds it. A forged row above fails here, and a stale one fails
+    // its own pin.
     verify_row(mac, market, resolution, &above)?;
     let rewritten = written.is_some_and(|written| written.contains(&above.bucket));
     if let Some(pinned) = pins.and_then(|pins| pins.get(&above.bucket)).filter(|_| !rewritten) {
@@ -133,43 +147,44 @@ pub(crate) fn ensure_current(
     Ok(())
 }
 
-/// Notes that `bucket` was rewritten in place, so `anchor_updates` pins its tag.
+/// Records that `bucket` was rewritten in place, so that `anchor_updates` pins its tag.
 pub(crate) fn rewrote(rewrites: &mut Rewrites, market: MarketId, resolution: Resolution, bucket: Millis) {
     rewrites.entry((market, resolution)).or_default().insert(bucket);
 }
 
-/// One stored row of one pair, for the merge's read of the bucket a sample lands in.
+/// The query for one stored row of one pair. The merge reads the bucket that a sample lands in with this query.
 pub(crate) const ROW_AT: &str =
     "SELECT bucket, open, high, low, close, provenance, prev_bucket, tag, prev_tag FROM marks
     WHERE market = :market AND resolution = :resolution AND bucket = :bucket";
-/// The greatest bucket below `bucket` and its tag, the chain link a stored or new row there must
-/// name and the tag a new row binds.
+/// The query for the greatest bucket below `bucket`, with its tag. A stored or new row at `bucket` must link to that
+/// bucket, and a new row binds that tag.
 pub(crate) const PREDECESSOR: &str = "SELECT bucket, tag FROM marks
     WHERE market = :market AND resolution = :resolution AND bucket < :bucket ORDER BY bucket DESC LIMIT 1";
-/// The least bucket above `bucket`, whose link a fresh insert can leave stale: only the floor's
-/// NULL or a gap the insert fills may change, and only to the insert itself.
+/// The query for the least row above `bucket`. A fresh insert can leave that row's link stale. The link may change
+/// only from the floor's NULL or across a gap that the insert fills, and only to point to the insert itself.
 pub(crate) const SUCCESSOR: &str =
     "SELECT bucket, open, high, low, close, provenance, prev_bucket, tag, prev_tag FROM marks
     WHERE market = :market AND resolution = :resolution AND bucket > :bucket ORDER BY bucket ASC LIMIT 1";
-/// Whether a bucket holds a row, for a successor link that names a bucket below the insert.
+/// The query for whether a bucket holds a row.
 pub(crate) const EXISTS: &str =
     "SELECT EXISTS(SELECT 1 FROM marks WHERE market = :market AND resolution = :resolution AND bucket = :bucket)";
-/// One pair's whole floor row, which a prune checks against the last bucket it deleted.
+/// The query for one pair's whole floor row. A prune checks that row against the last bucket it deleted.
 const FLOOR_ROW: &str = "SELECT bucket, open, high, low, close, provenance, prev_bucket, tag, prev_tag FROM marks
     WHERE market = ?1 AND resolution = ?2 ORDER BY bucket ASC LIMIT 1";
-/// One pair's floor row, half of its committed anchor.
+/// The query for one pair's floor bucket and tag, half of the pair's committed anchor.
 const FLOOR: &str = "SELECT bucket, tag FROM marks
     WHERE market = :market AND resolution = :resolution ORDER BY bucket ASC LIMIT 1";
-/// One pair's head row, half of its committed anchor.
+/// The query for one pair's head bucket and tag, the other half of the pair's committed anchor.
 const HEAD: &str = "SELECT bucket, tag FROM marks
     WHERE market = :market AND resolution = :resolution ORDER BY bucket DESC LIMIT 1";
 
-/// The updates one write publishes with its commit: `Some` for a pair's freshly committed floor
-/// and head and the rows it rewrote, `None` for a pair whose every bucket the write
-/// removed.
+/// The updates that one write publishes with its commit. `Some` holds a pair's newly committed floor and head and the
+/// rows that the write rewrote. `None` marks a pair whose every bucket the write removed.
 pub(crate) type ChainUpdates = BTreeMap<(MarketId, Resolution), Option<PairCommit>>;
 
-/// One pair's planned deletion: its horizon and the rows below it, in bucket order.
+/// One pair's planned deletion, which holds the pair's horizon and the rows below it, in bucket order. The horizon is
+/// `newest` less the resolution's retention, and the rows below it expire. Here `newest` is the time in milliseconds
+/// that `plan_prune` counts back from.
 struct PairPrune {
     market: MarketId,
     resolution: Resolution,
@@ -177,22 +192,22 @@ struct PairPrune {
     rows: Vec<SnapRow>,
 }
 
-/// The buckets one prune will delete, per pair: planned before any mutation so the pairs a write
-/// touches, and validates, are known up front.
+/// The buckets that one prune will delete, by pair. The plan is made after the write's own merges or inserts, and
+/// before the prune deletes anything.
 pub(crate) struct PrunePlan {
     pairs: Vec<PairPrune>,
 }
 
-/// The rows of one pair below its horizon, a primary-key prefix search.
+/// The query for the rows of one pair below its horizon, which is a primary-key prefix search.
 pub(crate) const EXPIRING: &str =
     "SELECT bucket, open, high, low, close, provenance, prev_bucket, tag, prev_tag FROM marks
     WHERE market = :market AND resolution = :resolution AND bucket < :horizon ORDER BY bucket";
-/// The delete of the rows `EXPIRING` plans, the same primary-key prefix.
+/// The statement that deletes the rows `EXPIRING` plans, over the same primary-key prefix.
 pub(crate) const DELETE_EXPIRED: &str =
     "DELETE FROM marks WHERE market = :market AND resolution = :resolution AND bucket < :horizon";
 
-/// The committed floor and head of one pair as the file holds them now; `None` when the pair has
-/// no rows.
+/// Returns the floor and head of one pair, as the file holds them when called. Returns `None` when the pair
+/// has no rows.
 /// Error cases:
 /// - the floor or head cannot be read
 pub(crate) fn pair_anchor(
@@ -214,10 +229,11 @@ pub(crate) fn pair_anchor(
     }))
 }
 
-/// Requires every touched pair's floor and head to equal its committed anchor: the write is
-/// about to build on these chains, so a file that no longer matches what this node committed is
-/// refused before anything changes, never adopted.
+/// Checks that every touched pair's floor and head equal its committed anchor. The write is about to build on these
+/// chains. A file that does not match what this node committed is therefore rejected before anything changes, and
+/// it is never adopted.
 /// Error cases:
+/// - a pair's floor or head cannot be read
 /// - a pair's floor or head does not match its committed anchor
 pub(crate) fn check_anchors(
     tx: &Transaction,
@@ -234,10 +250,10 @@ pub(crate) fn check_anchors(
     Ok(())
 }
 
-/// Derives the updates for the touched pairs from the transaction's own post-write view, so the
-/// committed anchors describe exactly what the transaction wrote, never unvalidated disk. Every
-/// bucket the write rewrote is pinned at its tag. `rebound` marks a write that re-bound every row
-/// of the pairs, so no earlier pin survives.
+/// Derives the updates for the touched pairs from the transaction's own view after the write. The committed anchors
+/// therefore describe exactly what the transaction wrote, and never unvalidated disk contents. Every bucket that the
+/// write rewrote and that survives is pinned at its tag. `rebound` marks a write that re-bound every row of the pairs,
+/// so that no earlier pin survives.
 /// Error cases:
 /// - a pair's floor, head, or rewritten row cannot be read
 pub(crate) fn anchor_updates(
@@ -269,10 +285,9 @@ pub(crate) fn anchor_updates(
     Ok(updates)
 }
 
-/// The pairs whose committed floor lies below their resolution's horizon, counted back from
-/// `newest`: besides the pairs a write itself touches, the only pairs with anything to prune,
-/// because the committed floor is the lowest bucket the pair holds. Read from the anchors, so
-/// finding them costs no query.
+/// Returns the pairs whose committed floor lies below their resolution's horizon, counted back from `newest`. A
+/// write examines for pruning only these pairs and the pairs that it writes. The function reads the anchors, so it
+/// costs no query.
 pub(crate) fn expiring_pairs(
     prior: &ChainAnchors,
     retentions: &Retentions,
@@ -289,11 +304,10 @@ pub(crate) fn expiring_pairs(
         .collect()
 }
 
-/// Plans the buckets `pairs` will prune, counted back from `newest`: which rows die is decided
-/// before anything mutates. `pairs` must hold every pair the write touched and every pair
-/// `expiring_pairs` named; a pair outside it is not examined. Each pair costs one primary-key
-/// prefix search, never a scan of its resolution. Planning reads only; `apply_prune` does the
-/// deleting.
+/// Plans the buckets that `pairs` will prune, counted back from `newest`. The plan decides which rows are deleted.
+///
+/// `pairs` must hold every pair the write touched and every pair that `expiring_pairs` returned. A pair outside
+/// `pairs` is not examined. Planning only reads, and `apply_prune` does the deleting.
 /// Error cases:
 /// - the plan cannot be read
 pub(crate) fn plan_prune(
@@ -321,16 +335,22 @@ pub(crate) fn plan_prune(
     Ok(PrunePlan { pairs: planned })
 }
 
-/// Deletes the planned buckets and re-floors each pair whose floor pruned away. The expiring
-/// rows are a pair's prefix, and the delete removes them and every reference to them: each must
-/// authenticate and name the row actually below it, or the delete would erase the last record of
-/// a host deletion — including a record the host edited into a row that no longer verifies. A
-/// surviving floor's link may be cleared only when it names a bucket this delete removed; a link
-/// naming any other missing bucket is a host deletion this write refuses, never heals.
+/// Deletes the planned buckets, and sets a new floor for each pair that keeps rows after the delete.
+///
+/// The expiring rows are a prefix of the pair's chain, and the delete removes them and every link to them. Each
+/// expiring row must therefore authenticate and point to the row actually below it. Otherwise the delete would erase
+/// the last record of a host deletion, including a record that the host edited into a row that fails verification.
+/// A surviving floor's link may be cleared only when it points to the last bucket that this delete removed. A link that
+/// points to any other missing bucket shows a host deletion, which this write rejects and never heals.
 /// Error cases:
-/// - the delete fails, an expiring or floor row fails authentication, a link names a bucket that
-///   is already missing, a floor link names a bucket this prune did not delete, or the floor is
-///   not the version last written for it
+/// - the delete fails
+/// - an expiring or floor row fails authentication
+/// - a link points to a bucket that is already missing
+/// - the floor row cannot be read
+/// - the floor row's re-tag fails
+/// - a floor has no link
+/// - a floor link points to a bucket other than the last one this prune deleted
+/// - the floor is not the version last written for it, as `ensure_current` lists
 pub(crate) fn apply_prune(
     mac: &hmac::Hmac<sha2::Sha256>,
     tx: &Transaction,
@@ -342,7 +362,7 @@ pub(crate) fn apply_prune(
         let (market, resolution) = (*market, *resolution);
         let mut previous = None;
         for row in rows {
-            // Authenticate before trusting the link: an edited row fails here, not by healing.
+            // Authenticate the row before trusting its link. An edited row fails here, and is never healed.
             verify_row(mac, market, resolution, row)?;
             ensure!(
                 row.prev == previous,
@@ -357,10 +377,10 @@ pub(crate) fn apply_prune(
             named_params! {":market": i64::from(market), ":resolution": resolution as i64, ":horizon": horizon},
         )
         .with_context(|| format!("pruning {market} {resolution:?} marks"))?;
-        // A pair that had rows below the horizon must survive at a floor whose link names the
-        // last deleted bucket: every other survivor's predecessor is at or above the horizon and
-        // still there. A NULL link or a link skipping that bucket is a restored snapshot row,
-        // refused, not published as the new floor.
+        // A pair that had rows below the horizon and keeps rows must have a floor whose link points to the last deleted
+        // bucket. Every other surviving row's predecessor is at or above the horizon and still present. A NULL link,
+        // or a link that skips that bucket, shows a restored snapshot row. The write rejects that row rather than
+        // publish it as the new floor.
         let floor: Option<SnapRow> = tx
             .query_row(FLOOR_ROW, params![i64::from(market), resolution as i64], |row| SnapRow::from_row(row, 0))
             .optional()
@@ -387,15 +407,18 @@ pub(crate) fn apply_prune(
     Ok(())
 }
 
-/// Seeds `rows`, provider candles turned into buckets, keeping every row already there: seeded
-/// history never overwrites log-derived marks or an earlier seed. Inserts run oldest first, each
-/// naming the bucket actually below it, and only the pre-existing row above an insert can need
-/// re-linking — to the insert itself, never over a bucket that vanished some other way. Returns
-/// how many rows were added, with the buckets it rewrote. `prior` holds the pins an insert's
-/// predecessor and successor are checked against.
+/// Seeds `rows`, provider candles converted into buckets, and adds only the buckets that the cache does not already
+/// hold. Seeded history never overwrites the prices of log-derived marks or of an earlier seed. Returns how many rows
+/// were added, with the existing buckets whose links the seed rewrote.
+///
+/// Inserts run oldest first, and each insert links to the bucket actually below it. Only the existing row above an
+/// insert can need re-linking. That row is re-linked to the insert itself, never over a bucket that vanished some
+/// other way. `prior` holds the pins that an insert's predecessor and successor are checked against.
 /// Error cases:
-/// - the transaction fails, a stored row fails authentication, a link names a bucket this
-///   seed did not insert, or a row it builds on is not the version last written for it
+/// - the transaction fails
+/// - a stored row fails authentication
+/// - a successor row cannot be re-linked, as `relink_successor` lists
+/// - a row that the write builds on is not the version last written for that row
 pub(crate) fn seed(
     mac: &hmac::Hmac<sha2::Sha256>,
     tx: &Transaction,
@@ -423,7 +446,7 @@ pub(crate) fn seed(
                 continue;
             }
             let pred = stmts.predecessor(market, resolution, seed.ts)?;
-            // The new row binds its predecessor's tag: refuse to bind a restored older version.
+            // The new row binds its predecessor's tag, so reject a predecessor that is a restored older version.
             if let Some((below, below_tag)) = pred.filter(|(below, _)| !fresh.contains(below)) {
                 stmts.ensure_current(mac, tx, market, resolution, below, below_tag)?;
             }
@@ -466,8 +489,8 @@ pub(crate) fn seed(
                 .with_context(|| format!("seeding {market} {resolution:?} at {}", seed.ts))?;
             fresh.insert(seed.ts);
         }
-        // Only the pre-existing row directly above an insert can have a stale link: the rows
-        // this seed inserted chained to each other as they went in.
+        // Only the existing row directly above an insert can have a stale link. The rows that this seed inserted
+        // chained to each other as they went in.
         for bucket in fresh.iter().copied() {
             merge::relink_successor(mac, tx, &mut stmts, market, resolution, bucket, &fresh)?;
         }

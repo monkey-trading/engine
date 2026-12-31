@@ -260,8 +260,12 @@ pub fn posted_list(posted: &[u8]) -> Vec<Listed> {
         .collect()
 }
 
-/// Whether `key` of `collection` derives a leaf another collection's entries also take: a held deposit's reference of
-/// 8 bytes hashes as a queued withdrawal's seq does, under the kind byte the two share; no chain reference is 8 bytes.
+/// Returns whether `key` of `collection` derives a leaf that another collection's entries also take. A held deposit's
+/// leaf key hashes its reference under kind byte 33. A queued withdrawal's leaf key hashes the 8 bytes of its request
+/// seq under the same byte, so a held deposit's reference of 8 bytes can give the same key. In protocol version `V124`
+/// and later, the engine rejects a custody reference of 8 bytes, so it records no new held deposit under one
+/// (`bounds::input`). A log from an earlier version may still hold such a deposit, so the guest drops the key whatever
+/// the version.
 fn shares_a_leaf(collection: &str, key: &str) -> bool {
     collection == "held_deposits" && serde_json::from_str::<String>(key).is_ok_and(|reference| reference.len() == 8)
 }

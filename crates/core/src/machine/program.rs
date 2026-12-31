@@ -262,9 +262,10 @@ impl Engine {
         let events = &mut run.events;
         let early_outcome = &mut run.program.locals.early_outcome;
         let v12 = self.protocol_version >= ProtocolVersion::V12;
-        // From `V114` a command carrying a string past its cap is refused before it acts (`bounds`).
+        // From `V114` a command carrying a string past its cap is refused before it acts (`bounds`). In protocol
+        // version `V124` and later, so is a command carrying a custody reference of exactly eight bytes.
         if self.protocol_version >= ProtocolVersion::V114
-            && let Some(reason) = run.cmd.cmd.input_breach()
+            && let Some(reason) = run.cmd.cmd.input_breach(self.protocol_version)
         {
             events.push(Event::InputRefused { reason });
             return None;

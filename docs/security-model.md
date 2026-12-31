@@ -2661,14 +2661,40 @@ is the one the root commits. It decodes a market's listing and quotes only when 
 them.
 
 A step that needs only part of a listing, such as its trading hours or its price rules, reads that
-part from the JSON without decoding the rest. It reads a part directly only when the given JSON is
-the listing alone. That JSON ends with a closing brace and does not continue into the market's
-quotes. In any other case, the step decodes the whole listing. So it accepts and rejects the same
-witnesses as a step that decodes every listing it reads.
+part from the JSON without decoding the rest. The step reads the part forward from the start of the
+listing.
+
+The read stops at the part the step needs. When the listing leaves that part out, the read stops at
+the next part that the listing writes. When no later part follows, the read stops at the listing's
+closing brace. The read reaches the closing brace only in a listing without sources. A listing
+writes its sources last, so in any other listing the read stops at the sources at the latest. The
+read never parses the listing's sources.
+
+A witness gives the listing's length, which the leaf's hash does not fix. The step accepts a length
+only where the text `,"quotes":` follows it. That text opens the market's quotes. It also appears in
+a listing where a source maps a contract whose code is `quotes`, and in the quotes where a price
+source is named `quotes`.
+
+So the length can end the listing early, inside its sources. The JSON then ends with a contract's
+symbol rather than a closing brace. The step reads no part forward from such JSON. It decodes the
+whole listing instead, and ends with no claim.
+
+The length can also end the listing late, inside the market's quotes. A part read forward is then
+still the listing's own, because the read stops at or before the listing's own closing brace.
+
+The step reads a binary option's terms from the end of the listing's JSON. It reads them only when
+the given JSON is the listing alone. That JSON ends with a closing brace and does not continue into
+the quotes. In any other case, the step decodes the whole listing.
+
+So a witness that ends the listing late can give every part that a step reads forward, though the
+whole listing would not decode at that length. A step that reads only parts forward gives the honest
+claim from such a witness. A step that decodes the whole listing, or reads a binary option's terms,
+ends with no claim. Such a witness therefore gives the honest claim or no claim, and never any other
+claim.
 
 The market's other fields follow the quotes, and the step decodes them at once. They must decode
 as the market's own fields and nothing else, which fixes where the quotes end. A listing or quotes
-taken at any other length is not valid JSON. A step that reads one ends with no claim.
+taken at any other length is not valid JSON. A step that decodes one ends with no claim.
 
 Some records of the operators, the votes and the binary markets have leaves of their own:
 
@@ -3486,8 +3512,8 @@ challenge's role.
 
 - **Upheld.** The checkpoint's signing key's epoch is struck as [Fault proofs](#fault-proofs)
   describes. Payments pause and the next member is promoted. The challenger's bond is returned. The
-  member the checkpoint names loses its whole self-bond. Half of it is burned, and the challenger
-  takes the rest.
+  member the checkpoint names loses its whole self-bond. Half of it is held for the member's appeal,
+  and the challenger takes the rest.
 - **Rejected.** The hold ends. The voters who answered inside share the bond.
 - **Inconclusive with quorum.** The hold ends and the bond comes back less 20%. Every voter who
   revealed shares the 20%.
@@ -3554,10 +3580,13 @@ outside both ranges.
 - A vote without quorum leaves the silent voters' slashed MONKEY in the `PriceVote` contract for
   good.
 - A member knows which quote it forged, so it can challenge that quote first. An upheld vote then
-  strikes its epoch and ends its turn. It burns half of the member's self-bond and pays the member
-  only the other half, as the challenger. A self-reported fault therefore costs the member half its
-  bond. [Availability challenges](#holds-and-availability-challenges),
-  [fault proofs](#fault-proofs) and the replay dispute game burn the same half.
+  strikes its epoch and ends its turn. It holds half of the member's self-bond for an appeal and
+  pays the member only the other half, as the challenger. A self-reported fault therefore costs the
+  member half its bond, unless stakers uphold its appeal of that half
+  ([Appeals of a held self-bond](#appeals-of-a-held-self-bond)).
+- The replay dispute game, [fault proofs](#fault-proofs) and [input proofs](#input-counters) hold the
+  same half.
+  [Availability challenges](#holds-and-availability-challenges) burn it at once.
 
 ## The replay dispute game
 
@@ -3744,8 +3773,9 @@ The bonds of each game are paid as follows:
   chain measures what a proof costs to make.
 - The reserved defence posted no bond, so it pays, takes back and forfeits none of its own.
 - When the challenger wins every game, the checkpoint's signing epoch is struck and the challenger's
-  bond returns. The member the checkpoint names loses its whole self-bond. Half of it is burned, and
-  the challenger is paid the rest. The game burns the same share as the availability contract.
+  bond returns. The member the checkpoint names loses its whole self-bond. Half of it is held for the
+  member's appeal, and the challenger is paid the rest. The game holds the same share that the
+  availability contract burns.
 
 Another dispute can strike the checkpoint before a game ends. That game then pays out nothing. The
 challenge closes instead, and every bond and deposit returns to the side that posted it.
@@ -4152,13 +4182,101 @@ The registry qualifies a candidate by the self-bond that the staking contract lo
 slashed below the minimum self-bond therefore stops qualifying. Each slash pays the MONKEY to the
 recipient that the dispute contract names, and emits `Slashed`.
 
-The launch vault's dispute contracts slash a self-bond into themselves. Each then burns half of it
-and pays the rest to the prover or the challenger. Each contract burns that half with the MONKEY
-token's `burn` function, which lowers MONKEY's total supply by the same amount.
+The launch vault's dispute contracts slash a self-bond into themselves. Each then pays half of it
+to the prover or the challenger. The availability contract burns the other half at once with the
+MONKEY token's `burn` function, which lowers MONKEY's total supply by the same amount. The other
+contracts hold that half for the member's appeal first, as the next section describes.
 
 Under protocol version V110 and later, the engine mirrors a slash as it mirrors a completed unstake.
 The account's stake and the total fall by the slash, and the next staking period's close distributes
 on what is left.
+
+### Appeals of a held self-bond
+
+An honest member's fault can look like a cheat's on chain. A data vendor's bad quote, relayed as it
+came, can uphold a price challenge. A bug in a release can make every operator that runs it
+slashable. A struck member may therefore appeal the half of its self-bond that is due to be burned.
+
+The fault proof, the input proof, the price vote and the replay dispute game each hold that half
+when they slash a self-bond. The rest of the bond pays as it would without a hold, whatever an
+appeal decides. A challenger's half pays at once, and a prover's half is the epoch's reward. The
+availability contract burns its half at once, so an availability fault cannot be appealed.
+
+The member appeals through the `BondAppeal` contract within 7 days of the hold. It names its
+grounds, a vendor's error or a release's bug. It posts as its bond the current price bond in the
+bond escrow. The appeal contract holds that bond itself, so a lost appeal does not raise the
+escrow's price bond.
+
+A struck member appeals as
+[A checkpoint was struck](../ops/runbooks/incident-response.md#a-checkpoint-was-struck) describes.
+The appeal must come in a later second than the hold, so its block is later than the hold's.
+
+MONKEY stakers then commit and reveal their answers. Each answer weighs the voter's stake at the
+Arbitrum block before the appeal, which therefore counts the slash that made the hold. The rotation
+set has no part in the vote. The appeal contract takes its terms from the price vote:
+
+| Term | Value |
+| --- | --- |
+| Commit window | 12 hours |
+| Reveal window | 12 hours |
+| Quorum | 20% of all stake |
+| Slash of a losing answer | 10% of its weight |
+| Slash of an unrevealed commitment | 1% of its weight |
+
+A vote puts stake at risk as a price vote does. A commitment reserves 10% of the voter's weight
+from the stake that no other reservation holds. Once the appeal is resolved, each voter on the
+losing side loses that 10%. Each commitment left unrevealed loses 1%. The voters on the winning side
+share what is slashed, by weight.
+
+- **Upheld.** With quorum, more than half of the revealed weight upholds the appeal. The held half
+  returns to the member, and the member claims its bond back.
+- **Rejected.** With quorum, half or more of the revealed weight rejects it. The held half is
+  burned, and the voters who rejected the appeal also share the bond by weight.
+- **Without quorum.** The held half is burned, and the bond goes to the vault as house capital. Once
+  the vault's exit has started, the bond goes to the vault's governance. Paying the bond to the house
+  keeps the member's own stake, as the only voter, from taking it back. A payment that fails leaves
+  the bond owed until anyone calls `payHouse`. No voter is paid, and the slashes of silent
+  commitments stay in the appeal contract.
+- **No appeal.** Once the 7 days pass, anyone can burn the held half.
+
+An appeal can return the held half and nothing else. The strike stands whatever the vote decides:
+
+- the struck epoch stays struck, and its checkpoints inside their window stay rejected;
+- the retired signer stays retired, and the promoted member keeps the turn;
+- the prover or challenger keeps its half;
+- the member's self-bond is not locked again, so the member stays unqualified until it bonds again.
+
+Known limits:
+
+- A holder of more than half of the staked MONKEY decides every appeal alone, including appeals by
+  members it controls. At launch, the launch operator holds that share and controls every member,
+  so the burn deters only members that it does not control. This weakens as stake spreads.
+- This page applies the watcher calibration's vote model
+  (`research/watcher-calibration/model/vote.py`) to an appeal. This page assumes that MONKEY's
+  price does not fall, since an upheld appeal makes nothing public that would move it. Each bribed staker is paid
+  1% of its own stake. That is its expected slash at the model's one-in-ten chance of losing.
+- In that model, a holder with 51% of the stake votes against the member on every appeal. To win,
+  the member bribes every other staker and also buys about 2% of the stake. The model's market depth
+  is the buying that would double MONKEY's price. At a depth equal to the staked value, winning an
+  appeal costs the member about 0.5% of the staked value.
+- The held half of the launch self-bond is 0.05% of MONKEY's maximum supply. Buying an appeal
+  therefore costs a member more than the held half once the staked value is about a tenth of the
+  maximum supply's value.
+- Without a majority holder that votes against the member, buying an appeal costs less. These
+  figures hold whether 10% or 30% of the other stake votes:
+  - With a 25% holder, buying an appeal costs about 0.25% of the staked value. That is more than the
+    held half once the staked value is about a fifth of the maximum supply's value.
+  - With no large holder, buying an appeal costs about 0.15% of the staked value. That is more than
+    the held half once the staked value is about a third of the maximum supply's value.
+- The voters who uphold an appeal are paid only what its losing voters lose. The voters who reject
+  a rejected appeal also share the bond.
+- No trading server or voter process watches for appeals or votes on them. A staker must watch for
+  `BondAppeal`'s `Appealed` event itself, and votes by calling the contract, as
+  [Run a watcher](../ops/runbooks/watcher.md#appeals) describes.
+- An appeal that no honest staker opposes is upheld once its uphold votes reach the quorum, 20% of
+  all stake. With no opposing vote, an upholding voter risks no slash. Buying those votes therefore
+  costs the member nothing.
+- A hold writes a new record in the slashing contract, which adds about 60,000 gas to a strike.
 
 ### Bug bounty awards
 
@@ -6487,7 +6605,7 @@ and a nonce paid before the strike stays paid.
 
 **What pays.** A proof pays only if both of its artefacts carry both signatures. The proof then
 slashes the whole self-bond of the member that the artefacts' turn assignments name. Half of the
-bond is burned, and the rest is the reward. A checkpoint or a v2
+bond is held for the member's appeal, and the rest is the reward. A checkpoint or a v2
 head signs its turn and its position in that turn, and the schedule's assignment at that place names
 one member.
 
@@ -6502,7 +6620,8 @@ name two different members.
 
 The prover first calls `FaultProof.commit` with a commitment to both artefacts and a recipient. The
 prover then calls `strike` from a later block. The first such proof of an epoch slashes the member's
-self-bond into `FaultProof`. `FaultProof` burns half of it and keeps the rest as the epoch's reward.
+self-bond into `FaultProof`. `FaultProof` holds half of it for the member's appeal and keeps the
+rest as the epoch's reward.
 
 A later proof that names the same member takes the reward over when its recipient's commitment is
 earlier than the commitment of the reward's current recipient. The reward stays open to such proofs
@@ -6564,18 +6683,21 @@ Known limits:
 - Whoever holds an epoch's key chooses which member a proof names, among the members that held
   office under the epoch. The key holder can therefore direct a slash at any of those members. By
   committing to its own proof first, the key holder is also paid the half of that member's bond that
-  is not burned.
+  is not held.
 - Directing a slash needs a key outside an honest enclave, and that key can already sign checkpoints
   and withdrawals.
 - A second member may also have held office under the same epoch. The holder of the epoch's key can
   then void the slash, by making the two artefacts name the two different members.
 - A member that holds its own epoch's key can commit to a proof against itself before it forges
   anything. Its commitment is then the earliest, so the reward pays it the half of its self-bond
-  that is not burned. The watcher who found the fault is paid nothing.
-- Half of every slashed self-bond is burned, whoever proves the fault. The rest goes to the earliest
-  committed prover, whoever that prover is. A self-reported fault therefore costs the member half
-  its bond for certain. A member paid its own half back also stops qualifying as a candidate until
-  it bonds again, because the registry qualifies a candidate by its locked self-bond.
+  that is not held. The watcher who found the fault is paid nothing.
+- Half of every slashed self-bond is held for the member's appeal, whoever proves the fault. The
+  rest goes to the earliest committed prover, whoever that prover is. A self-reported fault
+  therefore costs the member half its bond, unless stakers uphold its appeal.
+- Buying that vote can cost the member less than the half, as
+  [Appeals of a held self-bond](#appeals-of-a-held-self-bond) describes.
+- A member paid its own half back also stops qualifying as a candidate until it bonds again,
+  because the registry qualifies a candidate by its locked self-bond.
 - An assignment names a member under an epoch only through a head of that epoch which binds the
   assignment and reached `LogHeads` while the assignment was current. Without such a head, no proof
   under the epoch names the member, even if the member signed two histories under it.
@@ -6682,8 +6804,9 @@ The third proof limits how far behind a checkpoint may report.
 
 A valid proof strikes the epoch of the checkpoint's signing key, as an equivocation proof does. See
 [fault proofs](#fault-proofs) for what a strike does. The proof also slashes the self-bond of the member that the
-checkpoint's turn names, if that member held office under the epoch. `InputProof` burns half of the bond and pays the
-rest as a reward. The reward goes to the earliest prover that committed to a proof in an earlier block.
+checkpoint's turn names, if that member held office under the epoch. `InputProof` holds half of the bond for the
+member's appeal and pays the rest as a reward. The reward goes to the earliest prover that committed to a proof in an
+earlier block.
 
 A strike rejects every checkpoint of the epoch that is still inside its challenge window. A prover's proof must
 still be able to read the checkpoints it names after another proof has struck them. Anyone can therefore ask
@@ -6781,7 +6904,7 @@ Known limits:
   equivocation proof does, but rejects no checkpoint.
 - The reward shares the limits that [fault proofs](#fault-proofs) list. A member that holds its own epoch's signing
   key can commit to a proof against itself before it signs a false checkpoint. The reward then pays it back the half
-  of its self-bond that is not burned.
+  of its self-bond that is not held.
 - A hold that lasts past a turn's take window keeps the turn's member from taking over. The turn then passes to the
   next member and, failing that, to a promotion. A promotion drops the commands logged since the last checkpoint the
   vault accepted. A hold lasts that long only while the trading server cannot sign a checkpoint that no proof could

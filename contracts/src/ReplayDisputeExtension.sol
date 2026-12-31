@@ -7,6 +7,7 @@ import {Math} from "@openzeppelin-contracts/utils/math/Math.sol";
 
 import {Availability} from "./Availability.sol";
 import {BondEscrow} from "./BondEscrow.sol";
+import {BondHolds} from "./BondHolds.sol";
 import {ReplayDisputeState} from "./ReplayDisputeState.sol";
 import {Vault} from "./Vault.sol";
 
@@ -14,9 +15,11 @@ import {Vault} from "./Vault.sol";
 /// @notice `ReplayDispute`'s rarer calls: a publication's request and its resumption, the timeouts and settlements that
 /// end games and challenges, payments out, the horizon's raising and the reads. `ReplayDispute` delegates every call it
 /// does not know here, so each runs over its storage and its address; see `ReplayDispute` for the rules.
-/// @dev Deployed before `ReplayDispute`, which takes it and refuses one of other terms. Called directly, as its own
-/// address, it refuses every call.
-contract ReplayDisputeExtension is ReplayDisputeState {
+/// @dev Deployed before `ReplayDispute`, which takes it and refuses one of other terms. The functions marked
+/// `delegated` revert `NotDelegated` when called on the extension's own address. Its public getters and `holdOf` read
+/// the extension's own storage, which holds no challenge, game or hold. `releaseHold` reverts there, because no hold
+/// exists.
+contract ReplayDisputeExtension is ReplayDisputeState, BondHolds {
     using SafeERC20 for IERC20;
 
     /// @dev This contract's own address, which a delegated call never runs as.

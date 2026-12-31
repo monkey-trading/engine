@@ -21,12 +21,11 @@
 # withdrawal against it is rejected inside its window. An ECDSA-only proof strikes epoch 2 and pays
 # nothing. The strike rejects the epoch's checkpoints and moves the vault's latest checkpoint back. It
 # retires the signer, pauses payments and promotes the next member in epoch 3. The node then rejects
-# client requests. A hybrid proof slashes the epoch's member's whole self-bond. The fault proof burns half
-# of the self-bond and keeps the rest as the epoch's reward for its committed prover. A copier in the
-# next block claims nothing. The node
-# resumes under epoch 3's key through its takeover cut's recorded rollback, and the paid withdrawal is
-# not paid again. Once epoch 3's first checkpoint passes its window, the pause lifts and the reward
-# pays the prover.
+# client requests. A hybrid proof slashes the epoch's member's whole self-bond. The fault proof holds half
+# of the self-bond for the member's appeal and keeps the rest as the epoch's reward for its committed
+# prover. A copier in the next block claims nothing. The node resumes under epoch 3's key through its
+# takeover cut's recorded rollback, and the paid withdrawal is not paid again. Once epoch 3's first
+# checkpoint passes its window, the pause lifts and the reward pays the prover.
 # Needs Anvil, Forge, Cargo, and installed Soldeer dependencies. No external RPC or keys are used.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"

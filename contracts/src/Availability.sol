@@ -233,7 +233,7 @@ contract Availability {
     /// canonical encoding.
     uint256 public immutable gasRate;
     /// @notice The share of each slashed self-bond that is burned, in basis points, from 1 to 9,999. The replay dispute
-    /// game deployed over this contract burns the same share.
+    /// game deployed over this contract holds the same share for the member's appeal.
     uint16 public immutable bondBurnBps;
 
     /// @notice The challenges opened so far; ids run from 1.

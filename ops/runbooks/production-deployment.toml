@@ -170,11 +170,12 @@ inconclusive_forfeit_bps = 2000 # 20%
 max_multiple = 8 # each bond reaches at most eight times its base
 halving_period = 2592000 # 30 days
 
-# The share of every slashed self-bond that is burned, whoever proves the fault, in basis points. `FaultProof`'s,
-# `InputProof`'s, `Availability`'s and `PriceVote`'s constructors accept it as their last argument, and the replay
-# dispute game reads `Availability`'s. Each contract accepts 1 to 9,999, and nothing changes the share once it is
-# deployed. Half is an interim value until the watcher calibration study, `research/watcher-calibration/`, sets the
-# share.
+# The share of every slashed self-bond that is held for an appeal or burned, whoever proves the fault, in basis points.
+# `FaultProof`'s, `InputProof`'s, `Availability`'s and `PriceVote`'s constructors accept it as their last argument, and
+# the replay dispute game reads `Availability`'s. Each contract accepts 1 to 9,999, and nothing changes the share once
+# it is deployed. `Availability` burns the share at once. Every other contract holds it for the member's appeal first
+# (`[bond_appeal]`). Half is an interim value until the watcher calibration study, `research/watcher-calibration/`,
+# sets the share.
 [bond_burn]
 bps = 5000 # half
 
@@ -237,6 +238,14 @@ max_window = 300 # 5 minutes
 max_tolerance_bps = 500
 window = 30 # seconds either side of the quote's effective time
 tolerance_bps = [5, 10, 10, 10, 10, 10, 10, 15] # FX, index, commodity, equity, ETF, bond, rates, crypto
+
+# `BondAppeal`'s constructor (deploy-and-rollback.md, "Deploy the appeal contract"), after the launch vault and the
+# price vote. `appeal_period` is the number of seconds after a hold within which its member may appeal it. The contract
+# reads the price vote's escrow and its `[price_vote]` terms, which are the commit and reveal periods, the quorum and
+# the losing voters' slash. An appeal posts `[bond_escrow]`'s current price bond. The 7-day period is an interim value,
+# and it cannot change once the contract is deployed.
+[bond_appeal]
+appeal_period = 604800 # 7 days
 
 # The vault's ML-DSA-65 verifier as deployed ("Deploy the contracts", step 2): each part's address and the commit of
 # `main` that built it. A repoint's reviewer builds each part the repoint keeps at the commit recorded here, and

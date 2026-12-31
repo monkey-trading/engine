@@ -1,10 +1,12 @@
 //! How a side sends a move to the game. A move anyone may make is refused once another transaction made it. A move only
 //! this side may make is refused for a reason of its own.
 
+use alloy::primitives::U256;
 use alloy::sol_types::SolCall;
 use tracing::debug;
 
-use crate::dispute::chain::{Due, Sends, refused};
+use crate::dispute::chain::{Due, Reads, Sends, bond_of, refused};
+use crate::dispute::contract::{kind, requestCall};
 use crate::dispute::play::{Played, Side};
 
 impl Side<'_> {
@@ -39,5 +41,22 @@ impl Side<'_> {
             Err(e) if refused(&e) => Ok(Played::Refused(what, format!("{e:#}"))),
             Err(e) => Err(e.context(format!("sending {what}"))),
         }
+    }
+
+    /// Asks the game for the publication of `game`'s disputed command, by `due`, a move only this side may make. The
+    /// request's `maxDeposit` is the availability bond read through `reads`. The game therefore rejects the request
+    /// when the bond rises before the request lands.
+    /// Error cases:
+    /// - a read fails, or the send fails for a reason other than a refusal
+    pub(super) async fn request(
+        &self,
+        reads: &impl Reads,
+        sends: &impl Sends,
+        game: u64,
+        due: Due,
+    ) -> anyhow::Result<Played> {
+        let deposit = bond_of(reads, self.deployment.game, kind::AVAILABILITY).await?;
+        let call = requestCall { game: U256::from(game), maxDeposit: deposit };
+        self.own((sends, due), "request", call).await
     }
 }

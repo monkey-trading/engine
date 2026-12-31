@@ -299,3 +299,27 @@ async fn a_sides_own_move_carries_its_deadline() {
     assert_eq!(side.own((&fake, 1_234), "list", call).await.unwrap(), super::Played::Moved("list", 2));
     assert_eq!(fake.sent.lock().unwrap()[0].1, 1_234);
 }
+
+/// A request for the disputed command's publication sets `maxDeposit` to the availability bond that `reads` returns,
+/// and not to the replay bond. The bond is read from the escrow that the game identifies. The game then rejects the
+/// request when the bond rises before the request lands.
+#[tokio::test]
+async fn a_request_sends_the_availability_bond_read_as_its_maximum_deposit() {
+    use crate::dispute::contract::requestCall;
+    use crate::dispute::fake::BondChain;
+    use alloy::primitives::U256;
+    let claims = LogClaims::new(std::path::Path::new("/nonexistent"));
+    let side = Side { deployment: DEPLOYMENT, claims: &claims, prover: None, publishes: false };
+    let (game, escrow) = (DEPLOYMENT.game, Address::repeat_byte(0xe5));
+    let availability = U256::from(5_000_000_000u64);
+    let chain = BondChain::new(game, escrow, [availability, U256::from(1), U256::from(25_000_000_000u64)]);
+    assert_eq!(side.request(&chain, &chain, 13, 1_234).await.unwrap(), super::Played::Moved("request", 2));
+    let sent = chain.sent.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1, "one call");
+    assert_eq!((sent[0].0, sent[0].2), (game, 1_234), "to the game, by the move's deadline");
+    let call = requestCall::abi_decode(&sent[0].1).unwrap();
+    assert_eq!(call.game, U256::from(13));
+    assert_eq!(call.maxDeposit, availability, "the request's maximum is the availability bond read");
+    let read = [(game, "escrow()"), (escrow, "bondOf(uint8)")];
+    assert_eq!(*chain.read.lock().unwrap(), read, "it reads the game's escrow, then its bond");
+}

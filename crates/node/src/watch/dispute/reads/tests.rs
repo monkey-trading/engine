@@ -1,11 +1,13 @@
-use alloy::primitives::B256;
+use alloy::primitives::{Address, B256, U256};
 
 use super::{
     Challenge, Due, challenge_from, defends_in_time, due, ended, keeps_reopening, open_slots_taken, read_settles,
-    stands_by,
+    send_challenge, send_defence, stands_by,
 };
+use crate::dispute::chain::WHENEVER;
 use crate::dispute::claims::CommandClaim;
 use crate::dispute::contract::{ChallengeState, GameClaim};
+use crate::dispute::fake::BondChain;
 use crate::watch::dispute::Known;
 
 fn claim(root: u8, prefix: u8) -> GameClaim {
@@ -179,4 +181,30 @@ fn the_disputes_open_with_the_copys_directory_when_no_follower_runs() {
     assert_eq!(data.join(crate::watch::COPY_DIR), std::path::PathBuf::from("/data/copy"));
     let followed = std::path::PathBuf::from("/follower");
     assert_eq!(super::super::opening_copy(Some(followed.clone()), data), followed);
+}
+
+/// A challenge and an open defence each set `maxBond` to the replay bond that `reads` returns. The bond is read from
+/// the escrow that the game identifies. The watcher approves the game for any amount, so `maxBond` is the only limit
+/// on what each call pays.
+#[tokio::test]
+async fn a_challenge_and_a_defence_send_the_replay_bond_read_as_their_maximum() {
+    use crate::dispute::contract::{challengeCall, defendCall};
+    use alloy::sol_types::SolCall;
+    let (game, escrow) = (Address::repeat_byte(0xaa), Address::repeat_byte(0xe5));
+    let replay = U256::from(25_000_000_000u64);
+    let chain = BondChain::new(game, escrow, [U256::from(5_000_000_000u64), U256::from(1), replay]);
+    assert_eq!(send_challenge((&chain, &chain), game, (40, 2, 1_000), claim(9, 9)).await.unwrap(), 2);
+    let challenge = ChallengeState { seq: 40, epoch: 2, postedAt: 1_000, ..Default::default() };
+    assert_eq!(send_defence((&chain, &chain), game, 7, &challenge).await.unwrap(), 2);
+    let sent = chain.sent.lock().unwrap().clone();
+    assert_eq!(sent.len(), 2, "two calls");
+    assert!(sent.iter().all(|&(to, _, due)| (to, due) == (game, WHENEVER)), "each to the game, at any time");
+    let call = challengeCall::abi_decode(&sent[0].1).unwrap();
+    assert_eq!((call.seq, call.epoch, call.postedAt, call.claim), (40, 2, 1_000, claim(9, 9)));
+    assert_eq!(call.maxBond, replay, "the challenge's maximum is the replay bond read");
+    let call = defendCall::abi_decode(&sent[1].1).unwrap();
+    assert_eq!((call.id, call.seq, call.epoch, call.postedAt), (U256::from(7), 40, 2, 1_000));
+    assert_eq!(call.maxBond, replay, "the defence's maximum is the replay bond read");
+    let read = [(game, "escrow()"), (escrow, "bondOf(uint8)")];
+    assert_eq!(*chain.read.lock().unwrap(), [read, read].concat(), "each reads the game's escrow, then its bond");
 }

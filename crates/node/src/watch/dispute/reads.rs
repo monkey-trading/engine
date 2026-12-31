@@ -256,12 +256,7 @@ impl Disputes {
         };
         self.waiting.remove(&posting);
         self.approve(reads, sends).await?;
-        // The call names the posting judged, so one the store holds at `seq` by the time it runs is refused. It also
-        // sets `maxBond` to the replay bond read here, so the game rejects it when the bond rises before it lands.
-        let (_, epoch, posted_at) = posting;
-        let bond = bond_of(reads, self.contract, kind::REPLAY).await?;
-        let call = challengeCall { seq, epoch, postedAt: posted_at, claim, maxBond: bond };
-        match sends.send(self.contract, call.abi_encode(), WHENEVER).await {
+        match send_challenge((reads, sends), self.contract, posting, claim).await {
             Ok(landed) => {
                 // The next poll's read of the challenges finds it as this account's.
                 error!(alert = "watch_replay_challenged", seq, posted_root = %root, "challenged a checkpoint the replay does not reach");
@@ -309,12 +304,7 @@ impl Disputes {
             return Ok(());
         }
         self.approve(reads, sends).await?;
-        // The call names the posting checked, so another challenge a reorganisation puts at `id` is refused. It also
-        // sets `maxBond` to the replay bond read here, so the game rejects it when the bond rises before it lands.
-        let bond = bond_of(reads, self.contract, kind::REPLAY).await?;
-        let (epoch, posted_at) = (challenge.epoch, challenge.postedAt);
-        let call = defendCall { id: U256::from(id), seq, epoch, postedAt: posted_at, maxBond: bond };
-        match sends.send(self.contract, call.abi_encode(), WHENEVER).await {
+        match send_defence((reads, sends), self.contract, id, challenge).await {
             Ok(landed) => {
                 self.games.mine.insert(id, Some(landed));
                 info!(challenge = id, seq, "defending a checkpoint the replay reaches");
@@ -334,6 +324,42 @@ impl Disputes {
         }
         Ok(())
     }
+}
+
+/// Sends the challenge of `posting` with `claim` to the game `contract`, returning the block it landed in. The call
+/// carries the posting's seq, signer epoch and posting time. The game rejects it unless the checkpoint store still
+/// holds that posting at that seq. Its `maxBond` is the replay bond read through `reads`, so the game also rejects it
+/// when the bond rises before the call lands.
+/// Error cases:
+/// - a read or the send fails
+async fn send_challenge(
+    (reads, sends): (&impl Reads, &impl Sends),
+    contract: Address,
+    (seq, epoch, posted_at): Posting,
+    claim: GameClaim,
+) -> anyhow::Result<u64> {
+    let bond = bond_of(reads, contract, kind::REPLAY).await?;
+    let call = challengeCall { seq, epoch, postedAt: posted_at, claim, maxBond: bond };
+    sends.send(contract, call.abi_encode(), WHENEVER).await
+}
+
+/// Sends the opening of a defence of challenge `id` to the game `contract`, returning the block it landed in.
+/// `challenge` is the challenge's state, as the watcher read it. The call carries the seq, signer epoch and posting
+/// time of the posting that the challenge disputes. The game rejects the call when a reorganisation puts a challenge of
+/// another posting at `id`. Its `maxBond` is the replay bond read through `reads`, so the game also rejects the call
+/// when the bond rises before it lands.
+/// Error cases:
+/// - a read or the send fails
+async fn send_defence(
+    (reads, sends): (&impl Reads, &impl Sends),
+    contract: Address,
+    id: u64,
+    challenge: &ChallengeState,
+) -> anyhow::Result<u64> {
+    let bond = bond_of(reads, contract, kind::REPLAY).await?;
+    let (seq, epoch, posted_at) = (challenge.seq, challenge.epoch, challenge.postedAt);
+    let call = defendCall { id: U256::from(id), seq, epoch, postedAt: posted_at, maxBond: bond };
+    sends.send(contract, call.abi_encode(), WHENEVER).await
 }
 
 /// Whether a posting the watcher knows as `known` needs a challenge at a read of block `number`.
