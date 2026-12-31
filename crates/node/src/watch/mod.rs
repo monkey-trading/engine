@@ -155,13 +155,15 @@ async fn watch(cfg: &WatchConfig) -> anyhow::Result<()> {
     let chain = WatchReader::connect(&cfg.custody, cfg.log_heads).context("the custody quorum")?;
     let mut watcher = Watcher::open(cfg, chain).await?;
     let (responder, feed) = availability::respond::for_config(cfg)?.unzip();
+    // Each step hands the responder the copy that the step leaves open.
+    watcher.answering = feed;
     // The responder runs as a task of its own, so neither it nor the loop holds the other's work. It ends with the
     // watcher.
     match responder {
         Some(responder) => {
             let mut answering = tokio::spawn(responder.run());
             let outcome = tokio::select! {
-                outcome = watch_loop(&mut watcher, feed.as_ref()) => outcome,
+                outcome = watch_loop(&mut watcher) => outcome,
                 joined = &mut answering => match joined {
                     Ok(outcome) => outcome.and_then(|()| anyhow::bail!("the availability responder stopped")),
                     Err(e) => Err(anyhow::anyhow!("the availability responder failed: {e}")),
@@ -170,21 +172,18 @@ async fn watch(cfg: &WatchConfig) -> anyhow::Result<()> {
             answering.abort();
             outcome
         }
-        None => watch_loop(&mut watcher, None).await,
+        None => watch_loop(&mut watcher).await,
     }
 }
 
-/// Polls the watcher forever, handing `feed` the copy after each poll's availability part.
+/// Polls the watcher forever.
 /// Error cases:
 /// - a poll's step fails, as `Watcher::step` does
 /// - the disputes' task has stopped (`Watcher::dispute`)
-async fn watch_loop(watcher: &mut Watcher<'_, WatchReader>, feed: Option<&availability::Feed>) -> anyhow::Result<()> {
+async fn watch_loop(watcher: &mut Watcher<'_, WatchReader>) -> anyhow::Result<()> {
     loop {
         watcher.step().await?;
         watcher.availability().await;
-        if let Some(feed) = feed {
-            availability::respond::hand(feed, watcher.following.follower());
-        }
         watcher.dispute()?;
     }
 }
@@ -254,6 +253,9 @@ pub(crate) struct Watcher<'a, C> {
     availability: Option<availability::Watch>,
     /// The watcher's replay disputes on a task of their own, with `[dispute]`.
     disputes: Option<dispute::DisputeTask>,
+    /// The feed through which each step hands the availability responder the copy it leaves open, with
+    /// `[availability.responder]`.
+    answering: Option<availability::Feed>,
     /// The agreed block the last poll read, its time and the final block then; none once a poll's read fails, so
     /// nothing acts on an older block until a poll reads again.
     observed: Option<(BlockRef, u64, Option<BlockRef>)>,
@@ -448,6 +450,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             reread: VecDeque::new(),
             prover,
             inputs,
+            answering: None,
         };
         // What the start read is judged at once, so a restart pages for a posting it finds already there and the
         // first poll does not walk the history again.
@@ -513,6 +516,11 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             if let Some(prover) = self.prover.as_mut() {
                 route.serve((prover, &self.chain, self.latest.as_ref()), &self.answers).await;
             }
+        }
+        // The responder answers from the copy that the following leaves open, until the follower closes and takes it
+        // back. A follower hands its copy once, so the responder keeps what it read of the copy between polls.
+        if let (Some(feed), Some(follower)) = (&self.answering, self.following.follower()) {
+            follower.answer_availability(feed);
         }
         // What could not be written is written at every poll, whatever the stream and the chain do.
         self.heads.retry();

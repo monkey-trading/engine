@@ -19,7 +19,6 @@ use tracing::warn;
 use crate::availability::chain::{PENDING_LIMIT, RECEIPT_POLL, RECEIPT_WAIT, Sending};
 use crate::availability::{Feed, Responder};
 use crate::custody::{StandbyReader, WatchReader};
-use crate::standby::Follower;
 use crate::vote::chain::VoteChain;
 use crate::watch::WatchConfig;
 use crate::watch::availability::account::MAX_LIMIT;
@@ -35,9 +34,9 @@ pub struct ResponderSection {
     pub key_file: PathBuf,
 }
 
-/// The watcher's responder, with the feed that the watcher's loop hands its copy through (`hand`). The watcher spawns
-/// the responder as a task of its own. A publication that waits for its calls to land therefore delays none of the
-/// loop's work. The loop's blocking work delays none of the responder's either.
+/// The watcher's responder, with the feed that each step hands the watcher's copy through (`Watcher::step`). The
+/// watcher spawns the responder as a task of its own. A publication that waits for its calls to land therefore delays
+/// none of the loop's work. The loop's blocking work delays none of the responder's either.
 pub(crate) type WatchResponder = (Responder<StandbyReader, AccountSending>, Feed);
 
 /// Returns the responder that `cfg`'s `[availability.responder]` section configures, if any. It polls at the
@@ -56,14 +55,6 @@ pub(crate) fn for_config(cfg: &WatchConfig) -> anyhow::Result<Option<WatchRespon
     let (feed, fed) = tokio::sync::watch::channel(None);
     let addresses = (section.contract, relayer);
     Ok(Some((Responder::following(reader, sending, addresses, fed, cfg.poll_interval), feed)))
-}
-
-/// Hands the responder `follower`'s copy, which the responder answers from until the follower closes. The feed
-/// changes only when the copy does, so the responder keeps what it read of the copy between polls.
-pub(crate) fn hand(feed: &Feed, follower: Option<&mut Follower>) {
-    if let Some(follower) = follower {
-        follower.answer_availability(feed);
-    }
 }
 
 /// Sends from the watcher's responder account over `chain`.
