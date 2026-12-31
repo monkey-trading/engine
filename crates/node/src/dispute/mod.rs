@@ -15,6 +15,8 @@ pub(crate) mod claims;
 pub(crate) mod contract;
 pub(crate) mod cursor;
 pub(crate) mod defend;
+#[cfg(test)]
+pub(crate) mod fake;
 pub(crate) mod play;
 pub(crate) mod prove;
 mod publish;
