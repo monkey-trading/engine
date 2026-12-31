@@ -1,7 +1,13 @@
-//! The private engine's listings follow the trading server's: a relisting it refuses, one that leaves a futures market on
-//! a contract that has rolled off, and a roll time that passes with no gap measured each have every market listed afresh
-//! from its newest spec, so the contract the trading server prices from is expected to quote, the one that rolled off is
-//! not, and the books of the hours a relisting adds are recorded.
+//! Tests that the private engine's listings follow the trading server's.
+//!
+//! Each of these events has every market listed afresh from its newest spec:
+//!
+//! - a relisting that the engine rejects;
+//! - a relisting that leaves a futures market on a contract that has rolled off;
+//! - a roll time that passes with no gap measured.
+//!
+//! The tests check that the contract the trading server prices from is then expected to quote, and that the one that
+//! rolled off is not. They also check that the books of the hours that a relisting adds are recorded.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -16,14 +22,15 @@ use crate::watch::quotes::recorder::sequencer::FRONT_CHECK;
 
 const HOUR: Millis = 3_600_000;
 const DAY: Millis = 24 * HOUR;
-/// How long the test connections wait for a fresh quote before a symbol is silent.
+/// How long the test connections wait for a fresh quote before a symbol counts as silent.
 const TIMEOUT: Duration = Duration::from_millis(500);
 /// A Kraken message that keeps a connection's read deadline and carries no book.
 const HEARTBEAT: &str = r#"{"channel":"heartbeat"}"#;
 
-/// A refused relisting has the market listed afresh from it: the contract it names that the trading server prices from
-/// is expected to quote, so it goes silent once its books stop, while the contract the engine started on, which the node
-/// config still names, is not expected, so across several silence windows it raises nothing and the connection stays.
+/// A rejected relisting has the market listed afresh from it. The contract that it names, which the trading server
+/// prices from, is expected to quote. That contract therefore goes silent once its books stop. The contract that the
+/// engine started on, which the node config still names, is not expected to quote. Across several silence windows,
+/// that contract raises nothing, and the connection stays.
 #[tokio::test]
 async fn a_refused_relisting_lists_its_market_afresh_so_the_live_contract_is_expected_and_the_old_front_is_not() {
     let (_guard, mut logged) = capture_field("market");
@@ -43,7 +50,8 @@ async fn a_refused_relisting_lists_its_market_afresh_so_the_live_contract_is_exp
     });
     let since = now_ms();
     tokio::time::sleep(TIMEOUT * 4).await;
-    // The last whole second of the four windows, past by now: the record keeps a repeated mid once a second.
+    // The window is the last whole second of the four silence windows, which has passed by now. The record stores a
+    // repeated mid once a second.
     let window = Millis::try_from(TIMEOUT.as_millis()).unwrap();
     let last = Window { from: since + 4 * window - 1_100, to: since + 4 * window - 50 };
     assert!(recorded_in(&record, "F4", last), "the live contract's books were not recorded throughout");
@@ -53,8 +61,8 @@ async fn a_refused_relisting_lists_its_market_afresh_so_the_live_contract_is_exp
     let reconnected = tokio::time::timeout(Duration::from_millis(50), listener.accept()).await;
     assert!(reconnected.is_err(), "the connection was replaced");
 
-    // The venue goes quiet. Its last book is sent again on each answered ping for five seconds (`feeds::venue::standing`),
-    // so the symbol goes silent a silence window after that.
+    // The venue goes quiet. Its last book is sent again on each answered ping for five seconds
+    // (`feeds::venue::standing`). The symbol therefore goes silent one silence window after that.
     quoting.store(false, Ordering::SeqCst);
     let silent = async {
         loop {
@@ -69,8 +77,8 @@ async fn a_refused_relisting_lists_its_market_afresh_so_the_live_contract_is_exp
     assert!(recorder.running());
 }
 
-/// A refused relisting that opens hours its market was closed in has the market listed afresh with them, so the books
-/// the connection reads in those hours go to the record.
+/// A rejected relisting that opens hours in which its market was closed has the market listed afresh with those hours.
+/// The books that the connection reads in those hours therefore go to the record.
 #[tokio::test]
 async fn a_refused_relisting_that_opens_its_market_has_the_books_of_the_hours_it_adds_recorded() {
     let (_guard, mut logged) = capture_field("market");
@@ -84,7 +92,7 @@ async fn a_refused_relisting_that_opens_its_market_has_the_books_of_the_hours_it
 
     let (ws, _) = accept(&listener).await;
     let _venue = stream(ws, || vec![kraken_book("BTC/USD", "200", "201", now_ms())]);
-    // A second on, the connection has had the engine's hours many times over.
+    // A second later, the connection has read the engine's hours many times over.
     let after = now_ms() + 1_000;
     let recorded = async {
         while !recorded_in(&record, "F4", Window { from: after, to: after + 60_000 }) {
@@ -95,8 +103,9 @@ async fn a_refused_relisting_that_opens_its_market_has_the_books_of_the_hours_it
     assert!(recorder.running());
 }
 
-/// A relisting the engine takes, but that keeps the contract the market prices from while its next has rolled in, has
-/// the market listed afresh on that next contract, as the engine with no gap measured between the two would never roll.
+/// A relisting that the engine accepts, but that keeps the market on its contract while the next contract has rolled
+/// in, has the market listed afresh on that next contract. The engine, with no gap measured between the two contracts,
+/// would never roll by itself.
 #[tokio::test]
 async fn an_accepted_relisting_that_leaves_a_rolled_off_front_lists_its_market_afresh() {
     let now = now_ms();
@@ -124,15 +133,15 @@ async fn a_roll_time_passing_with_no_gap_measured_lists_its_market_afresh_at_the
 
 // ── Helpers ──
 
-/// BTC-USD as the dev genesis lists it, priced from `contracts` under `schedule`.
+/// Returns BTC-USD as the dev genesis lists it, priced from `contracts` under `schedule`.
 fn futures(contracts: Vec<FuturesContract>, schedule: Schedule) -> MarketSpec {
     let btc = dev_config().genesis.markets.into_iter().find(|market| market.id == 1).unwrap();
     MarketSpec { contracts, schedule, ..btc }
 }
 
-/// A recorder with one Kraken connection to `url` whose `symbols`, each a symbol and its contract, quote BTC-USD, its
-/// engine listing the genesis spec of `listings` and then their relisting, which it refuses: once the engine has listed
-/// every market afresh, as `logged` shows.
+/// Returns a recorder with one Kraken connection to `url`, once its engine has listed every market afresh, as `logged`
+/// shows. The connection's `symbols`, each a symbol and its contract, quote BTC-USD. The engine lists `genesis` and
+/// then `relisting`, which it rejects.
 async fn relisted(
     url: &str,
     symbols: &[(&str, &str)],
@@ -161,13 +170,14 @@ async fn relisted(
     (recorder, record)
 }
 
-/// Whether `record` holds a book of Kraken's `contract` of BTC-USD read within `window`.
+/// Returns whether `record` holds a book of Kraken's `contract` of BTC-USD read within `window`.
 fn recorded_in(record: &Mutex<Record>, contract: &str, window: Window) -> bool {
     let key = SeriesKey { contract: Some(contract.into()), ..series("kraken") };
     record.lock().unwrap().seen(&key, window, window.from).is_some()
 }
 
-/// A recording sequencer listing `genesis` on `clock`, running: where to send it requests, and listings.
+/// Starts a recording sequencer that lists `genesis` on `clock`. Returns the senders of its requests and of its
+/// listings.
 fn sequencer(genesis: MarketSpec, clock: Arc<dyn Clock>) -> (mpsc::Sender<Request>, mpsc::UnboundedSender<MarketSpec>) {
     let (tx, requests) = mpsc::channel(8);
     let (listings_tx, listings) = mpsc::unbounded_channel();
@@ -175,7 +185,7 @@ fn sequencer(genesis: MarketSpec, clock: Arc<dyn Clock>) -> (mpsc::Sender<Reques
     (tx, listings_tx)
 }
 
-/// The contract the engine prices BTC-USD from.
+/// Returns the contract that the engine prices BTC-USD from.
 async fn front(tx: &mpsc::Sender<Request>) -> Option<String> {
     let (answer, answered) = oneshot::channel();
     let query = Box::new(move |engine: &engine_core::Engine| {
@@ -186,7 +196,8 @@ async fn front(tx: &mpsc::Sender<Request>) -> Option<String> {
     answered.await.unwrap()
 }
 
-/// The contract the engine prices BTC-USD from once it is `wanted`, or the last it answered within a hundred asks.
+/// Returns the contract that the engine prices BTC-USD from, once it is `wanted`. Returns the last answer when a
+/// hundred asks pass without it.
 async fn front_becomes(tx: &mpsc::Sender<Request>, wanted: &str) -> String {
     let mut last = None;
     for _ in 0..100 {

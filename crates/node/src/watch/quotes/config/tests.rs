@@ -1,4 +1,5 @@
-//! `[quotes]`: its checks at load, and the challenger's account kept apart from the other senders'.
+//! Tests of the `[quotes]` section. They check the section's checks at load, and that the challenger's account stays
+//! apart from the other senders' accounts.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -11,7 +12,8 @@ use crate::watch::WatchConfig;
 use crate::watch::quotes::QuotesSection;
 use crate::watch::quotes::config::{QuoteChallenger, account};
 
-/// A node config with a Kraken connection (which names no key) and a Massive one (which names `massive_key`).
+/// Writes a node config with two connections, and returns its path. The Kraken connection names no key. The Massive
+/// connection names `massive_key`.
 fn node_config(dir: &Path) -> PathBuf {
     let path = dir.join("node.toml");
     std::fs::write(
@@ -31,7 +33,7 @@ fn public(base_url: &str) -> Option<PublicSource> {
     Some(PublicSource { base_url: base_url.to_owned() })
 }
 
-/// A section over `node_config` that passes, reading Kraken's history.
+/// Returns a section over `node_config` that passes its checks, reading Kraken's history.
 fn section(node_config: PathBuf) -> QuotesSection {
     QuotesSection {
         price_vote: Address::repeat_byte(1),
@@ -86,7 +88,7 @@ fn every_venue_the_watcher_records_has_the_history_section_the_second_check_read
     let refused = refusal(&keyless);
     assert!(refused.contains("kraken connection") && refused.contains("[quotes.sources.kraken]"), "{refused}");
 
-    // Massive opens once its key is given, and then needs its own section.
+    // The Massive connection opens once its key is given. It then needs its own history section.
     let mut keyed = section(node_config(&dir));
     keyed.keys.insert("massive_key".into(), dir.join("massive.key"));
     let refused = refusal(&keyed);
@@ -112,7 +114,7 @@ fn a_watcher_with_no_connection_to_open_is_refused() {
     assert!(refused.contains("none opens"), "{refused}");
 }
 
-/// The dev watcher config with `sections` appended, written to a scratch file named `name`.
+/// Returns the dev watcher config with `sections` appended, written to a scratch directory named `name`.
 fn with(name: &str, sections: &str) -> WatchConfig {
     let dev = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/watch.toml");
     let dir = scratch_dir(name);
@@ -183,7 +185,8 @@ base_url = "https://api.coinbase.com"
     let dispute = refused(config_with("quotes-account-dispute", &other, &third, &other, &same));
     assert!(dispute.contains("[quotes.challenger] names the account [dispute] sends from"), "{dispute}");
 
-    // The voter's own key is not the challenger's concern here, even when it is the same account or unreadable.
+    // The voter's own key is not the challenger's concern here. That holds even when the voter's key is the same
+    // account, or cannot be read.
     let shared_with_voter = config_with("quotes-account-vote", &other, &third, &same, &fifth);
     let challenger = shared_with_voter.quotes.as_ref().unwrap().challenger.as_ref().unwrap();
     assert!(account(&shared_with_voter, challenger).is_ok());

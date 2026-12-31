@@ -1,5 +1,5 @@
-//! A suspect's course by where its covering checkpoint stands, and by what the rule set and the copy say before it is
-//! challenged.
+//! Tests of a suspect's course. They check the course by where the suspect's covering checkpoint stands, and by what
+//! the rule set and the copy say before the suspect is challenged.
 
 use super::*;
 use crate::test_support::capture_alerts_and_resolutions;
@@ -51,7 +51,7 @@ async fn a_suspect_open_to_challenge_is_challenged_in_the_checkpoint_kept_after_
     checker.suspects.push(judged(3, true));
     poll(&mut checker, &fake, &[5]).await;
     assert_eq!(checker.suspects[0].progress.covered, Some(id(5)), "covered");
-    // The judge says nothing more of the posting, and a watcher with a challenger takes the suspect up from its kept
+    // The judge says nothing more of the posting. A watcher with a challenger takes the suspect up from its stored
     // file.
     let mut checker = super::checker(&dir, true);
     poll(&mut checker, &fake, &[]).await;
@@ -71,15 +71,15 @@ async fn a_new_rule_set_before_the_challenge_judges_the_suspect_again() {
     let (_guard, _, mut resolutions) = capture_alerts_and_resolutions();
     let dir = data_dir("watch-quotes-rules");
     let fake = Fake::holding(&[5]);
-    // Rule set 2 tolerates 50 bps of crypto, and 102.5 lies about 49 bps above the record's 102.
+    // Rule set 2 tolerates 50 bps for crypto, and the quote at 102.5 lies about 49 bps above the record's 102.
     *fake.rules.lock().unwrap() = (2, 50);
     let mut checker = checker(&dir, true);
     checker.suspects.push(judged(3, true));
     poll(&mut checker, &fake, &[5]).await;
     assert!(checker.suspects.is_empty() && fake.sent.lock().unwrap().is_empty(), "let go unchallenged");
     assert_eq!(resolved(&mut resolutions, "watch_quote_false").len(), 1);
-    // Under 20 bps the record still puts it outside, so its history judges it again before any challenge: with no
-    // history read, it is let go.
+    // Under 20 bps, the record still puts the quote outside. Its history therefore judges it again before any
+    // challenge. With no history read, the suspect is let go.
     *fake.rules.lock().unwrap() = (3, 20);
     checker.suspects.push(judged(3, true));
     poll(&mut checker, &fake, &[5]).await;
@@ -92,7 +92,7 @@ async fn the_copy_is_read_again_before_a_suspect_is_paged_or_challenged() {
     let dir = data_dir("watch-quotes-copy");
     let fake = Fake::holding(&[5]);
     let mut checker = checker(&dir, true);
-    // The copy is set aside: nothing is paged or challenged until a checked copy holds the quote, and the page raised
+    // The copy is set aside. Nothing is paged or challenged until a checked copy holds the quote, and the page raised
     // before stands.
     std::fs::remove_file(dir.join("copy").join(crate::standby::backfill::CHECKED)).unwrap();
     checker.suspects.extend([judged(3, false), judged(4, true)]);
@@ -123,11 +123,11 @@ async fn a_copy_that_gives_the_market_another_class_judges_the_suspect_again_und
     let fake = Fake::holding(&[5]);
     let mut checker = checker(&dir, true);
     checker.suspects.push(judged(3, true));
-    // No checkpoint covers it yet, so the page stands and nothing is challenged.
+    // No checkpoint covers the quote yet, so the page stands and nothing is challenged.
     poll(&mut checker, &fake, &[]).await;
     assert_eq!(raised(&mut alerts, "alert"), ["watch_quote_false"]);
-    // The copy is replaced by one holding the same quote, its market listed as a share, as after a promotion; the
-    // checkpoint over the quote is then agreed.
+    // The copy is replaced by one that holds the same quote, with its market listed as a share, as after a promotion.
+    // The checkpoint over the quote is then agreed.
     let quotes = QUOTES.iter().map(|(seq, mid)| prices(*seq, BTC, &[("coinbase", mid, TS, None)]));
     let entries: Vec<_> = std::iter::once(listing(1, BTC, AssetClass::Equity)).chain(quotes).collect();
     write_segment(&dir.join("copy"), 1, &entries);
@@ -140,7 +140,8 @@ async fn a_copy_that_gives_the_market_another_class_judges_the_suspect_again_und
     assert!(fake.sent.lock().unwrap().is_empty(), "not challenged under the class the copy no longer gives");
     assert!(raised(&mut alerts, "alert").is_empty());
     assert_eq!(resolved(&mut resolutions, "watch_quote_false").len(), 1, "its page ends");
-    // A start over that copy holds a kept suspect to it too: the first read after the start judges it again.
+    // A start over that copy also holds a stored suspect to it. The first read after the start judges the suspect
+    // again.
     let file = KeptFile::in_dir(&dir);
     file.save(&Kept { suspects: vec![judged(3, true)], ..Kept::default() }).unwrap();
     let mut again = super::checker(&dir, true);

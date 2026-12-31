@@ -1,4 +1,4 @@
-//! The fake `PriceVote`, its escrow, USDC and the vault's checkpoint store the quote check's tests run against.
+//! The fake `PriceVote`, bond escrow, USDC and vault checkpoint store that the quote check's tests run against.
 
 use alloy::consensus::{Transaction, TxEnvelope};
 use alloy::eips::Decodable2718;
@@ -7,70 +7,76 @@ use super::*;
 
 /// The fake vote, its escrow, USDC and the vault's checkpoint store.
 pub(super) struct Fake {
-    /// The current rule set: its version and crypto's tolerance.
+    /// The current rule set's version and crypto's tolerance.
     pub(super) rules: Mutex<(u64, u16)>,
-    /// The current rule set's version at the latest block, the poll's where none is named.
+    /// The current rule set's version at the latest block. When it is `None`, the version at the poll's block applies.
     pub(super) latest_rules: Mutex<Option<u64>>,
-    /// The price bond at the poll's block, and at the latest block where it is another.
+    /// The price bond at the poll's block. `latest_bond` is the bond at the latest block, when that bond differs.
     pub(super) bond: Mutex<u64>,
     pub(super) latest_bond: Mutex<Option<u64>>,
-    /// The rule set version and the price bond that come into force at the latest block just before the next challenge
-    /// lands, as a timelock's change or a lost challenge's settlement landing first does.
+    /// The rule set version and the price bond that apply at the latest block just before the next challenge lands. A
+    /// timelock's change, or a lost challenge's settlement that lands first, has that effect.
     pub(super) next_rules: Mutex<Option<u64>>,
     pub(super) next_bond: Mutex<Option<u64>>,
-    /// The current rule set's window either side of a quote's time, in seconds.
+    /// The current rule set's window on either side of a quote's time, in seconds.
     pub(super) window: Mutex<u32>,
-    /// The store the vote names, the vault's when none.
+    /// The store that the vote names. When it is `None`, the vote names the vault's store.
     pub(super) store: Mutex<Option<Address>>,
     /// Whether the current rule set fails to read.
     pub(super) rules_fail: Mutex<bool>,
-    /// The store's checkpoints by seq, each with its epoch and when, in seconds, it is past its window.
+    /// The store's checkpoints by seq, each with its epoch and the time, in seconds, from which it is past its window.
     pub(super) checkpoints: Mutex<BTreeMap<u64, (u64, u64)>>,
-    /// The root and prefix the store keeps at a seq, `root(seq)` and `prefix(seq)` where none is named, and the prefix
-    /// at the latest block where it is another.
+    /// The root and the prefix that the store holds at a seq. Where none is named, they are `root(seq)` and
+    /// `prefix(seq)`. `latest_prefixes` holds the prefix at the latest block, where that prefix differs.
     pub(super) roots: Mutex<BTreeMap<u64, B256>>,
     pub(super) prefixes: Mutex<BTreeMap<u64, B256>>,
     pub(super) latest_prefixes: Mutex<BTreeMap<u64, B256>>,
-    /// The subjects a challenge is open of, by its id, and those a vote decided.
+    /// The subjects that a challenge is open of, each with the challenge's id. `decided` holds the subjects that a vote
+    /// decided.
     pub(super) open: Mutex<BTreeMap<B256, u64>>,
     pub(super) decided: Mutex<BTreeSet<B256>>,
-    /// The challenges that ended without deciding their quote: each one's subject and status, by id; and the ids given.
+    /// The challenges that ended without deciding their quote, by id, each with its subject and status. `ids` counts
+    /// the ids given.
     pub(super) ended: Mutex<BTreeMap<u64, (B256, u8)>>,
     pub(super) ids: Mutex<u64>,
-    /// Whether no receipt reads, whether each challenge sent is mined and reverts, and the challenges the vote refused
-    /// as they landed, naming a rule set no longer current or a bond below its own (`RulesChanged`, `BondAboveMax`).
+    /// Whether no receipt reads. `reverts` says whether each challenge sent is mined and reverts. `refused_on_landing`
+    /// holds the challenges that the vote rejected as they landed, because they named a rule set that was not current
+    /// or a maximum bond below the vote's bond (`RulesChanged`, `BondAboveMax`).
     pub(super) receipts_fail: Mutex<bool>,
     pub(super) reverts: Mutex<bool>,
     pub(super) refused_on_landing: Mutex<BTreeSet<B256>>,
     /// The seqs whose next read of the store fails.
     pub(super) fails_once: Mutex<BTreeSet<u64>>,
-    /// The kept file read as each challenge goes out, where one is named.
+    /// The stored file to read as each challenge goes out, when one is named. `peeked` holds what each read found.
     pub(super) peek: Mutex<Option<PathBuf>>,
     pub(super) peeked: Mutex<Vec<String>>,
     pub(super) allowance: Mutex<U256>,
-    /// Whether the chain refuses every challenge.
+    /// Whether the chain rejects every challenge.
     pub(super) refuses: Mutex<bool>,
-    /// Whether a challenge sent lands without the chain showing it, as an agreed block behind its landing shows.
+    /// Whether a challenge sent lands without the chain showing it, in the way that an agreed block behind its landing
+    /// shows nothing.
     pub(super) ignores: Mutex<bool>,
-    /// Whether every provider fails to answer a broadcast it takes all the same, and whether to one it drops.
+    /// Whether every provider fails to answer a broadcast that it takes all the same. `drops` says whether no provider
+    /// answers a broadcast and none takes it.
     pub(super) broadcast_fails: Mutex<bool>,
     pub(super) drops: Mutex<bool>,
-    /// Whether the agreed block leaves out the calls sent since this was set, as one behind their landing does.
+    /// Whether the agreed block leaves out the calls sent since this flag was set, in the same way as an agreed block
+    /// behind their landing does.
     pub(super) unmined: Mutex<bool>,
     /// Whether the store's next read waits until the read is dropped.
     pub(super) stalls: Mutex<bool>,
-    /// The hashes of the transactions sent, and how many broadcasts sent one again.
+    /// The hashes of the transactions sent. `again` counts the broadcasts that sent a known transaction again.
     pub(super) known: Mutex<BTreeSet<B256>>,
     pub(super) again: Mutex<usize>,
-    /// The reason every provider refuses a broadcast with, while one is named.
+    /// The reason with which every provider rejects a broadcast, while one is named.
     pub(super) refuses_broadcast: Mutex<Option<String>>,
-    /// Each call sent: its target, its nonce and its input.
+    /// Each call sent, given as its target, its nonce and its input.
     pub(super) sent: Mutex<Vec<(Address, u64, Bytes)>>,
-    /// The calls the agreed block counts, those sent before the poll.
+    /// The number of calls that the agreed block counts, which are those sent before the poll.
     pub(super) mined: Mutex<u64>,
     /// The account that opened each challenge, by its id.
     pub(super) challengers: Mutex<BTreeMap<u64, Address>>,
-    /// The chain's gas price and priority fee, and the challenger's ether.
+    /// The chain's gas price and priority fee. `balance` is the challenger's ether.
     pub(super) fees: Mutex<(u128, u128)>,
     pub(super) balance: Mutex<U256>,
 }
@@ -121,7 +127,8 @@ impl Default for Fake {
 }
 
 impl Fake {
-    /// A fake whose store holds a checkpoint at each of `seqs` in epoch 1, each in its window for an hour more.
+    /// Returns a fake whose store holds a checkpoint at each of `seqs` in epoch 1. Each checkpoint stays in its window
+    /// for an hour more.
     pub(super) fn holding(seqs: &[u64]) -> Self {
         let fake = Self::default();
         for seq in seqs {
@@ -131,31 +138,33 @@ impl Fake {
         fake
     }
 
-    /// A new agreed block, counting every call sent so far, unless the agreed block leaves them out (`unmined`).
+    /// Mines a new agreed block that counts every call sent so far, unless the agreed block leaves them out
+    /// (`unmined`).
     pub(super) fn mine(&self) {
         if !*self.unmined.lock().unwrap() {
             *self.mined.lock().unwrap() = self.sent.lock().unwrap().len() as u64;
         }
     }
 
-    /// The current rule set's version and the price bond where a call lands, at the latest block.
+    /// Returns the current rule set's version and the price bond at the latest block, where a call lands.
     fn head(&self) -> (u64, u64) {
         let rules = self.latest_rules.lock().unwrap().unwrap_or(self.rules.lock().unwrap().0);
         (rules, self.latest_bond.lock().unwrap().unwrap_or(*self.bond.lock().unwrap()))
     }
 
-    /// Whether the vote takes `call` at the latest block: it names the current rule set and pays at least the bond.
+    /// Returns whether the vote accepts `call` at the latest block. It does when the call names the current rule set
+    /// and pays at least the bond.
     fn guarded(&self, call: &challengeCall) -> bool {
         let (rules, bond) = self.head();
         call.expectedRules == U256::from(rules) && call.maxBond >= U256::from(bond)
     }
 
-    /// The subject of `quote` in `epoch`.
+    /// Returns the subject of `quote` in `epoch`.
     pub(super) fn subject(epoch: u64, quote: &QuoteName) -> B256 {
         keccak256((epoch, quote.clone()).abi_encode())
     }
 
-    /// The subject of `suspect`'s quote in epoch 1.
+    /// Returns the subject of `suspect`'s quote in epoch 1.
     pub(super) fn subject_of(suspect: &Suspect) -> B256 {
         let named = suspect.named();
         let quote = QuoteName {
@@ -169,7 +178,7 @@ impl Fake {
         Self::subject(1, &quote)
     }
 
-    /// The challenges sent, by the seq of the quote each names.
+    /// Returns the challenges sent, each given by the seq of the quote that it names.
     pub(super) fn challenged(&self) -> Vec<u64> {
         let sent = self.sent.lock().unwrap();
         sent.iter()
@@ -178,14 +187,14 @@ impl Fake {
             .collect()
     }
 
-    /// A vote decides the open challenge of `suspect`'s quote.
+    /// Has a vote decide the open challenge of `suspect`'s quote.
     pub(super) fn decide(&self, suspect: &Suspect) {
         let subject = Self::subject_of(suspect);
         assert!(self.open.lock().unwrap().remove(&subject).is_some(), "a challenge open of the quote");
         self.decided.lock().unwrap().insert(subject);
     }
 
-    /// Opens a challenge of `suspect`'s quote from another account; its id.
+    /// Opens a challenge of `suspect`'s quote from another account. Returns the challenge's id.
     pub(super) fn open_of(&self, suspect: &Suspect) -> u64 {
         let mut ids = self.ids.lock().unwrap();
         *ids += 1;
@@ -194,14 +203,14 @@ impl Fake {
         *ids
     }
 
-    /// The open challenge of `suspect`'s quote ends without deciding it, with `status`.
+    /// Ends the open challenge of `suspect`'s quote with `status`, without deciding it.
     pub(super) fn end(&self, suspect: &Suspect, status: u8) {
         let subject = Self::subject_of(suspect);
         let id = self.open.lock().unwrap().remove(&subject).expect("a challenge open of the quote");
         self.ended.lock().unwrap().insert(id, (subject, status));
     }
 
-    /// The store's views at `at`.
+    /// Answers a view of the store at `at`. When `stalls` is set, the read waits until it is dropped.
     pub(super) async fn store_view(&self, at: BlockRef, data: &[u8]) -> anyhow::Result<Bytes> {
         let stalls = std::mem::replace(&mut *self.stalls.lock().unwrap(), false);
         if stalls {
@@ -210,7 +219,7 @@ impl Fake {
         self.held_view(at, data)
     }
 
-    /// The store's views at `at`, as it holds its checkpoints.
+    /// Answers a view of the store at `at`, from the checkpoints that it holds.
     fn held_view(&self, at: BlockRef, data: &[u8]) -> anyhow::Result<Bytes> {
         let checkpoints = self.checkpoints.lock().unwrap();
         let out = if let Ok(call) = hasCheckpointAtCall::abi_decode(data) {
@@ -390,12 +399,12 @@ impl VoteChain for Fake {
 /// Another account, which challenges a quote first.
 pub(super) const RIVAL: Address = Address::repeat_byte(0xaa);
 
-/// The vault's checkpoint store.
+/// Returns the address of the vault's checkpoint store.
 pub(super) fn vault_store() -> Address {
     crate::checkpoints::store::address(AccountId(VAULT.into()))
 }
 
-/// A stored checkpoint of `epoch` at `root` and `prefix`.
+/// Returns a stored checkpoint of `epoch` at `root` and `prefix`.
 fn stored(epoch: u64, (root, prefix): (B256, B256)) -> StoredCheckpoint {
     StoredCheckpoint {
         root,

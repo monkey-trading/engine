@@ -1,12 +1,16 @@
-//! The checkpoints a suspect is covered and challenged in: only those the judge agreed at the root and prefix the store
-//! keeps, kept across a restart from the poll the judge agrees them until the store shows them past their window and
-//! no kept suspect needs them, or a day has passed, and let go once the judge finds them to differ; and any the store
-//! holds over a suspect, agreed, differing or not judged yet, letting it go once past its window.
+//! Tests of the checkpoints in which a suspect is covered and challenged. They check:
+//!
+//! - that only the checkpoints that the judge agreed, at the root and prefix that the store holds, cover a suspect;
+//! - that such a checkpoint is stored across a restart, from the poll at which the judge agrees it, until the store
+//!   shows it past its window and no stored suspect needs it, or until a day has passed;
+//! - that such a checkpoint is let go once the judge finds it to differ;
+//! - that any checkpoint that the store holds over a suspect, agreed, differing or not judged yet, lets the suspect go
+//!   once it is past its window.
 
 use super::*;
 use crate::test_support::capture_alerts_and_resolutions;
 
-/// The covering checkpoint each suspect of `checker` holds, by seq.
+/// Returns the covering checkpoint that each suspect of `checker` holds, by seq.
 fn covered(checker: &Checker) -> Vec<Option<u64>> {
     checker.suspects.iter().map(|suspect| suspect.progress.covered.map(|id| id.seq)).collect()
 }
@@ -18,7 +22,8 @@ async fn a_checkpoint_the_judge_agreed_before_its_suspect_was_found_covers_it_af
     let mut first = checker(&dir, false);
     poll(&mut first, &fake, &[5]).await;
     drop(first);
-    // The posting settled in the judge's walk before the record found the quote at 3 outside, after a restart.
+    // The judge agreed the posting before the record found the quote at seq 3 outside. The suspect is found after a
+    // restart.
     let mut again = checker(&dir, true);
     again.suspects.push(judged(3, true));
     poll(&mut again, &fake, &[]).await;
@@ -37,7 +42,8 @@ async fn a_checkpoint_the_judge_found_to_differ_never_covers_a_suspect() {
     poll_judged(&mut checker, &fake, NOW, &differs).await;
     assert_eq!(covered(&checker), [None], "the store holds it, but its root or fields differ from the copy's");
     assert!(fake.sent.lock().unwrap().is_empty(), "nothing challenged");
-    // One the judge agreed and then, its posting replaced at the same seq and root, found to differ is let go.
+    // A checkpoint that the judge agreed is let go once the judge finds it to differ. That happens when its posting is
+    // replaced at the same seq and root.
     let dir = data_dir("watch-quotes-agreed-then-differs");
     let mut checker = super::checker(&dir, false);
     checker.suspects.push(judged(3, true));
@@ -93,7 +99,7 @@ async fn a_suspect_only_a_differing_checkpoint_holds_is_let_go_once_that_one_is_
     checker.suspects.push(judged(3, false));
     poll_judged(&mut checker, &fake, NOW, &[((5, root(5)), Judgment::Differs)]).await;
     assert_eq!((covered(&checker), raised(&mut alerts, "alert")), (vec![None], vec!["watch_quote_false".to_owned()]));
-    // The differing checkpoint passes its window: no checkpoint can take the quote's challenge now.
+    // The differing checkpoint passes its window. No checkpoint can take the quote's challenge after that.
     fake.checkpoints.lock().unwrap().insert(5, (1, NOW - 1));
     poll(&mut checker, &fake, &[]).await;
     assert!(checker.suspects.is_empty() && fake.sent.lock().unwrap().is_empty(), "let go unchallenged");
@@ -105,7 +111,8 @@ async fn a_checkpoint_past_its_window_is_kept_while_a_suspect_whose_read_of_it_f
     let dir = data_dir("watch-quotes-settled-kept");
     let fake = Fake::holding(&[5]);
     fake.checkpoints.lock().unwrap().insert(5, (1, NOW - 1));
-    // The first of the two suspects' reads of the checkpoint fails; the second's succeeds, in the same poll.
+    // The first of the two suspects' reads of the checkpoint fails. The second suspect's read succeeds, in the same
+    // poll.
     fake.fails_once.lock().unwrap().insert(5);
     let mut checker = checker(&dir, false);
     checker.suspects.extend([judged(3, true), judged(4, true)]);
@@ -145,7 +152,7 @@ async fn a_posting_the_judge_cannot_judge_yet_lets_a_suspect_go_once_past_its_wi
     poll(&mut checker, &fake, &[]).await;
     assert!(checker.suspects.is_empty(), "let go once it is past its window");
     assert_eq!(resolved(&mut resolutions, "watch_quote_false").len(), 1, "its page ends");
-    // A posting agreed and then not judgeable at a later poll stays agreed.
+    // A posting that was agreed, and that the judge cannot judge at a later poll, stays agreed.
     let dir = data_dir("watch-quotes-held-agreed");
     let fake = Fake::holding(&[5]);
     let mut checker = super::checker(&dir, false);

@@ -1,4 +1,4 @@
-//! The log watcher's metrics for its check of the trading server's venue quotes (`watch::quotes`), by market.
+//! The log watcher's metrics for its check of the trading server's venue quotes (`watch::quotes`), labelled by market.
 
 use prometheus_client::encoding::EncodeLabelSet;
 use prometheus_client::metrics::counter::Counter;
@@ -9,18 +9,18 @@ use prometheus_client::registry::Registry;
 
 use crate::metrics::MarketLabel;
 
-/// The basis points a checked quote's distance is counted in.
+/// The histogram's buckets, in basis points, into which a checked quote's distance is counted.
 const DIFFERENCE_BUCKETS: [f64; 10] = [1.0, 2.0, 5.0, 10.0, 15.0, 20.0, 50.0, 100.0, 200.0, 500.0];
 
-/// A market and the venue a quote of it named, or `other` for either where the watcher bounds them
-/// (`watch::quotes::unchecked`).
+/// A market and the venue that a quote of it named. Both are `other` for a quote that the watcher counts under its
+/// `other` label (`watch::quotes::unchecked`).
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 pub struct SourceLabel {
     pub market: String,
     pub source: String,
 }
 
-/// What the watcher counts of the quotes it checks.
+/// What the watcher counts of the quotes that it checks.
 #[derive(Clone)]
 pub struct WatchQuoteMetrics {
     pub checked: Family<MarketLabel, Counter>,
@@ -43,7 +43,7 @@ impl Default for WatchQuoteMetrics {
 }
 
 impl WatchQuoteMetrics {
-    /// Registers each metric.
+    /// Registers each metric in `r`.
     pub(super) fn register(&self, r: &mut Registry) {
         r.register(
             "watch_quote_checked",

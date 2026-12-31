@@ -1,12 +1,18 @@
-//! The vote's guard on a challenge: each challenge names the rule set that judged its quote and the price bond read and
-//! approved as the most it pays, and the vote refuses it once another rule set is current or the bond has risen past it
-//! (`RulesChanged`, `BondAboveMax`). Whether the estimate refuses it or it reverts once mined, nothing is paged as a
-//! refusal, and the next poll judges the quote again under the rule set and bond its agreed block holds.
+//! Tests of the vote's guard on a challenge.
+//!
+//! Each challenge names the rule set that judged its quote. It also names the price bond, read and approved, as the
+//! most that it pays. The vote rejects the challenge once another rule set is current (`RulesChanged`), or once the
+//! bond has risen above that amount (`BondAboveMax`).
+//!
+//! The tests check that nothing is paged as a refusal, whether the estimate rejects the challenge or the challenge
+//! reverts once mined. At the next poll, the checker uses the rule set and the bond that its agreed block holds. Under
+//! a new rule set, it judges the quote again and challenges naming that rule set. Under a higher bond, it approves that
+//! bond and challenges again.
 
 use super::*;
 use crate::test_support::capture_alerts_and_resolutions;
 
-/// The rule set and the most of a bond that each challenge sent names, in order.
+/// Returns the rule set and the maximum bond that each challenge sent names, in order.
 fn guards(fake: &Fake) -> Vec<(u64, u64)> {
     let sent = fake.sent.lock().unwrap();
     sent.iter()
@@ -15,12 +21,13 @@ fn guards(fake: &Fake) -> Vec<(u64, u64)> {
         .collect()
 }
 
-/// The challenges counted for BTC.
+/// Returns the number of challenges counted for BTC.
 fn counted(checker: &Checker) -> u64 {
     checker.metrics.challenges.get_or_create(&MarketLabel { market: BTC }).get()
 }
 
-/// Whether the suspect's challenge is neither refused nor waited for, and no alert `alerts` holds pages it refused.
+/// Returns whether the suspect's challenge is neither refused nor waited for, and no alert in `alerts` pages it as
+/// refused.
 fn unrefused(checker: &Checker, alerts: &mut tokio::sync::mpsc::UnboundedReceiver<crate::test_support::Alert>) -> bool {
     let progress = &checker.suspects[0].progress;
     let paged = raised(alerts, "alert").iter().any(|name| name == "watch_quote_challenge_refused");
@@ -34,7 +41,8 @@ async fn a_challenge_the_estimate_refuses_under_a_new_rule_set_is_judged_again_n
     let fake = Fake::holding(&[5]);
     let mut checker = checker(&dir, true);
     checker.suspects.push(judged(3, true));
-    // Rule set 2 is current at the latest block, past the poll's: the vote would refuse a challenge naming rule set 1.
+    // Rule set 2 is current at the latest block, past the poll's block. The vote would reject a challenge naming rule
+    // set 1.
     *fake.latest_rules.lock().unwrap() = Some(2);
     poll(&mut checker, &fake, &[5]).await;
     assert!(fake.sent.lock().unwrap().is_empty(), "nothing sent");
@@ -56,13 +64,14 @@ async fn a_challenge_the_estimate_refuses_for_a_risen_bond_is_judged_again_not_p
     *fake.allowance.lock().unwrap() = U256::from(BOND);
     let mut checker = checker(&dir, true);
     checker.suspects.push(judged(3, true));
-    // A lost challenge's settlement doubled the bond past the poll's block: the vote would refuse a challenge paying at
-    // most the bond the poll read.
+    // A lost challenge's settlement doubled the bond after the poll's block. The vote would reject a challenge that
+    // pays at most the bond that the poll read.
     *fake.latest_bond.lock().unwrap() = Some(2 * BOND);
     poll(&mut checker, &fake, &[5]).await;
     assert!(fake.sent.lock().unwrap().is_empty(), "nothing sent, the allowance covering the bond read");
     assert!(unrefused(&checker, &mut alerts), "no refusal paged or kept");
-    // The next poll's agreed block holds the doubled bond, which is approved first and paid at most.
+    // The next poll's agreed block holds the doubled bond. The checker approves it first, and names it as the most that
+    // the challenge pays.
     *fake.bond.lock().unwrap() = 2 * BOND;
     *fake.latest_bond.lock().unwrap() = None;
     poll(&mut checker, &fake, &[]).await;
@@ -81,7 +90,7 @@ async fn a_challenge_that_reverts_as_a_new_rule_set_landed_first_is_judged_again
     let fake = Fake::holding(&[5]);
     let mut checker = checker(&dir, true);
     checker.suspects.push(judged(3, true));
-    // Rule set 2 comes into force in the block before the challenge, which names rule set 1, is mined.
+    // Rule set 2 applies from the block before the challenge is mined. The challenge names rule set 1.
     *fake.next_rules.lock().unwrap() = Some(2);
     poll(&mut checker, &fake, &[5]).await;
     assert_eq!(guards(&fake), [(1, BOND)], "sent naming rule set 1");

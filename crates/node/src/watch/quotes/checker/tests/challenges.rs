@@ -1,9 +1,17 @@
-//! The challenges: the bond approved first, a refusal warned of and resolved, one challenge a poll and one a checkpoint
-//! at a time, one the chain does not show waited for, one the chain no longer shows made again, one whose vote ended
-//! without deciding the quote let go, none sent once the latest block holds another rule set or checkpoint, one counted
-//! once it went out, one that reverted counting and holding back nothing, one sent before a restart that lost its
-//! landing found among the challenges after the count kept before it, and not sent again, and nothing new sent while a
-//! transaction the challenger signed may still hold its nonce, whatever the vote shows.
+//! Tests of the challenges. They check:
+//!
+//! - that the bond is approved first;
+//! - that a refusal is warned of and resolved;
+//! - one challenge a poll, and one challenge a checkpoint at a time;
+//! - that a challenge that the chain does not show is waited for;
+//! - that a challenge that the chain stops showing is made again;
+//! - that a challenge whose vote ended without deciding the quote is let go;
+//! - that no challenge is sent once the latest block holds another rule set or checkpoint;
+//! - that a challenge is counted once it went out, and one that reverted counts nothing and holds nothing back;
+//! - that a challenge sent before a restart that lost its landing is found among the challenges after the count stored
+//!   before it, and is not sent again;
+//! - that nothing new is sent while a transaction that the challenger signed may still hold its nonce, whatever the
+//!   vote shows.
 
 use super::*;
 use crate::test_support::capture_alerts_and_resolutions;
@@ -21,7 +29,7 @@ async fn a_challenge_approves_its_bond_first_only_when_the_allowance_falls_short
     assert_eq!(sent, [(USDC, 0), (VOTE, 1)], "the approval, then the challenge at the nonce after it");
     let approval = approveCall::abi_decode(&fake.sent.lock().unwrap()[0].2).unwrap();
     assert_eq!((approval.spender, approval.amount), (VOTE, U256::from(BOND)));
-    // The allowance now covers a bond, so the next challenge goes alone.
+    // The allowance covers a bond at this point, so the next challenge goes alone.
     fake.decide(&judged(3, true));
     checker.suspects.push(judged(4, true));
     poll(&mut checker, &fake, &[5]).await;
@@ -59,7 +67,7 @@ async fn a_refused_challenge_warns_naming_its_market_and_source_and_resolves_onc
 #[tokio::test]
 async fn one_challenge_goes_out_a_poll_and_one_a_checkpoint_while_it_is_open() {
     let dir = data_dir("watch-quotes-one-at-a-time");
-    // The checkpoint at 5 covers the quotes at 3 and 4, and the one at 9 the quote at 7.
+    // The checkpoint at seq 5 covers the quotes at seqs 3 and 4. The checkpoint at seq 9 covers the quote at seq 7.
     let fake = Fake::holding(&[5, 9]);
     let mut checker = checker(&dir, true);
     checker.suspects.extend([judged(3, true), judged(4, true), judged(7, true)]);
@@ -92,7 +100,7 @@ async fn a_challenge_the_chain_no_longer_shows_is_paged_and_made_again() {
     poll(&mut checker, &fake, &[5]).await;
     assert_eq!(raised(&mut alerts, "alert"), ["watch_quote_false"], "paged again");
     assert_eq!(fake.challenged(), [3, 3], "and challenged again");
-    // Once a vote decides it, it stays for an hour of the chain's time before it goes.
+    // Once a vote decides the challenge, the suspect stays for an hour of the chain's time before it goes.
     fake.decide(&judged(3, false));
     poll(&mut checker, &fake, &[5]).await;
     poll_at(&mut checker, &fake, NOW + 3_599, &[5]).await;
@@ -125,8 +133,8 @@ async fn a_challenge_is_sent_only_while_the_latest_block_holds_the_rule_set_and_
     *fake.latest_rules.lock().unwrap() = Some(2);
     poll(&mut checker, &fake, &[5]).await;
     assert!(fake.sent.lock().unwrap().is_empty(), "nothing sent under rule set 2");
-    // The next poll moves the suspect onto rule set 2, whose window and tolerance are rule set 1's; at the latest block
-    // the store now holds another checkpoint at 5, with another prefix.
+    // The next poll moves the suspect onto rule set 2, whose window and tolerance are rule set 1's. At the latest
+    // block, the store holds another checkpoint at seq 5, with another prefix.
     *fake.rules.lock().unwrap() = (2, 15);
     *fake.latest_rules.lock().unwrap() = None;
     fake.latest_prefixes.lock().unwrap().insert(5, B256::repeat_byte(0x55));
@@ -165,7 +173,8 @@ async fn a_suspect_whose_challenge_ended_without_deciding_it_is_let_go_not_chall
         poll(&mut checker, &fake, &[5]).await;
         poll(&mut checker, &fake, &[]).await;
         assert_eq!(checker.suspects[0].progress.challenge, Some(1), "{name}: the open challenge's id kept");
-        // The vote ends with no quorum, or the challenge closes: the subject is no longer open, and nothing decided it.
+        // The vote ends with no quorum, or the challenge closes. The subject is not open any more, and nothing decided
+        // it.
         fake.end(&judged(3, true), status);
         while alerts.try_recv().is_ok() {}
         poll_at(&mut checker, &fake, NOW + 3_599, &[]).await;
@@ -211,7 +220,8 @@ async fn a_challenge_sent_before_a_restart_that_lost_its_landing_is_found_and_no
     let peeked: Kept = serde_json::from_str(&fake.peeked.lock().unwrap()[0]).unwrap();
     assert_eq!(peeked.suspects[0].progress.challenges_before, Some(0), "the count before it kept before it went out");
     drop(first);
-    // The watcher stopped as the challenge went out, before it kept its landing; the vote meanwhile ends, no quorum.
+    // The watcher stopped as the challenge went out, before it stored its landing. Meanwhile, the vote ends with no
+    // quorum.
     let file = KeptFile::in_dir(&dir);
     let mut kept = file.load().unwrap();
     kept.suspects[0].progress.landed = None;
@@ -252,7 +262,8 @@ async fn a_challenge_lost_by_a_restart_is_looked_for_past_the_first_ids_and_none
     let fake = Fake::holding(&[5]);
     let sent = Progress { challenges_before: Some(0), ..judged(3, true).progress };
     let suspect = Suspect { progress: sent, ..judged(3, true) };
-    // Sixty-four other challenges landed after the count was read, then the watcher's, whose vote ended inconclusive.
+    // Sixty-four other challenges landed after the count was read. The watcher's challenge landed next, and its vote
+    // ended inconclusive.
     *fake.ids.lock().unwrap() = 70;
     fake.ended.lock().unwrap().insert(65, (Fake::subject_of(&suspect), RESOLVED));
     let mut checker = checker(&dir, true);
@@ -299,8 +310,8 @@ async fn a_rivals_challenge_of_the_same_quote_holds_its_nonce_until_the_agreed_b
     checker.suspects.extend([judged(3, true), judged(7, true)]);
     poll(&mut checker, &fake, &[5, 8]).await;
     assert_eq!(fake.challenged(), [3]);
-    // Another account's challenge of the same quote shows first, while the watcher's may still take its nonce; the
-    // next challenge needs its bond approved again, which waits too.
+    // Another account's challenge of the same quote shows first, while the watcher's may still take its nonce. The next
+    // challenge needs its bond approved again, and the approval waits too.
     fake.open_of(&judged(3, true));
     *fake.allowance.lock().unwrap() = U256::ZERO;
     poll(&mut checker, &fake, &[]).await;
@@ -325,12 +336,13 @@ async fn an_unbroadcast_challenge_behind_a_rivals_busy_checkpoint_holds_others_b
     poll(&mut checker, &fake, &[5, 8]).await;
     assert!(fake.challenged().is_empty(), "no provider took the challenge of 4, nor answered");
     assert_eq!(checker.suspects[0].progress.challenges_before, Some(0), "its count kept");
-    // Another account's challenge of the quote at 3, in the same checkpoint, makes it busy before 4's search runs.
+    // Another account's challenge of the quote at seq 3, in the same checkpoint, makes the checkpoint busy before the
+    // search for seq 4's challenge runs.
     checker.suspects.push(judged(3, true));
     fake.open_of(&judged(3, true));
     poll(&mut checker, &fake, &[]).await;
     assert!(fake.challenged().is_empty(), "nothing new while the first's nonce may be held");
-    // The providers take it once it is sent again, and the agreed block after shows its nonce mined.
+    // The providers take the challenge once it is sent again, and the next agreed block shows its nonce mined.
     *fake.drops.lock().unwrap() = false;
     clock.advance(std::time::Duration::from_secs(30));
     poll(&mut checker, &fake, &[]).await;

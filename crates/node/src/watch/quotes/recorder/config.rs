@@ -1,4 +1,15 @@
 //! What the recorder reads of the trading server's node config and of the watcher's own key files.
+//!
+//! The recorder opens the same venue connections as the trading server. It therefore reads the node config's
+//! `[feeds.venues]`, and checks it in the same way as the node does. It also reads the markets that the config's
+//! `[genesis]` lists. It reads nothing else of the file.
+//!
+//! A connection names each of its keys either as a delivered secret or as an environment variable. The watcher has no
+//! delivered secrets, and it never reads a key from its own environment. Instead, `[quotes.keys]` gives a key file for
+//! each name. The recorder holds each key in the same way as the delivered secrets hold theirs, hidden from `Debug` and
+//! `Display`. No key value is logged or put in an error.
+//!
+//! This module does not open the connections. The recorder (`recorder`) opens them.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -11,7 +22,7 @@ use crate::config::{SecretName, SecretValue, VenuesSection};
 use crate::node::secrets::Delivered;
 use crate::watch::quotes::QuotesSection;
 
-/// The `[genesis]` section of a node config, only its markets read.
+/// The `[genesis]` section of a node config, of which only the markets are read.
 #[derive(Deserialize)]
 struct GenesisMarkets {
     #[serde(default)]
@@ -24,10 +35,12 @@ struct NodeGenesis {
     genesis: Option<GenesisMarkets>,
 }
 
-/// The venue connections and genesis markets of the node config at `path`: its `[feeds.venues]`, checked as the node
-/// checks it, and the markets its `[genesis]` lists, none when it has no `[genesis]`. The rest of the file is not read.
+/// Returns the venue connections and genesis markets of the node config at `path`. The connections are its
+/// `[feeds.venues]`, checked in the same way as the node checks them. The markets are those that its `[genesis]` lists,
+/// and none when it has no `[genesis]`. The rest of the file is not read.
 /// Error cases:
-/// - the file cannot be read, or its `[feeds.venues]` or `[genesis]` markets do not parse or fail the node's check
+/// - The file cannot be read.
+/// - Its `[feeds.venues]` or `[genesis]` markets do not parse, or fail the node's check.
 pub(in crate::watch::quotes) fn read_node_config(path: &Path) -> anyhow::Result<(VenuesSection, Vec<MarketSpec>)> {
     let venues = crate::vote::load_venues(path)?;
     let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
@@ -36,21 +49,22 @@ pub(in crate::watch::quotes) fn read_node_config(path: &Path) -> anyhow::Result<
     Ok((venues, genesis.genesis.map(|genesis| genesis.markets).unwrap_or_default()))
 }
 
-/// The watcher's own vendor keys: those named as the node's delivered secrets are, and every key by its name, which
-/// stands in for an environment variable a connection names, so the watcher never reads a key from its environment.
-/// Each is held as the delivered secrets hold theirs, hidden from `Debug` and `Display`.
+/// The watcher's own vendor keys. `delivered` holds each key whose name is a legal secret name, in the same way as the
+/// node's delivered secrets. `variables` holds every key by its name, which stands in for an environment variable that
+/// a connection names. The watcher therefore never reads a key from its environment. Each key is held in the same way
+/// as the delivered secrets hold theirs, hidden from `Debug` and `Display`.
 #[derive(Default)]
 pub(in crate::watch::quotes) struct Keys {
     pub delivered: Delivered,
     pub variables: BTreeMap<String, SecretValue>,
 }
 
-/// The keys `section.keys` names, each the trimmed contents of its file: a legal secret name's as a delivered bundle
-/// holds it, and every one under its name, as an environment variable a connection names would hold it. No value is
-/// logged or put in an error.
+/// Returns the keys that `section.keys` names, each the trimmed contents of its file. A key whose name is a legal
+/// secret name is held in the same way as a delivered bundle holds it. Every key is also held under its name, in the
+/// same way as an environment variable that a connection names would hold it. No value is logged or put in an error.
 /// Error cases:
-/// - a name is neither a legal secret name nor an environment variable's, or its file cannot be read or holds no legal
-///   value
+/// - A name is neither a legal secret name nor an environment variable's name.
+/// - A key file cannot be read, is empty, or holds no legal value.
 pub(super) fn keys(section: &QuotesSection) -> anyhow::Result<Keys> {
     let mut keys = Keys::default();
     for (name, path) in &section.keys {

@@ -1,9 +1,13 @@
-//! The published histories read in turn, one a venue at a time on tasks of their own: reads that keep failing ahead of
-//! a suspect leave it its turn, one far outside the record is read ahead of a flood of quotes near its edge and takes
-//! the place of one of them past the cap, a venue's longest read finishes at its production pace while another venue is
-//! read beside it, a read longer than a poll goes on across polls, a history that would let a suspect go under a class
-//! the copy no longer gives it waits for that class, and a check that would let one go while the copy is unchecked is
-//! kept and taken before any history.
+//! Tests that the published histories are read in turn, one read per venue at a time, on tasks of their own. They
+//! check:
+//!
+//! - that reads that keep failing ahead of a suspect still leave it its turn;
+//! - that a quote far outside the record is read ahead of a flood of quotes near its edge, and takes the place of one
+//!   of them past the cap;
+//! - that a venue's longest read finishes at its production pace while another venue is read beside it;
+//! - that a read longer than a poll goes on across polls;
+//! - that a history that would let a suspect go, under a class that the copy does not give it, waits for that class;
+//! - that a check that would let a suspect go while the copy is unchecked is stored, and taken before any history.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -20,11 +24,11 @@ use crate::metrics::SourceLabel;
 use crate::test_support::capture_alerts_and_resolutions;
 use crate::vote::{MassiveSource, PublicSource};
 
-/// The pages of Massive's quotes the stand-in serves.
+/// The number of pages of Massive's quotes that the stand-in serves.
 const PAGES: usize = 15;
 
-/// Coinbase's stand-in: its trades of a window that ends before `TS` plus 40 s fail to read, and those of a later one
-/// are one trade at 100, 20 s past `TS`.
+/// Serves Coinbase's stand-in, and returns its origin. The trades of a window that ends before `TS` plus 40 s fail to
+/// read. A later window's trades are one trade at 100, 20 s past `TS`.
 async fn coinbase() -> String {
     let app = axum::Router::new()
         .route(
@@ -42,7 +46,8 @@ async fn coinbase() -> String {
     serve(app).await
 }
 
-/// Massive's stand-in: EUR-USD's quotes, one a page in `PAGES` pages, each a mid of 1.0842 at `TS`.
+/// Serves Massive's stand-in, and returns its origin. It serves EUR-USD's quotes, one a page in `PAGES` pages, each a
+/// mid of 1.0842 at `TS`.
 async fn massive() -> String {
     let app = axum::Router::new().route(
         "/v3/quotes/{ticker}",
@@ -61,7 +66,7 @@ async fn massive() -> String {
     serve(app).await
 }
 
-/// Serves `app` on a loopback port: its origin.
+/// Serves `app` on a loopback port, and returns its origin.
 async fn serve(app: axum::Router) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -75,14 +80,14 @@ async fn a_suspect_due_its_history_is_read_within_a_poll_for_each_due_of_its_ven
     let sources = SourcesSection { coinbase: Some(PublicSource { base_url: coinbase().await }), ..Default::default() };
     let mut checker = checker_reading(&dir, false, &sources);
     let unread = |seq| Suspect { seq, progress: Progress::default(), ..judged(3, false) };
-    // Four whose windows' trades fail to read, ahead of one whose window's trades read.
+    // Four suspects whose windows' trades fail to read come ahead of one whose window's trades read.
     checker.suspects.extend((10..14).map(unread));
     let window = (TS - 10_000, TS + 50_000);
     checker.suspects.push(Suspect { ts: TS as u64 + 20_000, window_from: window.0, window_to: window.1, ..unread(14) });
     let fake = Fake::holding(&[]);
     let history =
         |checker: &Checker| checker.suspects.iter().find(|suspect| suspect.seq == 14).unwrap().progress.history.clone();
-    // Each poll takes the read the one before started and starts the next.
+    // Each poll takes the read that the poll before started, and starts the next.
     for _ in 0..5 {
         poll_read(&mut checker, &fake).await;
     }
@@ -94,7 +99,7 @@ async fn a_suspect_due_its_history_is_read_within_a_poll_for_each_due_of_its_ven
     assert_eq!(history(&checker), Some(("100".into(), "100".into())), "its read, started fifth, taken");
 }
 
-/// One poll, then a wait for the reads it started, so the next poll takes them.
+/// Runs one poll, then waits for the reads that it started, so that the next poll takes them.
 async fn poll_read(checker: &mut Checker, fake: &Fake) {
     poll(checker, fake, &[]).await;
     checker.reads_finished().await;
@@ -108,8 +113,8 @@ async fn a_quote_far_outside_takes_a_near_ones_place_and_its_history_is_asked_fo
     let mut checker = checker_reading(&dir, false, &sources);
     let quote = |mid| SourceQuote { source: "coinbase".into(), mid: fixed(mid), ts: TS, contract: None };
     let logged = |seq, mid| (Logged { seq, stamp: TS, market: BTC, quote: quote(mid) }, Some(AssetClass::Crypto));
-    // A flood of quotes just past the tolerance fills the market and source's suspects; one far outside follows, then
-    // one more near the edge.
+    // A flood of quotes just past the tolerance fills the market and source's suspects. A quote far outside follows,
+    // then one more near the edge.
     let far = 100 + MAX_PER_SOURCE as u64;
     checker.queue((100..far).map(|seq| logged(seq, "102.4")).chain([logged(far, "110"), logged(far + 1, "102.4")]));
     let fake = Fake::holding(&[]);
@@ -155,7 +160,7 @@ async fn a_venues_long_read_finishes_at_its_pace_and_another_venue_is_read_besid
         ..Default::default()
     };
     let mut checker = checker_with(&dir, false, Sources::open_paced(&sources).unwrap());
-    // Two EUR-USD quotes of Massive, and a BTC quote of Coinbase, each due its history.
+    // Two EUR-USD quotes of Massive and a BTC quote of Coinbase are each due their history.
     let eur = |seq| Suspect {
         seq,
         market: 10,
@@ -188,8 +193,8 @@ async fn a_venues_long_read_finishes_at_its_pace_and_another_venue_is_read_besid
     assert!(progress(&checker, 31).history_tried_ms.is_some(), "Massive's second read starts once its first is in");
 }
 
-/// Coinbase's stand-in for a test of its own: every window's trades are one trade at `price`, 20 s past `TS`, given
-/// once `open` says so.
+/// Serves Coinbase's stand-in for a test of its own, and returns its origin. Every window's trades are one trade at
+/// `price`, 20 s past `TS`. The stand-in answers once `open` says so.
 async fn coinbase_at(price: &'static str, open: tokio::sync::watch::Receiver<bool>) -> String {
     let app = axum::Router::new()
         .route(
@@ -236,13 +241,14 @@ async fn a_read_longer_than_a_poll_goes_on_across_polls_and_its_verdict_is_taken
 #[tokio::test]
 async fn a_history_that_would_let_a_suspect_go_under_a_class_the_copy_no_longer_gives_waits_for_its_class() {
     let dir = data_dir("watch-quotes-history-reclassed");
-    // The copy, replaced, lists BTC as a share and holds the same quote.
+    // The replaced copy lists BTC as a share, and holds the same quote.
     let quotes = QUOTES.iter().map(|(seq, mid)| prices(*seq, BTC, &[("coinbase", mid, TS, None)]));
     let entries: Vec<_> = std::iter::once(listing(1, BTC, AssetClass::Equity)).chain(quotes).collect();
     write_segment(&dir.join("copy"), 1, &entries);
     mark_checked(&dir.join("copy"));
     let (_open, held) = tokio::sync::watch::channel(true);
-    // The published trades lie 13.7 bps from the quote at 102.5: inside crypto's 15 bps, outside a share's 10.
+    // The published trades lie 13.7 bps from the quote at 102.5. That is inside crypto's 15 bps, and outside a share's
+    // 10 bps.
     let base_url = coinbase_at("102.36", held).await;
     let mut checker = checker_reading(
         &dir,
@@ -275,7 +281,7 @@ async fn a_check_that_would_let_a_suspect_go_while_the_copy_is_unchecked_is_kept
     };
     let mut checker = checker_reading(&dir, false, &sources);
     checker.suspects.push(judged(3, false));
-    // Rule set 2 widens crypto's tolerance to 50 bps, which the record puts the quote within, while the copy is
+    // Rule set 2 widens crypto's tolerance to 50 bps, and the record puts the quote within it. Meanwhile, the copy is
     // unchecked.
     std::fs::remove_file(dir.join("copy").join(crate::standby::backfill::CHECKED)).unwrap();
     let fake = Fake::holding(&[]);
@@ -286,7 +292,8 @@ async fn a_check_that_would_let_a_suspect_go_while_the_copy_is_unchecked_is_kept
     assert_eq!(deferred, Some(Deferred { rules: 2, how: ends.into() }), "kept while the copy cannot say its class");
     assert_eq!(checker.suspects[0].progress.history_tried_ms, None, "its history not asked for");
     drop(checker);
-    // The copy is checked again, with the same class: the next run ends the suspect before any history puts it outside.
+    // The copy is checked again, with the same class. The next run ends the suspect before any history puts it
+    // outside.
     mark_checked(&dir.join("copy"));
     let mut again = checker_reading(&dir, false, &sources);
     poll_read(&mut again, &fake).await;
@@ -339,8 +346,8 @@ async fn a_check_kept_under_a_rule_set_since_replaced_is_made_again_though_the_q
     let fake = Fake::holding(&[]);
     *fake.rules.lock().unwrap() = (2, 50);
     poll(&mut checker, &fake, &[]).await;
-    // Rule set 3 keeps crypto's tolerance, and the copy is checked again: the first check, made again under it, lets
-    // the quote go before the published trades at 100 could put it outside.
+    // Rule set 3 keeps crypto's tolerance, and the copy is checked again. The first check, made again under rule set
+    // 3, lets the quote go before the published trades at 100 could put it outside.
     *fake.rules.lock().unwrap() = (3, 50);
     mark_checked(&dir.join("copy"));
     poll_read(&mut checker, &fake).await;

@@ -1,5 +1,6 @@
-//! The recorder against a loopback venue: the mids it records and when, the series it declares, the connections it
-//! leaves unopened, and the listings its engine takes, a refused relisting's and a rolled-off front's in `listings`.
+//! Tests of the recorder against a loopback venue. They check the mids that it records and when, the series that it
+//! declares, and the connections that it leaves unopened. They also check the listings that its engine accepts. The
+//! tests of a rejected relisting and of a rolled-off front are in `listings`.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,7 +30,7 @@ fn mid(text: &str) -> Fixed {
     text.parse().unwrap()
 }
 
-/// Venue connections to `url` for Kraken, and, when `keyed` is not given, a Massive one whose key the test never gives.
+/// Returns two venue connections. One is to `url` for Kraken. The other is for Massive, whose key the test never gives.
 fn venues(url: &str) -> VenuesSection {
     toml::from_str(&format!(
         "timeout = '5s'\nreconnect_min = '40ms'\nreconnect_max = '200ms'\nstale_after = '3s'\n\
@@ -45,7 +46,7 @@ fn record() -> Arc<Mutex<Record>> {
     Arc::new(Mutex::new(Record::new(3_600_000)))
 }
 
-/// The next logged line `wanted` accepts, failing the test after `WAIT`.
+/// Returns the next logged line that `wanted` accepts. Fails the test after `WAIT`.
 async fn next_line(logged: &mut mpsc::UnboundedReceiver<Alert>, wanted: impl Fn(&Alert) -> bool) -> Alert {
     let found = async {
         loop {
@@ -58,8 +59,8 @@ async fn next_line(logged: &mut mpsc::UnboundedReceiver<Alert>, wanted: impl Fn(
     tokio::time::timeout(WAIT, found).await.expect("no such line in time")
 }
 
-/// A venue's book at the clock's time is recorded at that time, the series is declared, and a connection that needs a
-/// key the watcher was not given is left unopened with its series undeclared.
+/// A venue's book at the clock's time is recorded at that time, and its series is declared. A connection that needs a
+/// key the watcher was not given is left unopened, with its series undeclared.
 #[tokio::test]
 async fn a_connection_records_each_book_by_its_venue_time_and_one_without_a_key_stays_closed() {
     let (listener, url) = listen().await;
@@ -93,10 +94,10 @@ async fn a_connection_records_each_book_by_its_venue_time_and_one_without_a_key_
     assert!(recorder.running());
 }
 
-/// A venue whose book stands sends it once. The connection sends it again at each answered ping, stamped at the ping,
-/// for `MAX_BOOK_SILENCE` (5 s) after it was read (`feeds::venue::standing`), and the record keeps it once in each later
-/// second, so a window that starts within that span after the venue sent the book still holds it, though the record
-/// counts no book read before a window.
+/// A venue whose book stands sends the book once. The connection sends it again at each answered ping, timestamped at
+/// the ping, for `MAX_BOOK_SILENCE` (5 s) after it was read (`feeds::venue::standing`). The record stores each of those
+/// books. A window that starts within that span after the venue sent the book therefore still holds the book. That is
+/// so although the record counts no book read before a window.
 #[tokio::test]
 async fn a_quiet_venues_book_reaches_a_window_within_the_re_dating_span() {
     let (listener, url) = listen().await;
@@ -123,8 +124,8 @@ async fn a_quiet_venues_book_reaches_a_window_within_the_re_dating_span() {
     assert!(recorder.running());
 }
 
-/// The connections that open are those whose keys the section gives, and a start where none can is refused with the
-/// connections it left closed named.
+/// The connections that open are those whose keys the section gives. A start at which none can open is rejected, and
+/// the error names the connections that it left closed.
 #[tokio::test]
 async fn a_start_where_no_connection_can_open_is_refused() {
     let clock: Arc<dyn Clock> = Arc::new(TestClock::at(now_ms()));
@@ -141,8 +142,8 @@ async fn a_start_where_no_connection_can_open_is_refused() {
     assert_eq!(opening(&section, &venues("wss://ws.kraken.com/v2")), ["kraken", "massive"]);
 }
 
-/// A key the watcher is given, trimmed, opens the connection that names it; a name that is no secret name is refused
-/// without quoting a value.
+/// A key that the watcher is given opens the connection that names it, after trimming. A name that is neither a secret
+/// name nor a variable's name is rejected without quoting a value.
 #[test]
 fn key_files_become_the_delivered_secrets_the_connections_name() {
     let dir = scratch_dir("recorder-keys");
@@ -159,15 +160,16 @@ fn key_files_become_the_delivered_secrets_the_connections_name() {
     assert!(!refused.contains("s3cret"), "{refused}");
 }
 
-/// A connection that names environment variables for its keys opens only with key files under those variables' names:
-/// the watcher reads no key from its own environment, so a variable its environment holds opens nothing.
+/// A connection that names environment variables for its keys opens only with key files under those variables' names.
+/// The watcher reads no key from its own environment, so a variable that its environment holds opens nothing.
 #[test]
 fn a_key_a_connection_names_by_variable_comes_only_from_the_watchers_key_files() {
     let dir = scratch_dir("recorder-variable-keys");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("massive"), "massive-key\n").unwrap();
     std::fs::write(dir.join("id"), "alpaca-id").unwrap();
-    // `PATH` and `HOME` are set in any environment the tests run in, as a trading server's vendor keys may be.
+    // `PATH` and `HOME` are set in any environment that the tests run in, in the same way as a trading server's vendor
+    // keys may be set.
     let venues: VenuesSection = toml::from_str(
         "timeout = '5s'\nreconnect_min = '40ms'\nreconnect_max = '200ms'\nstale_after = '3s'\n\
          min_quote_spacing = '1s'\nping_interval = '1s'\nmax_delay = '3s'\n\
@@ -208,8 +210,8 @@ fn section(node_config: &Path) -> QuotesSection {
     }
 }
 
-/// The node config's venues and genesis markets are read without the rest of the file, and a config with no
-/// `[genesis]` lists nothing.
+/// The node config's venues and genesis markets are read without the rest of the file. A config with no `[genesis]`
+/// lists no market.
 #[test]
 fn the_node_config_gives_its_venues_and_genesis_markets_and_nothing_else() {
     let dev = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/dev.toml");
@@ -231,8 +233,8 @@ fn the_node_config_gives_its_venues_and_genesis_markets_and_nothing_else() {
     assert_eq!((venues.connections.len(), markets.len()), (1, 0));
 }
 
-/// The sequencer's engine lists the market a listing names, with no sources, and records a quote it is too late to
-/// apply.
+/// The sequencer's engine lists the market that a listing names, with no sources. It records a quote that is too late
+/// for the engine to apply.
 #[tokio::test]
 async fn the_recording_engine_takes_a_listing_and_records_a_late_quote() {
     let market: MarketSpec = dev_config().genesis.markets.into_iter().find(|market| market.id == 1).unwrap();

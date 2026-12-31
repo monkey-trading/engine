@@ -1,5 +1,5 @@
-//! What the check keeps and takes back across a restart, what waits for its window, how many suspects and sources not
-//! recorded it keeps, and the vote it reads.
+//! Tests of what the check stores and reads back across a restart, and of what waits for its window. They also check
+//! how many suspects and unrecorded sources the check stores, and the vote that it reads.
 
 use engine_core::price::SourceQuote;
 
@@ -8,7 +8,7 @@ use crate::metrics::SourceLabel;
 use crate::test_support::capture_alerts_and_resolutions;
 use crate::watch::quotes::unchecked::{MAX_UNRECORDED, OTHER};
 
-/// The label of `market` and `source`.
+/// Returns the label of `market` and `source`.
 fn label(market: impl ToString, source: &str) -> SourceLabel {
     SourceLabel { market: market.to_string(), source: source.to_owned() }
 }
@@ -53,7 +53,7 @@ async fn a_quote_stamped_far_ahead_is_unchecked_at_once_and_holds_back_no_other(
     assert_eq!(checker.metrics.unchecked.get_or_create(&coinbase).get(), 1, "the quote a year ahead, at once");
     assert_eq!(checker.metrics.checked.get_or_create(&MarketLabel { market: BTC }).get(), 1, "the quote at TS");
     assert_eq!(checker.waiting.len(), 1, "the quote whose window is still open waits, though read first");
-    // Past the most that wait, the soonest due is let go unchecked.
+    // Past the most quotes that wait, the soonest due quote is let go unchecked.
     checker.waiting = Waiting::with_cap(1);
     checker.queue([
         (logged(11, TS + 100_000, TS + 100_000, "101"), crypto),
@@ -141,7 +141,7 @@ async fn the_suspects_of_a_market_and_source_are_capped_and_those_past_it_counte
     let quote = SourceQuote { source: "coinbase".into(), mid: fixed("102.5"), ts: TS, contract: None };
     let outside = |seq| (Logged { seq, stamp: TS, market: BTC, quote: quote.clone() }, Some(AssetClass::Crypto));
     checker.queue((100..100 + MAX_PER_SOURCE as u64 + 6).map(outside));
-    // Before the quotes' published history is out, so each suspect waits for it.
+    // The poll comes before the quotes' published history is out, so each suspect waits for it.
     poll_at(&mut checker, &Fake::holding(&[]), (TS as u64 + 40_000) / 1_000, &[]).await;
     let coinbase = label(BTC, "coinbase");
     let unchecked = checker.metrics.unchecked.get_or_create(&coinbase).get();
@@ -164,7 +164,7 @@ fn the_suspects_kept_in_all_are_capped_and_a_quote_kept_already_is_found_by_its_
     assert!((0..MAX_SUSPECTS).all(|at| suspects.add(of(at)) == Added::New));
     assert_eq!(suspects.add(of(MAX_SUSPECTS)), Added::Full, "past the most in all, and no nearer than any kept");
     assert_eq!(suspects.add(of(0)), Added::Known, "one kept already");
-    // One further outside takes the place of one nearer, in a source of its own.
+    // A suspect further outside takes the place of a nearer one, in a source of its own.
     let far = Suspect { mid: "110".into(), ..of(MAX_SUSPECTS + MAX_PER_SOURCE) };
     let Added::Displaced(nearer) = suspects.add(far) else { panic!("kept in a nearer one's place") };
     assert_eq!(nearer.mid, "102.5");
@@ -184,8 +184,8 @@ async fn the_sources_not_recorded_are_kept_and_labelled_within_a_bound_and_the_r
         quote: SourceQuote { source, mid: fixed("101"), ts, contract: None },
     };
     let listed = Some(AssetClass::Crypto);
-    // More sources than are named one by one for a listed market, one for a market nothing names, and a quote of an
-    // unknown source a year ahead.
+    // The quotes name more sources for a listed market than are named one by one. They also name one source for a
+    // market that nothing names. A quote of an unknown source is stamped a year ahead.
     let sources = (0..MAX_UNRECORDED + 6).map(|at| (logged(format!("venue-{at}"), BTC, TS), listed));
     let unlisted = (logged("venue-0".into(), 999, TS), None);
     let ahead = (logged("venue-x".into(), 998, TS + 365 * 86_400_000), None);
@@ -212,11 +212,12 @@ async fn a_quote_both_checks_found_false_keeps_its_place_and_its_page_past_the_c
     let (_guard, mut alerts, mut resolutions) = capture_alerts_and_resolutions();
     let dir = data_dir("watch-quotes-confirmed-kept");
     let mut checker = checker(&dir, false);
-    // The false quote at 3, nearer the record than the unconfirmed suspects that fill the rest of its market and source.
+    // The false quote at seq 3 lies nearer the record than the unconfirmed suspects that fill the rest of its market
+    // and source.
     checker.suspects.push(judged(3, true));
     let unconfirmed = |seq| Suspect { seq, mid: "104".into(), progress: Progress::default(), ..judged(3, false) };
     checker.suspects.extend((100..99 + MAX_PER_SOURCE as u64).map(unconfirmed));
-    // A new quote further out than the false one, nearer than the rest.
+    // A new quote lies further out than the false one, and nearer than the rest.
     let quote = SourceQuote { source: "coinbase".into(), mid: fixed("103"), ts: TS, contract: None };
     checker.queue([(Logged { seq: 300, stamp: TS, market: BTC, quote }, Some(AssetClass::Crypto))]);
     poll_at(&mut checker, &Fake::holding(&[]), (TS as u64 + 40_000) / 1_000, &[]).await;
@@ -229,7 +230,8 @@ async fn a_quote_both_checks_found_false_keeps_its_place_and_its_page_past_the_c
 #[test]
 fn a_quote_a_fraction_of_a_basis_point_further_outside_takes_a_nearer_ones_place() {
     let mut suspects = Suspects::default();
-    // Against the record's 102, 102.155 lies 15.2 bps outside and 102.159 lies 15.6: both whole 15 bps.
+    // Against the record's 102, a quote of 102.155 lies 15.2 bps outside, and one of 102.159 lies 15.6 bps outside.
+    // Both are 15 bps in whole basis points.
     let of = |seq, mid: &str| Suspect { seq, mid: mid.into(), progress: Progress::default(), ..judged(3, false) };
     assert!((0..MAX_PER_SOURCE as u64).all(|seq| suspects.add(of(seq, "102.155")) == Added::New));
     let Added::Displaced(nearer) = suspects.add(of(100, "102.159")) else { panic!("kept in a nearer one's place") };
@@ -284,7 +286,8 @@ async fn a_source_forgotten_keeps_its_label_while_a_series_the_watcher_records_s
     let clock = Arc::new(TestClock::at(TS + 40_000));
     let sources = Sources::open(&crate::vote::SourcesSection::default()).unwrap();
     let mut checker = checker_clocked(&dir, false, sources, clock.clone());
-    // A contract of Coinbase's BTC the record does not hold, then a quote of the series it holds with no book near it.
+    // The quotes are of a contract of Coinbase's BTC that the record does not hold, and of the held series with no book
+    // near the quote.
     let quote = |contract: Option<&str>, ts| SourceQuote {
         source: "coinbase".into(),
         mid: fixed("101"),

@@ -1,7 +1,10 @@
-//! What the judge tells the quote check: each posting that matches the copy, at the prefix the store keeps for it, in a
-//! block final or not, each that does not, and each it cannot judge yet, the last finding standing; a posting the
-//! progress file carried, which matches once and is read no more, so it holds back no other posting's read; and what it
-//! told kept before its own progress.
+//! Tests of what the judge tells the quote check. They check:
+//!
+//! - each posting that matches the copy, at the prefix that the store holds for it, in a block final or not;
+//! - each posting that does not match, and each that the judge cannot judge yet, with the last finding standing;
+//! - a posting that the progress file carried, which matches once and is not read again, so it holds back no other
+//!   posting's read;
+//! - that what the judge told the quote check is saved before the judge's own progress.
 
 use alloy::primitives::{Address, B256};
 
@@ -14,14 +17,15 @@ use crate::watch::check::Held;
 use crate::watch::quotes::Part;
 use crate::watch::state::{State, StateFile};
 
-/// What `part` holds the judge found: the seqs agreed, each with its prefix, and those that differ.
+/// Returns what `part` holds of the judge's findings. That is the seqs agreed, each with its prefix, and the seqs not
+/// agreed, which differ or cannot be judged yet.
 fn found(part: &Part) -> (Vec<(u64, B256)>, Vec<u64>) {
     let kept = part.found();
     let agreed = kept.agreed.iter().map(|agreed| (agreed.id.seq, agreed.id.prefix)).collect();
     (agreed, kept.unagreed.iter().map(|unagreed| unagreed.seq).collect())
 }
 
-/// An agreed block over blocks final through `finalized`.
+/// Returns an agreed block, read when the blocks through `finalized` are final.
 fn observed(finalized: u64) -> Observed {
     Observed {
         at: block(30),
@@ -42,8 +46,8 @@ async fn the_judge_tells_the_quote_check_which_postings_match_the_copy_and_which
     let ((earlier, earlier_root), (later, later_root)) = (held[0], held[1]);
     let tip = open(&operator).last_seq().unwrap();
     let false_seq = (0..tip).find(|seq| !held.iter().any(|(entry, _)| entry == seq)).expect("a seq with no entry");
-    // The earlier checkpoint's block is final and the later one's is not, a false root is posted between them, and one
-    // past the copy's tip, which it cannot judge yet.
+    // The earlier checkpoint's block is final, and the later one's is not. A false root is posted between them.
+    // Another posting lies past the copy's tip, which the judge cannot judge yet.
     let observed = observed(10);
     let ahead = tip + 10;
     let events = vec![
@@ -59,12 +63,13 @@ async fn the_judge_tells_the_quote_check_which_postings_match_the_copy_and_which
     watcher.scan.read(&watcher.chain, block(30), 1_000).await.unwrap();
     watcher.read_stored(&observed).await;
     watcher.judge(&observed).unwrap();
-    // The scripted store keeps no record, so no command prefix: an agreement names the store's, as it reads.
+    // The scripted store holds no record, so it gives no command prefix. An agreement names the store's prefix as the
+    // judge reads it, which is zero.
     let agreed = vec![(earlier, B256::ZERO), (later, B256::ZERO)];
     assert_eq!(found(&watcher.quotes), (agreed, vec![false_seq, ahead]));
     assert_eq!(found(&Part::keeping(&dir)), found(&watcher.quotes), "kept as the judge's poll ends");
-    // The later posting, its block not yet final, is replaced by one at its seq and root whose prefix the copy does not
-    // hold.
+    // The later posting, whose block is not yet final, is replaced by one at its seq and root. The copy does not hold
+    // the replacement's prefix.
     let replaced = StoredCheckpoint {
         root: later_root,
         prefix: B256::repeat_byte(0x77),
@@ -87,7 +92,8 @@ async fn a_carried_posting_that_matches_the_copy_is_matched_for_good_and_read_no
     ticks(&operator, 12).await;
     let posting = checkpoints(&operator)[0];
     let cfg = config(&dir);
-    // An earlier run kept the posting open, its copy then short of its commands, from a block the walk has passed.
+    // An earlier run stored the posting as open, from a block that the walk has passed. That run's copy lacked the
+    // posting's commands.
     let state = State {
         chain_id: cfg.custody.chain_id,
         vault: cfg.custody.vault.clone(),
@@ -118,7 +124,7 @@ async fn what_the_judge_told_the_quote_check_is_kept_before_its_progress_passes_
     watcher.quotes = Part::keeping(&dir);
     watcher.scan.read(&watcher.chain, block(30), 1_000).await.unwrap();
     watcher.read_stored(&observed).await;
-    // The process stops between the two writes: here the progress, which would pass the posting's final block, cannot
+    // The process stops between the two writes. Here the progress, which would pass the posting's final block, cannot
     // be written at all.
     std::fs::create_dir(dir.join("state.json")).unwrap();
     assert!(watcher.judge(&observed).is_err(), "the progress is not written");

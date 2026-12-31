@@ -1,13 +1,29 @@
-//! The recording sequencer: the private engine the watcher's venue connections ask their questions of, as the trading
-//! server's sequencer answers them, and the point where every quote a connection reads enters the record.
+//! The recording sequencer, which answers the watcher's venue connections and feeds every quote they read into the
+//! record.
 //!
-//! The engine lists each market from the newest listing the recorder knows: the node config's genesis spec, replaced by
-//! each later listing the copy applies. When it refuses a relisting, as one that drops the contract it started on, or a
-//! futures market is left on a contract whose next has rolled in (after a relisting, or as a roll time passes with no
-//! gap measured to roll on), it is replaced by a fresh engine that lists every market's newest spec at the current
-//! time, as a start lists the genesis markets: each on the last contract whose roll time has passed. So its hours, the
-//! contracts it names and its front follow the trading server's listing. The connections and the record run on across
-//! the change, and the quotes the old engine held are lost.
+//! The connections ask a sequencer questions, such as a market's hours or the quote the engine holds. The recording
+//! sequencer answers them from a private engine, in the same way as the trading server's sequencer answers them. Every
+//! quote that a connection reads enters the record here, even one that arrives too late for the engine to apply it. The
+//! engine runs protocol version `V23`, which stores each quote as its venue stamped it, and names no sources in a
+//! listing.
+//!
+//! # Listings
+//!
+//! The engine lists each market from the newest listing that the recorder knows. That is the node config's genesis
+//! spec, replaced by each later listing that the copy applies.
+//!
+//! The engine is replaced by a fresh one in two cases:
+//!
+//! - It rejects a relisting, such as one that drops the contract it started on.
+//! - A futures market is left on a contract whose next contract has rolled in. That happens after a relisting, or when
+//!   a roll time passes with no gap measured to roll on.
+//!
+//! The fresh engine lists every market's newest spec at the current time, in the same way as a start lists the genesis
+//! markets. Each futures market is listed on the last contract whose roll time has passed. The engine's hours, the
+//! contracts it names and its front therefore follow the trading server's listing. The connections and the record go
+//! on running across the change. The quotes that the old engine held are lost.
+//!
+//! This module does not judge any quote. The checker does that.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -28,30 +44,33 @@ use crate::clock::Clock;
 use crate::sequencer::Request;
 use crate::watch::quotes::{Record, SeriesKey};
 
-/// The operator the private engine records. No command it applies is signed, so the key is never checked.
+/// The operator that the private engine records. No command that the engine applies is signed, so the key is never
+/// checked.
 const OPERATOR: &str = "0x4242424242424242424242424242424242424242";
 
-/// How often the engine is checked for a futures market whose next contract's roll time has passed.
+/// How often the engine is checked for a futures market whose next contract's roll time has passed, once a minute.
 pub(super) const FRONT_CHECK: Duration = Duration::from_secs(60);
 
-/// A private engine, the newest listing of each market it lists from, the record it feeds, and the clock that stamps
-/// what it applies.
+/// A private engine, with the newest listing of each market that it lists from, the record it feeds, and the clock
+/// that timestamps what it applies.
 pub(super) struct Sequencer {
     engine: Engine,
     next_seq: u64,
-    /// Each market's newest spec, in the order the recorder first heard of it, the order the engine lists them in.
+    /// Each market's newest spec, in the order in which the recorder first heard of the market. The engine lists the
+    /// markets in this order.
     specs: Vec<MarketSpec>,
-    /// Each market whose newest spec the engine refuses, with its reason, so each refusal is logged once.
+    /// Each market whose newest spec the engine rejects, with the reason. Each rejection is therefore logged once.
     refused: BTreeMap<MarketId, String>,
     record: Arc<Mutex<Record>>,
     clock: Arc<dyn Clock>,
 }
 
 impl Sequencer {
-    /// An engine running `V23`, which stores each quote as its venue stamped it and names no sources in a listing,
-    /// with each of `markets` listed.
+    /// Returns a sequencer whose engine runs `V23`, with each of `markets` listed. `V23` stores each quote as its venue
+    /// stamped it, and names no sources in a listing.
     /// # Panics
-    /// If the engine refuses one of the setup commands, which are fixed and sit at the start of every engine's life.
+    /// Panics if the engine rejects one of the setup commands. Those commands are fixed, and they come at the start of
+    /// every engine's life.
     pub(super) fn new(markets: Vec<MarketSpec>, record: Arc<Mutex<Record>>, clock: Arc<dyn Clock>) -> Self {
         let mut this =
             Self { engine: Engine::new(), next_seq: 0, specs: Vec::new(), refused: BTreeMap::new(), record, clock };
@@ -64,7 +83,7 @@ impl Sequencer {
 
     /// Replaces the engine with a fresh one running `V23`, with no market listed.
     /// # Panics
-    /// If the engine refuses one of the setup commands, as `new`.
+    /// Panics if the engine rejects one of the setup commands, in the same way as `new`.
     fn start_engine(&mut self) {
         (self.engine, self.next_seq) = (Engine::new(), 0);
         let address: AccountId = OPERATOR.parse().expect("the fixed operator address parses");
@@ -79,9 +98,10 @@ impl Sequencer {
         }
     }
 
-    /// Lists `spec`, the newest listing of its market, as a log at `V23` lists a market. A relisting the engine refuses,
-    /// or one that leaves a futures market on a contract whose next has rolled in, has every market listed afresh
-    /// (`relist`); a new listing it refuses is logged, and the market's quotes are not applied.
+    /// Lists `spec`, the newest listing of its market, in the same way as a log at `V23` lists a market. A relisting
+    /// that the engine rejects has every market listed afresh (`relist`). So does a listing that leaves a futures
+    /// market on a contract whose next contract has rolled in. A new listing that the engine rejects is logged, and the
+    /// market's quotes are not applied.
     pub(super) fn list(&mut self, spec: MarketSpec) {
         let market = spec.id;
         let relisting = self.engine.markets().contains_key(&market);
@@ -106,8 +126,8 @@ impl Sequencer {
         }
     }
 
-    /// Lists every market afresh from its newest spec when one is priced from a contract whose next has rolled in, which
-    /// an engine that measured no gap between the two never leaves.
+    /// Lists every market afresh from its newest spec when a market is priced from a contract whose next contract has
+    /// rolled in. An engine that measured no gap between the two contracts never leaves such a contract by itself.
     fn follow_fronts(&mut self) {
         let now = self.clock.now_ms().max(self.engine.now());
         let behind = self.engine.markets().iter().find_map(|(id, market)| {
@@ -124,9 +144,10 @@ impl Sequencer {
         }
     }
 
-    /// Replaces the engine with a fresh one listing every market's newest spec at the current time, in the order the
-    /// recorder heard of them, again in passes while a pass lists more, so a market listed in terms of another follows
-    /// it. A spec the fresh engine refuses leaves its market unlisted, logged once.
+    /// Replaces the engine with a fresh one that lists every market's newest spec at the current time, in the order in
+    /// which the recorder heard of them. The listing runs again in passes while a pass lists more markets. A market
+    /// listed in terms of another market therefore follows that market. A spec that the fresh engine rejects leaves its
+    /// market unlisted, and the rejection is logged once.
     fn relist(&mut self) {
         self.start_engine();
         let mut left = self.specs.clone();
@@ -145,7 +166,7 @@ impl Sequencer {
         }
     }
 
-    /// Logs that the engine refuses `market`'s newest spec for `reason`, once for each reason.
+    /// Logs that the engine rejects `market`'s newest spec for `reason`, once for each reason.
     fn note_refused(&mut self, market: MarketId, reason: String) {
         if self.refused.get(&market) != Some(&reason) {
             warn!(
@@ -158,7 +179,8 @@ impl Sequencer {
         }
     }
 
-    /// Applies a listing of `spec` with no sources; the engine's reason when it refuses it.
+    /// Applies a listing of `spec` with no sources. Returns the engine's reason when it rejects the listing, and `None`
+    /// otherwise.
     fn upsert(&mut self, spec: MarketSpec) -> Option<String> {
         let cmd = Command::Admin(AdminCommand::UpsertMarket(MarketSpec { sources: Vec::new(), ..spec }));
         match self.try_apply(cmd) {
@@ -170,9 +192,9 @@ impl Sequencer {
         }
     }
 
-    /// Applies `cmd` at the clock's time, or the engine's if that is later.
+    /// Applies `cmd` at the clock's time, or at the engine's time when that is later.
     /// Error cases:
-    /// - the engine refuses the command outright, which changes nothing
+    /// - The engine rejects the command outright. Nothing then changes.
     fn try_apply(&mut self, cmd: Command) -> Result<Vec<Event>, String> {
         let ts: Millis = self.clock.now_ms().max(self.engine.now());
         let events = self.engine.apply(&Sequenced { seq: self.next_seq, ts, cmd }).map_err(|e| e.to_string())?;
@@ -180,7 +202,7 @@ impl Sequencer {
         Ok(events)
     }
 
-    /// `try_apply`, a refusal logged and given no events.
+    /// Runs `try_apply`. A rejection is logged, and returns no events.
     fn apply(&mut self, cmd: Command) -> Vec<Event> {
         self.try_apply(cmd).unwrap_or_else(|reason| {
             debug!(reason, "the recorder's engine refused a command");
@@ -188,7 +210,8 @@ impl Sequencer {
         })
     }
 
-    /// Takes each quote of `cmd`, a price command, into the record under its source, market and contract.
+    /// Records each quote of `cmd`, a price command, under its source, market and contract. Does nothing for any other
+    /// command.
     fn record(&self, cmd: &Command) {
         let Command::Prices { market, quotes } = cmd else { return };
         let mut record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
@@ -198,8 +221,9 @@ impl Sequencer {
         }
     }
 
-    /// Answers the connections' requests and takes the listings `listings` brings, until every connection has gone, and
-    /// every `FRONT_CHECK` follows the roll times of the markets priced from futures (`follow_fronts`).
+    /// Answers the connections' requests, and lists each listing that `listings` brings. Every `FRONT_CHECK`, it also
+    /// follows the roll times of the markets priced from futures (`follow_fronts`). Runs until every connection has
+    /// gone, or until the recorder is dropped.
     pub(super) async fn run(
         mut self,
         mut requests: mpsc::Receiver<Request>,
@@ -212,13 +236,13 @@ impl Sequencer {
                 _ = fronts.tick() => self.follow_fronts(),
                 spec = listings.recv() => match spec {
                     Some(spec) => self.list(spec),
-                    // The recorder was dropped; its tasks are aborted with it.
+                    // The recorder was dropped, and its tasks are aborted with it.
                     None => return,
                 },
                 request = requests.recv() => match request {
                     Some(Request::Query(query)) => query(&self.engine),
                     Some(Request::Quote { cmd, not_after, .. }) => {
-                        // The record sees every book, however late it comes.
+                        // The record takes every book, however late it arrives.
                         self.record(&cmd);
                         if Instant::now() <= not_after {
                             self.apply(cmd);
@@ -232,7 +256,7 @@ impl Sequencer {
     }
 }
 
-/// Whether `events` refuse an admin command.
+/// Returns whether `events` reject an admin command.
 fn rejected(events: &[Event]) -> bool {
     events.iter().any(|event| matches!(event, Event::AdminRejected { .. }))
 }

@@ -1,7 +1,10 @@
-//! The alerts, raised at every poll while what raised them stands: by market and source, again after a restart; a page
-//! the copy no longer bears out let go without a challenger; a poll that cannot read the rule set checking and
-//! challenging nothing, warned of once three polls in a row have not read it, and ending every refusal; and a start
-//! resolving what an earlier run may have left open.
+//! Tests of the alerts, which are raised at every poll while their cause stands. They check:
+//!
+//! - that the alerts are raised by market and source, and raised again after a restart;
+//! - that a page that the copy does not bear out is let go without a challenger;
+//! - that a poll that cannot read the rule set checks nothing, challenges nothing, and ends every refusal;
+//! - that the watcher warns once three polls in a row have not read the rule set;
+//! - that a start resolves what an earlier run may have left open.
 
 use engine_core::price::SourceQuote;
 
@@ -19,7 +22,7 @@ async fn a_page_is_raised_at_every_poll_and_again_after_a_restart() {
     poll(&mut first, &fake, &[]).await;
     assert_eq!(raised(&mut alerts, "alert"), ["watch_quote_false", "watch_quote_false"], "at every poll");
     drop(first);
-    // A page the router did not keep before the watcher stopped is raised again by the next run.
+    // A page that the router did not store before the watcher stopped is raised again by the next run.
     let mut again = checker(&dir, false);
     poll(&mut again, &fake, &[]).await;
     let page = alerts.try_recv().expect("raised again");
@@ -35,7 +38,7 @@ async fn the_false_quotes_of_one_market_and_source_raise_one_alert_naming_their_
     let dir = data_dir("watch-quotes-page-span");
     let fake = Fake::holding(&[]);
     let mut checker = checker(&dir, false);
-    // Seqs the copy has not reached, so each page stands until it does.
+    // The copy has not reached these seqs, so each page stands until the copy does.
     checker.suspects.extend((10..60).map(|seq| Suspect { seq, ..judged(3, true) }));
     checker.suspects.push(Suspect { seq: 70, source: "kraken".into(), ..judged(3, true) });
     poll(&mut checker, &fake, &[]).await;
@@ -100,7 +103,7 @@ async fn a_poll_that_cannot_read_the_rule_set_checks_and_challenges_nothing_and_
     assert!(fake.sent.lock().unwrap().is_empty(), "nothing challenged");
     assert_eq!(checker.waiting.len(), 1, "the quote waits");
     assert_eq!(checker.metrics.checked.get_or_create(&MarketLabel { market: BTC }).get(), 0, "unchecked");
-    // The rule set reads again: the warning resolves, and the quote is checked and the suspect challenged.
+    // The rule set reads again. The warning resolves, the quote is checked, and the suspect is challenged.
     *fake.rules_fail.lock().unwrap() = false;
     poll(&mut checker, &fake, &[]).await;
     assert_eq!(resolved(&mut resolutions, "watch_quote_rules_unread").len(), 1);
@@ -151,7 +154,7 @@ async fn a_rule_set_that_moves_a_paged_quotes_window_withdraws_its_page_until_bo
     checker.suspects.push(judged(3, true));
     poll(&mut checker, &fake, &[5]).await;
     assert_eq!(raised(&mut alerts, "alert"), ["watch_quote_false"]);
-    // Rule set 2 widens the window to 400 s either side: the record still puts the quote outside, and the wider
+    // Rule set 2 widens the window to 400 s on either side. The record still puts the quote outside, and the wider
     // window's published history is not out yet.
     (*fake.rules.lock().unwrap(), *fake.window.lock().unwrap()) = ((2, 15), 400);
     poll(&mut checker, &fake, &[]).await;
@@ -172,7 +175,7 @@ async fn a_refused_quote_waiting_behind_a_busy_checkpoint_is_no_longer_refused()
     poll(&mut checker, &fake, &[5]).await;
     assert!(checker.suspects[0].progress.refused);
     assert!(raised(&mut alerts, "alert").contains(&"watch_quote_challenge_refused".to_owned()));
-    // Another account has challenged a quote of the same checkpoint, so the refused one waits behind it.
+    // Another account has challenged a quote of the same checkpoint, so the refused challenge waits behind it.
     let taken = Progress { taken_since: Some(NOW), covered: Some(id(5)), ..judged(4, false).progress };
     let other = Suspect { progress: taken, ..judged(4, false) };
     fake.open_of(&other);
@@ -188,7 +191,7 @@ async fn a_refusal_kept_from_an_earlier_run_ends_where_no_challenge_is_tried() {
     let (_guard, mut alerts, mut resolutions) = capture_alerts_and_resolutions();
     let dir = data_dir("watch-quotes-refusal-unchallenged");
     let fake = Fake::holding(&[5]);
-    // The earlier run's challenger was refused; this run has none.
+    // The earlier run's challenger was refused. This run has no challenger.
     let mut checker = checker(&dir, false);
     checker
         .suspects

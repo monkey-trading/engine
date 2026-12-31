@@ -1,13 +1,21 @@
-//! The quote check against a fake `PriceVote` and checkpoint store: each suspect's course through a covering checkpoint
-//! that is missing, past its window, challenged already or open; the checkpoints the judge found, of which only those
-//! it agreed, at their root and prefix, cover a suspect, while any past its window lets one go; the bond approved before
-//! a challenge, a refusal warned of and resolved, and a challenge sent only while the latest block holds its rule set
-//! and checkpoint, and counted once it went out; the vote's refusal of a challenge naming a rule set or bond no
-//! longer current judged again, not paged; one challenge a poll and one a checkpoint at a time; a challenge that
-//! disappears made again, and one whose vote ended let go; a new rule set judging a suspect again, and a poll that
-//! cannot read one checking nothing; the copy read again before a page or a challenge; the histories read in turn; the
-//! alerts raised at every poll by market and source, again after a restart that challenges nothing again, and resolved
-//! at a start; a quote stamped far ahead holding back no other; and what the kept file keeps.
+//! Tests of the quote check against a fake `PriceVote` and checkpoint store. They check:
+//!
+//! - each suspect's course through a covering checkpoint that is missing, past its window, already challenged or open;
+//! - that only the checkpoints that the judge agreed, at their root and prefix, cover a suspect, while any checkpoint
+//!   past its window lets a suspect go;
+//! - that the bond is approved before a challenge, and that a refusal is warned of and resolved;
+//! - that a challenge is sent only while the latest block holds its rule set and checkpoint, and is counted once it
+//!   went out;
+//! - that the vote's refusal of a challenge naming a rule set or bond that is not current is judged again, not paged;
+//! - one challenge a poll, and one challenge a checkpoint at a time;
+//! - that a challenge that disappears is made again, and one whose vote ended is let go;
+//! - that a new rule set judges a suspect again, and that a poll that cannot read the rule set checks nothing;
+//! - that the copy is read again before a page or a challenge;
+//! - that the histories are read in turn;
+//! - that the alerts are raised at every poll by market and source, raised again after a restart that challenges
+//!   nothing again, and resolved at a start;
+//! - that a quote stamped far ahead holds back no other;
+//! - what the stored file stores.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -57,15 +65,16 @@ const BOND: u64 = 25_000_000_000;
 const AT: BlockRef = BlockRef { number: 1, hash: B256::ZERO };
 /// The latest agreed block, which a challenge reads again right before it is sent.
 const LATEST: BlockRef = BlockRef { number: 2, hash: B256::repeat_byte(2) };
-/// The agreed block's time the tests poll at, in seconds: a minute past the publication of the window around `TS`.
+/// The agreed block's time at which the tests poll, in seconds. It is a minute past the publication of the window
+/// around `TS`.
 const NOW: u64 = (TS as u64 + 330_000) / 1_000 + 60;
 /// The challenger's key.
 const KEY: [u8; 32] = [0x71; 32];
 
-/// The Coinbase quotes the tests' copies hold, each a seq and a mid at `TS`.
+/// The Coinbase quotes that the tests' copies hold, each a seq and a mid at `TS`.
 const QUOTES: [(u64, &str); 3] = [(3, "102.5"), (4, "102.6"), (7, "102.7")];
 
-/// A data directory named `name`, its checked copy holding BTC's listing and `QUOTES`.
+/// Returns a data directory named `name`, whose checked copy holds BTC's listing and `QUOTES`.
 fn data_dir(name: &str) -> PathBuf {
     let dir = scratch_dir(name);
     let mut entries = vec![listing(1, BTC, AssetClass::Crypto)];
@@ -75,7 +84,8 @@ fn data_dir(name: &str) -> PathBuf {
     dir
 }
 
-/// The root and the prefix the fake store keeps at `seq` unless a test names others, and the judge agrees.
+/// Returns the root that the fake store holds at `seq` unless a test names another. The judge agrees the checkpoint at
+/// this root and at `prefix`'s prefix.
 fn root(seq: u64) -> B256 {
     B256::from(U256::from(seq))
 }
@@ -84,28 +94,28 @@ fn prefix(seq: u64) -> B256 {
     B256::from(U256::from(seq + 1_000))
 }
 
-/// The checkpoint at `seq` as the judge agrees it.
+/// Returns the checkpoint at `seq` as the judge agrees it.
 fn id(seq: u64) -> CheckpointId {
     CheckpointId { seq, root: root(seq), prefix: prefix(seq) }
 }
 
-/// The check in `dir`, its record holding Coinbase's BTC books from 100 to 102 around `TS`, its clock `TS` plus 40 s,
-/// with or without a challenger, reading no venue's published history.
+/// Returns the check in `dir`, with or without a challenger, reading no venue's published history. Its record holds
+/// Coinbase's BTC books from 100 to 102 around `TS`, and its clock reads `TS` plus 40 s.
 fn checker(dir: &Path, challenger: bool) -> Checker {
     checker_reading(dir, challenger, &SourcesSection::default())
 }
 
-/// `checker`, reading the published histories `sources` names.
+/// Returns `checker`'s check, reading the published histories that `sources` names.
 fn checker_reading(dir: &Path, challenger: bool, sources: &SourcesSection) -> Checker {
     checker_with(dir, challenger, Sources::open(sources).unwrap())
 }
 
-/// `checker`, reading the published histories through `sources`.
+/// Returns `checker`'s check, reading the published histories through `sources`.
 fn checker_with(dir: &Path, challenger: bool, sources: Sources) -> Checker {
     checker_clocked(dir, challenger, sources, Arc::new(TestClock::at(TS + 40_000)))
 }
 
-/// `checker_with`, telling the time by `clock`, which the test may move on.
+/// Returns `checker_with`'s check, telling the time by `clock`, which the test may move on.
 fn checker_clocked(dir: &Path, challenger: bool, sources: Sources, clock: Arc<TestClock>) -> Checker {
     let mut record = Record::new(3_600_000);
     let key = SeriesKey { source: "coinbase".into(), market: BTC, contract: None };
@@ -128,8 +138,8 @@ fn checker_clocked(dir: &Path, challenger: bool, sources: Sources, clock: Arc<Te
     .unwrap()
 }
 
-/// The suspect of the quote at `seq` in `QUOTES`, found under rule set 1 and outside its published history, paged or
-/// not.
+/// Returns the suspect of the quote at `seq` in `QUOTES`, found under rule set 1 and outside its published history.
+/// `paged` sets whether the suspect is paged.
 fn judged(seq: u64, paged: bool) -> Suspect {
     let mid = QUOTES.iter().find(|(at, _)| *at == seq).expect("a quote of the copy").1;
     Suspect {
@@ -150,26 +160,27 @@ fn judged(seq: u64, paged: bool) -> Suspect {
     }
 }
 
-/// One poll of `checker` over `fake` at `NOW`, at a new agreed block, the judge having agreed the postings at `agreed`
-/// at their roots and prefixes since the last.
+/// Runs one poll of `checker` over `fake` at `NOW`, at a new agreed block. Since the last poll, the judge has agreed
+/// the postings at `agreed`, at their roots and prefixes.
 async fn poll(checker: &mut Checker, fake: &Fake, agreed: &[u64]) {
     poll_at(checker, fake, NOW, agreed).await;
 }
 
-/// `poll`, at `time`.
+/// Runs `poll` at `time`.
 async fn poll_at(checker: &mut Checker, fake: &Fake, time: u64, agreed: &[u64]) {
     let judged: Vec<_> =
         agreed.iter().map(|seq| ((*seq, root(*seq)), Judgment::Agrees { prefix: prefix(*seq) })).collect();
     poll_judged(checker, fake, time, &judged).await;
 }
 
-/// One poll of `checker` over `fake` at `time`, at a new agreed block, the judge having found `judged` since the last,
-/// the checkpoints it found kept in the checker's data directory as the watcher keeps them.
+/// Runs one poll of `checker` over `fake` at `time`, at a new agreed block. Since the last poll, the judge has found
+/// `judged`. The checkpoints that it found are stored in the checker's data directory, in the same way as the watcher
+/// stores them.
 async fn poll_judged(checker: &mut Checker, fake: &Fake, time: u64, judged: &[((u64, B256), Judgment)]) {
     poll_result(checker, fake, time, judged).await.unwrap();
 }
 
-/// `poll_judged`, giving what the poll came to.
+/// Runs `poll_judged`, and returns what the poll came to.
 async fn poll_result(
     checker: &mut Checker,
     fake: &Fake,
@@ -188,13 +199,13 @@ async fn poll_result(
     Ok(())
 }
 
-/// The checkpoints the judge found, as `dir` keeps them.
+/// Returns the checkpoints that the judge found, as `dir` stores them.
 fn found(dir: &Path) -> crate::watch::quotes::judged::Kept {
     Judged::open(dir).unwrap().kept()
 }
 
-/// The resolutions of the alert `name` logged so far, of any market and source. A start resolves at its first poll
-/// whatever may stand from an earlier run, so a test reads only those of the alert it is about.
+/// Returns the resolutions of the alert `name` logged so far, of any market and source. A start resolves at its first
+/// poll whatever may stand from an earlier run. A test therefore reads only the resolutions of the alert it is about.
 fn resolved(
     alerts: &mut tokio::sync::mpsc::UnboundedReceiver<crate::test_support::Alert>,
     name: &str,
@@ -202,7 +213,7 @@ fn resolved(
     std::iter::from_fn(|| alerts.try_recv().ok()).filter(|alert| alert["alert_resolved"] == name).collect()
 }
 
-/// The names of the alerts raised so far.
+/// Returns the field `key` of each alert logged so far, such as each alert's name.
 fn raised(alerts: &mut tokio::sync::mpsc::UnboundedReceiver<crate::test_support::Alert>, key: &str) -> Vec<String> {
     std::iter::from_fn(|| alerts.try_recv().ok()).map(|alert| alert[key].clone()).collect()
 }
