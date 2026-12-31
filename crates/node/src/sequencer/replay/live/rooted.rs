@@ -44,6 +44,40 @@ pub(super) struct Rooted {
     pub(super) posted: Option<u64>,
 }
 
+impl Rooted {
+    /// Takes `seq` as an anchor a rebuild's links would extend, with the replica at `tip`: the state at each of the
+    /// next `LINK_ROOTS_AHEAD` caps after each of the latest anchors, and at the next cap after the vault's latest
+    /// checkpoint.
+    fn anchor(&mut self, seq: u64, tip: u64) {
+        let Some(cap) = self.link_cap else { return };
+        self.anchors.push_back(seq);
+        if self.anchors.len() > LINK_ANCHORS {
+            self.anchors.pop_front();
+        }
+        let boundaries = self.anchors.iter().flat_map(|anchor| (1..=LINK_ROOTS_AHEAD).map(move |k| anchor + k * cap));
+        self.link_wanted = boundaries.filter(|boundary| *boundary > tip).collect();
+        self.want_next_posted(tip);
+    }
+
+    /// Wants the first cap after the vault's latest checkpoint past `tip`.
+    fn want_next_posted(&mut self, tip: u64) {
+        let (Some(cap), Some(posted)) = (self.link_cap, self.posted) else { return };
+        if let Some(next) = next_boundary(posted, cap, tip) {
+            self.link_wanted.insert(next);
+        }
+    }
+
+    /// Whether the replica takes the state after the command at `seq`, which it has just applied, for a link that may
+    /// stand there. It then wants the next cap after the vault's latest checkpoint, one cap ahead at a time.
+    pub(super) fn pass_link_boundary(&mut self, seq: u64) -> bool {
+        let at = self.link_wanted.remove(&seq);
+        if at {
+            self.want_next_posted(seq);
+        }
+        at
+    }
+}
+
 /// How many checkpoint and link entries back the replica takes roots after, as a rebuild's links extend the gate's
 /// parent, which may be a main checkpoint before the fallback chain's newest link.
 const LINK_ANCHORS: usize = 4;
@@ -51,8 +85,8 @@ const LINK_ANCHORS: usize = 4;
 /// How many caps after each anchor the replica takes a root at: a rebuild of that many links.
 const LINK_ROOTS_AHEAD: u64 = 16;
 
-/// The first seq a whole number of `cap`s after `anchor` that is past `tip`, at least one cap after `anchor`; `None`
-/// past `u64::MAX`.
+/// Returns the first seq that is a whole number of `cap`s after `anchor` and past `tip`, at least one cap after
+/// `anchor`. Returns `None` when that seq would pass `u64::MAX`.
 fn next_boundary(anchor: u64, cap: u64, tip: u64) -> Option<u64> {
     let caps = tip.saturating_sub(anchor) / cap + 1;
     caps.checked_mul(cap).and_then(|ahead| anchor.checked_add(ahead))
@@ -99,43 +133,21 @@ impl LiveReplay {
 
     /// Takes `seq`, the vault's latest checkpoint as the watcher read it, as the start of every chain of links the
     /// vault can take next. The replica takes the state at the first cap after it that it has not passed, and at each
-    /// cap after that one as it passes it (`passed_link_boundary`). A copy that passed a cap after `seq` before the
-    /// watcher read `seq` took no state there, and a link at it is judged by a replay of the copy (`watch::links`).
+    /// cap after that one as it passes it (`Rooted::pass_link_boundary`). A copy that passed a cap after `seq` before
+    /// the watcher read `seq` took no state there, and a link at it is judged by a replay of the copy (`watch::links`).
     pub(crate) fn anchor_posted(&mut self, seq: u64) {
         if self.rooted.link_cap.is_none() || self.rooted.posted == Some(seq) {
             return;
         }
         self.rooted.posted = Some(seq);
-        self.want_next_posted_boundary();
-    }
-
-    /// Notes that the replica took the state at `seq`, a link boundary, and wants the next cap after the vault's
-    /// latest checkpoint.
-    pub(super) fn passed_link_boundary(&mut self) {
-        self.want_next_posted_boundary();
-    }
-
-    /// Wants the first cap after the vault's latest checkpoint past the replica's tip.
-    fn want_next_posted_boundary(&mut self) {
-        let (Some(cap), Some(posted)) = (self.rooted.link_cap, self.rooted.posted) else { return };
         let tip = self.replay.engine.last_seq().unwrap_or(0);
-        if let Some(next) = next_boundary(posted, cap, tip) {
-            self.rooted.link_wanted.insert(next);
-        }
+        self.rooted.want_next_posted(tip);
     }
 
     /// Takes `seq`, a checkpoint or link entry's seq, as an anchor a rebuild's links would extend.
     pub(super) fn anchor_link_roots(&mut self, seq: u64) {
-        let Some(cap) = self.rooted.link_cap else { return };
-        let rooted = &mut self.rooted;
-        rooted.anchors.push_back(seq);
-        if rooted.anchors.len() > LINK_ANCHORS {
-            rooted.anchors.pop_front();
-        }
         let tip = self.replay.engine.last_seq().unwrap_or(0);
-        let boundaries = rooted.anchors.iter().flat_map(|anchor| (1..=LINK_ROOTS_AHEAD).map(move |k| anchor + k * cap));
-        rooted.link_wanted = boundaries.filter(|boundary| *boundary > tip).collect();
-        self.want_next_posted_boundary();
+        self.rooted.anchor(seq, tip);
     }
 
     /// Has the replica take the state root after the command at `seq` as it passes it, for a posted checkpoint
@@ -266,7 +278,29 @@ impl LiveReplay {
 
 #[cfg(test)]
 mod tests {
-    use super::next_boundary;
+    use super::{Rooted, next_boundary};
+
+    /// The replica wants the state at every cap after the vault's latest checkpoint as it passes each one, however
+    /// many caps on, with no entry to anchor them. Entries between them, at other caps, leave the chain in place.
+    #[test]
+    fn the_replica_wants_every_cap_after_the_vaults_latest_checkpoint() {
+        for entries in [false, true] {
+            let mut rooted = Rooted { link_cap: Some(10), posted: Some(100), ..Default::default() };
+            rooted.want_next_posted(100);
+            let mut taken = Vec::new();
+            for seq in 101..=400 {
+                if entries && seq % 10 == 3 {
+                    rooted.anchor(seq, seq);
+                }
+                if rooted.pass_link_boundary(seq) {
+                    taken.push(seq);
+                }
+            }
+            let posted: Vec<u64> = (1..=30).map(|k| 100 + 10 * k).collect();
+            let at_posted: Vec<u64> = taken.into_iter().filter(|seq| seq % 10 == 0).collect();
+            assert_eq!(at_posted, posted, "with entries: {entries}");
+        }
+    }
 
     /// The next boundary after the vault's latest checkpoint is one cap after it until the tip passes that, and then
     /// the first whole number of caps past the tip, however many caps on.

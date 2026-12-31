@@ -198,23 +198,29 @@ pub(crate) fn truncate_to_checkpoint(dir: &Path, seq: u64, root: &str) -> anyhow
 /// Whether the log in `dir` holds a rebuilt link at `seq` with `root`. The checkpoint the vault holds at that seq is
 /// then the link, even beside a checkpoint entry there with the same root. Such an entry is one the vault refused for
 /// good: one an older release signed past the cap, or one an outgoing key logged and never posted before a promoted
-/// key rebuilt the link. A read stops at a line a crash cut short, past which nothing counts.
+/// key rebuilt the link. A last line a crash cut short, which has no newline, counts for nothing.
 /// Error cases:
-/// - the log's segments cannot be listed
+/// - the log's segments cannot be listed or read, or a complete line does not parse
 pub(crate) fn link_at(dir: &Path, seq: u64, root: &str) -> anyhow::Result<bool> {
     let files = list_segments(dir)?;
     let first = files.iter().rposition(|(first_seq, _)| *first_seq <= seq).unwrap_or(0);
-    let mut found = false;
     for (_, path) in &files[first..] {
-        let _ = crate::log::read_file(path, |entry| match entry {
-            LogEntry::Link(link) if link.work.checkpoint.seq == seq && link.work.checkpoint.root == root => {
-                found = true;
-                Err(crate::log::Stop.into())
+        let file = std::fs::File::open(path).with_context(|| format!("opening log {}", path.display()))?;
+        let read = crate::log::read_lines(std::io::BufReader::new(file), |n, line| {
+            if !line.ends_with(b"\n") {
+                return Ok(());
             }
-            _ => Ok(()),
+            match crate::log::parse_line(n, line)? {
+                Some(LogEntry::Link(link)) if link.work.checkpoint.seq == seq && link.work.checkpoint.root == root => {
+                    Err(crate::log::Stop.into())
+                }
+                _ => Ok(()),
+            }
         });
-        if found {
-            return Ok(true);
+        match read {
+            Ok(()) => {}
+            Err(e) if e.is::<crate::log::Stop>() => return Ok(true),
+            Err(e) => return Err(e).with_context(|| format!("reading log {} for a link", path.display())),
         }
     }
     Ok(false)

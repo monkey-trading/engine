@@ -141,6 +141,25 @@ fn a_link_far_along_a_run_walks_from_the_entry_the_run_extends() {
     assert_eq!((found.parent.seq, found.v3.prefix), (7199, log.prefix(8699)));
 }
 
+/// The step back from an unheld parent has no bound: an entry more than 2^24 commands back, past any run of links a
+/// fixed bound would cover, is still where the walk starts, not the log's start.
+#[test]
+fn the_step_back_from_an_unheld_parent_finds_an_entry_however_far_back() {
+    let mut log = Log::default();
+    log.commands(0..1200, 0);
+    let entries = log.checkpoint(1199, None);
+    let parent = CheckpointParent { has_checkpoint: true, seq: (1 << 25) + 7199, root: B256::repeat_byte(1) };
+    let mut reads = 0;
+    let read = |from: u64| {
+        reads += 1;
+        let later = entries.clone().into_iter().filter(move |(offset, _)| offset.seq >= from);
+        Ok::<_, anyhow::Error>(later.map(Ok))
+    };
+    let start = super::start_back_from(parent, read).unwrap();
+    assert_eq!(start, Start::Checkpoint { seq: 1199, prefix: log.prefix(1199) });
+    assert!(reads > 15, "past every step up to 2^24");
+}
+
 /// Where the log holds a checkpoint entry an older release signed past the cap and a rebuilt link at the same seq, the
 /// interval read for a challenge is the one whose points root the challenge names, and a cut to that seq is refused.
 #[test]
@@ -166,6 +185,13 @@ fn a_challenges_points_root_picks_the_link_or_the_entry_at_its_seq() {
     let root = |seq: u64| format!("0x{}", hex::encode([seq as u8; 32]));
     assert!(crate::log::truncate::link_at(&dir, 2199, &root(2199)).unwrap(), "the link beside the entry");
     assert!(!crate::log::truncate::link_at(&dir, 1199, &root(1199)).unwrap(), "an entry alone");
+    // A last line a crash cut short counts for nothing, and a complete line that does not parse is an error.
+    let (_, segment) = crate::log::list_segments(&dir).unwrap().pop().unwrap();
+    let mut file = std::fs::OpenOptions::new().append(true).open(&segment).unwrap();
+    std::io::Write::write_all(&mut file, b"{\"entry\":\"li").unwrap();
+    assert!(!crate::log::truncate::link_at(&dir, 1199, &root(1199)).unwrap(), "past a torn last line");
+    std::io::Write::write_all(&mut file, b"\n").unwrap();
+    assert!(crate::log::truncate::link_at(&dir, 1199, &root(1199)).is_err(), "a complete line that does not parse");
 }
 
 /// The first range a copy lacks counts every checkpoint entry after the parent as a point, a superseded one the vault

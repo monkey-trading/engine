@@ -271,15 +271,24 @@ fn checkpoint_at(
 /// Error cases:
 /// - the log cannot be read, or a checkpoint entry to start from carries no prefix
 fn start_for(dir: &Path, manifest: &watch::Receiver<Manifest>, parent: CheckpointParent) -> anyhow::Result<Start> {
+    start_back_from(parent, |from| Ok(entries(LogReader::open(dir, Offset::start_of(from), manifest.clone())?)))
+}
+
+/// `start_for` over `read`, which gives the log's entries from the command at a seq on.
+/// Error cases:
+/// - as `start_for`
+fn start_back_from<I: Iterator<Item = anyhow::Result<(Offset, LogEntry)>>>(
+    parent: CheckpointParent,
+    mut read: impl FnMut(u64) -> anyhow::Result<I>,
+) -> anyhow::Result<Start> {
     if !parent.has_checkpoint {
         return Ok(Start::Genesis);
     }
     let mut step = 0;
     loop {
         let from = parent.seq.saturating_sub(step);
-        let reader = LogReader::open(dir, Offset::start_of(from), manifest.clone())?;
         let mut last = None;
-        for entry in entries(reader) {
+        for entry in read(from)? {
             let (offset, entry) = entry?;
             if offset.seq > parent.seq {
                 break;

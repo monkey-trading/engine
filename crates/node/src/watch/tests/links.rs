@@ -152,7 +152,9 @@ async fn a_posting_at_a_passed_link_is_judged_against_a_replay_of_the_copy() {
     assert_eq!(verdict, Some(Verdict::Matches), "the root the copy's commands give at the link's seq");
     assert!(!links.running(seq), "the replay has ended");
     let stamp = crate::replay_audit::links::stamp_at(&operator, seq).unwrap();
-    assert_eq!(links.reached(seq), Some((claim.logged, stamp)));
+    let reached = links.reached(seq).expect("what the replay reached");
+    let (_, inputs, _) = LogClaims::new(&operator).command_states(&[seq + 1]).unwrap()[0];
+    assert_eq!((reached.claim.logged, reached.stamp, reached.inputs), (claim.logged, stamp, inputs));
     assert_eq!(
         links.verdict(seq, B256::repeat_byte(0x32), &follower),
         Some(Verdict::Differs { held: Some(claim.root) }),

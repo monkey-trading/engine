@@ -249,11 +249,12 @@ pub(crate) fn without_replaced(checkpoints: Vec<Checkpoint>) -> Vec<Checkpoint> 
 }
 
 /// A signed-parent chain walked in log order from a start: each checkpoint extends the tip, or names an earlier link
-/// as its parent, beside the links after it, which only the key that signed all of them does, at a later seq than any
-/// of them: the node signs the next checkpoint over the parent of one the vault refused for good, and a fallback chain
-/// beside the main one while a link of it is not final (`checkpoints::chains`). Every link stays, so a later checkpoint
-/// may extend either branch, and the tip is the last taken. Another key's chain beside them, or a checkpoint repeated,
-/// breaks.
+/// as its parent, beside the links after it. Only the key that signed all of those links does so, at a seq none of them
+/// stands at. The node signs the next checkpoint over the parent of one the vault refused for good, and a fallback
+/// chain beside the main one while a link of it is not final (`checkpoints::chains`). It also rebuilds a link the chain
+/// lacks, which the log holds after the checkpoints the node signed past the link's seq. Every link stays, so a later
+/// checkpoint may extend any branch, and the tip is the last taken. Another key's chain beside them, a checkpoint
+/// repeated, or two at one seq, breaks.
 pub(crate) struct SignedChain {
     links: Vec<(CheckpointParent, Option<AccountId>)>,
 }
@@ -301,13 +302,12 @@ impl SignedChain {
         Ok(())
     }
 
-    /// The link `checkpoint` names as its parent, when every link after it is its signer's, at an earlier seq.
+    /// The link `checkpoint` names as its parent, when every link after it is its signer's, at another seq.
     fn at(&self, checkpoint: &Checkpoint) -> Option<usize> {
         let (parent, signer) = (checkpoint.parent?, checkpoint.signer.parse::<AccountId>().ok()?);
         let at = self.links.iter().rposition(|(link, _)| *link == parent)?;
-        let superseded = &self.links[at + 1..];
-        let later = superseded.last().is_none_or(|(tip, _)| checkpoint.seq > tip.seq);
-        (later && superseded.iter().all(|(_, by)| *by == Some(signer))).then_some(at)
+        let beside = &self.links[at + 1..];
+        beside.iter().all(|(link, by)| *by == Some(signer) && link.seq != checkpoint.seq).then_some(at)
     }
 }
 
@@ -352,19 +352,18 @@ mod tests {
     }
 
     /// A checkpoint an older release signed past the cap, then the links rebuilt at earlier seqs and logged after it:
-    /// the chain refuses the first link as out of order, and takes the links once the one past the cap is passed over.
+    /// the chain takes the links, with the one past the cap passed over or beside them.
     #[test]
     fn a_checkpoint_past_the_cap_is_passed_over_for_the_links_rebuilt_before_it() {
         let (past, first, second) = (checkpoint(25, 10, 7), checkpoint(20, 10, 7), checkpoint(30, 20, 7));
         assert!(past_cap(&past, Some(10)) && !past_cap(&first, Some(10)) && !past_cap(&past, None));
-        let mut chain = SignedChain::new(link(10));
-        chain.take(&past).unwrap();
-        assert!(chain.take(&first).is_err(), "a link at an earlier seq than the tip");
-        let mut chain = SignedChain::new(link(10));
-        for checkpoint in [&past, &first, &second].into_iter().filter(|cp| !past_cap(cp, Some(10))) {
-            chain.take(checkpoint).unwrap();
+        for cap in [Some(10), None] {
+            let mut chain = SignedChain::new(link(10));
+            for checkpoint in [&past, &first, &second].into_iter().filter(|cp| !past_cap(cp, cap)) {
+                chain.take(checkpoint).unwrap();
+            }
+            assert_eq!(chain.tip(), link(30));
         }
-        assert_eq!(chain.tip(), link(30));
     }
 
     /// `checkpoint` signed under `epoch`.
@@ -424,19 +423,39 @@ mod tests {
         assert_eq!(chain.tip(), link(35));
     }
 
-    /// A link rebuilt over a parent after the node signed a branch over it past the link's seq replaces that branch:
-    /// the vault refused the branch, and a chain that took it would refuse the link as out of order.
+    /// A link rebuilt over a parent after the node signed a branch over it past the link's seq replaces that branch,
+    /// which the vault refused. The chain takes the link beside the branch too.
     #[test]
     fn a_rebuilt_link_replaces_the_branch_the_vault_refused_over_its_parent() {
         // A main checkpoint over the anchor, one over it past the fallback boundary, then the link rebuilt there.
         let logged = vec![checkpoint(20, 10, 7), checkpoint(84, 20, 7), checkpoint(74, 10, 7), checkpoint(138, 74, 7)];
         let mut chain = SignedChain::new(link(10));
-        assert!(logged.iter().try_for_each(|checkpoint| chain.take(checkpoint)).is_err(), "the link out of order");
+        logged.iter().for_each(|checkpoint| chain.take(checkpoint).unwrap());
+        assert_eq!(chain.tip(), link(138), "the link beside the refused branch");
         let kept = without_replaced(logged);
         assert_eq!(kept.iter().map(|cp| cp.seq).collect::<Vec<_>>(), [74, 138]);
         let mut chain = SignedChain::new(link(10));
         kept.iter().for_each(|checkpoint| chain.take(checkpoint).unwrap());
         assert_eq!(chain.tip(), link(138));
+    }
+
+    /// A link rebuilt over a fallback chain's tip, after the gate moved onto that chain, goes beside the refused main
+    /// branch that runs past the link's seq, and the checkpoint over the link extends it.
+    #[test]
+    fn a_link_over_a_fallback_tip_goes_beside_the_main_branch_past_it() {
+        let logged = vec![
+            checkpoint(20, 10, 7),
+            checkpoint(74, 10, 7),
+            checkpoint(100, 20, 7),
+            checkpoint(150, 100, 7),
+            checkpoint(138, 74, 7),
+            checkpoint(165, 138, 7),
+        ];
+        let kept = without_replaced(logged);
+        assert_eq!(kept.len(), 6, "no branch over the link's parent to replace");
+        let mut chain = SignedChain::new(link(10));
+        kept.iter().for_each(|checkpoint| chain.take(checkpoint).unwrap());
+        assert_eq!(chain.tip(), link(165));
     }
 
     /// A log with no link signed again keeps every checkpoint, a fallback chain beside the main one included.

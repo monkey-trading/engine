@@ -2,8 +2,10 @@
 //!
 //! A replay applies a rebuilt link once it has passed the link's seq, so it checks the link's signature, and its prefix
 //! only while it still holds the prefix there (`Replay::apply_link`). `engine replay` then reads the log's commands
-//! once more, for a log that holds a link, and holds each link to the root and the command prefix after its seq, and
-//! to its command's stamp.
+//! once more, for a log that holds a link, and holds each link to the root, the command prefix and the inputs digest
+//! after its seq, and to its command's stamp. A link's seal link and points root are not checked here: a seal signs the
+//! seal link at every seq and a fault proof strikes a checkpoint that names another, and an availability challenge
+//! holds the points root to the log.
 
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
@@ -15,11 +17,12 @@ use engine_core::eip712::B256;
 use crate::dispute::claims::LogClaims;
 use crate::log::{self, Checkpoint, LogEntry};
 
-/// Checks every rebuilt link the log at `path`, a directory or one file, holds: the root and the command prefix after
-/// the command at its seq, and that command's stamp, must be the link's. How many links it checked.
+/// Checks every rebuilt link the log at `path`, a directory or one file, holds: the root, the command prefix and the
+/// inputs digest after the command at its seq, and that command's stamp, must be the link's. Returns how many links it
+/// checked.
 /// Error cases:
 /// - the log cannot be read, or holds fewer commands than a link's seq
-/// - a link signs another root, prefix or stamp than the log's commands give there
+/// - a link signs another root, prefix, inputs digest or stamp than the log's commands give there
 pub fn check(path: &Path) -> anyhow::Result<usize> {
     let link = |entry| match entry {
         LogEntry::Link(link) => Some(link.work.checkpoint),
@@ -42,10 +45,16 @@ pub fn check(path: &Path) -> anyhow::Result<usize> {
     let mut positions: Vec<u64> = links.iter().map(|link| link.seq + 1).collect();
     positions.sort_unstable();
     positions.dedup();
-    let claims = LogClaims::new(path).command_claims(&positions)?;
-    let at: BTreeMap<u64, _> = positions.iter().map(|position| position - 1).zip(claims).collect();
+    let states = LogClaims::new(path).command_states(&positions)?;
+    let at: BTreeMap<u64, _> = positions.iter().map(|position| position - 1).zip(states).collect();
     for link in &links {
-        let claim = at[&link.seq];
+        let (claim, inputs, _) = at[&link.seq];
+        let signed = link.v3.as_ref().map(|v3| v3.inputs);
+        ensure!(
+            signed == Some(inputs),
+            "the rebuilt link at seq {} signs inputs digest {signed:?}, the log gives {inputs}",
+            link.seq
+        );
         let root: B256 = link.root.parse()?;
         ensure!(
             root == claim.root,
@@ -105,8 +114,9 @@ mod tests {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/reference/v120.jsonl")
     }
 
-    /// A copy of the reference log with a rebuilt link at seq 3 appended, signing `root`, `prefix` and `stamp`.
-    fn with_link(name: &str, root: B256, prefix: B256, stamp: u64) -> PathBuf {
+    /// A copy of the reference log with a rebuilt link at seq 3 appended, signing `root`, `prefix`, `stamp` and
+    /// `inputs`.
+    fn with_link(name: &str, root: B256, prefix: B256, stamp: u64, inputs: B256) -> PathBuf {
         let dir = crate::test_support::scratch_dir(name);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("log.jsonl");
@@ -114,7 +124,7 @@ mod tests {
         let v3 = CheckpointV3 {
             prefix,
             stamp,
-            inputs: B256::ZERO,
+            inputs,
             epoch: 1,
             assignment: Assignment::default(),
             seal_link: B256::ZERO,
@@ -138,19 +148,24 @@ mod tests {
         path
     }
 
-    /// A link at the root, prefix and stamp the log's commands give at its seq is checked; one at another root, prefix
-    /// or stamp is refused, naming the field.
+    /// A link at the root, prefix, inputs digest and stamp the log's commands give at its seq is checked; one at
+    /// another of any of them is refused, naming the field.
     #[test]
-    fn a_link_is_held_to_the_root_prefix_and_stamp_the_logs_commands_give() {
+    fn a_link_is_held_to_the_root_prefix_inputs_and_stamp_the_logs_commands_give() {
         assert_eq!(check(&reference()).unwrap(), 0, "a log with no link checks none");
-        let claim = LogClaims::new(&reference()).command_claims(&[4]).unwrap()[0];
+        let (claim, inputs, _) = LogClaims::new(&reference()).command_states(&[4]).unwrap()[0];
         let stamp = u64::try_from(stamp_at(&reference(), 3).unwrap()).unwrap();
-        assert_eq!(check(&with_link("links-true", claim.root, claim.logged, stamp)).unwrap(), 1);
-        let wrong_root = check(&with_link("links-root", B256::repeat_byte(9), claim.logged, stamp)).unwrap_err();
-        assert!(wrong_root.to_string().contains("signs root"), "{wrong_root:#}");
-        let wrong_prefix = check(&with_link("links-prefix", claim.root, B256::repeat_byte(9), stamp)).unwrap_err();
-        assert!(wrong_prefix.to_string().contains("signs prefix"), "{wrong_prefix:#}");
-        let wrong_stamp = check(&with_link("links-stamp", claim.root, claim.logged, stamp + 1)).unwrap_err();
-        assert!(wrong_stamp.to_string().contains("signs stamp"), "{wrong_stamp:#}");
+        let (root, prefix, other) = (claim.root, claim.logged, B256::repeat_byte(9));
+        assert_eq!(check(&with_link("links-true", root, prefix, stamp, inputs)).unwrap(), 1);
+        let cases = [
+            ("links-root", (other, prefix, stamp, inputs), "signs root"),
+            ("links-prefix", (root, other, stamp, inputs), "signs prefix"),
+            ("links-stamp", (root, prefix, stamp + 1, inputs), "signs stamp"),
+            ("links-inputs", (root, prefix, stamp, other), "signs inputs digest"),
+        ];
+        for (name, (root, prefix, stamp, inputs), named) in cases {
+            let wrong = check(&with_link(name, root, prefix, stamp, inputs)).unwrap_err();
+            assert!(wrong.to_string().contains(named), "{wrong:#}");
+        }
     }
 }

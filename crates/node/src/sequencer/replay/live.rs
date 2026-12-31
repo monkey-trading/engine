@@ -202,14 +202,13 @@ impl LiveReplay {
                     sealer: command.seal.as_ref().map(|seal| seal.signer),
                 });
                 let seq = command.sequenced.seq;
-                let at_link = self.rooted.link_wanted.remove(&seq);
+                let at_link = self.rooted.pass_link_boundary(seq);
                 if self.rooted.wanted.remove(&seq) | at_link {
                     self.take_root(seq);
                 }
                 // A posted link there is compared on the command's prefix and stamp too, whenever it lands.
                 if at_link {
                     self.keep_link_present(seq);
-                    self.passed_link_boundary();
                 }
             }
             LogEntry::Checkpoint(checkpoint) => {

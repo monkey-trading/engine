@@ -469,6 +469,7 @@ pub(crate) mod carried_tests;
 mod fold;
 mod gaps;
 pub(crate) use fold::Fold;
+pub(crate) use gaps::{Counters, counters_of};
 pub use gaps::{Gap, Proved};
 pub(crate) mod links;
 mod live;

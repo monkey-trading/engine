@@ -150,17 +150,17 @@ fn fields(
     }
 }
 
-/// The judgment of `stored`, a posted link at `seq` the replica took no state at, on the prefix and stamp the copy's
-/// replay to `seq` reached.
+/// The judgment of `stored`, a posted link at `seq` the replica took no state at, on the prefix, stamp and inputs
+/// digest the copy's replay to `seq` reached.
 fn replayed_fields(
     seq: u64,
     stored: &crate::checkpoints::store::StoredCheckpoint,
-    prefix: B256,
-    stamp: engine_core::types::Millis,
+    reached: &crate::watch::links::Reached,
 ) -> Fields {
     let compared = [
-        ("prefix", prefix.to_string(), B256::from(stored.prefix.0).to_string()),
-        ("stamp", stamp.to_string(), stored.stamp.to_string()),
+        ("prefix", reached.claim.logged.to_string(), B256::from(stored.prefix.0).to_string()),
+        ("inputs", reached.inputs.to_string(), B256::from(stored.inputs.0).to_string()),
+        ("stamp", reached.stamp.to_string(), stored.stamp.to_string()),
     ];
     match compared.into_iter().find(|(_, held, vault)| held != vault) {
         Some((field, held, vault)) => Fields::Differ(
@@ -233,17 +233,21 @@ impl<C: WatchChain> Watcher<'_, C> {
                 };
                 let stored = self.stored.get(posting);
                 let mut verdict = verdict;
-                let compared = matches!(verdict, Verdict::Matches).then(|| {
+                // While a replay to a link runs, the posting is still compared with the link the copy holds.
+                let replaying = self.link_roots.running(seq);
+                let compared = (matches!(verdict, Verdict::Matches) || replaying).then(|| {
                     let fields = fields(stored, follower.replica(), (seq, observed.epoch));
-                    // A link the copy replayed to is held to the prefix and stamp the replay reached there, as a
-                    // posting with no entry is; it stays unauthenticated only where the replay failed.
+                    // A link the copy replayed to is held to the prefix, stamp and inputs digest the replay reached
+                    // there, as a posting with no entry is; it stays unauthenticated only where the replay failed.
                     match (fields, self.link_roots.reached(seq), stored) {
-                        (Fields::Rebuilt, Some((prefix, stamp)), Some(stored)) => {
-                            replayed_fields(seq, stored, prefix, stamp)
-                        }
+                        (Fields::Rebuilt, Some(reached), Some(stored)) => replayed_fields(seq, stored, &reached),
                         (fields, ..) => fields,
                     }
                 });
+                // A field that differs from the link's own is a mismatch whatever root the replay reaches.
+                if replaying && matches!(compared, Some(Fields::Differ(..))) {
+                    verdict = Verdict::Matches;
+                }
                 // A link stands in the log after the commands since its seq. A copy that took the state where one may
                 // stand, and holds no entry there yet, waits to pass the operator's head before the entry is missing.
                 let compared = match compared {
