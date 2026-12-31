@@ -337,7 +337,7 @@ fn is_met(trigger: &StressTrigger, readings: &Readings) -> bool {
 /// `divergence_bps` as a share of the market's divergence bound. A market with a zero bound
 /// prices only while its venues agree, so its share is zero.
 fn divergence_share_bps(market: &MarketState, divergence_bps: i64) -> i64 {
-    let bound = market.spec.price_rules.max_divergence_bps;
+    let bound = market.spec.price_rules().max_divergence_bps;
     if bound > 0 { divergence_bps * 10_000 / bound } else { 0 }
 }
 
@@ -345,7 +345,7 @@ fn divergence_share_bps(market: &MarketState, divergence_bps: i64) -> i64 {
 /// `qty` the market's clients' net quantity (before `V103`, and for a market that has no knock-outs, `market`'s
 /// own); full when the cap is not positive.
 fn utilisation_bps(market: &MarketState, qty: Fixed, mid: Fixed, fx: Option<Fixed>, cap: Fixed) -> i64 {
-    let exposure = market.spec.quote_currency.to_usd(qty.abs().mul(mid), fx, Rounding::Up);
+    let exposure = market.spec.quote_currency().to_usd(qty.abs().mul(mid), fx, Rounding::Up);
     if cap.is_positive() { exposure.bps_of(cap) } else { i64::MAX }
 }
 

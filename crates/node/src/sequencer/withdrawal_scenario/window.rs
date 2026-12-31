@@ -27,11 +27,12 @@ const YOUNG_FOR: u64 = 120;
 /// Error cases:
 /// - any node or chain step, or an assertion, fails
 pub(super) async fn window_and_cap() -> anyhow::Result<()> {
-    let mut node =
-        Node::start_with("challenge-window", (DEV_STAMP_TOLERANCE, WINDOW, CAP_BPS, YOUNG_FOR, Address::ZERO), |_| {
-            Ok(())
-        })
-        .await?;
+    let mut node = Node::start_with(
+        "challenge-window",
+        (DEV_STAMP_TOLERANCE, WINDOW, CAP_BPS, YOUNG_FOR, Address::ZERO, crate::test_support::MAX_INTERVAL),
+        |_| Ok(()),
+    )
+    .await?;
     let trader = User::new(1)?;
     node.chain.deposit(trader.address(), 100, false).await?;
     node.client.declare(&trader).await?;

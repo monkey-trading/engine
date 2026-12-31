@@ -14,11 +14,12 @@ use engine_core::types::Millis;
 
 use crate::checkpoints::store::{checkpointAtCall, parentOfCall, payableFromCall};
 use crate::custody::BlockRef;
+use crate::dispute::chain::Refusal;
 use crate::vote::chain::{
     CLOSED, OPEN, RESOLVED, VoteChain, challengeCountCall, challengeOfCall, escrowCall, rulesOfCall, storeCall,
 };
 use crate::vote::decide::Named;
-use crate::watch::availability::account::{Failed, Reverted, Unbroadcast, broadcast, sign_call};
+use crate::watch::availability::account::{Failed, Unbroadcast, broadcast, sign_call};
 use crate::watch::availability::chain::{AvailabilityChain, BroadcastRefused};
 use crate::watch::prove::account::Account;
 use crate::watch::quotes::check::Rules;
@@ -361,7 +362,7 @@ pub(crate) async fn send_challenge(
     let what = (Kind::Challenge, checkpoint, rules);
     Ok(match send(chain, (at, sent), (account, keeper), what, vote, call).await {
         Ok(()) => Opened::Landed,
-        Err(Failed::Sent(e)) if e.is::<Reverted>() => Opened::Reverted(format!("{e:#}")),
+        Err(Failed::Sent(e)) if e.is::<Refusal>() => Opened::Reverted(format!("{e:#}")),
         Err(Failed::Sent(e)) => Opened::Sent(format!("{e:#}")),
         Err(Failed::Unsent(e)) if e.is::<Unbroadcast>() => Opened::Unbroadcast(format!("{e:#}")),
         Err(Failed::Unsent(e)) if e.is::<BroadcastRefused>() => Opened::Refused(format!("{e:#}")),
@@ -400,7 +401,7 @@ async fn send(
     };
     keeper.nonces.keep(account.address, kept).map_err(|e| Failed::Unsent(e.context("keeping the transaction")))?;
     keeper.nonces.sent_at(keeper.now_ms);
-    let outcome = broadcast(chain, &signed, LAND_WAIT).await;
+    let outcome = broadcast(chain, &signed, LAND_WAIT).await.map(|_| ());
     let noted = match &outcome {
         Ok(()) | Err(Failed::Sent(_)) => {
             *sent += 1;

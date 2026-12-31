@@ -79,7 +79,8 @@ impl Watch {
     }
 
     /// Takes challenge `id` as read at time `time`: an open one followed, a published one queued for its read-back
-    /// unless its range is kept, and the subject of either never challenged by the watcher. One that is over is read
+    /// unless its range is kept, and the subject of either never challenged by the watcher; a command request names no
+    /// range, so it is neither. One that is over is read
     /// again until `SETTLED_FOR` past its deadline, and taken again only once it reads otherwise: then an outcome of the
     /// watcher's own it showed goes with its follow-up, and if it was the latest, the stop it set goes too and is taken
     /// again from the chain, as after a start; and a read-back queued for it is dropped. One of the watcher's own that is open becomes its own again.
@@ -118,6 +119,12 @@ impl Watch {
             }
         }
         self.let_go(id);
+        // A replay dispute's request for one command challenges no range and publishes none: it is read again as any
+        // challenge is, so a reorganisation that puts a range challenge at its id is seen, and taken no further.
+        if challenge.command {
+            self.challenged.remove(&id);
+            return;
+        }
         match challenge.status {
             OPEN => {
                 self.challenged.insert(id, subject);

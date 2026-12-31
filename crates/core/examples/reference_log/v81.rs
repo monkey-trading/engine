@@ -30,7 +30,7 @@ const CLIENT_SEED: u8 = 0x81;
 /// Takes the grid up by vote, then the close-outs, the check after a command's fills and the votes above.
 pub(crate) fn session(h: &mut Harness) {
     let grid = crypto(100, 20);
-    let named = AdminCommand::SetParams(ProtocolParams { portfolio_grid: grid.clone(), ..baseline(h) });
+    let named = AdminCommand::SetParams(ProtocolParams { portfolio_grid: grid.clone().into(), ..baseline(h) });
     let activation = AdminCommand::ActivateProtocol { version: ProtocolVersion::V81 };
     scheduled(h, 230, &named);
     scheduled(h, 231, &activation);
@@ -74,8 +74,8 @@ pub(crate) fn session(h: &mut Harness) {
         ..h.engine.baseline_spec(id).expect("listed")
     };
     let relisting = AdminCommand::RelistMarkets { specs: vec![relisted(h, BTC), relisted(h, ETH)] };
-    let raised = AdminCommand::SetParams(ProtocolParams { portfolio_grid: crypto(100, 60), ..baseline(h) });
-    let lowered = AdminCommand::SetParams(ProtocolParams { portfolio_grid: crypto(100, 10), ..baseline(h) });
+    let raised = AdminCommand::SetParams(ProtocolParams { portfolio_grid: crypto(100, 60).into(), ..baseline(h) });
+    let lowered = AdminCommand::SetParams(ProtocolParams { portfolio_grid: crypto(100, 10).into(), ..baseline(h) });
     scheduled(h, 232, &relisting);
     scheduled(h, 233, &lowered);
     h.advance(NOTICE_MS);
@@ -87,7 +87,7 @@ pub(crate) fn session(h: &mut Harness) {
     applied(h, 234, raised);
 
     // The fast path raises the floor share at once.
-    let restricted = AdminCommand::SetParams(ProtocolParams { portfolio_grid: crypto(500, 60), ..baseline(h) });
+    let restricted = AdminCommand::SetParams(ProtocolParams { portfolio_grid: crypto(500, 60).into(), ..baseline(h) });
     let events = pass(h, 235, true, Some(restricted));
     assert!(events.iter().any(|e| matches!(e, Event::RestrictionApplied { proposal: 235, .. })), "{events:?}");
     let in_force = h.engine.params().expect("set").portfolio_grid.groups[0].floor_share_bps;

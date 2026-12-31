@@ -23,6 +23,8 @@ This runbook has these sections:
 - [Deploy the bond escrow](#deploy-the-bond-escrow)
 - [Deploy the holds and availability challenges](#deploy-the-holds-and-availability-challenges)
 - [Deploy the price vote](#deploy-the-price-vote)
+- [Deploy the replay dispute game](#deploy-the-replay-dispute-game)
+- [Name the replay dispute game](#name-the-replay-dispute-game)
 - [Move the registry to the first release](#move-the-registry-to-the-first-release)
 - [First deployment](#first-deployment)
 - [Upgrade to a new release](#upgrade-to-a-new-release)
@@ -454,11 +456,13 @@ touches a live system, but a tag and a published release need the owner's approv
    gh workflow run release.yaml -f commit=<sha>
    ```
 
-   The dry run builds the image, the browser verifier and the replay dispute's guest twice each,
-   compares the builds, and writes the configurations and `release.toml`. It publishes nothing. The
-   run passes when it succeeds and reports no warning. A warning names what would reject the tag,
-   such as a marker left in a configuration. The run's summary shows the manifest and the release
-   notes, and its `release` artifact holds the files.
+   The dry run builds the image, the browser verifier, the replay dispute's guest and the protocol
+   papers twice each, compares the builds, and writes the configurations and `release.toml`. It
+   publishes nothing.
+
+   The run passes when it succeeds and reports no warning. A warning names what would reject the
+   tag, such as a marker left in a configuration. The run's summary shows the manifest and the
+   release notes, and its `release` artifact holds the files.
 
 4. **Tag the commit.** The owner must approve the tag and its version, `v<MAJOR>.<MINOR>.<PATCH>`,
    starting at `v0.1.0`:
@@ -756,8 +760,8 @@ prepared again before the registry records it.
    8. the exit's timings. They are the tuple of the `[vault]` values `exit_period`, `claim_window`
       and `stale_after`, written `(1209600,2592000,86400)` for `forge create`;
    9. the checkpoint store's terms. They are the tuple of the `[vault]` values `stamp_tolerance`,
-      `challenge_window`, `young_cap_bps` and `young_for`, and the planned address of the vault's
-      holds, written `(900,3600,1000,86400,$HOLDS)` for `forge create`;
+      `challenge_window`, `young_cap_bps` and `young_for`, the planned address of the vault's holds,
+      and `max_interval`, written `(900,3600,1000,86400,$HOLDS,1048576)` for `forge create`;
    10. as the last argument, the vault's dispute contracts. The list holds the planned fault proof,
        input proof and availability contract, written `"[$FAULT_PROOF,$INPUT_PROOF,$AVAILABILITY]"`.
 
@@ -807,6 +811,9 @@ prepared again before the registry records it.
      USDC per rolling 24 hours, 1,000 at launch. Each payment counts for 24 to 25 hours.
    - **The exit** takes the latest settled checkpoint. Its period counts from the posting of the
      latest checkpoint whose window has passed.
+   - **The interval cap.** The store rejects a checkpoint that covers more than `max_interval`
+     instructions after its parent, 1,048,576 at launch. A replay dispute therefore narrows a
+     checkpoint's instructions to one in at most five rounds of 16.
 
    The constructor reverts in these cases:
 
@@ -824,7 +831,8 @@ prepared again before the registry records it.
    - `InvalidChallengeTerms`, when the window is under 1 second or over 43,200 (12 hours), or
      when the share is 0 or over 10,000;
    - `InvalidChallengeTerms` too, when `young_for` is not longer than the window, or is over 604,800
-     (7 days).
+     (7 days);
+   - `InvalidMaxInterval`, when the interval cap is 0 or over 1,048,576.
 
    A new vault starts empty. No balance, accepted root or used nonce carries over from another
    vault. The trading server reads the new vault's signer epoch, the vault's numbered period under
@@ -1110,24 +1118,39 @@ Run the commands from `contracts/` in a checkout of the release's commit.
    Set `VOTE` to the address that the command prints, which must be the planned one.
    `cast call $VOTE 'schedule()(address)' --rpc-url $RPC` prints `$SCHEDULE`.
 
-6. **Deploy the fault proof** on Arbitrum, naming the vault.
+6. **Deploy the fault proof** on Arbitrum, naming the vault and the `[bond_burn]` share.
+
+   The share is the part of a slashed self-bond that the fault proof burns. A proven fault pays the
+   prover only the rest. The share is 5,000 basis points, which is half. Nothing changes the share
+   once the contract is deployed.
 
    **Changes the live system.** The owner must approve the deployment.
 
    ```shell
-   forge create src/FaultProof.sol:FaultProof --rpc-url $RPC --account <deployer> --broadcast --constructor-args $VAULT
+   forge create src/FaultProof.sol:FaultProof --rpc-url $RPC --account <deployer> --broadcast \
+     --constructor-args $VAULT 5000
    ```
 
-   The address that the command prints must be the planned `FAULT_PROOF`, which the vault named as a
-   dispute contract when it deployed. Check that the vault answers for it:
+   The constructor reverts with `InvalidBondBurn` for a share of 0 or of 10,000 basis points or
+   more. The address that the command prints must be the planned `FAULT_PROOF`, which the vault
+   named as a dispute contract when it deployed. Check that the vault answers for the fault proof,
+   and that the fault proof burns the share:
 
    ```shell
    cast call $VAULT 'isDisputeContract(address)(bool)' $FAULT_PROOF --rpc-url $RPC
+   cast call $FAULT_PROOF 'bondBurnBps()(uint16)' --rpc-url $RPC
    ```
 
-   The command prints `true`. **If the fault proof is at another address, the vault does not name
-   it. Deploy the vault, and every contract that names the vault, again.** The vault's list is fixed
-   at deployment. A dispute contract can be added to it only through the timelock, as follows.
+   The commands print `true` and `5000`. **If the fault proof is at another address, the vault does
+   not name it. Deploy the vault, and every contract that names the vault, again.**
+
+   The vault's list is fixed at deployment. A dispute contract can be added to it only through the
+   timelock.
+
+   **If the fault proof prints another share, deploy the vault, and every contract that names the
+   vault, again as well.** The share is fixed for the fault proof's life. The timelock could add a
+   new fault proof to the vault's list, but the one with the wrong share would stay a dispute
+   contract permanently.
 
    To name another dispute contract later, the timelock calls `addDisputeContract(address)` on the
    vault's checkpoint store. The address must have code, and nothing removes a dispute contract once
@@ -1163,7 +1186,8 @@ Run the commands from `contracts/` in a checkout of the release's commit.
    cast call $VAULT 'isDisputeContract(address)(bool)' $NEW_DISPUTE --rpc-url $RPC
    ```
 
-7. **Deploy the input proof** on Arbitrum, naming the vault and the `[input_proof]` allowed lag.
+7. **Deploy the input proof** on Arbitrum, naming the vault, the `[input_proof]` allowed lag and the
+   `[bond_burn]` share.
 
    The input proof strikes a checkpoint whose counts of the chain events that the trading server
    mirrors disagree with the contracts that emitted them. It also strikes a checkpoint that leaves
@@ -1171,25 +1195,31 @@ Run the commands from `contracts/` in a checkout of the release's commit.
    allowed lag is 43,200 seconds, which is 12 hours, and the owner has still to confirm it. Nothing
    changes the lag once the contract is deployed.
 
+   The input proof burns the same share of a slashed self-bond as the fault proof.
+
    **Changes the live system.** The owner must approve the deployment.
 
    ```shell
-   forge create src/InputProof.sol:InputProof --rpc-url $RPC --account <deployer> --broadcast --constructor-args $VAULT 43200
+   forge create src/InputProof.sol:InputProof --rpc-url $RPC --account <deployer> --broadcast \
+     --constructor-args $VAULT 43200 5000
    ```
 
    The constructor reverts with `InvalidAllowedLag` for a lag under 3,600 seconds, an hour, or over
-   604,800 seconds, 7 days. The address that the command prints must be the planned `INPUT_PROOF`,
+   604,800 seconds, 7 days. It reverts with `InvalidBondBurn` for a share of 0 or of 10,000 basis
+   points or more. The address that the command prints must be the planned `INPUT_PROOF`,
    which the vault named as a dispute contract when it deployed. Check it:
 
    ```shell
    cast call $VAULT 'isDisputeContract(address)(bool)' $INPUT_PROOF --rpc-url $RPC
    cast call $INPUT_PROOF 'vault()(address)' --rpc-url $RPC
    cast call $INPUT_PROOF 'allowedLag()(uint64)' --rpc-url $RPC
+   cast call $INPUT_PROOF 'bondBurnBps()(uint16)' --rpc-url $RPC
    ```
 
-   The commands print `true`, `$VAULT` and `43200`. **If the input proof is at another address, the
-   vault does not name it, and its proofs strike nothing.** Act as step 6 says for a fault proof at
-   another address.
+   The commands print `true`, `$VAULT`, `43200` and `5000`. **If the input proof is at another
+   address, the vault does not name it, and its proofs strike nothing.** Act as step 6 says for a
+   fault proof at another address. **If the input proof prints another share, act as step 6 says for a
+   fault proof with another share.**
 
    The trading server reads the allowed lag from the contract that `checkpoints.input_proof` names,
    at each start. It does not start on an input proof over another vault. Once running, it holds
@@ -1371,16 +1401,19 @@ cast call $HOLDS 'store()(address)' --rpc-url $RPC
 ```
 
 The commands print `$HOLDS` and `$STORE`. Once the bond escrow is deployed, deploy the availability
-contract. Its arguments are, in order: `$VAULT`; `$BOND_ESCROW`; and the `[availability]` values
-`deadline`, in seconds, and `gas_rate`, in USDC base units per byte.
+contract. Its arguments are, in order: `$VAULT`; `$BOND_ESCROW`; the `[availability]` values
+`deadline`, in seconds, and `gas_rate`, in USDC base units per byte; and the `[bond_burn]` share, in
+basis points. The replay dispute game burns this contract's share too.
 
 ```shell
-forge create src/Availability.sol:Availability --rpc-url $RPC --account <deployer> --broadcast --constructor-args $VAULT $BOND_ESCROW 7200 64
+forge create src/Availability.sol:Availability --rpc-url $RPC --account <deployer> --broadcast \
+  --constructor-args $VAULT $BOND_ESCROW 7200 64 5000
 ```
 
 The constructor reverts in these cases:
 
 - `InvalidDeadline`, for a deadline under 60 seconds or over 604,800 (7 days);
+- `InvalidBondBurn`, for a share of 0 or of 10,000 basis points or more;
 - `WrongVault`, when the escrow names another vault or another token;
 - `NoHolds`, when the vault's store names no holds.
 
@@ -1393,12 +1426,18 @@ cast call $AVAILABILITY 'holds()(address)' --rpc-url $RPC
 cast call $AVAILABILITY 'escrow()(address)' --rpc-url $RPC
 cast call $AVAILABILITY 'deadline()(uint64)' --rpc-url $RPC
 cast call $AVAILABILITY 'gasRate()(uint256)' --rpc-url $RPC
+cast call $AVAILABILITY 'bondBurnBps()(uint16)' --rpc-url $RPC
 ```
 
-The commands print `true`, `$HOLDS`, `$BOND_ESCROW`, and the deadline and gas rate of
+The commands print `true`, `$HOLDS`, `$BOND_ESCROW`, and the deadline, gas rate and share of
 [production-deployment.toml](production-deployment.toml). **If either contract is at another
-address, deploy the launch vault again:** the vault's terms and its list of dispute contracts are
+address, deploy the launch vault again.** The vault's terms and its list of dispute contracts are
 fixed at deployment.
+
+**If the availability contract prints another share, deploy the launch vault, and every contract
+that names it, again as well.** The share is fixed for the contract's life, and nothing removes a
+dispute contract once the vault names it. Each replay dispute game copies the availability
+contract's share when it deploys. A wrong share here therefore also becomes the game's share.
 
 The launch trading server answers challenges from a relayer of its own, `availability.relayer`,
 which the checkpoint endpoint funds apart from the checkpoint and log-head relayers. Fund it before
@@ -1426,12 +1465,15 @@ planned before the vault deploys, and the contract must deploy at it. Its argume
 3. the terms, `(commit,reveal,quorum_bps,slash_bps)`;
 4. the bounds of the rule, `(min_window,max_window,max_tolerance_bps)`;
 5. the first rule, `(window,[tolerance_bps])`, with the tolerances in the engine's asset class
-   order.
+   order;
+6. the `[bond_burn]` share, in basis points.
 
 Run the command from `contracts/` in a checkout of the release's commit:
 
 ```shell
-forge create src/PriceVote.sol:PriceVote --rpc-url $RPC --account <deployer> --broadcast --constructor-args $VAULT $BOND_ESCROW "(43200,43200,2000,1000)" "(1,300,500)" "(30,[5,10,10,10,10,10,10,15])"
+forge create src/PriceVote.sol:PriceVote --rpc-url $RPC --account <deployer> --broadcast \
+  --constructor-args $VAULT $BOND_ESCROW "(43200,43200,2000,1000)" "(1,300,500)" \
+  "(30,[5,10,10,10,10,10,10,15])" 5000
 ```
 
 The constructor reverts in these cases:
@@ -1440,6 +1482,7 @@ The constructor reverts in these cases:
   (7 days);
 - `InvalidQuorum`, for a quorum of 0 or over 10,000 basis points;
 - `InvalidSlash`, for a slash under 100 or over 5,000 basis points;
+- `InvalidBondBurn`, for a share of 0 or of 10,000 basis points or more;
 - `InvalidWindowBounds`, `InvalidToleranceBound`, `InvalidWindow` or `InvalidTolerance`, for a rule
   or bounds outside the contract's limits;
 - `WrongVault`, when the escrow names another vault or another token;
@@ -1453,16 +1496,290 @@ cast call $VAULT 'isDisputeContract(address)(bool)' $PRICE_VOTE --rpc-url $RPC
 cast call $PRICE_VOTE 'escrow()(address)' --rpc-url $RPC
 cast call $PRICE_VOTE 'terms()((uint64,uint64,uint16,uint16))' --rpc-url $RPC
 cast call $PRICE_VOTE 'rulesOf(uint256)((uint32,uint16[8]))' 1 --rpc-url $RPC
+cast call $PRICE_VOTE 'bondBurnBps()(uint16)' --rpc-url $RPC
 ```
 
-The commands print `true`, `$BOND_ESCROW`, and the terms and first rule of
+The commands print `true`, `$BOND_ESCROW`, and the terms, first rule and share of
 [production-deployment.toml](production-deployment.toml). **If the contract is at another address,
 deploy the launch vault again.** The vault's dispute contracts are set when it deploys. Only the
 timelock can add one later, after its delay.
 
+**If the contract prints another share, deploy the launch vault, and every contract that names it,
+again as well.** The share is fixed for the contract's life, and nothing removes a dispute contract
+once the vault names it.
+
 Voters run `engine vote` beside `engine watch`, as [Run a watcher](watcher.md) describes. The
 launch trading server needs no relayer for the vote. It only raises `price_challenged` while a
 challenge holds its checkpoint.
+
+## Deploy the replay dispute game
+
+Use this procedure for the launch vault only, in step 3 of
+[Move to a new vault](vault-move.md#3-deploy-the-launch-contracts), after the price vote.
+
+The replay dispute game settles a challenge of a checkpoint whose state root the published
+instructions do not produce. The challenger and each defender narrow the instructions down to one
+step of one instruction. A zero-knowledge proof of that step then decides the game.
+
+Two contracts make up the game. `ReplayDispute` takes the challenges and the moves, and
+`ReplayDisputeExtension` runs its rarer calls. `ReplayDispute` deploys two more contracts itself.
+`ReplayInit` computes where a disputed instruction's steps start, and `ReplayProofs` opens and
+decides the verification sessions of the proofs.
+
+**The game is deployed unnamed.** The vault does not name it among its dispute contracts, so the
+game can take no bond, hold no checkpoint and strike nothing.
+[Name the replay dispute game](#name-the-replay-dispute-game) names it once a proof can decide its
+games.
+
+**Changes the live system.** The owner must approve each deployment. The proposed constructor
+values are in `[replay_dispute]` of [production-deployment.toml](production-deployment.toml).
+
+Neither contract has an owner. These are fixed at deployment:
+
+- the vault, the bond escrow and the availability contract;
+- the state root of an empty engine, from which a log's first checkpoint is disputed;
+- the time for each move, the window for a proof and the time for a verification session;
+- the most that a side's list of a step's reads may weigh.
+
+Only the vault's timelock can change the game. It names the verifier of the proofs, and the record
+of each release's guest program, whose proof decides a game's last step. It may also raise the
+horizon, which is the number of rounds of 16 in which a game narrows one instruction's steps.
+
+Each challenge and each open defence posts the replay bond that the bond escrow currently sets. The
+bond is 25,000 USDC at launch, and at most 200,000 USDC. The reserved defence posts no bond.
+
+Run the commands from `contracts/` in a checkout of the release's commit. `<deployer>` is the
+keystore name of the account that deploys the launch contracts.
+
+Deploy the extension first. Its arguments are, in order:
+
+1. `$VAULT`, `$BOND_ESCROW` and `$AVAILABILITY`;
+2. `genesis_root`, the state root of an empty engine;
+3. `move_time`, `proof_window` and `session_time`, in seconds, as one list;
+4. `max_list_weight`.
+
+```shell
+forge create src/ReplayDisputeExtension.sol:ReplayDisputeExtension --rpc-url $RPC --account <deployer> --broadcast --constructor-args $VAULT $BOND_ESCROW $AVAILABILITY 0x3015cc2d99d74b48829b4113878a737afc27da09f8f68c134672bd184b3ae31a "[1800,21600,3600]" 150
+```
+
+Set `REPLAY_EXTENSION` to the address that the command prints. Then deploy the game. It takes the
+extension's arguments, with `$REPLAY_EXTENSION` after `$AVAILABILITY`, and `horizon_levels` last:
+
+```shell
+forge create src/ReplayDispute.sol:ReplayDispute --rpc-url $RPC --account <deployer> --broadcast --constructor-args $VAULT $BOND_ESCROW $AVAILABILITY $REPLAY_EXTENSION 0x3015cc2d99d74b48829b4113878a737afc27da09f8f68c134672bd184b3ae31a "[1800,21600,3600]" 150 8
+```
+
+Either constructor reverts in these cases:
+
+- `InvalidTerms`, for a move time or a session time under 60 seconds or over 86,400 (1 day);
+- `InvalidTerms` too, for a proof window under 60 seconds or over 604,800 (7 days), or a list
+  weight of 0;
+- `WrongVault`, when the escrow or the availability contract names another vault, or the escrow
+  names another token;
+- `WrongVault` too, when the vault's checkpoint store names no holds.
+
+The game's constructor also reverts in these cases:
+
+- `InvalidHorizon`, for a horizon of 0 or over 15;
+- `WrongExtension`, for an extension deployed with other arguments than the game's.
+
+Set `REPLAY_DISPUTE` to the address that the command prints, and check it:
+
+```shell
+cast call $REPLAY_DISPUTE 'extension()(address)' --rpc-url $RPC
+cast call $REPLAY_DISPUTE 'escrow()(address)' --rpc-url $RPC
+cast call $REPLAY_DISPUTE 'availability()(address)' --rpc-url $RPC
+cast call $REPLAY_DISPUTE 'genesisRoot()(bytes32)' --rpc-url $RPC
+cast call $REPLAY_DISPUTE 'moveTime()(uint64)' --rpc-url $RPC
+cast call $REPLAY_DISPUTE 'proofWindow()(uint64)' --rpc-url $RPC
+cast call $REPLAY_DISPUTE 'sessionTime()(uint64)' --rpc-url $RPC
+cast call $REPLAY_DISPUTE 'maxListWeight()(uint64)' --rpc-url $RPC
+cast call $REPLAY_DISPUTE 'horizonLevels()(uint8)' --rpc-url $RPC
+cast call $REPLAY_DISPUTE 'bondBurnBps()(uint16)' --rpc-url $RPC
+cast call $VAULT 'isDisputeContract(address)(bool)' $REPLAY_DISPUTE --rpc-url $RPC
+```
+
+The commands print `$REPLAY_EXTENSION`, `$BOND_ESCROW` and `$AVAILABILITY`. They then print the
+genesis root, the three times, the list weight, the horizon and the share of
+[production-deployment.toml](production-deployment.toml), then `false`.
+
+**If the game prints another availability contract than `$AVAILABILITY`, deploy the extension and
+the game again over `$AVAILABILITY`.** The game copies its share from the availability contract that
+it names, so a game deployed again over `$AVAILABILITY` prints that contract's share.
+
+**If the game prints `$AVAILABILITY` and another share, act as
+[Deploy the holds and availability challenges](#deploy-the-holds-and-availability-challenges) says
+for an availability contract with another share.** A game deployed again would copy the same share.
+
+**If anything else differs, deploy the extension and the game again.** Nothing refers to either
+until the timelock names the game.
+
+## Name the replay dispute game
+
+Use this procedure once, when all of these hold:
+
+- the record of each release's guest program is deployed, and holds the guest program of the
+  release that the vault names. That record is the registry's, once the registry deploys one;
+- the step verifier, the contract that verifies the zero-knowledge proof of a step, is deployed;
+- a prover of the release's guest program runs for the trading server's defences and for the
+  watchers. The trading server and the watcher do not prove a step themselves.
+
+Until then, leave the game unnamed. A game named before all three hold would take challenges that
+no proof can decide. Each challenge would hold payments against its checkpoint, and every later one,
+until it ended inconclusive.
+
+Set `PROGRAMS` to the record's address and `STEP_VERIFIER` to the step verifier's, and check the
+first two conditions:
+
+```shell
+cast call $PROGRAMS 'programOf(bytes32)(bytes32)' $(cast call $VAULT 'currentRelease()(bytes32)' --rpc-url $RPC) --rpc-url $RPC
+cast code $STEP_VERIFIER --rpc-url $RPC
+```
+
+The first command prints a program hash that is not zero. The second prints the verifier's code,
+not `0x`. Check both addresses against their deployments too, because the game accepts any address
+as its verifier and as its record.
+
+Start the defenders before the timelock names the game. Once the vault names it, anyone can
+challenge a checkpoint. A challenge that no defence answers within one move's time strikes the
+checkpoint, and takes the self-bond of the member that the checkpoint names. Until then, the
+trading server and the watcher read the game's terms and find no challenge.
+
+1. Add `[replay_dispute]` to the trading server's configuration, so that it defends its own
+   checkpoints. A changed configuration is a new release, so ship it as
+   [Upgrade to a new release](#upgrade-to-a-new-release) describes.
+
+   ```toml
+   [replay_dispute]
+   contract = "0x..."         # $REPLAY_DISPUTE
+   relayer = "0x..."          # the defending relayer that the checkpoint endpoint funds
+   poll_interval = "5s"       # how often the trading server reads the game; 5 s when left out
+   ```
+
+   The trading server reads the game every `poll_interval`. While it holds the turn, for each
+   challenge of a checkpoint that its key signed, it opens the challenge's reserved defence, the one
+   slot that the checkpoint's signing key authorises. Its current key also authorises the slot for
+   a checkpoint of an epoch that has ended, as after a promotion. Its key signs only the digest that
+   its configuration gives for the game, the challenge and the relayer.
+
+   Only the relayer can move the defence. The trading server therefore plays it from its own log for
+   as long as its process runs, also after it hands the turn to the next member. When another
+   member's relayer holds the reserved defence, the trading server leaves it to that member. When a
+   challenger asks for an instruction that the defence opened with, the trading server's
+   `[availability]` section publishes it.
+
+   The trading server stops if the game asks for instructions on another Availability contract than
+   the one `[availability] contract` names.
+
+   - **Times.** A defence and its first move must both land within one move's time of the
+     challenge, 30 minutes at launch. Each later move has 30 minutes from the move before it, and a
+     side that misses its move loses its game.
+   - **The relayer.** The reserved defence posts no bond. The relayer pays each defence's gas,
+     through the checkpoint endpoint, so fund it with ether alone, however many challenges of its
+     checkpoints come at once.
+   - **Other senders.** The relayer must differ from the checkpoint, log-head, seed relay and
+     availability relayers, and from the liveness caller. A configuration that reuses one of them
+     does not load, nor does one without `[checkpoints]`, `[log_heads]` and `[availability]`.
+   - **Failures.** The trading server pages `replay_defence_failed` when it cannot open the reserved
+     defence. It pages `replay_move_failed` when a move fails: the chain refuses it twice in a row,
+     it cannot be computed for a quarter of a move's time, or its time passes. It pages
+     `replay_defence_lost` once for each game that ends against its defence. A start also pages it
+     for a game that ended while the trading server was down, within a week of its challenge.
+   - **Payment.** A reserved defence that wins is paid the challenger's forfeited bond, less the
+     escrow's inconclusive share, which goes to the vault as house capital. It posted no bond, so
+     the game owes it nothing back. The bond escrow credits the payment to the relayer, and anyone
+     pays it out with `claim(<relayer>)` on the bond escrow.
+
+   The trading server raises `replay_challenged` for each open challenge of its checkpoints while
+   it holds the turn.
+
+2. Add `[dispute]` to the configuration of the operator's watcher, `engine watch`, so that it
+   challenges a false checkpoint itself. [Replay disputes](watcher.md#replay-disputes) says what the
+   watcher does with it.
+
+   ```toml
+   [dispute]
+   contract = "0x..."                             # $REPLAY_DISPUTE
+   key_file = "/etc/engine-watch/dispute.key"     # the account's private key in hex
+   defend = false                                 # true also defends checkpoints that the copy reaches
+   ```
+
+   The watcher challenges each checkpoint that `watch_root_mismatch` names, inside the checkpoint's
+   challenge window, once its copy reaches the checkpoint's parent. Its challenge names the state
+   root and the command prefix that its copy reaches at that sequence number. It then raises
+   `watch_replay_challenged`, and plays the game from its copy.
+
+   - **`defend`.** With `defend = true`, the watcher also defends each challenge of a checkpoint
+     whose root and command prefix its copy reaches. It takes one of the three open slots, while at
+     least half of the first move's time is left. It publishes the instruction that its defence
+     opened with when the challenger asks for it.
+   - **The no-proof cost.** A defence whose game ends with no proof forfeits a fifth of its bond, as
+     the challenger does. While no prover runs, that happens to every game a challenger takes to the
+     proof.
+   - **The account.** Each challenge and each defence posts the replay bond from the account, at
+     most 200,000 USDC. A request for a game's instruction deposits the availability bond from it
+     too, at most 40,000 USDC. Fund it with ether for gas, and with 240,000 USDC for each game that
+     it may play at once.
+   - **Other senders.** Two senders at one account take each other's nonces. Use an account apart
+     from the `[prove]` and `[availability.challenger]` accounts: the watcher refuses to start when
+     two of its sections name one account. Use one apart from the staker's account that
+     `engine vote` sends from too: the voter refuses to start when its account is one that the
+     watcher sends from. Keep the key file readable by the watcher alone.
+   - **Payment.** The bond escrow and the game each credit what they pay the account. Anyone pays a
+     credit out with `claim(<account>)` on the contract that holds it.
+
+3. Check that the trading server and the watcher run with their sections, and that their accounts
+   hold their funds:
+
+   ```shell
+   USDC=$(cast call $VAULT 'usdc()(address)' --rpc-url $RPC)
+   cast balance <relayer> --rpc-url $RPC
+   cast balance <account> --rpc-url $RPC
+   cast call $USDC 'balanceOf(address)(uint256)' <account> --rpc-url $RPC
+   ```
+
+   `<relayer>` is the trading server's `[replay_dispute]` relayer and `<account>` the address of the
+   watcher's `[dispute]` key. Each prints ether for gas, and the account at least the USDC that its
+   step names.
+   The trading server's log shows no `reading the replay dispute game's terms` warning. **If either
+   is not running or not funded, do not run the batch.**
+
+4. Through the timelock, run one batch with three calls. The first names the game among the vault's
+   dispute contracts. The other two name the step verifier and the record on the game's proofs
+   contract. Follow
+   [Calling several contracts in one timelock batch](reference.md#calling-several-contracts-in-one-timelock-batch)
+   with these values:
+
+   ```shell
+   STORE=$(cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC)
+   PROOFS=$(cast call $REPLAY_DISPUTE 'proofs()(address)' --rpc-url $RPC)
+   TARGETS="[$STORE,$PROOFS,$PROOFS]"
+   VALUES="[0,0,0]"
+   PAYLOADS="[$(cast calldata 'addDisputeContract(address)' $REPLAY_DISPUTE),$(cast calldata 'setVerifier(address)' $STEP_VERIFIER),$(cast calldata 'setPrograms(address)' $PROGRAMS)]"
+   ```
+
+   **Changes the live system.** The owner must approve this batch, and the multisig signs the
+   schedule and the execute. The batch reverts in these cases:
+
+   - `NotGovernance`, for a call that the timelock does not make;
+   - `NoCode`, for a game address with no code;
+   - `AlreadyDisputeContract`, once the vault names the game.
+
+   Once it executes, these commands print `true`, `$STEP_VERIFIER` and `$PROGRAMS`:
+
+   ```shell
+   cast call $VAULT 'isDisputeContract(address)(bool)' $REPLAY_DISPUTE --rpc-url $RPC
+   cast call $PROOFS 'verifier()(address)' --rpc-url $RPC
+   cast call $PROOFS 'programs()(address)' --rpc-url $RPC
+   ```
+
+   From then on, anyone can challenge a checkpoint inside its challenge window. The challenge holds
+   the checkpoint, and every later one, until it resolves. If the challenger wins every game, the
+   game strikes the checkpoint's signer epoch, and the member that the checkpoint names loses its
+   self-bond.
+
+**How to tell it is resolved.** The vault names the game, and the game's proofs contract names the
+step verifier and the record. The trading server and the watcher run with their sections.
 
 ## Move the registry to the first release
 

@@ -4,7 +4,8 @@
 #      restarts onto the latest version, whose activation builds the custody indexes over them one receipt a unit;
 #      a credit, a reversal and a replacement each read only their own receipts, by the read tracker's record; a
 #      frontier advance and a reorganisation apply; `engine replay --micro-steps` replays every command, the
-#      activation's units among them, to its events, digest and roots; a restart and a whole replay reach the same root;
+#      activation's units among them, to its events, digest and roots; `engine replay --micro-steps --witness` proves
+#      every unit after the activation from its witness; a restart and a whole replay reach the same root;
 #   2. on Anvil, a node whose config names the operator's ML-DSA-65 key, held at V118, takes the house's and a
 #      trader's deposits, restarts onto the latest version, whose activation builds the indexes over them, and takes a
 #      trade; its API's exit proof, whose exit terms the committed indexes give, verifies against the vault's

@@ -121,3 +121,22 @@ fn a_post_owed_a_slot_defers_the_next_checkpoint_instead_of_failing_the_post() {
     node.seq.settle().expect("the first post finds its slot");
     assert!(node.queued.try_recv().is_ok());
 }
+
+#[test]
+fn interval_checkpoints_whose_batch_syncs_with_the_queue_full_wait_in_the_gate_in_order() {
+    const CAP: u64 = 5;
+    let mut node = Gated::new("publish-interval", 2);
+    let gate = node.seq.gate.as_mut().unwrap();
+    gate.max_interval = Some(CAP);
+    let parent = gate.parent.seq;
+    for _ in 0..3 * CAP {
+        node.seq.sequence(Command::Tick).unwrap().unwrap();
+    }
+    node.submit();
+    node.permits.send(Verdict::Pass).unwrap();
+    node.seq.settle().expect("a full queue fails no post");
+    let posted: Vec<u64> = std::iter::from_fn(|| node.queued.try_recv().ok()).map(|work| work.checkpoint.seq).collect();
+    assert_eq!(posted, [parent + CAP, parent + 2 * CAP], "the queue's two slots, oldest first");
+    let waiting: Vec<u64> = node.seq.gate.as_ref().unwrap().unqueued.iter().map(|work| work.checkpoint.seq).collect();
+    assert_eq!(waiting, [parent + 3 * CAP], "the link it had no room for");
+}

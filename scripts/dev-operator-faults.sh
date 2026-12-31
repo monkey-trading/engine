@@ -18,13 +18,15 @@
 # Then the strike scenario, on a vault with an hour's challenge window: a withdrawal is paid before any
 # turn runs, a liveness promotion makes a member's standby key epoch 2's signer and the node runs under
 # it, and a thief holding that key posts a checkpoint at a seq the node's log seals otherwise. A
-# withdrawal against it is refused inside its window; an ECDSA-only proof strikes epoch 2, refusing its
-# checkpoints, moving the vault's latest back, retiring the signer, pausing payments and promoting the
-# next member in epoch 3, and pays nothing, and the node refuses client requests; a hybrid proof slashes
-# the epoch's member's whole self-bond into the epoch's reward for its committed prover while a copier in
-# the next block claims nothing; the node resumes under epoch 3's key through its takeover cut's recorded
-# rollback; the paid withdrawal is not paid again; and once epoch 3's first checkpoint passes its window
-# the pause lifts and the reward pays the prover.
+# withdrawal against it is rejected inside its window. An ECDSA-only proof strikes epoch 2 and pays
+# nothing. The strike rejects the epoch's checkpoints and moves the vault's latest checkpoint back. It
+# retires the signer, pauses payments and promotes the next member in epoch 3. The node then rejects
+# client requests. A hybrid proof slashes the epoch's member's whole self-bond. The fault proof burns half
+# of the self-bond and keeps the rest as the epoch's reward for its committed prover. A copier in the
+# next block claims nothing. The node
+# resumes under epoch 3's key through its takeover cut's recorded rollback, and the paid withdrawal is
+# not paid again. Once epoch 3's first checkpoint passes its window, the pause lifts and the reward
+# pays the prover.
 # Needs Anvil, Forge, Cargo, and installed Soldeer dependencies. No external RPC or keys are used.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"

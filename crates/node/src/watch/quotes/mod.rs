@@ -202,10 +202,10 @@ impl<C: crate::watch::chain::WatchChain + VoteChain> crate::watch::Watcher<'_, C
     /// - the price vote judges another checkpoint store's checkpoints than the vault's
     pub(crate) async fn quotes(&mut self) -> anyhow::Result<()> {
         let Part { watch, judged } = &mut self.quotes;
-        let (Some(watch), Some(judged), Some(observed)) = (watch.as_mut(), judged.as_mut(), self.observed) else {
+        let (Some(watch), Some(judged), Some((at, time, _))) = (watch.as_mut(), judged.as_mut(), self.observed) else {
             return Ok(());
         };
-        watch.step(&self.chain, observed, judged).await?;
+        watch.step(&self.chain, (at, time), judged).await?;
         judged.save()
     }
 

@@ -46,7 +46,7 @@ fn a_frontier_the_rules_refuse_is_refused_in_its_first_unit() {
 
 /// Finalises every receipt at or below `block`, sequenced in `h`, and returns the frontier there: its deposit count
 /// one past the highest id at or below it.
-fn finalised_through(h: &mut Harness, block: u64) -> CustodyCheckpoint {
+pub(crate) fn finalised_through(h: &mut Harness, block: u64) -> CustodyCheckpoint {
     let records = h.engine.unfinalised_deposit_records(0, block);
     let count = records.iter().map(|record| record.receipt.deposit_id + 1).max().expect("receipts below the block");
     for record in records {

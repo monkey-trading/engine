@@ -187,9 +187,11 @@ async fn history_with(
 }
 
 /// A signed-parent chain walked in log order from a start: each checkpoint extends the tip, or names an earlier link
-/// as its parent, superseding the links after it, which only the key that signed all of them does, at a later seq than
-/// any of them, as the vault refused one of them for good and the node signed the next over its parent. Another key's
-/// chain beside them, or a checkpoint repeated, breaks.
+/// as its parent, beside the links after it, which only the key that signed all of them does, at a later seq than any
+/// of them: the node signs the next checkpoint over the parent of one the vault refused for good, and a fallback chain
+/// beside the main one while a link of it is not final (`checkpoints::chains`). Every link stays, so a later checkpoint
+/// may extend either branch, and the tip is the last taken. Another key's chain beside them, or a checkpoint repeated,
+/// breaks.
 pub(crate) struct SignedChain {
     links: Vec<(CheckpointParent, Option<AccountId>)>,
 }
@@ -205,7 +207,7 @@ impl SignedChain {
         self.links.last().expect("a chain holds its start").0
     }
 
-    /// Whether `checkpoint` extends the chain, the tip or an earlier link it may supersede back to.
+    /// Whether `checkpoint` extends the chain, the tip or an earlier link it may go beside.
     pub(crate) fn extends(&self, checkpoint: &Checkpoint) -> bool {
         self.at(checkpoint).is_some()
     }
@@ -225,14 +227,13 @@ impl SignedChain {
         self.links.push((link, signer));
     }
 
-    /// Takes `checkpoint` as the chain's tip, superseding the links after its parent.
+    /// Takes `checkpoint` as the chain's tip, beside the links after its parent, which stay.
     /// Error cases:
     /// - it does not extend the chain (`extends`), or its root is not a hash
     pub(crate) fn take(&mut self, checkpoint: &Checkpoint) -> anyhow::Result<()> {
-        let Some(at) = self.at(checkpoint) else {
+        if self.at(checkpoint).is_none() {
             bail!("checkpoint at seq {} breaks the signed parent chain", checkpoint.seq)
-        };
-        self.links.truncate(at + 1);
+        }
         let link = CheckpointParent { has_checkpoint: true, seq: checkpoint.seq, root: checkpoint.root.parse()? };
         self.links.push((link, checkpoint.signer.parse().ok()));
         Ok(())
@@ -271,20 +272,33 @@ mod tests {
         }
     }
 
-    /// A checkpoint extends the tip, or, signed by the key that signed every link after it, an earlier link,
-    /// superseding those links; another key's checkpoint over an earlier link, or one over no link, breaks the chain.
+    /// A checkpoint extends the tip, or, signed by the key that signed every link after it, an earlier link, beside
+    /// those links; another key's checkpoint over an earlier link, or one over no link, breaks the chain.
     #[test]
-    fn a_chain_takes_one_keys_checkpoint_over_an_earlier_link_as_superseding_those_after_it() {
+    fn a_chain_takes_one_keys_checkpoint_over_an_earlier_link_beside_those_after_it() {
         let mut chain = SignedChain::new(link(1));
         for (seq, parent) in [(2, 1), (3, 2), (4, 2), (5, 4)] {
             chain.take(&checkpoint(seq, parent, 7)).unwrap();
         }
-        assert_eq!(chain.tip(), link(5), "4 superseded 3, and 5 extends 4");
-        assert!(!chain.extends(&checkpoint(6, 3, 7)), "3 left the chain");
-        assert!(!chain.extends(&checkpoint(6, 2, 8)), "another key supersedes none of the first's links");
+        assert_eq!(chain.tip(), link(5), "4 beside 3, and 5 extends 4");
+        assert!(chain.extends(&checkpoint(6, 3, 7)), "3 stays in the chain");
+        assert!(!chain.extends(&checkpoint(6, 2, 8)), "another key goes beside none of the first's links");
         assert!(!chain.extends(&checkpoint(5, 4, 7)), "a checkpoint repeated supersedes nothing");
         assert!(chain.take(&checkpoint(6, 9, 7)).is_err(), "a parent the chain never held");
         chain.take(&checkpoint(6, 1, 7)).unwrap();
         assert_eq!(chain.tip(), link(6), "back to the start");
+    }
+
+    /// A main chain and the fallback chain beside it, signed in turn while a main link is not final, each extends its
+    /// own branch: the fallback link over the anchor leaves the main link it went beside in the chain, and the next
+    /// main link extends it.
+    #[test]
+    fn a_main_chain_and_its_fallback_chain_interleaved_both_extend() {
+        let mut chain = SignedChain::new(link(1));
+        // Main 2 over 1, fallback 65 over 1, main 66 over 2, fallback 129 over 65, main 130 over 66.
+        for (seq, parent) in [(2, 1), (65, 1), (66, 2), (129, 65), (130, 66)] {
+            chain.take(&checkpoint(seq, parent, 7)).unwrap();
+        }
+        assert_eq!(chain.tip(), link(130));
     }
 }

@@ -1,16 +1,23 @@
 //! Commands as micro-steps (`Engine::step`), each replayed whole and unit by unit to the same events, roots and entry
 //! digests: an event longer than a unit's 64 KiB streams across units with the string it copies from the command
 //! kept as its place in the input, a refused and an accepted ten-leg multi-order rewrite only their own group, the
-//! emission close takes one account a unit, refusing a continuation whose weights the engine does not hold, a step
-//! from HALT is the identity, and claims agree when computed twice.
+//! emission close takes one account a unit, refusing a continuation whose weights the engine does not hold, a unit
+//! runs only on an engine that holds the accounts a fill touched as the continuation commits them, a step from HALT is
+//! the identity, and claims agree when computed twice.
 
 #[path = "micro_steps/admin.rs"]
 mod admin;
+#[path = "micro_steps/comments.rs"]
+mod comments;
 mod common;
 #[path = "micro_steps/corporate.rs"]
 mod corporate;
+#[path = "micro_steps/dispute_init.rs"]
+mod dispute_init;
 #[path = "micro_steps/emissions.rs"]
 mod emissions;
+#[path = "micro_steps/filled.rs"]
+mod filled;
 #[path = "micro_steps/mass.rs"]
 mod mass;
 #[path = "withdrawals/setup.rs"]
@@ -305,7 +312,8 @@ fn a_continuation_naming_a_place_no_unit_resumes_from_is_refused() {
         ("a fill noted before the command begins", &|value| {
             value["read"] = 1.into();
             value["program"]["frames"] = serde_json::json!([{ "phase": "begin" }]);
-            value["filled_accounts"] = serde_json::json!([format!("0x{}", "01".repeat(20))]);
+            let root = format!("0x{}", "01".repeat(32));
+            value["filled_accounts"] = serde_json::json!({ "noted": { "root": root, "count": 1 } });
         }),
         ("a command that is not an admin command's last event held back", &|value| {
             value["read"] = 1.into();
@@ -404,22 +412,28 @@ fn the_markout_pass_takes_one_markout_a_unit() {
 fn no_engine_code_rewrites_events_outside_a_declared_buffer() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut offenders = Vec::new();
-    visit(&src, &mut |path, text| {
-        let sink = path.ends_with("event/sink.rs");
-        for (number, line) in text.lines().enumerate() {
-            let raw_sink = line.contains("&mut Vec<Event>");
-            let rewrite = [".pop()", ".truncate(", ".insert(", ".remove(", ".retain(", ".drain(", ".clear()"]
-                .iter()
-                .any(|call| line.contains(&format!("events{call}")));
-            if raw_sink || (rewrite && !sink) {
-                offenders.push(format!("{}:{}: {}", path.display(), number + 1, line.trim()));
-            }
-        }
-    });
+    visit(&src, &mut |path, text| offenders.extend(event_rewrites(path, text)));
     assert!(offenders.is_empty(), "event rewrites outside the declared buffers:\n{}", offenders.join("\n"));
 }
 
 // ── Helpers ──
+
+/// The lines of `text`, a source file at `path`, whose code rewrites events outside a declared buffer. Comments are
+/// not code, so a comment that names such a call is no offender.
+fn event_rewrites(path: &Path, text: &str) -> Vec<String> {
+    let sink = path.ends_with("event/sink.rs");
+    let mut offenders = Vec::new();
+    for (number, line) in comments::without_comments(text).lines().enumerate() {
+        let raw_sink = line.contains("&mut Vec<Event>");
+        let rewrite = [".pop()", ".truncate(", ".insert(", ".remove(", ".retain(", ".drain(", ".clear()"]
+            .iter()
+            .any(|call| line.contains(&format!("events{call}")));
+        if raw_sink || (rewrite && !sink) {
+            offenders.push(format!("{}:{}: {}", path.display(), number + 1, line.trim()));
+        }
+    }
+    offenders
+}
 
 /// A named change to a continuation's JSON encoding.
 type Edit<'a> = (&'a str, &'a dyn Fn(&mut serde_json::Value));

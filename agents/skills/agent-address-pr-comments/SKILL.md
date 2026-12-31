@@ -126,23 +126,24 @@ change:
 
 ## Reply format
 
-**One short sentence: that it is fixed, and how.** Pushing back owes a reason and still fits in two
-sentences.
+**A reply is one or two complete sentences that say the comment is fixed, and how.** Pushing back owes a
+reason and still fits in two sentences.
 
 ```
-Fixed — every chain read is bounded, so a hung endpoint errors instead of stalling.
-```
-
-```
-Same two-call sequence is already on main, so it predates this PR. Happy to file it separately.
+The hang is fixed. Every chain read has a timeout, so a hung endpoint returns an error instead of stalling.
 ```
 
 ```
-The wrapper would have one caller here, so leaving the call inline. Shout if you want it anyway.
+The same two-call sequence is already on main, so this PR did not introduce it. A separate issue can track it.
 ```
 
-Replies follow [writing-style](../../rules/writing-style.md). No commit SHAs, branch names, severity
-tags, headings, lists, code blocks, restating the comment, or AI signature.
+```
+The wrapper would have one caller here, so the call stays inline. Say if you want the wrapper anyway.
+```
+
+Replies follow [writing-style](../../rules/writing-style.md) and
+[plain-writing](../../rules/plain-writing.md). A reply carries no commit SHA, branch name, severity tag,
+heading, list, code block or AI signature, and does not restate the comment.
 
 ## Fixing and verifying
 
@@ -178,7 +179,7 @@ Number every item and keep the numbers in later discussion:
    Comment: A chain read can hang indefinitely.
    Severity: High — it blocks the update loop.
    Changes: Every chain read is bounded — added a timeout to the block, log, and receipt reads.
-   Reply: Fixed — every chain read is bounded, so a hung endpoint errors instead of stalling.
+   Reply: The hang is fixed. Every chain read has a timeout, so a hung endpoint returns an error instead of stalling.
 ```
 
 After the items, show every proposed commit message, then the exact updated PR description or

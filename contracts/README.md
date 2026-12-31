@@ -39,8 +39,9 @@ the checkpoint while MONKEY stakers vote on the price. At launch, the vote takes
 nothing, and neither does any later checkpoint.
 
 A challenge that succeeds strikes the checkpoint's signing key. The store then refuses that key's
-checkpoints whose window has not passed, and every later checkpoint. The vault retires the key and
-pauses payments until the next key's checkpoints pass their window.
+checkpoints that are not yet settled, whether still inside their window or held, and every later
+checkpoint. The vault retires the key and pauses payments until a checkpoint of the next key is
+settled.
 
 To limit what a false checkpoint can pay out in its first day, withdrawals and distribution claims
 against checkpoints younger than a day share a cap. At launch, the cap is a tenth of the vault's
@@ -75,7 +76,7 @@ deployed on a mainnet or holds real funds yet.
 | `Availability` | `challenge`, `publish`, `strike`, `close` | Anyone challenges a range of a checkpoint's instructions that it cannot get, which holds the checkpoint, and anyone answers by publishing the range. A challenge left unanswered at its deadline strikes the checkpoint's signer epoch. |
 | `PriceVote` | `challenge`, `commit`, `reveal`, `resolve`, `close`, `settle`, `claim` | Anyone challenges a price that one of a checkpoint's instructions used. The challenge holds the checkpoint. MONKEY stakers vote on whether the price was outside its tolerance. A vote that finds it outside strikes the checkpoint's signing key. Voters on the losing side lose part of their stake to the voters on the winning side. |
 | `Staking` | `stake`, `delegate`, `startUnstake`, `completeUnstake` | A staker stakes MONKEY, delegates the stake's votes to operator candidates, and unstakes it after the cooldown. |
-| `Sp1StepVerifier` | `open`, `advance`, `query`, `verified` | A replay dispute opens a session to verify a proof of one step of the engine. The SP1 zero-knowledge virtual machine makes that proof. Anyone submits the proof's parts and its queries, in many transactions: the tests' proof takes 69. A run is a sequence of those transactions from the session's start, each continuing from the state that the one before it gave. The session is verified once one run passes every check, and `verified` answers true only to the session's opener, though the outcome is public. |
+| `Sp1StepVerifier` | `open`, `advance`, `query`, `verified` | A replay dispute opens a session to verify a proof of one step of the engine. The SP1 zero-knowledge virtual machine makes that proof. Anyone submits the proof's parts and its queries, in many transactions. The tests' proof takes 69. A run is a sequence of those transactions from the session's start, each continuing from the state that the one before it gave. The session is verified once one run passes every check, and `verified` answers true only to the session's opener, though the outcome is public. |
 
 For example, a watcher reads the latest checkpoint that a vault holds with `cast`, which comes with
 Foundry:
@@ -125,7 +126,7 @@ the last instruction that the checkpoint covers, and the second prints its 32-by
 | `test/fixtures/` | It holds withdrawal and hybrid signature vectors shared with the engine, ML-DSA-65 vectors, recorded mainnet and Sepolia data for the seed relay, and the SP1 verifier's test vectors and fixture proof in `sp1/`. The tests may read only this directory, `src/pq/f1600/` and the engine's `crates/core/tests/fixtures/`. The engine's fixtures hold the values on which the engine and the contracts must agree, such as the total MONKEY that the emission schedule has released by each time. |
 | `test/pq/` | It holds the vendored verifier's gas probe, and the scripts that measured it on Anvil and Arbitrum. |
 | [`foundry.toml`](foundry.toml) | It holds the compiler and build settings, and its comments give the reason for each. Foundry compiles the vendored verifier through the intermediate representation (IR) pipeline at 1,000,000 optimiser runs, under which the verifier fits the contract size limit of 24,576 bytes. |
-| `snapshots/` | It holds the gas of the hybrid-signature paths, each measured from a cold start, of the SP1 verifier's transactions and of each step of a price vote. CI compares the tests' gas with these figures. |
+| `snapshots/` | It holds the gas of the hybrid-signature paths, each measured from a cold start. It also holds the gas of the SP1 verifier's transactions and of each step of a price vote. CI compares the tests' gas with these figures. |
 
 ## Testing
 

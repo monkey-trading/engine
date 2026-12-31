@@ -71,6 +71,9 @@ pub(crate) struct Receipt {
     pub status: Option<U64>,
     #[serde(default)]
     pub logs: Vec<Log>,
+    /// The block the transaction landed in.
+    #[serde(default)]
+    pub block_number: Option<U64>,
 }
 
 impl Receipt {

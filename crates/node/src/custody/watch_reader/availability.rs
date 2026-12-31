@@ -85,8 +85,11 @@ impl AvailabilityChain for WatchReader<VaultRpc> {
         self.send_raw(raw).await
     }
 
-    async fn landed(&self, hash: B256) -> anyhow::Result<Option<bool>> {
-        Ok(self.receipt(hash).await?.map(|receipt| receipt.succeeded()))
+    async fn landed(&self, hash: B256) -> anyhow::Result<Option<(bool, u64)>> {
+        Ok(self.receipt(hash).await?.map(|receipt| {
+            let block = receipt.block_number.map_or(0, |number| number.to::<u64>());
+            (receipt.succeeded(), block)
+        }))
     }
 }
 

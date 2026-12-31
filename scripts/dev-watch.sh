@@ -19,11 +19,13 @@
 #      alone (`scripts/dev-watch-late.sh`, an engine-node lib test on the in-process bucket stand-in, as
 #      `dev-log-tail.sh` is): it matches the node's checkpoints, and the false checkpoint, which extends the vault's
 #      latest and so sits over commands no tail holds, raises `watch_log_missing` naming them;
-#   6. a watcher configured to prove, on a chain of its own with rotation on and members bonded
-#      (`scripts/dev-watch-proves.sh`, an engine-node lib test on the strike scenario's Anvil stage): a checkpoint
-#      forged with epoch 2's key at a seq the node's log seals otherwise, against the node's head there on LogHeads,
-#      is committed to in the next block and struck in the one after, the vault strikes and pauses, a copier of the
-#      submitted proof is paid nothing, and the watcher's recipient holds the member's self-bond once the window passes;
+#   6. a watcher configured to prove runs on a chain of its own with rotation on and members bonded
+#      (`scripts/dev-watch-proves.sh`, an engine-node lib test on the strike scenario's Anvil stage). A thief forges a
+#      checkpoint with epoch 2's key at a seq the node's log seals otherwise. In the next block, the watcher commits to
+#      a proof of the forged checkpoint against the head that the node posted to LogHeads. The watcher strikes in the
+#      block after that. The vault then strikes epoch 2 and pauses. A copier of the submitted proof is paid nothing.
+#      The fault proof burns half of the member's self-bond. Once the challenge window passes, the watcher's recipient
+#      holds the other half.
 #   7. a watcher's quote check, on the price vote scenario's Anvil stage (`scripts/dev-watch-quotes.sh`, an engine-node
 #      lib test): the node prices BTC-USD and ETH-USD from a loopback stand-in for Kraken and the watcher records its
 #      own connection to another; honest books for WATCH_HONEST_MINUTES minutes (60 by default) raise no false quote
@@ -172,7 +174,7 @@ mock_pq_id="$(deploy_pq_key "$(key 6)" "$(mock_enclave_pq_key)")" || fail "deplo
 # The blueprint the vault creates its exit verifier from.
 deploy_exit_verifier_blueprint "$(key 6)"
 vault="$(create src/Vault.sol:Vault --constructor-args "$usdc" "$mock_enclave" "$mock_pq_id" "$pq_verifier" "$exit_verifier_blueprint" \
-  "$governance" 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 "(2592000,2592000,2592000)" "(900,1,10000,86400,0x0000000000000000000000000000000000000000)" "[]")"
+  "$governance" 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 "(2592000,2592000,2592000)" "(900,1,10000,86400,0x0000000000000000000000000000000000000000,1048576)" "[]")"
 # The MONKEY period budget, 1 MONKEY, and the emission schedule's start, the chain's time now, are development values.
 minter="$(create src/MonkeyMinter.sol:MonkeyMinter --constructor-args "$governance" 1000000000000000000 \
   "$(cast block latest --field timestamp --rpc-url "$rpc")")"

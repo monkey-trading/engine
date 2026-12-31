@@ -29,7 +29,7 @@ areas = [
   "browser_origin", "dashboard_data", "proxy_protocol", "batch_orders", "ct_watch", "snapshot_restart", "signed_api",
   "production_secrets", "log_heads", "watch", "scenario_tests", "rwa_feeds", "toxicity", "venue_load", "node_load",
   "soak", "recovery_scale", "loss_trigger", "cme_feeds", "share_feeds", "attestation_verifier", "acme",
-  "wasm_verifier", "guest",
+  "wasm_verifier", "guest", "papers",
 ]
 
 # The area every changed path in a member's directory sets, unless its rule sets `source = false`: `fmt` and `file-loc`
@@ -58,6 +58,27 @@ engine_node = "engine-node"
 [test-rest]
 # Members whose tests run in jobs of their own.
 exclude = ["engine-core"]
+
+# What a path runs when `scripts/check-comment-only.py` proves that it changes only comments, by its kind of file, in
+# place of its usual areas. Such a path runs no scenarios, because its code is the same.
+#
+# - A Rust file in a member sets `member-area`, so `fmt` and `file-loc` check it. Its member is linted, because
+#   clippy checks the lists inside doc comments. It also runs the prose check.
+# - A Solidity file still runs the contracts' tests. A comment in the file enters the metadata of each contract's
+#   bytecode, so a comment change changes that contract's code hash. The tests compare the pinned code hashes with
+#   the build.
+# - A Python, shell or TOML file runs nothing more.
+#
+# A file that a member's `build-inputs` or `test-inputs` list also runs that member's lane, because a test may read
+# the file as text and assert on its comments. A path outside every member that no rule matches keeps every job. Such
+# paths include a workflow, this table and the classifier. A path whose rule sets `@all` also keeps every job. A Rust
+# file outside every member keeps its usual areas.
+[comment-only]
+".rs" = ["prose"]
+".sol" = ["contracts"]
+".py" = []
+".sh" = []
+".toml" = []
 
 [groups]
 # The scenarios that run the node from `engine-build`'s artifact.
@@ -238,6 +259,11 @@ paths = [
   "contracts/test/fixtures/step-statement.json",
 ]
 areas = ["contracts"]
+
+[[rules]]
+# The replay dispute game's INIT vectors, which the contracts' tests and the micro-steps scenario's engine-core test read.
+paths = ["crates/core/tests/fixtures/replay_init.json"]
+areas = ["contracts", "scenario_tests"]
 
 [[rules]]
 # The hybrid signature vector too, whose ML-DSA key the log heads and watch scenarios' vaults take.
@@ -969,7 +995,7 @@ paths = ["ops/grafana/*", "ops/prometheus/*"]
 areas = []
 
 [[rules]]
-paths = ["rustfmt.toml", "scripts/check-file-loc.sh"]
+paths = ["rustfmt.toml", "scripts/check-file-loc.sh", "scripts/check-file-loc-test.sh"]
 areas = ["rust_sources"]
 
 [[rules]]
@@ -1046,7 +1072,7 @@ paths = [
   "scripts/dev-daily-rotation.sh", "scripts/dev-parameter-votes.sh", "scripts/dev-liveness.sh",
   "scripts/dev-operator-faults.sh", "scripts/dev-bounty-awards.sh", "scripts/dev-vault-move.sh",
   "scripts/dev-watch-proves.sh",
-  "scripts/dev-availability.sh", "scripts/dev-price-vote.sh",
+  "scripts/dev-availability.sh", "scripts/dev-price-vote.sh", "scripts/dev-replay-dispute.sh",
   "scripts/dev-watch-proves.sh", "scripts/dev-input-proofs.sh", "scripts/dev-watch-quotes.sh",
 ]
 areas = ["daily_rotation"]
@@ -1214,14 +1240,25 @@ paths = [
 areas = ["guest", "cargo_deny"]
 
 [[rules]]
-# The replay dispute's guest: its program and host, apart from the workspace, the scripts that build and check it, and
-# its dev scenario.
+# The replay dispute's guest: its program, its host and its prover image, apart from the workspace, the scripts that
+# build and check them, and its dev scenario.
 paths = [
-  "guest/*", "scripts/build-guest.sh", "scripts/build-guest-host.sh", "scripts/check-guest-deps.sh",
-  "scripts/dev-guest.sh",
+  "guest/*", "scripts/build-guest.sh", "scripts/build-guest-host.sh", "scripts/build-prover-image.sh",
+  "scripts/check-prover-image.sh", "scripts/check-guest-deps.sh", "scripts/dev-guest.sh",
 ]
 # Its Rust files run `file-loc`, which holds them to the line cap.
 areas = ["guest", "rust_sources"]
+
+[[rules]]
+# The protocol papers' README, which no build reads.
+paths = ["papers/README.md"]
+areas = []
+
+[[rules]]
+# The protocol papers: their sources, the lock of the TeX files they read, the scripts that build them and check the
+# TeX files, and the scripts' test.
+paths = ["papers/*", "scripts/build-papers.sh", "scripts/check-papers-bundle.sh", "scripts/build-papers-test.sh"]
+areas = ["papers"]
 
 [[rules]]
 # A scenario file no rule above names.
@@ -1229,14 +1266,24 @@ paths = ["scripts/dev-*"]
 areas = ["@scenarios"]
 
 [[rules]]
-# The ACME scenario downloads its test CA, and the release checks actionlint, under image/retry.
+# These areas run downloads under `image/retry`:
+# - `image`, in the image's build;
+# - `acme`, for the ACME scenario's test CA;
+# - `release`, for the actionlint that the release's checks run;
+# - `guest`, for the guest's toolchain and its prover image's build;
+# - `papers`, for the TeX engine that builds the papers.
 paths = ["image/retry"]
-areas = ["image", "acme", "release", "guest"]
+areas = ["image", "acme", "release", "guest", "papers"]
 
 [[rules]]
 # The reader of the image's pinned toolchain, which the image job runs and `test-production` and the guest's builds take
 # their toolchain from, and the Dockerfile it reads the toolchain from.
 paths = ["scripts/pinned-rust.sh", "image/Dockerfile"]
+areas = ["image", "guest"]
+
+[[rules]]
+# The apt settings that the enclave image's build and the guest's prover image's build both copy in.
+paths = ["image/apt.conf"]
 areas = ["image", "guest"]
 
 [[rules]]

@@ -104,7 +104,7 @@ prepare() {
     --create "0x61$(printf '%04x' $((${#blueprint} / 2)))8061000b5f395ff3$blueprint" | jq -er .contractAddress)"
   vault="$(create "$deployer_key" src/Vault.sol:Vault \
     --constructor-args "$usdc" "$proposer" "$(cast keccak 'vault placeholder ML-DSA key')" \
-    "$pq_verifier" "$exit_verifier_blueprint" "$timelock" "$proposer" "(2592000,2592000,2592000)" "(900,1,10000,86400,0x0000000000000000000000000000000000000000)" "[]")"
+    "$pq_verifier" "$exit_verifier_blueprint" "$timelock" "$proposer" "(2592000,2592000,2592000)" "(900,1,10000,86400,0x0000000000000000000000000000000000000000,1048576)" "[]")"
   # The MONKEY period budget, 1 MONKEY, and the emission schedule's start, the chain's time now, are
   # development values, not approved production parameters.
   minter="$(create "$deployer_key" src/MonkeyMinter.sol:MonkeyMinter --constructor-args "$timelock" 1000000000000000000 \

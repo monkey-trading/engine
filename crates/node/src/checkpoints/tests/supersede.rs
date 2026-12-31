@@ -61,7 +61,7 @@ async fn a_superseded_checkpoint_and_those_past_it_are_dropped_and_the_next_over
 }
 
 /// `template`'s work at `seq`, signed by `key` over `parent`'s checkpoint, with a root of its own.
-fn over(key: &EnclaveKey, template: &Work, parent: &Work, seq: u64) -> Work {
+pub(super) fn over(key: &EnclaveKey, template: &Work, parent: &Work, seq: u64) -> Work {
     let link = CheckpointParent {
         has_checkpoint: true,
         seq: parent.checkpoint.seq,

@@ -3,7 +3,8 @@
 //! While the vault's signer is retired the vault takes no checkpoint, so the sequencer signs none
 //! (`checkpoint_withheld`, cause `signer_retired`), no uncredited deposit's catch-up deadline starts,
 //! and sequencing goes on. Once the timelock installs this enclave's key again, a new signer epoch
-//! begins, the next checkpoint carries the whole state, so the retirement leaves no backlog, and each
+//! begins, the next checkpoint carries the whole state, so the retirement leaves no backlog, though the
+//! store refuses it once the retirement outlasts its interval cap (#2057), and each
 //! unpaid authorization still usable is signed again in that epoch (`sequencer::payouts`); another key
 //! stops the node with `checkpoint_conflict`. A node does not start while the signer is retired
 //! (`setup`).
@@ -351,6 +352,8 @@ impl<R: CheckpointChain> Poster<R> {
         let mut queued = VecDeque::from(recovery);
         let mut dead = supersede::Dead::default();
         let mut latest = None;
+        // The final checkpoint the worker last dropped the checkpoints no chain from it reaches by (`admit`).
+        let mut settled: Option<Checkpoint> = None;
         let mut uncredited = None;
         // A conflict from one observation, not yet repeated by a fresh one.
         let mut unconfirmed = false;
@@ -360,8 +363,7 @@ impl<R: CheckpointChain> Poster<R> {
         loop {
             tokio::select! {
                 work = rx.recv(), if queued.len() < 64 => match work {
-                    Some(work) if dead.takes(&work) => {}
-                    Some(work) => queued.push_back(work),
+                    Some(work) => self.admit(work, settled.as_ref(), &mut queued, &mut dead)?,
                     None => return Ok(()),
                 },
                 _ = timer.tick() => {
@@ -373,7 +375,7 @@ impl<R: CheckpointChain> Poster<R> {
                     // A strike retired this node's key: none of its checkpoints can post, and the next signer resumes
                     // from the vault's checkpoint, so the worker drops its work, and no conflict stops the frozen node.
                     if self.struck.is_set() {
-                        (queued, latest) = (VecDeque::new(), None);
+                        (queued, latest, settled) = (VecDeque::new(), None, None);
                         continue;
                     }
                     let work = queued.front().or(latest.as_ref());
@@ -452,6 +454,13 @@ impl<R: CheckpointChain> Poster<R> {
                             registry.lock().map_err(|_| anyhow::anyhow!("checkpoint work registry is poisoned"))?
                                 .retain(|seq, _| *seq >= posted);
                         }
+                        // The chain the final checkpoint is on is the one posted: the other is dropped, here and as it
+                        // arrives (`admit`).
+                        settled = latest.as_ref().filter(|work| work.checkpoint.seq == posted)
+                            .map(|work| work.checkpoint.clone());
+                        if let Some(last) = &settled {
+                            self.drop_off_chain(last, &mut queued, &mut dead)?;
+                        }
                     }
                     if let Some(superseded) = superseded {
                         self.supersede(&superseded, &mut queued, &mut dead, &tx).instrument(span).await?;
@@ -464,6 +473,7 @@ impl<R: CheckpointChain> Poster<R> {
 
 mod reconciliation;
 mod supersede;
+pub(crate) use supersede::Dead;
 mod sweep;
 use sweep::approval_page;
 

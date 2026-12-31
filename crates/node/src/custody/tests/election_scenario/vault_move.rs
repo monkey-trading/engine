@@ -32,7 +32,7 @@ use engine_core::types::{AccountId, Millis, Side};
 use k256::ecdsa::SigningKey;
 use serde_json::json;
 
-use super::chain::{operatorInEffectCall, setRotationCall};
+use super::chain::{BOND_BURN_BPS, operatorInEffectCall, setRotationCall};
 use super::node::{Node, carry_config, minter_schedule};
 use super::operator_share::{FLOOR_UNITS, TRADER_KEY, declare, next_epoch, round_trip};
 use super::parameter_votes::{
@@ -197,8 +197,8 @@ async fn dev_scenario_the_launch_log_carries_monkey_and_awards_and_mirrors_the_s
     // node records and mirrors from the carried frontier on.
     let vote_args = (schedule, NORMAL_WINDOW_SECS, FAST_WINDOW_SECS).abi_encode_params();
     let vote = deploy(&chain.provider, guardian, "ParameterVote.sol/ParameterVote.json", &vote_args).await;
-    let fault_proof =
-        deploy(&chain.provider, guardian, "FaultProof.sol/FaultProof.json", &(vault,).abi_encode_params()).await;
+    let fault_args = (vault, BOND_BURN_BPS).abi_encode_params();
+    let fault_proof = deploy(&chain.provider, guardian, "FaultProof.sol/FaultProof.json", &fault_args).await;
     chain.vote = Some((vote, TTL_MS));
     chain.fault_proof = Some((fault_proof, Penalty { initial_bps: 5_000, decay_ms: 4 * DAY_SECS as Millis * 1000 }));
     println!("PASS: the guardian retired the alpha's signer, and one timelock batch moved custody and minting");

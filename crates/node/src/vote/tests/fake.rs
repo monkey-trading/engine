@@ -98,7 +98,7 @@ pub(super) type Final = (Vec<Challenge>, BTreeMap<(u64, Address), Vote>);
 
 /// The vote the tests' voter follows: the fake contract, on the chain the tests' account signs for.
 pub(super) fn deployment() -> crate::vote::store::Deployment {
-    crate::vote::store::Deployment { chain_id: 31_337, contract: CONTRACT }
+    crate::vote::store::Deployment { chain_id: 31_337, contract: CONTRACT, account: Some(ours()) }
 }
 
 /// The voter's account in the tests, whose key `tests::section` writes.
@@ -383,8 +383,8 @@ impl AvailabilityChain for Fake {
         Ok(())
     }
 
-    async fn landed(&self, _: B256) -> anyhow::Result<Option<bool>> {
-        Ok(*self.receipt.lock().unwrap())
+    async fn landed(&self, _: B256) -> anyhow::Result<Option<(bool, u64)>> {
+        Ok(self.receipt.lock().unwrap().map(|status| (status, AT.number + 1)))
     }
 }
 

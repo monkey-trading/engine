@@ -26,6 +26,9 @@ pub struct Fed {
     mock: bool,
     /// Under a production build with venue feeds, each market, contract and venue a connection quotes.
     connected: Option<BTreeSet<(MarketId, Option<String>, String)>>,
+    /// The sources an earlier run left alerted as named with no connection quoting them, which the alert outbox
+    /// restored at this start (`Fed::restoring`).
+    restored: BTreeSet<(MarketId, String)>,
 }
 
 /// A source a market's listing in force names.
@@ -58,7 +61,20 @@ impl Fed {
             venues.connections.iter().flat_map(quoted).collect()
         });
         let configured = feeds::with_knock_outs(&cfg.feeds, &cfg.genesis.markets);
-        Fed { configured, mock: cfg.feeds.provider == FeedProvider::Mock, connected }
+        Fed { configured, mock: cfg.feeds.provider == FeedProvider::Mock, connected, restored: BTreeSet::new() }
+    }
+
+    /// `self`, holding the episodes in `open`, the keys the alert outbox restored, of `feed_source_unconnected`: the
+    /// run's first check resolves each that it does not raise, as a relisting a stopped node missed may have dropped
+    /// the source.
+    pub fn restoring(mut self, open: &[String]) -> Self {
+        let named = |key: &str| {
+            let fields = key.strip_prefix("feed_source_unconnected{")?.strip_suffix('}')?;
+            let (market, venue) = fields.strip_prefix("market=")?.split_once(",venue=")?;
+            Some((market.parse().ok()?, venue.to_owned()))
+        };
+        self.restored.extend(open.iter().filter_map(|key| named(key)));
+        self
     }
 
     /// The sources the config feeds each market from, with no connections held to the listings.
@@ -90,9 +106,10 @@ impl Fed {
 impl Unconnected {
     /// Warns once for each source a market's current listing names, and a change waiting for it does not
     /// leave out, that no connection `fed` holds quotes for an instrument it quotes now, and resolves it once one does
-    /// or the listing no longer names it. The run's first check also resolves every named source that is healthy,
-    /// which ends an episode an earlier run left open. A knock-out market takes its underlying's quotes, so it is
-    /// passed over.
+    /// or the listing no longer names it. The run's first check also resolves every named source that is healthy and every
+    /// source `fed` restored that it does not raise, which ends an episode an earlier run left open, as a relisting
+    /// that dropped the source while the node was down would otherwise leave it. A knock-out market takes its
+    /// underlying's quotes, so it is passed over.
     pub fn check(&mut self, sample: &Sample, fed: &Fed) {
         let Some(connected) = &fed.connected else { return };
         let mut now = BTreeSet::new();
@@ -102,7 +119,7 @@ impl Unconnected {
         let mut ended = BTreeSet::new();
         if !std::mem::replace(&mut self.checked, true) {
             let named = markets().flat_map(|market| market.named.iter().map(move |named| (market.id, &named.name)));
-            ended = named.map(|(id, name)| (id, name.clone())).collect();
+            ended = named.map(|(id, name)| (id, name.clone())).chain(fed.restored.iter().cloned()).collect();
         }
         for market in markets() {
             for named in market.named.iter().filter(|named| !named.leaving) {

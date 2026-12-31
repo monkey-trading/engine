@@ -26,9 +26,18 @@ use crate::history::marks::store::{Coverage, Seed, held_in_file};
 use crate::node::marks::prior_cache;
 use crate::node::secrets::Delivered;
 
-/// How often the task looks for a listed market still to fetch.
+/// How often the task looks for a listed market still to fetch, every 10 seconds, or every 20 milliseconds in tests.
+/// Each look fetches at most one market. The 34 launch markets therefore take at least 34 looks, which is nearly six
+/// minutes. That is short beside the time a member follows between its daily turns. The pace is the same as the
+/// operator's backfill (`BACKFILL_EVERY` in `run.rs`). Within a fetch, `PAGE_PACE` paces Coinbase's requests, and each
+/// plan's `requests_per_minute` paces a vendor's requests.
 const EVERY: Duration = if cfg!(test) { Duration::from_millis(20) } else { Duration::from_secs(10) };
-/// How long after a failed fetch the market is tried again.
+/// How long after a failed fetch the market is tried again, 300 seconds, or 200 milliseconds in tests. Each failure
+/// logs `marks_backfill_failed`, so the alert is logged at most once every five minutes for each market. The alert
+/// router pages once while the failures repeat within its quiet period, which is 15 minutes in production
+/// (`episode_quiet`). A retry under that period therefore pages once for a market that keeps failing. A plan's
+/// per-minute rate limit (HTTP 429) has also refilled several times by the retry. The operator's backfill waits the
+/// same time (`RETRY_AFTER` in `run.rs`), as the alerts runbook states.
 const RETRY_AFTER: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(300) };
 
 /// One market's completed fetch, as its marker in the cache records it.

@@ -93,7 +93,7 @@ impl Engine {
             return Marking { leg: Leg::Open, left: closing, matched: Fixed::ZERO, closed_matched: None };
         }
         if !exec.liquidation {
-            let quote = self.markets[&market].spec.quote_currency;
+            let quote = self.markets[&market].spec.quote_currency();
             let notional = quote.to_usd(mark.qty.mul(mark.price), mark.fx, Rounding::Down);
             let horizon_ms = self.params.as_ref().expect("callers check params are set").toxicity.horizon_ms;
             let (due, price, zero) = (self.now + horizon_ms, mark.price, Fixed::ZERO);
@@ -155,7 +155,7 @@ impl Engine {
             return closed_matched;
         }
         let (account, market, side) = (exec.account, exec.market, exec.side);
-        let quote = self.markets[&market].spec.quote_currency;
+        let quote = self.markets[&market].spec.quote_currency();
         let notional = quote.to_usd(mark.qty.mul(mark.price), mark.fx, Rounding::Down);
         let closing = closing_of(side, mark);
         let (opening, opened_matched) = (mark.qty - closing, marking.matched);

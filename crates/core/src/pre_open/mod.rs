@@ -33,6 +33,7 @@ use crate::types::{MarketId, Millis};
 
 mod bounds;
 pub(crate) use bounds::spend_pre_open_notice;
+mod place;
 mod reopen;
 pub(crate) use reopen::{Awaiting, GUARANTEED_STOP_WAITING, ReopenStage, Reopening};
 mod rollback;
@@ -98,7 +99,7 @@ impl Engine {
     /// A window that ended while the market is shut takes none: it reopens through its next opening's window.
     pub(crate) fn waits_for_reopening(&self, market: MarketId) -> bool {
         let state = &self.markets[&market];
-        let in_session = || state.spec.schedule.is_open(self.now) && !state.corporate_action_blocked;
+        let in_session = || state.spec.schedule().is_open(self.now) && !state.corporate_action_blocked;
         self.protocol_version >= ProtocolVersion::V112
             && state.pre_open.is_some_and(|window| self.now < window.until || in_session())
     }
@@ -117,7 +118,7 @@ impl Engine {
             && !state.spec.derived_mark()
             && !state.corporate_action_blocked
         {
-            let schedule = &state.spec.schedule;
+            let schedule = state.spec.schedule();
             let ahead = now.saturating_add(windows.session_ms);
             // A window ending after every open the scan could find already covers them.
             if !scheduled && until.is_none_or(|until| until < ahead) {
@@ -160,7 +161,7 @@ impl Engine {
         self.markets.get(&market).is_some_and(|state| {
             !state.open
                 && state.pre_open.is_some_and(|window| self.now >= window.until)
-                && state.spec.schedule.is_open(self.now)
+                && state.spec.schedule().is_open(self.now)
                 && !state.corporate_action_blocked
         })
     }
@@ -177,7 +178,7 @@ impl Engine {
             .markets
             .iter()
             .filter(|(_, market)| !market.open && market.pre_open.is_some_and(|window| now >= window.until))
-            .filter(|(_, market)| market.spec.schedule.is_open(now) && !market.corporate_action_blocked)
+            .filter(|(_, market)| market.spec.schedule().is_open(now) && !market.corporate_action_blocked)
             .map(|(id, _)| *id)
             .filter(|id| self.priced_index(*id).is_some())
             .collect();
@@ -206,7 +207,7 @@ impl Engine {
             .filter(|(_, market)| market.open && market.pre_open.is_none() && market.mark.is_some())
             .filter(|(_, market)| !market.spec.derived_mark() && !market.corporate_action_blocked)
             .filter(|(_, market)| {
-                market.spec.schedule.is_open(now) && !market.spec.schedule.open_throughout(since, now)
+                market.spec.schedule().is_open(now) && !market.spec.schedule().open_throughout(since, now)
             })
             .map(|(id, _)| *id)
             .collect();

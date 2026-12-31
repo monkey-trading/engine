@@ -39,7 +39,9 @@
 //!   From `V118`, kind 70 is a holder's quantity at a pending corporate action's capture (`address` account, the
 //!   action's UTF-8 id), and the action's leaf (21) keeps its instruction and how many holders it took
 //!   (`corporate.rs`). From `V119`, kinds 58 to 66 hold the committed custody indexes a command reads, kind 58 with
-//!   no id (`custody.rs`).
+//!   no id (`custody.rs`). In protocol version `V123` and later, kind 71 holds each of the largest parts of the
+//!   remaining state. Its key is a tag, then the part's own key for a part of one underlying or benchmark
+//!   (`lodged.rs`).
 //! - **Paths.** The key's bits, most significant first, are the path from the root: bit `d`,
 //!   `(uint256(key) >> (255 - d)) & 1`, picks the child at depth `d + 1`, 0 left and 1 right.
 //! - **Leaves.** `keccak256(abi.encodePacked(bytes1(0x00), key, valueHash))`; each kind's
@@ -95,6 +97,7 @@ mod reversed;
 pub use reversed::reversed_deposits_key;
 // From `V91`, each pending and held deposit's record.
 mod records;
+pub(crate) use records::held_record_key;
 // From `V94`, each sub-account's owner.
 mod sub_accounts;
 pub use sub_accounts::sub_account_key;
@@ -109,6 +112,11 @@ mod relayout;
 pub use notes::{note_holding_key, note_redemption_key};
 pub use relaid::Relaid;
 pub use relayout::RelayoutCursor;
+// The largest parts of the remaining state, each in a leaf of its own in protocol version `V123` and later.
+mod lodged;
+mod lodging;
+pub use lodged::Lodging;
+pub use lodging::LodgingCursor;
 // From `V116`, each account's counts, each market's trailing-stop peaks, and the sets the remaining-state leaf sizes.
 mod counts;
 pub use counts::{AccountCounts, CountsWalk, counts_hash, counts_key};

@@ -51,14 +51,20 @@ pub(crate) struct CloseoutWalk {
     before: Option<crate::closeout_index::Snapshot>,
 }
 
-/// The accounts a command's fills touched, checked once its fills are done (`Engine::check_filled_accounts`).
+/// The accounts a command's fills touched, checked once its fills are done (`Engine::check_filled_accounts`), in
+/// account order: the engine holds them while the check runs, and the continuation commits them by their tree
+/// (`closeout::filled`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct FilledCheck {
-    pub(crate) accounts: Vec<AccountId>,
+    /// How many accounts it checks.
+    pub(crate) count: u64,
     /// How many it has checked.
     #[serde(default)]
-    pub(crate) at: usize,
+    pub(crate) at: u64,
+    /// The last account it called a close-out on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) after: Option<AccountId>,
     pub(crate) level_bps: i64,
     /// An admin command's outcome, its last event so far, taken back to stay its last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -167,14 +173,16 @@ impl Engine {
         }
     }
 
-    /// The check of the accounts noted since the last (`check_filled_accounts`), taken off the engine: `None` when
-    /// none was noted or no grid applies.
+    /// The check of the accounts noted since the last (`check_filled_accounts`), which the engine then holds as the
+    /// ones it checks: `None` when none was noted or no grid applies.
     pub(crate) fn begin_filled_check(&mut self, cmd: Option<&Command>, events: &mut Events) -> Option<Task> {
-        let accounts = std::mem::take(&mut self.filled_accounts);
+        let accounts = self.filled_accounts.take_noted();
         let level_bps = self.params.as_ref().map(|params| params.closeout_level_bps);
         let level_bps = level_bps.filter(|_| !accounts.is_empty() && self.portfolio_rules().is_some())?;
         let outcome = if cmd.is_some_and(is_admin) { events.take_last() } else { None };
-        Some(Task::FilledCheck(FilledCheck { accounts: accounts.into_iter().collect(), at: 0, level_bps, outcome }))
+        let count = accounts.len();
+        self.filled_accounts.checking = accounts;
+        Some(Task::FilledCheck(FilledCheck { count, at: 0, after: None, level_bps, outcome }))
     }
 
     /// One step of the check of the accounts a command's fills touched: an account's close-out taken up, a unit's
@@ -189,10 +197,13 @@ impl Engine {
             check.at += 1;
             return Step::Yield;
         }
-        let Some(account) = check.accounts.get(check.at).copied() else {
+        let next = (check.at < check.count).then(|| self.filled_accounts.checking.next_after(check.after)).flatten();
+        let Some(account) = next else {
+            self.filled_accounts.checking.clear();
             events.extend(check.outcome.take());
             return Step::Return(Outcome::Done);
         };
+        check.after = Some(account);
         Step::Call(Task::CloseOut(CloseOut::new(account, Context::Price { level_bps: check.level_bps })))
     }
 }

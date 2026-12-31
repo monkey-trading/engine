@@ -110,7 +110,11 @@ impl<C: VoteChain> Voter<C> {
         let venues = load_venues(&section.node_config).context("vote.node_config")?;
         let sources = Sources::open(&section.sources)?;
         let store = Store::open(&data_dir.join("vote"))?;
-        let state = store.state(Deployment { chain_id: account.chain_id(), contract: section.contract })?;
+        let state = store.state(Deployment {
+            chain_id: account.chain_id(),
+            contract: section.contract,
+            account: Some(account.address),
+        })?;
         let catalog = store.catalog();
         Ok(Self {
             chain,
@@ -256,7 +260,7 @@ impl<C: VoteChain> Voter<C> {
         if !matches!(called, Err(Failed::Unsent(_))) {
             poll.sent += 1;
         }
-        called.map_err(Failed::into_error)
+        called.map(|_| ()).map_err(Failed::into_error)
     }
 
     /// Reads the account's balance when due, at every poll while low, and warns while it is below the minimum.

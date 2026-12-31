@@ -12,12 +12,13 @@
 //!   nothing else.
 //!
 //! The continuation holds the restore points, the root and the continuation's stream, digest, place and filled
-//! accounts at INIT and at the latest boundary's start (`Guard`), and the guard reads only them and the units, so
-//! full and sparse execution decide alike. A deferral checks the accounts the boundaries before it filled, so a
-//! boundary's point keeps room for that check, `TAIL_UNITS_PER_FILLED_ACCOUNT` units a filled account: the point is
-//! kept only where the units so far leave that room below the horizon less its reserve, and the guard is due that
-//! much earlier while it is the latest. A unit at which the guard is due is the return: it restores the point and
-//! runs the deferral or the refusal, and the drains and the halt after it fit the reserve and the point's room.
+//! accounts, by their tree's root and count, at INIT and at the latest boundary's start (`Guard`), and the guard reads
+//! only them and the units, so full and sparse execution decide alike. A deferral checks the accounts the boundaries
+//! before it filled, so a boundary's point keeps room for that check, `TAIL_UNITS_PER_FILLED_ACCOUNT` units a filled
+//! account: the point is kept only where the units so far leave that room below the horizon less its reserve, and the
+//! guard is due that much earlier while it is the latest. A unit at which the guard is due is the return: it restores
+//! the point and runs the deferral or the refusal, and the drains and the halt after it fit the reserve and the
+//! point's room.
 //!
 //! `Engine::apply` counts no unit. A bound from the engine's full state (`bound`) says when a command could take a
 //! sixteenth of the horizon, or reach the guard's floor where that is lower (`Engine::counts`), and only then is the
@@ -47,6 +48,7 @@ use std::collections::BTreeSet;
 use alloy_primitives::B256;
 use serde::{Deserialize, Serialize};
 
+use crate::closeout::{FilledRoot, FilledSet};
 use crate::corporate::TimelineStage;
 use crate::derived::DerivedOutput;
 use crate::engine::Engine;
@@ -90,7 +92,8 @@ pub(crate) struct Guard {
     pub(crate) fired: bool,
 }
 
-/// A restore point: the state root there, and the continuation's digest, stream, place and filled accounts.
+/// A restore point: the state root there, and the continuation's digest, stream, place and filled accounts, by their
+/// tree's root and count. No check is under way at one.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Restore {
@@ -99,8 +102,8 @@ pub(crate) struct Restore {
     #[serde(default)]
     pub(crate) stream: Stream,
     pub(crate) program: Program,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub(crate) filled_accounts: BTreeSet<AccountId>,
+    #[serde(default, skip_serializing_if = "FilledRoot::is_empty")]
+    pub(crate) filled_accounts: FilledRoot,
     /// The room a deferral from here keeps for checking the filled accounts (`TAIL_UNITS_PER_FILLED_ACCOUNT`).
     #[serde(default, skip_serializing_if = "crate::machine::is_zero")]
     pub(crate) tail: u64,
@@ -123,11 +126,13 @@ pub(crate) enum Unit {
     Due(Verdict),
 }
 
-/// The engine's state at the restore points `Engine::step` may return to, encoded, where the bound kept it.
+/// The engine's state at the restore points `Engine::step` may return to, encoded, where the bound kept it, and at the
+/// boundary's the accounts a fill touched there, where the engine holds them all. INIT's are none.
 #[derive(Debug, Default)]
 pub(crate) struct RestoreStates {
     pub(crate) init: Option<Vec<u8>>,
     pub(crate) boundary: Option<Vec<u8>>,
+    pub(crate) boundary_filled: Option<BTreeSet<AccountId>>,
 }
 
 /// How a unit runs: proving, as `Engine::step` does, or counting, as `apply`'s count does, with no root at a restore
@@ -180,14 +185,14 @@ impl Horizon {
 impl Restore {
     /// The restore point `continuation` stands at, with `root` the state's root there.
     fn at(continuation: &Continuation, root: B256) -> Self {
-        let filled = continuation.filled_accounts.len() as u64;
+        let filled = continuation.filled_accounts.noted;
         Self {
             root,
             digest: continuation.digest.clone(),
             stream: continuation.stream.clone(),
             program: continuation.program.clone(),
-            filled_accounts: continuation.filled_accounts.clone(),
-            tail: filled.saturating_mul(TAIL_UNITS_PER_FILLED_ACCOUNT),
+            filled_accounts: filled,
+            tail: filled.count.saturating_mul(TAIL_UNITS_PER_FILLED_ACCOUNT),
         }
     }
 
@@ -224,7 +229,8 @@ impl Restore {
             && frame.cursor.is_none()
             && frame.left == 0
             && self.stream.pending.is_empty()
-            && self.tail == (self.filled_accounts.len() as u64).saturating_mul(TAIL_UNITS_PER_FILLED_ACCOUNT)
+            && self.filled_accounts.well_formed()
+            && self.tail == self.filled_accounts.count.saturating_mul(TAIL_UNITS_PER_FILLED_ACCOUNT)
     }
 }
 
@@ -255,8 +261,8 @@ impl Engine {
         Event::TraceHorizonRefused { horizon: self.horizon.units, boundary }
     }
 
-    /// From `V120`, at a command's first phase, opens the guard at INIT, at the root before the unit, keeping the state
-    /// where the bound says the room could run out.
+    /// From `V120`, at a command's first phase, opens the guard at INIT, at the root before the unit. A whole engine,
+    /// given no `root`, keeps the state there where the bound says the room could run out.
     pub(crate) fn open_guard(
         &mut self,
         continuation: &mut Continuation,
@@ -267,18 +273,20 @@ impl Engine {
         if self.protocol_version < ProtocolVersion::V120 {
             return;
         }
+        let whole = root.is_none();
         let root = self.restore_root(mode, root);
         continuation.guard = Some(Guard { init: Restore::at(continuation, root), boundary: None, fired: false });
         let room = self.untracked(|engine| engine.trace_bound(input.sequenced())) < self.horizon.guard_at();
         self.restore_states = RestoreStates::default();
-        if mode == Mode::Prove && !room {
+        if mode == Mode::Prove && !room && whole {
             self.restore_states.init = Some(self.encode_state());
         }
     }
 
     /// At the start of a catch-up boundary past the first, moves the guard's boundary restore point here, at the root
     /// before the unit, where the units so far leave the room a deferral from here keeps below the horizon less its
-    /// reserve, keeping the state where the bound from here says the room could run out.
+    /// reserve. A whole engine, given no `root`, keeps the state there where the bound from here says the room could
+    /// run out.
     pub(crate) fn keep_boundary(
         &mut self,
         continuation: &mut Continuation,
@@ -289,53 +297,66 @@ impl Engine {
         if !continuation.keep_point(self.horizon, || self.restore_root(mode, root)) {
             return;
         }
-        let tail = (continuation.filled_accounts.len() as u64).saturating_mul(TAIL_UNITS_PER_FILLED_ACCOUNT);
+        let tail = continuation.filled_accounts.noted.count.saturating_mul(TAIL_UNITS_PER_FILLED_ACCOUNT);
         // While this point is the latest, the guard is due at the horizon less its reserve, less the point's room.
         let bound = continuation.units.saturating_add(self.untracked(|engine| engine.trace_bound(input.sequenced())));
         let due_at = self.horizon.guard_at().saturating_sub(tail);
-        let kept = (mode == Mode::Prove && bound >= due_at).then(|| self.encode_state());
+        let kept = (mode == Mode::Prove && bound >= due_at && root.is_none()).then(|| self.encode_state());
+        let filled = kept.as_ref().and_then(|_| self.filled_accounts.noted.whole().cloned());
         self.restore_states.boundary = kept;
+        self.restore_states.boundary_filled = filled;
     }
 
-    /// Keeps `state`, this engine's encoding at the restore point the next unit of `continuation` returns to, for a
-    /// step resumed on an engine rebuilt from the root alone, which keeps none: the witness of the root the
-    /// continuation holds for the point.
+    /// Keeps `state`, this engine's encoding at the restore point the next unit of `continuation` returns to, with
+    /// `filled`, the accounts a fill had touched there, for a step resumed on an engine rebuilt from the root alone,
+    /// which keeps neither: the witness of the root and of the touched accounts' tree the continuation holds for the
+    /// point.
     /// Error cases:
     /// - the next return takes up no restore point
-    /// - `state` is not an engine's encoding whose root is the point's
-    pub fn witness_restore(&mut self, continuation: &Continuation, state: &[u8]) -> Result<(), StepError> {
+    /// - `state` is not an engine's encoding whose root is the point's, or `filled` not the accounts its tree commits
+    pub fn witness_restore(
+        &mut self,
+        continuation: &Continuation,
+        state: &[u8],
+        filled: &BTreeSet<AccountId>,
+    ) -> Result<(), StepError> {
         // At a boundary's start the next unit first keeps its point here where there is room, and returns in place.
         if continuation.at_boundary_start() && continuation.point_fits_here(self.horizon) {
             return Err(StepError::NoRestorePoint);
         }
         let (point, slot) = continuation.return_point().ok_or(StepError::NoRestorePoint)?;
         let mut witness: Engine = serde_json::from_slice(state).map_err(|_| StepError::WitnessMismatch)?;
-        if B256::from(witness.state_root()) != point.root {
+        let touched = FilledSet::of(filled.clone()).root();
+        if B256::from(witness.state_root()) != point.root || touched != point.filled_accounts {
             return Err(StepError::WitnessMismatch);
         }
         let kept = Some(state.to_vec());
         match slot {
             Slot::Init => self.restore_states.init = kept,
-            Slot::Boundary => self.restore_states.boundary = kept,
+            Slot::Boundary => {
+                (self.restore_states.boundary, self.restore_states.boundary_filled) = (kept, Some(filled.clone()));
+            }
         }
         Ok(())
     }
 
     /// The engine at the restore point the next unit of `continuation` returns to, with its root, from the state the
-    /// bound kept there: what a side builds that unit's witness from. `None` when the unit takes up no point, or the
-    /// bound kept no state there.
+    /// bound kept there and the accounts a fill had touched there: what a side builds that unit's witness from. `None`
+    /// when the unit takes up no point, or the bound kept no state there.
     #[doc(hidden)]
     pub fn return_state(&self, continuation: &Continuation) -> Option<Engine> {
         if continuation.at_boundary_start() && continuation.point_fits_here(self.horizon) {
             return None;
         }
         let (_, slot) = continuation.return_point()?;
-        let state = match slot {
-            Slot::Init => self.restore_states.init.as_ref(),
-            Slot::Boundary => self.restore_states.boundary.as_ref(),
-        }?;
+        let (state, filled) = match slot {
+            Slot::Init => (self.restore_states.init.as_ref(), None),
+            Slot::Boundary => (self.restore_states.boundary.as_ref(), self.restore_states.boundary_filled.as_ref()),
+        };
         let mut engine = Engine { horizon: self.horizon, ..Engine::default() };
-        engine.restore_state(state, continuation.ts);
+        engine.restore_state(state?, continuation.ts);
+        engine.filled_accounts.noted = FilledSet::of(filled.cloned().unwrap_or_default());
+        engine.filled_accounts.roots();
         engine.state_root();
         Some(engine)
     }
@@ -356,13 +377,15 @@ impl Engine {
         let point = continuation.return_point().map(|(point, slot)| (point.clone(), slot));
         let restored = match point {
             Some((point, slot)) => {
-                let kept = match slot {
-                    Slot::Init => self.restore_states.init.take(),
-                    Slot::Boundary => self.restore_states.boundary.take(),
+                let (kept, filled) = match slot {
+                    Slot::Init => (self.restore_states.init.take(), None),
+                    Slot::Boundary => (self.restore_states.boundary.take(), self.restore_states.boundary_filled.take()),
                 };
                 if !at_point {
                     let state = kept.ok_or(StepError::Unrestorable)?;
                     self.restore_state(&state, continuation.ts);
+                    // The accounts a fill touched there, kept or witnessed with the state; none at INIT.
+                    self.filled_accounts.noted = FilledSet::of(filled.unwrap_or_default());
                     // The rest of the unit reads the state at the point, which the continuation's root for it commits.
                     self.start_reads();
                 }
@@ -397,10 +420,13 @@ impl Engine {
         }
     }
 
-    /// This engine's encoding, which holds every part the root commits. Encoding it is no read of the unit's.
+    /// Returns this engine's encoding, which holds every part the root commits. Encoding it records no read of a
+    /// tracked collection or of a part with a leaf of its own. Only a whole engine keeps its state. A step from a
+    /// witness keeps none, since its engine ends with the unit, and a unit that returns stands on the state that the
+    /// witness gives (`Standing::at_point`).
     fn encode_state(&mut self) -> Vec<u8> {
         // Every field is a map, list, string or integer.
-        self.untracked(|engine| serde_json::to_vec(engine).expect("the engine encodes"))
+        self.unnoted(|engine| engine.untracked(|engine| serde_json::to_vec(engine).expect("the engine encodes")))
     }
 
     /// Stands this engine at the state `state` encodes, at the same horizon, rebuilding what a decoded engine lacks at

@@ -2,16 +2,15 @@
 
 use std::collections::BTreeMap;
 
+use chrono::NaiveDate;
 use serde::Serialize;
 
 use crate::Fixed;
 use crate::access::AccessPolicy;
 use crate::auth::{ClientAuth, Operator};
 use crate::awards::AwardCap;
-use crate::benchmark::BenchmarkHistory;
 use crate::binary::BinaryBook;
 use crate::carry::{CarryProgress, CarrySource};
-use crate::close_spread::PendingCeiling;
 use crate::corporate::SnapshotSplit;
 use crate::deposits::CustodyCheckpoint;
 use crate::election::OperatorElection;
@@ -20,17 +19,16 @@ use crate::engine::Engine;
 use crate::governance::Governance;
 use crate::house_loss::HouseLoss;
 use crate::inputs::InputCounters;
-use crate::merkle::RelayoutCursor;
 use crate::merkle::state::is_zero;
 use crate::merkle::state::rest::{
-    BinaryBookRest, ElectionRest, FaultsRest, GovernanceRest, OperatorBoundsRest, Part, StakingRest, TurnsRest,
+    BinaryBookRest, CeilingRest, ElectionRest, FaultsRest, GovernanceRest, Keyed, OperatorBoundsRest, ParamsRest, Part,
+    StakingRest, TurnsRest,
 };
-use crate::merkle::{CountsWalk, SetCounts};
+use crate::merkle::{CountsWalk, Lodging, LodgingCursor, RelayoutCursor, SetCounts};
 use crate::notice::Notice;
 use crate::operator_bounds::OperatorBounds;
 use crate::operator_faults::OperatorFaults;
-use crate::options::Surfaces;
-use crate::params::ProtocolParams;
+use crate::options::OptionSurface;
 use crate::pre_open::RollbackRecord;
 use crate::protocol::ProtocolVersion;
 use crate::staking::Staking;
@@ -42,7 +40,8 @@ use crate::types::{MarketId, Millis, OrderId};
 #[derive(Serialize)]
 #[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 pub(super) struct Globals<'a> {
-    params: &'a Option<ProtocolParams>,
+    /// In protocol version `V123` and later, the parameters leave out the binary terms and the offset grid.
+    params: Option<ParamsRest<'a>>,
     house_cash: Fixed,
     benchmarks: &'a BTreeMap<String, i64>,
     global_stress_floor: usize,
@@ -55,8 +54,9 @@ pub(super) struct Globals<'a> {
     operator: &'a Option<Operator>,
     global_reduce_only: bool,
     markout_base: u64,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    benchmark_history: &'a BenchmarkHistory,
+    /// In protocol version `V123` and later, each benchmark's rates encode as `null`.
+    #[serde(skip_serializing_if = "Keyed::is_empty")]
+    benchmark_history: Keyed<'a, String, BTreeMap<NaiveDate, Fixed>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     emissions: &'a Option<Emissions>,
     #[serde(skip_serializing_if = "Fixed::is_zero")]
@@ -91,9 +91,10 @@ pub(super) struct Globals<'a> {
     /// From `V40`; omitted until the registry is installed, so earlier roots stand.
     #[serde(skip_serializing_if = "Option::is_none")]
     close_spread_ceilings: &'a Option<BTreeMap<MarketId, i64>>,
-    /// From `V40`; omitted while no adoption waits out its notice, so earlier roots stand.
+    /// From `V40`; omitted while no adoption waits out its notice, so earlier roots stand. In protocol version `V123`
+    /// and later, it leaves out the listing it binds.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pending_ceiling: &'a Option<PendingCeiling>,
+    pending_ceiling: Option<CeilingRest<'a>>,
     #[serde(skip_serializing_if = "HouseLoss::is_default")]
     house_loss: &'a HouseLoss,
     /// From `V70`; omitted until the fault proof contract is recorded, so earlier roots stand. From `V114` without
@@ -114,9 +115,10 @@ pub(super) struct Globals<'a> {
     /// From `V94`; omitted until a factory is recorded, so earlier roots stand.
     #[serde(skip_serializing_if = "Option::is_none")]
     sub_account_factory: &'a Option<SubAccountFactory>,
-    /// From `V104`; omitted until a surface is set, so earlier roots stand.
-    #[serde(skip_serializing_if = "Surfaces::is_default")]
-    options: &'a Surfaces,
+    /// From `V104`; omitted until a surface is set, so earlier roots stand. In protocol version `V123` and later, each
+    /// underlying's surfaces encode as `null`.
+    #[serde(skip_serializing_if = "Keyed::is_empty")]
+    options: Keyed<'a, MarketId, BTreeMap<Millis, OptionSurface>>,
     /// From `V107`; omitted until binaries hold state, so earlier roots stand. From `V114` without the frozen models.
     #[serde(skip_serializing_if = "Part::is_empty")]
     binaries: Part<'a, BinaryBook, BinaryBookRest<'a>>,
@@ -141,6 +143,9 @@ pub(super) struct Globals<'a> {
     /// From `V121`; omitted until the counters are recorded, so earlier roots stand.
     #[serde(skip_serializing_if = "Option::is_none")]
     input_counters: &'a Option<InputCounters>,
+    /// The progress of the activation of `V123` while it moves parts into leaves of their own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lodging: &'a Option<LodgingCursor>,
 }
 
 /// The shape of the remaining-state leaf, for the bounds test.
@@ -160,7 +165,9 @@ impl Engine {
     pub(super) fn globals(&self) -> Globals<'_> {
         // Every field is named, so a field added to `Engine` fails to compile until a leaf holds it.
         let Engine {
-            params,
+            // The views below hold these. In protocol version `V123` and later, the views leave out the parts with leaves
+            // of their own.
+            params: _,
             markets: _,
             accounts: _,
             house_cash,
@@ -227,8 +234,9 @@ impl Engine {
             relayout,
             counts_walk,
             input_counters,
+            lodging,
             close_spread_ceilings,
-            pending_ceiling,
+            pending_ceiling: _,
             session_keys: _,
             toxicity_scores: _,
             markout_spreads: _,
@@ -244,6 +252,10 @@ impl Engine {
             command_ms: _,
             hot_indexes: _,
             closeout_index: _,
+            // These hold the parts in the tree at the last root and the flags that reads of the parts set. Neither is
+            // state.
+            lodged_held: _,
+            lodged_probes: _,
             // Derived output, which no state holds.
             derived: _,
             fill_times: _,
@@ -268,7 +280,7 @@ impl Engine {
         let operator_bounds = self.bounds_part();
         let governance = self.governance_part();
         Globals {
-            params,
+            params: self.params_rest(),
             house_cash: *house_cash,
             benchmarks,
             global_stress_floor: *global_stress_floor,
@@ -281,7 +293,7 @@ impl Engine {
             operator,
             global_reduce_only: *global_reduce_only,
             markout_base: *markout_base,
-            benchmark_history,
+            benchmark_history: self.keyed(benchmark_history, |name| Lodging::History(name.clone())),
             emissions,
             unfinalised_house_deposits: *unfinalised_house_deposits,
             custody_checkpoint: *custody_checkpoint,
@@ -294,7 +306,7 @@ impl Engine {
             daily_turns,
             governance,
             close_spread_ceilings,
-            pending_ceiling,
+            pending_ceiling: self.ceiling_rest(),
             house_loss,
             operator_faults,
             notice,
@@ -302,7 +314,7 @@ impl Engine {
             carried_from,
             carry,
             sub_account_factory,
-            options,
+            options: self.keyed(options.lodged(), |market| Lodging::Surfaces(*market)),
             binaries,
             rollback,
             sessions_at,
@@ -311,6 +323,7 @@ impl Engine {
             sets: (*protocol_version >= ProtocolVersion::V116).then(|| self.set_counts()),
             snapshot_split,
             input_counters,
+            lodging,
         }
     }
 }

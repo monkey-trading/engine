@@ -1,6 +1,7 @@
 //! The price vote a scenario's vault names among its dispute contracts: `PriceVote` over the vault and its bond escrow,
 //! with the contract's shortest commit and reveal periods, a minute each, which the scenario warps past, and the
 //! deployment's quorum, slash, rule bounds and first rule set (`[price_vote]` in `ops/runbooks/production-deployment.toml`).
+//! The price vote burns the deployment's share of a slashed self-bond.
 
 use alloy::primitives::Address;
 use alloy::rpc::client::RpcClient;
@@ -23,6 +24,6 @@ const RULES: (u32, [u16; 8]) = (30, [5, 10, 10, 10, 10, 10, 10, 15]);
 /// Deploys the price vote over `vault` and its bond escrow `escrow`, from `from`, and returns its address.
 pub(super) async fn deploy(provider: &RpcClient, from: Address, (vault, escrow): (Address, Address)) -> Address {
     let terms = (PERIOD_SECS, PERIOD_SECS, QUORUM_BPS, SLASH_BPS);
-    let args = (vault, escrow, terms, BOUNDS, RULES).abi_encode_params();
+    let args = (vault, escrow, terms, BOUNDS, RULES, super::BOND_BURN_BPS).abi_encode_params();
     deploy_artifact(provider, from, "PriceVote.sol/PriceVote.json", &args).await
 }

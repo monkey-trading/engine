@@ -258,6 +258,8 @@ an index: load only the rule whose hint matches the current action.
   the last moved in its own collection (`merkle/relayout.rs`, `RelayoutCursor`); a restriction or relisting merging a
   market's margin bands past 16 refused (`Engine::check_restricted_bands`);
   `tests/size_caps.rs` and `tests/size_caps/`),
+  the largest parts of the remaining state in leaves of their own (`merkle/lodged.rs`, `lodged.rs`,
+  `merkle/state/rest/lodged.rs`, `merkle/lodging.rs`, `tests/binaries/lodged.rs`),
   from `V78` the operator's status notice (`notice.rs`: one 1 to 280 character plain-text message, no markup or link, set and cleared by the operator's signed `SetNotice` and `ClearNotice` whether or not votes govern, held in state with the time it was set, `tests/notice.rs`),
   from `V113` the listing cap (`market::MAX_LISTED_MARKETS`, 256, in `admin/listing.rs`: a listing of a new market that
   would take the listed markets that are not binary strikes past it is refused, through `UpsertMarket` as through a
@@ -315,9 +317,11 @@ an index: load only the rule whose hint matches the current action.
   and takes back (`Engine::attach_tree`), `tests/root_deltas.rs`). It does no IO and uses no clocks,
   randomness, or floats. From #1866 a command runs as a fixed sequence of phases of resumable units (`machine/`):
   `Engine::apply` runs every unit in one call, `Engine::step` one unit from the state the root commits and a
-  `Continuation` (the phase and walk cursor, `apply`'s locals, the accounts a fill touched, I and its read position,
-  the entry digest's chain value and SHA-256 midstate, the event stream's pending segments and held-back events, the
-  unit count), each input chunk proven against I (`machine/input.rs`), at most 64 KiB of event bytes a unit with a
+  `Continuation` (the phase and walk cursor, `apply`'s locals, the accounts a fill touched and those the check after the
+  fills walks, each as a sparse Merkle tree's root and count keyed by address, the engine holding the accounts
+  (`closeout/filled.rs`), I and its read position, the entry digest's chain value and SHA-256 midstate, the event
+  stream's pending segments and held-back events, the unit count), each input chunk proven against I
+  (`machine/input.rs`), at most 64 KiB of event bytes a unit with a
   long run the input holds kept as its place there (`machine/stream.rs`), HALT finalising d, the entry's identity in
   the command prefix (`machine/digest.rs`), and a step from HALT the identity; `Engine::claim_at` the (root,
   continuation hash) a dispute posts; walks one member a unit: the emission close's weigh and allocate passes, the
@@ -377,10 +381,10 @@ an index: load only the rule whose hint matches the current action.
   and the trigger index against full scans;
   from `V120` the horizon guard (`machine/horizon/`, #1876): every trace fits `TRACE_HORIZON` (2^32) units,
   `TRACE_RESERVE` (2^12) kept for a command's end, the continuation's `Guard` holding the restore points (root, digest,
-  stream, place, filled accounts) at INIT and at the latest start of a boundary past the first, where the timeline
-  stops before the boundary it found (`TimelineStage::Next`, a unit of its own), each root the one the step knows
-  before its unit, a witness's claim root (`horizon::Standing`), and a unit at the horizon less its reserve returning
-  there (`horizon/continuation.rs`): a catch-up that kept a boundary's point deferred at the latest one kept
+  stream, place, filled accounts' root and count) at INIT and at the latest start of a boundary past the first, where
+  the timeline stops before the boundary it found (`TimelineStage::Next`, a unit of its own), each root the one the step
+  knows before its unit, a witness's claim root (`horizon::Standing`), and a unit at the horizon less its reserve
+  returning there (`horizon/continuation.rs`): a catch-up that kept a boundary's point deferred at the latest one kept
   (`CatchUpDeferred`), one that kept none refused naming its first boundary when it reached the horizon inside it
   (until a second begins, the timeline's search for it and the drains of its last unit's events included) or had
   begun two or more, any other command undone and refused (`TraceHorizonRefused`);
@@ -390,8 +394,9 @@ an index: load only the rule whose hint matches the current action.
   can be due at (`guard_floor`): in place, unit by unit, where the bound keeps the guard from falling due whatever
   accounts fills touch, else on a copy first, running the verdict (`horizon/count.rs`), `Engine::step` keeps the state at a restore point
   only where the bound says the room could run out, a returning unit's witness gives the state at its point, proven
-  against the point's root (`Witness::step`, `Builder::returning`, `Engine::return_state`), `Engine::witness_restore`
-  takes that state for a step on a whole engine rebuilt from the root, and `catch_up_pending` asks for `Tick`s first
+  against the point's root (`Witness::step`, `Builder::returning`, `Engine::return_state`), with the accounts a fill
+  had touched there, against the point's touched-accounts root, `Engine::witness_restore` takes that state and those
+  accounts for a step on a whole engine rebuilt from the root, and `catch_up_pending` asks for `Tick`s first
   where a deferral could fall; the `short-horizon` feature takes 2^8 for development stacks, which a `production`
   node build refuses (`tests/trace_horizon.rs`, `tests/trace_horizon/`, the bound held to every reference log's
   count in `tests/reference_logs.rs`, to the mass cases' in `tests/mass_events_benchmark/` and to the count of a
@@ -415,7 +420,8 @@ an index: load only the rule whose hint matches the current action.
   from the engine's encoding as its leaf's fields and the JSON its state hash covers, `witness/markets.rs`, which the
   step hashes and rebuilds the market from, its spec and quotes kept as that JSON until a unit reads them (one given at a length not its own ends the step
   if read, `Missing::Value`),
-  `lazy.rs`, `market::LazySpec`, the part's subtree hashes taken once and only the written paths' again,
+  `lazy.rs`, `market::LazySpec`, the members of a spec that a unit reads from the spec's JSON alone,
+  `market/lazy/members.rs`, the part's subtree hashes taken once and only the written paths' again,
   `Part::rehash`, and the level index built only once a unit reads a level, `Engine::ensure_level_index`), and the
   remaining
   state, which names the market ids, each counted set's size (`merkle/sets.rs`, a sparse map's length the
@@ -426,13 +432,18 @@ an index: load only the rule whose hint matches the current action.
   holder's account, so no rebuilt index's emptiness or size decides a step outside the accounts read); peaks and
   pending markouts a witness leaves out end the step if read (`tracked::Missing`); a period close's allocation unit
   takes its weight from the witness with its path, checked against the continuation's accumulator
-  (`WitnessError::Weight`), and is refused with none (`StepError::Unweighed`); the part of the tree
-  (`witness/part.rs`, `StateTree::part`) takes each branch off its paths by its two children's hashes; `Witness::step`
+  (`WitnessError::Weight`), and is refused with none (`StepError::Unweighed`); a unit that notes, tests or checks the
+  accounts a fill touched reads them from the parts of their trees the witness gives on the paths to its lists'
+  accounts, the least noted account and a check's cursor and next account (`witness/filled.rs`), checked against the
+  continuation's roots (`WitnessError::Filled`), an account off a part's paths ending the step (`Missing::Filled`), and
+  an engine that holds other accounts than the continuation commits is refused (`StepError::Untouched`); the part of
+  the tree (`witness/part.rs`, `StateTree::part`) takes each branch off its paths by its two children's hashes;
+  `Witness::step`
   checks the part against the claim's root, every leaf the given engine encodes and every leaf the closure, the
   markets and the lists need, runs `Engine::step`, checks each read against its kind's classes (`witness/classes.rs`:
   whole, address-keyed, market-keyed, point lookup, walked, contiguous queue, emptiness by committed count, scan),
-  writes the changes into the part, refuses a custody change (from `V119` one to the receipt coverage, a legacy
-  count or the exit terms, the withdrawal queue's tickets and head and the custody state leaf given and written, until #1874), a unit of an
+  writes the changes into the part, the exit terms among them (`witness/terms.rs`), refuses a custody change while
+  the root commits no custody indexes (`WitnessError::Custody`), a unit of an
   activation's walks (`WitnessError::Activation`: no root before `V116` bounds an account's orders or markouts, the
   owner's decision on #1868, `V114`'s relayout, which an activation from before it runs first, and `V119`'s custody
   build), custody indexes that do not match the version (`V119`) and an entry no leaf binds (a position at a binary or the notes' market, a bet elsewhere, levels or open
@@ -442,7 +453,8 @@ an index: load only the rule whose hint matches the current action.
   the list an honest side posts from a unit's reads, with the peaks of each market read; the activation writes each
   account's count leaf one account a unit (`Engine::write_next_counts`), its cursor in the remaining state; the notes
   queue's tail is read at the ticket before the next; `tests/witness.rs` (every unit from its witness, padded lists,
-  omissions, forged witnesses refused by kind, the activation refused), `tests/read_classes.rs` and
+  omissions, forged witnesses refused by kind, the activation refused), `tests/resumable_custody/witness.rs` (every
+  custody unit from its witness, custody omissions, forged exit terms), `tests/read_classes.rs` and
   `mass_events_benchmark`'s `every_mass_event_reads_only_as_its_kinds_classes_allow` (every read's mode within its
   kind's classes) and `every_unit_of_every_mass_event_proves_from_its_witness` (on 100 accounts,
   `common::reads::prove_units`), and
@@ -470,9 +482,11 @@ an index: load only the rule whose hint matches the current action.
   `tests/guest.rs` runs every unit of every reference log from `V116` through the guest's input to the whole replay's
   claim, and `examples/guest_inputs.rs` writes each kind's input of a reference log for CI's guest job; `tests/guest_budget.rs`
   (ignored; `tests/guest_budget/`) writes the inputs of the guest's per-step budget, a state with the most markets at every size
-  cap and the most binary strikes, two families on it, and each kind's first unit and the unit of each kind that reads
-  the most entries on the launch book (`Selection::Sampled`, which passes over a custody change and an activation's
-  walk); the guest does not bound a posted list's length, which the dispute game's bound sets. `impl Engine` is split by area (`engine/mod.rs`
+  cap and the most binary strikes and each part with a leaf of its own at its caps, two families on it, that state's
+  fixed part again at a quarter, a half, all and twice those parts' caps (`scales/`), and each kind's first unit and the
+  unit of each kind that reads the most entries on the launch book (`Selection::Sampled`, which passes over the units a
+  step refuses); the guest does not bound a posted list's length, which the dispute game's bound sets. `impl Engine` is
+  split by area (`engine/mod.rs`
   for state and dispatch with house NAV and exposure caps in `engine/house.rs`, per-market state in
   `engine/market.rs`, `marks.rs`, `execution/`,
   `markouts.rs`, `closeout/` with, from any version, the derived close-out index in `closeout_index/` (a check site
@@ -518,10 +532,17 @@ an index: load only the rule whose hint matches the current action.
   `sp1-sdk` 6.10, its own lockfile, the commands in `lib.rs` and the CLI in `main.rs`): `program <elf>` prints the program hash a release records (the verifying key's hash as SP1's verifiers
   take a program's key, `HashableKey::bytes32`), `execute` runs inputs in SP1's executor and holds each to its `<input>.statement`, failing a run whose public values
   are no statement, `prove` makes a
-  compressed proof on the CPU (about 28 GiB at one worker of each kind) and `verify` checks one under the program hash a
-  release records, `--release` and `--statement` checking its statement. `deny.toml` is the workspace's cargo-deny
-  policy for both, with SP1's `sha3` patches' repository allowed and two advisories in SP1's host tree ignored, each
-  with its reason. `README.md` covers building and running it.
+  compressed proof and `verify` checks one under the program hash a
+  release records, `--release` and `--statement` checking its statement. `prove` proves on SP1's CPU prover, or with
+  `--gpu` on SP1's CUDA prover, and the host's `lib.rs` documents its checks. The host turns on `sp1-sdk`'s `cuda`
+  feature, which adds SP1's client for its GPU prover. The client builds without CUDA. `guest/image/Dockerfile` builds
+  the prover image, which holds the host
+  tool, the release's guest program, SP1's `sp1-gpu-server` and NVIDIA's CUDA runtime, with `engine-guest prove` as its
+  entry point. `scripts/build-prover-image.sh` builds the image as an OCI archive with its digest, and
+  `scripts/check-prover-image.sh` runs a built image. Each script's header describes it. `docs/proving.md` shows a
+  watcher how to check and run the image. `deny.toml` is the workspace's cargo-deny
+  policy for both. It allows the repository of SP1's `sha3` patches. It also ignores some advisories in SP1's host
+  tree, each with its reason. `README.md` covers building and running it.
 - **crates/wire/** — `engine-wire`: the signed answers the node and its clients share. The
   digests the enclave key signs over each API response (`engine.response.v1`) and stream frame
   (`engine.frame.v1`), `verify_response`, `verify_received` (a response from its header values as
@@ -1111,7 +1132,8 @@ an index: load only the rule whose hint matches the current action.
   transaction, resuming from the relayer's track on chain and never over a call that may still land (`pieces.rs`,
   `chain.rs`), a start's read reaching back a page a poll to the first challenge past its deadline, Warning
   `availability_challenged` for every open challenge and Critical `availability_unanswered` past half the deadline for
-  one its log holds or cannot read; `published.rs` reads a range back from its publish calls, keeps it with its posting
+  one its log holds or cannot read, a command request in its own words (nothing is struck) and none for one whose
+  prefixes its log's entry does not join (`alerts.rs`, `tests/commands.rs`); `published.rs` reads a range back from its publish calls, keeps it with its posting
   and checks a log against kept ranges, `engine replay --published`), the price vote watch (`price_challenges.rs`,
   `[price_vote]`: `PriceVote`'s challenges read through the custody quorum, a start's read reaching back over every
   challenge a page a poll, Warning `price_challenged` for every open one, resolved once it ends or a reorganisation undoes it,
@@ -1149,10 +1171,27 @@ an index: load only the rule whose hint matches the current action.
   checkpoint whose points cannot be computed withheld under Critical `checkpoint_points_unavailable`, and
   their root; `tee/digests.rs`) and checked in replay against the replay's prefix, points, stamp, seal link, epoch and
   assignment, and with `--custody-config` against the store's stored fields (`sequencer/replay/checkpoint.rs`), a
-  checkpoint the vault refuses for good (a stamp or an epoch past) superseded durably in the nonce reservation, the
-  worker dropping it and every one signed past it under Warning `checkpoint_superseded`, the next signed over the
-  same parent (`checkpoints/rpc/submission/supersede.rs`, `checkpoints/supersede.rs`), at most one signed checkpoint on its way to
-  finality at a time (`sequencer/checkpoints/hold_back.rs`), from V121 each signing the engine's inputs digest and held
+  checkpoint the vault refuses for good (a stamp past, but for one covering exactly the store's interval cap, or an epoch
+  past) superseded durably in the nonce reservation, the
+  worker dropping it and every one signed over it under Warning `checkpoint_superseded`, the next signed over the
+  same parent or, for the first main checkpoint after `Chains::secure`, the fallback chain's newest link when there
+  is one (`checkpoints/rpc/submission/supersede.rs`, `checkpoints/supersede.rs`), at most one signed checkpoint on its way to
+  finality at a time (`sequencer/checkpoints/hold_back.rs`) but for a checkpoint every `maxInterval` commands after
+  its parent, the cap the start reads from the store through the custody quorum, none for a store whose `maxInterval()`
+  the providers agree reverts, a failed read tried again (`custody/store_cap.rs`), signed whatever is on its way and
+  kept in the gate, oldest first, while the posting queue is full, so a posting delay's backlog posts as a chain of
+  full intervals (`sequencer/checkpoints/interval.rs`), and, while the first checkpoint past the last one the store must
+  take covers fewer commands, a fallback chain of such links counted from that one, which the main chain moves onto
+  when that checkpoint is superseded or a link is final, and which is dropped once that checkpoint is final, the
+  worker posting the chain the final checkpoint is on and dropping, as it arrives, a checkpoint no chain from that one
+  reaches (`checkpoints/supersede.rs`, `sequencer/checkpoints/chains.rs`, a recovery sorting the log's
+  checkpoints into the two in `sequencer/recovery/chains.rs`, and the custody audit's replay, given the store's cap,
+  taking a checkpoint of exactly the cap over an earlier one as a fallback link that supersedes no checkpoint a gap's
+  edge proved, `Replay::hold_to_cap`); the limits #2192 and #2057 close are in `interval.rs`,
+  and the fallback chain's two that #2192 closes, a second checkpoint covering fewer commands than the cap leaving it
+  behind for good and a move onto it that an interval closes before its next checkpoint reading as a fallback link at
+  a restart, in `chains.rs` and `recovery/chains.rs`,
+  from V121 each signing the engine's inputs digest and held
   while the carried stakes are mirrored again or the log records no counters and, with `[checkpoints] input_proof`,
   whose allowed lag the setup reads, until the input proof's sources are read and while one counts and the log does
   not count it from the configured contract, and while a counted source may hold an event older than the lag less 10 minutes
@@ -1437,8 +1476,25 @@ an index: load only the rule whose hint matches the current action.
   shows it open and Warning `watch_challenge_refused` for a refusal no open or published range explains, striking its
   challenge unanswered at the deadline and closing it once another dispute struck the checkpoint, and after an answer
   challenging nothing more until its copy moves unless the copy holds the answered range, every challenge read again
-  until two hours past its deadline, a start refused on a challenger account that is `[prove]`'s
-  (`watch/availability/`); with `[quotes]` (#1697, `watch/quotes/`) it checks every venue quote the log holds: it opens
+  until two hours past its deadline, a start refused on a challenger account that is `[prove]`'s or `[dispute]`'s
+  (`watch/availability/`); with `[dispute]` (`watch/dispute/`, from #1698) it challenges, once a read back of every
+  challenge shows none of its own for the posting (seq, signer epoch and posting time), each posting it judges
+  `watch_root_mismatch` inside its window from a key of its own (held apart from `[prove]`'s and
+  `[availability.challenger]`'s, `apart`) with the root and prefix its copy reaches there, once the copy stands at the
+  parent's root and prefix, the game's origin, a child of a false checkpoint waiting for the parent's challenge (Critical
+  `watch_replay_challenged`), with `defend` defends a challenge of a root and prefix its copy reaches from an origin it
+  agrees with in an open slot while half the first move is left, publishing the command its defence opened with when
+  the challenger asks (`dispute/publish.rs`), its challenge and defence naming the posting judged so a reorganisation's
+  swap is refused, and plays every game it is a side of one move a poll through `crate::dispute::play`, one
+  challenge's or posting's failure logged and the poll going on, Warning `watch_replay_challenge_failed` for a challenge
+  that does not land, a failed or refused defence read again while an open slot is free and a defence a read past its
+  landing block does not show opened again, an ended challenge let go once a final block holds its end, Critical
+  `watch_replay_move_failed` for a move refused at two reads in a row, missed, or not computed for a quarter of a move
+  and `watch_replay_game_lost`, once, for
+  a game that ended against it, its challenge ended or not (`dispute/alerts.rs`), every transaction a provider took
+  counted against the poll's nonce (`call_counted`), the logs it checks against the game's hashes read from
+  every provider that answers (`WatchReader::logs`), proving with a stand-in prover where one is named, which a
+  `production` build refuses; with `[quotes]` (#1697, `watch/quotes/`) it checks every venue quote the log holds: it opens
   the connections the release's node config (`quotes.node_config`) names with the node's own feed code, keyless for the
   crypto venues and with its own vendor keys (`[quotes.keys]`, by the node config's secret names or environment variables' names, its own environment never read) for the rest, each
   feeding a private V23 engine listing the config's genesis markets and the copy's later listings, listed afresh from
@@ -1501,7 +1557,7 @@ an index: load only the rule whose hint matches the current action.
   `watch_quote_challenger_held`, and none while another challenge
   of the checkpoint is open, a broadcast every provider refuses (`BroadcastRefused`, an answer saying nothing of the transaction counted as none)
   paging the refusal with their reasons, an approval's too, a send whose landing is not read
-  counted and waited for ten minutes, a mined revert (`account::Reverted`) counting nothing, followed while open once
+  counted and waited for ten minutes, a mined revert (`dispute::chain::Refusal`) counting nothing, followed while open once
   the chain shows it, ended by a vote that resolves or closes it (its id kept), and challenged again only if a
   reorganisation undoes it; Warning `watch_quote_challenge_refused` by market and source while the chain would refuse
   it (`challenge.rs`, `alerts.rs`); a source it does not record pages Warning `watch_source_unchecked`, at most 64 named pairs of listed or recorded
@@ -1538,6 +1594,69 @@ an index: load only the rule whose hint matches the current action.
   `vote_abstained` and `vote_balance_low`, each episode an earlier run left open ended by what ends it in this one;
   its tests use a fake contract and loopback venue stand-ins
   (`vote/tests/`); `ops/runbooks/watcher.md`'s "Price challenges" runs it.
+  From #1698 the replay dispute game's sides (`dispute/`): every claim from the side's own log by replay from its first
+  command, or from the newest daily snapshot early enough where the side has `[daily_snapshots]`, on a blocking thread
+  (`claims.rs`, `LogClaims::blocking`: the (root, prefix) after a number of commands, the prefix extended over the events the replay
+  computes; a command's (root, continuation hash) after its micro-steps by `Engine::step`, HALT's digest, the honest list
+  of the last step widened as `witness::Builder::prove` widens it, and the outcome from the two posted lists), one move
+  a poll (`play.rs`: each round's claims only once the copy stands at the claim the game agrees at the round's start and,
+  between commands, reaches the side's own at its end, so a copy the host changed plays no move; posts, answers with
+  the defender's claims read back from their `ClaimsPosted` log, in windows of `LOG_WINDOW` blocks newest first, and
+  checked against the game's hash, taking as its own every defender claim whose prefix is neither its replay's nor the
+  one over its entries' logged events (`CommandClaim::logged`) so a forked prefix narrows to a command no digest opens
+  while a false-events log is disputed at its first false entry (`answer_claims`), posted lists read as the guest
+  reads them (`read_list`, `engine_core::guest::posted_list`), the opening with I,
+  seal, stamp and HALT's d, a publication request when the defender's I, its root, length and seal, is not the log's
+  command (`names_input`), a step from the game's INIT whose stamp is not the command's proven malformed, lists,
+  timeouts, resumption and settlement, a proof's sessions decided within their time after the proof window
+  (`proving`), a refused move anyone may make read as made, one only the side makes reported (`Played::Refused`, a
+  refusal typed `chain::Refusal` or naming a revert), as is its own move come due unmade (`Played::Missed`) and a game
+  another caller ended against it (`Played::Lost`), a game read again only at or past the block the side's last move in
+  it landed in (`play_after`, `Sends::send` returning the landing block)), every challenge read again at each poll
+  until final or past its first move (`cursor.rs`), each settling pass ending, while a game plays, every game of the
+  challenge the side is no party to whose move is past due and resuming those whose publication ended (`Side::keep`),
+  so an abandoned game holds nothing, the proof through `ReplayProofs` with a stand-in prover in
+  development (#2272 runs the release's prover outside the enclave, which makes a proof real and names the game; until
+  then a game that reaches its proof ends inconclusive), in the game's oldest live session of its statement, found by halving the statement's list, its
+  statement kept by game while everything it binds stands (`prove.rs`, `binding`, `sessionCountOf`, `sessionAt`), and
+  the contracts' ABI with the step statement
+  (`contract.rs`, `ReplayDisputeState.Game` read as two structs, more fields than a tuple takes); the trading server's
+  defence of its own checkpoints (`defend.rs`, `[replay_dispute]`, which requires `[availability]` to publish its
+  commands, `config/replay_dispute.rs`: a process task, so a defence a member opened plays on after it hands its turn
+  over, opening defences under the key each run that serves holds in `KeyHeld`: each challenge of a checkpoint that
+  key signed under the challenged epoch (`signerAtEpoch`), or of an ended epoch's while it is the signer in force
+  (`signed`), Warning `replay_challenged` while the run holds it, its
+  reserved defence authorized by `sign_hybrid` over the digest the node computes from its terms
+  (`reserved_digest`), which the game's `reservedDigest` must match, from a relayer of its own for gas alone, the
+  reserved defence posting no bond,
+  the slot read at every poll and opened again once a read at or past its landing block shows it empty, tried again
+  at each poll under Critical `replay_defence_failed`, another holder of the key's relayer in it paging nothing; every
+  defence its relayer holds played from its log whoever holds the turn, so one whose opener stops past a move's time
+  loses, which no other holder can take over until #2238, and an earlier turn's checkpoint's reserved defence opened
+  only by the member holding the key now while a strike slashes the member the checkpoint names, which #2238 also
+  closes (the named member opening or taking over its own checkpoints' with its registry admin key pair); each game's
+  play, each reserved defence's opening (which plays the game once it opens) and the settling pass a task of its own,
+  which a poll starts and never waits for, with a reader of its own, at most `PLAYS_AT_ONCE`, openings first
+  (`defend/plays.rs`, `Did`), the relayer's sends (`defend/sends.rs`), each move replaying from the newest daily
+  snapshot (an engine copied, not replayed twice, where a step needs two, `LogClaims::copy`), which #2260 bounds to one
+  interval and
+  shares across a checkpoint's games; a move refused or missed under Critical
+  `replay_move_failed`, a lost defence under Critical `replay_defence_lost` once, a loss within a week of its
+  challenge found at a start included);
+  `engine watch`'s part (`watch/dispute/`: a posting counted challenged once its challenge lands and until a read past
+  its landing block shows none, a restart's read of the challenges taking back the games it defends, and the games it
+  holds played from the copy last seen once following stops, the copy's directory from the start (`opening_copy`), a
+  posting the judge found false or a checkpoint to defend still one the copy reaches, and no posting judged once
+  following stops; every claim replayed from the copy's first command inline in the watcher's loop, which #2260 moves
+  to a verified daily snapshot and a task of its own); a command
+  publication counting the entry's chunks or more, as a chunk landed twice leaves it, ended with one whole zero chunk
+  the contract discards and published again (`availability::command::overruns`); the dispute endpoint's errors
+  redacted of its URL's credentials; and the
+  availability responder publishing a game's command
+  request of its own checkpoint (`availability/command.rs`, one 64 KiB chunk a call, the last call giving the end of
+  the chunk before it only where the last chunk cannot hold the seal's ending). The interval cap's limits with no fix here: a withheld boundary,
+  a restart's first reconciliation, unvalidated collateral or a crash between a boundary command and its checkpoint
+  passes the cap (#2192), and a retirement's first new checkpoint covers the whole retirement (#2057).
   `sequencer/alerts/` tests benchmark retirement, scalar fallback, and webhook recovery;
   `sequencer/legacy/tests/activated.rs` checks custody recovery, approval funding prefixes and restart;
   `api/benchmark_tests/retention.rs` checks failed publisher refreshes across restart/calendar changes;
@@ -1557,7 +1676,9 @@ an index: load only the rule whose hint matches the current action.
   stores increasing state checkpoints whose signed parents match its latest commitment, authorized by the vault's
   attestation-verified enclave signer, each as `engine.checkpoint.v3`: the root and the log's command prefix, the
   last command's stamp, which it holds within its tolerance of block time, the epoch, the assignment, the seal link
-  and a root over the prefix points, every field kept per seq with the signer and the posting time (`checkpointAt`);
+  and a root over the prefix points, every field kept per seq with the signer and the posting time (`checkpointAt`),
+  and beside them, outside `Stored`, the vault's `currentRelease()` at the posting (`postedRelease`, zero where the
+  registry refuses the read with a reason, a seq posted again included);
   the vault forwards `latestSeq`, `latestRoot`, `hasCheckpoint` and `lastCheckpointAt`. From #1688 the store also holds
   the challenge window and the cap, constructor terms within bounds (`CheckpointStore.Terms`: a window of 1 s to 12 h,
   a share of 1 to 10,000 bps of the vault's USDC, a young age past the window and at most 7 days; production's 60
@@ -1582,7 +1703,10 @@ an index: load only the rule whose hint matches the current action.
   checkpoint is settled once past its window with no hold on it or an earlier one (`src/CheckpointHolds.sol`, no admin,
   deployed after the vault at the address its store's `Terms.holds` names, zero for a vault no challenge holds): only a
   settled checkpoint pays (`spend`, `claimRoot`, `CheckpointHeld`), lifts a strike's pause or is the exit's, and a strike
-  refuses only unsettled ones (`test/Holds.t.sol`). `src/Availability.sol`, a dispute contract, takes a bonded challenge
+  refuses only unsettled ones (`test/Holds.t.sol`). From #1698 the store's `Terms.maxInterval` caps the commands a
+  checkpoint covers after its parent, or from seq 0 inclusive with none (16^5 in production, at most `MAX_INTERVAL`),
+  `IntervalTooLong` past it, and a checkpoint of exactly the cap is exempt from the stale-stamp bound, so a backlog posts
+  as a chain of full links (`test/IntervalCap.t.sol`). `src/Availability.sol`, a dispute contract, takes a bonded challenge
   of one range of a checkpoint's points inside its window (one open a range, a published range never again), holds the
   checkpoint, and takes the range's publication from anyone: `bound` proves its endpoint points against the points root
   beside the root's first point, the parent posting's (`CheckpointStore.parentOf`), and its last, the checkpoint's own
@@ -1590,7 +1714,7 @@ an index: load only the rule whose hint matches the current action.
   digest does, 64 KiB chunks through the SHA-256 precompile, each publisher on a track of its own, framing checked
   (`{"seq":N,"ts":`, a closing `}`); a standing publication pays the publisher each call's canonical encoding at
   `gasRate` and the named member the rest, and a deadline missed, or a standing publication with a framing failure,
-  strikes the epoch (`store.strike`), returns the bond and slashes the named member's self-bond to the challenger; every
+  strikes the epoch (`store.strike`), returns the bond and slashes the named member's self-bond; every
   settlement of a checkpoint the vault no longer holds closes the challenge and returns its bond (`test/Availability.t.sol`, `AvailabilityMember.t.sol`, and `AvailabilityVector.t.sol` over
   `test/fixtures/availability-range.json`, which `engine-node`'s `availability::range` tests write and check).
   From #1696 `src/PriceVote.sol`, a dispute contract, takes a challenge bonded with the escrow's price bond of one
@@ -1602,8 +1726,8 @@ an index: load only the rule whose hint matches the current action.
   weighted by `Staking.weightAt` at the Arbitrum block before the challenge, each commitment reserving `slashBps` of its
   weight (`Staking.reserve`) and counting the weight that reservation covers, each holding shares of the voter's one
   reservation so a self-bond slash's cut falls on its commitments alike in any settling order; from the reveal's end `resolve` upholds
-  with quorum and an outside majority (the epoch struck, the bond returned, the named member's self-bond to the
-  challenger and, while paused, a promotion; a self-bond slash failing with no reason reverts), rejects on an inside
+  with quorum and an outside majority (the epoch struck, the bond returned, the named member's self-bond slashed
+  and, while paused, a promotion; a self-bond slash failing with no reason reverts), rejects on an inside
   majority (the bond forfeited to the inside voters) and is otherwise inconclusive (with quorum the escrow's
   inconclusive share to every revealed voter; without quorum no one is paid, the share going to the vault, booked as
   surplus, so a challenge costs at least the forfeit whoever opens it); `settle` slashes losers `slashBps` and unrevealed commitments 1% into a pool
@@ -1687,7 +1811,51 @@ an index: load only the rule whose hint matches the current action.
   `maxMultiple` (a power of two, at most 2^64), restarting the halving clock at every such settlement, and that fall by
   one at each `halvingPeriod` since (owner, 2026-12-17, on #1689), so bonds open at once raise it once
   (`test/BondEscrow.t.sol`, `BondEscrowMultiplier.t.sol`, `BondEscrowFuzz.t.sol`, `BondEscrowInvariant.t.sol`,
-  `BondEscrowSlashing.t.sol`, the stand-ins `test/mocks/TestBondDispute.sol` and `SenderFeeToken.sol`). `src/InputRecords.sol`, which it, the registry, the schedule, the
+  `BondEscrowSlashing.t.sol`, the stand-ins `test/mocks/TestBondDispute.sol` and `SenderFeeToken.sol`). From #1698
+  `src/ReplayDispute.sol` is the replay dispute game, deployed unnamed by the vault (so it cannot bond, hold or strike)
+  until the timelock names it with `addDisputeContract` and sets `ReplayProofs`' verifier (`IStepVerifier.sol`, whose
+  sessions each keep the verifier they opened with) and program record (`IReleasePrograms.sol`): a bonded challenge of a
+  checkpoint in its window with the challenger's (root, prefix), holding it, `challenge(seq, epoch, postedAt, claim, maxBond)`
+  naming the posting its caller judged and refused `PostingChanged` once the store holds another at the seq; up to four
+  defences, the reserved one authorized by both halves of the signer pair of the checkpoint's epoch (`signerAtEpoch`,
+  `signerPqAtEpoch`), or for an ended epoch's checkpoint of the signer in force (`checkpointSigner`, not retired),
+  over `reservedDigest`, and three open within the first move's time (#2172),
+  `defend(id, seq, epoch, postedAt, maxBond)` refused `NotTheChallenge` unless challenge `id` holds that posting, each open one
+  bonded with the replay bond held by the game and the reserved one with none, the named member's self-bond behind it,
+  so its key holder pays only gas for any number of concurrent challenges; per defence a 16-way dissection over the
+  commands from
+  the parent's agreed claim (the defender posts 15 claims by hash, the challenger gives them again with its own), then,
+  with one command left, the defender's I, seal, stamp and HALT's d (`extend(prefix before, d)` its claimed prefix,
+  checked with the SHA-256 precompile; a command over Availability's `MAX_COMMAND_BYTES` or a seal over its
+  `MAX_SEAL_BYTES` losing the game), INIT's continuation hash computed on chain (`src/ReplayInit.sol`, held to
+  `crates/core/tests/fixtures/replay_init.json`) and 8 rounds over `16^horizonLevels` micro-steps, the claim at the top
+  (root, d); the lists in one move, each a JSON array of at most `maxListWeight` top-level entries, counted by a
+  depth-, string- and escape-aware scan as it is posted (`ListTooLong`); sessions with the verifier through
+  `src/ReplayProofs.sol` deciding within their hour by the `StepStatement` (`IStepVerifier.sol`: #1878's fields with
+  `postHalt` and `malformed`) under the guest program of the challenge's release, the store's `postedRelease` for the
+  checkpoint and not its assignment's release or the release current at the challenge, each game's sessions
+  listed by the keccak256 of the statement they bind, oldest first (`sessionCountOf`, `sessionAt`; `SessionOpened`
+  indexes it), so a prover reads only its own statement's; a publication request of the disputed command
+  through `Availability.requestCommand` with a deposit of the availability bond, a request shared by games of one
+  posting only before its deadline, one past it closing for a fresh one, every clock suspended until `resume`,
+  where one contradicting I or none by the deadline loses only that game for the defender, the request striking
+  nothing, as its prefixes are only that defence's; timeouts, settlement, closes, and payouts (a lost defence's bond to
+  the challenger, a winning defence the challenger's bond less the escrow's inconclusive share, which with every
+  inconclusive forfeit is house capital booked by `bookSurplus`, paid to the vault's governance once the exit has
+  started (`_toHouse`), so a challenger defending its own challenge pays at least that share, doubling with the
+  multiplier), a game that ends, or a publication that resumes one, once the checkpoint no longer stands as challenged
+  closing the challenge with every bond and deposit returned. It settles logs from `V116` on, which it
+  does not check on chain; the launch log starts at the latest version. Its rarer calls
+  run in `src/ReplayDisputeExtension.sol`, deployed first and delegated to over the storage `src/ReplayDisputeState.sol`
+  gives both, for EIP-170 (`test/ReplayDispute.t.sol`, `ReplayDisputeInvariant.t.sol`, `ReplayInit.t.sol`,
+  `ReplayDisputePromotion.t.sol`, a pausing strike's promotion at the member limit within `PROMOTION_GAS`, the
+  stand-ins `test/mocks/StepVerifierStandIn.sol` and `ReleaseProgramsStandIn.sol`). `Availability.requestCommand`, for
+  a dispute contract holding the checkpoint, and `publishCommand` publish one command in 64 KiB chunks and record
+  whether its entry matches the request's I (`answered`, read at once by a later request of the same posting: the subject names the checkpoint's seq, epoch,
+  `postedAt` and points), an entry whose framing fails
+  contradicting it, the ending call giving the chunk before's `TAIL` bytes only where its last chunk cannot hold the
+  seal's ending and every other call none; a request never strikes, `strike` closing one past its deadline
+  (`test/AvailabilityCommand.t.sol`). `src/InputRecords.sol`, which it, the registry, the schedule, the
   parameter vote, the fault proof contract and the vault's `DepositInputs` inherit, counts and hashes the events the engine mirrors from each, with
   each event's block time (`inputCount`, `inputHashAt`, `inputTimeAt`; `test/InputRecords.t.sol` and
   `test/InputRecordsGovernance.t.sol` against `crates/core/tests/fixtures/input_records.json`, computed with `cast`). `src/InputProof.sol` (#1693), a dispute contract
@@ -1844,7 +2012,9 @@ an index: load only the rule whose hint matches the current action.
   with an ML-DSA half, so a frame no chain point signs strikes and pays nothing (`test/FaultProofAnswers.t.sol`, and
   `test/SignedAnswerVector.t.sol` over `test/fixtures/signed-answer-v2.json`, which the node's
   `api/signing_v2_tests.rs` writes). The reward, its commitment, settlement and the promotion are
-  `src/StrikeReward.sol`, which `InputProof` shares.
+  `src/StrikeReward.sol`, which `InputProof` shares. `src/BondBurn.sol` burns a share of every self-bond a dispute
+  contract slashes, and its documentation gives the rule and its limits (`test/BondBurn.t.sol`).
+  `production-deployment.toml`'s `[bond_burn]` sets the share.
   `src/SeedSchedule.sol` fixes each operator turn's seed epoch, for the `turnLength` fixed at deployment (a day
   in production; a divisor of a day of at least five minutes for a development stack, whose turns `OperatorSchedule`
   takes from its receiver)
@@ -2200,8 +2370,15 @@ an index: load only the rule whose hint matches the current action.
   (`model/holds.py`); a watcher's costs against slashed-collateral rewards; the vote's corruption cost by buying and bribing
   (`model/vote.py`); and what a skew inside each tolerance takes on the cap study's flow (`model/skew.py`). Raw recordings
   and the node's log go to gitignored `data/raw/`. Its `README.md` gives the method, results, limits and how to re-run.
-- **scripts/** — `check-file-loc.sh`, the 500-line cap per Rust file, opted in per crate, the guest's two packages
-  included;
+- **papers/** — the protocol's formal papers, a whitepaper and a technical specification, written in LaTeX. Each
+  paper's source is `<name>/<name>.tex`. The `shared/` directory holds the layout both papers load, their bibliography
+  and their figures, which are drawn in TikZ. `scripts/build-papers.sh` builds the PDFs with a pinned Tectonic release.
+  It checks every TeX file that the build reads against `bundle.lock`. CI builds the papers twice and fails when the
+  two builds differ, and each release attaches the PDFs. `papers/README.md` says how to build them, how to add a
+  package and how to cite them.
+- **scripts/** — `check-file-loc.sh` holds each opted-in package's Rust files to a cap on code lines, and the
+  guest's two packages opt in. The script's header comment says which lines count, and `check-file-loc-test.sh`
+  tests the script;
   `check-prose.py`, readme-writing's mechanical rules on the public pages whose first line is the
   marker `<!-- prose-check -->`, each marked once rewritten, which it finds among the Markdown files
   git tracks, with `check-prose-test.sh` running it on fixtures;
@@ -2259,7 +2436,8 @@ an index: load only the rule whose hint matches the current action.
   again from a pruned, padded witness (`engine replay --micro-steps --witness`) but the activation's walk, which it
   refuses, witnesses missing an owner, an order, a position, a request nonce, a markout, a spread, a bet and a queued
   withdrawal refused or reaching the same claim, and a replay and a restart;
-  `build-guest.sh`, the replay dispute's SP1 guest built reproducibly (`guest/README.md`), and `check-guest-deps.sh`,
+  `build-guest.sh`, the replay dispute's SP1 guest built reproducibly (`guest/README.md`); `build-prover-image.sh` and
+  `check-prover-image.sh`, which build and run the prover image, as the Commands section says; and `check-guest-deps.sh`,
   the guest's lockfile held to the workspace's for engine-core's dependencies but SP1's `sha3` patches; `dev-guest.sh`,
   the guest's dev scenario: the guest and its host built, a dev node with its keys sealed for a release under the mock
   TEE trading BTC, every checkpoint binding that release and each statement the deployment and release of the
@@ -2269,14 +2447,17 @@ an index: load only the rule whose hint matches the current action.
   program hash and the checkpoint's release, another release's program and another release refused, the program's
   refusal also with `GUEST_PROVE=0`, needing no proof; `guest-budget.sh`,
   the guest's per-step budget on the SEV-SNP host: engine-core's ignored `guest_budget` tests write the worst fixed part's,
-  two families' and each kind's inputs, each run in SP1's executor for its cycles and proved for its time and memory,
+  two families', the fixed part's at four multiples of the caps (`scales/`) and each kind's inputs, each run in SP1's
+  executor for its cycles, the fixed and families inputs and the `GUEST_BUDGET_PROVE_TOP` (8) `active` and `kinds`
+  units with the most cycles proved for their time and memory,
   against 250 million cycles and the design target of 125 million (`GUEST_BUDGET_PROVE=0`, `GUEST_BUDGET_ACCOUNTS`,
   `GUEST_BUDGET_SCALE`);
   `dev-custody-indexes.sh`, the committed custody indexes from `V119` in two legs: a dev node on deterministic time holding
   5,000 receipts above the finalised frontier under `V118` restarts onto the latest version, whose activation builds the
   indexes one receipt a unit, a credit, a reversal and a replacement read only their own receipts by the read tracker's
   record, a frontier advance and a reorganisation apply, `engine replay --micro-steps` and a whole replay reach the log's
-  roots; then on Anvil a node held at `V118` takes deposits, restarts onto the latest version over them, and its API's exit
+  roots, and `engine replay --micro-steps --witness` proves every unit after the activation; then on Anvil a node held
+  at `V118` takes deposits, restarts onto the latest version over them, and its API's exit
   proof verifies against the vault's `previewClaim`;
   `dev-storage-alerts.sh`, the disk alerts on real files in a temporary directory: `disk_space_low` for a volume
   past a free-share threshold above its free space, the stores' bytes and the volume's space as metrics, and
@@ -2362,6 +2543,11 @@ an index: load only the rule whose hint matches the current action.
   `check-reference-logs.sh`, which fails a branch that changes a committed reference log;
   `check-merge-approved.sh`, the merge queue's approval gate, with `check-merge-approved-test.sh`
   running it against a stubbed GitHub API;
+  `check-comment-only.py` (Python 3.11 or later), the comment-only checker. It proves, file by file, that a change
+  alters only comments, by a test for each kind of file that its module docstring describes. It does not prove a
+  file whose code, tool-read comments, release markers or mode changed. It also does not prove a file that a Rust
+  source includes or names as a path, or one that a job compares as text. It notes what a changed comment feeds, such as `clap`'s help text or a contract's metadata
+  hash. `check-comment-only-test.py` tests it.
   `ci-areas.py` (Python 3.11 or later), `ci.yaml`'s classifier: the areas a change's files run by
   `.github/ci-areas.toml` and the crate graph `cargo metadata` gives, the crates `clippy` and `test-rest` build, and
   with `lanes` the paths that run each crate's lane; `ci-areas-test.py`, its unit tests on small workspaces and tables
@@ -2370,9 +2556,13 @@ an index: load only the rule whose hint matches the current action.
   `pinned-rust.sh`, which prints the toolchain `image/Dockerfile` pins and fails unless it gives one plain version;
   `ci-changes-test.sh`, which runs `ci.yaml`'s `changes` step, `git` stubbed, on a table of events, paths and
   lockfiles, a failing classifier included, and checks every job's wiring (its cancel companion, its place in
-  `ci-passed`, its area entry and an `if` on an area the classifier prints) and engine-core's test groups;
+  `ci-passed`, its area entry and an `if` on an area the classifier prints) and engine-core's test groups. It also
+  runs the `changes` job's draft step with `gh` stubbed. It checks that each fast job's `if` does not read `draft`,
+  and that each long job's `if` is its area's condition and the draft condition. It runs `ci-passed`'s own step on
+  the jobs of a draft run, a ready run, a merge group and a push;
   `test-core.sh`, which runs one group of engine-core's tests as CI's `test-core` matrix does (`state`, which also
-  runs the library's unit and doc tests and the examples, `trading` and `custody`), each test binary in exactly one by
+  runs the library's unit and doc tests and the examples, `replay`, the reference logs alone, `trading` and
+  `custody`), each test binary in exactly one by
   the area it tests, and refuses to run while a binary is in no group or in two, or a group has none;
   `release-files.py` (Python 3.11 or later, for `tomllib`), which writes a release's configurations, one per file in
   `config/release/`, and `release.toml`
@@ -2531,6 +2721,21 @@ an index: load only the rule whose hint matches the current action.
   less the forfeit, which the vault books as house capital, and no voter is paid; a quote two stand-ins contradict is
   upheld by their 80%, striking the epoch, retiring the signer, returning the bond and slashing the inside voter 10%,
   which the node mirrors and the outside voters claim pro rata; and the node's log replays;
+  `dev-replay-dispute.sh`, the replay dispute scenario on Anvil (`custody/tests/election_scenario/replay_dispute.rs`):
+  the timelock names the game with the stand-in verifier and program record; a liar challenges a dev node's honest
+  checkpoint, the node's reserved defence plays it, on past the end of the run that opened it, to the last
+  micro-step, no one proves it and the game is inconclusive, the checkpoint standing and a fifth of the challenger's
+  bond booked as house capital, the reserved defence having posted none; a liar asks for another honest checkpoint's command to be published, the node's responder publishes
+  it through Availability while the clocks wait, and the node proves the last micro-step and takes the liar's bond
+  less the house's share; then the node's relayer runs dry while it sequences more than 16^4 commands and closes a
+  MONKEY period, a checkpoint signed with its key over the log's prefix with a false root at the close is posted, the
+  watcher's dispute part challenges it, a liar defends it through five
+  rounds of commands and eight inside the close with a padded list, two verification sessions open, the first
+  decides, and the checkpoint is struck with its signer; then, on a vault whose store's cap is 64 commands
+  (`replay_dispute/cap.rs`), the node's relayer cannot pay through three caps of commands, the main chain of full
+  links posts across a restart and no fallback link does, a second outage outlasts the stamp tolerance of a
+  checkpoint covering fewer than the cap, which the store refuses while the fallback chain posts and a withdrawal pays
+  after it, and checkpoints signed with the node's key pass at the cap and are refused one command past it;
   `dev-bounty-awards.sh`, the bug bounty awards scenario on the parameter votes scenario's Anvil stack, from
   `V89`: a High and a Low award pass on `ParameterVote` and apply seven warped days on, a second vote for the High
   award passes and is refused when it applies, while the operator's
@@ -2591,8 +2796,8 @@ an index: load only the rule whose hint matches the current action.
   `faults/strike/watched.rs` on the strike scenario's stage with rotation on and bonded members: a watcher with
   `[prove]` over a copy of the node's log warns `watch_balance_low` until funded, keeps the head `LogHeads` holds,
   commits against a checkpoint forged with epoch 2's key in the block after its posting and strikes in the block
-  after that, the vault strikes and pauses, a copier of the submitted proof is paid nothing, and the watcher's
-  recipient holds the member's whole self-bond once the window has passed; then the quote leg, `dev-watch-quotes.sh`,
+  after that, the vault strikes and pauses, a copier of the submitted proof is paid nothing, and, once the window has
+  passed, the watcher's recipient holds the half of the member's self-bond that is not burned; then the quote leg, `dev-watch-quotes.sh`,
   the engine-node lib test `price_vote/watched.rs` on the price vote scenario's stage: a dev node priced through its
   real feed from a loopback Kraken stand-in and a watcher with `[quotes]` recording the same venue on a connection of its
   own; a `Prices` command from an unlisted source refused, `WATCH_HONEST_MINUTES` (60, CI 3) of honest flow raising
@@ -2611,8 +2816,9 @@ an index: load only the rule whose hint matches the current action.
   `watch_inputs_false` for each over the lie naming the seq, epoch, source and kind, proves the first and the vault
   strikes epoch 1 and refuses it, the commitment the watcher computes being the input proof's own; then, on a chain
   finalising two blocks behind its head, a deposit credited while pending is undone by a reorganisation and lands
-  again, and the watcher judges the latest checkpoint at a final block on a vault count of two, as its logged
-  judgments show, and proves and pages nothing;
+  again, with the checkpoint the node posted in the deposit's block, which its worker, taking a checkpoint as final at
+  the chain's release tag (`Chain::poster_finality`), posts again, and the watcher judges the latest checkpoint at a
+  final block on a vault count of two, as its logged judgments show, and proves and pages nothing;
   `dev-deposit-finality.sh`, the sequencer confirmation and Ethereum finality scenario on the
   vault's Anvil fixture; `dev-rwa-feeds.sh`, the RWA price feeds dev scenario against local
   stand-ins for the market-data vendors; `dev-toxicity.sh`, the toxicity score's dev scenario against
@@ -2729,6 +2935,9 @@ an index: load only the rule whose hint matches the current action.
   on every attestation fixture, a v1 bundle's and a v2 bundle's with its ML-DSA key stripped or swapped
   included, and every `engine-wire` vector; `build-wasm-verifier.sh`, the browser
   verifier's reproducible npm package build (`--dev` for the scenario);
+  `build-papers.sh`, the protocol papers' reproducible build, which `papers/README.md` describes;
+  `check-papers-bundle.sh`, the build's check of the TeX files it read against `papers/bundle.lock`;
+  `build-papers-test.sh`, the test of both scripts' input checks, which needs no network;
   `dev-access-enforcement.sh` checks signed eligibility, a wallet's setup before its first deposit, the fresh-account budgets (a retry-later answer, a
   pending deposit past an empty share), the reuse of a screening decision (a first order waiting on the source, the next
   ones and a steady trader's asking nothing, counted at the source, a refusal reused, an expired decision fetched
@@ -2775,8 +2984,10 @@ an index: load only the rule whose hint matches the current action.
   #1683 sizes them, and `InputProof`'s allowed lag, an interim 12 hours until #1683 sets it, with a test that holds
   each to the decision
   and to the contracts' limits, and the deploy runbook's `init-emissions`, `init-staking`, rotation contract, input
-  proof and bond escrow deployments, and both runbooks' vaults naming the input proof, to the file.
-- **.github/workflows/** — `ci.yaml`: fmt, the file line cap, clippy (and of the node with its `ledger` feature, on libudev), tests in parallel jobs, `engine-core`'s in `scripts/test-core.sh`'s groups (`test-core`, a matrix with a timeout about 1.6 times each group's median time on `main` and at least 1.4 times its longest) and every other crate's whose lane runs (`test-rest`), and the node's
+  proof and bond escrow deployments, and both runbooks' vaults naming the input proof, to the file. It also holds the
+  share of a slashed self-bond that the dispute contracts burn (`[bond_burn]`), which
+  `crates/node/tests/production_deployment/bond_burn.rs` checks.
+- **.github/workflows/** — `ci.yaml`: fmt, the file line cap, clippy (and of the node with its `ledger` feature, on libudev), tests in parallel jobs, `engine-core`'s in `scripts/test-core.sh`'s groups (`test-core`, a matrix with a timeout at least 1.7 times each group's median time on `main`, so a typical run takes at most 60% of it, and at least 1.4 times its longest) and every other crate's whose lane runs (`test-rest`), and the node's
   production-build tests, the reference-log examples' tests, the reference-log replay and
   invariant tests on x86_64 and aarch64 Linux, the unchanged-reference-log check, `cargo-deny` (also over the guest's two
   workspaces, under `guest/deny.toml`),
@@ -2793,7 +3004,7 @@ an index: load only the rule whose hint matches the current action.
   an artifact with `ENGINE_PREBUILT=1` instead of each compiling it),
   the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test-rest` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, margin discount, tier limits, volume benefits, portfolio margin, position levels, option marks, marks backfill, binary options, multi-leg orders, guaranteed stops, knock-outs, pre-open window, market cap, senior notes, trailing stops, one-cancels-other orders, spreads, hybrid TLS key exchange, daily snapshots, member snapshot start, snapshot start, disk alerts, history retention, flow report, micro-steps and activation steps, and the watcher's late start), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
   score dev scenario (`dev-toxicity`), the venue load dev scenario (`dev-venue-load`), the node load dev scenario at 10,000 accounts (`dev-load`), the soak dev scenario at 10,000 accounts for nine minutes (`dev-soak`), the recovery dev scenario at 10,000 accounts and twenty-one minutes of flow (`dev-recovery-scale`), the house loss trigger dev scenario (`dev-loss-trigger`), the CME Group feed dev scenario, the US share feeds dev scenario (`dev-share-feeds`), the signed API answers dev scenario and the status notice dev scenario (`dev-signed-api`, both on its `engine-build` artifact), the public certificate dev scenario, the executable quotes dev
-  scenario, the production secrets dev scenario, the on-chain log heads dev scenario, the log watcher dev scenario (`dev-watch`, its late-start leg `dev-watch-late.sh` an engine-node lib test that `dev-scenario-tests` runs, its proof leg `dev-watch-proves.sh` one that `dev-daily-rotation` runs, and its input proofs' `dev-input-proofs.sh` another), the review-delta helper's test, the merge approval gate's test, the `changes` classifier's test (`ci-changes`), the SEV-SNP host scripts' fixture tests (`snp-host`), the prose check and its test (`prose`), the release's
+  scenario, the production secrets dev scenario, the on-chain log heads dev scenario, the log watcher dev scenario (`dev-watch`, its late-start leg `dev-watch-late.sh` an engine-node lib test that `dev-scenario-tests` runs, its proof leg `dev-watch-proves.sh` one that `dev-daily-rotation` runs, and its input proofs' `dev-input-proofs.sh` another), the review-delta helper's test, the merge approval gate's test, the `changes` classifier's test (`ci-changes`), the SEV-SNP host scripts' fixture tests (`snp-host`), the prose check and its test (`prose`), the protocol papers' build (`papers`), the release's
   dry run (`release-dry-run`, `release-build.yaml` called on a PR or merge group only) and actionlint over every
   workflow with pinned actionlint 1.7.12 and the runner's shellcheck, with `scripts/release-test.sh`
   (`release-checks`), both in the `release` area, the browser verifier
@@ -2810,8 +3021,21 @@ an index: load only the rule whose hint matches the current action.
   builds and boots the dev image; the second builds and the two compare jobs run on pushes to
   `main`, nightly, and on manual runs. The first job, `changes`, runs `scripts/ci-areas-test.py`, then sorts the
   changed files with `scripts/ci-areas.py` by the table `.github/ci-areas.toml` into areas, one or more per job, and
-  each job runs only when its area is true. A PR's files are its diff against its base, and a merge group's its diff
-  against `main`, which holds every entry ahead of it, so a group runs what its entries need together, as a PR does.
+  each job runs only when its area is true. Before it sorts them, `scripts/check-comment-only.py` proves which files
+  change only comments. Each proven file runs the short set of areas that the table's `[comment-only]` section gives
+  its kind of file, in place of its usual areas. It also runs the lane of each crate whose inputs list it. The
+  section's comment says what each kind runs. A PR's files are its diff against its base. A merge group's files are
+  its diff against `main`. That diff includes every queue entry ahead of the group, so a group runs what its entries
+  need together.
+  A draft PR runs only the fast jobs that its areas select. The fast jobs are `fmt`, `file-loc`, `clippy`,
+  `test-core`, `test-rest`, `test-production`, `reference-examples`, `reference-logs`, `reference-logs-frozen`,
+  `cargo-deny`, `contracts`, `prose`, `papers` and the script tests (`release-checks`, `review-delta`,
+  `merge-approval`, `ci-changes` and `snp-host`). The long jobs skip on a draft. They are every `dev-*` scenario, `engine-build`,
+  `image`, `guest`, `wasm-verifier` and `release-dry-run`. The `if` of each long job requires the `changes` job's
+  `draft` output not to be true. A PR also starts a run when it is marked ready, on the `ready_for_review` event,
+  and that run runs every job that the PR's paths select. A merge group, a push to `main`, the nightly run and a
+  manual run never count as a draft. The comments on `ci.yaml`'s `concurrency`, its `changes` job's draft step and
+  its `ci-passed` job say how a run decides that a PR is a draft.
   The Rust jobs follow the crate graph `cargo metadata` gives, every kind of dependency counted: a change to a crate's
   code runs its lane and the lane of every crate that depends on it, so an `engine-node`-only change runs no
   `engine-core` job, and a change to its `tests/`, `examples/` or `benches/` its own lane alone; the table names each
@@ -2885,8 +3109,12 @@ an index: load only the rule whose hint matches the current action.
   body lists the likely causes of a failure: a timing guard or race, a timeout, a cancelled run, or a path its area misses.
   Actions are pinned by commit SHA, and the contract jobs install Foundry through `.github/actions/install-foundry`:
   v1.8.3's release archive, pinned by SHA-256 and downloaded under `image/retry`. `cargo-deny` runs from its 0.19.8 release binary, pinned by SHA-256 and downloaded under `image/retry` the same way, with no container. The jobs that build or run images (`image`, the release's builds) call `.github/actions/docker-mirror`, which logs the runner out of the Docker Hub credentials its image carries, which Docker Hub refuses, and sets the daemon's `registry-mirrors` to `mirror.gcr.io`: a base is pulled from the mirror first, and anonymously from Docker Hub when the mirror lacks it, and the bases, pinned by digest, are the same bytes from either. `ci-passed` is the one CI check branch rules require: it passes
-  only when every other job succeeded or was skipped because its area did not change, so each new
-  job must be added to its `needs` and its area map, and every path it reads to `changes`. Each
+  only when every other job succeeded or was skipped because its area did not change. On a draft PR, it also
+  accepts a skipped long job, and the list `$long` in its step holds the long jobs. Each new job must be added to
+  `ci-passed`'s `needs` and to the map `$area` in `ci-passed`'s step. Every path that a new job reads must be added
+  to `changes`. A new long
+  job also goes in `$long`, with the draft condition in its `if`. A new fast job goes in the `fast` list of
+  `scripts/ci-changes-test.sh`. Each
   job but `changes`, `ci-passed` and `main-failure-issue` has a `cancel-<job>` companion that runs only on a pull
   request or a merge group, and only if that job fails; it cancels the run with its own
   `actions: write` token (the only jobs that hold it; they run no repository code), so the first
@@ -2909,14 +3137,20 @@ an index: load only the rule whose hint matches the current action.
   `release.yaml` runs on a `v*` tag and, as a dry run that publishes nothing, on `workflow_dispatch` with a
   `commit`: it calls `release-build.yaml`, whose `gate` refuses a tag but for `vMAJOR.MINOR.PATCH`, or `vMAJOR.MINOR.PATCH-rc.N`, a staging pre-release with staging's configurations and manifest only, on a commit of
   `main` with a passing push, nightly or manual `ci.yaml` run (`scripts/release-gate.sh`; a dry run warns instead),
-  builds the production image, the browser verifier and the replay dispute's guest twice each through the composite
-  actions `ci.yaml`'s own builds use (`.github/actions/build-image`, `build-wasm-verifier`, `build-guest`,
-  `compare-builds`), and writes the `release` artifact with `scripts/release-files.py`, whose manifests pin the guest's
-  program hash and ELF SHA-256 in `[guest]` (`engine_verify::release::Guest`), and the notes; then, on a tag only, its `publish` job, the only one holding
-  `contents: write`, `id-token: write` and `attestations: write`, attests every file with
-  `actions/attest-build-provenance` and creates the draft release the owner publishes, or on a rerun completes the
-  draft, refusing a published release. A tag runs its own commit's `release.yaml`, so the owner-only tag ruleset is
-  what limits who can attest a release. The image README's Release
+  builds the production image, the browser verifier, the replay dispute's guest and the protocol papers twice each
+  through the composite actions `ci.yaml`'s own builds use (`.github/actions/build-image`, `build-wasm-verifier`,
+  `build-guest`, `build-papers`, `compare-builds`). The release attaches the papers' PDFs, with their SHA-256 in
+  `papers.SHA256SUMS`. The `build-guest` action also builds the prover image, so the release's guest jobs and CI's guest
+  job build the image beside the guest. A release, and CI's runs on a push to `main`, nightly and by hand, compare the
+  two builds' archives. CI's guest job also runs the built image with `scripts/check-prover-image.sh`.
+  `release-build.yaml` writes the configurations and manifests into the `release` artifact with
+  `scripts/release-files.py`. It also writes the release notes there. The manifests pin the guest's program hash, its
+  ELF's SHA-256 and the prover image's digest in `[guest]` (`engine_verify::release::Guest`). On a tag only, the
+  `publish` job of `release.yaml` attests every file with `actions/attest-build-provenance` and creates the draft
+  release the owner publishes. That job is the only one
+  holding `contents: write`, `id-token: write` and `attestations: write`. A rerun completes the draft, and the job
+  fails rather than change a published release. A tag runs its own commit's `release.yaml`, so the owner-only tag
+  ruleset is what limits who can attest a release. The image README's Release
   section and `ops/runbooks/deploy-and-rollback.md` give the procedure.
 - **agents/** — this index, `rules/`, and `skills/` (incl. `skills/vendor/` pull-on-demand
   packs); root `AGENTS.md` / `CLAUDE.md` symlink to `agents/AGENTS.md`.
@@ -2933,13 +3167,17 @@ an index: load only the rule whose hint matches the current action.
   `enclave.md`, what the enclave guest takes from the host and how its clock is protected; keep it
   in step with `image/` and `crates/node/src/tee/clock.rs`. `security-model.md`, what each component
   guarantees and its known limits, one section per component, which `SECURITY.md` links; keep each
-  limit in step with the code. `verifying.md`, each check anyone can run against the trading server
+  limit in step with the code. `spreading-trust.md`, the vision for moving trust beyond the launch
+  operator, in three stages marked by conditions with no dates; keep its statements about launch in
+  step with the security model. `verifying.md`, each check anyone can run against the trading server
   (the log, its archive, the vault's checkpoints, the enclave and a signed answer) with its commands
   and output, which the README's "Verifying it" links; keep its commands in step with `engine`'s.
   `command-line.md`, the options of the `engine` subcommands that need more than a line (`run` and
   its metrics, `replay`, `carry`, `flow-report`, `exit-proof`, `admin`), which `crates/node/README.md`
   links; keep it in step with the commands' arguments in `crates/node/src/main.rs`, `carry/`,
-  `flow_report/`, `exit/` and `admin/`.
+  `flow_report/`, `exit/` and `admin/`. `proving.md` shows a watcher how to check the prover image a
+  release publishes, copy it to a registry and prove a step with it. Keep it in step with
+  `guest/image/Dockerfile`, `scripts/build-prover-image.sh` and `engine-guest prove`.
 - **SECURITY.md** — the security policy: the private reporting channels, response times,
   containment, coordinated disclosure, safe harbour, the scope table, the findings that matter
   most, the operator-key rule, out of scope, what counts as a new finding, supported versions and
@@ -2955,10 +3193,12 @@ Run from the repo root:
   `cargo test -p engine-wire`, `cargo test -p engine-verify`, or `cargo test -p engine-verify-wasm`;
   the node's
   production build: `cargo test -p engine-node --features production --lib production_build`; one of CI's groups of
-  engine-core's tests: `scripts/test-core.sh <state|trading|custody>` (needs `jq`)
+  engine-core's tests: `scripts/test-core.sh <state|replay|trading|custody>` (needs `jq`)
 - Lint: `cargo clippy --workspace --all-targets -- -D warnings`
 - Format check: `cargo fmt --all -- --check`
-- File line cap: `./scripts/check-file-loc.sh`
+- File line cap: `./scripts/check-file-loc.sh` checks each opted-in package's Rust files against the cap on code
+  lines. It needs bash, coreutils, find, xargs and awk. Its test, `./scripts/check-file-loc-test.sh`, runs the
+  script in a scratch copy of the layout. The test also needs sed.
 - Prose check: `python3 -I scripts/check-prose.py [page ...]` (the marked pages, or those named), and its test
   `scripts/check-prose-test.sh` (needs Python 3 and git)
 - Reference logs: `cargo test -p engine-core --test reference_logs` replays them, and
@@ -2989,7 +3229,11 @@ Run from the repo root:
   `cargo test -p engine-node --lib sequencer::wait_bench::mass -- --ignored --nocapture --test-threads=1`, and behind the
   daily rollover, the MONKEY period close and the notes' epoch accrual, with the rollover's apply and each part of its log entry at the latest
   version and the one before it (#933): `cargo test -p engine-node --lib sequencer::wait_bench::rollover -- --ignored
-  --nocapture --test-threads=1`
+  --nocapture --test-threads=1`. The same `mass_` command also runs `mass_crash_triggered_units`
+  (`mass_events_benchmark/triggered.rs`). It runs a crash that fills every account's resting orders, unit by unit, on
+  four books of up to 100k accounts. It holds the average time of a unit steady across the four books.
+  `mass_reopening_units` (`mass_events_benchmark/reopening.rs`) does the same for US100's reopening after its daily
+  break, on four books of up to 50k accounts.
 - Property tests: `cargo test -p engine-core --test invariants`
 - Production genesis and its calendars: `cargo test -p engine-node --test production_genesis`
 - Production node template: `cargo test -p engine-node --test production_node_template`
@@ -3092,12 +3336,19 @@ Run from the repo root:
   its step natively: `cargo test -p engine-core --lib guest` and `cargo test -p engine-core --test guest`; its lockfile:
   `scripts/check-guest-deps.sh`; its dev scenario: `./scripts/dev-guest.sh` (`GUEST_PROVE=0` on a machine with less than
   about 28 GiB of memory, which runs every input in SP1's executor and proves none)
+- The prover image (`docs/proving.md`): `scripts/build-prover-image.sh <guest-elf> <out-dir>` builds it from the
+  committed tree and the guest that `scripts/build-guest.sh` writes, and prints its digest. It needs Docker with buildx,
+  git and jq. It compiles the host tool inside the build, so run it through the build slot.
+  `scripts/check-prover-image.sh <guest-dir> <inputs-dir>` runs the built image on step inputs and needs Docker and
+  xxd
 - The guest's per-step budget (`guest/README.md`): `scripts/guest-budget.sh [out dir]` on the SEV-SNP host builds the guest, writes the
   inputs with `cargo test --release -p engine-core --test guest_budget -- --ignored --nocapture` (`GUEST_BUDGET_DIR`,
-  `GUEST_BUDGET_ACCOUNTS`, `GUEST_BUDGET_SCALE`), executes and proves each, and prints a table against the budget
-- Committed custody indexes dev scenario: `./scripts/dev-custody-indexes.sh` (needs Cargo, Forge, Anvil and installed
-  Soldeer dependencies; a dev node's activation over 5,000 receipts above the frontier and custody commands reading their
-  own receipts, then an Anvil node's activation over its deposits and its API's exit proof against `previewClaim`)
+  `GUEST_BUDGET_ACCOUNTS`, `GUEST_BUDGET_SCALE`), and executes each. It proves the fixed and families inputs and the
+  `GUEST_BUDGET_PROVE_TOP` (8) `active` and `kinds` units with the most cycles, and prints a table against the budget
+- Committed custody indexes dev scenario: `./scripts/dev-custody-indexes.sh`. A dev node activates the custody indexes
+  over 5,000 receipts above the frontier, and its custody commands read only their own receipts and prove from their
+  witnesses. An Anvil node then activates them over its deposits, and its API's exit proof is checked against
+  `previewClaim`. The scenario needs Cargo, Forge, Anvil and installed Soldeer dependencies.
 - Log local window dev scenario: `./scripts/dev-log-window.sh` (needs only Cargo; a dev node with a six-hour window, which
   only a development build takes, writes days of flow on accelerated sequenced time and keeps on its host the window and no
   more than a day past it; with the bucket's stand-in down for a day nothing leaves and `archive_upload_lagging` fires; a
@@ -3225,7 +3476,8 @@ Run from the repo root:
   `rerun::inconclusive`), which a second run so short of windows does not fail either, though a median over its bar in
   a window left to judge breaks the bar in a run of any length, as does each 100k-account latency benchmark
   that `dev-scenario-tests` runs (`rerun_once` in `crates/core/tests/common/rerun.rs`), each run printing its figures; with
-  `ENGINE_BENCH_SCALE_TO_RUNNER=1`, which only CI's job sets, each of those bars is scaled by 1 to 2.5 times a fixed
+  `ENGINE_BENCH_SCALE_TO_RUNNER=1`, which only CI's jobs set, each of those bars, and the daily rotation scenario's 1 s switch
+  budget, is scaled by 1 to 2.5 times a fixed
   reference workload's time against a fast runner's, and each bar line prints the scale and the scaled bar, as do `dev-load`'s order-to-fill and stream-lag bars
 - Soak dev scenario: `./scripts/dev-soak.sh [hours]` (needs only Cargo; by hand before each release, with
   `SOAK_DIR` on a disk with room for the log, and `SOAK_LOG_DIR` for a log on another volume; `SOAK_HOURS` (8), `SOAK_REPORT_MINUTES` (60), `SOAK_FAULT_MINUTES` (20),
@@ -3304,6 +3556,11 @@ Run from the repo root:
   `cargo run -p engine-verify --features test-fixtures --example verifier_fixtures`, and checks the
   package under Node against the `engine` CLI on each fixture and `engine-wire` vector; needs the
   `wasm32-unknown-unknown` target, wasm-bindgen-cli 0.2.129, and Node 18 or later)
+- Build the protocol papers: `scripts/build-papers.sh [--update-lock] <out-dir>`. It writes each paper's PDF and
+  `SHA256SUMS` into the new or empty `<out-dir>`, and `--update-lock` rewrites `papers/bundle.lock`. It needs Linux on
+  x86_64 or macOS on Apple silicon, with bash, curl, tar, git and either `sha256sum` or `shasum`. Its test,
+  `scripts/build-papers-test.sh`, checks that the build rejects a Tectonic archive with the wrong SHA-256 and any TeX
+  file that the lock lacks or that differs from it. The test runs stubs for curl and Tectonic, and needs no network.
 - Build the browser verifier's npm package: `scripts/build-wasm-verifier.sh <out-dir>` (Rust
   1.99.1 with the `wasm32-unknown-unknown` target and wasm-bindgen-cli 0.2.129, both pinned in the
   script; fails over 1.5 MB gzipped; see `crates/verify-wasm/README.md`)
@@ -3480,6 +3737,9 @@ Run from the repo root:
   vault that names its holds and a `PriceVote`, three stakers' voters against loopback Coinbase stand-ins, and a
   rejected, an inconclusive and an upheld challenge with their payouts and slash, then the node's log replayed; under a
   minute once built; CI runs it in the daily rotation job)
+- Replay dispute dev scenario: `./scripts/dev-replay-dispute.sh` (the same requirements; a dev node, its defender and
+  responder, the watcher's dispute part and stand-in liars playing the game on Anvil with the stand-in prover; CI runs
+  it in the daily rotation job)
 - Daily rotation dev scenario: `./scripts/dev-daily-rotation.sh` (the same requirements; the
   operator-share harness's in-process nodes on a test clock, against a custody Anvil finalising two
   blocks behind its head and the seed relay fixture's stand-in Ethereum; three members following the
@@ -3646,8 +3906,12 @@ Run from the repo root:
   a scratch git repository; needs only `git`, `sed`, and `diff`)
 - Merge approval gate tests: `scripts/check-merge-approved-test.sh` (stubs the GitHub API; needs
   only `jq`)
+- Comment-only checker: `python3 -I scripts/check-comment-only.py <base>` checks every file changed since `<base>`
+  and exits 1 when one changes more than comments; its tests: `python3 -I scripts/check-comment-only-test.py`
+  (needs Python 3.11 or later, bash and git)
 - CI areas: `python3 -I scripts/ci-areas-test.py` (needs Python 3.11 or later, cargo and git), what a change runs:
-  `python3 -I scripts/ci-areas.py classify <file of paths> [<base Cargo.lock> <head Cargo.lock>]`, and the paths that
+  `python3 -I scripts/ci-areas.py classify <file of paths> [<base Cargo.lock> <head Cargo.lock>]
+  [--comment-only <proven paths>]`, and the paths that
   run each crate's lane: `python3 -I scripts/ci-areas.py lanes`; the `changes` step's end-to-end test:
   `scripts/ci-changes-test.sh` (stubs `git`; needs `yq`, `jq`, cargo and Python 3.11 or later)
 
@@ -3681,13 +3945,13 @@ Load a rule body only when its load hint matches the next concrete action. Do no
 
 **Always on for code.** Before the first edit of any code change, load
 [think-before-coding](rules/think-before-coding.md),
-[development-checklist](rules/development-checklist.md), and the `*-implementation` skill for the
-files you touch. Keep the checklist applied the whole way — designing, writing code and tests,
-self-review, opening the PR, and reviewing — not only at the end.
+[development-checklist](rules/development-checklist.md), [code-comments](rules/code-comments.md), and
+the `*-implementation` skill for the files you touch. Keep the checklist applied the whole way —
+designing, writing code and tests, self-review, opening the PR, and reviewing — not only at the end.
 
 ### Rules
 
-- [rules/think-before-coding.md](rules/think-before-coding.md) — classify the request, select rules, and state assumptions; code changes also load `development-checklist` and Git actions load `git-workflow`; load before the first edit.
+- [rules/think-before-coding.md](rules/think-before-coding.md) — classify the request, select rules, and state assumptions. A code change also loads `development-checklist` and `code-comments`. A Git action loads `git-workflow`. Load `think-before-coding` before the first edit.
 - [rules/development-checklist.md](rules/development-checklist.md) — what every change must not miss, applied from the first edit through review, not a final gate; load at the start of every coding task, before opening a PR, and for every code review.
 - [rules/minimal-change.md](rules/minimal-change.md) — minimum code, no speculative abstractions, and touch only what you must; load when designing, reviewing your draft, or editing existing files.
 - [rules/writing-style.md](rules/writing-style.md) — bottom line first, context for a reader outside the session, checkable sentences, no narration; load before writing anything a person reads: answers, PR text, commits, review comments, issues, docs.
@@ -3696,10 +3960,11 @@ self-review, opening the PR, and reviewing — not only at the end.
 - [rules/no-guessing-current-state.md](rules/no-guessing-current-state.md) — verify live PR / CI / deploy / package / external-doc state; load before acting on it.
 - [rules/atomic-sessions.md](rules/atomic-sessions.md) — split long work into small sessions with a reviewed handoff note; load when a task spans multiple sessions.
 - [rules/memory.md](rules/memory.md) — store durable decisions only and route knowledge to memory, rules, skills, AGENTS, or docs; load before memory search / write or moving knowledge.
-- [rules/code-comments.md](rules/code-comments.md) — terse, self-documenting comments; load before writing comments / docs.
+- [rules/code-comments.md](rules/code-comments.md) — comments that say what the code cannot, in plain, complete sentences; load before writing or reviewing comments or documentation in code.
+- [rules/plain-writing.md](rules/plain-writing.md) — the standard for every text an engineer reads. That covers comments, issues, pull requests, commits, review comments, this index, and the agent rules and skills. Load `plain-writing` before writing or reviewing any of them.
 - [rules/keep-agents-index-in-sync.md](rules/keep-agents-index-in-sync.md) — keep the nearest `AGENTS.md` in sync (structure, commands, conventions) with any change in a dir it documents; load before changing such a dir.
 - [rules/no-deploy.md](rules/no-deploy.md) — never deploy, sequence admin commands into a live engine, or mutate any environment, contract, or key without explicit per-action approval; load before any deploy / admin command / contract call / secret write.
-- [rules/git-workflow.md](rules/git-workflow.md) — branch naming (`{gh user}/<slug>[-gh<issue>]`), a new branch starting with no fix notes, commit approval and `[scopes] Subject` format, no AI signatures, local checks scoped to the affected crates (PR CI runs every job its paths affect, never publishing steps), force-push with lease; load before creating a branch, committing, pushing, or opening a PR.
+- [rules/git-workflow.md](rules/git-workflow.md) — branch naming (`{gh user}/<slug>[-gh<issue>]`), a new branch starting with no fix notes, commit approval and `[scopes] Subject` format, no AI signatures, local checks scoped to the affected crates, force-push with lease. Local checks never run a publishing step. A ready PR's CI runs every job that its paths affect, and a draft's CI runs only the fast jobs. Load `git-workflow` before creating a branch, committing, pushing, or opening a PR.
 
 ### Skills
 
@@ -3715,10 +3980,10 @@ skills: section 14 of [development-checklist](rules/development-checklist.md) fo
 - [skills/rust-implementation/SKILL.md](skills/rust-implementation/SKILL.md) — all Rust conventions (edition, safety, errors, input-handling doctrine, determinism, numeric types and money, iterators, async, process-global state, config, serde, logging, deps, workspace, file structure, file LOC cap + module splits, rustdoc, Cargo profiles) + vendored `rust-skills` deep-dive; load when writing, editing, or reviewing Rust.
 - [skills/smart-contract-solidity-implementation/SKILL.md](skills/smart-contract-solidity-implementation/SKILL.md) — EVM contract design, implementation, and audit over vendored `ethskills` + `evm-audit-skills`, plus the custody vault's trust model; load for Solidity work. Routes explicit named requests for Pashov Solidity Auditor, X-Ray, Fizz, Fizz Sync, and Fizz Convert through shared policy; these require run approval and may use many agents at high cost.
 - [skills/ask-agent/SKILL.md](skills/ask-agent/SKILL.md) — invoke a fresh or resumed Claude or Codex headless session at xhigh effort, with stable model defaults and explicit session IDs; load when a task dispatches an independent CLI agent.
-- [skills/agent-code-review/SKILL.md](skills/agent-code-review/SKILL.md) — review a branch or GitHub PR against `development-checklist`, graded by its severity guide, with the current agent or with Claude and Codex reviewers per `low` / `medium` / `high` level; writes local Markdown under gitignored `agents/.processes/reviews/` and prints a fixed report; also holds how any skill fixes an accepted finding — by class: name the invariant, fix every site, test the class, re-read the fix for mirror-image defects, and record the invariant and sites in the branch's gitignored fix notes under the main checkout's `agents/.processes/fixes/`, which every later review round checks; and the review loop — a clean round ends it with the PR marked ready on that round's commit or a later one that needs no round, a later change is re-checked against the reviewed patch with `agents/skills/agent-code-review/scripts/review-delta.sh` (a mechanical rebase needs no re-check, a protocol-version renumber the script matches needs no round only when main's changes between the two bases leave what the PR does unchanged (a renumber ships with a rebase onto a main that may just have gained a version, and the full-diff round applies when that alters what the PR does), any other change gets one round on the residual and the change itself, or a full-diff round when either changes behaviour beyond resolving a conflict), Critical and High have no round cap, any round from 3 on that accepts Mediums but no Critical or High also ends it, with each Medium filed, without a per-issue yes, as its own `bug` issue for a small follow-up PR, a later round notes a filed Medium's issue instead of raising it again while its scenario and impact hold, and a round log in the fix notes carries the count across sessions; load for a local code review, before fixing an accepted finding, to decide whether a PR's review loop has ended, or to re-check a change made after it ended — a GitHub PR review that drafts comments goes through `agent-review-pr`.
+- [skills/agent-code-review/SKILL.md](skills/agent-code-review/SKILL.md) — reviews a branch or a GitHub PR against `development-checklist`, graded by its severity guide. The review runs with the current agent, or with Claude and Codex reviewers for each `low`, `medium` or `high` level. It writes local Markdown under the gitignored `agents/.processes/reviews/` and prints a fixed report. The skill also says that any skill fixes an accepted finding by class. The agent that fixes a finding names the invariant, fixes every site, tests the class and re-reads the fix for mirror-image defects. The agent that owns the PR branch records the invariant and the sites in the branch's gitignored fix notes under the main checkout's `agents/.processes/fixes/`, which every later review round checks. When a subagent fixes a finding, it returns the invariant and the sites to the agent that owns the PR branch. The skill also holds the review loop. A writing Medium is a Medium that breaks plain-writing or readme-writing. It is fixed in the PR at any round, even from round 3, and is never filed as an issue. In a rewrite of existing comments, the one exception is a constant whose reason no record holds. It goes to an issue under rule 6 of `code-comments`. A clean round ends the loop, with the PR marked ready on that round's commit or on a later one that needs no round. A round from 3 on also ends the loop when it accepts Mediums. It must accept no Critical or High. Each of that round's Mediums other than a writing Medium is filed as its own `bug` issue for a small follow-up PR. Filing needs no per-issue yes. A round can also end the loop when every Medium it accepts is a writing Medium. It must accept no Critical or High. The loop then ends once the fixes for those Mediums are re-checked. The review loop says on which commit the PR is then marked ready. A later change is re-checked against the reviewed patch with `agents/skills/agent-code-review/scripts/review-delta.sh`. A mechanical rebase needs no re-check. A protocol-version renumber that the script matches needs no round, but only when main's changes between the two bases leave what the PR does unchanged. A renumber ships with a rebase onto a main that may just have gained a version. The full-diff round applies when that rebase alters what the PR does. Any other change gets one round on the residual and the change itself. That change gets a full-diff round instead when the residual or the change alters behaviour beyond resolving a conflict. Critical and High have no round cap, except in a PR that changes comments and no code. Such a PR gets three full rounds. After them, a comment that a round flags as High has its claim deleted, not rewritten, and the PR description lists each deletion. Its loop ends on a round that finds nothing to fix but such deletions, or no Critical or High. A later round notes a filed Medium's issue instead of raising it again, while its scenario and impact hold. A round log in the fix notes carries the count across sessions. Load the skill for a local code review, before fixing an accepted finding, to decide whether a PR's loop has ended, or to re-check a change made after it ended. A GitHub PR review that drafts comments goes through `agent-review-pr`.
 - [skills/agent-plan-feature/SKILL.md](skills/agent-plan-feature/SKILL.md) — turn a spec into vertical features that each ship as one PR and run end to end on a dev node; a feature is Ready only when every behaviour decision it needs is recorded (spec or decision issue); one GitHub issue per feature with sourced acceptance criteria, a dev scenario and promotion needs, milestones in delivery order; re-plans an existing project issue by issue; the user revises and approves the plan before any issue write; load for "plan the build" / "break this spec into issues" / "organise the milestones" / "re-plan the project".
 - [skills/agent-build-feature/SKILL.md](skills/agent-build-feature/SKILL.md) — build one Ready feature end to end on one branch for one PR (parallel subagents merge into it, no stacked PRs), self-review with multi-agent `agent-code-review` at `medium` or higher until its review loop ends, record the dev scenario and run it on the branch rebased onto `main` before the PR is marked ready, open via `agent-create-pr` ending `Closes #<feature>` so the merge closes the issue; checks readiness first (`ready-to-build`, or the same checks with the user for an issue the plan did not write); deploys and issue writes only on the user's approval, except the review loop's `bug` issues; load for "build #12" / "implement this feature".
-- [skills/agent-create-pr/SKILL.md](skills/agent-create-pr/SKILL.md) — open a PR: issue blocker check (asks before opening over an open blocker), every PR opened as a draft and marked ready only after the ready prerequisites, including feature completeness and a multi-agent `agent-code-review` loop at `medium` or higher that ends on a round accepting no Critical / High / Medium finding, or on a round from 3 on accepting Mediums but no Critical / High, whose Mediums are filed as `bug` issues, with the PR marked ready on that round's commit or a later one its delta re-check lets stand without a round; a feature never spanning several PRs, `[scopes] Title` and an end-state squashed-commit body ending with `Closes #12` (every feature PR) or `Part of #12` (a supporting PR that does not finish its issue); on the owner's go-ahead in chat, `merge-approved` on the approved head, then queueing it pinned to that head and branch cleanup once the queue merges it; issues read-only but for those `bug` issues; load for "create a PR" / "open a PR", before a PR title / body edit, or on the owner's go-ahead to merge.
+- [skills/agent-create-pr/SKILL.md](skills/agent-create-pr/SKILL.md) — opens a PR. It checks the issue for blockers, and asks before opening over an open blocker. Every PR opens as a draft. A PR is marked ready only after the ready prerequisites, which include feature completeness and a multi-agent `agent-code-review` loop at `medium` or higher. A writing Medium is a Medium that breaks plain-writing or readme-writing. It is fixed in the PR at any round, even from round 3, and is never filed as an issue. In a rewrite of existing comments, the one exception is a constant whose reason no record holds. It goes to an issue under rule 6 of `code-comments`. The loop ends on a round that accepts no Critical, High or Medium finding. It also ends on a round from 3 on that accepts Mediums. That round must accept no Critical or High. Its Mediums other than writing Mediums are filed as `bug` issues. A round can also end the loop when every Medium it accepts is a writing Medium. It must accept no Critical or High. The loop then ends once the fixes for those Mediums are re-checked. After a round that ends the loop, the PR is marked ready on that round's commit, or on a later one that its delta re-check lets stand without a round. When the round accepted a writing Medium, the review loop instead says on which commit the PR is marked ready. A feature never spans several PRs. The PR title is `[scopes] Title`, and the body is an end-state squashed-commit body. The body ends with `Closes #12` for every feature PR, or `Part of #12` for a supporting PR that does not finish its issue. On the owner's go-ahead in chat, the skill posts `merge-approved` on the approved head. It then queues the PR pinned to that head, and cleans up the branch once the queue merges it. Issues are read-only, except for the review loop's `bug` issues. Load the skill for "create a PR" or "open a PR", before a PR title or body edit, or on the owner's go-ahead to merge.
 - [skills/agent-review-pr/SKILL.md](skills/agent-review-pr/SKILL.md) — review or re-review a GitHub PR via `agent-code-review` (multi-agent on request) and post its in-scope findings — Low confidence rechecked or dropped, points already in the discussion skipped or added as replies — as a PENDING review only after a yes to "Push the draft comments?"; a re-review runs the same flow and also rechecks your earlier threads; never submits; load for "review PR" / "draft review" / "review the PR but don't submit" / "re-check my review".
 - [skills/agent-address-pr-comments/SKILL.md](skills/agent-address-pr-comments/SKILL.md) — answer a PR's open threads and actionable comments: verify, agree the triage with the user, fix what is true and in scope, update the PR description, and post the approved replies as one `COMMENT` review; never approves, requests changes, or resolves; load for "address the PR comments" / "address review feedback" / "reply to the review".
 - [skills/agent-create-worktree/SKILL.md](skills/agent-create-worktree/SKILL.md) — create a worktree under the sibling `<repo>-worktrees/`, named after the branch, clearing a new branch's leftover fix notes; detached at the head SHA to review a PR; load for "create a worktree" / "spin up a working tree".

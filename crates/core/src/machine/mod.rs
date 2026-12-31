@@ -42,13 +42,12 @@ pub(crate) use program::is_admin;
 pub use reads::{Read, ReadMode, UnitReads};
 pub use stream::EVENT_BYTES_PER_UNIT;
 
-use std::collections::BTreeSet;
-
 use alloy_primitives::{B256, keccak256};
 use serde::{Deserialize, Serialize};
 
 use crate::Fixed;
 use crate::admin::activation::Migration;
+use crate::closeout::FilledRoots;
 use crate::command::Sequenced;
 use crate::engine::SequenceError;
 use crate::event::{Event, Events};
@@ -237,9 +236,10 @@ pub struct Continuation {
     #[serde(default)]
     pub(crate) stream: Stream,
     pub(crate) program: Program,
-    /// The accounts a fill touched, which the command checks once its fills are done.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub(crate) filled_accounts: BTreeSet<AccountId>,
+    /// The accounts a fill touched, which the command checks once its fills are done, and those the check under way
+    /// walks, by their trees' roots and sizes (`closeout::filled`), the same size however many there are.
+    #[serde(default, skip_serializing_if = "FilledRoots::is_empty")]
+    pub(crate) filled_accounts: FilledRoots,
     /// The activation under way, whose steps the phase it applies in runs (`admin::activation`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) migration: Option<Migration>,
@@ -265,7 +265,7 @@ impl Continuation {
             digest: EntryDigest::new(chunked),
             stream: Stream::default(),
             program: Program::at(Phase::Input),
-            filled_accounts: BTreeSet::new(),
+            filled_accounts: FilledRoots::default(),
             migration: None,
             units: 0,
             halted: None,
@@ -342,6 +342,8 @@ pub enum StepError {
     Unrestorable,
     #[error("the unit allocates a MONKEY period close's weight the engine does not hold")]
     Unweighed,
+    #[error("the engine does not hold the accounts a fill touched that the continuation commits")]
+    Untouched,
     #[error("the next unit returns to no horizon restore point")]
     NoRestorePoint,
     #[error("the state given for a horizon restore point is not the one its root commits")]

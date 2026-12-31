@@ -272,7 +272,7 @@ impl Engine {
             let closing = state.closing.iter().filter(|lot| lot.market == market).map(|lot| (lot.qty, lot.notional));
             let held = opening.chain(closing).filter(|(qty, _)| qty.is_positive());
             let held = held.map(|(qty, notional)| notional.checked_mul_div(Fixed::ONE, qty, Rounding::Up));
-            let currency = self.markets.get(&market)?.spec.quote_currency;
+            let currency = self.markets.get(&market)?.spec.quote_currency();
             let fills = walk.priced.iter().filter(|(_, fill)| fill.market == market);
             let fills =
                 fills.map(|(_, fill)| currency.checked_to_usd(Fixed::MAX_INPUT.mul_int(2), fill.fx, Rounding::Up));

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Sorts a change's files into the areas `ci.yaml`'s jobs run on, by `.github/ci-areas.toml` and the crate graph.
 
-    python3 -I scripts/ci-areas.py classify <files> [<base lock> <head lock>]
+    python3 -I scripts/ci-areas.py classify <files> [<base lock> <head lock>] [--comment-only <proven>]
     python3 -I scripts/ci-areas.py all
     python3 -I scripts/ci-areas.py lanes
 
@@ -13,6 +13,15 @@ a target that requires one, such as an example, is still built and linted.
 When `Cargo.lock` is among the paths, the two lockfiles are its text before and after the change, and an empty base
 counts every package as changed; with no lockfiles given, such a change runs every job. `all` prints the same for a
 run of every job. `lanes` prints, as JSON, the paths that run each member's lane.
+
+`--comment-only` specifies a file that lists, one path per line, the changed paths that
+`scripts/check-comment-only.py` proved change only comments. Each such path runs the short set of areas that the
+table's `[comment-only]` section gives its kind of file, in place of its usual areas. A Rust file in a member also
+has its member linted, since clippy checks the lists inside doc comments. It runs none of the member's tests or
+scenarios. A path that a member's `build-inputs` or `test-inputs` list still runs that member's lane, because a test
+may read the file as text and assert on its comments. A path outside every member that no rule matches keeps every
+job. Such paths include a workflow, the table and the classifier. A path whose rule sets `@all` also keeps every job.
+A Rust file outside every member keeps its usual areas.
 
 The workspace's members and the dependencies between them come from `cargo metadata`, every kind and target counted,
 so a new dependency between members widens a lane with no edit to the table. A lockfile change runs the lanes of the
@@ -38,7 +47,7 @@ RULE_KEYS = {"paths", "areas", "source", "all-lanes"}
 MEMBER_KEYS = {"scenarios", "build-inputs", "test-inputs"}
 TABLE_KEYS = {
     "areas", "member-area", "markdown-area", "default-scenarios", "derived", "lane-areas", "test-rest", "groups",
-    "members", "rules",
+    "members", "rules", "comment-only",
 }
 
 
@@ -123,6 +132,7 @@ class Table:
     groups: dict[str, list[str]]
     members: dict[str, dict]
     rules: list[Rule]
+    comment_only: dict[str, list[str]] = field(default_factory=dict)
 
     @classmethod
     def load(cls, text, workspace):
@@ -146,6 +156,7 @@ class Table:
             groups=raw.get("groups", {}),
             members=raw.get("members", {}),
             rules=rules,
+            comment_only=raw.get("comment-only", {}),
         )
         table.check(workspace)
         return table
@@ -164,9 +175,13 @@ class Table:
         for name, member in self.members.items():
             if member.keys() - MEMBER_KEYS:
                 raise Unusable(f"member {name} has keys but {sorted(MEMBER_KEYS)}")
+        for suffix, areas in self.comment_only.items():
+            if not suffix.startswith(".") or "@member" in areas or "@all" in areas:
+                raise Unusable(f"comment-only kind {suffix} must be a suffix whose areas name no member or every job")
         lists = [self.default_scenarios, *self.groups.values(), *self.derived.values(),
                  *(rule.areas for rule in self.rules),
-                 *(member.get("scenarios", []) for member in self.members.values())]
+                 *(member.get("scenarios", []) for member in self.members.values()),
+                 *self.comment_only.values()]
         for areas in lists:
             self.expand(areas, None, allow_member=True)
 
@@ -221,6 +236,8 @@ class Selection:
     areas: set[str] = field(default_factory=set)
     lanes: set[str] = field(default_factory=set)
     lint_all: bool = False
+    # Members clippy lints whose lanes do not run: those of Rust files proven to change only comments.
+    lint: set[str] = field(default_factory=set)
 
 
 def lock_packages(text):
@@ -272,8 +289,18 @@ def lock_members(base_text, head_text, members):
     return reached
 
 
-def select(paths, table, workspace, base_lock=None, head_lock=None):
-    """The areas and lanes a change to `paths` runs."""
+def short_areas(path, member, table):
+    """Returns the areas that a path proven to change only comments runs. Returns None when the path keeps its usual
+    areas. That is the case for a kind of file that the table's `[comment-only]` section does not list, and for a Rust
+    file outside every member."""
+    suffix = Path(path).suffix
+    if suffix not in table.comment_only or (suffix == ".rs" and member is None):
+        return None
+    return table.expand(table.comment_only[suffix], None)
+
+
+def select(paths, table, workspace, base_lock=None, head_lock=None, comment_only=frozenset()):
+    """Returns the areas and lanes that a change to `paths` runs. Each path in `comment_only` runs its short form."""
     selection = Selection()
     code, own = set(), set()
     for path in paths:
@@ -284,6 +311,19 @@ def select(paths, table, workspace, base_lock=None, head_lock=None):
         areas = table.expand(rule.areas if rule else ["@member"], member)
         if areas is None:
             return Selection(every_job=True)
+        short = short_areas(path, member, table) if path in comment_only else None
+        # A member's tests may read an input as text and assert on its comments, so a proven input keeps that lane.
+        for name, spec in table.members.items():
+            if any(fnmatch.fnmatchcase(path, pattern) for pattern in spec.get("build-inputs", [])):
+                code.add(name)
+            if any(fnmatch.fnmatchcase(path, pattern) for pattern in spec.get("test-inputs", [])):
+                own.add(name)
+        if short is not None:
+            selection.areas |= short
+            if path.endswith(".rs"):
+                selection.lint.add(member)
+                selection.areas.add(table.member_area)
+            continue
         selection.areas |= areas
         if path.endswith(".md"):
             selection.areas.add(table.markdown_area)
@@ -293,11 +333,6 @@ def select(paths, table, workspace, base_lock=None, head_lock=None):
             inside = path[len(workspace.dirs[member]) + 1:]
             (own if inside.startswith(TEST_DIRS) else code).add(member)
             selection.areas.add(table.member_area)
-        for name, spec in table.members.items():
-            if any(fnmatch.fnmatchcase(path, pattern) for pattern in spec.get("build-inputs", [])):
-                code.add(name)
-            if any(fnmatch.fnmatchcase(path, pattern) for pattern in spec.get("test-inputs", [])):
-                own.add(name)
         if path == LOCKFILE:
             if base_lock is None or head_lock is None:
                 return Selection(every_job=True)
@@ -321,7 +356,7 @@ def outputs(selection, table, workspace):
         areas, lanes, lint = set(table.areas), set(members), set(members)
     else:
         areas, lanes = selection.areas, selection.lanes
-        lint = set(members) if selection.lint_all else lanes
+        lint = set(members) if selection.lint_all else lanes | selection.lint
     result = {area: area in areas for area in table.areas}
     for name, listed in table.derived.items():
         result[name] = bool(table.expand(listed, None) & areas)
@@ -369,10 +404,18 @@ def main(argv):
         workspace = Workspace.read()
         table = Table.load(TABLE.read_text(), workspace)
         match argv:
-            case ["classify", files, *locks] if len(locks) in (0, 2):
+            case ["classify", files, *rest] if len(rest) in (0, 2, 4):
+                proven = frozenset()
+                if rest[-2:-1] == ["--comment-only"]:
+                    proven = frozenset(line for line in Path(rest[-1]).read_text().splitlines() if line)
+                    rest = rest[:-2]
+                if len(rest) not in (0, 2) or "--comment-only" in rest:
+                    print(__doc__.split("\n\n")[1], file=sys.stderr)
+                    return 2
                 paths = [line for line in Path(files).read_text().splitlines() if line]
-                base, head = (Path(lock).read_text() for lock in locks) if locks else (None, None)
-                print_outputs(outputs(select(paths, table, workspace, base, head), table, workspace))
+                base, head = (Path(lock).read_text() for lock in rest) if rest else (None, None)
+                selection = select(paths, table, workspace, base, head, proven)
+                print_outputs(outputs(selection, table, workspace))
             case ["all"]:
                 print_outputs(outputs(Selection(every_job=True), table, workspace))
             case ["lanes"]:

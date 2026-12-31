@@ -119,7 +119,9 @@ pub fn production_harness_naming(
     weekend_margins: &[(MarketId, i64)],
     extra: &[(MarketId, &str)],
 ) -> Harness {
-    production_harness_with(version, origin, at, always_open, weekend_margins, extra, |params| params.binaries = None)
+    production_harness_with(version, origin, at, always_open, weekend_margins, extra, |params| {
+        params.binaries = None.into()
+    })
 }
 
 /// The harness `mix` names: the genesis's binary options parameters kept when `binaries` is set, and left out
@@ -130,7 +132,7 @@ pub fn production_harness_for(mix: &Mix) -> Harness {
     let rollover = mix.rollover.clone();
     production_harness_with(version, origin, at, always_open, &mix.weekend_margins, &[], |params| {
         if !binaries {
-            params.binaries = None;
+            params.binaries = None.into();
         }
         if !pre_open {
             params.pre_open = None;

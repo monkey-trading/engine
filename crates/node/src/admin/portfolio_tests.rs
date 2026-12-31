@@ -17,7 +17,7 @@ fn a_grid_notice_takes_the_groups_file_and_checks_it_first() {
         path.to_string_lossy().into_owned()
     };
     let at = "2027-01-01T00:00:00Z";
-    let launch = dev_config().genesis.params.portfolio_grid;
+    let launch = dev_config().genesis.params.portfolio_grid.into_inner();
     let grid = write("grid.toml", &toml::to_string(&launch).unwrap());
     let args = ["announce-params", "--portfolio-grid", &grid, "--effective-at", at];
     let AdminCommand::AnnounceParams(notice) = action(&args).command().unwrap() else { panic!("a notice") };

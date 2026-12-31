@@ -268,6 +268,7 @@ impl Logged {
             pq_ids: Arc::new(Mutex::new([(1, EnclaveKey::test_key().pq_public_key().key_id())].into())),
             checkpoint_pages: Default::default(),
             stored: Default::default(),
+            max_interval: None,
         }
     }
 

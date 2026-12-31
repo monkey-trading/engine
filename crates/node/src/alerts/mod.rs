@@ -118,6 +118,8 @@ pub struct Routing {
     deliveries: JoinSet<()>,
     drain: Option<oneshot::Sender<()>>,
     metrics: Arc<Metrics>,
+    /// The keys of the episodes the outbox held open at the start.
+    restored: Vec<String>,
 }
 
 /// A span's fields as `name=value` pairs, recorded by the alert layer so a page's context does not
@@ -290,15 +292,22 @@ impl Router {
             self.metrics.alert_route_off.get_or_create(&SeverityLabel { severity: severity.as_str() }).set(off.into());
         }
         // Read before delivery starts removing the pages it delivers.
-        let episodes = Episodes::resumed(episode_quiet, outbox.open_episodes().await?, Instant::now());
+        let open = outbox.open_episodes().await?;
+        let restored = open.iter().map(|(key, _)| key.clone()).collect();
+        let episodes = Episodes::resumed(episode_quiet, open, Instant::now());
         let queues = Queues::start(self.routes, client()?, &self.metrics, RETRY, outbox, &mut deliveries);
         let (drain_tx, drain_rx) = oneshot::channel();
         let router = tokio::spawn(route(self.lines, queues, episodes, drain_rx, self.metrics.clone()));
-        Ok(Routing { router, deliveries, drain: Some(drain_tx), metrics: self.metrics })
+        Ok(Routing { router, deliveries, drain: Some(drain_tx), metrics: self.metrics, restored })
     }
 }
 
 impl Routing {
+    /// The keys of the episodes the outbox held open when routing started, whose resolves still page.
+    pub fn restored(&self) -> &[String] {
+        &self.restored
+    }
+
     /// Reports any router, delivery, or outbox owner task that stops before shutdown.
     pub async fn stopped(&mut self) -> anyhow::Error {
         let joined = tokio::select! {

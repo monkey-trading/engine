@@ -1,7 +1,9 @@
 //! The leaf writes a root takes, read out as keys and value hashes for a micro-step's witness (`witness`): every leaf
 //! the engine encodes, which the witness's part of the tree must hold, and the leaves a unit changed, which the step
-//! writes into it. The exit terms are not among them: a step carries their leaf forward (`witness`). From `V119` the
-//! custody state leaf is, as the remaining-state leaf is.
+//! writes into it. The writes for a unit always include the remaining-state leaf. They include the custody state leaf
+//! in protocol version `V119` and later. They include the exit terms leaf only when the unit changes the exit terms.
+//! The step works out the exit terms after the unit from the exit terms before it, which the witness gives
+//! (`witness::terms`).
 
 use std::collections::BTreeMap;
 
@@ -10,16 +12,24 @@ use alloy_primitives::B256;
 use crate::engine::Engine;
 use crate::merkle::state::Touched;
 use crate::merkle::tree::LeafUpdate;
-use crate::merkle::{custody_state_key, globals_key, json_hash};
+use crate::merkle::{custody_state_key, deposit_key, exit_terms_hash, exit_terms_key, globals_key, json_hash};
 use crate::types::AccountId;
+use crate::witness::terms::TermsBefore;
+
+/// The leaves a unit changed, as writes, and the receipts that the changed pending and held deposits' leaves read.
+pub(crate) struct Changes {
+    pub(crate) writes: Vec<(B256, Option<B256>)>,
+    /// The leaf key of each changed pending or held deposit's receipt. Whether the receipt is recorded, and its payer,
+    /// decide that deposit's leaf.
+    pub(crate) receipts: Vec<B256>,
+}
 
 /// What a unit changed that a step cannot write from its witness alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Unwritten {
     /// A pending markout the witness left out of the queue, which a markout put in ahead of it moved.
     Markout(u64),
-    /// Custody state: before `V119` its exit terms read every receipt the root holds, and from it a step cannot yet
-    /// show that the custody indexes' entries it walks are all there are.
+    /// Custody state in protocol versions up to `V118`, whose exit terms read every receipt the root holds.
     Custody,
     /// The count leaf of an account the witness does not give.
     Counts(AccountId),
@@ -47,16 +57,20 @@ impl Engine {
         Ok(leaves)
     }
 
-    /// The leaves the unit just run changed, as writes, clearing the record of what changed.
+    /// Returns the leaves that the unit that just ran changed, as writes, and clears the record of what changed. The
+    /// writes include the exit terms after the unit when they differ from the terms before it, `terms`. That applies in
+    /// protocol version `V119` and later. It also returns the receipts of the changed pending and held deposits. The
+    /// caller requires the witness to prove each of them present or absent.
     /// Error cases:
     /// - a changed count leaf of an account `given` does not hold, which counts what the witness does not give
     /// - a changed pending markout the witness left out
-    /// - a change to custody state: a receipt, a legacy credit, or from `V119` the receipt coverage or a legacy count,
-    ///   though not the withdrawal queue's tickets and head
+    /// - in protocol versions up to `V118`, a change to custody state: a receipt, a legacy credit or a pending or held
+    ///   deposit
     pub(crate) fn witness_changes(
         &mut self,
         given: impl Fn(AccountId) -> bool,
-    ) -> Result<Vec<(B256, Option<B256>)>, Unwritten> {
+        terms: Option<&TermsBefore>,
+    ) -> Result<Changes, Unwritten> {
         let touched = self.take_touched();
         if let Some(account) = touched.changed.counts.iter().copied().find(|account| !given(*account)) {
             return Err(Unwritten::Counts(account));
@@ -70,14 +84,23 @@ impl Engine {
             || !touched.holds.is_empty()
             || !touched.pending.is_empty()
             || touched.custody.changes_coverage();
-        if custody {
+        if custody && self.custody_indexes.is_none() {
             return Err(Unwritten::Custody);
         }
-        Ok(self.witness_writes(&touched))
+        let mut writes = self.witness_writes(&touched);
+        if let Some(before) = terms {
+            let after = before.after(self, &touched.pending, &touched.holds);
+            if after != *before.terms() {
+                writes.push((exit_terms_key(), Some(exit_terms_hash(&after))));
+            }
+        }
+        let receipts = touched.pending.iter().chain(&touched.holds).map(|reference| deposit_key(reference)).collect();
+        Ok(Changes { writes, receipts })
     }
 
     /// The writes a root takes for `touched`, with the remaining-state leaf, from `V119` the custody state leaf, and
-    /// the notes' market leaf.
+    /// the notes' market leaf. In protocol version `V123` and later, they include each part with a leaf of its own that
+    /// the witness gives.
     fn witness_writes(&self, touched: &Touched) -> Vec<(B256, Option<B256>)> {
         let mut updates: Vec<LeafUpdate> = self.leaf_updates(touched);
         updates.push(LeafUpdate::hashed(globals_key(), Some(json_hash(&self.globals()))));
@@ -85,6 +108,7 @@ impl Engine {
             updates.push(LeafUpdate::hashed(custody_state_key(), Some(hash)));
         }
         updates.extend(self.notes_market_update());
+        updates.extend(self.lodged_updates(&self.lodged_held).0);
         updates.into_iter().map(|update| (update.key, update.value_hash)).collect()
     }
 
@@ -92,5 +116,36 @@ impl Engine {
     fn elided_markout(&self, index: u64) -> bool {
         let position = index.checked_sub(self.markout_base).and_then(|at| usize::try_from(at).ok());
         position.and_then(|at| (*self.markouts).get(at)).is_some_and(|markout| markout.elided)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Fixed;
+    use crate::access::{AccessReject, HeldDeposit, receipt_access_deposit};
+    use crate::deposits::{DepositBeneficiary, DepositReceipt};
+
+    #[test]
+    fn a_changed_pending_or_held_deposit_names_its_receipt_for_the_step_to_decide() {
+        let receipt = DepositReceipt {
+            block: 1,
+            block_hash: B256::repeat_byte(1),
+            tx_hash: B256::repeat_byte(2),
+            log_index: 0,
+            transaction_deposit_index: 0,
+            deposit_id: 0,
+            beneficiary: DepositBeneficiary::Trader { account: AccountId([1; 20]) },
+            amount: Fixed::from_int(10),
+            event: None,
+        };
+        let deposit = receipt_access_deposit(&receipt, None);
+        let mut engine = Engine::new();
+        engine.custody_indexes = Some(Box::default());
+        engine.pending_deposits.insert("pending".into(), deposit.clone());
+        engine.held_deposits.insert("held".into(), HeldDeposit { deposit, reason: AccessReject::PayerMissing });
+        let changes = engine.witness_changes(|_| true, None).expect("a custody change writes in V119 and later");
+        assert_eq!(changes.receipts, [deposit_key("pending"), deposit_key("held")]);
+        assert!(changes.writes.iter().any(|(key, _)| *key == crate::merkle::pending_deposit_key("pending")));
     }
 }

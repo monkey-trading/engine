@@ -17,14 +17,17 @@ use crate::checkpoints::store::{checkpointAtCall, parentOfCall};
 use crate::clock::Clock;
 use crate::log::LogEntry;
 use crate::test_support::{log_entries, wait_for};
-use crate::vote::chain::{Challenge, OPEN, Opening, Quote, Tally, challengeOfCall};
+use crate::vote::chain::{Challenge, OPEN, Opening, Quote, Tally, challengeOfCall, escrowCall};
 
 // The vote's calls and event the scenario makes and reads, and the views of the vault, its store, the holds, the
 // escrow, the staking contract and the tokens it checks, as `contracts/src/` declares them.
 sol! {
     #[derive(Debug, PartialEq, Eq)]
     struct Named { uint64 seq; uint32 market; string source; string mid; uint64 ts; string contractCode; }
-    function challenge(uint64 checkpointSeq, Named quote) external returns (uint256 id);
+    function challenge(uint64 checkpointSeq, Named quote, uint256 expectedRules, uint256 maxBond)
+        external
+        returns (uint256 id);
+    function rulesVersion() external view returns (uint256);
     event Challenged(
         uint256 indexed id,
         uint64 indexed checkpointSeq,
@@ -106,7 +109,8 @@ pub(super) async fn covering(chain: &Chain, node: &mut Node, seq: u64) -> u64 {
 
 /// Has `challenger` challenge `quote` in the checkpoint at `checkpoint`, and checks the voter reads the challenge as
 /// opened: `challengeOf`, decoded as the voter decodes it, is what the `Challenged` event, the block it landed in and
-/// the store's record of the checkpoint say, under rule set 1, weighed over `total_weight`. Returns its id.
+/// the store's record of the checkpoint say, under rule set 1, weighed over `total_weight`. Returns its id. The
+/// challenge specifies the rule set version and the price bond that the challenger reads just before it sends.
 pub(super) async fn open(
     chain: &Chain,
     (vote, challenger): (Address, Address),
@@ -114,7 +118,10 @@ pub(super) async fn open(
     quote: &Named,
     total_weight: U256,
 ) -> u64 {
-    let call = challengeCall { checkpointSeq: checkpoint, quote: quote.clone() };
+    let rules = chain.view(vote, rulesVersionCall {}).await;
+    let escrow = chain.view(vote, escrowCall {}).await;
+    let bond = chain.view(escrow, bondOfCall { kind: PRICE }).await;
+    let call = challengeCall { checkpointSeq: checkpoint, quote: quote.clone(), expectedRules: rules, maxBond: bond };
     let receipt = chain.send(challenger, vote, call.abi_encode()).await;
     let event = receipt
         .inner

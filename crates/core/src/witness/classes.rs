@@ -102,11 +102,12 @@ pub enum LeafKind {
     LegacyCount,
     WithdrawalTicket,
     CorporateHolding,
+    Lodged,
 }
 
 impl LeafKind {
     /// Every kind, in the order of their kind bytes.
-    pub const ALL: [LeafKind; 64] = [
+    pub const ALL: [LeafKind; 65] = [
         LeafKind::Globals,
         LeafKind::Account,
         LeafKind::Market,
@@ -171,6 +172,7 @@ impl LeafKind {
         LeafKind::LegacyCount,
         LeafKind::WithdrawalTicket,
         LeafKind::CorporateHolding,
+        LeafKind::Lodged,
     ];
 
     /// The byte the kind's keys start with. Two pairs share one, told apart by their ids' lengths: the eligibility
@@ -240,6 +242,7 @@ impl LeafKind {
             LegacyCount => 65,
             WithdrawalTicket => 66,
             CorporateHolding => 70,
+            Lodged => 71,
         }
     }
 
@@ -303,6 +306,10 @@ impl LeafKind {
             // walked one a unit by a payment and the action's removal; a read of an action's holders as a group, which
             // no step now makes, is given whole against the count the action's leaf holds.
             CorporateHolding => &[PointLookup, CountedWalk, CountedGroup],
+            // In protocol version `V123` and later, the largest parts of the remaining state have leaves of their own,
+            // and a step reads each part by its name. The witness gives each part that a unit reads, proven against its
+            // leaf. A read of a part that the witness leaves out ends the step (`merkle::lodged`).
+            Lodged => &[PointLookup],
         }
     }
 
@@ -382,6 +389,7 @@ pub fn collection_kind(collection: &str) -> Option<LeafKind> {
         "custody_unheld" => UnheldPrincipal,
         "custody_legacy" => LegacyCount,
         "custody_tickets" => WithdrawalTicket,
+        "lodged" => Lodged,
         _ => return None,
     })
 }

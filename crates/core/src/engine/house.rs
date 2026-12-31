@@ -1,5 +1,7 @@
 //! House NAV, exposure, and the caps set from them.
 
+use std::collections::BTreeMap;
+
 use crate::Fixed;
 use crate::engine::Engine;
 use crate::fixed::Rounding;
@@ -29,13 +31,22 @@ impl Engine {
     /// its knock-out markets count as one, their clients' positions netted in the underlying's direction
     /// (`Engine::exposure_group_qty`).
     pub fn house_gross_exposure(&self) -> Fixed {
+        // The first pass sums the clients' quantity in each underlying's knock-out markets, counted in the same way as
+        // in `exposure_group_qty`. The second pass adds each sum to its underlying's own quantity. Calling
+        // `exposure_group_qty` for every market would scan every market once for each market.
+        let mut knocked: BTreeMap<MarketId, Fixed> = BTreeMap::new();
+        for (id, market) in self.markets.iter() {
+            if let Some(knock_out) = self.knock_out_spec(*id).filter(|knock_out| knock_out.underlying != *id) {
+                *knocked.entry(knock_out.underlying).or_default() += market.client_qty;
+            }
+        }
         self.markets
             .iter()
             .filter(|(id, _)| self.knock_out_spec(**id).is_none())
             // A binary's contracts are a premium the house holds against a payout, which its own caps bound.
-            .filter(|(_, market)| market.spec.binary.is_none())
+            .filter(|(_, market)| market.spec.binary_underlying().is_none())
             .filter_map(|(id, market)| {
-                let qty = self.exposure_group_qty(*id);
+                let qty = market.client_qty + knocked.get(id).copied().unwrap_or(Fixed::ZERO);
                 market.mark.map(|mark| market.usd_at_mark(qty.abs().mul(mark), Rounding::Up))
             })
             .sum()
@@ -56,7 +67,7 @@ impl Engine {
         }
         self.markets
             .iter()
-            .filter(|(id, market)| **id != root && market.spec.knock_out.is_some_and(|k| k.underlying == root))
+            .filter(|(id, market)| **id != root && market.spec.knock_out().is_some_and(|k| k.underlying == root))
             .fold(own.client_qty, |qty, (_, market)| qty + market.client_qty)
     }
 

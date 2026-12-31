@@ -36,7 +36,7 @@ fn the_option_bounds_change_only_by_a_notice_of_seven_days_and_the_notice_is_spe
     assert_eq!(set_bounds(&mut h, bounds_up_to("4")).last(), Some(&Event::AdminApplied));
     assert_eq!(h.engine.params().unwrap().options, Some(bounds_up_to("4")));
     // The notice was spent: the same change again needs a new one.
-    assert_eq!(h.engine.operator_bounds().notice, None);
+    assert_eq!(h.engine.operator_bounds().notice, None.into());
     refused(&set_bounds(&mut h, bounds()), "needs a notice of at least seven days");
     // A notice for bounds that are no bounds is refused when it is given.
     let now = h.ts;

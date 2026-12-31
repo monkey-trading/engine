@@ -13,9 +13,10 @@
 //! signed with its key. A watcher over a copy of the node's log, configured to prove and naming the input proof,
 //! keeps the vault's checkpoints with it, pages `watch_inputs_false` for each checkpoint over the lie, naming the seq,
 //! epoch, source and kind, and proves the first; the vault strikes the epoch and refuses the checkpoint, and the
-//! commitment the watcher computes is the input proof's own. In the fourth leg, on a chain that finalises two blocks
-//! behind its head, a deposit the node credited is undone by a reorganisation before it is final and lands again: the
-//! watcher judges the checkpoints at a final block, and proves and pages nothing.
+//! commitment the watcher computes is the input proof's own. In the fourth leg, the chain finalises two blocks behind
+//! its head. A deposit the node credited is undone by a reorganisation before it is final, and lands again. So does the
+//! checkpoint the node posted in the deposit's block, which the node posts again. The watcher judges the checkpoints at
+//! a final block, and proves and pages nothing.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -24,7 +25,7 @@ use alloy::primitives::{Address, B256, U256};
 use alloy::rpc::types::TransactionRequest;
 use alloy::sol;
 use alloy::sol_types::{SolCall, SolValue};
-use engine_core::types::Millis;
+use engine_core::types::{AccountId, Millis};
 use k256::ecdsa::SigningKey;
 use serde_json::json;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -33,6 +34,7 @@ use super::DEPLOYER_DIGEST;
 use super::chain::Chain;
 use super::node::Node;
 use crate::checkpoints::scenario::deploy;
+use crate::checkpoints::store::checkpointAtCall;
 use crate::clock::Clock;
 use crate::tee::EnclaveKey;
 use crate::test_support::{Alert, capture_alerts_and_field_everywhere, wait_for};
@@ -121,18 +123,25 @@ async fn dev_scenario_a_watcher_proves_false_input_counters_and_an_honest_reorga
     let posted = watching.post_lie(lie).await;
     watching.proven(posted, ("vault", "stale")).await;
 
-    // 4. An honest reorganisation of a pending deposit.
+    // 4. An honest reorganisation of a pending deposit, and of a checkpoint the node posted in its block.
     let mut stage = Stage::start(true, &mut alerts).await;
     stage.deposit(trader, &mut alerts).await;
     stage.post_through(&mut alerts).await;
     // With blocks mined only when the scenario asks, no post the node makes finalises the deposit before the
     // reorganisation undoes it.
     stage.chain.automine(false).await;
+    stage.until_post_waits(&mut alerts).await;
     let before = stage.chain.rpc_result("evm_snapshot", json!([])).await;
+    let kept = stage.chain.view(stage.chain.vault, latestSeqCall {}).await;
     deposit_in_one_block(&stage.chain, trader).await;
+    let undone = stage.chain.view(stage.chain.vault, latestSeqCall {}).await;
+    assert!(undone > kept, "the node's checkpoint is in the deposit's block");
+    let store = crate::checkpoints::store::address(AccountId(stage.chain.vault.into()));
+    let root = stage.chain.view(store, checkpointAtCall { seq: undone }).await.root;
     let credited = |e: &engine_core::Engine| vault_count(e) == 1 && pending(e);
     stage.until(("the deposit to credit, pending", false), credited, &mut alerts).await;
     stage.chain.rpc("evm_revert", json!([before])).await;
+    assert_eq!(stage.chain.view(stage.chain.vault, latestSeqCall {}).await, kept, "the reorganisation undid it");
     stage.chain.automine(true).await;
     stage.until(("the reorganisation to reverse the credit", false), |e| !pending(e), &mut alerts).await;
     stage.chain.fund(Some(trader), U256::from(DEPOSIT_UNITS)).await;
@@ -141,6 +150,9 @@ async fn dev_scenario_a_watcher_proves_false_input_counters_and_an_honest_reorga
     println!("PASS: a deposit credited while pending was undone by a reorganisation, and counted once it landed again");
     let posted = stage.post_through(&mut alerts).await;
     stage.chain.finalize().await;
+    let reposted = stage.chain.view(store, checkpointAtCall { seq: undone }).await.root;
+    assert_eq!(reposted, root, "the node posts the checkpoint the reorganisation undid again");
+    println!("PASS: checkpoint {undone}, posted in the deposit's block and undone with it, was posted again");
     // The judgments of the legs before, on chains of their own, are let go.
     while judged.try_recv().is_ok() {}
     let watching = Watching::over(stage, &mut alerts, "honest").await;
@@ -161,6 +173,9 @@ impl Stage {
             false => Chain::start_with_window(&key, &deployer, WINDOW_SECS).await,
         };
         chain.hybrid_operator = true;
+        // The node's checkpoint worker takes a checkpoint as final at the chain's release tag, as a node's worker reads its
+        // withdrawal finality tag. A reorganisation can then undo a checkpoint it posted, but never one it took as final.
+        chain.poster_finality = chain.release_tag;
         let args = (chain.vault,).abi_encode_params();
         let log_heads = deploy(&chain.provider, chain.accounts[0], "LogHeads.sol/LogHeads.json", &args).await;
         let node = Node::start_posting_checkpoints(&chain, key.clone()).await;
@@ -255,6 +270,32 @@ impl Stage {
             }
         })
         .await
+    }
+
+    /// On a chain that mines only when asked, ticks the node and mines a block at a time until a checkpoint it posted
+    /// waits in Anvil's pool for the next block. That shows as its relayer's pending count past its mined one. The worker
+    /// posts a checkpoint once the last it posted is final, two blocks on. The relayer is the one `Node::launch` gives a
+    /// node with no seat.
+    async fn until_post_waits(&mut self, alerts: &mut UnboundedReceiver<Alert>) {
+        let relayer = self.chain.accounts[9];
+        wait_for("the node's checkpoint to wait for a block", async {
+            loop {
+                self.sign_past(alerts).await;
+                for _ in 0..20 {
+                    let count = |tag: &'static str| {
+                        self.chain
+                            .provider
+                            .request::<_, alloy::primitives::U64>("eth_getTransactionCount", (relayer, tag))
+                    };
+                    if count("pending").await.expect("a count read") > count("latest").await.expect("a count read") {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                self.chain.rpc("anvil_mine", json!(["0x1"])).await;
+            }
+        })
+        .await;
     }
 }
 

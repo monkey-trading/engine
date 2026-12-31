@@ -18,7 +18,7 @@ fn at_2499(own: &OwnLog, index: u32) -> B256 {
 }
 
 /// The subject of range `index` of `own`'s checkpoint at 2499, as `postings` posts it, under epoch 1 at 1,000.
-fn posted_2499(own: &OwnLog, index: u32) -> B256 {
+pub(super) fn posted_2499(own: &OwnLog, index: u32) -> B256 {
     subject_of(2499, (1, 1_000), B256::from(own.challenge(0).points.0), index)
 }
 
@@ -164,6 +164,46 @@ async fn a_refusal_no_open_or_published_range_explains_pages() {
     watch.step(&fake, (AT, 1_301), &postings, Some(&lacking)).await;
     assert!(watch.is_challenged(&posted_2499(&own, 2)), "another's open challenge of the range is taken as challenged");
     assert!(alerts.try_recv().is_err());
+}
+
+/// A lost challenge doubles the bond after the agreed block at which the watcher reads the bond. The chain then rejects
+/// the watcher's challenge, whose `maxBond` is the bond that the watcher read, and the rejection pages. At the next
+/// poll, the agreed block shows the doubled bond. While the challenger cannot pay the doubled bond, the rejection at
+/// that bond pages once more. Once the challenger can pay, the watcher sets `maxBond` to the doubled bond.
+#[tokio::test]
+async fn a_bond_raised_after_the_watcher_read_it_is_read_again_and_a_rejection_at_it_pages() {
+    let (_guard, mut alerts) = capture_alerts();
+    let own = OwnLog::write("watch-challenge-raised");
+    let fake = Fake::holding(&own);
+    let mut watch = challenger_watch("watch-challenge-raised");
+    let postings = postings(&fake, &[(2499, 1_000)]);
+    let lacking = copy(&own, Some(2350));
+    let doubled = U256::from(2 * BOND);
+    *fake.head_bond.lock().unwrap() = Some(doubled);
+    watch.step(&fake, (AT, 1_000), &postings, Some(&lacking)).await;
+    watch.step(&fake, (AT, 1_300), &postings, Some(&lacking)).await;
+    assert!(challenges_sent(&fake).is_empty(), "no challenge at a bond the chain no longer asks");
+    assert!(watch.own.is_none() && !watch.is_challenged(&posted_2499(&own, 2)));
+    let paged = alerts.try_recv().expect("an alert raised during the step");
+    assert_eq!((paged["alert"].as_str(), paged["bond"].as_str()), ("watch_challenge_refused", "5000000000"));
+    // The agreed block shows the doubled bond, and the challenger cannot pay it.
+    *fake.bond.lock().unwrap() = Some(doubled);
+    *fake.refuses.lock().unwrap() = true;
+    watch.step(&fake, (AT, 1_301), &postings, Some(&lacking)).await;
+    watch.step(&fake, (AT, 1_302), &postings, Some(&lacking)).await;
+    let paged = alerts.try_recv().expect("an alert raised during the step");
+    assert_eq!((paged["alert"].as_str(), paged["bond"].as_str()), ("watch_challenge_refused", "10000000000"));
+    assert!(alerts.try_recv().is_err(), "a rejection at a bond paged already pages nothing more");
+    *fake.refuses.lock().unwrap() = false;
+    watch.step(&fake, (AT, 1_303), &postings, Some(&lacking)).await;
+    let sent = fake.sent.lock().unwrap().clone();
+    let approvals: Vec<U256> =
+        sent.iter().filter_map(|(_, input)| approveCall::abi_decode(input).ok()).map(|a| a.amount).collect();
+    assert_eq!(approvals, [U256::from(BOND), doubled], "the doubled bond is approved once it is read");
+    let named: Vec<U256> =
+        sent.iter().filter_map(|(_, input)| challengeCall::abi_decode(input).ok()).map(|c| c.maxBond).collect();
+    assert_eq!(named, [doubled], "the challenge sets its maximum to the bond read at its own poll");
+    assert_eq!(challenges_sent(&fake), [(2499, 2)]);
 }
 
 /// A challenge whose receipt one provider reported but no voted read shows open has not taken effect: after the polls

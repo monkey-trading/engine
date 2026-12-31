@@ -9,7 +9,14 @@ import {MonkeyToken} from "../src/MonkeyToken.sol";
 import {Vault} from "../src/Vault.sol";
 import {GovernanceTest} from "./helpers/GovernanceTest.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
-import {NO_HOLDS, STAMP_TOLERANCE, YOUNG_CAP_BPS, YOUNG_FOR, postNextCheckpoint} from "./helpers/CheckpointSigning.sol";
+import {
+    MAX_INTERVAL,
+    NO_HOLDS,
+    STAMP_TOLERANCE,
+    YOUNG_CAP_BPS,
+    YOUNG_FOR,
+    postNextCheckpoint
+} from "./helpers/CheckpointSigning.sol";
 import {Vaults} from "./helpers/Vaults.sol";
 
 /// The minter mints no more, in total, than the engine's schedule has released by the block's time.
@@ -110,6 +117,25 @@ contract MonkeyMinterReleasedTest is GovernanceTest {
         assertEq(minter.claimEmissions(bob, BUDGET, seq, new bytes32[](0)), BUDGET);
         assertEq(minter.totalClaimed(), 4 * BUDGET + 1);
         assertEq(monkey.totalSupply(), 4 * BUDGET + 1);
+    }
+
+    /// A burn lowers the total supply but not the total the minter has minted. The minter therefore mints no more than
+    /// the schedule has released, whatever room a burn frees under the cap.
+    function testABurnLetsTheMinterMintNoMoreThanIsReleased() public {
+        address alice = makeAddr("alice");
+        address bob = makeAddr("bob");
+        vm.warp(start + 2 * PERIOD);
+        _post(_leaf(alice, 2 * BUDGET));
+        minter.claimEmissions(alice, 2 * BUDGET, seq, new bytes32[](0));
+        vm.prank(alice);
+        monkey.burn(BUDGET);
+        assertEq(monkey.totalSupply(), BUDGET, "the burn lowers the supply");
+        assertEq(minter.totalClaimed(), 2 * BUDGET, "and leaves the minter's total");
+        _post(_leaf(bob, 1));
+        vm.expectRevert(abi.encodeWithSelector(MonkeyMinter.PastReleased.selector, 1, 2 * BUDGET, 2 * BUDGET));
+        minter.claimEmissions(bob, 1, seq, new bytes32[](0));
+        vm.warp(start + 3 * PERIOD);
+        assertEq(minter.claimEmissions(bob, 1, seq, new bytes32[](0)), 1, "until the next period releases more");
     }
 
     function testTheBoundHalvesAtEachHalving() public {
@@ -236,7 +262,7 @@ contract MonkeyMinterReleasedTest is GovernanceTest {
             EXIT_PERIOD,
             CLAIM_WINDOW,
             STALE_AFTER,
-            CheckpointStore.Terms(STAMP_TOLERANCE, WINDOW, YOUNG_CAP_BPS, YOUNG_FOR, NO_HOLDS),
+            CheckpointStore.Terms(STAMP_TOLERANCE, WINDOW, YOUNG_CAP_BPS, YOUNG_FOR, NO_HOLDS, MAX_INTERVAL),
             new address[](0)
         );
     }

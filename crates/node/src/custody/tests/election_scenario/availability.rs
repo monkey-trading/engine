@@ -26,6 +26,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use alloy::primitives::{Address, B256, U256, keccak256};
+use alloy::rpc::types::TransactionRequest;
 use alloy::sol;
 use alloy::sol_types::{SolCall, SolError};
 use engine_core::types::AccountId;
@@ -65,6 +66,11 @@ sol! {
 
 /// The store's challenge window: ten minutes.
 const WINDOW_SECS: u64 = 600;
+/// What the challenge window of the checkpoint the watcher challenges must still hold: a minute, far more than its
+/// polls take.
+const OPEN_WINDOW_SECS: u64 = 60;
+/// How many times the forged checkpoint is posted before the scenario gives up.
+const FORGE_ATTEMPTS: u32 = 10;
 /// The status of an open challenge.
 const OPEN: u8 = 1;
 /// The status of a challenge whose range was published.
@@ -97,14 +103,19 @@ async fn dev_scenario_a_challenged_range_is_published_and_an_unanswered_one_stri
     //    the challenge holds it.
     // A checkpoint whose first range holds several commands, so its publication takes several transactions, and a
     // whole log segment ending at it, which step 7 withholds: the node's segments hold `SEGMENT_COMMANDS` commands
-    // each from seq 0.
+    // each from seq 0. The node may have posted checkpoints past `earlier` before the authorization moved the chain past
+    // its window. Those are past their own windows too, where no challenge opens, so the checkpoint must be one posted
+    // since, with its window still open for the watcher's polls.
     let ends_segment = |seq: u64| (seq + 1).is_multiple_of(SEGMENT_COMMANDS);
     let later = wait_for("a later checkpoint over several commands", async {
         loop {
             let latest = chain.view(chain.vault, latestSeqCall {}).await;
             let over = |parent| latest >= parent + SEGMENT_COMMANDS;
             if latest > earlier && ends_segment(latest) && parent_in_log(&node.dir, latest).is_some_and(over) {
-                break latest;
+                let posted_at = chain.view(store, checkpointAtCall { seq: latest }).await.postedAt;
+                if posted_at + WINDOW_SECS > chain.latest_timestamp().await + OPEN_WINDOW_SECS {
+                    break latest;
+                }
             }
             tick(&mut node).await;
         }
@@ -138,8 +149,9 @@ async fn dev_scenario_a_challenged_range_is_published_and_an_unanswered_one_stri
     assert_eq!(paid, U256::from(super::chain::availability::BOND), "gas and, with no member named, the rest");
     println!("PASS: the node published the range in {transactions} transactions and the hold ended");
 
-    // 4. A second challenge of the same range is refused.
-    let call = challengeCall { seq: later, index: 0 }.abi_encode();
+    // 4. A second challenge of the same range is rejected, though it specifies the current bond.
+    let bond = chain.view(contracts.escrow, bondOfCall { kind: 0 }).await;
+    let call = challengeCall { seq: later, index: 0, maxBond: bond }.abi_encode();
     let reverted = chain.reverted(watcher.address, contracts.availability, call).await;
     assert_eq!(reverted.as_ref(), RangePublished { seq: later, index: 0 }.abi_encode().as_slice());
     println!("PASS: a second challenge of the published range is refused");
@@ -325,8 +337,21 @@ async fn published_transactions(chain: &Chain, availability: Address, id: u64) -
 }
 
 /// Posts a checkpoint signed with the node's key over a history its log does not hold, extending the vault's latest
-/// a few seqs on, and returns its seq.
+/// a few seqs on, and returns its seq. The node keeps posting its own checkpoints, so one may land between the read of
+/// the latest and the forged post, which then reverts: the post is made again over the new latest.
 async fn forge(chain: &Chain, key: &EnclaveKey, store: Address) -> u64 {
+    for _ in 0..FORGE_ATTEMPTS {
+        let (seq, call) = forged(chain, key, store).await;
+        let request = TransactionRequest::default().from(chain.accounts[2]).to(store).input(call.abi_encode().into());
+        if crate::checkpoints::scenario::transact(&chain.provider, request).await.status() {
+            return seq;
+        }
+    }
+    panic!("the forged checkpoint did not land in {FORGE_ATTEMPTS} attempts");
+}
+
+/// The forged checkpoint over the vault's latest, and its seq.
+async fn forged(chain: &Chain, key: &EnclaveKey, store: Address) -> (u64, postCheckpointCall) {
     let (parent_seq, parent_root) =
         (chain.view(chain.vault, latestSeqCall {}).await, chain.view(chain.vault, latestRootCall {}).await);
     let parent_stamp = chain.view(store, checkpointAtCall { seq: parent_seq }).await.stamp;
@@ -367,6 +392,5 @@ async fn forge(chain: &Chain, key: &EnclaveKey, store: Address) -> u64 {
         signature: signed.ecdsa.parse().expect("an ECDSA half"),
         pqSignature: pq.into(),
     };
-    chain.send(chain.accounts[2], store, call.abi_encode()).await;
-    seq
+    (seq, call)
 }

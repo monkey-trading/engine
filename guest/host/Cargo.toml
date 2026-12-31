@@ -1,6 +1,6 @@
 [package]
 name = "engine-guest-host"
-description = "Executes, proves and verifies the replay dispute's SP1 guest on the CPU, and prints its program hash"
+description = "Executes, proves and verifies the replay dispute's SP1 guest, and prints its program hash"
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
@@ -18,7 +18,9 @@ anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 engine-core = { path = "../../crates/core" }
 serde_json = "1"
-sp1-sdk = { version = "=6.10.0", features = ["blocking"] }
+# The `cuda` feature adds SP1's client for its GPU prover. The client builds without CUDA. The prover itself is SP1's
+# `sp1-gpu-server` binary, which the client runs from `$HOME/.sp1/bin`, where the prover image holds it.
+sp1-sdk = { version = "=6.10.0", features = ["blocking", "cuda"] }
 
 # Overflow checks stay on, as the workspace's release keeps them, so an overflow halts the tool rather than wrapping. The
 # workspace's LTO and single codegen unit are left out, since SP1's prover takes long to build under them.

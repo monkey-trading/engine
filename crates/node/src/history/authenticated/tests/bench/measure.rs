@@ -1,6 +1,8 @@
-//! What `ingest_and_collection_at_scale` reads its commands from and measures: the recorded log read pass
-//! after pass, and, over a connection of its own to the store's file, what each update wrote and what the
-//! file holds.
+//! This module supplies `ingest_and_collection_at_scale` with its commands and its measurements.
+//!
+//! The commands come from the recorded log, read pass after pass. The figures for what each update wrote, and for
+//! the file's free space and layout, come from a connection of the module's own to the store's file. The benchmark
+//! takes its timings itself.
 
 use std::fs;
 use std::ops::AddAssign;
@@ -16,8 +18,9 @@ use crate::history::authenticated::Index;
 use crate::history::derived::Rows;
 use crate::log::{CommandEntry, LogEntry, SegmentedLog, Stop};
 
-/// A recorded log read `count` times, pass `k`'s seqs moved on by `k` times its `commands` and its times by
-/// `k` times its `span`, so the passes read as one log.
+/// A recorded log read `count` times as one longer log. `commands` is the number of commands in one reading of the log.
+/// `span` is the time in milliseconds from the log's first timestamp to one past its last. Pass `k` adds `k` times
+/// `commands` to each seq, and `k` times `span` to each timestamp.
 pub(super) struct Passes {
     log: PathBuf,
     pub count: u64,
@@ -25,30 +28,34 @@ pub(super) struct Passes {
     pub span: Millis,
 }
 
-/// A rollover's synthetic financing rows: one a position, `rows` positions over 100,000 accounts.
+/// A rollover's synthetic financing rows, one for each position. `Rollover::new` gives each row's account and
+/// market.
 pub(super) struct Rollover(Rows);
 
-/// What one step of `ingest_and_collection_at_scale` took and did.
+/// The time that one step or probe of `ingest_and_collection_at_scale` took, and the work it did.
 #[derive(Default)]
 pub(super) struct Step {
     pub commands: usize,
     pub updates: usize,
     pub indexing: f64,
     pub collection: f64,
-    /// The longest collection call, and the longest run of calls after one update, in seconds.
+    /// The longest single collection call, in seconds.
     pub longest_call: f64,
+    /// The longest run of collection calls after one update, in seconds.
     pub longest_turn: f64,
     pub deleted: usize,
     pub reclaimed: u64,
-    /// Retirement receipts queued after the step's last collection call.
+    /// The retirement receipts still queued after the step's last collection call. It is 0 when the step made no
+    /// collection.
     pub queued: u64,
     pub proofs: Vec<f64>,
     pub written: Writes,
-    /// Each update holding a rollover's rows, in seconds.
+    /// The time of each update that held a rollover's rows, in seconds.
     pub rollovers: Vec<f64>,
 }
 
-/// What a range of versions wrote: nodes and their stored bytes, path keys included, and values and theirs.
+/// What a range of versions wrote. It counts the nodes and their stored bytes, including the path keys, and the
+/// values and their bytes.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Writes {
     nodes: u64,
@@ -57,14 +64,17 @@ pub(super) struct Writes {
     value_bytes: u64,
 }
 
-/// A read-only connection to the store's file, apart from the store's own, read between its writes.
+/// A read-only connection to the store's file, separate from the store's own connection. The benchmark queries the
+/// store's file through it between the store's writes.
 pub(super) struct Written {
     conn: Connection,
     namespace: [u8; 32],
 }
 
 impl Passes {
-    /// The log at `log`, read `count` times; one read of it first counts its commands and their span.
+    /// Returns the log at `log`, to be read `count` times, or once when `count` is 0. A first reading of the log counts
+    /// its commands and the span of their timestamps. Panics when the log cannot be read. Also panics when the log
+    /// holds no command.
     pub fn of(log: &Path, count: u64) -> Self {
         let (mut commands, mut first, mut last) = (0u64, None, 0);
         SegmentedLog::open(log, |entry| {
@@ -80,7 +90,8 @@ impl Passes {
         Self { log: log.to_owned(), count: count.max(1), commands, span }
     }
 
-    /// Visits every command from seq `from`, through the passes, until `visit` stops.
+    /// Calls `visit` on every command from seq `from` on, through all the passes, until `visit` returns the error
+    /// `Stop`. Panics on any other error, from `visit` or from reading the log.
     pub fn read(&self, from: u64, mut visit: impl FnMut(CommandEntry) -> anyhow::Result<()>) {
         for pass in from / self.commands..self.count {
             let (seqs, times) = (pass * self.commands, i64::try_from(pass).expect("a pass") * self.span);
@@ -99,8 +110,8 @@ impl Passes {
 }
 
 impl Rollover {
-    /// `rows` positions, the account of each its ordinal's place among 100,000 and its market how many
-    /// 100,000s precede it.
+    /// Returns `rows` synthetic rows. Row `n` belongs to account `n % 100_000`. Row `n`'s market is one more than the
+    /// number of whole 100,000s in `n`.
     pub fn new(rows: usize) -> Self {
         let rows = (0..rows)
             .map(|n| {
@@ -113,14 +124,15 @@ impl Rollover {
         Self(Arc::new(rows.into()))
     }
 
-    /// The rows, for one command's derived rows.
+    /// Returns the rows, as one command's derived rows.
     pub fn rows(&self) -> Rows {
         self.0.clone()
     }
 }
 
 impl Step {
-    /// Prints the step's figures, `label`led, for `index` and its store at `path`, over `wall` seconds.
+    /// Prints the step's figures under `label`, for `index` and its store at `path`, over `wall` seconds. Panics when
+    /// the file's free-page count or page size cannot be read.
     pub fn print(&self, label: &str, index: &Index, path: &Path, written: &Written, wall: f64) {
         let per_command = |secs: f64| secs * 1e6 / self.commands as f64;
         let per = |n: u64| n as f64 / self.commands as f64;
@@ -172,14 +184,17 @@ impl AddAssign for Writes {
 }
 
 impl Written {
-    /// A read-only connection to the store at `path`, for `namespace`'s rows.
+    /// Returns a read-only connection to the store at `path`, for the rows of `namespace`. Panics when the store
+    /// cannot be opened.
     pub fn open(path: &Path, namespace: [u8; 32]) -> Self {
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).expect("the store opens");
         Self { conn, namespace }
     }
 
-    /// What the versions after `after` up to `upto` wrote: their nodes, and each value written beside the
-    /// leaf node a write gives it at its own version.
+    /// Returns what the versions after `after`, up to and including `upto`, wrote. When `after` is `None`, the count
+    /// starts at the first version. When `upto` is `None`, nothing is counted. The function counts every node that
+    /// those versions wrote. It counts a value only when a leaf node for the value's key was written at the same
+    /// version as the value. Panics when a query fails.
     pub fn between(&self, after: Option<u64>, upto: Option<u64>) -> Writes {
         let (after, upto) = (after.map_or(-1, |v| v as i64), upto.map_or(-1, |v| v as i64));
         let (nodes, node_bytes) = self
@@ -210,13 +225,14 @@ impl Written {
         }
     }
 
-    /// The file's bytes on its free list.
+    /// Returns the number of the file's bytes on its free list. Panics when the file's free-page count or page size
+    /// cannot be read.
     pub fn free_bytes(&self) -> u64 {
         let pragma = |name: &str| self.conn.pragma_query_value(None, name, |row| row.get::<_, i64>(0)).expect(name);
         (pragma("freelist_count") * pragma("page_size")) as u64
     }
 
-    /// Prints each table's and index's pages and bytes, then the values and nodes by kind.
+    /// Prints each table's and index's pages and bytes, then the values and nodes by kind. Panics when a query fails.
     pub fn breakdown(&self) {
         let mut tables = self
             .conn
@@ -238,9 +254,12 @@ impl Written {
             })
             .expect("dbstat rows");
         rows.for_each(|row| println!("{}", row.expect("a dbstat row")));
-        // Each kind by its stored form: a header (`model::Stored`) or event whole in its leaf after a 0 byte, at
-        // its fixed length or by its JSON's first field; a receipt (`Receipt::encode`) by the namespace it starts
-        // with; the collection queue by its JSON.
+        // Each kind is recognised by its stored form:
+        // - A header (`model::Stored`) or a chunk of an event is stored whole in its leaf after a 0 byte. A header is
+        //   known by its fixed length. An event's first chunk, or the state, is known by its JSON's first field. A
+        //   later chunk of a large event counts as `other_whole`, or as a header when its length matches one.
+        // - A receipt (`Receipt::encode`) is known by the namespace it starts with.
+        // - The collection queue is known by its JSON.
         let kinds = |sql: &str, label: &str, params: &[&dyn rusqlite::ToSql]| {
             let mut statement = self.conn.prepare(sql).expect(label);
             let rows = statement

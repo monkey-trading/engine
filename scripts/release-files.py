@@ -7,17 +7,27 @@ launch digest, policy and guest features from its measurement.json, the producti
 [[tee.cpu_models]], and the SHA-256 of each configuration that takes those models. A verifier and a
 peer enclave must take the same models at the same floors, so configurations whose [[tee.cpu_models]]
 differ from production's get a manifest of their own, release-<name>.toml, named after the first of them:
-staging's, while its host's firmware is below production's floor. Every manifest names the release's
-replay dispute guest in [guest]: the program hash `engine-guest program` printed for the guest's ELF,
-which the timelock records for the release (`ReleasePrograms`), and the ELF's SHA-256.
+staging's, while its host's firmware is below production's floor.
 
-It refuses a measurement of an image other than the production variant, or one whose guest features
-lack SNPActive and SecureTSC, a program hash that is not 32 bytes of hex, configurations of one vault
-whose [[tee.cpu_models]] differ, since the members of a deployment check each other's quotes, and a
-configuration whose [custody.sub_accounts] pins other runtime code than
-contracts/test/fixtures/sub_account_code.json holds for this tree's contracts. With --final, for a tag,
-it also refuses a configuration that still carries an owner or replace marker; without it, it prints
-each as a warning.
+Every manifest describes the release's replay dispute guest in its [guest] table:
+- `program`, the program hash that `engine-guest program` printed for the guest's ELF, which the
+  timelock records for the release (`ReleasePrograms`);
+- `elf_sha256`, the ELF's SHA-256;
+- `prover_image`, the digest of the prover image that holds the guest, as
+  `scripts/build-prover-image.sh` printed it.
+
+It rejects:
+- a measurement of an image other than the production variant, or one whose guest features lack
+  SNPActive and SecureTSC;
+- a program hash that is not 32 bytes of hex;
+- an image digest that is not `sha256:` followed by 32 bytes of lower-case hex;
+- configurations of one vault whose [[tee.cpu_models]] differ, since the members of a deployment
+  check each other's quotes;
+- a configuration whose [custody.sub_accounts] pins other runtime code than
+  contracts/test/fixtures/sub_account_code.json holds for this tree's contracts.
+
+With --final, for a tag, it also rejects a configuration that still carries an owner or replace marker;
+without it, it prints each as a warning.
 
 With --staging, for a pre-release, it writes only the configurations other than production's, and the
 manifests that pin them, never release.toml. Production's configuration is still read, to hold a staging
@@ -28,7 +38,7 @@ crates/node/tests/release_files.rs runs it and loads what it writes. It needs Py
 tomllib.
 
 Usage: python3 -I scripts/release-files.py [--final] [--staging] [--repo <dir>] --guest <elf> --guest-program <hash>
-    <name> <measurement.json> <out-dir>
+    --prover-image <digest> <name> <measurement.json> <out-dir>
 """
 
 import argparse
@@ -92,6 +102,7 @@ def main():
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parent.parent)
     parser.add_argument("--guest", type=Path, required=True, help="the replay dispute guest's ELF")
     parser.add_argument("--guest-program", required=True, help="its program hash, as `engine-guest program` prints it")
+    parser.add_argument("--prover-image", required=True, help="the prover image's digest, sha256:<hex>")
     parser.add_argument("name")
     parser.add_argument("measurement", type=Path)
     parser.add_argument("out", type=Path)
@@ -101,10 +112,13 @@ def main():
 
     if not re.fullmatch(r"0x[0-9a-f]{64}", args.guest_program):
         fail(f"the guest's program hash is 32 bytes of lower-case hex after 0x: {args.guest_program!r}")
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", args.prover_image):
+        fail(f"the prover image's digest is 32 bytes of lower-case hex after sha256: {args.prover_image!r}")
     guest = (
         "\n[guest]\n"
         f'program = "{args.guest_program}"\n'
         f'elf_sha256 = "0x{hashlib.sha256(args.guest.read_bytes()).hexdigest()}"\n'
+        f'prover_image = "{args.prover_image}"\n'
     )
 
     measurement = json.loads(args.measurement.read_text())

@@ -3,11 +3,14 @@
 # (`.github/ci-areas.toml`) and crates: the areas each event and path sets, from test-only modules, scenario scripts,
 # contracts, the engine's parts, the node's module families and the shared foundations to the workflow itself, a failed
 # diff, and the events that run every job; the crates `clippy` and `test-rest` build; the lanes a `Cargo.lock` change
-# runs; the range each event diffs; and that every page the prose check lists runs it. Then the wiring of every job:
-# its cancel companion, its place in ci-passed's needs and its area entry, and an `if` on an area the classifier sets;
-# and engine-core's test groups: the `test-core` matrix runs each group `scripts/test-core.sh` names, whose check
-# refuses a test binary in no group or in two. Prints one line per case and exits 1 if any case fails. Needs yq, jq,
-# Python 3.11 or later, cargo and git.
+# runs; the range each event diffs; and that every page the prose check lists runs it. It then checks the wiring of
+# every job: its cancel companion, its place in ci-passed's needs and its area entry, and an `if` on an area the
+# classifier sets. It checks how CI treats a draft pull request. It runs the step that reads whether a pull request is
+# a draft, with `gh` stubbed, and compares each job's whole `if` with the one its kind needs. It also runs ci-passed's
+# own step on the jobs of a draft run, a ready run, a merge group and a push. Last, it checks engine-core's test groups.
+# The `test-core` matrix must run each group that `scripts/test-core.sh` lists, and that script rejects a test binary
+# that is in no group or in two. Prints one line per case and exits 1 if any case fails. Needs yq, jq, Python 3.11 or
+# later, cargo and git.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 script="$(yq '.jobs.changes.steps[] | select(.id == "classify") | .run' "$root/.github/workflows/ci.yaml")"
@@ -15,7 +18,8 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin"
 # Records the range `diff` was asked for and lists $FILES as the diff, or fails as a missing base would; names `fork`
 # as the merge base; and shows $BASE_LOCK as the lockfile at `fork`, failing when it is unset, and $HEAD_LOCK at any
-# other commit.
+# other commit. For the comment-only checker, the stub shows any other file at a commit as
+# `$SHOW_DIR/<commit>:<path>` when that fixture file exists.
 cat > "$tmp/bin/git" <<'EOF'
 #!/usr/bin/env bash
 case "$1" in
@@ -28,7 +32,7 @@ case "$1" in
     case "$2" in
       fork:Cargo.lock) [[ -n "${BASE_LOCK:-}" ]] || exit 128; cat "$BASE_LOCK" ;;
       *:Cargo.lock) cat "$HEAD_LOCK" ;;
-      *) exit 128 ;;
+      *) [[ -n "${SHOW_DIR:-}" && -f "$SHOW_DIR/$2" ]] || exit 128; cat "$SHOW_DIR/$2" ;;
     esac ;;
   *) exit 128 ;;
 esac
@@ -50,7 +54,7 @@ node_input="clippy test_rest engine_node"
 # Every lane, and every area.
 lanes="clippy test_rest engine_core engine_node"
 every="contracts image agent_scripts merge_approval ci_changes snp_host prose release rust_sources \
-  reference_logs_frozen cargo_deny $node wasm_verifier stark_verifier $lanes"
+  reference_logs_frozen cargo_deny $node wasm_verifier stark_verifier papers $lanes"
 
 failed=0
 export RANGE_FILE="$tmp/range"
@@ -104,11 +108,38 @@ each pull_request "prose" README.md docs/trading-rules.md docs/a-new-page.md SEC
 each pull_request "prose" research/zkvm-replay/README.md image/README.md crates/core/README.md crates/wire/README.md \
   crates/node/README.md crates/verify/README.md crates/verify-wasm/README.md crates/a-new-crate/README.md
 each pull_request "prose" ops/runbooks/alerts.md ops/runbooks/README.md
+# A change to the protocol papers' sources, their lock or their build script runs the papers' build. A change to their
+# README runs only the prose check.
+each pull_request "papers" papers/whitepaper/whitepaper.tex papers/shared/references.bib papers/bundle.lock \
+  scripts/build-papers.sh scripts/check-papers-bundle.sh scripts/build-papers-test.sh
+case_ pull_request "prose" papers/README.md
 case_ pull_request "prose $node_input" ops/runbooks/deploy-and-rollback.md
 case_ pull_request "$every" crates/node/tests/fixtures/README.md
 case_ pull_request "contracts prose" contracts/README.md
 case_ pull_request "prose ci_changes" scripts/check-prose.py
 case_ pull_request "prose" scripts/check-prose-test.sh
+# A file that the comment-only checker proves changes only comments runs its kind's short areas. A Rust file runs the
+# formatting check, the line-cap check, clippy on its crate and the prose check. A Solidity file runs the contracts'
+# tests. A change to one character of code runs the file's usual jobs.
+export SHOW_DIR="$tmp/show"
+delay=crates/node/src/feeds/venue/delay.rs minter=contracts/src/MonkeyMinter.sol
+mkdir -p "$SHOW_DIR/fork:${delay%/*}" "$SHOW_DIR/head:${delay%/*}" "$SHOW_DIR/fork:${minter%/*}" "$SHOW_DIR/head:${minter%/*}"
+cp "$root/$delay" "$SHOW_DIR/fork:$delay"
+cp "$root/$minter" "$SHOW_DIR/fork:$minter"
+sed 's|^//! How far behind|//! The way to measure how far behind|' "$root/$delay" > "$SHOW_DIR/head:$delay"
+sed 's|^/// @title MonkeyMinter|/// @title The MonkeyMinter|' "$root/$minter" > "$SHOW_DIR/head:$minter"
+# Each edit must change its fixture, or the case would compare a file with itself.
+for edited in "$delay" "$minter"; do
+  if cmp -s "$SHOW_DIR/fork:$edited" "$SHOW_DIR/head:$edited"; then
+    echo "FAIL the fixture's comment edit leaves $edited unchanged"; failed=1
+  fi
+done
+case_ pull_request "rust_sources prose clippy" "$delay"
+packages pull_request "engine-node" "" "$delay"
+case_ pull_request "contracts" "$minter"
+sed 's|max_delay|max_delay_ms|' "$root/$delay" > "$SHOW_DIR/head:$delay"
+packages pull_request "engine-node" "engine-node" "$delay"
+unset SHOW_DIR
 case_ pull_request "$node_code $feeds scenario_tests recovery_scale" crates/node/src/feeds/tests/toxicity.rs
 for hybrid_tls in crates/node/src/standby/tls/archive_tests.rs crates/node/src/tls/provider/tests.rs \
   crates/node/src/tls/tests/key_exchange.rs crates/node/src/feeds/venue/transport/tests.rs; do
@@ -176,7 +207,7 @@ case_ pull_request "$core_code scenario_tests recovery_scale image guest short_t
 case_ pull_request "$node_code image $node wasm_verifier cargo_deny ci_changes" crates/node/Cargo.toml
 # The workspace's manifest runs every lane, and `fmt`, which formats to its edition.
 case_ pull_request "$lanes rust_sources image $node wasm_verifier cargo_deny ci_changes" Cargo.toml
-each pull_request "rust_sources" rustfmt.toml scripts/check-file-loc.sh
+each pull_request "rust_sources" rustfmt.toml scripts/check-file-loc.sh scripts/check-file-loc-test.sh
 case_ pull_request "cargo_deny" deny.toml
 # The guest's workspaces, which the cargo-deny job checks beside the guest's builds.
 each pull_request "guest cargo_deny" guest/deny.toml guest/program/Cargo.lock guest/host/Cargo.toml
@@ -399,7 +430,7 @@ case_ pull_request "contracts" contracts/test/sp1/Sp1Verifier.t.sol
 case_ pull_request "contracts $anvil production_secrets log_heads watch engine_build stark_verifier" contracts/foundry.toml
 case_ pull_request "stark_verifier" scripts/dev-stark-verifier.sh
 case_ pull_request "$node wasm_verifier" scripts/dev-unlisted.sh
-case_ pull_request "image acme release guest" image/retry
+case_ pull_request "image acme release guest papers" image/retry
 case_ pull_request "image guest" image/Dockerfile
 case_ pull_request "image guest $node_input" scripts/pinned-rust.sh
 case_ pull_request "ci_changes" scripts/ci-changes-test.sh
@@ -495,12 +526,14 @@ range push ""
 # area table, and an `if` on an area the `changes` job outputs, which are those the classifier prints; and the classify
 # step runs under `bash`, which the runner starts with `pipefail`, as `run` does.
 wf="$root/.github/workflows/ci.yaml"
-workflow_case "clippy lints the short-turns build whenever engine-core's or engine-node's lane runs" \
-  "$(yq '.jobs.clippy.steps[] | select(.name == "Clippy the short-turns build") | .if' "$wf")" \
-  "needs.changes.outputs.engine_core == 'true' || needs.changes.outputs.engine_node == 'true'"
+for build in short-turns short-horizon; do
+  workflow_case "clippy lints the $build build whenever it lints engine-core or engine-node" \
+    "$(yq ".jobs.clippy.steps[] | select(.name == \"Clippy the $build build\") | .if" "$wf")" \
+    "contains(format(' {0} ', needs.changes.outputs.clippy_packages), ' engine-core ') || contains(format(' {0} ', needs.changes.outputs.clippy_packages), ' engine-node ')"
+done
 workflow_case "the classify step runs under bash" "$(yq '.jobs.changes.steps[] | select(.id == "classify") | .shell' "$wf")" \
   "bash"
-outputs=$(yq '.jobs.changes.outputs | keys | .[]' "$wf" | sort | xargs)
+outputs=$(yq '.jobs.changes.outputs | keys | .[]' "$wf" | grep -vx draft | sort | xargs)
 workflow_case "the changes job outputs what the classifier prints" "$outputs" \
   "$(cd "$root" && python3 -I scripts/ci-areas.py all | cut -d= -f1 | sort | xargs)"
 passed_script="$(yq '.jobs."ci-passed".steps[0].run' "$wf")"
@@ -512,6 +545,129 @@ while read -r job; do
   workflow_case "ci-passed maps $job to an output of changes" "$(grep -cw -- "$area" <<<"${outputs// /$'\n'}")" "1"
   workflow_case "$job runs on its area" "$(yq ".jobs.\"$job\".if" "$wf" | grep -c "needs.changes.outputs.$area == 'true'")" "1"
 done < <(yq '.jobs | keys | .[]' "$wf" | grep -v -e '^changes$' -e '^ci-passed$' -e '^main-failure-issue$' -e '^cancel-')
+# A draft pull request runs only the fast jobs, so marking it ready must start a run. The `changes` job outputs `draft`
+# from a step of its own.
+workflow_case "marking a pull request ready starts a run" "$(yq '.on.pull_request.types | join(" ")' "$wf")" \
+  "opened synchronize reopened ready_for_review"
+# shellcheck disable=SC2016 # the workflow's own expression, not the shell's.
+workflow_case "the changes job outputs the draft step's answer" "$(yq '.jobs.changes.outputs.draft' "$wf")" \
+  '${{ steps.draft.outputs.draft }}'
+# These cases run the draft step as the workflow runs it. The stub `gh` records each request in $GH_LOG. It answers
+# the request with the next word of $GH_ANSWER, and fails it when that word is `fail`. Once the words run out, it
+# answers with the last word again. It fails every request when $GH_ANSWER is empty. The stub `sleep` returns at once,
+# and the stub `timeout` runs its command with no time limit.
+mkdir "$tmp/gh"
+cat > "$tmp/gh/gh" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >> "$GH_LOG"
+read -ra answers <<< "${GH_ANSWER:-}"
+(( ${#answers[@]} )) || exit 1
+request=$(wc -l < "$GH_LOG")
+answer=${answers[request <= ${#answers[@]} ? request - 1 : ${#answers[@]} - 1]}
+[[ "$answer" != fail ]] || exit 1
+echo "$answer"
+EOF
+printf '#!/usr/bin/env bash\nshift\nexec "$@"\n' > "$tmp/gh/timeout"
+printf '#!/usr/bin/env bash\n' > "$tmp/gh/sleep"
+chmod +x "$tmp/gh/gh" "$tmp/gh/timeout" "$tmp/gh/sleep"
+draft_script="$(yq '.jobs.changes.steps[] | select(.id == "draft") | .run' "$wf")"
+# draft_case <name> <event> <gh's answers in order, or nothing for failed requests> <expected draft> <expected requests>
+draft_case() {
+  local got=""
+  : > "$tmp/output"; : > "$tmp/gh.log"
+  (GH_ANSWER=$3 GH_LOG="$tmp/gh.log" PATH="$tmp/gh:$PATH" EVENT=$2 NUMBER=7 GH_REPO=owner/repo \
+    GITHUB_OUTPUT="$tmp/output" bash --noprofile --norc -eo pipefail -c "$draft_script" > /dev/null 2>&1) \
+    || got="the step failed"
+  got=${got:-"$(cat "$tmp/output") after $(wc -l < "$tmp/gh.log" | xargs) requests"}
+  workflow_case "$1" "$got" "draft=$4 after $5 requests"
+}
+draft_case "a push to a draft pull request reads it as a draft" pull_request true true 1
+workflow_case "the draft step reads the pull request's current state" "$(cat "$tmp/gh.log")" \
+  "api repos/owner/repo/pulls/7 --jq .draft"
+draft_case "a push to a ready pull request, or marking it ready, reads it as ready" pull_request false false 1
+draft_case "a pull request whose state three requests cannot read runs every job" pull_request "" false 3
+draft_case "an answer that is neither true nor false runs every job" pull_request null false 1
+draft_case "a draft whose first request fails reads it as a draft on the second" pull_request "fail true" true 2
+draft_case "a ready pull request whose first request fails reads it as ready on the second" pull_request "fail false" \
+  false 2
+for event in merge_group push schedule workflow_dispatch; do
+  draft_case "a $event run is no draft and reads no pull request" "$event" true false 0
+done
+# Each job's whole `if` is compared with the one its kind needs. A fast job's `if` is its area's condition alone. A
+# compare job's `if` is its area's condition and two conditions that keep it off pull requests and merge groups.
+# Every other job is a long job. Its `if` is its area's condition and the draft condition, joined by `&&`. The `if` of
+# `release-dry-run` also requires a pull request or a merge group. ci-passed's `$long` lists exactly the long jobs. A
+# new fast job goes in the `fast` list.
+fast=$(xargs -n1 <<<"fmt file-loc clippy test-core test-rest test-production reference-examples reference-logs
+  reference-logs-frozen cargo-deny contracts release-checks review-delta merge-approval ci-changes snp-host prose
+  papers")
+long=""
+while read -r job; do
+  condition=$(yq ".jobs.\"$job\".if" "$wf")
+  area=$(grep -oE "(^|[ {,])\"?$job\"?: \"[a-z_]+\"" <<<"$passed_script" | sed -E 's/.*: "([a-z_]+)"/\1/')
+  if grep -qxF -- "$job" <<<"$fast"; then
+    workflow_case "$job runs on a draft" "$condition" "needs.changes.outputs.$area == 'true'"
+  elif [[ "$job" == *-compare ]]; then
+    workflow_case "$job runs on no pull request" "$condition" \
+      "needs.changes.outputs.$area == 'true' && github.event_name != 'pull_request' && github.event_name != 'merge_group'"
+  else
+    expected="needs.changes.outputs.$area == 'true' && needs.changes.outputs.draft != 'true'"
+    [[ "$job" != release-dry-run ]] \
+      || expected+=" && (github.event_name == 'pull_request' || github.event_name == 'merge_group')"
+    workflow_case "$job skips on a draft" "$condition" "$expected"
+    long="$long $job"
+  fi
+done < <(yq '.jobs | keys | .[]' "$wf" | grep -v -e '^changes$' -e '^ci-passed$' -e '^main-failure-issue$' -e '^cancel-')
+# shellcheck disable=SC2016 # jq's variable `$long`, not the shell's.
+workflow_case "ci-passed lets each job that skips on a draft skip there" \
+  "$(tr -s '\n ' ' ' <<<"$passed_script" | grep -oE '\[[^]]*\] as \$long' | grep -oE '"[a-z0-9-]+"' | tr -d '"' \
+    | sort | xargs)" "$(xargs -n1 <<<"$long" | sort | xargs)"
+# These cases run ci-passed's own step on the needs of a made-up run. In that run, every area is true, and `changes`
+# outputs `draft` as the case gives it. Every job succeeds, except the jobs that the case names, which skip. The stub
+# `gh` answers whether the pull request is a draft when ci-passed runs, and $GH_LOG counts its requests.
+areas=$(cd "$root" && python3 -I scripts/ci-areas.py all \
+  | jq -Rn '[inputs | capture("^(?<key>[^=]+)=(?<value>.*)$")] | from_entries')
+# passed_case <name> <event> <draft> <gh's answers in order, or nothing for failed requests> <expected exit>
+#   <skipped job>...
+passed_case() {
+  local name=$1 event=$2 draft=$3 answer=$4 want=$5 needs got=0; shift 5
+  needs=$(yq -o=json '.jobs."ci-passed".needs' "$wf" | jq --argjson outputs "$areas" --arg draft "$draft" '
+    $ARGS.positional as $skipped
+    | map({key: ., value: {result: (. as $job | if any($skipped[]; . == $job) then "skipped" else "success" end)}})
+    | from_entries | .changes.outputs = ($outputs + {draft: $draft})' --args "$@")
+  : > "$tmp/gh.log"
+  NEEDS=$needs EVENT=$event NUMBER=7 GH_REPO=owner/repo GH_ANSWER=$answer GH_LOG="$tmp/gh.log" PATH="$tmp/gh:$PATH" \
+    bash --noprofile --norc -eo pipefail -c "$passed_script" > /dev/null 2>&1 || got=$?
+  workflow_case "$name" "$got after $(wc -l < "$tmp/gh.log" | xargs) requests" "$want"
+}
+compares="wasm-verifier-compare guest-compare image-compare"
+# shellcheck disable=SC2086 # each list is the jobs it names.
+{
+  passed_case "a ready pull request's ci-passed passes when every job a pull request runs succeeds" pull_request false \
+    true "0 after 0 requests" $compares
+  passed_case "a draft's ci-passed passes when every long job skips" pull_request true true "0 after 1 requests" \
+    $compares $long
+  passed_case "a draft's ci-passed fails when a fast job skips that its area runs" pull_request true true \
+    "1 after 1 requests" $compares $long clippy
+  passed_case "a rerun of a draft's run fails once the pull request is ready" pull_request true false \
+    "1 after 1 requests" $compares $long
+  passed_case "a draft's ci-passed fails when three requests cannot read the pull request" pull_request true "" \
+    "1 after 3 requests" $compares $long
+  passed_case "a draft's ci-passed passes when its second request reads it as a draft" pull_request true "fail true" \
+    "0 after 2 requests" $compares $long
+  passed_case "a rerun's ci-passed fails when its second request reads the pull request as ready" pull_request true \
+    "fail false" "1 after 2 requests" $compares $long
+  passed_case "a ready pull request's ci-passed fails when a long job skips that its area runs" pull_request false \
+    true "1 after 0 requests" $compares dev-load
+  passed_case "a merge group's ci-passed passes when every job a merge group runs succeeds" merge_group false true \
+    "0 after 0 requests" $compares
+  passed_case "a merge group's ci-passed fails when a long job skips that its area runs" merge_group false true \
+    "1 after 0 requests" $compares guest
+  passed_case "a pull request's ci-passed fails when a build skips whose compare job may" pull_request false true \
+    "1 after 0 requests" $compares image
+  passed_case "a push's ci-passed passes when every job a push runs succeeds" push false true "0 after 0 requests" \
+    release-dry-run
+}
 # shellcheck disable=SC2016 # the steps' own text, not the shell's.
 workflow_case "test-core runs engine-core's groups" "$(yq '.jobs."test-core".steps[-1].run' "$wf")" \
   'scripts/test-core.sh "$GROUP"'
@@ -546,12 +702,14 @@ groups_case() {
   said=$(cat "$tmp/groups")
   workflow_case "$1" "$got${said:+ $said}" "$3${4:+ $4}"
 }
-groups_case "one binary in each group passes the groups' check" "launch_book_benchmark pricing access" 0
-groups_case "a binary in no group fails the groups' check" "reference_logs pricing access a_new_area" 1 \
+groups_case "one binary in each group passes the groups' check" "launch_book_benchmark reference_logs pricing access" 0
+groups_case "a binary in no group fails the groups' check" \
+  "launch_book_benchmark reference_logs pricing access a_new_area" 1 \
   "engine-core test binary a_new_area is in no group: name it in one of scripts/test-core.sh's"
-groups_case "a binary in two groups fails the groups' check" "reference_logs pricing access toxicity_benchmark" 1 \
+groups_case "a binary in two groups fails the groups' check" \
+  "launch_book_benchmark reference_logs pricing access toxicity_benchmark" 1 \
   "engine-core test binary toxicity_benchmark is in more than one group (state trading): keep it in one"
-groups_case "a group with no binary fails the groups' check" "reference_logs pricing" 1 \
+groups_case "a group with no binary fails the groups' check" "launch_book_benchmark reference_logs pricing" 1 \
   "group custody names no engine-core test binary"
 groups_case "no binary fails the groups' check" "" 1 "cargo lists no engine-core test binary"
 # What each group runs: each binary once, under its group, and under state the library's unit and doc tests and the
@@ -564,8 +722,9 @@ for group in $("$root/scripts/test-core.sh" groups); do
 done
 workflow_case "the groups run every binary once, and state the library's unit and doc tests and the examples" \
   "$(cat "$CARGO_LOG")" "$(printf '%s\n' \
-    "test -p engine-core --locked --test reference_logs --test root_deltas --lib --examples" \
+    "test -p engine-core --locked --test root_deltas --lib --examples" \
     "test -p engine-core --locked --doc" \
+    "test -p engine-core --locked --test reference_logs" \
     "test -p engine-core --locked --test pricing --test toxicity_score" \
     "test -p engine-core --locked --test access --test operator_share")"
 exit "$failed"

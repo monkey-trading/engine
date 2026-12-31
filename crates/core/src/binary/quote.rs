@@ -17,12 +17,12 @@ impl Engine {
 
     /// `market`'s binary terms, from `V107`, `None` for a market that is not one.
     pub(crate) fn binary_spec(&self, market: MarketId) -> Option<&BinarySpec> {
-        self.markets.get(&market)?.spec.binary.as_ref().filter(|_| self.protocol_version >= ProtocolVersion::V107)
+        self.markets.get(&market)?.spec.binary().filter(|_| self.protocol_version >= ProtocolVersion::V107)
     }
 
     /// The volatility level of `underlying` as the operator last set it, whether or not it still prices.
     pub fn binary_vol(&self, underlying: MarketId) -> Option<&VolLevel> {
-        self.binaries.levels.get(&underlying)
+        self.binaries.levels.get(&underlying).map(|level| &**level)
     }
 
     /// The underlyings an operator has set a volatility level for, in id order: from `V114` only those the parameters
@@ -39,7 +39,7 @@ impl Engine {
 
     /// Whether any binary is listed on `underlying`.
     pub(crate) fn lists_binaries(&self, underlying: MarketId) -> bool {
-        self.markets.values().any(|m| m.spec.binary.as_ref().is_some_and(|b| b.underlying == underlying))
+        self.markets.values().any(|m| m.spec.binary_underlying() == Some(underlying))
     }
 
     /// The model `underlying`'s binaries are quoted under now: what the parameters hold, or while they name none, the
@@ -121,10 +121,13 @@ impl Engine {
         };
         let mut pricings: BTreeMap<(u32, Millis, Millis), Option<ExpiryPricing<'_>>> = BTreeMap::new();
         let mut marks: Vec<(MarketId, Fixed)> = Vec::new();
-        for market in self.markets.values() {
-            let Some(spec) = market.spec.binary.as_ref().filter(|binary| binary.underlying == underlying) else {
+        for (id, market) in self.markets.iter() {
+            // Each market's binary underlying is read without decoding its spec. Only the binaries on `underlying`
+            // are decoded.
+            if market.spec.binary_underlying() != Some(underlying) {
                 continue;
-            };
+            }
+            let Some(spec) = market.spec.binary() else { continue };
             let key = (spec.model, spec.expiry_ms, spec.terms.settlement_window_ms);
             let pricing = pricings.entry(key).or_insert_with(|| {
                 let model = self.binaries.models.get(&spec.model)?;
@@ -140,7 +143,7 @@ impl Engine {
             });
             let Some(mid) = pricing.as_ref().and_then(|pricing| pricing.mid(spot, spec.strike).ok()) else { continue };
             if market.mark != Some(mid) {
-                marks.push((market.spec.id, mid));
+                marks.push((*id, mid));
             }
         }
         for (id, mark) in marks {

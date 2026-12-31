@@ -133,7 +133,7 @@ fn the_challenger_refuses_an_account_another_sender_uses_and_never_reads_the_vot
         dir.join(name).display().to_string()
     };
     let (ours, same, other) = (key("quotes.key", "42"), key("same.key", "42"), key("other.key", "43"));
-    let config_with = |name: &str, prove: &str, challenger: &str, vote: &str| {
+    let config_with = |name: &str, prove: &str, challenger: &str, vote: &str, dispute: &str| {
         let sections = format!(
             r#"
 [quotes]
@@ -155,6 +155,10 @@ contract = "0x00000000000000000000000000000000000000f2"
 [availability.challenger]
 key_file = "{challenger}"
 
+[dispute]
+contract = "0x00000000000000000000000000000000000000f3"
+key_file = "{dispute}"
+
 [vote]
 contract = "0x00000000000000000000000000000000000000c0"
 key_file = "{vote}"
@@ -171,16 +175,20 @@ base_url = "https://api.coinbase.com"
         let challenger: &QuoteChallenger = cfg.quotes.as_ref().unwrap().challenger.as_ref().unwrap();
         account(&cfg, challenger).err().map(|e| format!("{e:#}")).expect("the account refused")
     };
-    let prove = refused(config_with("quotes-account-prove", &same, &other, &other));
+    let (third, fifth) = (key("third.key", "44"), key("fifth.key", "46"));
+    let prove = refused(config_with("quotes-account-prove", &same, &other, &other, &third));
     assert!(prove.contains("[quotes.challenger] names the account [prove] sends from"), "{prove}");
-    let availability = refused(config_with("quotes-account-availability", &other, &same, &other));
+    let availability = refused(config_with("quotes-account-availability", &other, &same, &other, &third));
     assert!(availability.contains("[availability.challenger] sends from"), "{availability}");
+    let dispute = refused(config_with("quotes-account-dispute", &other, &third, &other, &same));
+    assert!(dispute.contains("[quotes.challenger] names the account [dispute] sends from"), "{dispute}");
 
     // The voter's own key is not the challenger's concern here, even when it is the same account or unreadable.
-    let shared_with_voter = config_with("quotes-account-vote", &other, &key("third.key", "44"), &same);
+    let shared_with_voter = config_with("quotes-account-vote", &other, &third, &same, &fifth);
     let challenger = shared_with_voter.quotes.as_ref().unwrap().challenger.as_ref().unwrap();
     assert!(account(&shared_with_voter, challenger).is_ok());
-    let unreadable = config_with("quotes-account-vote-missing", &other, &key("fourth.key", "45"), "/no/such/vote.key");
+    let fourth = key("fourth.key", "45");
+    let unreadable = config_with("quotes-account-vote-missing", &other, &fourth, "/no/such/vote.key", &fifth);
     let challenger = unreadable.quotes.as_ref().unwrap().challenger.as_ref().unwrap();
     assert!(account(&unreadable, challenger).is_ok(), "the voter's key file is never read");
 }

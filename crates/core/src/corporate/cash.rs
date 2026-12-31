@@ -199,7 +199,7 @@ impl Engine {
             return Err("dividend has no previous-close snapshot".into());
         }
         let fx = valuation_fx(market).map_err(|reason| format!("dividend {reason}"))?;
-        Ok(Terms { gross, withholding_rate, currency: market.spec.quote_currency, fx })
+        Ok(Terms { gross, withholding_rate, currency: market.spec.quote_currency(), fx })
     }
 }
 
@@ -232,7 +232,7 @@ fn dividend_amount(terms: &Terms, quantity: Fixed, value: Fixed) -> Result<Fixed
 /// Error cases:
 /// - a non-USD market without a positive recorded mark it converts at
 pub(super) fn valuation_fx(market: &MarketState) -> Result<Option<Fixed>, String> {
-    let currency = market.spec.quote_currency;
+    let currency = market.spec.quote_currency();
     match market.fx_mark {
         _ if currency.is_usd() => Ok(None),
         Some(fx) if fx.is_positive() && currency.converts_at(fx) => Ok(Some(fx)),

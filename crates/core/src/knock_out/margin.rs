@@ -62,7 +62,7 @@ impl Engine {
         }
         if self.protocol_version >= ProtocolVersion::V103 && !stored.is_empty() {
             let knock_outs: Vec<MarketId> = (self.markets.iter())
-                .filter(|(_, m)| m.spec.knock_out.is_some_and(|k| k.underlying == market))
+                .filter(|(_, m)| m.spec.knock_out().is_some_and(|k| k.underlying == market))
                 .map(|(id, _)| *id)
                 .collect();
             for id in knock_outs {

@@ -279,7 +279,7 @@ impl Engine {
         let now = self.now;
         let Some(market) = self.markets.get(&market_id) else { return };
         let scheduled =
-            !market.spec.derived_mark() && market.spec.schedule.is_open(now) && !market.corporate_action_blocked;
+            !market.spec.derived_mark() && market.spec.schedule().is_open(now) && !market.corporate_action_blocked;
         let open = match self.protocol_version >= ProtocolVersion::V112 {
             true => self.refresh_pre_open(market_id, scheduled, events),
             false => scheduled,
@@ -317,8 +317,8 @@ impl Engine {
             // A market holding no quote that old reads nothing of its spec.
             .filter(|(_, market)| {
                 market.holds_quotes_to(last_now) && {
-                    let schedule = &market.spec.schedule;
-                    let window = market.spec.price_rules.max_age_ms;
+                    let schedule = market.spec.schedule();
+                    let window = market.spec.price_rules().max_age_ms;
                     if bounded && now - last_now > window {
                         !(schedule.open_throughout(last_now, last_now + window) && schedule.is_open(now))
                     } else {
@@ -343,13 +343,13 @@ impl Engine {
     /// - the market has no FX mark yet, so a position in it could not be valued
     pub fn live_fx(&self, market_id: MarketId) -> Result<Option<Fixed>, Reject> {
         let market = &self.markets[&market_id];
-        let currency = market.spec.quote_currency;
+        let currency = market.spec.quote_currency();
         let Some(fx_market) = currency.fx_market() else { return Ok(None) };
         // Listing checks the FX market is listed, and no market is ever removed.
         let fx = self.markets.get(&fx_market).expect("an FX market is listed before markets that use it");
         let no_price = Reject::NoFxPrice { fx_market };
         // The schedule, not the stored flag, which only the FX market's own commands refresh.
-        if !fx.spec.schedule.is_open(self.now) || market.fx_mark.is_none() {
+        if !fx.spec.schedule().is_open(self.now) || market.fx_mark.is_none() {
             return Err(no_price);
         }
         match fx.index(self.now) {

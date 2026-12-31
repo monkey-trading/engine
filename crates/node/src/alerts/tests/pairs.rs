@@ -56,6 +56,23 @@ fn a_site_reads_its_field_names_and_stops_at_the_message() {
 }
 
 #[test]
+fn a_comment_changes_no_site() {
+    let code = "fn f() {\n    warn!(alert = \"x\", key = %key, \"m\");\n    info!(alert_resolved = \"x\", key = %key, \"m\");\n}\n";
+    let commented = "// A comment that quotes `warn!(alert = \"y\", a = 1, \"m\")`.\n\
+        fn f() {\n    warn!(\n        alert = \"x\", // an unbalanced ( in a comment\n        key = %key,\n        /* and { here */\n        \"m\"\n    );\n\
+        info!(alert_resolved = \"x\", key = %key, \"m\");\n}\n";
+    let (mut plain, mut noted) = (BTreeMap::new(), BTreeMap::new());
+    scan("f.rs", code, &mut plain);
+    scan("f.rs", commented, &mut noted);
+    assert_eq!(plain.len(), 1);
+    assert_eq!(plain.keys().collect::<Vec<_>>(), noted.keys().collect::<Vec<_>>());
+    let identities = |alerts: &BTreeMap<String, Sites>| {
+        alerts.values().flat_map(|sites| sites.raised.keys().chain(sites.resolved.keys()).cloned()).collect::<Vec<_>>()
+    };
+    assert_eq!(identities(&plain), identities(&noted));
+}
+
+#[test]
 fn a_resolve_with_other_fields_than_its_raise_does_not_end_its_episode() {
     let fields = vec!["a".to_string(), "b".to_string()];
     let raised = captured("alert", "x", &fields);
@@ -100,8 +117,10 @@ fn without_test_module(source: &str) -> &str {
     source
 }
 
-/// The alert sites of `source`, whose macro arguments are balanced parentheses over strings.
+/// The alert sites of `source`'s code, whose macro arguments are balanced parentheses over strings. A comment names
+/// no site and holds no argument's text.
 fn scan(file: &str, source: &str, alerts: &mut BTreeMap<String, Sites>) {
+    let source = &without_comments(source);
     let bytes = source.as_bytes();
     let mut from = 0;
     while let Some(found) = ["warn!(", "error!(", "info!(", "debug!("]
@@ -119,6 +138,66 @@ fn scan(file: &str, source: &str, alerts: &mut BTreeMap<String, Sites>) {
         let group = if resolved { &mut sites.resolved } else { &mut sites.raised };
         group.entry(fields_of(arguments)).or_default().push(format!("{file}:{line}"));
     }
+}
+
+/// `source` with each comment replaced by spaces, its line breaks kept so line numbers stay. Strings, raw strings and
+/// character literals are skipped over, so a `//` inside one is no comment, and block comments nest as Rust's do.
+fn without_comments(source: &str) -> String {
+    let bytes = source.as_bytes();
+    let mut out = bytes.to_vec();
+    let blank = |out: &mut [u8], from: usize, to: usize| {
+        out[from..to].iter_mut().filter(|byte| **byte != b'\n').for_each(|byte| *byte = b' ');
+    };
+    let mut at = 0;
+    while at < bytes.len() {
+        let next = bytes.get(at + 1).copied();
+        match (bytes[at], next) {
+            (b'/', Some(b'/')) => {
+                let end = bytes[at..].iter().position(|byte| *byte == b'\n').map_or(bytes.len(), |end| at + end);
+                blank(&mut out, at, end);
+                at = end;
+            }
+            (b'/', Some(b'*')) => {
+                let (start, mut depth) = (at, 0);
+                while at < bytes.len() {
+                    match (bytes[at], bytes.get(at + 1).copied()) {
+                        (b'/', Some(b'*')) => (depth, at) = (depth + 1, at + 2),
+                        (b'*', Some(b'/')) => {
+                            (depth, at) = (depth - 1, at + 2);
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        _ => at += 1,
+                    }
+                }
+                blank(&mut out, start, at.min(bytes.len()));
+            }
+            (b'r', Some(b'"' | b'#'))
+                if at == 0 || !(bytes[at - 1].is_ascii_alphanumeric() || bytes[at - 1] == b'_') =>
+            {
+                let hashes = bytes[at + 1..].iter().take_while(|byte| **byte == b'#').count();
+                if bytes.get(at + 1 + hashes) == Some(&b'"') {
+                    let close = format!("\"{}", "#".repeat(hashes));
+                    let from = at + 2 + hashes;
+                    at = source[from..].find(&close).map_or(bytes.len(), |end| from + end + close.len());
+                } else {
+                    at += 1;
+                }
+            }
+            (b'"', _) => {
+                at += 1;
+                while at < bytes.len() && bytes[at] != b'"' {
+                    at += if bytes[at] == b'\\' { 2 } else { 1 };
+                }
+                at += 1;
+            }
+            (b'\'', Some(b'\\')) => at += 4,
+            (b'\'', _) if bytes.get(at + 2) == Some(&b'\'') => at += 3,
+            _ => at += 1,
+        }
+    }
+    String::from_utf8(out).expect("only ASCII bytes were replaced")
 }
 
 /// The end of the call whose arguments start at `start`.

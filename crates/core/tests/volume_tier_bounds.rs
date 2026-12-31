@@ -42,7 +42,7 @@ fn a_table_change_applies_only_from_its_notice_and_spends_it() {
     h.advance_to(due);
     assert!(applied(&h.operate(set)));
     assert_eq!(h.engine.params().unwrap().volume_tiers, raised);
-    assert_eq!(h.engine.operator_bounds().notice, None, "the applied table spent the notice");
+    assert_eq!(h.engine.operator_bounds().notice, None.into(), "the applied table spent the notice");
 }
 
 #[test]

@@ -83,8 +83,11 @@ fn harness(listed: usize, first: ProtocolVersion) -> Harness {
         ..ParamsNotice::default()
     }));
     h.advance_to(at);
-    let named =
-        ProtocolParams { options: Some(bounds()), binaries: Some(binaries), ..h.engine.params().unwrap().clone() };
+    let named = ProtocolParams {
+        options: Some(bounds()),
+        binaries: Some(binaries).into(),
+        ..h.engine.params().unwrap().clone()
+    };
     h.operator_admin(AdminCommand::SetParams(named));
     for n in 0..300 {
         if h.engine.markets().len() >= listed {

@@ -436,10 +436,11 @@ impl LiveReplay {
 
     /// Sets the checkpoint gate's recovery facts as a recovery replay anchored at `parent` sets
     /// them: the anchor's work and stamp, and the outstanding checkpoints after it, those `signed_by`
-    /// signed when given, each extending the signed parent before it, or superseding those after an
-    /// earlier one (`supersede_outstanding`).
+    /// signed when given, each over the anchor or an earlier one (`admit_outstanding`), which a
+    /// recovery sorts into chains (`recovery::chains`).
     /// Error cases:
-    /// - the anchor is not retained, or the outstanding chain breaks
+    /// - the anchor is not retained, a root is not hex, or an outstanding checkpoint names a parent no
+    ///   outstanding chain holds, or would supersede another key's
     fn anchor(&mut self, parent: CheckpointParent, signed_by: Option<AccountId>) -> anyhow::Result<()> {
         let replay = &mut self.replay;
         replay.recovery_origin = Some(parent);
@@ -471,8 +472,11 @@ impl LiveReplay {
         for (work, _) in outstanding {
             if let Some(signed) = work.checkpoint.parent.filter(|signed| *signed != running) {
                 let signer = work.checkpoint.signer.parse()?;
-                let origin = (Some(parent), false);
-                super::checkpoint::supersede_outstanding(&mut replay.recovery_work, origin, signed, signer)?;
+                let retained = self.checkpoints.get(&signed.seq).map(|(work, _)| work.checkpoint.root.clone());
+                let origin = (Some(parent), false, retained == Some(signed.root.to_string()));
+                if !super::checkpoint::admit_outstanding(&replay.recovery_work, origin, signed, signer)? {
+                    continue;
+                }
             }
             replay.recovery_work.push(work.clone());
             running = CheckpointParent {

@@ -92,7 +92,9 @@ fn waits_for(parent: &Task, child: &Task) -> bool {
         }
         (Task::Trigger(trigger), Task::LevelFire(_)) => matches!(trigger.stage, TriggerStage::Attached),
         (Task::Closeouts(_), Task::CloseOut(_)) => true,
-        (Task::FilledCheck(check), Task::CloseOut(_)) => check.at < check.accounts.len(),
+        (Task::FilledCheck(check), Task::CloseOut(close_out)) => {
+            check.at < check.count && check.after == Some(close_out.account)
+        }
         (Task::CloseOut(close_out), Task::Book(_)) => close_out.filling(),
         (Task::OrderFill(fill), Task::Book(_)) => fill.filling,
         (Task::Place(placing), Task::OrderFill(_) | Task::Resting(_) | Task::Trigger(_)) => placing.begun,
@@ -136,7 +138,7 @@ fn waits_for(parent: &Task, child: &Task) -> bool {
             rollover.stage == RolloverStage::Closeouts && matches!(walk.site, Site::All)
         }
         (Task::Reopen(reopening), child) => {
-            let rest = reopening.orders.iter().filter(|(_, _, reduce_only)| !reduce_only).count();
+            let rest = reopening.unreduced();
             let in_round = || reopening.round.as_ref().is_some_and(|round| round.at < round.due.len());
             match (&reopening.awaiting, child) {
                 (Some(Awaiting::MarketOrder { close: true, .. }), Task::OrderFill(_)) => in_round(),
@@ -159,7 +161,7 @@ fn rests(task: &Task) -> bool {
         }
         Task::Resting(_) | Task::Closeouts(_) => true,
         Task::CloseOut(close_out) => !close_out.filling(),
-        Task::FilledCheck(check) => check.at <= check.accounts.len(),
+        Task::FilledCheck(check) => check.at <= check.count && check.after.is_some() == (check.at > 0),
         Task::Book(booking) => booking.booked.is_some(),
         Task::CloseAll(walk) => walk.at <= walk.req.closes.len(),
         Task::Oco(oco) => oco.at <= oco.ids.len(),
@@ -171,7 +173,7 @@ fn rests(task: &Task) -> bool {
                 && (walk.debt.is_none() || settling && walk.priced.len() == walk.req.legs.len())
         }
         Task::Reopen(reopening) => {
-            let rest = reopening.orders.iter().filter(|(_, _, reduce_only)| !reduce_only).count();
+            let rest = reopening.unreduced();
             let round_fits = reopening
                 .round
                 .as_ref()
@@ -279,7 +281,7 @@ impl Engine {
                 });
                 let priced_fit = walk.priced.iter().zip(&markets).all(|((_, fill), market)| {
                     let converts =
-                        self.markets.get(market).is_some_and(|state| state.spec.quote_currency.fx_market().is_some());
+                        self.markets.get(market).is_some_and(|state| state.spec.quote_currency().fx_market().is_some());
                     fill.fits(*market, converts)
                 });
                 let debt_fits = walk.debt.as_ref().is_none_or(|debt| {
@@ -408,7 +410,7 @@ impl Engine {
             // What charging it works out, with nothing out of range.
             let units = Fixed::from_raw(close.qty.raw().unsigned_abs().min(i128::MAX as u128) as i128);
             let better = (close.level - close.closing_price).max(close.closing_price - close.level);
-            let currency = state.spec.quote_currency;
+            let currency = state.spec.quote_currency();
             let usd = |amount: Option<Fixed>| {
                 amount.and_then(|amount| currency.checked_to_usd(amount, state.fx_mark, Rounding::Up))
             };
@@ -434,7 +436,7 @@ impl Engine {
         if !priced.qty.is_positive() || !self.accounts.contains_key(&exec.account) {
             return false;
         }
-        let currency = market.spec.quote_currency;
+        let currency = market.spec.quote_currency();
         let fx_fits = match currency.fx_market() {
             None => priced.fx.is_none(),
             Some(_) => priced.fx.is_some_and(Fixed::is_valid_input),

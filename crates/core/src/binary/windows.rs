@@ -37,7 +37,7 @@ impl Engine {
             }
             None => return None,
         };
-        let rules = &market.spec.price_rules;
+        let rules = market.spec.price_rules();
         let mut expiries: Vec<Millis> = market.quotes.values().map(|quote| quote.ts + rules.max_age_ms).collect();
         expiries.sort_unstable_by(|a, b| b.cmp(a));
         let valid_until = expiries.get(rules.min_sources.saturating_sub(1)).copied().unwrap_or(self.now);
@@ -110,7 +110,8 @@ impl Engine {
         let strikes: Vec<(MarketId, Fixed)> = self
             .markets
             .range((Bound::Included(BINARY_ID_BASE), Bound::Unbounded))
-            .filter_map(|(id, market)| market.spec.binary.as_ref().map(|binary| (*id, binary)))
+            .filter(|(_, market)| market.spec.binary_underlying() == Some(underlying))
+            .filter_map(|(id, market)| market.spec.binary().map(|binary| (*id, binary)))
             .filter(|(_, binary)| (binary.underlying, binary.expiry_ms, binary.kind) == (underlying, expiry, kind))
             .filter(|(_, binary)| binary.expiry_ms <= self.now)
             .map(|(id, binary)| (id, binary.strike))

@@ -352,7 +352,7 @@ async fn a_failed_poll_lets_go_of_the_block_the_last_poll_read() {
     let cfg = config(&dir);
     let chain = Scripted { observed, verdict: None, asked: Default::default(), events: Vec::new() };
     let mut watcher = watcher(&cfg, &operator, chain, 0);
-    watcher.observed = Some((observed.at, observed.time));
+    watcher.observed = Some((observed.at, observed.time, observed.finalized));
     watcher.take_read(Err(anyhow::anyhow!("no provider answered"))).await.expect("a failed read is noted");
     assert!(watcher.observed.is_none(), "nothing acts on the last poll's block");
 }

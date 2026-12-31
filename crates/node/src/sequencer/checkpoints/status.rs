@@ -14,8 +14,9 @@ impl Sequencer {
     /// Applies one custody observation: whether the vault halts withdrawal claims, which every
     /// release below then respects, the collateral verdict, and the releases `lifecycle` proves.
     /// Without `lifecycle`, the last halt finding stands, as a failed observation leaves the verdict.
+    /// Then writes a checkpoint the main chain's move onto another parent made due (`checkpoint_marker`).
     /// Error cases:
-    /// - as `checkpoint_status` and `release_payouts`
+    /// - as `checkpoint_status`, `release_payouts` and `checkpoint_marker`
     pub(in crate::sequencer) fn custody_status(
         &mut self,
         posted: Option<u64>,
@@ -32,8 +33,10 @@ impl Sequencer {
             }
         }
         self.checkpoint_status(posted, health)?;
-        let Some(evidence) = lifecycle else { return Ok(()) };
-        self.release_payouts(&evidence)
+        if let Some(evidence) = lifecycle {
+            self.release_payouts(&evidence)?;
+        }
+        self.checkpoint_marker()
     }
 
     /// Releases only approvals covered by the confirmed prefix, and only after reconciliation.
@@ -41,7 +44,7 @@ impl Sequencer {
     /// RPC error cannot erase a proved divergence. An `Unproven` verdict pauses a healthy gate, and
     /// leaves every other verdict (a startup hold, a pending catch-up, a divergence) as it was.
     /// Error cases:
-    /// - the log cannot be written
+    /// - the log cannot be written, or dropping the checkpoints off the final one's chain fails (`chains_final`)
     pub(in crate::sequencer) fn checkpoint_status(
         &mut self,
         posted: Option<u64>,
@@ -50,7 +53,9 @@ impl Sequencer {
         let Some(gate) = &mut self.gate else { return Ok(()) };
         if let Some(posted) = posted {
             gate.note_final(posted);
+            self.chains_final(posted)?;
         }
+        let gate = self.gate.as_mut().expect("the gate is checked above");
         use crate::checkpoints::Health;
         match health {
             None | Some(Health::Unvalidated) => {}

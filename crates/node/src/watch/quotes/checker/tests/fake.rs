@@ -317,9 +317,9 @@ impl AvailabilityChain for Fake {
         Ok(())
     }
 
-    async fn landed(&self, hash: B256) -> anyhow::Result<Option<bool>> {
+    async fn landed(&self, hash: B256) -> anyhow::Result<Option<(bool, u64)>> {
         anyhow::ensure!(!*self.receipts_fail.lock().unwrap(), "no provider gives the receipt");
-        Ok(self.known.lock().unwrap().contains(&hash).then(|| !*self.reverts.lock().unwrap()))
+        Ok(self.known.lock().unwrap().contains(&hash).then(|| (!*self.reverts.lock().unwrap(), LATEST.number)))
     }
 }
 

@@ -1,6 +1,6 @@
-//! Recovery seeding: the replay's marks sink fills the cache from a short log, and reseeding the
-//! same log through a fresh cache gives the same series — the cache is derived, and either the
-//! log or the provider rebuilds it.
+//! This test checks recovery seeding. The replay's marks sink fills the cache from a short log. Seeding the same log
+//! again through a fresh cache gives the same series, because the cache holds only derived data. A replay of the log
+//! rebuilds the one-second series that this test checks. A provider's backfill seeds only the 1m, 1h and 1d series.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -21,7 +21,7 @@ use crate::test_support::scratch_dir;
 async fn recovery_seeds_the_cache_and_reseeding_matches() {
     let dir = scratch_dir("marks-recovery-seed");
     let (node, clock) = priced_node(&dir);
-    // Two price moves two seconds apart: two 1s buckets in one 1m bucket.
+    // Submit two price moves two seconds apart, which give two 1s buckets in one 1m bucket.
     node.submit(prices(1, clock.now_ms(), "67000")).await;
     clock.advance(Duration::from_secs(2));
     node.submit(prices(1, clock.now_ms(), "67100")).await;
@@ -39,14 +39,15 @@ async fn recovery_seeds_the_cache_and_reseeding_matches() {
     assert_eq!(minute.entries[0].high, "67100".parse().unwrap());
     assert_eq!(minute.entries[0].low, "67000".parse().unwrap());
 
-    // A fresh cache over the same log seeds the same series: the cache is rebuildable state.
+    // A fresh cache over the same log seeds the same series, because the cache is state that can be rebuilt.
     let reseeded = seed_from_log(&dir);
     let again = reseeded.reader().page(1, Resolution::S1, i64::MIN, i64::MAX, 100, 100).await.unwrap();
     assert_eq!(again.entries, seconds.entries);
 }
 
-/// Opens a fresh cache and seeds it through the replay's marks sink, as recovery does. Each cache
-/// has its own directory: tests seeding at once must not remove each other's.
+/// Opens a fresh cache and seeds it through the replay's marks sink, in the same way as recovery. Each cache has its
+/// own directory, because tests seeding at the same time must not remove each other's caches. Panics when the cache
+/// cannot be opened. Also panics when the replay of the log fails.
 pub(super) fn seed_from_log(dir: &std::path::Path) -> Store {
     static CACHES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let cache =

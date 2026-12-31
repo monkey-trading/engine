@@ -28,7 +28,7 @@ use anyhow::Context;
 use engine_core::eip712::B256;
 use tokio::sync::watch;
 use tokio::time::{MissedTickBehavior, interval};
-use tracing::{debug, error, info, warn};
+use tracing::{debug, info, warn};
 
 use crate::availability::chain::{Challenge, OPEN, Reads, Sending};
 use crate::availability::pieces::{CALL_PIECES, Place, calls_from};
@@ -38,8 +38,10 @@ use crate::custody::StandbyReader;
 use crate::log::Manifest;
 use crate::standby_key::chain::StandbyChain;
 
+mod alerts;
 pub(crate) mod bounds;
 pub(crate) mod chain;
+pub(crate) mod command;
 pub(crate) mod gaps;
 pub(crate) mod pieces;
 pub(crate) mod published;
@@ -124,6 +126,9 @@ pub(crate) struct Responder<C, S> {
     challenged: BTreeSet<u64>,
     unanswered: BTreeSet<u64>,
     foreign: BTreeSet<u64>,
+    /// The open command requests whose prefixes the log's entry does not join, logged once: a defence that posted
+    /// other prefixes asked for them, its game is its own, and nothing pages for them.
+    unjoined: BTreeSet<u64>,
     /// The block the last call the relayer sent landed in: a read below it might not see the call.
     landed: u64,
     /// The most bytes of pieces one call carries.
@@ -229,6 +234,7 @@ impl<C: Pin, S: Sending> Responder<C, S> {
             challenged: BTreeSet::new(),
             unanswered: BTreeSet::new(),
             foreign: BTreeSet::new(),
+            unjoined: BTreeSet::new(),
             landed: 0,
             call_bytes: CALL_PIECES,
         }
@@ -281,7 +287,19 @@ impl<C: Pin, S: Sending> Responder<C, S> {
         for id in ids {
             let Some(challenge) = self.book.open.get(&id).cloned() else { continue };
             let judged = self.ownership(id, &challenge).await;
-            let answerable = !matches!(judged, Ok(Ownership::Foreign | Ownership::Unheld));
+            // A command request is judged against the log before it can page: one it does not join pages nothing.
+            let pages = time >= challenge.dueAt.saturating_sub(deadline / 2)
+                && !self.unanswered.contains(&id)
+                && !self.unjoined.contains(&id);
+            if challenge.command
+                && pages
+                && matches!(judged, Ok(Ownership::Ours(_)))
+                && let Err(e) = self.judge_command(id, &challenge).await
+            {
+                warn!(challenge = id, seq = challenge.seq, "the requested command cannot be read from the log: {e:#}");
+            }
+            let answerable =
+                !matches!(judged, Ok(Ownership::Foreign | Ownership::Unheld)) && !self.unjoined.contains(&id);
             self.alert(id, &challenge, time, deadline, answerable);
             let interval = match judged {
                 Ok(Ownership::Ours(interval)) => interval,
@@ -298,7 +316,11 @@ impl<C: Pin, S: Sending> Responder<C, S> {
             if fenced {
                 continue;
             }
-            if let Err(e) = self.answer(id, &challenge, &interval).await {
+            let answered = match challenge.command {
+                true => self.answer_command(id, &challenge).await,
+                false => self.answer(id, &challenge, &interval).await,
+            };
+            if let Err(e) = answered {
                 warn!(challenge = id, seq = challenge.seq, "answering the availability challenge failed: {e:#}");
             }
         }
@@ -340,53 +362,6 @@ impl<C: Pin, S: Sending> Responder<C, S> {
             );
         }
         Ok(judged)
-    }
-
-    /// Raises `availability_challenged` for challenge `id` once, and, when the log can answer it or cannot be read,
-    /// `availability_unanswered` once past half the deadline.
-    fn alert(&mut self, id: u64, challenge: &Challenge, time: u64, deadline: u64, answerable: bool) {
-        let (seq, index, due) = (challenge.seq, challenge.index, challenge.dueAt);
-        if self.challenged.insert(id) {
-            warn!(
-                alert = "availability_challenged",
-                challenge = id,
-                seq,
-                "a challenge holds the checkpoint at seq {seq} and every later one until range {index} is published, \
-                 due by {due}"
-            );
-        }
-        if answerable && time >= due.saturating_sub(deadline / 2) && self.unanswered.insert(id) {
-            error!(
-                alert = "availability_unanswered",
-                challenge = id,
-                seq,
-                "range {index} of the checkpoint at seq {seq} is still unpublished past half its deadline: it is \
-                 struck at {due} unless it is published by then"
-            );
-        }
-    }
-
-    /// Ends the alerts of challenge `id`, which is no longer open, under the fields they were raised with.
-    fn closed(&mut self, id: u64, challenge: &Challenge) {
-        let (seq, status) = (challenge.seq, challenge.status);
-        self.ranges.remove(&id);
-        self.foreign.remove(&id);
-        if self.challenged.remove(&id) {
-            info!(
-                alert_resolved = "availability_challenged",
-                challenge = id,
-                seq,
-                "the challenge ended, status {status}"
-            );
-        }
-        if self.unanswered.remove(&id) {
-            info!(
-                alert_resolved = "availability_unanswered",
-                challenge = id,
-                seq,
-                "the challenge ended, status {status}"
-            );
-        }
     }
 
     /// Publishes challenge `id`'s range: its bounds first, then its entries from where the relayer's publication on

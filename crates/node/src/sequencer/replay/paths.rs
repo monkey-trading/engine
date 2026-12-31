@@ -393,14 +393,16 @@ pub(crate) fn replay_path_with_authorities(
     authorities: crate::checkpoints::SignerHistory,
     seals: SealChecks,
 ) -> anyhow::Result<Replayed> {
-    let fill = (Vec::new(), Default::default());
+    let fill = (Vec::new(), Default::default(), None);
     replay_path_with_authorities_filling(path, domain, trusted, (parent, authorities), seals, fill)
 }
 
 /// `replay_path_with_authorities`, taking the commands the log lacks from `fill`, ranges published on chain
 /// (`Replay::fill_from`), and those that go on from its end (`Replay::fill_after_end`): an anchor whose checkpoint entry
 /// a gap lacks stands where the next command's seal proved its root, or where the replay ends at its root. A checkpoint
-/// the log lacks is held to the prefix and stamp `recorded` holds for it, the store's (`Replay::hold_to_records`).
+/// the log lacks is held to the prefix and stamp `recorded` holds for it, the store's (`Replay::hold_to_records`), and
+/// one covering exactly the store's interval cap `max_interval` over an earlier checkpoint may be a fallback link
+/// (`Replay::hold_to_cap`).
 /// Error cases:
 /// - as `replay_path_with_authorities`, or the log lacks a command no range holds
 pub(crate) fn replay_path_with_authorities_filling(
@@ -409,13 +411,14 @@ pub(crate) fn replay_path_with_authorities_filling(
     (signer, identities): (AccountId, &Identities),
     (parent, authorities): (crate::log::CheckpointParent, crate::checkpoints::SignerHistory),
     seals: SealChecks,
-    (fill, recorded): (Vec<crate::availability::published::Published>, Recorded),
+    (fill, recorded, max_interval): (Vec<crate::availability::published::Published>, Recorded, Option<u64>),
 ) -> anyhow::Result<Replayed> {
     let found = fs::metadata(path).with_context(|| format!("no readable log at {}", path.display()))?;
     let mut replay = Replay::with_recovery(Some(domain), Some(signer), parent).expecting(identities);
     replay.set_authorities(authorities)?;
     replay.fill_from(fill);
     replay.hold_to_records(recorded);
+    replay.hold_to_cap(max_interval);
     replay.check_ahead(path, seals);
     let pairing = replay.pairing();
     let mut anchored = !parent.has_checkpoint;

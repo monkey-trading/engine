@@ -33,6 +33,7 @@ use serde::{Deserialize, Serialize};
 use crate::Fixed;
 use crate::engine::Engine;
 use crate::event::Reject;
+use crate::lodged::Lodged;
 use crate::market::{MAX_LISTED_MARKETS, MarketSpec};
 use crate::merkle::Relaid;
 use crate::operator_bounds::NOTICE_MS;
@@ -63,9 +64,10 @@ pub struct PendingCeiling {
     /// The sequenced time the adoption takes effect.
     pub effective_at: Millis,
     /// From `V52`, the listing an adoption for a market not yet listed binds; left out of the
-    /// encoding when none is named.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub listing: Option<MarketSpec>,
+    /// encoding when none is named. In protocol version `V123` and later, the listing has a leaf of its own
+    /// (`merkle::Lodging`).
+    #[serde(default, skip_serializing_if = "Lodged::is_none")]
+    pub listing: Lodged<Option<MarketSpec>>,
 }
 
 /// The largest close charge `params` allow: the widest stress minimum spread plus the top toxicity
@@ -127,7 +129,7 @@ impl Engine {
             .get_or_insert_with(BTreeMap::new)
             .insert(pending.market, pending.max_close_spread_bps);
         // A market listed while the adoption waited was held to its listing already.
-        if let Some(listing) = pending.listing.filter(|_| !self.markets.contains_key(&pending.market)) {
+        if let Some(listing) = pending.listing.into_inner().filter(|_| !self.markets.contains_key(&pending.market)) {
             self.operator_bounds.proposed_listings.insert(pending.market, listing);
             self.record_relaid(Relaid::MarketBounds(pending.market));
         }
@@ -237,7 +239,7 @@ impl Engine {
             return Err(format!("a ceiling adoption takes effect no later than {MAX_STAMP_MS}"));
         }
         self.check_adopted_floor(market, max_close_spread_bps, listing)?;
-        let listing = listing.cloned();
+        let listing = Lodged::new(listing.cloned());
         self.pending_ceiling = Some(PendingCeiling { market, max_close_spread_bps, effective_at, listing });
         if voted {
             self.apply_due_ceiling(self.now);
@@ -311,7 +313,7 @@ impl Engine {
             if market.spec.asset_class != spec.asset_class {
                 return Err(format!("market {} has a ceiling, so its asset class cannot change", spec.id));
             }
-            if market.spec.quote_currency != spec.quote_currency {
+            if market.spec.quote_currency() != spec.quote_currency {
                 return Err(format!("market {} has a ceiling, so its quote currency cannot change", spec.id));
             }
         } else if self.protocol_version >= ProtocolVersion::V52 {

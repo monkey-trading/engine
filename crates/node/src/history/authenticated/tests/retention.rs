@@ -1,4 +1,5 @@
-//! Exact chronology, horizon equality, no-event commands, and retries.
+//! These tests check the order of events, the event timestamped exactly at the horizon, commands with no events, and
+//! retries.
 
 use super::*;
 
@@ -51,7 +52,8 @@ fn every_page_states_where_its_history_begins() {
     index.ingest(command(0, 0, Some(vec![deposit(A, 1)]))).expect("first");
     assert_eq!(index.page(query(A)).expect("first").retained_from_ms, Some(-1_000));
     index.ingest(command(1, 1_500, Some(vec![deposit(A, 2)]))).expect("second");
-    // The event at 0 left at the horizon 1_500 - 1_000; an account with no events, and a kind filter, state it too.
+    // The event timestamped 0 ms has expired, because the horizon is 1,500 ms less the retention of 1,000 ms, which
+    // is 500 ms. A page for an account with no events, and a page with a kind filter, report the same horizon.
     for request in [query(A), query(B), PageQuery { kind: Some("deposited".to_owned()), ..query(A) }] {
         assert_eq!(index.page(request).expect("page").retained_from_ms, Some(500));
     }

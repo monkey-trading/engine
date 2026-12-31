@@ -242,7 +242,8 @@ fn canonical(bytes: &[u8], continuation: &Continuation) -> Option<Sequenced> {
 /// the step: one no leaf is keyed by, one of an account's entries, which a list names by the account and whose leaf a
 /// witness gives only for an account its lists close over, and one whose key is a raw leaf key, as an approval's is,
 /// or derives a leaf another collection's entries take (`shares_a_leaf`), which can name another collection's leaf.
-fn posted_list(posted: &[u8]) -> Vec<Listed> {
+/// A side computing the statement a proof makes reads a posted list through it, as the guest does.
+pub fn posted_list(posted: &[u8]) -> Vec<Listed> {
     let listed: Vec<Listed> = serde_json::from_slice(posted).unwrap_or_default();
     listed
         .into_iter()

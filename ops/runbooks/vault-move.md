@@ -136,6 +136,7 @@ cast call $STAKING 'monkey()(address)' --rpc-url $RPC
 cast call $MINTER 'vault()(address)' --rpc-url $RPC
 cast call $MINTER 'periodBudget()(uint256)' --rpc-url $RPC
 cast call $MINTER 'emissionsStart()(uint256)' --rpc-url $RPC
+cast call $MONKEY 'burn(uint256)' 0 --from $MINTER --rpc-url $RPC
 ```
 
 The first command prints `$MINTER`, the second prints `$MONKEY`, and the third prints
@@ -144,13 +145,22 @@ The first command prints `$MINTER`, the second prints `$MONKEY`, and the third p
 the Unix epoch. The minter keeps both for good, and the launch log carries the alpha's emission
 schedule, so both must be the alpha's `init-emissions` values.
 
+The sixth command simulates a burn of nothing from the minter's address and prints `0x`. It reverts
+for a MONKEY that has no `burn` function. Each dispute contract calls that function to burn its share
+of a slashed self-bond. The simulation needs a sender other than the zero address, since the token
+rejects a burn from the zero address.
+
 **Approval:** the owner, as part of the alpha's deployment.
 
 **If it fails:** if MONKEY's minter is any other address, do not deploy the alpha. The move could
 not keep MONKEY.
 
-If the minter's budget or start is not the file's, deploy the contracts again with the file's values
-before the alpha starts. Start from step 2 of
+Deploy the contracts again before the alpha starts in either of these cases:
+
+- the minter's budget or start is not the file's;
+- the simulated burn reverts.
+
+Deploy them from the release's commit, with the file's values. Start from step 2 of
 [Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts). Use a deployer key that has
 sent nothing, so that each address is planned again.
 
@@ -204,11 +214,13 @@ account, deploy these in this order:
 3. `LogHeads` for the launch vault;
 4. `OperatorSchedule` over the kept registry, the kept `SeedReceiver` and the new `LogHeads`;
 5. `ParameterVote` over the new schedule;
-6. `FaultProof` for the launch vault;
-7. `InputProof` for the launch vault, with the allowed lag;
+6. `FaultProof` for the launch vault, with the share of a slashed self-bond to burn;
+7. `InputProof` for the launch vault, with the allowed lag and the share;
 8. `BondEscrow` for the launch vault on real USDC;
-9. `Availability` over the launch vault and the escrow;
-10. `PriceVote` over the launch vault and the escrow.
+9. `Availability` over the launch vault and the escrow, with the share;
+10. `PriceVote` over the launch vault and the escrow, with the share;
+11. `ReplayDisputeExtension` over the launch vault, the escrow and `Availability`;
+12. `ReplayDispute` over the same contracts and the extension.
 
 Plan the addresses with `cast compute-address`. Use the constructor values that these sections give:
 
@@ -216,7 +228,17 @@ Plan the addresses with `cast compute-address`. Use the constructor values that 
 - [Deploy the rotation contracts](deploy-and-rollback.md#deploy-the-rotation-contracts);
 - [Deploy the bond escrow](deploy-and-rollback.md#deploy-the-bond-escrow);
 - [Deploy the holds and availability challenges](deploy-and-rollback.md#deploy-the-holds-and-availability-challenges);
-- [Deploy the price vote](deploy-and-rollback.md#deploy-the-price-vote).
+- [Deploy the price vote](deploy-and-rollback.md#deploy-the-price-vote);
+- [Deploy the replay dispute game](deploy-and-rollback.md#deploy-the-replay-dispute-game).
+
+The replay dispute game and its extension come last, so the addresses planned before them hold.
+Nothing names either contract when it deploys, so neither needs a planned address.
+
+The launch vault does not name the game among its dispute contracts. The game therefore takes no
+bond, holds no checkpoint and strikes nothing until the timelock names it. The same timelock batch
+names the step verifier and the record of each release's guest program, once both are deployed.
+That batch comes after the move, as
+[Name the replay dispute game](deploy-and-rollback.md#name-the-replay-dispute-game) describes.
 
 The launch vault's signer pair is a placeholder until step 11. It must be the keyless `$PLACEHOLDER`
 and `$PLACEHOLDER_PQ` that [Deploy the contracts](deploy-and-rollback.md#deploy-the-contracts)
@@ -229,14 +251,15 @@ derives, for two reasons:
 Do not set the launch vault's registry here, because batch B sets it after the registry has moved.
 
 The launch vault takes the checkpoint store's terms as its second-to-last constructor argument.
-They are the tuple `(900,3600,1000,86400,$HOLDS)` from `[vault]` in
+They are the tuple `(900,3600,1000,86400,$HOLDS,1048576)` from `[vault]` in
 [production-deployment.toml](production-deployment.toml):
 
 - the timestamp tolerance of 900 seconds;
 - the challenge window of 3,600 seconds;
 - the cap of 1,000 basis points of the vault's USDC on payments against young checkpoints;
 - the 86,400 seconds that a checkpoint stays young;
-- the planned address of the vault's holds.
+- the planned address of the vault's holds;
+- the most instructions that a checkpoint may cover after its parent, 1,048,576.
 
 The last argument is the list of dispute contracts that the vault names. It holds the launch
 `FaultProof`, `InputProof`, `Availability` and `PriceVote`, written `"[$FAULT_PROOF,$INPUT_PROOF,$AVAILABILITY,$PRICE_VOTE]"`.
@@ -259,16 +282,17 @@ cast call $STORE 'challengeWindow()(uint64)' --rpc-url $RPC
 cast call $STORE 'youngCapBps()(uint16)' --rpc-url $RPC
 cast call $STORE 'youngFor()(uint64)' --rpc-url $RPC
 cast call $STORE 'holds()(address)' --rpc-url $RPC
+cast call $STORE 'maxInterval()(uint64)' --rpc-url $RPC
 cast compute-address $VAULT --nonce 1
 cast call $VAULT 'exitVerifier()(address)' --rpc-url $RPC
 cast compute-address $VAULT --nonce 3
 cast call $VAULT 'depositInputs()(address)' --rpc-url $RPC
 ```
 
-The first two commands print the same address. The next five print 900, 3600, 1000, 86400 and
-`$HOLDS`. Each of the last two pairs of commands prints one address twice. The launch log's first release writes
-checkpoints as `engine.checkpoint.v3` from its first one, so the launch vault posts only to the
-store.
+The first two commands print the same address. The next six print 900, 3600, 1000, 86400, `$HOLDS`
+and 1048576. Each of the last two pairs of commands prints one address twice. The launch log's first
+release writes checkpoints as `engine.checkpoint.v3` from its first one, so the launch vault posts
+only to the store.
 
 From the launch, a withdrawal or claim pays only against a settled checkpoint. A settled checkpoint
 is past its window, and no challenge holds it or an earlier checkpoint. Withdrawals and distribution
@@ -305,7 +329,8 @@ The commands print `$PLACEHOLDER`, `$PLACEHOLDER_PQ` and `$PQ_VERIFIER`. If any 
 value, deploy the launch vault again.
 
 Check that the vault names the launch fault proof and input proof, which must have deployed at
-their planned addresses. Check also that the input proof holds the allowed lag:
+their planned addresses. Check also that the input proof holds the allowed lag, and that both
+contracts burn the share:
 
 ```shell
 cast call $VAULT 'isDisputeContract(address)(bool)' $FAULT_PROOF --rpc-url $RPC
@@ -313,17 +338,24 @@ cast call $FAULT_PROOF 'vault()(address)' --rpc-url $RPC
 cast call $VAULT 'isDisputeContract(address)(bool)' $INPUT_PROOF --rpc-url $RPC
 cast call $INPUT_PROOF 'vault()(address)' --rpc-url $RPC
 cast call $INPUT_PROOF 'allowedLag()(uint64)' --rpc-url $RPC
+cast call $FAULT_PROOF 'bondBurnBps()(uint16)' --rpc-url $RPC
+cast call $INPUT_PROOF 'bondBurnBps()(uint16)' --rpc-url $RPC
 ```
 
-The first and third commands print `true`, and the second and fourth print `$VAULT`. The last
+The first and third commands print `true`, and the second and fourth print `$VAULT`. The fifth
 prints `43200`, the `[input_proof]` value in
-[production-deployment.toml](production-deployment.toml).
+[production-deployment.toml](production-deployment.toml). The last two print `5000`, the
+`[bond_burn]` value there.
+
 The vault's list is fixed at deployment, and only the timelock can add to it later. If either
-contract is at another address, deploy the launch vault, and the contracts that name it, again.
+contract is at another address, deploy the launch vault, and the contracts that name it, again. If
+either contract prints another share, do the same. The share is fixed for the contract's life, and
+nothing removes a dispute contract once the vault names it.
 
 Check the holds and the availability contract with the checks that
 [Deploy the holds and availability challenges](deploy-and-rollback.md#deploy-the-holds-and-availability-challenges)
-lists. If either is at another address, deploy the launch vault again.
+lists. If either is at another address, or the availability contract prints another share, deploy
+the launch vault again.
 
 Check that the bond escrow names the launch vault and real
 USDC, with the checks that [Deploy the bond escrow](deploy-and-rollback.md#deploy-the-bond-escrow)
@@ -337,6 +369,10 @@ cast call $VAULT 'usdc()(address)' --rpc-url $RPC
 
 The first command prints `$VAULT`, and the other two print the same token. If either differs, deploy
 the escrow again.
+
+Check the replay dispute game with the checks that
+[Deploy the replay dispute game](deploy-and-rollback.md#deploy-the-replay-dispute-game) lists. The
+last of them prints `false`, because the launch vault does not name the game.
 
 **Changes the live system.** The owner approves each deployment.
 

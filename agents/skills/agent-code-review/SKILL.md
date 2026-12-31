@@ -49,12 +49,27 @@ ordinary reviews; do not automatically add Pashov agents or duplicate audit pass
 - **Branch scope (default):** `git diff <base>...HEAD`; `<base>` defaults to `origin/main`.
 - **PR scope:** an explicit PR number or URL. Save its metadata, diff, and file list once with
   read-only `gh` commands.
-- **Delta scope:** a delta round after the review loop ended ([The review loop](#the-review-loop)):
-  the residual [scripts/review-delta.sh](scripts/review-delta.sh) prints, saved as
-  `.residual.diff`, and the change itself in context, saved as `.change.diff`, with the full
-  reviewed diff (`<reviewed-base>...<reviewed-head>`) saved as `.reviewed.diff` for context.
-  `scope.md` records both base and head pairs. The round reads source at the new head, and the
-  next re-check starts from its new base and head.
+- **Delta scope:** A delta round runs after the review loop ended, or as the re-check of a round's writing
+  Mediums ([The review loop](#the-review-loop)). The round saves these files:
+  - `.residual.diff`, the residual that [scripts/review-delta.sh](scripts/review-delta.sh) prints;
+  - `.change.diff`, the change itself in context;
+  - `.reviewed.diff`, the full reviewed diff (`<reviewed-base>...<reviewed-head>`), for context;
+  - `.pr.body`, the PR title and description;
+  - `.commits`, the message of every commit on the branch;
+  - `.reviewed.pr.body` and `.reviewed.commits`, the title, description and commit messages that the reviewed
+    round saved. They are copied from that round's run directory.
+
+  Copy the reviewed round's text with:
+
+  ```bash
+  cp <reviewed-run-dir>/.pr.body <run-dir>/.reviewed.pr.body
+  cp <reviewed-run-dir>/.commits <run-dir>/.reviewed.commits
+  ```
+
+  The round's reviewers compare each rewritten passage of the PR title, description or commit messages with its
+  earlier text in `.reviewed.pr.body` or `.reviewed.commits`. They grade only the new text. `scope.md` records
+  both base and head pairs, the reviewed round's run directory and the two `cp` commands. The round reads source
+  at the new head, and the next re-check starts from its new base and head.
 
 Honor a user-provided base ref, path subset, or commit range exactly. In PR scope, re-check the
 head SHA immediately before the review begins. Use only read-only `gh` commands, and never print or
@@ -72,7 +87,12 @@ review_args=("$review_base_sha...$review_head_sha")
 # For a requested path subset, append with: review_args+=(-- "${requested_paths[@]}")
 git diff "${review_args[@]}" > <run-dir>/.branch.diff
 git diff --stat "${review_args[@]}" > <run-dir>/.branch.stat
+git log --right-only --format='%B' "${review_args[0]}" > <run-dir>/.commits
 ```
+
+When the branch has a PR, save its title and description as `<run-dir>/.pr.body` with
+`gh pr view <branch> --json title,body --jq '.title + "\n\n" + .body'`, because the review grades their text
+by plain-writing. When the PR does not exist yet, save the title and body drafted for it instead.
 
 For PR scope:
 
@@ -81,12 +101,14 @@ gh pr view <pr> --json number,title,baseRefName,headRefName,headRefOid,headRepos
   > <run-dir>/.pr.json
 gh pr diff <pr> > <run-dir>/.pr.diff
 gh pr diff <pr> --name-only > <run-dir>/.pr.files
+gh pr view <pr> --json title,body --jq '.title + "\n\n" + .body' > <run-dir>/.pr.body
+gh pr view <pr> --json commits --jq '.commits[] | .messageHeadline + "\n\n" + .messageBody' > <run-dir>/.commits
 ```
 
-Record `scope.md`: scope type, mode, review levels, range and paths, base ref, resolved SHAs, diff
-and stat paths, and the commands that created them. In branch scope, read surrounding source from
-the recorded head SHA (`git show "$review_head_sha:<path>"`), not the live worktree. In PR scope,
-read it from a local checkout at the recorded head SHA; ask before fetching that SHA.
+Record `scope.md`: scope type, mode, review levels, range and paths, base ref, resolved SHAs, the paths of the
+diff, the stat, `.pr.body` and `.commits`, and the commands that created them. In branch scope, read
+surrounding source from the recorded head SHA (`git show "$review_head_sha:<path>"`), not the live worktree.
+In PR scope, read it from a local checkout at the recorded head SHA, and ask before fetching that SHA.
 
 ## Review
 
@@ -113,9 +135,9 @@ Write `code-review-final.md` with accepted findings only, grouped under `## Crit
 - **Reported by:** Current agent | `<reviewer>`; list every reporting reviewer
 - **Validated by:** Current agent | `<reviewer>: Confirmed | Rejected | Needs context`; list every validator
 - **File(s):** `<path>:<line>` (or `<path>:<start>-<end>`)
-- **Issue:** 1-3 sentences.
+- **Issue:** 1-3 complete sentences, by plain-writing.
 - **Scenario:** the sequence of events that triggers it, or `n/a` for a style finding.
-- **Suggested fix:** 1-3 sentences.
+- **Suggested fix:** 1-3 complete sentences, by plain-writing.
 ```
 
 ## Completion report
@@ -259,19 +281,51 @@ finding is fixed by class before the next round.
   behaviour beyond resolving a conflict, such as a new code path, changed semantics in the
   feature's own logic, or a rebase whose `main` changes alter what the PR does, the round reviews
   the PR's full diff instead.
-- **Critical and High have no round cap.** Keep fixing and re-reviewing until a round accepts none.
-- **From round 3, Mediums go to bug issues.** A round numbered 3 or later — including one in a
-  reopened loop — that accepts Mediums but no Critical or High ends the loop as a clean round
-  does, and its Mediums are not fixed in the PR. The agent that owns the PR files each as its own
-  GitHub issue labelled `bug`, to be fixed soon after in a small PR of its own. This rule approves
-  filing them, so they need no per-issue yes from the user, as an exception to the issue-write
-  rules of agent-create-pr, agent-build-feature, and agent-address-pr-comments. Each issue body is
-  a one-line summary, then `**Where:**` with the `file:line` and
-  `Found by review round <N> of #<PR>.`, then `**Scenario:**` and `**Expected:**`. Record each in
-  the fix notes, after the round log, with its title, `file:line`, scenario, and issue number. Then
-  mark the PR ready on exactly the commit that round reviewed, or on a later one that needs no
-  round under the re-check above, once `ci-passed` is green on it, and list the issues in the
-  report to the owner.
+- **Critical and High have no round cap.** Keep fixing and re-reviewing until a round accepts none. The next
+  bullet is the one exception.
+- **A rewrite of existing comments stops after three full rounds.** This applies to a PR that changes comments and
+  no code. After its third full-diff round, a comment that a round flags as High has its claim deleted, not
+  rewritten, and the PR description lists each deletion. The loop then ends on a round that finds nothing to fix but
+  such deletions, or that accepts no Critical or High. That round's deletions and writing Mediums are fixed in the
+  PR and re-checked, in the same way as a round's writing Mediums. Rule 8 of
+  [code-comments](../../rules/code-comments.md#rewriting-existing-comments) states the same rule.
+- **From round 3, Mediums other than writing Mediums go to bug issues.** A round numbered 3 or later ends the
+  loop even when it accepts Mediums. It must accept no Critical or High. Such a round's writing Mediums are
+  fixed and re-checked as the next bullet says. The round's other Mediums are not fixed in the PR. After such
+  a round, only the fixes for its writing Mediums change the PR's diff. No Low or Nit is fixed, and no round
+  runs but the re-check of those fixes. The agent that owns the PR files each of those other Mediums as its
+  own GitHub issue labelled `bug`. Each issue is fixed soon after in a small PR of its own. This rule approves
+  filing them, so they need no per-issue yes from the user. That approval is an exception to the issue-write
+  rules of agent-create-pr, agent-build-feature, and agent-address-pr-comments. Each issue body is a one-line
+  summary, then `**Where:**` with the `file:line` and `Found by review round <N> of #<PR>.`, then
+  `**Scenario:**` and `**Expected:**`. Record each in the fix notes, after the round log, with its title,
+  `file:line`, scenario, and issue number. When the round accepted no writing Medium, mark the PR ready on
+  exactly the commit that round reviewed. A later commit that needs no round under the re-check above may
+  stand in for that commit. Either commit needs a green `ci-passed`. When the round accepted a writing Medium,
+  the next bullet says on which commit the PR is marked ready. In either case, list the issues in the report
+  to the owner. The rule also applies to a round in a reopened loop.
+- **A writing Medium is fixed in the PR at any round.** A writing Medium is a Medium that breaks
+  plain-writing or readme-writing. It is fixed in the PR in every round, including round 3 and every later
+  round, and it is never filed as an issue. In a rewrite of existing comments, the one exception is a constant
+  whose reason no record holds. It goes to an issue under rule 6 of
+  [code-comments](../../rules/code-comments.md#rewriting-existing-comments).
+  - A comment edit in `SubAccount.sol`, `SubAccountFactory.sol`, `ExitVerifier.sol` or `StateTree.sol`
+    changes a pinned code hash, so the fix moves that pin too.
+  - A round can end the loop when every Medium it accepts is a writing Medium. It must accept no Critical or
+    High. The loop then ends once those Mediums are fixed and re-checked. Only those fixes change the PR's
+    diff, and no Low or Nit is fixed.
+  - The re-check is one delta round over the changed passages and any pin the fix moved. Its reviewed base and
+    head are those of the round that accepted the writing Mediums. A changed passage can be in a file, the PR
+    title or description, or a commit message. The round's reviewers compare each rewritten passage with its
+    earlier text in `.reviewed.diff`, `.reviewed.pr.body` or `.reviewed.commits`. They check that each passage
+    keeps every fact and meets the standard.
+  - A writing Medium that the delta round accepts is fixed in turn. The owning agent then checks that last
+    fix in current-agent mode, confirming that each changed passage keeps every fact, and records that
+    check in the round log.
+  - The PR is marked ready on the commit that holds the last fix, once `ci-passed` is green on it. When the
+    last fix changes only the PR title or description, the PR is marked ready on the commit that the delta
+    round reviewed. That commit also needs a green `ci-passed`. Each round and fix is recorded in the round
+    log.
 - **A filed Medium stays with its issue.** A later round that finds a recorded filed Medium again,
   with the same scenario and no greater impact, notes its existing issue in its report instead of
   raising it again. When a later change widens its scenario or raises its impact, the round grades
@@ -280,8 +334,9 @@ finding is fixed by class before the next round.
 ## Non-negotiable rules
 
 - Walk every applicable checklist section; name any you could not walk under `Not verified`.
-- Every finding is evidenced in code, config, or tests at the recorded head, and every finding but
-  a style one names the scenario that triggers it; a finding with no reachable scenario is dropped.
+- Every finding is evidenced in code, config, tests, the PR title or description, or a commit message at the
+  recorded head. Every finding but a style one names the scenario that triggers it. A finding with no
+  reachable scenario is dropped.
 - A safety or process rule violation is at least High and an active bypass is Critical; any
   other rule or skill is graded by its impact, per the severity guide.
 - Local Markdown only: never post a review comment, and never apply a suggested fix without an

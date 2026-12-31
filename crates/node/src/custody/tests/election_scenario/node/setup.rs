@@ -33,12 +33,15 @@ sol! {
     function signerAtEpoch(uint64 epoch) external view returns (address);
 }
 
-/// The checkpoint worker posting to the chain's vault at the latest block from `relayer`.
+/// The checkpoint worker posting to the chain's vault at the latest block from `relayer`, under the store's interval
+/// cap `max_interval`, taking a checkpoint as final at the chain's `poster_finality`. On a chain with an interval cap it keeps the checkpoint work registry it shares with the
+/// sequencer, as a node's does, so the sequencer holds a checkpoint back while the last is on its way to finality;
+/// over any other chain the sequencer signs at its pace whatever is on its way.
 pub(super) fn poster(
     chain: &Chain,
     dir: &std::path::Path,
     key: &EnclaveKey,
-    relayer: alloy::primitives::Address,
+    (relayer, max_interval): (alloy::primitives::Address, Option<u64>),
 ) -> Poster<CheckpointRpc> {
     let section: CheckpointSection = toml::from_str(&format!(
         "rpc_url = {:?}\nrelayer = '{relayer:#x}'\nretry_interval = '40ms'\nrpc_timeout = '2s'",
@@ -48,8 +51,10 @@ pub(super) fn poster(
     let domain = CheckpointDomain { chain_id: 31337, vault: AccountId(chain.vault.into()) };
     let signer = AccountId(key.address());
     Poster {
-        chain: CheckpointRpc::new(&section, domain, chain.usdc, FinalityTag::Latest, 0, dir, signer).unwrap(),
-        registry: None,
+        chain: CheckpointRpc::new(&section, domain, chain.usdc, chain.poster_finality, 0, dir, signer)
+            .unwrap()
+            .with_max_interval(max_interval),
+        registry: chain.interval_cap.map(|_| Default::default()),
         domain,
         signer,
         retry: section.retry_interval,
@@ -59,6 +64,16 @@ pub(super) fn poster(
         relayer_gas: None,
         struck: Default::default(),
     }
+}
+
+/// The store's interval cap a posting node over `chain` checkpoints by, read through `custody`'s quorum as a node's
+/// start reads it (`custody::store_cap`): a chain started with `Chain::start_with_interval_cap`'s, and none on any other.
+pub(super) async fn interval_cap(chain: &Chain, custody: &CustodySection, posting: bool) -> Option<u64> {
+    let cap = chain.interval_cap.filter(|_| posting)?;
+    let limits = (Duration::from_millis(40), Duration::from_secs(30));
+    let read = crate::custody::store_cap::read(custody, AccountId(chain.vault.into()), limits).await.unwrap();
+    assert_eq!(read, Some(cap), "the store's cap as the custody quorum reads it");
+    read
 }
 
 /// A seat's asking for the log check: the vault read at the chain's release tag, and the members' promotable

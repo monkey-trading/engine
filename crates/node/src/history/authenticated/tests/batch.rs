@@ -1,4 +1,6 @@
-//! Batched ingestion indexes exactly what per-command ingestion does, in fewer durable commits.
+//! These tests check that indexing commands in batches reaches the same head fields and pages as indexing them one at a
+//! time, with fewer durable commits. Where a test compares the two, it compares `last_command`, `command_prefix`,
+//! `queue_lo`, `queue_hi`, `next_generation` and the pages.
 
 use super::*;
 
@@ -7,9 +9,9 @@ use crate::history::authenticated::state::{STATE_KEY, State};
 use crate::history::runtime::INDEX_BATCH;
 use crate::test_support::every_event;
 
-/// The same commands, split into batches at every boundary, expiring across batches and within
-/// one, reach the same progress and pages as one-at-a-time ingestion. Roots differ only by the
-/// store's own retirement receipts, which follow its commits.
+/// The same commands, split into batches at every boundary, reach the same head fields and pages as indexing them one
+/// at a time. Events expire both across batches and within one. The test does not compare the roots, because their
+/// versions and the store's retirement receipts depend on the store's commits.
 #[test]
 fn every_batch_split_reaches_the_per_command_head_and_pages() {
     let commands = vec![
@@ -45,9 +47,10 @@ fn every_batch_split_reaches_the_per_command_head_and_pages() {
     }
 }
 
-/// Within one update, a later command expires and appends against what earlier private stages of the
-/// update committed: an update whose first command's events take more than a stage, and whose second
-/// command expires them all, reaches the per-command head and pages.
+/// Within one update, a later command expires old events and appends its own. In this test, the first command's events
+/// take more than a stage, and the second command expires them all. The update still reaches the same head fields and
+/// pages as indexing one command at a time. The test does not compare the roots, because they depend on the store's
+/// commits.
 #[test]
 fn a_later_command_expires_what_earlier_stages_of_its_update_wrote() {
     let accounts = [A, B];
@@ -83,7 +86,10 @@ fn a_later_command_expires_what_earlier_stages_of_its_update_wrote() {
     }
 }
 
-/// A batch of commands with no account events is one durable commit, not one per command.
+/// A batch of new commands with no account events costs one durable commit, not one for each command. A batch skips
+/// each command whose seq is below that of the last command accepted before it, in the head or earlier in the batch.
+/// A batch also skips a command that repeats the last accepted command exactly, and rejects one with the same seq
+/// that differs. A batch whose commands are all skipped commits nothing.
 #[test]
 fn a_batch_without_account_events_is_one_durable_commit() {
     let (mut index, _) = fixture("batch-one-commit", 1_000);
@@ -95,10 +101,11 @@ fn a_batch_without_account_events_is_one_durable_commit() {
     assert_eq!(index.head().last_command.map(|c| c.seq), Some(500));
 }
 
-/// The history owner's update of `INDEX_BATCH` commands, three account events in every five commands,
-/// each for an account of its own, expiring as many events as it appends, is one stage: it commits no
-/// private stage before its complete one. The recovery bench's log of ten times launch flow has 0.57
-/// account events a command.
+/// In this test, three in every five commands of an update of `INDEX_BATCH` commands hold an account event, each for a
+/// different account. The update also expires every event of the update before it, which is about as many events as it
+/// appends. Such an update fits in one stage, so it commits no private stage before its complete one. For comparison,
+/// the log that `sequencer::recovery_scale` writes at ten times the order flow expected at launch has 0.57 account
+/// events a command.
 #[test]
 fn an_owners_update_of_three_events_in_five_commands_is_one_stage() {
     let (mut index, _) = fixture("batch-one-stage", 1_000);
@@ -127,7 +134,9 @@ fn an_owners_update_of_three_events_in_five_commands_is_one_stage() {
     assert_eq!(stages, 0, "{stages} private stages");
 }
 
-/// A gap or reversed time anywhere in a batch refuses the whole batch and leaves the head unchanged.
+/// A gap in the seqs or a reversed timestamp rejects the whole batch and leaves the head unchanged. The batch checks
+/// each command against the last command accepted before it, in the head or earlier in the batch. It skips a command
+/// whose seq is below that command's seq without checking it.
 #[test]
 fn a_bad_command_anywhere_in_a_batch_leaves_the_head_unchanged() {
     for bad in [command(3, 3, None), command(2, 0, None)] {

@@ -13,6 +13,8 @@ use crate::availability::chain::{Bounds, Challenge, Track, boundCall, publishCal
 use crate::availability::range::tests_support::OwnLog;
 use crate::test_support::{capture_alerts, capture_alerts_and_resolutions};
 
+mod commands;
+
 const CONTRACT: Address = Address::repeat_byte(0xaa);
 const RELAYER: Address = Address::repeat_byte(0xbb);
 const DEADLINE: u64 = 7_200;
@@ -479,6 +481,7 @@ fn empty() -> Challenge {
         position: 0,
         status: 0,
         bounded: false,
+        command: false,
         turn: 0,
         firstSeq: 0,
         endSeq: 0,

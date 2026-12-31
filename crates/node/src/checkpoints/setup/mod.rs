@@ -39,6 +39,9 @@ pub(crate) struct Setup {
     pub observation: Observation,
     pub parent: crate::log::CheckpointParent,
     pub posted_seq: Option<u64>,
+    /// The most commands a checkpoint covers after its parent's that the vault's checkpoint store takes; `None` for a
+    /// store deployed before the cap.
+    pub max_interval: Option<u64>,
     /// The registry's operator in effect at `observation`, while rotation is off.
     pub registry_operator: Option<RegistryOperator>,
     /// The allowed lag `[checkpoints] input_proof` names, as read through the custody quorum.
@@ -262,6 +265,7 @@ async fn authority<C: CheckpointChain>(chain: &C, start: Start, state: &Observat
 /// Error cases:
 /// - see `connect`; the vault's epoch holds another PQ key id (`Unregistered`), or it cannot be read
 /// - the vault's checkpoint store is not at its CREATE nonce 2, as on a vault from before checkpoint v3
+/// - no read of the store's interval cap through the custody quorum succeeds within the finality budget
 async fn connect_with(
     cfg: &NodeConfig,
     (signer, pq): (AccountId, Option<[u8; 32]>),
@@ -289,6 +293,8 @@ async fn connect_with(
         check_pq_key(&chain, &finalized, signer, own).await?;
     }
     chain.check_store(&finalized).await?;
+    let max_interval = crate::custody::store_cap::read_configured(cfg, domain.vault).await?;
+    let chain = chain.with_max_interval(max_interval);
     // A promoted start, or a start after a cut that kept its rollback, drops the outgoing key's work the vault refused.
     let retire = start == Start::Promoted || crate::standby::kept_rollback(&cfg.node.log_dir)?.is_some();
     chain.authenticate_reservation(&finalized, retire).await?;
@@ -329,6 +335,7 @@ async fn connect_with(
         rx,
         posted_seq,
         parent,
+        max_interval,
         approvals: Default::default(),
         times: Default::default(),
         observation: state,

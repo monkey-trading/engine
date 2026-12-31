@@ -1,8 +1,8 @@
 {
-  "challenge": "738062",
-  "claimSettlingTheCaller": "210073",
-  "commit": "304724",
+  "challenge": "738518",
+  "claimSettlingTheCaller": "210051",
+  "commit": "304746",
   "resolveRejected": "242426",
-  "reveal": "106351",
-  "settleSilent": "338808"
+  "reveal": "106372",
+  "settleSilent": "338830"
 }

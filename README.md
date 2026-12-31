@@ -45,6 +45,12 @@ monkeytrading has not launched and holds no real funds.
 | Account screening | Tested against a synthetic source; the production source has not been chosen |
 | Enclave | The image builds reproducibly, and boots and attests on an AMD EPYC 8224P test host with SEV-SNP, AMD's confidential-computing hardware. Key handovers and secret delivery have not yet run on that hardware |
 
+At launch, one organisation controls every operator and runs the project's watchers. Its stake
+decides price challenges, it decides parameter votes, and it holds the multisig that governs the
+vault and acts as its guardian. The page
+[Spreading trust beyond the launch operator](docs/spreading-trust.md) says what that means for a
+trader, and describes the direction that the project intends to take.
+
 ## How it works
 
 This section summarises the rules a trader meets, and [the trading rules](docs/trading-rules.md) set
@@ -62,10 +68,15 @@ second. Their quotes must also agree to within the market's divergence limit. Ot
 has no price, and no order in it can be executed. The same is true while the market's exchange is
 closed.
 
-Every market requires two venues, except the foreign exchange, index and commodity markets. Massive
-is the only source for the foreign exchange, index and commodity markets. None of them has a price
-while Massive is unavailable. The index and commodity markets are priced from their front-month
-futures contracts.
+The three crypto markets, BTC-USD, ETH-USD and SOL-USD, require two venues. The other 31 markets
+require one venue. Massive is the only source for the 4 foreign exchange, 4 index and 3 commodity
+markets, and none of them has a price while Massive is unavailable. Alpaca is the only source for
+the 20 US share markets, and none of them has a price while Alpaca is unavailable. The index and
+commodity markets are priced from their front-month futures contracts.
+
+A divergence limit compares a market's venues with each other. A market with one venue has nothing
+to compare, so its divergence limit has no effect. The table lists those limits as the market's
+configuration holds them.
 
 The divergence limit is measured in basis points, abbreviated to bps. One basis point is one
 hundredth of one percent.
@@ -370,7 +381,7 @@ merges.
 
 - Format Rust code with `cargo fmt`, and keep
   `cargo clippy --workspace --all-targets -- -D warnings` free of warnings. Test the crates you
-  change, and keep each Rust file within 500 lines.
+  change, and keep each Rust file within 500 code lines. Comment lines do not count.
 - `engine-core` must stay deterministic. A change to its rules, state or events ships as a new
   protocol version, as [Adding a protocol version](crates/core/README.md#adding-a-protocol-version)
   describes.

@@ -1,11 +1,13 @@
 //! A checkpoint the vault refuses for good, and the reservation that hands its nonce to the next checkpoint.
 //!
-//! The checkpoint store refuses a stamp more than its tolerance from the block's time and an epoch that is not the
-//! vault's current one. Block time and the signer epoch only rise, so once the finalized block's time is past a
-//! checkpoint's stamp by more than the tolerance, or its epoch past the checkpoint's, while the store at that block
-//! lacks the checkpoint, no later block can take it, and none before the finalized one took it. Only then is it
-//! superseded: marked so in its reservation before anything else hears of it, after which the next checkpoint,
-//! signed over the same parent, takes its nonce.
+//! The checkpoint store refuses a stamp more than its tolerance from the block's time, but for a checkpoint covering
+//! exactly its interval cap, and an epoch that is not the vault's current one. Block time and the signer epoch only
+//! rise, so once the finalized block's time is past a checkpoint's stamp by more than the tolerance, the checkpoint
+//! covering fewer commands than the cap, or its epoch past the checkpoint's, while the store at that block lacks the
+//! checkpoint, no later block can take it, and none before the finalized one took it. Only then is it
+//! superseded: marked so in its reservation before anything else hears of it, after which the next checkpoint, signed
+//! over the same parent or, for the first after `Chains::secure`, the fallback chain's newest link when there is one
+//! (`sequencer::checkpoints::chains`), takes its nonce.
 
 use alloy::eips::BlockId;
 use alloy::primitives::{Address, B256, keccak256};
@@ -188,8 +190,9 @@ impl CheckpointRpc {
         Ok(hasCheckpointAtCall::abi_decode_returns(&stored)?)
     }
 
-    /// Whether `block` refuses `cp` for good: its time is past the stamp by more than the store's tolerance, or its
-    /// signer epoch past the checkpoint's.
+    /// Whether `block` refuses `cp` for good: its time is past the stamp by more than the store's tolerance and the
+    /// checkpoint covers other than exactly the store's interval cap, as the start read it, which the store takes
+    /// however old its stamp, or its signer epoch is past the checkpoint's.
     /// Error cases:
     /// - the block has no time, or a read at it fails
     async fn refuses(&self, cp: &Checkpoint, block: &Block) -> anyhow::Result<bool> {
@@ -202,6 +205,8 @@ impl CheckpointRpc {
         let vault = Address::from(self.domain.vault.0);
         let epoch = signerEpochCall::abi_decode_returns(&self.call(vault, signerEpochCall {}.abi_encode(), at).await?)?;
         let stale = u128::from(v3.stamp) + u128::from(tolerance) * 1000 < u128::from(block.header.timestamp) * 1000;
-        Ok(stale || v3.epoch < epoch)
+        let interval = cp.parent.and_then(|parent| parent.interval_to(cp.seq));
+        let full = self.max_interval.is_some_and(|max| interval == Some(max));
+        Ok((stale && !full) || v3.epoch < epoch)
     }
 }

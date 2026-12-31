@@ -22,13 +22,14 @@ pub struct Unit<'a> {
     pub outcome: &'a Outcome,
 }
 
-/// How many units a log ran, how many of them from a witness, how many changed custody state, which a step refuses
-/// until it can show that a custody walk saw every entry (#1874), and how many were of an activation's walks, which a
-/// step refuses.
+/// What a log's proof counted: the units the log ran, those run from a witness, and those of them that moved the exit
+/// terms. It also counts two kinds of unit that a step rejects. One changed custody state in protocol versions up to
+/// `V118`, or started the custody indexes. The other is a unit of an activation's walks.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Proved {
     pub units: u64,
     pub sparse: u64,
+    pub terms: u64,
     pub custody: u64,
     pub activation: u64,
 }
@@ -65,8 +66,10 @@ pub fn prove_command(
         let at = |unit: u64| format!("seq {} unit {unit}", sequenced.seq);
         let report;
         (ahead, report) = lead.step(ahead, &input).unwrap_or_else(|e| panic!("{}: {e}", at(unit)));
+        let mut terms = None;
         let claim = if whole.protocol_version() >= ProtocolVersion::V116 {
             let root = B256::from(whole.state_root());
+            terms = whole.exit_terms_proof().map(|proof| proof.terms);
             // A unit that returns to a restore point reads, and is witnessed at, the state there.
             let returned = report.restored.and_then(|_| whole.return_state(&behind));
             let (stood, builder) = match &returned {
@@ -77,6 +80,8 @@ pub fn prove_command(
             let lists = [list, Vec::new()];
             match builder.prove(&behind, &input, lists, keep.clone()) {
                 Err(WitnessError::Custody) => {
+                    // In protocol version `V119` and later a step proves every custody unit.
+                    assert!(stood.protocol_version() < ProtocolVersion::V119, "{} refused a custody unit", at(unit));
                     proved.custody += 1;
                     None
                 }
@@ -121,6 +126,7 @@ pub fn prove_command(
                 at(unit)
             );
             assert_eq!(claim.root, after.root, "{} ({phase:?}) from its witness reaches another root", at(unit));
+            proved.terms += u64::from(whole.exit_terms_proof().map(|proof| proof.terms) != terms);
         }
         proved.units += 1;
         unit += 1;

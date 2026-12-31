@@ -1,6 +1,7 @@
 //! Whether a continuation is one a unit resumes from (`Continuation::well_formed`).
 
 use crate::machine::stream::Segment;
+use crate::machine::work::Task;
 use crate::machine::{CommandInput, Continuation, Cursor, ENTRY_CHUNK, Phase, is_admin};
 use crate::notes::MAX_PAYMENTS_PER_COMMAND;
 use crate::withdrawal::MAX_WITHDRAWAL_APPROVALS_PER_COMMAND;
@@ -10,7 +11,8 @@ impl Continuation {
     /// input read within its chunks, each pending input segment within the input, each walk's cursor of its phase's
     /// kind and within what it walks, an emission close within its budget and with weights an accumulator `push`
     /// builds commits, each other walk under way only in its own phase, an admin command's last event held back
-    /// exactly from its first phase to the stress refresh, no fills noted before the command begins, the phase's
+    /// exactly from its first phase to the stress refresh, the accounts a fill touched as sets' trees commit them with
+    /// none noted before the command begins and those a check walks held exactly while it counts them, the phase's
     /// nested walks ones a unit resumes from (`work::Work::fits`), the first the walk its command sets off
     /// (`work::Work::runs_for`) and none while a walk of the dispatch's own is under way (`Locals::dispatch_walk`), a
     /// multi-order's events held only while its legs are under way, an activation's migration alone and where its
@@ -46,7 +48,15 @@ impl Continuation {
         let earlier = &self.stream.earlier;
         let held_back = is_admin(&input.sequenced().cmd) && self.begun() && frame.phase <= Phase::StressBegin;
         let hold_fits = earlier.hold_back == held_back && (earlier.held.is_none() || earlier.hold_back);
-        let fills_fit = self.filled_accounts.is_empty() || frame.phase > Phase::Begin;
+        let filled = &self.filled_accounts;
+        let checked = self.program.work.tasks.iter().find_map(|task| match task {
+            Task::FilledCheck(check) => Some(check.count),
+            _ => None,
+        });
+        let fills_fit = filled.noted.well_formed()
+            && filled.checking.well_formed()
+            && (filled.noted.is_empty() || frame.phase > Phase::Begin)
+            && checked.map_or(filled.checking.is_empty(), |count| count == filled.checking.count);
         let walks_fit = self.program.locals.walks_fit(frame.phase, &input.sequenced().cmd);
         // The phase's walks are ones it starts, each waiting on the next, the last one a unit ends at; only a
         // multi-order's command runs its legs.

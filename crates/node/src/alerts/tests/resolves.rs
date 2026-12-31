@@ -214,3 +214,51 @@ async fn a_route_a_bundle_left_off_shows_on_the_metrics_and_a_route_not_configur
     spawned(delivered, metrics.clone()).await;
     assert_eq!(off(&metrics, "warning"), 0);
 }
+
+/// A release that drops a connection's symbol leaves an episode of it open for good unless the start resolves it:
+/// the symbols the config still quotes are left to their feeds.
+#[tokio::test]
+async fn a_start_resolves_a_per_connection_episode_for_a_symbol_the_config_no_longer_quotes() {
+    let receiver = Receiver::start(vec![]).await;
+    let cfg = outbox_config();
+    let mut feeds = crate::test_support::dev_config().feeds;
+    feeds.provider = crate::config::FeedProvider::Venues;
+    let kraken = feeds.venues.as_ref().unwrap().connections.iter().find(|conn| conn.venue.name() == "kraken").unwrap();
+    let (url, quoted) = (kraken.url.clone(), kraken.symbols[0].symbol.clone());
+    let line = |name: &str, symbol: &str| AlertLine {
+        fields: ["feed", "market", "symbol", "venue"]
+            .into_iter()
+            .zip([url.as_str(), "1", symbol, "kraken"])
+            .map(|(field, value)| (field.to_owned(), value.to_owned()))
+            .collect(),
+        ..alert(name, 1)
+    };
+    // First run: the firing pages are committed but their route is down, so the episodes stay open.
+    let metrics = Arc::new(Metrics::new());
+    let mut tasks = JoinSet::new();
+    let outbox = Outbox::start(cfg.clone(), [true, false], metrics.clone(), &mut tasks).await.unwrap();
+    let mut episodes = Episodes::new(Duration::from_secs(3600));
+    let (queue, delivery) = mpsc::channel(1);
+    drop(delivery);
+    let queues = Queues { critical: Some(queue), warning: None, outbox };
+    let (dropped, kept) = (line("feed_source_mismatch", "GONE/USD"), line("venue_symbol_silent", &quoted));
+    for open in [dropped.clone(), kept.clone()] {
+        let page = episodes.on_line(open, Instant::now()).unwrap();
+        enqueue(&queues, &mut episodes, page, &metrics).await.unwrap_err();
+    }
+    drop(queues);
+    while tasks.join_next().await.is_some() {}
+
+    // Second run: the start resolves the dropped symbol's episode and leaves the quoted one open.
+    let (layer, router) = channel(routes(Some(&receiver.url("/c")), None), Arc::new(Metrics::new()));
+    let routing = router.spawn(Duration::from_secs(3600), &cfg).await.unwrap();
+    let subscriber = registry().with(layer.with_filter(filter_fn(is_alert_callsite)));
+    let guard = set_default(subscriber);
+    crate::feeds::resolve_dropped(&feeds, routing.restored());
+    drop(guard);
+    routing.drain(Duration::from_secs(10)).await;
+    let bodies = receiver.bodies();
+    let resolved: Vec<_> = bodies.iter().filter(|body| body["status"] == "resolved").map(|body| &body["key"]).collect();
+    assert_eq!(resolved, [&json!(dropped.key())]);
+    assert_eq!(bodies.len(), 3, "the two firing pages and one resolve: {bodies:?}");
+}

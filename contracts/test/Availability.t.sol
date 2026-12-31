@@ -2,6 +2,7 @@
 pragma solidity 0.8.36;
 
 import {Availability} from "../src/Availability.sol";
+import {BondBurn} from "../src/BondBurn.sol";
 import {BondEscrow} from "../src/BondEscrow.sol";
 import {CheckpointHolds} from "../src/CheckpointHolds.sol";
 import {CheckpointStore} from "../src/CheckpointStore.sol";
@@ -10,6 +11,7 @@ import {AvailabilityTest} from "./helpers/AvailabilityTest.sol";
 import {TEST_PQ_KEY} from "./mocks/MockPqVerifier.sol";
 import {CHALLENGE_WINDOW} from "./helpers/CheckpointSigning.sol";
 import {RangeBuilder} from "./helpers/RangeBuilder.sol";
+import {BOND_BURN_BPS} from "./helpers/BondBurnTerms.sol";
 
 /// Availability challenges: a bonded challenge holds a checkpoint and every later one; anyone answers it by publishing
 /// the range's command entries in as many transactions as it takes, which the contract rehashes against the
@@ -43,29 +45,57 @@ contract AvailabilityChallengeTest is AvailabilityTest {
 
     function test_aChallengeNeedsACheckpointTheVaultHoldsInsideItsWindow() public {
         _post(30);
+        uint256 bond = _bond();
         vm.prank(challenger);
         vm.expectRevert(abi.encodeWithSelector(Availability.NotChallengeable.selector, uint64(31)));
-        availability.challenge(31, 0);
+        availability.challenge(31, 0, bond);
         vm.warp(block.timestamp + CHALLENGE_WINDOW);
         vm.prank(challenger);
         vm.expectRevert(abi.encodeWithSelector(Availability.NotChallengeable.selector, uint64(30)));
-        availability.challenge(30, 0);
+        availability.challenge(30, 0, bond);
     }
 
     function test_oneChallengeOfARangeIsOpenAtATimeAndAPublishedRangeIsNeverChallengedAgain() public {
         _post(30);
         uint256 id = _challenge(30, 1);
+        uint256 bond = _bond();
         vm.prank(challenger);
         vm.expectRevert(abi.encodeWithSelector(Availability.AlreadyChallenged.selector, id));
-        availability.challenge(30, 1);
+        availability.challenge(30, 1, bond);
         // Another range of the same checkpoint is another subject.
         uint256 other = _challenge(30, 2);
         assertEq(holds.holdsAt(30), 2);
         _answer(id, 30, 1);
+        bond = _bond();
         vm.prank(challenger);
         vm.expectRevert(abi.encodeWithSelector(Availability.RangePublished.selector, uint64(30), uint32(1)));
-        availability.challenge(30, 1);
+        availability.challenge(30, 1, bond);
         assertEq(other, id + 1);
+    }
+
+    /// @notice A challenger reads the availability bond. An earlier challenge's range is then published, and that
+    /// challenge is lost. The loss doubles the bond before the challenger's challenge lands. The contract rejects the
+    /// challenge, though the challenger's allowance covers the doubled bond. The challenger keeps its USDC. A challenge
+    /// with a maximum above the doubled bond opens, and pays the doubled bond alone.
+    function test_aChallengeIsRejectedWhenTheBondRoseAboveItsChallengersMaximum() public {
+        _post(30);
+        uint256 lost = _challenge(30, 1);
+        uint256 bond = _bond();
+        assertEq(bond, BOND);
+        _answer(lost, 30, 1);
+        assertEq(usdc.allowance(challenger, address(availability)), type(uint256).max);
+        uint256 balance = usdc.balanceOf(challenger);
+        vm.prank(challenger);
+        vm.expectRevert(abi.encodeWithSelector(Availability.BondAboveMax.selector, 2 * BOND, BOND));
+        availability.challenge(30, 2, bond);
+        assertEq(usdc.balanceOf(challenger), balance, "the challenger keeps its USDC");
+        assertEq(availability.challengeCount(), 1, "nothing opened");
+        assertEq(availability.openChallenge(_subject(30, 2)), 0);
+        assertEq(holds.holdsAt(30), 0, "nothing held");
+        vm.prank(challenger);
+        availability.challenge(30, 2, 4 * BOND);
+        assertEq(usdc.balanceOf(challenger), balance - 2 * BOND, "it pays the bond, not the most it named");
+        assertEq(holds.holdsAt(30), 1);
     }
 
     // ── Holds ──
@@ -613,24 +643,40 @@ contract AvailabilityChallengeTest is AvailabilityTest {
     function test_theConstructorRefusesAnotherVaultsEscrow() public {
         BondEscrow foreign = new BondEscrow(usdc, makeAddr("another vault"), BOND, BOND, BOND, 2_000, 8, 30 days);
         vm.expectRevert(Availability.WrongVault.selector);
-        new Availability(vault, foreign, DEADLINE, GAS_RATE);
+        new Availability(vault, foreign, DEADLINE, GAS_RATE, BOND_BURN_BPS);
     }
 
     function test_theConstructorRefusesADeadlineUnderAMinute() public {
         vm.expectRevert(abi.encodeWithSelector(Availability.InvalidDeadline.selector, uint64(59)));
-        new Availability(vault, escrow, 59, GAS_RATE);
+        new Availability(vault, escrow, 59, GAS_RATE, BOND_BURN_BPS);
     }
 
     function test_theConstructorRefusesADeadlineOverSevenDays() public {
         vm.expectRevert(abi.encodeWithSelector(Availability.InvalidDeadline.selector, uint64(7 days + 1)));
-        new Availability(vault, escrow, 7 days + 1, GAS_RATE);
+        new Availability(vault, escrow, 7 days + 1, GAS_RATE, BOND_BURN_BPS);
+    }
+
+    function test_theConstructorTakesABurnShareFromOneToOneShortOfTheWhole() public {
+        assertEq(availability.bondBurnBps(), BOND_BURN_BPS);
+        assertEq(new Availability(vault, escrow, DEADLINE, GAS_RATE, 1).bondBurnBps(), 1);
+        assertEq(new Availability(vault, escrow, DEADLINE, GAS_RATE, 9_999).bondBurnBps(), 9_999);
+    }
+
+    function test_theConstructorRefusesABurnShareOfZero() public {
+        vm.expectRevert(abi.encodeWithSelector(BondBurn.InvalidBondBurn.selector, 0));
+        new Availability(vault, escrow, DEADLINE, GAS_RATE, 0);
+    }
+
+    function test_theConstructorRefusesABurnShareOfTheWholeBond() public {
+        vm.expectRevert(abi.encodeWithSelector(BondBurn.InvalidBondBurn.selector, 10_000));
+        new Availability(vault, escrow, DEADLINE, GAS_RATE, 10_000);
     }
 
     function test_theConstructorRefusesAVaultWithNoHolds() public {
         Vault bare = _vaultWithNoHolds();
         BondEscrow bareEscrow = new BondEscrow(usdc, address(bare), BOND, BOND, BOND, 2_000, 8, 30 days);
         vm.expectRevert(Availability.NoHolds.selector);
-        new Availability(bare, bareEscrow, DEADLINE, GAS_RATE);
+        new Availability(bare, bareEscrow, DEADLINE, GAS_RATE, BOND_BURN_BPS);
     }
 
     function test_theHoldsRefuseAVaultWhoseStoreNamesOtherHolds() public {

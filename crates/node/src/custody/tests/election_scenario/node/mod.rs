@@ -208,7 +208,8 @@ impl Node {
             (None, false) => None,
         };
         let relayer = seat.map_or(chain.accounts[9], |seat| seat.relayer);
-        let poster = post_checkpoints.then(|| setup::poster(chain, &host, &key, relayer));
+        let max_interval = setup::interval_cap(chain, &custody_cfg, post_checkpoints).await;
+        let poster = post_checkpoints.then(|| setup::poster(chain, &host, &key, (relayer, max_interval)));
         // The API refuses client requests once the poster reads a strike that retired this key, as a node's does.
         let struck = poster.as_ref().map(|poster| poster.struck.clone()).unwrap_or_default();
         let (due, asked) = watch::channel(None);
@@ -234,8 +235,10 @@ impl Node {
                 (true, None) => POSTED_CHECKPOINT_EVERY,
                 (false, None) => CHECKPOINT_EVERY,
             },
-            segment_commands: if seat.is_some() { SEAT_SEGMENT_COMMANDS } else { SEGMENT_COMMANDS },
+            segment_commands: if seat.is_some() || chain.long_log { SEAT_SEGMENT_COMMANDS } else { SEGMENT_COMMANDS },
             checkpoint_parent,
+            checkpoint_max_interval: max_interval,
+            checkpoint_registry: poster.as_ref().and_then(|poster| poster.registry.clone()),
             checkpoints: post_checkpoints.then_some(work_tx),
             access_policy: source.as_ref().map(|source| source.policy.clone()),
             turn_release: seat.map(|seat| seat.release),

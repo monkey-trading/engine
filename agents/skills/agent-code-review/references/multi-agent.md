@@ -23,9 +23,9 @@ Each initial report groups findings under `## Critical`, `## High`, `## Medium`,
 - **Complexity:** Trivial | Small | Medium | Large
 - **Confidence:** High | Medium | Low
 - **File(s):** `<path>:<line>` (or `<path>:<start>-<end>`)
-- **Issue:** 1-3 sentences.
+- **Issue:** 1-3 complete sentences, by plain-writing.
 - **Scenario:** the sequence of events that triggers it, or `n/a` for a style finding.
-- **Suggested fix:** 1-3 sentences.
+- **Suggested fix:** 1-3 complete sentences, by plain-writing.
 ```
 
 Each validation uses:
@@ -49,9 +49,10 @@ finding format. It must require the reviewer to read all three files, load every
 selected rule and implementation skill, walk every applicable checklist section,
 grade each finding with the severity guide, return only complete findings, and
 avoid all other review reports. Tell it to read `.branch.diff` and `.branch.stat` (or
-`.pr.diff`) for what changed. Permit only the named instruction files, captured diff, and necessary surrounding source at the recorded head SHA; prohibit edits,
-Git mutations, tests, fixes, delegation, and output other than the requested
-report.
+`.pr.diff`) for what changed, and `.pr.body` and `.commits`, where they exist, for the text it grades by
+plain-writing. Permit only the named instruction files, the captured diff, `.pr.body` and `.commits`, and the
+surrounding source needed at the recorded head SHA. Prohibit edits, Git mutations, tests, fixes, delegation,
+and output other than the requested report.
 
 Launch every reviewer in a **fresh** [ask-agent](../../ask-agent/SKILL.md)
 session concurrently after saving `.branch.diff` or `.pr.diff`, the Claude one run from the worktree
@@ -60,15 +61,17 @@ that worktree must be clean and at the recorded head SHA: check that `git status
 empty and `git rev-parse HEAD` is that SHA before launching it. Give each
 reviewer only that captured diff; a delta round ([the review
 loop](../SKILL.md#the-review-loop)) gives it `.residual.diff` and `.change.diff`
-to review and `.reviewed.diff` as context. Do not provide a session ID,
+to review and `.reviewed.diff` as context. A delta round also gives `.reviewed.pr.body` and `.reviewed.commits`
+to each reviewer and to each validator's resumed session, and permits them to read both. Those two files hold the
+earlier text for comparison with `.pr.body` and `.commits`, and are not graded. Do not provide a session ID,
 current-conversation context, or another agent's output. Each requested level
 launches two independent review processes: one Claude and one Codex. Save each
 response as `initial-<reviewer>.md`. Name each `<reviewer>`
 `<provider>-<level>`, for example `claude-high` or `codex-low`.
 
 After all independent reviews complete, resume every reviewer's own session
-concurrently. Give it the source diff and every `initial-<other-reviewer>.md`,
-but never its own report as a file. Require a `Confirmed`, `Rejected`, or
+concurrently. Give it the source diff, `.pr.body` and `.commits` where they exist, and every
+`initial-<other-reviewer>.md`, but never its own report as a file. Require a `Confirmed`, `Rejected`, or
 `Needs context` verdict with precise source evidence for every externally
 reported finding. Apply the same read-only access scope as the independent
 prompt. It may add only a newly observed **high-confidence** finding.

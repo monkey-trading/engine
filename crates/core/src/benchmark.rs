@@ -31,13 +31,16 @@ use crate::Fixed;
 use crate::bounds::check_count;
 use crate::engine::Engine;
 use crate::event::{Event, Events};
+use crate::lodged::Lodged;
 use crate::params::MAX_BENCHMARK_BPS;
 use crate::protocol::ProtocolVersion;
 use crate::types::{MarketId, Millis};
 
 /// At most this many observations in one signed snapshot.
 pub const MAX_BENCHMARK_RATES: usize = 16_384;
-pub type BenchmarkHistory = BTreeMap<String, BTreeMap<NaiveDate, Fixed>>;
+/// Each benchmark's dated rates, by the benchmark's name. In protocol version `V123` and later, each benchmark's rates have
+/// a leaf of their own (`merkle::Lodging`).
+pub type BenchmarkHistory = BTreeMap<String, Lodged<BTreeMap<NaiveDate, Fixed>>>;
 
 /// From V46, the most a benchmark rate may move from an applied rate, per calendar day between their
 /// dates. A constant, not a parameter, so the operator it bounds cannot change it.
@@ -132,7 +135,7 @@ impl Engine {
         if batch.rates.len() > MAX_BENCHMARK_RATES || batch.checked.len() > 256 {
             return Err("benchmark snapshot is too large".into());
         }
-        if self.markets.values().any(|m| !batch.checked.contains(&m.spec.financing.benchmark)) {
+        if self.markets.values().any(|m| !batch.checked.contains(&m.spec.financing().benchmark)) {
             return Err("benchmark snapshot must check every listed market's benchmark".into());
         }
         let mut seen = BTreeSet::new();
@@ -198,7 +201,7 @@ impl Engine {
         if self.protocol_version < ProtocolVersion::V114 {
             return Ok(());
         }
-        let observations = history.values().map(BTreeMap::len).sum();
+        let observations = history.values().map(|dated| dated.len()).sum();
         check_count("benchmark observations kept", observations, MAX_BENCHMARK_RATES)
     }
 
@@ -231,7 +234,7 @@ impl Engine {
     pub(crate) fn benchmark_status(&self, date: NaiveDate, events: &mut Events) {
         let mut markets = BTreeMap::<&str, Vec<MarketId>>::new();
         for (id, market) in self.markets.iter() {
-            markets.entry(&market.spec.financing.benchmark).or_default().push(*id);
+            markets.entry(&market.spec.financing().benchmark).or_default().push(*id);
         }
         for (benchmark, markets) in markets {
             match self.dated_benchmark(benchmark, date) {
@@ -265,7 +268,7 @@ impl Engine {
         let date = date.min(earliest_future_date);
         for history in histories.values_mut() {
             if let Some((&last, _)) = history.range(..=date).next_back() {
-                *history = history.split_off(&last);
+                **history = history.split_off(&last);
             }
         }
     }
@@ -289,8 +292,9 @@ pub fn split_by_cap(
     let mut applied: BTreeMap<&str, BTreeMap<NaiveDate, Fixed>> = BTreeMap::new();
     let (mut admitted, mut refused) = (Vec::new(), Vec::new());
     for rate in sorted {
-        let observed =
-            applied.entry(&rate.benchmark).or_insert_with(|| history.get(&rate.benchmark).cloned().unwrap_or_default());
+        let observed = applied
+            .entry(&rate.benchmark)
+            .or_insert_with(|| history.get(&rate.benchmark).map_or_else(BTreeMap::new, |dated| (**dated).clone()));
         match refusal(rate, observed, undated.get(&rate.benchmark).copied()) {
             Some(refusal) => refused.push(refusal),
             None => {
@@ -364,7 +368,7 @@ impl Engine {
         BenchmarkState {
             next_rollover: self.next_rollover,
             rollover: self.params.as_ref().map(|p| p.rollover.clone()),
-            required: self.markets.values().map(|m| m.spec.financing.benchmark.clone()).collect(),
+            required: self.markets.values().map(|m| m.spec.financing().benchmark.clone()).collect(),
             history: self.benchmark_history.clone(),
             undated: self.benchmarks.clone(),
             protocol_version: self.protocol_version,

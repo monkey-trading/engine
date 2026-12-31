@@ -59,12 +59,12 @@ impl SplitTerms {
     /// - the mark rounds to zero or overflows
     pub(super) fn before(market: MarketId, state: &MarketState, new: u32, old: u32) -> Result<Self, String> {
         let mark = state.mark.map(|mark| positive_price(mark, old, new, Rounding::TowardZero)).transpose()?;
-        Ok(Self { market, new, old, mark, fx: valuation_fx(state), currency: state.spec.quote_currency })
+        Ok(Self { market, new, old, mark, fx: valuation_fx(state), currency: state.spec.quote_currency() })
     }
 
     /// The terms of splitting `market`, `state` as the split has scaled it.
     pub(super) fn after(market: MarketId, state: &MarketState, new: u32, old: u32) -> Self {
-        Self { market, new, old, mark: state.mark, fx: valuation_fx(state), currency: state.spec.quote_currency }
+        Self { market, new, old, mark: state.mark, fx: valuation_fx(state), currency: state.spec.quote_currency() }
     }
 }
 

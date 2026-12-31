@@ -261,7 +261,7 @@ impl Engine {
     ) -> Result<Priced, Reject> {
         let params = self.params.as_ref().expect("callers check params are set");
         let market = &self.markets[&exec.market];
-        let currency = market.spec.quote_currency;
+        let currency = market.spec.quote_currency();
         let usd = |amount, rounding| currency.to_usd(amount, fx, rounding);
 
         let qty = if exec.reduce_only {

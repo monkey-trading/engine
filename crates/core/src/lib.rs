@@ -135,6 +135,7 @@ pub mod knock_out;
 pub mod lazy;
 pub mod levels;
 pub mod listing_bounds;
+pub mod lodged;
 pub mod machine;
 pub mod market;
 mod markouts;

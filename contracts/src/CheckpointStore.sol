@@ -15,12 +15,14 @@ import {Vault} from "./Vault.sol";
 /// digest of the inputs it consumed, the vault signer epoch and turn assignment it was signed under, the
 /// command seal chain's link at its seq, and the root over the prefix points of its interval
 /// (`engine.checkpoint.v3`).
-/// @notice Only a checkpoint that extends the latest one, names it exactly as its parent, is signed under the
-/// vault's signer epoch in force, and carries a stamp within `stampTolerance` of the block's time and no
-/// earlier than its parent's commits, so concurrent instances, a rolled-back log and checkpoints banked to be
-/// posted late are fenced. Each one is kept for good, every field with the signer that accepted it and the
-/// block time it was posted at: a claim may prove against an older root, and nothing on chain can tell that
-/// every approval in a root is paid.
+/// @notice Only a checkpoint that extends the latest one, names it exactly as its parent, covers at most `maxInterval`
+/// commands after it, is signed under the vault's signer epoch in force, and carries a stamp within `stampTolerance` of
+/// the block's time and no earlier than its parent's commits, so concurrent instances, a rolled-back log and checkpoints
+/// banked to be posted late are fenced. A checkpoint of exactly `maxInterval` commands may carry an older stamp: after
+/// a posting delay, the trading server posts what it wrote as a chain of such checkpoints, oldest first, and the newest
+/// link meets the bound. The cap keeps a replay dispute's dissection of a checkpoint's commands to five rounds of 16.
+/// Each one is kept for good, every field with the signer that accepted it and the block time it was posted at: a claim
+/// may prove against an older root, and nothing on chain can tell that every approval in a root is paid.
 /// @notice Each checkpoint carries both halves of the vault's signer pair: ECDSA over its digest, checked
 /// first, and ML-DSA-65 over `engine.hybrid.v1 ‖ digest` under the epoch's PQ key, through the vault's
 /// `pqVerifier`. Every epoch holds a key, a promoted standby key's pair included, and none accepts ECDSA alone.
@@ -94,12 +96,15 @@ contract CheckpointStore {
     /// @param youngFor How long after its posting a checkpoint is young.
     /// @param holds The vault's holds, deployed after the vault at an address its deployer predicts; zero for a vault
     /// whose checkpoints no challenge holds, where every checkpoint past its window is settled.
+    /// @param maxInterval The most commands a checkpoint covers after its parent's, or from the log's first command for
+    /// one with no parent: 16^5 in production, so a dispute dissects them in five rounds of 16.
     struct Terms {
         uint64 stampTolerance;
         uint64 challengeWindow;
         uint16 youngCapBps;
         uint64 youngFor;
         CheckpointHolds holds;
+        uint64 maxInterval;
     }
 
     /// @notice A posting, in order: the checkpoint's seq, the block time it was posted at and the signer epoch it was
@@ -123,6 +128,8 @@ contract CheckpointStore {
     uint64 private constant MIN_CHALLENGE_WINDOW = 1;
     uint64 private constant MAX_CHALLENGE_WINDOW = 12 hours;
     uint64 private constant MAX_YOUNG_FOR = 7 days;
+    /// @notice The most `maxInterval` may be: 16^5 commands, five rounds of a 16-way dissection.
+    uint64 public constant MAX_INTERVAL = 1_048_576;
     uint16 private constant BPS = 10_000;
     /// @dev The cap's rolling period in hourly buckets: this hour's and the 24 before it, so a payment counts until
     /// the 25th hour after the hour it was made in begins, never less than 24 hours.
@@ -145,6 +152,9 @@ contract CheckpointStore {
     uint64 public immutable youngFor;
     /// @notice When the store was deployed, with the vault: the exit's base while no checkpoint is past its window.
     uint64 public immutable deployedAt;
+    /// @notice The most commands a checkpoint covers after its parent's, or from the log's first command for one with no
+    /// parent.
+    uint64 public immutable maxInterval;
     /// @notice The vault's holds, which the store reads the earliest held checkpoint from; zero when no challenge holds
     /// the vault's checkpoints.
     CheckpointHolds public immutable holds;
@@ -177,6 +187,10 @@ contract CheckpointStore {
     /// epoch in force: its key is not trusted again. The vault's schedule promotes past a struck epoch at once, and
     /// installs no standby key it vouched for.
     mapping(uint64 epoch => bool) public epochStruck;
+    /// @notice The vault's `currentRelease()` when checkpoint `seq` was posted, the release whose guest program a replay
+    /// dispute judges it under, or zero where the registry refused the read with a reason; a struck checkpoint's stays
+    /// until its seq is posted again, as its record does.
+    mapping(uint64 seq => bytes32) public postedRelease;
 
     /// @notice Checkpoint `seq` committed `root`; `signature` is its ECDSA half.
     event CheckpointPosted(uint64 indexed seq, bytes32 root, bytes signature);
@@ -214,6 +228,12 @@ contract CheckpointStore {
     error EpochNotCurrent(uint64 epoch, uint64 current);
     error StampOutOfBounds(uint64 stamp, uint256 blockTimestamp);
     error StampBeforeParent(uint64 stamp, uint64 parentStamp);
+    /// @notice The checkpoint covers `interval` commands, more than `maxInterval`.
+    error IntervalTooLong(uint64 interval, uint64 maxInterval);
+    /// @notice The vault's current release could not be read at a posting, with no reason, as a read run out of gas
+    /// fails.
+    error ReleaseUnread();
+    error InvalidMaxInterval(uint64 maxInterval);
     error InvalidCheckpointSigner();
     error InvalidPqSignature();
     error UnknownCheckpoint();
@@ -237,7 +257,7 @@ contract CheckpointStore {
     /// @param terms The stamp tolerance, from a minute to 30 days: 15 minutes in production, and as long as its
     /// warps on a development chain whose clock a scenario moves days ahead; the challenge window, from a second
     /// to 12 hours; the cap's share, from one basis point to the whole; how long a checkpoint is young, longer
-    /// than the window and at most 7 days; and the holds.
+    /// than the window and at most 7 days; the holds; and the interval cap, from one command to `MAX_INTERVAL`.
     /// @param disputeContracts_ The vault's dispute contracts at deployment, none of them zero: deployed after the
     /// vault, at addresses their deployer predicts, so none need have code yet.
     constructor(IERC20 usdc_, Terms memory terms, address[] memory disputeContracts_) {
@@ -249,6 +269,7 @@ contract CheckpointStore {
                 || terms.youngCapBps == 0 || terms.youngCapBps > BPS || terms.youngFor <= terms.challengeWindow
                 || terms.youngFor > MAX_YOUNG_FOR
         ) revert InvalidChallengeTerms();
+        if (terms.maxInterval == 0 || terms.maxInterval > MAX_INTERVAL) revert InvalidMaxInterval(terms.maxInterval);
         vault = Vault(msg.sender);
         usdc = usdc_;
         stampTolerance = terms.stampTolerance;
@@ -256,6 +277,7 @@ contract CheckpointStore {
         youngCapBps = terms.youngCapBps;
         youngFor = terms.youngFor;
         holds = terms.holds;
+        maxInterval = terms.maxInterval;
         deployedAt = uint64(block.timestamp);
         lastCheckpointAt = uint64(block.timestamp);
         for (uint256 i; i < disputeContracts_.length; ++i) {
@@ -267,14 +289,17 @@ contract CheckpointStore {
         }
     }
 
-    /// @notice Anyone may relay an enclave checkpoint. A successful receipt must precede withdrawal signing.
+    /// @notice Anyone may relay an enclave checkpoint. A successful receipt must precede withdrawal signing. The store
+    /// records the vault's current release beside it (`postedRelease`).
     /// @param signature The signer's ECDSA signature over `checkpointDigest(checkpoint)`.
     /// @param pqSignature Its ML-DSA-65 signature over `engine.hybrid.v1 ‖ digest`, under the epoch's PQ key.
     /// @dev Reverts, checked in this order, once the vault's exit has started (`ExitActive`); unless the seq
     /// is above the latest and below the largest (`CheckpointNotExtended`) and the parent is exactly the latest,
-    /// or none before the first (`CheckpointParentMismatch`); unless `epoch` is the vault's signer epoch in force
-    /// (`EpochNotCurrent`); unless the stamp lies within `stampTolerance` of the block's time either way
-    /// (`StampOutOfBounds`) and is no earlier than the parent's (`StampBeforeParent`); unless the ECDSA
+    /// or none before the first (`CheckpointParentMismatch`); when it covers more than `maxInterval` commands, counted
+    /// from the parent's seq or, with no parent, from seq zero inclusive (`IntervalTooLong`); unless `epoch` is the
+    /// vault's signer epoch in force (`EpochNotCurrent`); unless the stamp lies within `stampTolerance` of the block's
+    /// time either way, a checkpoint of exactly `maxInterval` commands only no later (`StampOutOfBounds`), and is no
+    /// earlier than the parent's (`StampBeforeParent`); unless the ECDSA
     /// signature recovers the vault's signer in force (`InvalidCheckpointSigner`), so none posts while the
     /// guardian has retired it; and unless the vault's `pqVerifier` accepts the ML-DSA-65 signature under the
     /// epoch's PQ key (`InvalidPqSignature`), as `PqCheck.accepts` judges it.
@@ -291,6 +316,15 @@ contract CheckpointStore {
             revert InvalidPqSignature();
         }
         _store(checkpoint, signer);
+        // A registry that refuses the read with a reason leaves the checkpoint no release rather than stopping
+        // checkpoints; a read that fails with none, as one run out of gas does, reverts, so no relayer drops the release.
+        try vault_.currentRelease() returns (bytes32 release) {
+            postedRelease[checkpoint.seq] = release;
+        } catch (bytes memory reason) {
+            if (reason.length == 0) revert ReleaseUnread();
+            // Not a struck checkpoint's release, at a seq posted again.
+            delete postedRelease[checkpoint.seq];
+        }
         emit CheckpointPosted(checkpoint.seq, checkpoint.root, signature);
     }
 
@@ -690,11 +724,16 @@ contract CheckpointStore {
         if (checkpoint.hasParent != posted || checkpoint.parentSeq != latest || checkpoint.parentRoot != parentRoot) {
             revert CheckpointParentMismatch();
         }
+        // The seq is below the largest, so the first checkpoint's count does not overflow.
+        uint64 interval = posted ? checkpoint.seq - latest : checkpoint.seq + 1;
+        if (interval > maxInterval) revert IntervalTooLong(interval, maxInterval);
         uint64 epoch = vault_.signerEpoch();
         if (checkpoint.epoch != epoch) revert EpochNotCurrent(checkpoint.epoch, epoch);
         uint256 nowMs = block.timestamp * 1000;
         uint256 toleranceMs = uint256(stampTolerance) * 1000;
-        if (uint256(checkpoint.stamp) + toleranceMs < nowMs || checkpoint.stamp > nowMs + toleranceMs) {
+        // A full interval's link of a chain posted after a delay may be older than the bound.
+        bool stale = uint256(checkpoint.stamp) + toleranceMs < nowMs && interval != maxInterval;
+        if (stale || checkpoint.stamp > nowMs + toleranceMs) {
             revert StampOutOfBounds(checkpoint.stamp, block.timestamp);
         }
         if (posted && checkpoint.stamp < parent.stamp) revert StampBeforeParent(checkpoint.stamp, parent.stamp);

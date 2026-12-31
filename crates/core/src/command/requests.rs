@@ -215,7 +215,8 @@ pub enum OrderKind {
     /// Rests until the live price is at `price` or better, then fills at the
     /// live price.
     Limit { price: Fixed },
-    /// Rests until the live price trades through `price`, then fills at the
-    /// live price, gap included. Not guaranteed.
+    /// Rests until the index mid reaches `price`, at or above it for a buy and
+    /// at or below it for a sell, then fills at the live price, gap included.
+    /// Not guaranteed.
     Stop { price: Fixed },
 }

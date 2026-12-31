@@ -27,20 +27,25 @@ pub(super) struct Signed {
 }
 
 impl Sequencer {
-    /// The signatures of the checkpoint at `seq` with state root `root`: for a checkpoint the vault takes, both
-    /// halves of a v3 checkpoint over the digest extending the gate's parent, with its v3 fields; with no vault to
-    /// post to, the v1 digest's ECDSA signature alone.
+    /// The signatures of the checkpoint at `seq` with state root `root`: for a checkpoint the vault takes, signed
+    /// over `parent`, both halves of a v3 checkpoint over the digest extending it, with its v3 fields; with no vault
+    /// to post to, no parent, the v1 digest's ECDSA signature alone.
     /// Error cases:
-    /// - the points since the gate's parent cannot be computed (`PointsUnavailable`, from `log::Points::of`)
+    /// - the points since `parent` cannot be computed (`PointsUnavailable`, from `log::Points::of`)
     /// - the enclave fails to sign the ML-DSA half
-    pub(super) fn checkpoint_signatures(&self, seq: u64, root: &[u8; 32]) -> anyhow::Result<Signed> {
-        let Some(gate) = &self.gate else {
+    pub(super) fn checkpoint_signatures(
+        &self,
+        seq: u64,
+        root: &[u8; 32],
+        parent: Option<CheckpointParent>,
+    ) -> anyhow::Result<Signed> {
+        let Some(parent) = parent else {
             let signature = self.key.sign_checkpoint(self.chain_id, &self.vault.0, seq, root);
             return Ok(Signed { signature, pq_signature: None, v3: None });
         };
-        let v3 = self.checkpoint_v3(seq, gate.parent)?;
+        let v3 = self.checkpoint_v3(seq, parent)?;
         let domain = CheckpointDomain { chain_id: self.chain_id, vault: self.vault };
-        let (signature, pq_signature) = self.key.sign_checkpoint_v3(domain, seq, root, gate.parent, &v3)?.fields();
+        let (signature, pq_signature) = self.key.sign_checkpoint_v3(domain, seq, root, parent, &v3)?.fields();
         Ok(Signed { signature, pq_signature, v3: Some(v3) })
     }
 

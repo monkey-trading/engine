@@ -43,18 +43,25 @@ marked ready, may not.
 - **Feature complete.** A feature PR delivers its issue's whole acceptance list, its dev scenario
   is on the issue and has passed in dev on the branch rebased onto `main` and on each later head
   that changes the feature's behaviour, and the scenario's scripted check passes in CI
-  ([agent-build-feature](../agent-build-feature/SKILL.md)).
+  ([agent-build-feature](../agent-build-feature/SKILL.md)). A draft runs only CI's fast jobs, so the
+  scripted check runs in the run that marking the PR ready starts. A failure there that needs a new commit
+  moves the PR back to draft.
 - **Self-reviewed.** The change was built to
   [development-checklist](../../rules/development-checklist.md); walk every applicable section
   against the final diff once more and fix what it finds by class
   ([Fixing an accepted finding](../agent-code-review/SKILL.md#fixing-an-accepted-finding)).
 - **Multi-agent reviewed.** [agent-code-review](../agent-code-review/SKILL.md) ran in multi-agent
   mode at level `medium` or higher on the final diff, so Claude and Codex reviewers cross-validated
-  each other. Fix every accepted Critical, High, and Medium finding by class and run it again;
-  [The review loop](../agent-code-review/SKILL.md#the-review-loop) says when the rounds end — a
-  clean round, or a round from 3 on that accepts Mediums but no Critical or High, whose Mediums
-  are filed as `bug` issues — and on which commit the PR is marked ready. Low and Nit findings,
-  and Mediums filed as issues, remain unfixed after the last round. A change after it is
+  each other. Fix every accepted Critical, High, and Medium finding by class and run it again.
+  [The review loop](../agent-code-review/SKILL.md#the-review-loop) says on which commit the PR is
+  marked ready, and when the rounds end. They end in one of three ways:
+  - A round accepts no Critical, High or Medium finding.
+  - A round accepts no Critical or High, and every Medium it accepts is a writing Medium. The loop ends
+    once those Mediums are fixed and re-checked.
+  - A round from 3 on accepts Mediums but no Critical or High. Its writing Mediums are fixed and
+    re-checked, and its other Mediums are filed as `bug` issues.
+
+  Low and Nit findings, and Mediums filed as issues, remain unfixed after the last round. A change after it is
   re-checked by its delta, as the review loop says: a mechanical rebase onto `main`, or a
   protocol-version renumber the delta script matches, needs no new round when `main`'s changes
   between the two bases leave what the PR does unchanged — a renumber ships with a rebase onto
@@ -62,8 +69,8 @@ marked ready, may not.
   full-diff round applies instead — and any other change
   gets one round on the residual and the change itself, or on the full diff when either changes
   behaviour beyond resolving a conflict.
-- **Local checks** for the affected crates passed, per git-workflow; CI runs every job
-  the PR's paths affect.
+- **Local checks** for the affected crates passed, per git-workflow; a ready PR's CI runs every job
+  the PR's paths affect, and a draft's runs only the fast jobs.
 
 ## Title
 
@@ -76,13 +83,17 @@ marked ready, may not.
 
 The PR squashes into one commit, so its title and body become that commit message. Shape: a short
 overview, then `-` bullets, then the issue line — nothing else. No test plan, no review
-checklist, no restatement of the diff.
+checklist, no restatement of the diff. There is one exception. A PR that changes a public page lists the
+commands its author ran, after the bullets and before the issue line, as
+[readme-writing](../readme-writing/SKILL.md#commands) asks.
 
-- **Overview** — a few sentences on *why*: the cause and the constraint that shapes the design,
-  whatever the diff cannot say for itself. Drop it when the bullets already carry the whole story.
-- **Bullets** — logical changes, one line each, with the why where it is not obvious. Anything the
-  diff cannot show gets its own bullet: a required env or secret change, an ordering constraint
-  against another PR or a deploy, a manual step.
+- **Overview** — The overview is one to three short paragraphs on *why*. It states the problem, why it
+  matters, and the constraint that shapes the design, in the present tense. Drop it when the bullets already
+  carry the whole story.
+- **Bullets** — Each bullet holds one logical change, in one to four complete sentences. A bullet leads with
+  the behaviour, then names the module or file, and nests its cases as a list. A bullet also gives the reason
+  for its change when the reason is not obvious. Anything the diff cannot show gets its own bullet: a required
+  env or secret change, an ordering constraint against another PR or a deploy, a manual step.
 - **End with the issue** when the PR is tied to one, one line per issue in the branch name:
   `Closes #12` when the merge finishes the issue, so GitHub closes it on merge. A feature PR always
   ends `Closes #<feature>`: it is marked ready only after its dev scenario has passed, so its merge
@@ -90,8 +101,9 @@ checklist, no restatement of the diff.
   an issue without finishing it.
 - **End state only.** Describe what the branch does, never how it got there: no review history,
   alternatives considered, "X instead of Y", "no longer", or notes addressed to reviewers. Context
-  a reviewer needs goes in a PR comment. The text follows
-  [writing-style](../../rules/writing-style.md).
+  a reviewer needs goes in a PR comment. The title and body follow
+  [writing-style](../../rules/writing-style.md) and [plain-writing](../../rules/plain-writing.md), because
+  they become the commit that a maintainer reads in `git log`.
 
 ## Opening it
 
@@ -102,6 +114,10 @@ checklist, no restatement of the diff.
 - Watch the checks afterwards. A red PR is not ready yet: read the first real failure (the failed
   job other than `ci-passed`; CI cancels the rest), fix, push, and re-check. Ask for review once
   `ci-passed` succeeds, naming the PR's head commit.
+- A draft's run holds only CI's fast jobs. Marking the PR ready starts a run of every job its paths
+  select, on the same head. The PR is ready to merge only once that run's `ci-passed` succeeds. A
+  failure there that needs a new commit moves the PR back to draft. A flaky job that a rerun of the
+  failed jobs passes leaves the PR ready.
 
 ## Merging
 

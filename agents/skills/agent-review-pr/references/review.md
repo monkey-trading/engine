@@ -137,7 +137,8 @@ not make a concern fixed, and a moved line is still the same thread.
 | Already asked, and no commit since | `outstanding`: no new reply. |
 
 Record the actions from steps 5 and 6 in `<run-dir>/thread-actions.md`. Replies are one or two
-plain sentences following [writing-style](../../../rules/writing-style.md), with no severity tag or
+plain sentences following [writing-style](../../../rules/writing-style.md) and
+[plain-writing](../../../rules/plain-writing.md), with no severity tag or
 heading. Resolve or reopen only the identity's own threads.
 
 ## 7. Build the payload

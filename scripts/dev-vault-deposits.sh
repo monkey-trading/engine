@@ -201,7 +201,7 @@ deploy_pq_stack "$(key 6)"
 # The blueprint the vault creates its exit verifier from.
 deploy_exit_verifier_blueprint "$(key 6)"
 vault="$(create src/Vault.sol:Vault --constructor-args "$usdc" "$trader" "$(pq_placeholder_id)" "$pq_verifier" "$exit_verifier_blueprint" \
-  "$governance" "$trader" "(2592000,2592000,2592000)" "(900,1,10000,86400,0x0000000000000000000000000000000000000000)" "[]")"
+  "$governance" "$trader" "(2592000,2592000,2592000)" "(900,1,10000,86400,0x0000000000000000000000000000000000000000,1048576)" "[]")"
 # The MONKEY period budget, 1 MONKEY, and the emission schedule's start, the chain's time now, are
 # development values, not approved production parameters.
 minter="$(create src/MonkeyMinter.sol:MonkeyMinter --constructor-args "$governance" 1000000000000000000 \

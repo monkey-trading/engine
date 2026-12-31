@@ -75,7 +75,7 @@ impl Engine {
         let credit = whole.credit(group.floor_share_bps, self.grid_charge_scale());
         let (price, fx) = at_mark(market, state, &position);
         let pnl =
-            state.spec.quote_currency.to_usd(position.unrealised(price, self.protocol_version), fx, Rounding::Down);
+            state.spec.quote_currency().to_usd(position.unrealised(price, self.protocol_version), fx, Rounding::Down);
         Some(PortfolioMove {
             engine: self,
             group,
@@ -92,7 +92,7 @@ impl Engine {
     fn valued_at(&self, market: MarketId, pos: &Position, price: Fixed) -> Valued {
         let state = &self.markets[&market];
         let notional = pos.qty.abs().mul_rounded(price, self.charge_rounding());
-        let notional = state.spec.quote_currency.to_usd(notional, state.fx_mark, Rounding::Up);
+        let notional = state.spec.quote_currency().to_usd(notional, state.fx_mark, Rounding::Up);
         Valued { market, qty: pos.qty, price, notional, band: self.band_charge(state, notional, Basis::Market) }
     }
 }
@@ -104,7 +104,7 @@ impl PortfolioMove<'_> {
         let own = engine.valued_at(self.member.market, &self.position, price);
         let state = &engine.markets[&self.member.market];
         let pnl = self.position.unrealised(price, engine.protocol_version);
-        let pnl = state.spec.quote_currency.to_usd(pnl, state.fx_mark, Rounding::Down);
+        let pnl = state.spec.quote_currency().to_usd(pnl, state.fx_mark, Rounding::Down);
         let mut exposure = self.others.clone();
         exposure.add(engine.leg(self.member, &own));
         let credit = exposure.credit(self.group.floor_share_bps, engine.grid_charge_scale());

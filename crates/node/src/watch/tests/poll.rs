@@ -85,9 +85,8 @@ pub(super) fn config(dir: &std::path::Path) -> WatchConfig {
     // vault is the test sequencer's domain's, whose checkpoints the copy holds.
     let text = text.replace("https://127.0.0.1:8080", "https://127.0.0.1:9");
     let text = text.replace("0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512", &format!("{}", DOMAIN.vault));
-    std::fs::create_dir_all(dir).unwrap();
     let path = dir.join("watch.toml");
-    std::fs::write(&path, text).unwrap();
+    std::fs::create_dir_all(dir).and_then(|()| std::fs::write(&path, text)).unwrap();
     WatchConfig::load(&path, true).unwrap()
 }
 
@@ -128,6 +127,7 @@ pub(super) fn watcher<'a, C: WatchChain>(
         chain,
         prover: None,
         availability: None,
+        disputes: None,
         observed: None,
         inputs: None,
         quotes: Default::default(),

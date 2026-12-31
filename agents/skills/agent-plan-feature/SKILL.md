@@ -83,6 +83,8 @@ review, and the open decision can still reshape them. GitHub shows readiness wit
 
 - **One issue per feature.** Its description holds, each item citing its source (spec link and §,
   or decision issue):
+  - **The problem,** in the first paragraph: what goes wrong without the feature, for whom, and how
+    badly. Each term a newcomer would not know is defined there or linked.
   - **Readiness:** the `ready-to-build` or `pending-design` label, with each open decision issue
     linked as a blocker.
   - **Acceptance criteria.** A criterion with no source is an assumption and says so.
@@ -135,4 +137,5 @@ review, and the open decision can still reshape them. GitHub shows readiness wit
   approval.
 - Never mark a feature Ready so work can start sooner.
 - Re-plan when a decision lands that changes a Ready feature; say which features it moved.
-- Writing follows [writing-style](../../rules/writing-style.md).
+- Issue titles, bodies and comments follow [writing-style](../../rules/writing-style.md) and
+  [plain-writing](../../rules/plain-writing.md). A decision names who made it, when, and why.

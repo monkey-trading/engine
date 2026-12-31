@@ -1,14 +1,15 @@
 <!-- prose-check -->
 # guest
 
-The replay dispute's step as an SP1 program, built from each release's own source, and the tool that
-runs it on the CPU.
+The replay dispute's step as an SP1 program, built from each release's own source, the tool that
+runs and proves it, and the image that a watcher proves it with. A watcher is anyone who replays the
+trading server's public log and checks the checkpoints that the server posts on chain.
 
 A dispute over a checkpoint narrows a disagreement down to one micro-step of one command. A
 micro-step is one bounded unit of a command's work, such as one account or one position. The trading
 server's engine runs each command as a sequence of these units. The dispute's final step is a
 zero-knowledge proof that one unit takes the agreed state to the claimed one. The proof is made by
-SP1 6.10, a zero-knowledge virtual machine, on CPUs.
+SP1 6.10, a zero-knowledge virtual machine, on CPUs or on NVIDIA GPUs.
 
 The program, `engine-guest`, reads the unit's input and runs the unit with `engine-core`, the same
 code the trading server runs. It then commits a statement, which names the vault, the dispute game,
@@ -54,7 +55,7 @@ The host tool, `engine-guest`, prints the program hash and runs the guest:
 | --- | --- |
 | `engine-guest program <elf>` | Prints the program hash that a release records for the guest. |
 | `engine-guest execute <elf> <input>...` | Runs the guest on each input without proving, and prints its cycles and statement. |
-| `engine-guest prove <elf> <input> <proof>` | Proves the unit with a compressed proof, verifies it and saves it. |
+| `engine-guest prove <elf> <input> <proof> --program <hash>` | Proves the unit with a compressed proof, verifies it and saves it with its statement. |
 | `engine-guest verify <elf> <proof> --program <hash>` | Verifies a proof under the guest that a release records. |
 
 The program hash is SP1's hash of the guest's verifying key, in the form that SP1's verifiers take a
@@ -62,6 +63,14 @@ program's key. `execute` checks that each input's statement matches the one save
 `<input>.statement`, where there is one. `verify` takes `--release` to check that the statement
 names the release that the checkpoint names, and `--statement` to check that it matches a statement
 computed natively.
+
+The operator registry's `ReleasePrograms` contract records the program hash of each release's
+guest. `prove` accepts that hash as `--program`, for the release that the input specifies. Before
+any prover starts, `prove` rejects a guest whose program hash differs. With `--release`, it also
+rejects an input that specifies a release other than the checkpoint's.
+
+`prove` proves on SP1's CPU prover, or with `--gpu` on SP1's GPU prover. It writes the statement's
+bytes beside the proof, as `<proof>.statement`.
 
 The trading server's `engine guest-inputs` command writes the inputs from a published log:
 
@@ -79,18 +88,57 @@ that `--out` names, beside the statement that its proof must make.
 prover reads its worker settings from the environment, in variables that start with `SP1_WORKER_`.
 Proving on a smaller machine fails partway through, so run `execute` there instead.
 
+### The prover image
+
+The prover image holds four parts: the release's guest program, the `engine-guest` host tool,
+SP1's GPU prover and the CUDA runtime that the GPU prover loads. Its entry point is
+`engine-guest prove` on the guest program, so a watcher can prove a step on the CPU with Docker
+alone. The GPU prover also needs NVIDIA's driver and its Container Toolkit.
+
+Each release publishes the image as an OCI archive, and the release manifest records the image's
+digest. [Proving a replay dispute's step](../docs/proving.md) shows how to check the image and run
+it.
+
+`scripts/build-prover-image.sh` builds the image from a commit and the guest's ELF, for Linux on
+x86_64. It needs Docker with buildx, and it writes `engine-prover.tar` and the image's digest,
+`engine-prover.digest`:
+
+```shell
+scripts/build-prover-image.sh out/guest/engine-guest out/prover
+```
+
+The same commit and guest build to the same digest on any machine. The script builds in a BuildKit
+builder of its own, at a pinned version, and removes the builder when it exits.
+
+`scripts/check-prover-image.sh` runs a built image on step inputs, and CI's guest job runs it. It
+checks the guest's program hash, runs each input in SP1's executor to its native statement, and
+checks both rejections before proving.
+
+With `PROVER_IMAGE_PROVE=<input>`, the script also proves that input in the image and verifies the
+proof. One such proof ran on the CPU of the SEV-SNP test host. It covered a 12.2 million-cycle step
+from the budget tests below, and it peaked at 37.4 GiB of memory. That is the container's peak, as
+its cgroup reports it in `memory.peak`. The 28 GiB above is the summed resident memory of the
+prover's processes, as the zkVM study measured it on larger steps.
+
+Without `PROVER_IMAGE_PROVE`, the check proves nothing and needs a few GiB:
+
+```shell
+scripts/check-prover-image.sh out/guest out/guest-inputs
+```
+
 ## Layout
 
 | Path | What it holds |
 | --- | --- |
 | `program/` | The SP1 program, a thin entry point over `engine_core::guest`, with SP1's patches of `sha3` that run keccak-256 on SP1's precompile. |
 | `host/` | The `engine-guest` tool, over SP1's SDK. |
+| `image/` | The prover image's Dockerfile. |
 | `deny.toml` | The supply-chain policy that `cargo deny` checks both workspaces against. It is the workspace's own, with the changes that SP1's code needs, each with its reason. |
 
-Each is a workspace of its own, with its own lockfile, so the trading server's build never takes
-SP1's SDK. The program's lockfile takes every dependency of `engine-core` at the version the
-workspace's lockfile names, apart from SP1's patches. `scripts/check-guest-deps.sh` holds it to
-that.
+The program and the host are each a workspace of its own, with its own lockfile, so the trading
+server's build never takes SP1's SDK. The program's lockfile takes every dependency of
+`engine-core` at the version the workspace's lockfile names, apart from SP1's patches.
+`scripts/check-guest-deps.sh` holds it to that.
 
 ## Testing
 
@@ -127,13 +175,14 @@ scripts/guest-budget.sh out/budget
 
 The script is for the SEV-SNP host, which has 24 cores and about 93 GiB of memory. It builds the
 guest and the host tool. It then runs engine-core's ignored `guest_budget` tests in release, which
-write four groups of inputs under `out/budget/inputs`:
+write five groups of inputs under `out/budget/inputs`:
 
 | Group | What its inputs measure |
 | --- | --- |
-| `fixed/` | The part of a step that every unit pays. A witness always carries each market's entries and the rest of the state, so this input is the first unit of a `Tick` on a state with 256 markets. Each market has every size cap filled, a pending listing notice and quotes from 16 sources. The engine also lists as many binary strikes as it allows. |
+| `fixed/` | The part of a step that every unit pays. A witness always carries each market's entries and the rest of the state, so this input is the first unit of a `Tick` on a state with 256 markets. Each market has every size cap filled, a pending listing notice and quotes from 16 sources. The engine also lists as many binary strikes as it allows. The largest parts of the rest of the state have entries of their own, which a witness gives only to a unit that reads them. Each of those parts is filled to its caps. |
+| `scales/` | The same unit with those large parts holding a quarter, a half, all and twice the entries their caps allow. Each entry's own lists stay at their caps. Each input is also written under protocol version `V122`, in which the rest of the state holds those parts. The script runs these inputs for their cycles and proves none of them. |
 | `families/` | The same state with two families, each an owner and ten sub-accounts. Every account holds a position in every market and binary bets on every strike. A top-tier account has 250 slots for working orders and take-profit and stop-loss levels together. Each account takes levels on up to half of them and fills the rest with working orders. The unit's two lists name one family each. The guest does not bound the length of a list that a side posts. The dispute game's bound on it sets the largest pair of lists, and the budget needs measuring again at that bound. |
-| `active/<case>/` | The units that do more work as an account holds more, on that same state, for an account of the first family. It holds a position in every open market, long in the even ones and BTC-USD and short in the odd ones, so that each of the 30 offset groups, which together name the 239 equity markets the state lists beside AAPL, holds both sides. The cases are an order, which runs the account's risk check, a price that takes the account below its close-out level, and the daily rollover. Each case writes the first unit of each kind and the unit of each kind that reads the most entries. |
+| `active/<case>/` | The units that do more work as an account holds more, on that state before its large parts are filled, for an account of the first family. It holds a position in every open market, long in the even ones and BTC-USD and short in the odd ones, so that each of the 30 offset groups, which together name the 239 equity markets the state lists beside AAPL, holds both sides. The cases are an order, which runs the account's risk check, a price that takes the account below its close-out level, and the daily rollover. Each case writes the first unit of each kind and the unit of each kind that reads the most entries. |
 | `kinds/<case>/` | The first unit of each kind of work, and the unit of each kind that reads the most entries. The cases are an order, a crash that closes out accounts, the end of an emission period, the end of a staking epoch and a daily rollover. These run on the launch book, which holds 100,000 accounts on 34 markets. |
 
 The offset groups are named in the parameters before the protocol activates, so that they are the launch grid. The tests print the number of strikes and the accounts that the state reached. A cap that the state

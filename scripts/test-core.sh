@@ -7,32 +7,37 @@ set -euo pipefail
 # The patterns below are matched against names, never expanded against files.
 set -f
 root="$(cd "$(dirname "$0")/.." && pwd)"
-groups="state trading custody"
+groups="state replay trading custody"
 
 # The shell patterns naming each group's test binaries.
 patterns() {
   case "$1" in
-    # The state tree, the replay, the command machinery and the latency benchmarks. This group also runs the library's
-    # unit and doc tests and the examples.
+    # The state tree, the command machinery and the latency benchmarks. This group also runs the library's unit and doc
+    # tests and the examples. Two of its longer test binaries, `witness` and `guest`, run in `trading` and `custody`
+    # to balance the groups' times.
     state)
-      echo "reference_logs root_* state_root invariants protocol micro_steps resumable_walks resumable_custody
-        activation_steps witness guest guest_budget step_statement_vector read_classes batch_equivalence batch_max_input
+      echo "root_* state_root invariants protocol micro_steps resumable_walks resumable_custody
+        activation_steps guest_budget step_statement_vector read_classes batch_equivalence batch_max_input
         size_caps input_records input_counters carried_genesis mass_event_due *_benchmark launch_book* bench_rerun
         trace_horizon" ;;
+    # The replay of every committed reference log to its roots and events. It has a group of its own because it takes
+    # about as long as all the other state tests together, and each protocol version adds a log to it.
+    replay)
+      echo "reference_logs" ;;
     # Orders, pricing, spreads, margin and close-outs, positions and their levels, and the markets they trade in.
     trading)
       echo "batch_orders binaries binary_maths close_spread_* earned_leverage fill_* financing_aggregate futures*
         guaranteed_stops holding_fee* hot_indexes knock_out* levels listed_sources margin margin_discount market_cap
         multi_orders oco_orders option_knock_outs options portfolio_closeouts portfolio_grid portfolio_margin
         portfolio_new_risk pre_open pricing quote* resting* risk rounding sessions settlement* split_markout_legs
-        tier_* toxicity* trailing_stops volume_tier* weekend_margin*" ;;
+        tier_* toxicity* trailing_stops volume_tier* weekend_margin* witness" ;;
     # Accounts and their access, custody, staking and emissions, the operator and governance, benchmark rates and
     # corporate actions, and the house's loss, stress and solvency.
     custody)
       echo "access auth eip712* session_keys* screening_decisions sub_accounts custody_indexes deposit_* withdrawal_* exit
         staking* emissions* operator* rogue_operator election_order daily_turns short_turns parameter_votes *notice*
         benchmark* bounty_awards senior_notes rollover_bounds price_rule_bounds corporate_* house_loss* stress*
-        solvency" ;;
+        solvency guest" ;;
     *) echo "unknown group '$1': one of $groups" >&2; exit 2 ;;
   esac
 }

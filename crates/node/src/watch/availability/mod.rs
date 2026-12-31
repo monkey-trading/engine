@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use alloy::primitives::{Address, B256, keccak256};
+use alloy::primitives::{Address, B256, U256, keccak256};
 use alloy::sol;
 use alloy::sol_types::{SolCall, SolValue};
 use anyhow::Context;
@@ -92,7 +92,7 @@ pub struct AvailabilityWatch {
 #[serde(deny_unknown_fields)]
 pub struct ChallengerSection {
     /// A file holding the account's secp256k1 private key in hex, read once at the start and never logged: an account
-    /// apart from `[prove]`'s, which the start refuses to share.
+    /// apart from `[prove]`'s and `[dispute]`'s, which the start refuses to share (`apart`).
     pub key_file: PathBuf,
 }
 
@@ -166,8 +166,9 @@ pub(crate) struct Watch {
     challenged: BTreeMap<u64, B256>,
     /// The seqs `watch_published_mismatch` paged.
     mismatched: BTreeMap<u64, u64>,
-    /// The subjects `watch_challenge_refused` paged.
-    refused: BTreeSet<B256>,
+    /// The subjects that `watch_challenge_refused` paged, each with the bond that the rejected challenge specified as its
+    /// maximum. A rejection at another bond pages again, so a challenger that cannot pay a raised bond is paged.
+    refused: BTreeSet<(B256, U256)>,
     /// The kept ranges not yet compared with the copy.
     unchecked: Vec<crate::availability::published::Published>,
     /// The ranges kept before the start, which bind the copy only once the vault is read to hold their postings, and
@@ -363,7 +364,7 @@ impl<C: crate::watch::chain::WatchChain + AvailabilityChain> crate::watch::Watch
             })
             .collect();
         let copy = self.following.follower().map(|follower| CopyView::of(follower));
-        watch.step(&self.chain, observed, &postings, copy.as_ref()).await;
+        watch.step(&self.chain, (observed.0, observed.1), &postings, copy.as_ref()).await;
         if let Some(missing) = fillable(watch, &postings) {
             self.following.fill(&watch.ranges, &missing);
         }

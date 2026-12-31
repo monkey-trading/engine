@@ -75,9 +75,10 @@ pub(crate) trait AvailabilityChain: Sync {
     ///   an error naming the refusals and the providers that did not answer
     fn send(&self, raw: &Bytes) -> impl Future<Output = anyhow::Result<()>> + Send;
 
-    /// Whether transaction `hash` took effect, from the receipt a strict majority of the providers show alike; none
-    /// while no majority does. A hint alone: the caller confirms the effect through voted views.
+    /// Whether transaction `hash` took effect, and the block it landed in, from the receipt a strict majority of the
+    /// providers show alike; none while no majority does. A hint alone: the caller confirms the effect through voted
+    /// views.
     /// Error cases:
     /// - no provider answers
-    fn landed(&self, hash: B256) -> impl Future<Output = anyhow::Result<Option<bool>>> + Send;
+    fn landed(&self, hash: B256) -> impl Future<Output = anyhow::Result<Option<(bool, u64)>>> + Send;
 }

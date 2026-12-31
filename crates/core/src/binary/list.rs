@@ -84,7 +84,7 @@ impl Engine {
             let Some(spot) = self.binary_spot(terms.market) else { continue };
             let plain = self.markets.get(&terms.market).is_some_and(|market| {
                 market.spec.is_plain()
-                    && market.spec.quote_currency.is_usd()
+                    && market.spec.quote_currency().is_usd()
                     && !matches!(market.spec.asset_class, AssetClass::Equity | AssetClass::Index)
             });
             if !plain {
@@ -149,7 +149,7 @@ impl Engine {
         events: &mut Events,
     ) {
         let base = self.markets[&underlying].spec.clone();
-        let listed = self.markets.values().filter(|market| market.spec.binary.is_some()).count();
+        let listed = self.markets.values().filter(|market| market.spec.binary_underlying().is_some()).count();
         let tag = match kind {
             ExpiryKind::Daily => 'D',
             ExpiryKind::Weekly => 'W',

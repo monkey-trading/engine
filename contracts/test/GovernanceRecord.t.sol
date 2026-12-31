@@ -13,6 +13,7 @@ import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 import {checkpointTerms} from "./helpers/CheckpointSigning.sol";
 import {Vaults} from "./helpers/Vaults.sol";
+import {BOND_BURN_BPS} from "./helpers/BondBurnTerms.sol";
 
 /// The record a schedule creates of the vote and fault proof contracts its nodes mirror: created over the
 /// schedule and its vault, filled once and only by the registry's timelock, and only with a vote contract
@@ -30,7 +31,7 @@ contract GovernanceRecordTest is ScheduleTest {
     function setUp() public {
         _deploySchedule();
         votes = new ParameterVote(schedule, NORMAL, FAST);
-        faults = new FaultProof(vault);
+        faults = new FaultProof(vault, BOND_BURN_BPS);
         record = schedule.governanceRecord();
     }
 
@@ -54,7 +55,7 @@ contract GovernanceRecordTest is ScheduleTest {
 
         // Neither other contracts that pass the checks nor the same ones are recorded again.
         ParameterVote laterVote = new ParameterVote(schedule, NORMAL, FAST);
-        FaultProof laterFaults = new FaultProof(vault);
+        FaultProof laterFaults = new FaultProof(vault, BOND_BURN_BPS);
         vm.expectRevert(GovernanceRecord.GovernanceContractsRecorded.selector);
         vm.prank(address(governance));
         record.setGovernanceContracts(laterVote, laterFaults);
@@ -98,7 +99,7 @@ contract GovernanceRecordTest is ScheduleTest {
             checkpointTerms(),
             new address[](0)
         );
-        FaultProof elsewhere = new FaultProof(other);
+        FaultProof elsewhere = new FaultProof(other, BOND_BURN_BPS);
         vm.expectRevert(GovernanceRecord.InvalidGovernanceContracts.selector);
         vm.prank(address(governance));
         record.setGovernanceContracts(votes, elsewhere);
@@ -137,7 +138,7 @@ contract GovernanceRecordInputsTest is LivenessTest {
         _beat();
         record = schedule.governanceRecord();
         votes = new ParameterVote(schedule, 10 days, 1 hours);
-        faults = new FaultProof(vault);
+        faults = new FaultProof(vault, BOND_BURN_BPS);
     }
 
     function test_AVoteThatHasPassedAProposalIsRefused() public {
@@ -162,7 +163,7 @@ contract GovernanceRecordInputsTest is LivenessTest {
         );
         assertEq(faults.inputCount(), 1);
         _expectRefused(votes, faults);
-        _record(votes, new FaultProof(vault));
+        _record(votes, new FaultProof(vault, BOND_BURN_BPS));
     }
 
     /// A proposal that has not passed and a vote cast count nothing, so the contracts are recorded.

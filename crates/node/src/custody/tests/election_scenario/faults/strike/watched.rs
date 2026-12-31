@@ -7,11 +7,12 @@
 //! 2. keeps the head `LogHeads` holds in its signed form;
 //! 3. when a thief holding epoch 2's key posts a checkpoint at that seq over another history, commits to the proof of
 //!    the checkpoint against the head in the next block and strikes from the block after, pages
-//!    `watch_proof_submitted` with the strike's transaction, and the vault strikes epoch 2 and pauses, its reward the
-//!    member's whole self-bond, held for the watcher's recipient;
+//!    `watch_proof_submitted` with the strike's transaction, and the vault strikes epoch 2 and pauses. The strike
+//!    slashes the member's whole self-bond, burns half of it and holds the rest for the watcher's recipient;
 //! 4. a second watcher that copies the submitted proof, committing to it for its own recipient once it has seen it, is
 //!    paid nothing;
-//! 5. once the challenge window has passed, the watcher settles the reward and its recipient holds the bond.
+//! 5. once the challenge window has passed, the watcher settles the reward and its recipient holds the half of the
+//!    bond that was not burned.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -33,7 +34,7 @@ use super::super::{postV2Call, signerEpochCall, turnOfCall};
 use super::artefacts::{self, EquivocationProven, balanceOfCall, commitmentOfCall, epochStruckCall, lockedBondCall};
 use super::artefacts::{PROMOTION_GASCall, strike_call, strikePausedCall};
 use super::artefacts::{checkpointEpochAtCall, commitCall, forge, latestRootCall, latestSeqCall, sealed_at};
-use super::{WINDOW_SECS, promote_untaken, replay_copy, stage};
+use super::{WINDOW_SECS, promote_untaken, replay_copy, reward_of, stage};
 use crate::custody::WatchReader;
 use crate::liveness::Released;
 use crate::log::{CheckpointDomain, ReplayWorkers};
@@ -131,15 +132,15 @@ async fn dev_scenario_a_watcher_proves_an_equivocating_signer_and_is_paid() {
     assert_eq!(struck, committed + 1, "the strike goes from the block after the commitment's");
     let proven = event::<EquivocationProven>(&strike);
     assert!(proven.hybrid && proven.member == member, "the checkpoint and the head name the member");
-    assert_eq!((proven.recipient, proven.taken), (recipient, bond), "the member's whole self-bond is the reward");
+    assert_eq!((proven.recipient, proven.taken), (recipient, bond), "the strike slashed the member's whole self-bond");
     assert!(chain.view(store, epochStruckCall { epoch: 2 }).await, "epoch 2 is struck");
     assert!(chain.view(store, strikePausedCall {}).await, "payments pause");
     assert!(chain.view(chain.vault, latestSeqCall {}).await < seq, "the forged checkpoint is refused");
     let commit_gas = gas_from(&chain, account, committed).await;
     println!(
         "PASS: posted in block {posted}, the forged checkpoint was committed against in block {committed} and struck in \
-         block {struck}, within two blocks: epoch 2 struck and paused, {} MONKEY held for the watcher's recipient; the \
-         commitment took {commit_gas} gas and the strike {}",
+         block {struck}, within two blocks: epoch 2 struck and paused, half of the {} MONKEY self-bond burned and the \
+         rest held for the watcher's recipient; the commitment took {commit_gas} gas and the strike {}",
         stage::BOND,
         strike.gas_used
     );
@@ -170,7 +171,7 @@ async fn dev_scenario_a_watcher_proves_an_equivocating_signer_and_is_paid() {
         }
     })
     .await;
-    assert_eq!(chain.view(chain.monkey, balanceOfCall { account: recipient }).await, bond);
+    assert_eq!(chain.view(chain.monkey, balanceOfCall { account: recipient }).await, reward_of(bond));
     assert!(chain.view(chain.monkey, balanceOfCall { account: copier_to }).await.is_zero());
     if logs.critical("watch_proof_failed") > 0 {
         panic!("no proof failed: {}", logs.text());
@@ -181,8 +182,9 @@ async fn dev_scenario_a_watcher_proves_an_equivocating_signer_and_is_paid() {
         settle_gas = settle_gas.max(gas_from(&chain, account, block).await);
     }
     println!(
-        "PASS: past the challenge window the watcher settled the reward: its recipient holds {} MONKEY; the settlement \
-         took {settle_gas} gas",
+        "PASS: past the challenge window the watcher settled the reward: its recipient holds {} of the {} MONKEY \
+         self-bond; the settlement took {settle_gas} gas",
+        reward_of(monkey(stage::BOND)) / monkey(1),
         stage::BOND
     );
 }

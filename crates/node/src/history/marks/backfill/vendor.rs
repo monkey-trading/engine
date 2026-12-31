@@ -14,7 +14,13 @@ use tokio::time::Instant;
 use crate::config::{ApiKey, BackfillSection, VendorBackfill, Venue};
 use crate::history::marks::backfill::Candles;
 
-/// How long one request waits.
+/// How long one request may take, 30 seconds, or 1 second in tests. The time includes setting up the connection and
+/// reading the whole body. A page holds up to 50,000 bars from Massive or 10,000 from Alpaca. A bar of eight numbers
+/// is roughly 100 bytes, so a full page from Massive is an estimated 5 MB. The wait is three times the candles
+/// request's. No measurement sets this value, since no vendor page has been timed. A shorter wait could fail a large
+/// page that is slow but still arriving. A longer wait would hold the backfill, which fetches one market at a time,
+/// on a stalled request for longer. A request that times out fails the market's backfill, which is tried again five
+/// minutes later.
 const REQUEST_TIMEOUT: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(30) };
 /// The most bytes one page may carry: 50,000 bars of eight numbers stay well under it.
 const MAX_RESPONSE_BYTES: u64 = if cfg!(test) { 1 << 20 } else { 16 << 20 };

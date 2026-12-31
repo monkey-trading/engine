@@ -19,7 +19,7 @@ use engine_core::operator_faults::Penalty;
 use engine_core::types::Millis;
 use k256::ecdsa::SigningKey;
 
-use super::chain::{Chain, Parameters, setParametersCall};
+use super::chain::{BOND_BURN_BPS, Chain, Parameters, setParametersCall};
 use super::node::{Node, custody_section};
 use super::{completed_through, dev_parameters};
 use crate::checkpoints::scenario::deploy;
@@ -107,8 +107,8 @@ async fn dev_scenario_the_rotation_contracts_deploy_at_the_launch_values_and_the
     let schedule = deploy(&chain.provider, from, "OperatorSchedule.sol/OperatorSchedule.json", &args).await;
     let vote_args = (schedule, normal, fast).abi_encode_params();
     let vote = deploy(&chain.provider, from, "ParameterVote.sol/ParameterVote.json", &vote_args).await;
-    let fault_proof =
-        deploy(&chain.provider, from, "FaultProof.sol/FaultProof.json", &(chain.vault,).abi_encode_params()).await;
+    let fault_args = (chain.vault, BOND_BURN_BPS).abi_encode_params();
+    let fault_proof = deploy(&chain.provider, from, "FaultProof.sol/FaultProof.json", &fault_args).await;
     (chain.schedule, chain.vote, chain.fault_proof) =
         (Some(schedule), Some((vote, TTL_MS)), Some((fault_proof, PENALTY)));
 

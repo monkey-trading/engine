@@ -18,6 +18,7 @@ use crate::event::{CancelReason, Event, Events, Reject};
 use crate::execution::{OrderFill, OrderTrigger, PriceGuard};
 use crate::levels::{FillCause, LevelFire};
 use crate::machine::work::{Outcome, Step, Task};
+use crate::pre_open::place::RestPlace;
 use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, MarketId, OrderId};
 
@@ -56,6 +57,9 @@ pub(crate) struct Reopening {
     /// What the task it called is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) awaiting: Option<Awaiting>,
+    /// What the reopening stores of its order list between units (`RestPlace`), which its encoding leaves out.
+    #[serde(skip)]
+    pub(super) place: RestPlace,
 }
 
 /// Where a reopening is.
@@ -122,15 +126,8 @@ impl Reopening {
             rest_level: 0,
             round: None,
             awaiting: None,
+            place: RestPlace::counted(),
         })
-    }
-
-    /// The orders the reopening fills that are not reduce-only, in order id order.
-    fn rest(&self) -> impl Iterator<Item = (OrderId, AccountId)> + '_ {
-        self.orders
-            .iter()
-            .filter(|(_, _, reduce_only)| !reduce_only)
-            .map(|(order_id, account, _)| (*order_id, *account))
     }
 }
 
@@ -173,6 +170,7 @@ impl Engine {
         stepping: bool,
     ) -> Step {
         let market = task.market;
+        task.count_unreduced();
         if let Some(awaiting) = task.awaiting.take() {
             return self.reopening_resumed(task, awaiting, outcome, events);
         }
@@ -182,7 +180,7 @@ impl Engine {
             events.push(Event::MarketReopened { market, index: mid });
             task.mid = Some(mid);
             if !stepping {
-                task.orders = self.reopening_orders(market, mid, None, false);
+                task.set_orders(self.reopening_orders(market, mid));
                 self.close_first(task);
             }
             return Step::Yield;
@@ -190,15 +188,20 @@ impl Engine {
         match task.stage {
             ReopenStage::Orders => {
                 let after = task.orders.last().map(|(order_id, _, _)| *order_id);
-                match self.reopening_orders(market, mid, after, true).into_iter().next() {
-                    Some(order) => task.orders.push(order),
-                    None => self.close_first(task),
+                match self.next_reopening_order(market, mid, after) {
+                    Some(order) => task.push_order(order),
+                    None => {
+                        if let Some(indexes) = self.hot_indexes.as_mut() {
+                            indexes.end_walk();
+                        }
+                        self.close_first(task);
+                    }
                 }
                 Step::Yield
             }
             ReopenStage::Closes { then_rest } => self.step_closes(task, mid, then_rest, events, stepping),
             ReopenStage::Rest => {
-                let Some((order_id, account)) = task.rest().nth(task.rest_at) else {
+                let Some((order_id, account)) = task.next_rest() else {
                     task.stage = ReopenStage::Closes { then_rest: false };
                     return Step::Yield;
                 };
@@ -345,16 +348,9 @@ impl Engine {
         self.markets[&market].stress.level != level
     }
 
-    /// The orders a reopening of `market` at index `mid` fills, in order id order, each with whether it is
-    /// reduce-only: every waiting market order, and every limit and stop `mid` reaches; from the first after
-    /// `after`, and with `one` only that one.
-    fn reopening_orders(
-        &mut self,
-        market: MarketId,
-        mid: Fixed,
-        after: Option<OrderId>,
-        one: bool,
-    ) -> Vec<(OrderId, AccountId, bool)> {
+    /// Returns the orders that a reopening of `market` at index `mid` fills, in order id order, each with whether it
+    /// is reduce-only. The orders are every waiting market order and every limit and stop order that `mid` reaches.
+    fn reopening_orders(&mut self, market: MarketId, mid: Fixed) -> Vec<(OrderId, AccountId, bool)> {
         self.ensure_hot_indexes();
         self.key_triggers(market);
         let indexes = self.hot_indexes.as_ref().expect("built above");
@@ -362,11 +358,32 @@ impl Engine {
         orders.extend(indexes.waiting(market));
         orders.sort_unstable();
         orders.dedup();
-        let later = orders.into_iter().filter(|(order_id, _)| after.is_none_or(|after| *order_id > after));
-        let reduce_only = |(order_id, account): (OrderId, AccountId)| {
-            (order_id, account, self.accounts[&account].orders[&order_id].reduce_only)
-        };
-        if one { later.take(1).map(reduce_only).collect() } else { later.map(reduce_only).collect() }
+        orders.into_iter().map(|(order_id, account)| self.reopening_order(order_id, account)).collect()
+    }
+
+    /// Returns the first order with an id after `after` that `reopening_orders` gives, or the first order when `after`
+    /// is `None`. A micro-step calls it to take the orders one a unit. The first search builds the trigger index's
+    /// copy of the triggered orders. While the engine stores its derived indexes between units, each later search takes
+    /// time logarithmic in the number of orders that the reopening fills.
+    fn next_reopening_order(
+        &mut self,
+        market: MarketId,
+        mid: Fixed,
+        after: Option<OrderId>,
+    ) -> Option<(OrderId, AccountId, bool)> {
+        self.ensure_hot_indexes();
+        self.key_triggers(market);
+        let indexes = self.hot_indexes.as_mut().expect("built above");
+        let triggered = indexes.next_triggered(market, mid, after);
+        let (order_id, account) = triggered.into_iter().chain(indexes.next_waiting(market, after)).min()?;
+        Some(self.reopening_order(order_id, account))
+    }
+
+    /// Returns the order id `order_id` and the account `account`, with whether that order is reduce-only. Panics when
+    /// `account` does not exist or has no order `order_id`. That cannot happen while every order in the trigger index
+    /// rests in its account.
+    fn reopening_order(&self, order_id: OrderId, account: AccountId) -> (OrderId, AccountId, bool) {
+        (order_id, account, self.accounts[&account].orders[&order_id].reduce_only)
     }
 
     /// The fill of `account`'s order `order_id` at the reopening, if an earlier fill has left it, with what the

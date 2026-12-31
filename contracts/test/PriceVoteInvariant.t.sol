@@ -63,8 +63,9 @@ contract PriceVoteHandler is Test {
         nextSeq += 10;
         postNextCheckpoint(vault, seq, keccak256(abi.encode("root", seq)), signerKey);
         PriceVote.Quote memory quote = PriceVote.Quote(seq, market, "coinbase", "1.5", uint64(block.timestamp), "");
+        (uint256 rules, uint256 bond) = (priceVote.rulesVersion(), priceVote.escrow().bondOf(BondEscrow.Kind.Price));
         vm.prank(challenger);
-        ids.push(priceVote.challenge(seq, quote));
+        ids.push(priceVote.challenge(seq, quote, rules, bond));
     }
 
     /// @dev Commits a voter, or with `voterSeed % 5 == 4` each voter, to the answers `answers` packs a byte each.

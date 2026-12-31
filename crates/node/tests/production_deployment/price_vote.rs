@@ -5,7 +5,7 @@ use std::fs;
 
 use serde::Deserialize;
 
-use super::{DAY, MOVE, RUNBOOK, inputs};
+use super::{DAY, MOVE, RUNBOOK, command, inputs};
 
 /// The contract's own limits (`contracts/src/PriceVote.sol`): each window from a minute to 7 days, a slash from the
 /// unrevealed commitments' 1% to half, and a rule set's window at most an hour.
@@ -60,10 +60,11 @@ fn the_price_vote_accepts_its_values() {
 
 #[test]
 fn the_runbooks_price_vote_deployment_carries_the_inputs() {
-    let vote = inputs().price_vote;
+    let inputs = inputs();
+    let (vote, burn) = (inputs.price_vote, inputs.bond_burn.bps());
     let tolerances = vote.tolerance_bps.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
     let args = format!(
-        "--constructor-args $VAULT $BOND_ESCROW \"({},{},{},{})\" \"({},{},{})\" \"({},[{tolerances}])\"",
+        "--constructor-args $VAULT $BOND_ESCROW \"({},{},{},{})\" \"({},{},{})\" \"({},[{tolerances}])\" {burn}",
         vote.commit,
         vote.reveal,
         vote.quorum_bps,
@@ -74,11 +75,8 @@ fn the_runbooks_price_vote_deployment_carries_the_inputs() {
         vote.window
     );
     let runbook = fs::read_to_string(RUNBOOK).unwrap();
-    let line = runbook
-        .lines()
-        .find(|line| line.contains("PriceVote.sol:PriceVote"))
-        .expect("the runbook deploys the price vote");
-    assert!(line.trim().ends_with(&args), "the runbook's price vote deployment lacks `{args}`");
+    let line = command(&runbook, "PriceVote.sol:PriceVote");
+    assert!(line.ends_with(&args), "the runbook's price vote deployment lacks `{args}`");
     let moving = fs::read_to_string(MOVE).unwrap();
     assert!(
         moving.contains("(deploy-and-rollback.md#deploy-the-price-vote)"),

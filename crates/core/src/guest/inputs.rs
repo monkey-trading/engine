@@ -24,8 +24,8 @@ pub enum Selection {
     At(BTreeSet<(u64, u64)>),
     /// The first micro-step from `V116` on of each kind: a drain unit's, or its phase's.
     EachKind,
-    /// These, as `At` names them, where the step proves them: a custody change and an activation's walk are passed
-    /// over, as for a sample of a command's units.
+    /// These, as `At` names them, where the step proves them. The units a step rejects are passed over, as for a sample
+    /// of a command's units: an activation's walk, and a custody change in protocol versions up to `V118`.
     Sampled(BTreeSet<(u64, u64)>),
 }
 
@@ -130,8 +130,8 @@ impl Inputs {
                             }
                         }
                     }
-                    // Each kind's first unit is the first the step proves: a custody change and an activation's walk
-                    // wait for a later unit of their kind, and a sample passes them over.
+                    // Each kind's first unit is the first the step proves. A unit the step rejects waits for a later
+                    // unit of its kind, and a sample passes it over.
                     Err(WitnessError::Custody | WitnessError::Activation)
                         if !matches!(self.selection, Selection::At(_)) => {}
                     Err(e) => return Err(InputsError::Unproved { seq, unit, kind, reason: e.to_string() }),

@@ -11,6 +11,7 @@ import {TEST_PQ_KEY, acceptingPqVerifier} from "../mocks/MockPqVerifier.sol";
 import {GovernanceTest} from "./GovernanceTest.sol";
 import {
     CHALLENGE_WINDOW,
+    MAX_INTERVAL,
     STAMP_TOLERANCE,
     YOUNG_CAP_BPS,
     YOUNG_FOR,
@@ -20,6 +21,7 @@ import {
 import {RangeBuilder} from "./RangeBuilder.sol";
 import {TreeBuilder} from "./TreeBuilder.sol";
 import {Vaults} from "./Vaults.sol";
+import {BOND_BURN_BPS} from "./BondBurnTerms.sol";
 
 /// @notice A vault naming its holds, an availability contract over a bond escrow at the interim values and a second
 /// dispute contract the tests act as, and a log of tick commands whose prefixes and points the checkpoints commit.
@@ -72,13 +74,18 @@ abstract contract AvailabilityTest is GovernanceTest {
             CLAIM_WINDOW,
             STALE_AFTER,
             CheckpointStore.Terms(
-                STAMP_TOLERANCE, CHALLENGE_WINDOW, YOUNG_CAP_BPS, YOUNG_FOR, CheckpointHolds(predictedHolds)
+                STAMP_TOLERANCE,
+                CHALLENGE_WINDOW,
+                YOUNG_CAP_BPS,
+                YOUNG_FOR,
+                CheckpointHolds(predictedHolds),
+                MAX_INTERVAL
             ),
             disputes
         );
         holds = new CheckpointHolds(vault);
         escrow = new BondEscrow(usdc, address(vault), BOND, 25_000e6, 25_000e6, 2_000, 8, 30 days);
-        availability = new Availability(vault, escrow, DEADLINE, GAS_RATE);
+        availability = new Availability(vault, escrow, DEADLINE, GAS_RATE, BOND_BURN_BPS);
         require(address(availability) == predictedAvailability, "the availability contract is named");
         store = vault.checkpointStore();
         usdc.mint(address(vault), 1_000_000e6);
@@ -151,7 +158,7 @@ abstract contract AvailabilityTest is GovernanceTest {
             CLAIM_WINDOW,
             STALE_AFTER,
             CheckpointStore.Terms(
-                STAMP_TOLERANCE, CHALLENGE_WINDOW, YOUNG_CAP_BPS, YOUNG_FOR, CheckpointHolds(address(0))
+                STAMP_TOLERANCE, CHALLENGE_WINDOW, YOUNG_CAP_BPS, YOUNG_FOR, CheckpointHolds(address(0)), MAX_INTERVAL
             ),
             new address[](0)
         );
@@ -182,10 +189,17 @@ abstract contract AvailabilityTest is GovernanceTest {
         return availability.subjectOf(seq, record.epoch, record.postedAt, record.points, index);
     }
 
-    /// @dev Opens a challenge of checkpoint `seq`'s range `index` as the challenger.
+    /// @dev Opens a challenge of checkpoint `seq`'s range `index` as the challenger. The challenge's maximum bond is the
+    /// current availability bond, in the same way as a challenger that has just read the bond.
     function _challenge(uint64 seq, uint32 index) internal returns (uint256 id) {
+        uint256 bond = _bond();
         vm.prank(challenger);
-        id = availability.challenge(seq, index);
+        id = availability.challenge(seq, index, bond);
+    }
+
+    /// @dev Returns the current availability bond, which a challenger reads before it challenges.
+    function _bond() internal view returns (uint256) {
+        return escrow.bondOf(BondEscrow.Kind.Availability);
     }
 
     /// @dev The entries of checkpoint `seq`'s range `index`.

@@ -196,15 +196,17 @@ impl Watch {
                 .context("approving the bond")?;
             sent += 1;
         }
-        let call: Bytes = challengeCall { seq, index }.abi_encode().into();
+        // The challenge sets `maxBond` to the bond read at the agreed block. The contract rejects the challenge when the
+        // bond rises above that maximum before the transaction lands.
+        let call: Bytes = challengeCall { seq, index, maxBond: bond }.abi_encode().into();
         if chain.estimate(account.address, self.contract, call.clone()).await?.is_none() {
             let open = view(chain, at, self.contract, openChallengeCall { subject }).await?;
             let published = view(chain, at, self.contract, publishedCall { subject }).await?;
             if open != U256::ZERO || published {
                 info!(seq, index, "the range is open or published already");
-            } else if !self.refused.contains(&subject) {
+            } else if !self.refused.contains(&(subject, bond)) {
                 let balance = view(chain, at, usdc, balanceOfCall { account: account.address }).await?;
-                self.refused.insert(subject);
+                self.refused.insert((subject, bond));
                 warn!(
                     alert = "watch_challenge_refused",
                     seq,

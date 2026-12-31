@@ -266,6 +266,10 @@ pub struct Engine {
     /// until `InitInputCounters` records them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) input_counters: Option<crate::inputs::InputCounters>,
+    /// The progress of the activation of `V123`, which moves parts of the remaining state into leaves of their own
+    /// (`merkle::lodging`). It is `None` once every part has moved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) lodging: Option<crate::merkle::LodgingCursor>,
 
     /// The screening source and freshness bound, recorded once from `V24`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -294,9 +298,11 @@ pub struct Engine {
     #[serde(skip)]
     pub(crate) closeout_index: crate::closeout_index::CloseoutIndex,
     /// From `V81`, the accounts a fill but a close-out's touched in the command being applied, which the
-    /// command checks for close-out once its fills are done (`Engine::check_filled_accounts`).
+    /// command checks for close-out once its fills are done (`Engine::check_filled_accounts`), and those the check
+    /// under way walks. A command run unit by unit commits them in its continuation by their trees' roots
+    /// (`closeout::filled`), and a micro-step's witness gives the parts of the trees the unit reads.
     #[serde(skip)]
-    pub(crate) filled_accounts: BTreeSet<AccountId>,
+    pub(crate) filled_accounts: crate::closeout::Filled,
     /// The activation under way in the command being applied, whose steps the phase it applies in runs
     /// (`admin::activation`).
     #[serde(skip)]
@@ -341,4 +347,11 @@ pub struct Engine {
     /// The units the last command `apply` ran took, when it counted them (`Engine::trace_units`).
     #[serde(skip)]
     pub(crate) trace_units: Option<u64>,
+    /// The parts with leaves of their own that the tree held at the last root (`merkle::lodged`). A root removes the
+    /// leaf of each such part that the state no longer holds. With no tree, a root builds the tree afresh.
+    #[serde(skip)]
+    pub(crate) lodged_held: BTreeSet<crate::merkle::Lodging>,
+    /// Each part with a leaf of its own and the flag that a read of it sets, while a unit's reads are recorded.
+    #[serde(skip)]
+    pub(crate) lodged_probes: Vec<(crate::merkle::Lodging, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
 }

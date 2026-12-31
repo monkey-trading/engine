@@ -364,7 +364,7 @@ fn a_witness_that_repeats_a_binary_underlyings_launch_terms_is_refused() {
         ParamsNotice { binaries: Some(Box::new(binaries.clone())), effective_at: due, ..ParamsNotice::default() };
     assert_eq!(h.operate(AdminCommand::AnnounceParams(notice)).last(), Some(&Event::AdminApplied));
     h.advance_to(due);
-    let params = ProtocolParams { binaries: Some(binaries), ..h.engine.params().unwrap().clone() };
+    let params = ProtocolParams { binaries: Some(binaries).into(), ..h.engine.params().unwrap().clone() };
     assert_eq!(h.operate(AdminCommand::SetParams(params)).last(), Some(&Event::AdminApplied));
     let (honest, outcome, input) = next_tick(&mut h, [Vec::new(), Vec::new()]);
     let (header, engine, markets, part) = sections(&honest);
@@ -381,12 +381,40 @@ fn a_witness_that_repeats_a_binary_underlyings_launch_terms_is_refused() {
     assert!(matches!(refused, Some(WitnessError::Malformed(_))), "launch terms repeated: {refused:?}");
 }
 
+/// A market whose quotes are named `quotes` and `binary` puts `,"quotes":` and `,"binary":` inside its quotes too. A
+/// witness that moves the spec's end to the inner `,"quotes":`, keeping where the quotes end, splits the market's JSON
+/// into parts that decode as nothing, and a spec that is no spec's does not say whether a market is a binary's, so the
+/// step refuses it. Without the `binary` source the spec's end says it names none, and a unit that reads neither part
+/// reaches the honest claim.
+#[test]
+fn a_witness_that_splits_a_markets_spec_where_it_is_no_spec_is_refused() {
+    let split = |sources: &[&str]| {
+        let (mut h, owner) = family_session(ProtocolVersion::LATEST);
+        let quotes = sources.iter().map(|source| common::quote(source, "99500", h.ts)).collect();
+        h.cmd(Command::Prices { market: BTC, quotes });
+        assert!(h.engine.accounts()[&owner].positions.contains_key(&BTC), "the owner holds a position at BTC");
+        let (honest, outcome, input) = next_tick(&mut h, [vec![Listed::Account(owner)], Vec::new()]);
+        let (header, engine, markets, part) = sections(&honest);
+        assert_eq!(
+            joined(&header, &engine, &markets, &part).step(&input).unwrap().claim,
+            outcome.claim,
+            "an honest round trip with sources {sources:?}"
+        );
+        let forged = moved_to_inner_quotes(&markets, BTC);
+        (joined(&header, &engine, &forged, &part).step(&input), outcome)
+    };
+    let (refused, _) = split(&["alpha", "binary", "quotes"]);
+    assert!(matches!(refused.map(|_| ()), Err(WitnessError::Malformed(reason)) if reason.contains("no spec")));
+    let (undecided, outcome) = split(&["alpha", "quotes"]);
+    assert_eq!(undecided.expect("the unit reads neither part").claim, outcome.claim, "the honest claim");
+}
+
 /// A witness's sections as `Witness::encode` lays them out: its header's JSON, the engine's JSON, its markets' bytes and
 /// the part's bytes.
 type Sections = (Value, Value, Vec<u8>, Vec<u8>);
 
 /// A witness's sections (`Sections`).
-fn sections(witness: &Witness) -> Sections {
+pub(super) fn sections(witness: &Witness) -> Sections {
     let bytes = witness.encode();
     let len = |at: usize| usize::try_from(u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())).unwrap();
     let header_end = 8 + len(0);
@@ -398,7 +426,7 @@ fn sections(witness: &Witness) -> Sections {
 }
 
 /// The witness whose sections are `header`, `engine`, `markets` and `part`.
-fn joined(header: &Value, engine: &Value, markets: &[u8], part: &[u8]) -> Witness {
+pub(super) fn joined(header: &Value, engine: &Value, markets: &[u8], part: &[u8]) -> Witness {
     let mut bytes = Vec::new();
     for json in [header, engine] {
         let text = serde_json::to_vec(json).unwrap();
@@ -412,7 +440,7 @@ fn joined(header: &Value, engine: &Value, markets: &[u8], part: &[u8]) -> Witnes
 }
 
 /// `part` with its first leaf's value changed.
-fn altered(part: &Part) -> Part {
+pub(super) fn altered(part: &Part) -> Part {
     match part {
         Part::Leaf { key, value } => Part::Leaf { key: *key, value: B256::from(value.0.map(|byte| !byte)) },
         Part::Branch(left, right) if contains_leaf(left) => Part::Branch(Box::new(altered(left)), right.clone()),
@@ -433,4 +461,38 @@ fn contains_leaf(part: &Part) -> bool {
 /// An account's key in the engine's encoding.
 fn address(account: AccountId) -> String {
     serde_json::to_value(account).unwrap().as_str().unwrap().to_owned()
+}
+
+/// `markets` with market `id`'s spec length moved to its quotes' second `,"quotes":`, the quotes' end kept.
+fn moved_to_inner_quotes(markets: &[u8], id: u32) -> Vec<u8> {
+    const OPENING: &[u8] = b"{\"spec\":";
+    const QUOTES: &[u8] = b",\"quotes\":";
+    let word = |at: usize| u64::from_le_bytes(markets[at..at + 8].try_into().unwrap());
+    let mut at = 8;
+    for _ in 0..word(0) {
+        let found = u32::from_le_bytes(markets[at..at + 4].try_into().unwrap()) == id;
+        // The id, the mark and FX mark, the totals and the quote currency, then the peaks' flag and part.
+        at += 4 + 2 * 17 + 2 * 16 + 5;
+        let peaks = markets[at] == 1;
+        at += 1;
+        if peaks {
+            at += 8 + usize::try_from(word(at)).unwrap();
+        }
+        let json_len = usize::try_from(word(at + 16)).unwrap();
+        if found {
+            let (spec, quotes) = (usize::try_from(word(at)).unwrap(), usize::try_from(word(at + 8)).unwrap());
+            let json = &markets[at + 24..at + 24 + json_len];
+            let quotes_at = OPENING.len() + spec + QUOTES.len();
+            let inner =
+                json[quotes_at..].windows(QUOTES.len()).position(|w| w == QUOTES).expect("a source named quotes");
+            let inner = inner + quotes_at;
+            let mut forged = markets.to_vec();
+            forged[at..at + 8].copy_from_slice(&((inner - OPENING.len()) as u64).to_le_bytes());
+            let end = quotes_at + quotes;
+            forged[at + 8..at + 16].copy_from_slice(&((end - inner - QUOTES.len()) as u64).to_le_bytes());
+            return forged;
+        }
+        at += 24 + json_len;
+    }
+    panic!("the section gives no market {id}");
 }

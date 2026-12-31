@@ -124,8 +124,9 @@ Write for two readers, in this order:
    it. Everything they need for their case is under one heading, in the order they will do it.
 
 A maintainer who already knows the code is not the audience. Their reference is the code, its module
-docs, `agents/AGENTS.md` and the runbooks. The agent index is written for agents in a compressed
-style. Read it for facts, never for voice.
+docs, `agents/AGENTS.md` and the runbooks. The module docs and `agents/AGENTS.md` follow
+[plain-writing](../../rules/plain-writing.md), and the runbooks follow this skill. An index entry or comment
+not yet rewritten to plain-writing is still compressed, so read such text for facts, never for voice.
 
 ## The model: go-ethereum's README
 
@@ -365,8 +366,9 @@ Follow [writing-style](../../rules/writing-style.md), and also:
 - Put the expected result after the command: what prints, which port listens, or which file appears.
 - Prefer the repository's own scripts and its `cargo`, `npm` or `forge` commands to long
   hand-written pipelines.
-- A README pull request's body ends with one line per command it ran and the result. It then names
-  each command it did not run, why, and what ran in its place.
+- A pull request that changes a public page lists, after the bullets of its body and before the issue
+  line, one line per command it ran and the result. It then names each command it did not run, why, and
+  what ran in its place.
 
 That list in the body is the evidence that [Check before it lands](#check-before-it-lands) asks for.
 It is the one exception to the rule in `agent-create-pr` against a test plan in the body.

@@ -32,6 +32,10 @@ A MONKEY staker can run `engine vote` beside the watcher, from the same config's
 votes the staker's stake in price challenges, judging each challenged quote from the watcher's copy
 and the venue's published history.
 
+With `[dispute]`, the watcher also challenges a checkpoint whose root its replay does not reach, on
+the replay dispute game. It does so from a third account of its own, and plays the game from its
+copy of the log.
+
 - [What it checks](#what-it-checks)
 - [Input counters](#input-counters)
 - [What it costs and needs](#what-it-costs-and-needs)
@@ -41,6 +45,7 @@ and the venue's published history.
 - [Availability challenges](#availability-challenges)
 - [Price challenges](#price-challenges)
 - [Quote checks](#quote-checks)
+- [Replay disputes](#replay-disputes)
 - [Alerts](#alerts)
 - [What it does not check yet](#what-it-does-not-check-yet)
 
@@ -328,8 +333,10 @@ if the transaction is a commitment or a strike.
 
 ### What a reward pays
 
-A reward is the whole self-bond, in MONKEY, of the rotation member whose turn the two records name.
+A reward is half the self-bond, in MONKEY, of the rotation member whose turn the two records name.
 The first proof of an epoch that claims the reward slashes that bond into the `FaultProof` contract.
+The contract burns the other half, whoever proves the fault.
+
 The reward goes to the recipient of the earliest commitment among the proofs that name that member.
 A strike whose commitment is earlier than that of the proof holding the reward takes the reward
 over, if it lands before the reward can be paid out.
@@ -584,9 +591,17 @@ window whose instructions the copy lacks and no published range holds. It does s
 by default, from the checkpoint's posting and from the poll that first found the copy short. It
 challenges the first range the copy lacks, and never one its copy holds.
 
-The challenger account approves the bond in force, $5,000 at launch and at most $40,000, and opens
-the challenge, from its own key. The watcher opens one challenge at a time. It pages
-`watch_range_challenged` only once a majority of the custody providers shows the challenge open.
+The challenger account approves the current bond, $5,000 at launch and at most $40,000, from its
+own key. It then opens the challenge, with that bond as the challenge's maximum. Another challenge
+can be lost just before the watcher's challenge lands, which raises the bond above that maximum.
+The chain then rejects the watcher's challenge and takes no USDC.
+
+When the providers' estimate shows the rejection, the watcher sends no challenge and reads the bond
+again at its next poll. When the challenge was already sent, it reverts and costs its gas. The
+watcher then challenges again once three polls show that the challenge did not open.
+
+The watcher opens one challenge at a time. It pages `watch_range_challenged` only once a majority
+of the custody providers shows the challenge open.
 
 The watcher strikes its challenge once the deadline passes unanswered. It closes its challenge once
 another dispute strikes the checkpoint, and so gets its bond back.
@@ -610,8 +625,9 @@ key_file = "/etc/engine-watch/challenger.key"   # the account's private key in h
 
 Fund the account with ether for gas and USDC for the capped bond, $40,000 at launch, since the bond
 doubles after each lost challenge for 30 days. Keep the key file readable by the watcher alone. The
-watcher never logs it. The account must not be the one that `[prove]` submits from, because two
-senders at one account take each other's nonces. The watcher refuses to start on such a config.
+watcher never logs it. The account must not be the one that `[prove]` or `[dispute]` sends from,
+because two senders at one account take each other's nonces. The watcher refuses to start on such a
+config. Nor may it be the staker's account that `engine vote` sends from, which the voter refuses.
 
 ## Price challenges
 
@@ -683,11 +699,14 @@ then polls the vote every `poll_interval`, 30 seconds by default.
 - **The staker's own account.** Its weight is its own stake, with its pending unstake and
   self-bond, at the block before the challenge opened. Stake it delegates still counts, and only
   this account can cast it. The account must differ from the accounts that `[prove]`,
-  `[availability.challenger]` and `[quotes.challenger]` send from. The voter refuses to start on a
-  config that shares one.
+  `[availability.challenger]`, `[quotes.challenger]` and `[dispute]` send from. The voter refuses to
+  start on a config that shares one.
 
   To compare the accounts, the voter reads those sections' key files, so the voter's user must be
   able to read them.
+
+  Run exactly one voter for each staking key. A second voter under the same key takes the first's
+  nonces. It cannot reveal a commitment that the first made, since each voter draws its own salt.
 
   **The key file controls the whole stake.** Anyone who reads it can vote that stake and unstake it.
   Keep the file readable by the voter's user alone, on a host that runs nothing else of value.
@@ -987,6 +1006,98 @@ current time. Its connections therefore treat those symbols as the trading serve
 
 `engine_watch_quote_unchecked_total` counts the quotes that could not be checked, by market and
 source.
+## Replay disputes
+
+The replay dispute game settles a challenge of a checkpoint whose state root the published
+instructions do not produce. The challenger and each defender narrow the instructions down to one
+step of one instruction, and a zero-knowledge proof of that step decides. The game takes a
+challenge only once the vault names it among its dispute contracts, as
+[Name the replay dispute game](deploy-and-rollback.md#name-the-replay-dispute-game) describes.
+
+With `[dispute]`, the watcher reads the game's challenges at each poll, up to 64 new ones a poll.
+Once it has read them all, it challenges each checkpoint that `watch_root_mismatch` names and that
+its account has not challenged before. That holds across restarts, because the watcher reads its
+account's earlier challenges back from the game first. A checkpoint posted again at the same
+sequence number under a later signing key is another checkpoint, and the watcher challenges it too.
+
+The watcher reads the latest block that the custody providers agree on, and the chain can still
+replace that block. The watcher therefore reads each challenge again at every poll until the chain's
+final block holds it, or until its first move's time has passed. A challenge or defence that the
+watcher sent counts as made until a read of a later block shows that the chain dropped it. The
+watcher then sends it again, and logs that a reorganisation took it.
+
+- **The challenge.** It names the state root and the command prefix that the watcher's copy reaches
+  at the checkpoint's `seq`. The game refuses a challenge outside the checkpoint's challenge window,
+  60 minutes at launch. A challenge that the chain refuses, or whose send fails, pages
+  `watch_replay_challenge_failed`. The alert resolves when a challenge lands, when the copy reaches
+  the root after all, or when the window passes.
+- **A false parent.** The game takes the checkpoint's parent as agreed by both sides. The watcher
+  therefore challenges only once its copy reaches the parent's root and prefix, and otherwise logs
+  that the challenge waits for the parent's. The parent's challenge holds every later checkpoint,
+  and a strike of the parent strikes them too.
+- **The page.** Once the challenge lands, the watcher pages `watch_replay_challenged`, also for a
+  challenge that lands after its send was taken as failed. The challenge holds the checkpoint, and
+  every later one, until it resolves.
+- **The moves.** The watcher plays each game of its challenges from its copy, one move a poll. It
+  logs `replay dispute move sent` for each move, with the `challenge`, the `game` and what it sent.
+- **A failed move** is logged as `replay dispute move failed`, with the reason, and tried again at
+  the next poll. Each move has 30 minutes at launch from the move before it, and a defence's first
+  move 30 minutes from the challenge. A side that misses its move loses its game.
+  It pages `watch_replay_move_failed` when a move fails: the chain refuses it twice in a row, it
+  cannot be computed for a quarter of a move's time, or its time passes.
+- **A lost game** pages `watch_replay_game_lost` once, even when its challenge has ended too. A
+  start also pages it for a game that ended while the watcher was down, within a week of its
+  challenge.
+- **The end.** The watcher settles each challenge once its games have ended. If it wins every game,
+  the checkpoint's signer epoch is struck, and the member that the checkpoint names loses its
+  self-bond. Half of the bond is burned, and the watcher's account is paid the rest.
+
+With `defend = true`, the watcher also defends each challenge of a checkpoint whose root and
+command prefix its copy reaches, from a parent whose root and prefix its copy reaches too. It takes
+one of the three open slots, and logs `defending a checkpoint the replay reaches`. It then plays
+that game from its copy too.
+
+The watcher defends only while at least half of the first move's time is left, 15 minutes at
+launch, so that it has time to compute its first move. When the challenger asks for the instruction
+that the defence opened with, the watcher publishes it from its copy. A publication that matches is
+paid its gas from the challenger's deposit.
+
+Before its first bond, the watcher approves the game to take the account's USDC for every bond.
+Each challenge and each open defence posts the replay bond that the bond escrow currently sets. The
+bond is 25,000 USDC at launch, and at most 200,000 USDC.
+
+Each challenge, open defence and request for an instruction's publication specifies the bond or
+deposit that the watcher has just read as the most it pays. When a lost challenge raises the bond
+before the call lands, the game rejects the call and takes no USDC. The watcher reads the bond again
+and sends the call again at a later poll.
+
+A production build holds no prover, so the watcher does not prove a game's last step. Anyone may
+prove it within the proof window, 6 hours at launch. With no proof, the game ends inconclusive and
+the checkpoint stands. The challenger then forfeits a fifth of its bond, and so does an open defence
+of that game. While no prover runs, every open defence that a challenger takes to the proof
+therefore costs a fifth of the watcher's bond, 5,000 USDC at launch.
+
+```toml
+[dispute]
+contract = "0x…"                               # the deployment's ReplayDispute game
+key_file = "/etc/engine-watch/dispute.key"     # the account's private key in hex
+defend = false                                 # true also defends checkpoints that the copy reaches
+```
+
+Fund the account with ether for gas, and with 240,000 USDC for each game that it may play at once.
+That covers the replay bond, at most 200,000 USDC, and the availability bond that a request for the
+game's instruction deposits, at most 40,000 USDC.
+
+Keep the key file readable by the watcher alone. The watcher never logs it. Two senders at one
+account take each other's nonces, so use an account of its own:
+
+- The account must differ from the `[prove]` and `[availability.challenger]` accounts. The watcher
+  refuses to start when two of its sections name one account.
+- The account must also differ from the staker's account that `engine vote` sends from. The voter
+  refuses to start when its account is one that the watcher sends from.
+
+The bond escrow and the game each credit what they pay the account. The watcher does not pay its
+credits out. Anyone pays a credit out with `claim(<account>)` on the contract that holds it.
 
 ## Alerts
 
@@ -1022,6 +1133,9 @@ holds no checkpoint at that `seq`.
    else can submit the same records. The strike retires the signing key without the guardian.
    [A checkpoint was struck](incident-response.md#a-checkpoint-was-struck) describes what follows.
 
+   A watcher with `[dispute]` also challenges the checkpoint on the replay dispute game, and pages
+   `watch_replay_challenged`.
+
 **Changes the live system.** Only the guardian's calls do, and the owner approves them.
 
 A watcher may start after the operator has stopped, with nothing kept. It then reads the archive's
@@ -1033,6 +1147,76 @@ are therefore past every tail that the operator's own checkpoints name. A watche
 the operator stopped, with nothing kept, raises `watch_log_missing` for the thief's checkpoint, not
 `watch_root_mismatch`. That page is the one that an availability challenge acts on. It marks a
 checkpoint over commands that nobody serves.
+
+### `watch_replay_challenged`
+
+Critical. The watcher challenged a checkpoint on the replay dispute game, because its replay does
+not reach the checkpoint's root. The fields name the `seq` and the `posted_root`.
+`watch_root_mismatch` has fired for the same checkpoint.
+
+1. Follow the steps of [`watch_root_mismatch`](#watch_root_mismatch). The challenge holds payments
+   against the checkpoint, but it does not replace the guardian's response to a false checkpoint.
+2. Find the challenge's id in the `challenge` field of the watcher's `replay dispute move sent`
+   lines, and read the challenge:
+
+   ```shell
+   cast call $REPLAY_DISPUTE 'challengeOf(uint256)((address,uint64,uint8,uint8,uint8,bool,uint64,uint64,uint64,uint64,uint16,uint64,bytes32,bytes32,bytes32,uint256,(bytes32,bytes32),(bytes32,bytes32)))' <challenge> --rpc-url $RPC
+   ```
+
+   `$REPLAY_DISPUTE` is the game, the `[dispute]` contract. The answer's first field is the
+   challenger, the watcher's account. Its third field is the status: `1` while open, `2` once the
+   checkpoint is struck, `3` lost, `4` inconclusive and `5` closed.
+3. While the challenge is open, check that the watcher logs a move within each move's time, 30
+   minutes at launch. `replay dispute move failed`, `replay dispute poll failed` and the page
+   `watch_replay_move_failed` name what failed. Check the account's ether and USDC:
+
+   ```shell
+   cast balance <account> --ether --rpc-url $RPC
+   cast call $USDC 'balanceOf(address)(uint256)' <account> --rpc-url $RPC
+   ```
+
+   `<account>` is the challenger's address from step 2. **A game whose move is missed is lost,** so
+   fund the account at once if either balance is short.
+
+   **Changes the live system.** Funding the account is a transfer, and the owner must approve it.
+
+**How to tell it is resolved.** The challenge's status is no longer `1`. A status of `2` means the
+checkpoint is struck, as [A checkpoint was struck](incident-response.md#a-checkpoint-was-struck)
+describes.
+
+**When to escalate.** Tell the owner at once. A false checkpoint is an incident whatever the
+challenge's outcome.
+
+### `watch_replay_move_failed`
+
+Critical. A move of the watcher's in a replay dispute game failed, in one of three ways:
+
+- the chain refused it at two reads in a row;
+- the watcher could not compute it for a quarter of a move's time, 7.5 minutes at launch;
+- its time passed before the watcher made it.
+
+The `challenge` and `game` fields name the game, and the message names the move and the reason. A
+side that misses its move loses its game and its bond. The same steps find why a game paged
+`watch_replay_game_lost`.
+
+1. Read the game's state, and the account's ether and USDC, as step 3 of
+   [`watch_replay_challenged`](#watch_replay_challenged) describes.
+2. A refusal that names the move's time means the watcher fell behind. Check the poll's
+   `replay dispute poll failed` lines and the custody providers. A refusal that names a claim means
+   that the watcher's copy disagrees with what the game holds. Replay the log again, as step 1 of
+   [`watch_root_mismatch`](#watch_root_mismatch) describes.
+3. A move that could not be computed names the reason in its `replay dispute move failed` lines.
+   The watcher computes no move from a copy that does not stand at the claim the game agrees at the
+   round's start. Rebuild the copy from the archive, as step 1 of
+   [`watch_root_mismatch`](#watch_root_mismatch) describes. A failed read of the other side's
+   claims or list needs an endpoint that serves the game's logs, so check the custody providers.
+4. Restart the watcher once the cause is fixed. It reads its games back from the game, and plays
+   on from where each stands.
+
+**How to tell it is resolved.** The watcher logs `replay dispute move sent` for the game, or the
+challenge is no longer open. A lost game's page does not resolve.
+
+**When to escalate.** Tell the owner at once. A lost game forfeits the account's bond.
 
 ### `watch_checkpoint_mismatch`
 
@@ -1079,8 +1263,8 @@ there and served them nowhere else. That gap in the copy lacks the checkpoint en
 checkpoint's `seq`. The next instruction's seal proved that a checkpoint stood there, at the root
 that the copy's replay reached.
 
-The watcher compared the root, the prefix, the inputs digest and the timestamp, and they match. It
-also judges the checkpoint's input counters. No entry stands for the checkpoint's seal link, points
+The watcher compares the root, the prefix, the inputs digest and the timestamp, and they match. With
+`input_proof` in its config, it also judges the checkpoint's input counters. No entry stands for the checkpoint's seal link, points
 root, epoch and assignment, so those are unchecked. The alert names the `seq` and the gap's first
 and last sequence numbers.
 
@@ -1233,7 +1417,12 @@ until the challenge is struck once its deadline passes, which the watcher does i
 
 Warning. The chain refuses the watcher's challenge of a range that no open or published challenge
 holds. The `seq` and `index` fields name the checkpoint and the range, and `bond` and `balance` give
-the bond in force and the challenger's USDC, in base units.
+the bond that the watcher read and the challenger's USDC, in base units.
+
+The alert also fires when the bond rose after the watcher read it, as when another challenge was
+lost just before. The watcher then reads the new bond at its next poll. Nothing needs doing once
+`watch_range_challenged` follows. If the challenger cannot pay the new bond, the alert fires again
+with the new bond in `bond`. Follow the steps below in that case.
 
 1. Pay out any credit that the bond escrow holds for the challenger with
    `BondEscrow.claim(<challenger>)`. Then fund the account with USDC for the capped bond, and with
@@ -1244,7 +1433,9 @@ the bond in force and the challenger's USDC, in base units.
 ### `watch_replay_refused`
 
 Critical. The replay refused an entry that the operator sealed, so the log does not replay to its
-own state. The watcher stops following.
+own state. The watcher stops following and judges no checkpoint posted after that. It plays on the
+replay dispute games it holds from the copy it has. It still challenges each checkpoint it found
+false before it stopped, and defends a checkpoint that the copy reaches.
 
 The message gives the replay's reason. `engine replay --log $OPERATOR` shows the same refusal
 outside the watcher. A log that does not replay is the same fault as a false checkpoint. Follow
@@ -1684,6 +1875,10 @@ This watcher is the first of the paid watchers' parts. It does not:
 - challenge a false state root over the true history on chain;
 - check the input counters without `input_proof` in its config;
 - check the venue quotes without `[quotes]` in its config, or those logged before it started;
+- challenge false prices on chain;
+- check the input counters without `input_proof` in its config;
+- prove a replay dispute's last step, which another prover must prove within the proof window;
+- recompute prices from public sources beyond the quotes `engine vote` judges;
 - prove a version 2 answer or frame at a `seq` where it holds no other signed record of that epoch;
 - hold a version 1 answer or frame as evidence, since it names no history;
 - check a head older than the latest that `LogHeads` holds;

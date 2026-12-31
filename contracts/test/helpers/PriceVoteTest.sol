@@ -15,6 +15,7 @@ import {MockUSDC} from "../mocks/MockUSDC.sol";
 import {checkpointTerms, postNextCheckpoint} from "./CheckpointSigning.sol";
 import {RegistryTest} from "./RegistryTest.sol";
 import {Vaults} from "./Vaults.sol";
+import {BOND_BURN_BPS} from "./BondBurnTerms.sol";
 
 /// @notice A vault naming its holds, a price vote over a bond escrow at the interim values and a second dispute contract
 /// the tests act as, and the registry following the vault, whose staking contract weighs four stakers' votes, 40:30:20:10.
@@ -64,7 +65,7 @@ abstract contract PriceVoteTest is RegistryTest {
         escrow =
             new BondEscrow(usdc, address(vault), 5_000e6, PRICE_BOND, 25_000e6, INCONCLUSIVE_FORFEIT_BPS, 8, 30 days);
         vm.prank(voteDeployer);
-        priceVote = new PriceVote(vault, escrow, _terms(), _bounds(), _rules());
+        priceVote = new PriceVote(vault, escrow, _terms(), _bounds(), _rules(), BOND_BURN_BPS);
         _followVault();
         _govern(address(vault), abi.encodeCall(Vault.setRegistry, (address(registry))));
         _stake(ann, 40_000e18);
@@ -118,10 +119,17 @@ abstract contract PriceVoteTest is RegistryTest {
         return PriceVote.Quote(seq, 1, "coinbase", "97012.25", uint64(block.timestamp * 1000), "");
     }
 
-    /// @dev Opens a challenge of `quote` in checkpoint `checkpointSeq` as the challenger.
+    /// @dev Opens a challenge of `quote` in checkpoint `checkpointSeq` as the challenger. The challenge specifies the
+    /// current rule set version and price bond, in the same way as a challenger that has just read them.
     function _challenge(uint64 checkpointSeq, PriceVote.Quote memory quote) internal returns (uint256 id) {
+        (uint256 rules, uint256 bond) = _current();
         vm.prank(challenger);
-        id = priceVote.challenge(checkpointSeq, quote);
+        id = priceVote.challenge(checkpointSeq, quote, rules, bond);
+    }
+
+    /// @dev Returns the current rule set version and price bond, which a challenger reads before it challenges.
+    function _current() internal view returns (uint256 rules, uint256 bond) {
+        (rules, bond) = (priceVote.rulesVersion(), escrow.bondOf(BondEscrow.Kind.Price));
     }
 
     /// @dev Posts the checkpoint at `seq` and challenges the quote in its last command.
@@ -218,7 +226,7 @@ abstract contract PriceVoteTest is RegistryTest {
         vm.startPrank(deployer);
         new CheckpointHolds(other);
         BondEscrow otherEscrow = new BondEscrow(usdc, address(other), PRICE_BOND, PRICE_BOND, PRICE_BOND, 2_000, 8, 1);
-        bare = new PriceVote(other, otherEscrow, _terms(), _bounds(), _rules());
+        bare = new PriceVote(other, otherEscrow, _terms(), _bounds(), _rules(), BOND_BURN_BPS);
         vm.stopPrank();
         require(address(bare) == disputes[0], "the bare vote is named");
         seq = 10;
@@ -231,7 +239,7 @@ abstract contract PriceVoteTest is RegistryTest {
     /// so a vote resolves inside its checkpoint's window; the challenger approves it.
     function _shortVote() internal returns (PriceVote short) {
         PriceVote.Terms memory terms = PriceVote.Terms(1 minutes, 1 minutes, VOTE_QUORUM_BPS, SLASH_BPS);
-        short = new PriceVote(vault, escrow, terms, _bounds(), _rules());
+        short = new PriceVote(vault, escrow, terms, _bounds(), _rules(), BOND_BURN_BPS);
         _govern(address(store), abi.encodeCall(CheckpointStore.addDisputeContract, (address(short))));
         vm.prank(challenger);
         usdc.approve(address(short), type(uint256).max);

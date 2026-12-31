@@ -41,19 +41,22 @@ Load on request before creating a branch, committing, pushing, or opening or upd
   - Scopes are the areas touched, comma-separated: `[core]` (`crates/core`), `[node]`
     (`crates/node`), `[config]`, `[contracts]`, `[agents]`, `[workspace]` (root manifests and
     tooling) — e.g. `[core,node]`.
-  - Subject: imperative, specific, ≤ 72 chars including the tag, no trailing period.
-  - Bullets use `-`, never `*`, and start with a verb such as `Add`, `Update`, `Fix`, `Remove`, or
-    `Refactor`; logical changes, not file-by-file detail.
+  - The subject is imperative, specific and in plain words. It has at most 72 characters including the tag,
+    and no full stop at the end.
+  - Bullets use `-`, never `*`. Each is a complete sentence that starts with a verb such as `Add`,
+    `Update`, `Fix`, `Remove`, or `Refactor`, and describes a logical change, not file-by-file detail.
+  - The subject and bullets follow [plain-writing](plain-writing.md).
   - State what the commit does; no narration of discussion, design history, or review.
 - No AI signatures anywhere — commits, PR titles and bodies, or GitHub comments: no
   `Co-Authored-By`, `Generated with`, or tool badges.
 
 ## Local checks before push
 
-Before a push that opens or updates a PR, check only what the change affects. On the PR, CI runs
-every job the changed paths can affect, and skips the rest; the PR's merge group in the merge queue
-does the same for its changes against `main`; a push
-to `main` and the nightly run each run every job.
+Before a push that opens or updates a PR, check only what the change affects. On a ready PR, CI runs
+every job the changed paths can affect, and skips the rest. On a draft PR, CI runs only the fast jobs
+those paths affect, which the [agent index](../AGENTS.md)'s CI entry lists. The PR's merge group in the
+merge queue runs every job that its changes against `main` affect. A push to `main` and the nightly run
+each run every job.
 
 - Take the validation commands of the `.github/workflows/` jobs the changed paths trigger — format
   check, build or lint, and the tests covering the change — and run them scoped to the affected
@@ -63,7 +66,8 @@ to `main` and the nightly run each run every job.
   `cargo test -p <crate>` for each affected crate and each crate that depends on it, with the features
   `python3 -I scripts/ci-areas.py classify <file listing the changed paths>` prints for them
   (`engine-verify/test-fixtures` whenever engine-verify is built), `./scripts/check-reference-logs.sh` when
-  `crates/core/tests/reference/` changes, and `cargo deny check` when dependencies change.
+  `crates/core/tests/reference/` changes, and `cargo deny check` when dependencies change. When
+  `scripts/check-file-loc.sh` or its test changes, also run `./scripts/check-file-loc-test.sh`.
 - A push to a draft PR may carry failing or skipped checks when the PR says which; `ci-passed`
   passes before the PR is marked ready. The first failed job cancels the rest of the PR's run, so
   a push carrying a known failure gets no result from the jobs it cancels.
@@ -75,8 +79,9 @@ to `main` and the nightly run each run every job.
   deploys, cache or artifact uploads, or repository writes.
 - [context-discipline](context-discipline.md) counts a request to open or update the PR as
   approval for these checks; keep their output out of the prompt as it says.
-- After the push, the PR's CI is the full check of the changed paths once its jobs all ran:
-  read its result before asking for review.
+- After the push, a ready PR's CI is the full check of the changed paths once all its jobs have
+  run. Read its result before asking for review. A draft's result covers only the fast jobs, and
+  the long jobs run once the PR is marked ready.
 
 ## Push
 

@@ -43,6 +43,17 @@ USDC, credit deposits the engine can see, and pay out withdrawals the engine app
   account exactly once: account, amount, and a unique reference (transaction hash and log index).
   A deposit sequenced twice under the same reference is a double credit, so crediting must be
   idempotent on that reference.
+- **NatSpec is part of the bytecode.** Solidity hashes the metadata, which includes the NatSpec and a hash
+  of every source file, into the bytecode it emits. An edit to any comment therefore changes the code hash
+  of the contract and of every contract that imports the file. `test/fixtures/sub_account_code.json` pins
+  the runtime code hashes of `SubAccount` and `SubAccountFactory`. Every release configuration that
+  `scripts/release-files.py` holds to that fixture pins them too. `test/SubAccountCode.t.sol` holds the
+  fixture to the build. `Vault.sol`'s `EXIT_VERIFIER_BLUEPRINT_CODEHASH` pins `ExitVerifier`, and
+  `test/ExitVerifierBlueprint.t.sol` holds that constant to the build. A comment edit to one of those contracts, or to
+  a file one of them imports, moves every such pin in the same pull request.
+- **NatSpec follows [plain-writing](../../rules/plain-writing.md).** The contract's `@notice` blocks say
+  what it is for and what it guarantees, one topic each. Each function's `@notice` starts with what the
+  function does, and `@dev` holds the reasoning a maintainer needs.
 
 ## Optional Pashov workflows
 

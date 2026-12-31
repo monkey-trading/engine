@@ -1,0 +1,284 @@
+use std::collections::BTreeSet;
+
+use chrono::{TimeZone, Utc};
+
+use super::*;
+use crate::binary::VolChange;
+use crate::close_spread::CloseSpreadCeiling;
+use crate::command::{AdminCommand, Command};
+use crate::common::close_spread::{ceilings, trade};
+use crate::common::knock_out::{BEAR, BULL, FUT, FUT_BULL, ROLL_AFTER_MS, funded};
+use crate::common::levels::{guaranteed, open_with};
+use crate::common::session_keys::funded_at;
+use crate::common::spreads::tenths;
+use crate::common::witness::prove_log;
+use crate::common::{BTC, CHAIN_ID, Harness, VAULT, f, market, params, quote};
+use crate::engine::MarketState;
+use crate::event::Event;
+use crate::machine::Phase;
+use crate::operator_bounds::{NOTICE_MS, ParamsNotice};
+use crate::options::{OptionConfig, OptionKind, OptionSpec, SurfaceChange};
+use crate::params::ProtocolParams;
+use crate::price::SourceQuote;
+use crate::protocol::ProtocolVersion;
+use crate::session::Schedule;
+use crate::types::{AssetClass, Side};
+
+#[test]
+fn units_that_read_every_market_decode_only_the_specs_of_those_they_act_on() {
+    // The book lists BTC with its bull and bear knock-outs, and a futures market with a bull knock-out. The futures
+    // market and its knock-out roll together. The book also lists markets with no knock-outs.
+    let (mut h, client) = funded();
+    h.price(BTC, "100000");
+    h.advance(ROLL_AFTER_MS);
+    let family: BTreeSet<MarketId> = [BTC, BULL, BEAR].into();
+    let futures: BTreeSet<MarketId> = [FUT, FUT_BULL].into();
+    let from = h.log.len() as u64;
+    let mut rolled = false;
+    let run = |h: &mut Harness| {
+        // Both of the futures market's contracts quote after the next contract's roll time, so the market rolls.
+        for (contract, mid) in [("ESZ6", "6000"), ("ESH7", "6040")] {
+            let quotes = (0..2).map(|n| SourceQuote { contract: Some(contract.into()), ..quote(&venue(n), mid, h.ts) });
+            let events = h.cmd(Command::Prices { market: FUT, quotes: quotes.collect() });
+            rolled |= events.iter().any(|event| matches!(event, Event::MarketRolled { market: FUT, .. }));
+        }
+        h.cmd(Command::Tick);
+        h.price(BTC, "100500");
+        // A bull knock-out bought at a level sets that level as a guaranteed stop. The buy then checks the guaranteed
+        // stops' caps over every market.
+        let bought = open_with(h, &client, BULL, Side::Buy, "1", "100500", guaranteed("90000"));
+        assert!(bought.iter().any(|event| matches!(event, Event::Fill(_))), "{bought:?}");
+    };
+    let either: BTreeSet<MarketId> = family.union(&futures).copied().collect();
+    every_unit_decodes_within(&mut h, run, |seq, phase| match phase {
+        Phase::StressMarkets => either.clone(),
+        // A futures price updates the resting-order index of the futures market and its knock-out, and rolls both.
+        _ if seq < from + 2 => futures.clone(),
+        Phase::Prices if seq == from + 3 => family.clone(),
+        // The bull's buy reads the specs of BTC and its two knock-outs.
+        _ if seq == from + 4 => family.clone(),
+        _ => BTreeSet::new(),
+    });
+    assert!(rolled, "the futures market rolls");
+}
+
+#[test]
+fn units_that_read_every_market_decode_no_binary_s_spec() {
+    // The book lists BTC's daily and weekly binary ladders, and every price of BTC moves their marks. A client buys one
+    // strike.
+    let (mut h, client, _) = funded_at(ProtocolVersion::LATEST);
+    let binaries = crate::common::binaries::params();
+    let at = h.ts + NOTICE_MS;
+    let notice = ParamsNotice { binaries: Some(Box::new(binaries.clone())), effective_at: at, ..Default::default() };
+    h.operator_admin(AdminCommand::AnnounceParams(notice));
+    h.advance_to(at);
+    let named = ProtocolParams { binaries: Some(binaries).into(), ..h.engine.params().expect("parameters").clone() };
+    h.operator_admin(AdminCommand::SetParams(named));
+    h.price(BTC, "100000");
+    let events = h.operate(AdminCommand::SetBinaryVol(VolChange { underlying: BTC, level_bps: 4_500 }));
+    assert_eq!(events.first(), Some(&Event::AdminApplied));
+    let strikes: Vec<MarketId> = (h.engine.markets.iter())
+        .filter(|(_, market)| market.spec.binary_underlying().is_some())
+        .map(|(id, _)| *id)
+        .collect();
+    assert!(strikes.len() > 10, "{} strikes are listed", strikes.len());
+    // The client buys a strike of the first expiry, so the settlement leaves the later expiries' strikes listed.
+    let expiry_of = |id: &MarketId| h.engine.markets[id].spec.binary().expect("a strike").expiry_ms;
+    let expiry = strikes.iter().map(expiry_of).min().expect("strikes");
+    let first: Vec<MarketId> = strikes.iter().copied().filter(|id| expiry_of(id) == expiry).collect();
+    assert!(first.len() < strikes.len(), "a later expiry is listed");
+    let strike = first[first.len() / 2];
+    let due = std::cell::RefCell::new(BTreeSet::new());
+    let from = h.log.len() as u64;
+    let run = |h: &mut Harness| {
+        h.cmd(Command::Tick);
+        h.price(BTC, "100500");
+        let ask = h.engine.binary_quote(strike).expect("quoted").ask;
+        let filled = trade(h, &client, strike, Side::Buy, "1", &ask.to_string());
+        assert!(filled.iter().any(|event| matches!(event, Event::BinaryFilled(_))), "{filled:?}");
+        // After the strike's expiry, a `Tick` settles every strike that is due. These include the strikes that the
+        // price listed.
+        let of_expiry = |market: &MarketState| market.spec.binary().is_some_and(|binary| binary.expiry_ms <= expiry);
+        let listed = h.engine.markets.iter().filter(|(_, market)| of_expiry(market)).map(|(id, _)| *id);
+        *due.borrow_mut() = listed.chain([BTC]).collect();
+        h.advance_to(expiry + 1);
+        let settled = h.cmd(Command::Tick);
+        assert!(settled.iter().any(|event| matches!(event, Event::BinarySettled(_))), "{settled:?}");
+    };
+    let underlying: BTreeSet<MarketId> = [BTC].into();
+    let bought: BTreeSet<MarketId> = [BTC, strike].into();
+    every_unit_decodes_within(&mut h, run, |seq, phase| match phase {
+        // The bet reads the specs of the strike it buys and of its underlying.
+        _ if seq == from + 2 => bought.clone(),
+        // The settlement reads the specs of the strikes it settles and of their underlying.
+        _ if seq == from + 3 => due.borrow().clone(),
+        // The price updates the index of BTC's resting orders, and the ladders' listing reads BTC's terms.
+        Phase::Prices if seq == from + 1 => underlying.clone(),
+        Phase::StressMarkets | Phase::Binaries => underlying.clone(),
+        _ => BTreeSet::new(),
+    });
+}
+
+#[test]
+fn units_that_read_every_market_decode_no_option_series_spec() {
+    // The book lists a BTC call, with option limits and a volatility surface for its expiry. Every price of BTC marks
+    // the call.
+    let (mut h, _, _) = funded_at(ProtocolVersion::LATEST);
+    let options = OptionConfig {
+        min_vol: f("0.2"),
+        max_vol: f("3"),
+        max_skew: f("2"),
+        max_curvature: f("10"),
+        max_level_step: f("0.1"),
+        surface_ttl_ms: 600_000,
+        max_series: 3,
+    };
+    // The notice also names a raised volume tier, which the parameters set inside `run` apply.
+    let mut tiers = h.engine.params().expect("parameters").volume_tiers.clone();
+    tiers[1].threshold = tiers[1].threshold + tiers[1].threshold;
+    let at = h.ts + NOTICE_MS;
+    let volume_tiers = Some(tiers.clone());
+    let notice = ParamsNotice { options: Some(options), volume_tiers, effective_at: at, ..ParamsNotice::default() };
+    h.operator_admin(AdminCommand::AnnounceParams(notice));
+    h.advance_to(at);
+    let named = ProtocolParams { options: Some(options), ..h.engine.params().expect("parameters").clone() };
+    h.operator_admin(AdminCommand::SetParams(named));
+    h.price(BTC, "100000");
+    let expiry = Utc.timestamp_millis_opt(h.ts + 30 * 86_400_000).unwrap();
+    let call = OptionSpec { underlying: BTC, kind: OptionKind::Call, strike: f("100000"), expiry };
+    let series = MarketSpec {
+        option: Some(call.clone()),
+        spread_tiers: tenths(&[(Some(1_000_000), 10), (Some(5_000_000), 20), (None, 50)]),
+        ..market(100, "BTC-C", AssetClass::Crypto, Schedule::AlwaysOpen, 1_000)
+    };
+    assert_eq!(h.operate(AdminCommand::UpsertMarket(series.clone())).last(), Some(&Event::AdminApplied));
+    let surface = SurfaceChange { underlying: BTC, expiry, level: f("0.5"), skew: f("0"), curvature: f("0") };
+    assert_eq!(h.operate(AdminCommand::SetOptionSurface(surface)).last(), Some(&Event::AdminApplied));
+    let from = h.log.len() as u64;
+    let marked = h.engine.markets[&100].mark;
+    let second = MarketSpec { id: 101, symbol: "BTC-C2".into(), ..series.clone() };
+    let second = MarketSpec { option: Some(OptionSpec { strike: f("110000"), ..call }), ..second };
+    let run = |h: &mut Harness| {
+        h.cmd(Command::Tick);
+        h.price(BTC, "100500");
+        // Listing a second series checks every market. So does setting the parameters again, and the raised volume
+        // tier checks every market's spread bands.
+        assert_eq!(h.operate(AdminCommand::UpsertMarket(second)).last(), Some(&Event::AdminApplied));
+        let params = ProtocolParams { volume_tiers: tiers, ..h.engine.params().expect("parameters").clone() };
+        assert_eq!(h.operate(AdminCommand::SetParams(params)).last(), Some(&Event::AdminApplied));
+    };
+    let underlying: BTreeSet<MarketId> = [BTC].into();
+    let listed: BTreeSet<MarketId> = [BTC, 101].into();
+    every_unit_decodes_within(&mut h, run, |seq, phase| match phase {
+        Phase::Prices if seq == from + 1 => underlying.clone(),
+        // The listing reads its underlying's terms and lists the series.
+        _ if seq == from + 2 => listed.clone(),
+        Phase::StressMarkets => underlying.clone(),
+        _ => BTreeSet::new(),
+    });
+    assert_ne!(h.engine.markets[&100].mark, marked, "the price marks the series");
+}
+
+#[test]
+fn set_parameters_decode_only_the_first_market_whose_divergence_limit_is_zero() {
+    // Parameters with no divergence trigger accept markets whose `max_divergence_bps` is zero. Two such markets are
+    // listed before the activation, because a listing after it needs a close-spread adoption first.
+    let mut h = Harness::v8(crate::auth::ClientAuth::Eip712 { chain_id: CHAIN_ID, vault: VAULT });
+    let zero_limit = [60, 61];
+    let btc = ceilings().into_iter().find(|ceiling| ceiling.market == BTC).expect("BTC has a ceiling");
+    let ceiling = |market| CloseSpreadCeiling { market, ..btc };
+    let registry = ceilings().into_iter().chain(zero_limit.map(ceiling)).collect();
+    h.cmd(Command::Admin(AdminCommand::SetCloseSpreadCeilings { ceilings: registry }));
+    let mut parameters = params();
+    let triggers = parameters.stress_levels.iter_mut().filter_map(|level| level.trigger.as_mut());
+    triggers.for_each(|trigger| trigger.divergence_bps = None);
+    h.operator_admin(AdminCommand::SetParams(parameters));
+    for id in zero_limit {
+        let mut spec = market(id, &format!("ZERO-{id}"), AssetClass::Crypto, Schedule::AlwaysOpen, 1_000);
+        spec.price_rules.max_divergence_bps = 0;
+        h.operator_admin(AdminCommand::UpsertMarket(spec));
+    }
+    h.admin(AdminCommand::ActivateProtocol { version: ProtocolVersion::LATEST });
+    // A positive divergence share is rejected, and the reason names the first such market.
+    let mut shared = h.engine.params().expect("parameters").clone();
+    let trigger = shared.stress_levels.iter_mut().find_map(|level| level.trigger.as_mut()).expect("a trigger");
+    trigger.divergence_share_bps = Some(1);
+    let reason = "a divergence share above zero can never fire in ZERO-60, whose bound is zero".to_owned();
+    assert_eq!(h.operate(AdminCommand::SetParams(shared)).last(), Some(&Event::AdminRejected { reason }));
+    let from = h.log.len() as u64;
+    let run = |h: &mut Harness| {
+        let params = h.engine.params().expect("parameters").clone();
+        assert_eq!(h.operate(AdminCommand::SetParams(params)).last(), Some(&Event::AdminApplied));
+    };
+    let first: BTreeSet<MarketId> = [zero_limit[0]].into();
+    every_unit_decodes_within(&mut h, run, |seq, phase| match phase {
+        Phase::Dispatch if seq == from => first.clone(),
+        _ => BTreeSet::new(),
+    });
+}
+
+#[test]
+fn every_whole_decode_is_counted() {
+    // Each way of decoding a whole spec is counted, so an empty count shows that no spec was decoded.
+    let h = crate::common::Harness::new();
+    let spec = (*h.engine.markets[&BTC].spec).clone();
+    let json = serde_json::to_string(&spec).expect("a spec encodes");
+    let encoded = || LazySpec::encoded(json.as_bytes().into(), 0..json.len(), spec.quote_currency);
+    let counted = |read: &dyn Fn(&mut LazySpec)| {
+        DECODED.with(|decoded| decoded.borrow_mut().clear());
+        read(&mut encoded());
+        DECODED.with(|decoded| decoded.take())
+    };
+    assert!(counted(&|lazy| _ = lazy.schedule()).is_empty(), "a member read decodes nothing whole");
+    assert_eq!(counted(&|lazy| _ = lazy.symbol.len()), [BTC]);
+    assert_eq!(counted(&|lazy| lazy.max_slippage_bps += 1), [BTC]);
+    assert_eq!(counted(&|lazy| _ = format!("{lazy:?}")), [BTC]);
+    assert_eq!(counted(&|lazy| _ = serde_json::to_string(&*lazy)), [BTC]);
+    // A source that maps a contract named `binary` puts that name where a binary would be. `is_binary` then decodes
+    // the whole spec.
+    let from = chrono::DateTime::from_timestamp(1_700_000_000, 0).expect("a time");
+    let contracts: Vec<FuturesContract> =
+        ["A1", "binary"].map(|code| FuturesContract { contract: code.into(), from }).into();
+    let symbols = ["A1", "binary"].map(|code| (code.to_owned(), format!("X{code}"))).into();
+    let source = crate::market::ListedSource { name: "venue0".into(), product: "BTC".into(), contracts: symbols };
+    let mapped = MarketSpec { contracts, sources: vec![source], ..spec };
+    let json = serde_json::to_string(&mapped).expect("a spec encodes");
+    let lazy = LazySpec::encoded(json.as_bytes().into(), 0..json.len(), mapped.quote_currency);
+    DECODED.with(|decoded| decoded.borrow_mut().clear());
+    assert_eq!(lazy.is_binary(), Some(false));
+    assert_eq!(DECODED.with(|decoded| decoded.take()), [BTC]);
+}
+
+/// Runs `run`'s commands on `h`, then runs every unit again from its witness. Panics if a unit decodes whole any spec
+/// other than those that `allowed` returns for the unit's seq and phase. Also panics if a unit of the stress refresh's
+/// market phase decodes more than one spec.
+fn every_unit_decodes_within(
+    h: &mut Harness,
+    run: impl FnOnce(&mut Harness),
+    allowed: impl Fn(u64, Phase) -> BTreeSet<MarketId>,
+) {
+    let (from, markets) = (h.log.len() as u64, h.engine.markets.len());
+    run(h);
+    let commands = h.log.len() - from as usize;
+    assert!(markets > 3, "{markets} markets");
+    let mut stress_units = 0;
+    DECODED.with(|decoded| decoded.borrow_mut().clear());
+    prove_log(&h.log, |unit| {
+        let decoded: BTreeSet<MarketId> = DECODED.with(|decoded| decoded.take()).into_iter().collect();
+        let (seq, phase) = (unit.input.sequenced().seq, unit.outcome.report.phase);
+        if seq < from {
+            return;
+        }
+        if phase == Phase::StressMarkets {
+            stress_units += 1;
+            assert!(decoded.len() <= 1, "{seq}: {decoded:?}");
+        }
+        assert!(decoded.is_subset(&allowed(seq, phase)), "{seq} (from {from}) {phase:?} decodes {decoded:?}");
+    });
+    assert!(stress_units >= commands * markets, "each command refreshes every market's stress");
+}
+
+/// Returns the name of venue `n`.
+fn venue(n: usize) -> String {
+    format!("venue{n}")
+}

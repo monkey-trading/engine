@@ -311,7 +311,7 @@ impl Engine {
         }
         let now = self.hold_clock_time();
         let keep_from = self.volume_keep_from(now);
-        let currency = self.markets[&exec.market].spec.quote_currency;
+        let currency = self.markets[&exec.market].spec.quote_currency();
         let usd = |qty: Fixed| currency.to_usd(qty.mul(mark.price), mark.fx, Rounding::Down);
         let closes = !mark.held.is_zero() && mark.held.signum() != exec.side.sign();
         let closing = if closes { mark.qty.min(mark.held.abs()) } else { Fixed::ZERO };
@@ -368,7 +368,7 @@ impl Engine {
         let mut window = self.standing_window(account, now);
         let today = &mut window[WINDOW_DAYS - 1];
         for close in closed {
-            let currency = self.markets[&close.market].spec.quote_currency;
+            let currency = self.markets[&close.market].spec.quote_currency();
             let matured = close.qty - volume.unmatured(close.market, now).min(close.qty);
             *today = plus(*today, currency.to_usd(matured.mul(close.price), close.fx, Rounding::Down));
         }

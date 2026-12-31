@@ -157,7 +157,7 @@ impl Sequencer {
     /// The parked handover's stop, once its final checkpoint is written; refused, and sequencing goes
     /// on, once `HANDOVER_WAIT` runs out first. A refused handover needs no final checkpoint, so its wait
     /// is given up as a paced checkpoint's is: nothing is signed, and the next paced checkpoint covers
-    /// its seq.
+    /// its seq. A checkpoint that closes an interval goes on waiting, in full.
     pub(super) fn admitted_handover(&mut self) -> Option<oneshot::Sender<anyhow::Result<()>>> {
         let (reply, until) = self.handover_waits.take()?;
         if self.checkpoint_waits.is_none() && self.last_checkpoint == self.engine.last_seq() {
@@ -172,7 +172,8 @@ impl Sequencer {
              handover is refused until one does"
         ));
         let _ = reply.send(Err(anyhow::anyhow!(refused)));
-        if self.checkpoint_waits.is_some() {
+        // No later checkpoint over the same parent can take the place of one that closes an interval.
+        if self.checkpoint_waits.is_some() && !self.tip_closes_interval() {
             debug!(seq = ?self.engine.last_seq(), "the refused handover's final checkpoint stops waiting");
             (self.checkpoint_waits, self.paced_waits.since) = (None, None);
             self.paced_waits.deferred.get_or_insert((self.clock.instant(), false));

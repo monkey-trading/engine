@@ -291,7 +291,7 @@ fn capture_population(count: u64) -> (Duration, Duration, Duration) {
     for index in 0..216 {
         let checkpoint = cp.clone();
         let started = Instant::now();
-        black_box(&seq).queue_checkpoint(checkpoint).unwrap();
+        black_box(&mut seq).queue_checkpoint(checkpoint).unwrap();
         let elapsed = started.elapsed();
         if index >= 16 {
             samples.push(elapsed);

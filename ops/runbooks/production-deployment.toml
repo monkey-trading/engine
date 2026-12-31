@@ -4,9 +4,9 @@
 # and the node refuses a different budget, epoch or cooldown than the contracts hold. Decided by the owner on
 # 2026-11-14 (#436), and for #1175 the operator schedule's heartbeat rule on 2026-11-21 and its other
 # values and the parameter vote's on 2026-11-22.
-# deploy-and-rollback.md uses them: "Deploy the contracts", "Deploy the rotation contracts" and "Deploy the bond
-# escrow" for the contracts' constructors, and steps 8 and 9 of "First deployment" for `init-emissions` and
-# `init-staking`.
+# deploy-and-rollback.md uses them: "Deploy the contracts", "Deploy the rotation contracts", "Deploy the bond
+# escrow" and "Deploy the replay dispute game" for the contracts' constructors, and steps 8 and 9 of "First
+# deployment" for `init-emissions` and `init-staking`.
 # A test (`tests/production_deployment.rs`) holds each value to the decision and the runbook's
 # commands to this file.
 #
@@ -44,6 +44,10 @@ stamp_tolerance = 900 # 15 minutes
 challenge_window = 3600 # 60 minutes
 young_cap_bps = 1000 # 10% of the vault's USDC per rolling 24 hours
 young_for = 86400 # 1 day
+# The tuple's fifth field is the planned address of the vault's holds, which has no value here. `max_interval`, its sixth
+# and last: the most commands a checkpoint covers after its parent's, so that a replay dispute dissects them in at most
+# five rounds of 16. The store takes 1 to 1,048,576 (16^5).
+max_interval = 1048576 # 16^5 commands
 # The vault's last constructor argument is the list of its dispute contracts, which names the launch `FaultProof` and
 # `InputProof` at their planned addresses and has no value here.
 
@@ -166,6 +170,14 @@ inconclusive_forfeit_bps = 2000 # 20%
 max_multiple = 8 # each bond reaches at most eight times its base
 halving_period = 2592000 # 30 days
 
+# The share of every slashed self-bond that is burned, whoever proves the fault, in basis points. `FaultProof`'s,
+# `InputProof`'s, `Availability`'s and `PriceVote`'s constructors accept it as their last argument, and the replay
+# dispute game reads `Availability`'s. Each contract accepts 1 to 9,999, and nothing changes the share once it is
+# deployed. Half is an interim value until the watcher calibration study, `research/watcher-calibration/`, sets the
+# share.
+[bond_burn]
+bps = 5000 # half
+
 # `Availability`'s constructor (deploy-and-rollback.md, "Deploy the holds and availability challenges"), after the launch
 # vault and the bond escrow: the seconds from a challenge's opening by which its range must be published, and the USDC
 # base units a lost bond pays its publisher per byte of its publication's calldata. The deadline is #1675's interim
@@ -184,6 +196,28 @@ gas_rate = 64 # USDC base units per calldata byte, about $67 a MiB
 # watcher calibration (#1683) sets it.
 [input_proof]
 allowed_lag = 43200 # 12 hours
+# `ReplayDisputeExtension`'s and `ReplayDispute`'s constructors (deploy-and-rollback.md, "Deploy the replay dispute
+# game"), after the launch vault, the bond escrow and the availability contract, which both take first; the game alone
+# takes `horizon_levels`. Its challenges and open defences post `[bond_escrow]`'s replay bond; the reserved defence posts
+# none. The times are in seconds: each
+# move's time, from a minute to a day; the window in which a game's last step must be proven, from a minute to 7 days;
+# and a verification session's time, from a minute to a day. A side's list of what the disputed step reads weighs at
+# most `max_list_weight`, at least 1. All are the owner's interim values (#1698). None can change once the game is
+# deployed, but for the horizon, which the vault's timelock may only raise. The game's address, the step verifier's and
+# the record of each release's guest program have no value here: the timelock's batch in "Name the replay dispute game"
+# names the game among the vault's dispute contracts and sets the verifier and the record, the registry's once it is
+# deployed, on the game's proofs contract.
+[replay_dispute]
+move_time = 1800 # 30 minutes
+proof_window = 21600 # 6 hours: the costliest command measured proves in about 1.5 (research/zkvm-replay)
+session_time = 3600 # 1 hour
+max_list_weight = 150 # research/zkvm-replay's N: two lists' 300 addresses fit the 4.5 hours the window leaves
+# The rounds of 16 that a command's micro-steps take, from 1 to 15: 16^8 = 2^32 micro-steps, engine-core's
+# `TRACE_HORIZON`.
+horizon_levels = 8
+# The state root of an empty engine, from which a log's first checkpoint is disputed
+# (crates/core/tests/fixtures/replay_init.json).
+genesis_root = "0x3015cc2d99d74b48829b4113878a737afc27da09f8f68c134672bd184b3ae31a"
 
 # `PriceVote`'s constructor (deploy-and-rollback.md, "Deploy the price vote"), after the availability contract: the
 # vote's terms, the bounds its rule sets keep, and its first rule set. The terms are #1677's (owner, 2026-12-09):

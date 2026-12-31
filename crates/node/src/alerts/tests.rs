@@ -241,7 +241,13 @@ async fn a_routing_task_that_dies_is_reported_and_drain_still_returns() {
             deliveries.spawn(async { panic!("delivery bug") });
             tokio::spawn(survivor)
         };
-        let mut routing = Routing { router, deliveries, drain: Some(drain_tx), metrics: Arc::new(Metrics::new()) };
+        let mut routing = Routing {
+            router,
+            deliveries,
+            drain: Some(drain_tx),
+            metrics: Arc::new(Metrics::new()),
+            restored: Vec::new(),
+        };
         let err = timeout(Duration::from_secs(5), routing.stopped()).await.expect("the dead task is reported");
         assert!(format!("{err:#}").contains(reported), "{dying}: {err:#}");
         // Returns, rather than polling a dead task's handle a second time.
@@ -281,7 +287,7 @@ async fn drain_gives_up_after_its_grace_and_stops_the_tasks() {
     });
     let metrics = Arc::new(Metrics::new());
     metrics.alert_pages_pending.get_or_create(&SeverityLabel { severity: "critical" }).set(2);
-    let routing = Routing { router, deliveries, drain: None, metrics };
+    let routing = Routing { router, deliveries, drain: None, metrics, restored: Vec::new() };
     let written = Written::default();
     let _logging = set_default(registry().with(fmt::layer().with_writer(written.clone()).with_ansi(false)));
     routing.drain(Duration::from_millis(10)).await;

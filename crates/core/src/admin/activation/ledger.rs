@@ -91,7 +91,7 @@ impl Engine {
     /// only once relisted with a positive one.
     fn divergence_shares(&mut self, migration: &mut Migration) -> StepFlow {
         if let Some((id, market)) = self.markets.next_after(migration.market()) {
-            let bound = market.spec.price_rules.max_divergence_bps;
+            let bound = market.spec.price_rules().max_divergence_bps;
             migration.member = Some(Member::Market(*id));
             migration.carried.widest = Some(migration.carried.widest.map_or(bound, |widest| widest.max(bound)));
             return StepFlow::More;

@@ -1,9 +1,12 @@
 //! A micro-step's complete witness (`engine_core::witness`), from `V116`: every unit of a log runs from the witness of
 //! an honest side's list to the claim the whole engine reaches; padding the lists with genuine accounts before and after
-//! the ones listed, with addresses no account holds and with whole families gives the same claim; and a witness that
-//! leaves out any member it gives of a set its unit reads is refused or reaches the same claim.
+//! the ones listed, with addresses no account holds and with whole families gives the same claim; a witness that
+//! leaves out any member it gives of a set its unit reads is refused or reaches the same claim; and the accounts a
+//! command's fills touched prove from the parts of their trees the witness gives.
 
 mod common;
+#[path = "witness/filled.rs"]
+mod filled;
 #[path = "witness/forged.rs"]
 mod forged;
 
@@ -17,7 +20,7 @@ use common::session_keys::funded_at;
 use common::sub_accounts::{factory, open, rest_for, sub, trade, transfer, withdraw_as};
 use common::witness::{Unit, prove_log, quiet_missing};
 use common::{BTC, Client, ETH, Harness};
-use engine_core::command::AdminCommand;
+use engine_core::command::{AdminCommand, Command};
 use engine_core::event::Event;
 use engine_core::machine::Phase;
 use engine_core::protocol::ProtocolVersion;
@@ -29,7 +32,7 @@ fn every_unit_of_a_session_with_a_family_resting_orders_markouts_and_a_trail_pro
     let (h, _) = family_session(ProtocolVersion::LATEST);
     let proved = prove_log(&h.log, |_| {});
     assert!(proved.sparse > 100, "{proved:?}");
-    assert!(proved.custody > 0, "the funding deposits change custody state, which a step refuses");
+    assert_eq!(proved.custody, 0, "every custody change proves from its witness: {proved:?}");
 }
 
 #[test]
@@ -96,8 +99,25 @@ fn every_unit_of_the_latest_reference_log_under_v116_proves_from_its_witness() {
         .lines()
         .map(|line| serde_json::from_str::<common::reference::ReferenceEntry>(line).expect("an entry").sequenced)
         .collect();
-    let proved = prove_log(&log, |_| {});
-    assert!(proved.sparse > 100, "{proved:?}");
+    // In `V119` and later every custody command's units prove, the log's deposits, credits and frontiers among them.
+    let mut custody = 0;
+    let proved = prove_log(&log, |unit| {
+        let indexed = unit.engine.protocol_version() >= ProtocolVersion::V119;
+        custody += u64::from(indexed && is_custody(&unit.input.sequenced().cmd));
+    });
+    assert!(proved.sparse > 100 && custody > 20, "{proved:?}: {custody} custody units");
+}
+
+/// Whether `command` is one the custody adapter sequences for a receipt or the finalised frontier.
+fn is_custody(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::CustodyDeposit(_)
+            | Command::AccessCustodyDeposit { .. }
+            | Command::AccessCustodyReplacement { .. }
+            | Command::CustodyFinalised(_)
+            | Command::CustodyReorganisation { .. }
+    )
 }
 
 #[test]

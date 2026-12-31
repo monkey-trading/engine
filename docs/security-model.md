@@ -6,6 +6,12 @@ This page states what each component of monkeytrading guarantees, and then its k
 a report counts as a new finding. A report that rests only on a limit stated here is not a new
 finding.
 
+At launch, one organisation, the launch operator, fills every role that the system is built to
+share. The page
+[Spreading trust beyond the launch operator](spreading-trust.md) says what that means for a trader.
+It also describes the stages, each marked by conditions rather than dates, by which the project
+intends to share those roles.
+
 - **Trading:**
   - [Signed requests and answers](#signed-requests-and-answers)
   - [Account screening](#account-screening)
@@ -979,27 +985,51 @@ The trading server refuses to process an instruction whose canonical JSON takes 
 The tools that build instructions refuse such an instruction first. In `V114` and later, a replay
 rejects a log entry that holds one.
 
-Some records have leaves of their own, so that the remaining-state leaf and an account's
-reversed-deposit leaf stay bounded however many records the mirrors and listings add. These records
-have their own leaves:
+Some records and parts of the state have leaves of their own. The remaining-state leaf and an
+account's reversed-deposit leaf therefore stay bounded however many records the mirrors and
+listings add. A dispute step also reads the largest parts only when it needs them. These have
+their own leaves:
 
 - the waiting elections, the rotation sets, the turn assignments and the rejected turns;
 - each penalised member's fault record, and each account's time in office;
 - the frozen binary models and launch terms;
 - each market's pending listing notice, launch bands and proposed listing;
 - each pending governance change;
-- each of an account's reversed deposits.
+- each of an account's reversed deposits;
+- the binary option terms and the offset grid of the protocol parameters;
+- the pending parameter notice, and the offset grid that the parameters launched with;
+- the listing that a waiting close-spread ceiling adoption binds;
+- the restrictions that apply, and the market baselines stored while a restriction applies;
+- each underlying's option volatility surfaces, binary settlement windows and binary volatility
+  level;
+- each benchmark's dated rates.
+
+In protocol versions up to `V122`, the parts from the binary option terms on are kept in the
+remaining-state leaf.
 
 The engine's bounds test walks the shape of every leaf's state and every instruction. It fails on a
-collection or string with no stated limit, and prints the worst-case size of the remaining-state
-leaf and of one market's leaves.
+collection or string with no stated limit. It prints the worst-case size of the remaining-state
+leaf, of one market's leaves and of each part that has a leaf of its own.
 
 Each holder that a corporate action captures has a leaf of its own. The action's leaf keeps the
 instruction, the number of holders captured and the reason that a failed split failed.
 
-A dispute step reads the remaining-state leaf and every market's leaves. With every cap reached at
-once, that is about 34 MB, once a market's trail peaks leave its leaf. That size has not yet been
-measured against the dispute's step budget.
+Every dispute step reads the remaining-state leaf, every market's leaves and every market's bounds
+leaf, which holds its pending listing notice, launch bands and proposed listing. The markets include
+each binary strike. Every step also reads the records that every witness gives whole. These are the
+operators' records, from the waiting elections to the time in office, the frozen binary models and
+launch terms, each pending governance change and the exit terms.
+
+With every cap reached at once, the remaining-state leaf takes at most about 241 KB. One market's
+leaves take at most about 412 KB besides its trail peaks, which have a leaf of their own. Its
+bounds leaf takes at most about 666 KB. For 256 markets other than binary strikes, these leaves
+come to about 276 MB. That is only part of what a step reads. The markets of up to 2,000 binary
+strikes and the records that every witness gives whole come on top of it.
+
+A step that reads a part with a leaf of its own also reads that part's leaf. The largest such leaf
+is one underlying's option surfaces, at most about 2.2 MB. While the activation of `V123` moves the
+parts into their leaves, the remaining-state leaf still holds each part not yet moved, up to about
+8 MB. None of these sizes has yet been measured against the dispute's step budget.
 
 ### Checks against the vault
 
@@ -1015,13 +1045,27 @@ chain.
 The vault counts each signing key that it installs as a new signer epoch. The trading server posts
 each checkpoint to the vault's checkpoint store. The store keeps every field that the enclave signs
 for each sequence number, with the signing key and the block time of the post. The store rejects a
-checkpoint in three cases:
+checkpoint in four cases:
 
 - its epoch is not the vault's current signer epoch;
+- it covers more instructions than the store's interval cap, counted from its parent or, with no
+  parent, from the log's first instruction. The cap is 1,048,576 (16 to the fifth power) at launch.
+  It is set when the vault is deployed, and limited to between one and that many;
 - its timestamp is earlier than its parent's;
 - its timestamp lies more than the store's tolerance from the block's time, either way. The
   tolerance is 15 minutes at launch. It is set when the vault is deployed, and limited to between a
-  minute and 30 days.
+  minute and 30 days. A checkpoint that covers exactly the interval cap may carry a timestamp older
+  than the tolerance, but no later one.
+
+The cap keeps the instructions between two checkpoints to five rounds of a replay dispute's 16-way
+split, as [The replay dispute game](#the-replay-dispute-game) describes. The trading server writes a
+checkpoint after every interval cap's worth of instructions, whether it can post it or not.
+
+After a posting delay, it posts the checkpoints it wrote as a chain, oldest first. Each full link is
+exempt from the tolerance, and the newest link meets it. While a signed checkpoint is not yet final,
+the trading server also writes links counted from the last final checkpoint. If that signed
+checkpoint goes stale before it posts, the chain from the last final checkpoint posts instead,
+except in the cases listed under the replay dispute game's known limits.
 
 ### Seals
 
@@ -2238,23 +2282,34 @@ replay dispute. A replay checks the turn and position. The vault stores the rele
 as signed, and neither a replay nor the checkpoint store checks them. The schedule's revisions of
 the assignment are the record to compare them with.
 
-The vault's checkpoint store rejects a checkpoint whose timestamp is more than its tolerance from
-the block's time, earlier or later. The tolerance is 15 minutes at launch. A checkpoint therefore
-cannot claim a time that the chain contradicts. The store also rejects a timestamp earlier than its
-parent's, and an epoch that is not the vault's current one.
+The vault's checkpoint store rejects a checkpoint whose timestamp is more than its tolerance ahead
+of the block's time. It also rejects one more than its tolerance behind, unless the checkpoint
+covers exactly the interval cap. The tolerance is 15 minutes at launch. A checkpoint therefore
+cannot claim a time more than the tolerance later than the chain's, and only a full interval can
+claim one more than the tolerance earlier.
+
+The store also rejects a timestamp earlier than its parent's, and an epoch that is not the vault's
+current one.
 
 The limit applies to the last command's timestamp only. The timestamps of earlier commands are known
 only to be no later than it.
 
-The vault may reject a checkpoint for good, because the finalized block's time is past its timestamp
-by more than the tolerance, or because its epoch has passed. Such a checkpoint is superseded. The
-trading server records that durably before anything else. It drops the checkpoint and every
-checkpoint signed past it, and raises the Warning `checkpoint_superseded`.
+The vault may reject a checkpoint for good. Either its epoch has passed, or the finalized block's
+time is past its timestamp by more than the tolerance and it covers less than the interval cap. Such
+a checkpoint is superseded. The trading server records that durably before anything else. It drops
+the checkpoint and every checkpoint signed over it, and raises the Warning `checkpoint_superseded`.
 
-The trading server's next checkpoint is signed over the same parent, and a restart never posts the
-superseded one again. A checkpoint is superseded only once a finalized block shows that the vault
-can no longer take it. Supersession is therefore recorded one finality delay after the checkpoint's
-timestamp falls outside the tolerance.
+The trading server then signs its next checkpoint over the superseded checkpoint's parent, with one
+exception. The superseded checkpoint may follow the last final checkpoint directly, or through
+checkpoints that each cover exactly the interval cap. The next is then signed over the newest link
+of the chain counted from its parent, if there is one, as
+[Checks against the vault](#checks-against-the-vault) describes.
+
+A restart never posts the superseded checkpoint again.
+
+A checkpoint is superseded only once a finalized block shows that the vault can no longer take it.
+Supersession is therefore recorded one finality delay after the checkpoint's timestamp falls
+outside the tolerance.
 
 `engine replay` checks these fields of each such checkpoint against its replay:
 
@@ -2447,11 +2502,12 @@ Known limits:
   [Fault proofs](#fault-proofs) describes.
 - An availability challenge holds payments only while a range of a checkpoint's instructions is
   unpublished.
-- No contract holds a checkpoint's payments by itself when its state root disagrees with a replay of
-  the true log. No two signed artefacts contradict such a root, so no fault proof can strike it.
-- Within the window, only the guardian stops a checkpoint with a false state root from paying, by
-  its pause or by retiring the signing key. The guardian's pause stops withdrawals and distribution
-  claims only.
+- The vault does not name the replay dispute game. No contract therefore holds a checkpoint's
+  payments by itself when its state root disagrees with a replay of the true log. No two signed
+  artefacts contradict such a root, so no fault proof can strike it.
+- Within the window, only the guardian therefore stops a checkpoint with a false state root from
+  paying, by its pause or by retiring the signing key. The guardian's pause stops withdrawals and
+  distribution claims only.
 - `MonkeyMinter` reads `claimRoot`, which the guardian's pause leaves open. Only retiring the
   signing key also stops MONKEY claims against a checkpoint with a false state root.
 - A hold that ends in the checkpoint's favour before the checkpoint is a day old leaves its payments
@@ -2465,9 +2521,11 @@ Known limits:
 
 ## Replay disputes
 
-No dispute contract runs a replay dispute. The engine's code makes the checks that one step of such
-a dispute needs, and each release builds a guest that proves one step. A contract verifies the proof
-that decides a step, as [The step proof's verifier](#the-step-proofs-verifier) describes.
+The replay dispute game runs a replay dispute on chain, as
+[The replay dispute game](#the-replay-dispute-game) describes. The engine's code makes the checks
+that one step of such a dispute needs, and each release builds a guest that proves one step.
+A contract verifies the proof that decides a step, as
+[The step proof's verifier](#the-step-proofs-verifier) describes.
 
 A replay dispute settles a checkpoint whose root the published commands do not produce. The two
 sides narrow their disagreement to one command, and then to one step inside that command. A
@@ -2587,10 +2645,26 @@ because every step reads them. It also gives the leaf of the remaining state, wh
 that no other leaf holds. That leaf names every listed market and holds the size of each set that a
 step counts or tests for emptiness.
 
+The largest parts of the remaining state have leaves of their own. The witness gives each of those
+parts only to a step that reads it, and proves each part it gives against its leaf. An honest side
+gives each witness the parts that the unit read when the side ran the command on its full state. A
+step that reads a part that the witness leaves out ends with no claim.
+
+The remaining-state leaf lists each underlying and each benchmark that holds such a part. A step
+that goes through the underlyings or the benchmarks therefore finds every one, whether or not the
+witness gives its part. The step writes each part that the witness gives into that part's leaf
+again, so no change to a part escapes the state root.
+
 The witness gives each market as the JSON that its leaf hashes. It also gives the lengths of the
 listing and the quotes, which open that JSON. The step hashes the JSON, so the market it rebuilds
 is the one the root commits. It decodes a market's listing and quotes only when the step reads
 them.
+
+A step that needs only part of a listing, such as its trading hours or its price rules, reads that
+part from the JSON without decoding the rest. It reads a part directly only when the given JSON is
+the listing alone. That JSON ends with a closing brace and does not continue into the market's
+quotes. In any other case, the step decodes the whole listing. So it accepts and rejects the same
+witnesses as a step that decodes every listing it reads.
 
 The market's other fields follow the quotes, and the step decodes them at once. They must decode
 as the market's own fields and nothing else, which fixes where the quotes end. A listing or quotes
@@ -2624,13 +2698,16 @@ An action is removed once it applies. A dividend that fails is also removed. A s
 stays pending, and its holders keep their leaves. A step that reads all of an action's holders at
 once rejects a witness that gives fewer holders than the action's leaf counts.
 
-A witness may leave out two kinds of entry that a step does not read. The first is a market's
+A witness may leave out three kinds of entry that a step does not read. The first is a market's
 trailing-stop peaks. A trailing stop follows the best price that the market has reached since the
 stop was set. The peaks hold those prices for the market's stops. The market's leaf still counts the
 stops that the peaks cover.
 
-The second is the pending markouts of accounts that no list names. If a step reads an entry that the
-witness left out, the step ends without a result.
+The second is the pending markouts of accounts that no list names. The third is the parts of the
+trees of a command's touched accounts that lie off the paths to the accounts that the step reads. The
+touched accounts are the accounts that the command's fills touched, and
+[The checks after fills and the markout pass](#the-checks-after-fills-and-the-markout-pass) defines
+their trees. If a step reads an entry that the witness left out, the step ends without a result.
 
 The witness proves each part against the claim's root. It gives the part of the state tree on the
 paths from the root to each key that the step reads or writes. It gives each subtree off those paths
@@ -2650,10 +2727,11 @@ restore point, that step runs on the state saved there. Its witness therefore pr
 against the root saved with the restore point. The claim's continuation holds that root, so the
 witness cannot choose it.
 
-One part of a witness is proven against the claim's continuation rather than a root. A step that
-allocates a reward period's MONKEY takes one account's weight from its witness. The witness proves
-that weight against the tree of weights that the continuation commits to, as the allocation below
-describes.
+Two parts of a witness are proven against what the claim's continuation holds, not against the state
+root. The first is the parts of the touched accounts' trees. Each is proven against its tree's root,
+and a step that returns to a restore point uses the root kept there. The second is one account's
+weight, which a step that allocates a reward period's MONKEY takes from its witness. The witness
+proves it against the tree of weights that the continuation commits to.
 
 Every entry that a witness gives must be covered by a leaf under the root. A position and a bet
 share one kind of leaf, and the account leaf counts them together. A step therefore rejects a
@@ -2687,15 +2765,15 @@ witness gives all of that account's pending markouts once the step reads the acc
 
 | Class | What the step requires | Kinds of leaf |
 |---|---|---|
-| Given whole | the leaf, or every member of the set | the remaining state, the exit terms, pending corporate actions, the operator, vote and binary records in leaves of their own |
+| Given whole | the leaf, or every member of the set | the remaining state, the exit terms, the custody state, pending corporate actions, the operator, vote and binary records in leaves of their own |
 | Keyed by an address | every leaf of each listed address and its family, given or proven absent | accounts and every entry keyed by an account |
 | Keyed by a market | every listed market's leaves | markets, markout spreads |
-| Looked up by key | each key the step reads, proven present or absent | credited and staking references, receipts and their transactions, legacy principal, approvals, corporate references, a market's trailing-stop peaks, a corporate action's captured holders as a capture writes them and a payment or removal takes them |
+| Looked up by key | each key the step reads, proven present or absent | credited and staking references, receipts and their transactions, legacy principal, approvals, corporate references, a market's trailing-stop peaks, a corporate action's captured holders as a capture writes them and a payment or removal takes them, the custody indexes' entries but the withdrawal tickets, the largest parts of the remaining state in `V123` and later |
 | Given whole by group | every member of each group the step reads, as many as the group's own leaf counts | a corporate action's captured holders, if a step reads them all at once |
-| Walked | each member the step reads is one a list names | accounts, period results, stakes, note holdings, working orders and holders per market, holders per strike, the withdrawal queue's head, a corporate action's captured holders |
-| Contiguous queue | the entries read at the queue's ends or by position | pending markouts, queued note redemptions, awards |
+| Walked | each member the step reads is one a list names | accounts, period results, stakes, note holdings, working orders and holders per market, holders per strike, the withdrawal queue's head, a corporate action's captured holders, pending and held deposits, the custody indexes' receipts, missing runs and recorded principals |
+| Contiguous queue | the entries read at the queue's ends or by position | pending markouts, queued note redemptions, awards, the withdrawal queue's tickets |
 | Emptiness by a committed count | the set's size, from the remaining-state leaf or a market's leaf | every set a step counts or tests for emptiness |
-| Scan | every member | receipts, which the activations of V26 and V77 scan, and staking references, which the activation of V27 scans |
+| Scan | every member | receipts, which the activations of V26 and V77 and the recording of the input counters scan, and staking references, which the activation of V27 scans |
 
 The exit terms are a single leaf, which contains every figure that the section on
 [the exit terms](#the-exit-terms) lists.
@@ -2790,8 +2868,21 @@ charges so far. Each charge extends them, and the last charge gives the root ove
 
 #### The checks after fills and the markout pass
 
-The claim holds the accounts that a command's fills touched. Each step reads one of those accounts
-by address, and checks whether it is below its close-out level.
+The accounts that a command's fills touched are its touched accounts. The claim commits to them
+through a Merkle tree over them. Each account's key in the tree is its address, so the keys run in
+account order. The claim holds the tree's root and the number of accounts, and so stays the same
+size however many accounts the fills touch. While a check runs, the claim commits to the accounts it
+checks in the same way.
+
+A fill adds its account to the tree, unless the tree already holds it. The witness gives the part of
+the tree on the path to that account, which shows whether the tree holds it. Each step of a check
+takes one account, the next after the last one it took. The witness gives the part of the tree on
+the paths to both accounts, which shows that no account lies between them. The first step takes the
+account with the lowest address, and its path shows that no account comes before it.
+
+The step checks each part against the root in the claim. The step then reads the account by
+address, and checks whether that account is below its close-out level. A step that reads an account
+that a part leaves out ends without a result.
 
 The markout pass takes one markout per step from the head of the queue. It returns those that must
 still wait, one per step. The queue runs without a gap, so the step reads it at its ends or by
@@ -2813,8 +2904,8 @@ left comes from the committed size.
 
 The command then allocates the reward period's MONKEY to the weighed accounts by their weights. The
 weighed accounts and their weights form a list, in account order. The claim commits to the list by
-a Merkle tree over it. It holds the number of entries and the root of each complete subtree, which
-is at most 32 hashes.
+a Merkle tree over it. The claim's continuation holds the number of entries and, for each level of
+the tree up to the highest it fills, the root of one complete subtree. That is at most 32 hashes.
 
 Each step takes one account at its place in the list. The witness gives that account's weight with
 the hashes beside its path to the tree's root. The step checks the path before it reads the account
@@ -2830,6 +2921,60 @@ Every market is in every witness, so the next market is the same.
 Each step takes the request at the head of the withdrawal queue. The honest list names that
 request's key. For each listed key below it, the witness proves that no request exists. The union
 therefore yields the same request. The step reads the request's account by address.
+
+#### Custody instructions
+
+Under protocol version V119 and later, the state root commits the custody indexes. The indexes hold
+these entries:
+
+- each live receipt above the finalised frontier;
+- the live receipts at each vault deposit id;
+- the receipts that are still pending;
+- each transaction's terminal hold, and its count of legacy credits;
+- each run of vault deposit ids that no live receipt holds, called a missing run;
+- the principal recorded at each such id;
+- each queued withdrawal's ticket, and the ticket at the queue's head.
+
+A custody instruction reads each entry by its key, or finds one with a search over a range of keys.
+The frontier count is the deposit count at the finalised frontier. A frontier's advance takes the
+live receipt in the lowest block, one receipt per step. It then forgets each missing run and
+recorded principal below its new frontier count.
+
+The exit terms' refresh seeks the missing runs and recorded principals from the frontier count. It
+also seeks the highest vault deposit id that a live receipt holds. A reorganisation reads each
+move's receipts by key, and seeks the missing run before an id.
+
+Each search takes the least or the greatest entry in its range, and the step records the entry that
+it finds. The honest list names that entry's key. Every entry that the witness gives is proven
+present, so none lies nearer than the true entry. The union therefore finds the same entry. When the
+search finds none, no genuine entry lies in the range.
+
+The root commits no count of a custody index's entries, so no witness can show it gives every
+entry. No custody instruction reads a whole index. The step rejects a read of every entry of an
+index once the read covers an entry that the witness gives.
+
+Recording the input counters reads every receipt above the finalised frontier. The step then
+requires the witness to give every receipt, against the count that the remaining-state leaf commits.
+
+A credit's repayment walks the deposits kept against its account, which the account's
+reversed-deposit leaf counts. The witness gives all of them once the step reads the account.
+
+The exit terms hold the total principal of the pending deposits and of the held deposits. A witness
+need give only the deposits that the step reads, so the step cannot add these totals up again. The
+witness gives the exit terms that the claim's root holds, and the step checks them against their
+leaf.
+
+For each pending or held deposit that the step wrote, it adds the new principal and takes away the
+old one. The step wrote each such deposit by its key, so the witness proves the old one present or
+absent. The deposit cursor, the listed missing ids, the unlisted principal and the receipt principal
+come from the custody state. The frontier count comes from the remaining state. Every witness gives
+both whole.
+
+A pending or held deposit's leaf depends on whether its receipt is recorded. For each such deposit
+that the step changed, the step requires the witness to prove the receipt present or absent.
+
+The step rejects a read of a held deposit, or of a queued withdrawal, whose leaf the witness gives
+as the other kind's entry. A read of a held deposit is also decided by the deposit's record leaf.
 
 #### Note payments
 
@@ -2955,9 +3100,9 @@ pairing-based wrapper, so the check needs no trusted setup.
 
 The check of the proof that the verifier's tests use costs about 1.3 billion gas, and an Arbitrum
 transaction may use at most 32 million. The check therefore runs as a session of many transactions,
-which anyone may send. The tests' proof takes 69 of them, with two queries in each. A proof of a
-larger trace costs more, and the number of transactions depends on how its sender groups the
-proof's parts.
+which anyone may send. The tests' proof takes 69 of them. Seven carry the transcript, and 62 check
+two queries each, which makes 124 queries. A larger trace's proof costs more, and the number of
+transactions depends on how its sender groups the proof's parts.
 
 A session opens only for a program that the `ReleasePrograms` contract records for the step's
 release. It verifies only a proof that commits the step's statement, which the guest commits. The
@@ -2972,8 +3117,8 @@ one run passes every check.
 
 The verifier has these limits:
 
-- It is as sound as SP1's proof system at the parameters that SP1 sets for compressed proofs:
-  124 queries, with proofs of work.
+- It is as sound as SP1's proof system at the parameters that SP1 sets for compressed proofs.
+  It uses 124 queries, with proofs of work.
 - It is a port of SP1's own verifier. Its tests hold it to SP1's code, and the README of
   [`contracts/sp1-vectors`](../contracts/sp1-vectors/README.md) lists each place where it departs
   from that code. No third party has audited it.
@@ -2987,29 +3132,40 @@ and every step of each mass event's own commands on a book of 100 accounts. They
 operator's change to a market whose holders no list names. They also run every step of commands
 that reach a small horizon, including each step back to a restore point.
 
+Under protocol version V119 and later, the tests run every step of custody instructions. These are
+credits, a reversal, a replacement, a frontier's advance, a reorganisation and a repayment of a
+write-off. They also include pending deposits with their screening retries, and credits that adopt
+legacy credits.
+
 Every step of every reference log of protocol version V116 and later also runs through the guest's
 own input, natively. In each one, the statement must reach the claim that the whole log reaches.
 
 Further tests pad the lists with genuine accounts below and above the true members, with addresses
 that hold no account, and with whole families. Others forge one part of an honest witness at a time,
-such as a leaf, a balance, a committed size or an entry that no leaf covers. The step must reject
-each forgery with the error that names it.
+such as a leaf, a balance, a committed size, the exit terms or an entry that no leaf covers. The step
+must reject each forgery with the error that names it.
+
+Other witnesses leave out a receipt, a pending or held deposit, a legacy credit or an entry of the
+custody indexes that the honest witness gives. The step must reject each, or reach the same claim.
 
 ### Known limits
 
-- No dispute contract runs this step. The engine's code, `engine replay --micro-steps --witness` and
-  the guest run the step and its checks.
+- The vault does not name the replay dispute game when it is deployed, so no dispute runs this step
+  on chain. The engine's code, `engine replay --micro-steps --witness` and the guest run the step and
+  its checks.
 - A compressed proof of one step needs about 28 GiB of memory, with one prover worker of each kind.
-- The release that a checkpoint names is stored as signed. Nothing on chain checks it against the
-  release that held the signing key. A checkpoint that names a release with no recorded program, or
-  a release whose guest refuses its state, cannot be proven under its own release.
+- The release that a checkpoint names is stored as signed. The replay dispute game judges a
+  checkpoint under the program of the release the vault named current when it was posted, not the
+  one it names. A checkpoint posted under a release with no recorded program, or a release whose
+  guest refuses its state, cannot be proven.
 - The superset property is a property of the engine's code, not of the root. The tests above check
   it for every kind of step, but they cannot cover every state.
-- A step that changes custody state is rejected, because a witness cannot yet show that the index
-  entries a custody instruction walks are all the entries there are. A step that only moves the
-  withdrawal queue is not rejected. Under protocol versions up to V118, the exit terms at every root
-  read every receipt above the finalised frontier. No step that changes custody state can therefore
-  be proven there.
+- Under protocol versions up to V118, the exit terms at every root read every receipt above the
+  finalised frontier. A step there that changes custody state or the finalised frontier is
+  rejected. A step that only moves the withdrawal queue is not rejected.
+- The root commits no count of a custody index's entries. A step that reads every entry of an index
+  is rejected once the read covers an entry that the witness gives. An instruction that needs such a
+  read needs a committed count first.
 - A step of a command under protocol versions up to V115 is rejected, because the root that it
   starts from commits to no count. A dispute over a command in that part of a log cannot be settled
   from a witness.
@@ -3025,8 +3181,9 @@ each forgery with the error that names it.
 - The activation of V119 starts the committed custody indexes in a separate step. It then builds
   them from every receipt, in a separate step for each receipt. It then lists the exit terms'
   missing ids, in a separate step for each id. Each of those steps is rejected too.
-- A step that reads a trailing-stop peak or a pending markout that the witness left out ends without
-  a result, instead of returning an error. Either way, no proof can be made from that witness.
+- A step may read a trailing-stop peak, a pending markout or an account that a command's fills
+  touched. If the witness left it out, the step ends without a result, instead of returning an
+  error. Either way, no proof can be made from that witness.
 
 ## Holds and availability challenges
 
@@ -3102,8 +3259,9 @@ checkpoint's sequence number or holds it with another points root.
 - If no publication stands by the deadline, anyone can strike the checkpoint. The strike refuses the
   held checkpoint, every later checkpoint and its epoch's other checkpoints that are not settled. It
   retires the signing key, pauses payments and promotes the next member, as
-  [Fault proofs](#fault-proofs) describes. The challenger's bond is returned, and the named member's
-  whole self-bond is slashed to the challenger.
+  [Fault proofs](#fault-proofs) describes. The challenger's bond is returned.
+- The strike also slashes the named member's whole self-bond. Half of the slashed bond is burned,
+  and the challenger is paid the rest.
 - A publication that stands with an entry whose framing fails strikes the checkpoint at once, with
   the same outcome.
 - If another dispute strikes the challenged checkpoint first, the challenge closes. Anyone can close
@@ -3174,7 +3332,8 @@ which its copy lacks too. Once that challenge is answered, it challenges the ran
 holds the end of what its copy lacks.
 
 It opens one challenge at a time, when most of its custody providers find the call succeeds, at the
-nonce a majority of them report. It counts a challenge as opened only once a majority shows it open.
+nonce a majority of them report. The challenge's maximum bond is the current bond, as most of the
+providers report it. The watcher counts a challenge as opened only once a majority shows it open.
 It strikes its challenge once the deadline passes unanswered, and closes it once another dispute
 strikes the checkpoint.
 
@@ -3188,14 +3347,19 @@ Known limits:
   sequence number, `{"seq":<sequence number>,"ts":`, and close its object. An entry that is well
   framed but does not parse as an instruction passes this check. Such an entry is left to whoever
   replays the published range.
+- Another challenge can be lost just before the watcher's challenge lands, which raises the bond
+  above the watcher's maximum. The chain then rejects the watcher's challenge, and the rejection
+  costs the watcher only the gas of the transactions that it sent. At a later poll, the watcher
+  reads the raised bond and challenges again with that bond as its maximum.
 - A member and a challenger acting together can raise the availability bond's multiplier at the cost
   of gas only, up to its cap of eight times the base bond. The challenger's lost bond goes back to
   the member, less the publisher's gas. A watcher should therefore hold the capped bond, $40,000 at
   launch.
 - A member that will not publish can challenge its own ranges first, from another address. Only one
   challenge of a range is open at a time, so no watcher can challenge them. The strike at the
-  deadline then slashes the member's self-bond to the member's own address, and no watcher is paid.
-  The member still loses its qualification until it bonds again.
+  deadline then slashes the member's self-bond and burns half of it. The member's own address is
+  paid the other half, and no watcher is paid. The member loses half its bond for certain, and its
+  qualification until it bonds again.
 - Inside a gap, each instruction is checked by its enclave seal, and the checkpoints after the gap
   commit to all of them. The ML-DSA seals and MACs that the gap lacks cannot be checked. The next
   ML-DSA seal after the gap still covers every instruction before it.
@@ -3258,11 +3422,16 @@ The challenge holds the checkpoint and every later one, as
 challenge of a quote is open at a time. A quote decided once in a signing key's epoch is never
 challenged again in that epoch.
 
-A challenge that is not upheld costs its challenger at least the forfeit, whoever opens it. A
-rejected vote forfeits the whole bond. Any other vote that is not upheld forfeits 20% of it. Without
+A vote that ends without upholding the challenge costs its challenger at least the forfeit, whoever
+opened it. A rejected vote forfeits the whole bond. Any other such vote forfeits 20% of it. Without
 quorum, no one who could have opened or voted in the challenge is paid that 20%. The member that the
 checkpoint names is not paid it either. A challenge of a member's own checkpoint from another address
 therefore costs that member the forfeit too.
+
+A forfeit without quorum is house capital. Before the vault's exit starts, the vault books it as
+surplus. From the exit's start the vault takes no deposits, so the forfeit goes to the vault's
+governance, the timelock, which receives the house remainder too. A vote resolved after the exit
+settled therefore strands nothing in the vault.
 
 A quote is every field the challenge names. A challenge that names another mid or time for the same
 instruction, market and source is a challenge of another quote. It therefore cannot block a
@@ -3290,6 +3459,12 @@ is its divergence limit. The contract keeps the rule as numbered sets. Only the 
 set, and only within bounds that the deployment fixes. Each challenge is judged by the set that
 applied when it opened, so a change of rule never reaches a vote already under way.
 
+A challenge also specifies the rule set that its challenger read, and the most that the challenger
+pays as its bond. The contract rejects the challenge when another rule set applies by the time the
+challenge lands. The contract also rejects the challenge when the bond is higher than the
+challenger's maximum. A challenger is therefore never judged by a rule set that it did not read, and
+never pays more than it agreed to.
+
 A voter answers inside when no quote at that sequence number matches every field that the
 challenge names. The mid must match as the log writes it. Such a challenge names no logged price. A
 log that voters cannot get makes the answer inconclusive, since proving that is the availability
@@ -3310,8 +3485,9 @@ challenge's role.
 **The outcome.**
 
 - **Upheld.** The checkpoint's signing key's epoch is struck as [Fault proofs](#fault-proofs)
-  describes. Payments pause and the next member is promoted. The challenger's bond is returned, and
-  the challenger takes the whole self-bond of the member the checkpoint names.
+  describes. Payments pause and the next member is promoted. The challenger's bond is returned. The
+  member the checkpoint names loses its whole self-bond. Half of it is burned, and the challenger
+  takes the rest.
 - **Rejected.** The hold ends. The voters who answered inside share the bond.
 - **Inconclusive with quorum.** The hold ends and the bond comes back less 20%. Every voter who
   revealed shares the 20%.
@@ -3357,8 +3533,12 @@ outside both ranges.
   lands after that read, and before the challenge lands, still judges the challenge. A challenge
   can land some time after it is sent. Every new rule set passes the timelock's delay first, so it
   is public days before it applies.
-- The stake that votes decides, and a quorum must take part. At launch, the owner's stake share
-  decides these votes.
+- A new rule set, or the settlement of a lost challenge that raises the bond, can land just before a
+  challenge. The contract then rejects the challenge, and the challenger loses only its gas. The
+  challenger must read the rule set and the bond again, and challenge again within the checkpoint's
+  window.
+- The stake that votes decides, and a quorum must take part. At launch, the launch operator's
+  stake share decides these votes.
 - Commit and reveal hide each answer until the reveal. They do not stop a staker from selling its
   vote, or a contract from paying for a revealed one.
 - A skew inside the tolerance passes every vote. A signer writing its own quotes can move every
@@ -3378,9 +3558,284 @@ outside both ranges.
 - A vote without quorum leaves the silent voters' slashed MONKEY in the `PriceVote` contract for
   good.
 - A member knows which quote it forged, so it can challenge that quote first. An upheld vote then
-  strikes its epoch and ends its turn, but pays its self-bond back to it as the challenger.
-  [Availability challenges](#holds-and-availability-challenges) and [fault proofs](#fault-proofs)
-  pay the self-bond back in the same way.
+  strikes its epoch and ends its turn. It burns half of the member's self-bond and pays the member
+  only the other half, as the challenger. A self-reported fault therefore costs the member half its
+  bond. [Availability challenges](#holds-and-availability-challenges),
+  [fault proofs](#fault-proofs) and the replay dispute game burn the same half.
+
+## The replay dispute game
+
+The replay dispute game settles a challenge of a checkpoint whose state root the published
+instructions do not produce. The vault's timelock names the game only once the zero-knowledge
+program that proves one step and its verifier on chain are deployed, and a prover of that program
+runs. An unnamed game can neither take a bond, hold a checkpoint nor strike one.
+
+### Challenges and defences
+
+Anyone may challenge a checkpoint inside its window. The challenger posts the current replay bond,
+which the bond escrow holds, and names the state root and instruction prefix it says the
+checkpoint's instructions reach. The challenge holds the checkpoint and every later one until it
+ends. Several challenges may hold one checkpoint, and each ends on its own.
+
+A challenge takes at most four defences, each a separate game between the challenger and that
+defender. Every defence opens within the first move's 30 minutes:
+
+- One defence is reserved for whoever the checkpoint's signing key authorizes with both halves of
+  its signature. For a checkpoint of an epoch that has ended, as a promotion ends one, the current
+  signing key authorizes it instead. A checkpoint thus keeps its defence when its key has left with
+  its member. It posts no bond. The self-bond of the member the checkpoint names, which a strike
+  takes, stands behind it.
+- Three defences are open to anyone. Each posts the current replay bond, which the game holds
+  itself. A watcher whose replay reaches the checkpoint's root and instruction prefix, from a parent
+  whose root and prefix it reaches too, may take one.
+
+A challenge and an open defence each name the posting that their caller judged: its sequence
+number, signing epoch and posting time. The game refuses a challenge when the store holds a
+different posting at that sequence number, as after a reorganisation. It refuses a defence that
+names a posting other than its challenge's.
+
+A defence does not read the store. Within the first move's 30 minutes, while one of the four defences is
+free, a defence can still open after its checkpoint is struck, until someone closes the challenge.
+A defence that posted a bond gets it back when the challenge closes.
+
+A challenge and an open defence also specify the most that their caller pays as the bond. The game
+rejects either call when the current replay bond is higher by the time the call lands. A caller
+therefore never pays more than it agreed to. The watcher sets each maximum to the bond that it read
+at the latest block its custody providers agree on.
+
+Another checkpoint at the same sequence number and epoch would need that epoch's key to sign twice,
+which a fault proof strikes. The struck checkpoint's challenges then close with every bond returned.
+
+The trading server uses the reserved defence to defend its own checkpoints, and pays only gas for
+each defence, however many challenges come at once. It opens each defence, plays each game and
+settles the challenges as tasks of their own, up to 16 at once. Openings go first. A further game
+waits for a free place, and the game that has waited longest takes it.
+
+One relayer sends every transaction of the trading server's defences. The transaction whose move is
+due soonest goes first, and each waits to land while the next is sent.
+
+Take a chain that lands a transaction two minutes after it is sent. A test against a simulated
+chain shows sixteen challenges opening their defences and sending their first moves in about four
+minutes. Those four minutes are the time of two landings, one for the defences and one for the
+first moves. The time each move takes to compute comes on top.
+
+The challenger must win every game to strike the checkpoint, and the first defence to win ends the
+challenge. The cap bounds the proofs that an honest challenger of a false root must make to four,
+one for each game. The reserved defence means that an open defender who loses on purpose cannot
+strike an honest root.
+
+While a challenge's games play, the trading server and the watcher each end any game of it that
+they are not party to, once that game's move is past due. Anyone may do so. A game that its party
+abandons therefore holds the checkpoint no longer than its own deadline.
+
+The trading server that holds the turn opens the reserved defence from an account of its own.
+Its key signs only the digest that its own configuration gives for the game, the challenge and that
+account, whatever the custody providers answer. Only that account can move the game. The trading
+server plays each defence it opened for as long as its process runs, also after it hands the turn
+to the next member. The member that holds the turn then leaves that defence to it.
+
+A watcher's copy stops at the first entry whose events a replay does not compute, and the watcher
+pages `watch_replay_refused`. The guardian's pause and its retirement of the signing key answer such
+a log. From then on the watcher judges no newly posted checkpoint, even one its copy reaches. It
+plays on the games it holds from that copy, challenges each checkpoint it found false before the
+copy stopped, and defends a checkpoint the copy reaches.
+
+### The rounds
+
+Each game splits its range 16 ways a round. The checkpoint's parent, whose root and prefix both
+sides take as agreed, starts the range of instructions, and the checkpoint ends it. In each round:
+
+1. The defender posts 15 claims, a state root and an instruction prefix each, at evenly spaced
+   points of the range.
+2. The challenger posts the same 15 claims again with 15 of its own.
+3. The game keeps the first sub-range where the two sides' claims differ.
+
+The interval cap keeps this to five rounds. Each move has 30 minutes from the move before it, and a
+side that misses its move loses. The defender's first move is due 30 minutes after the challenge,
+however late its defence opened.
+
+With one instruction left, the defender posts that instruction's input commitment, its seal, its
+timestamp and the digest its log entry hashes to. The digest must extend the agreed prefix to the
+prefix the defender claimed.
+
+A challenger takes as its own any defender claim whose prefix is not its log's prefix at that
+point. A defender that forks the prefix onto another instruction is therefore never disputed at the
+fork. Every range the game keeps from there ends at a prefix of the challenger's log, or at the
+checkpoint's own prefix. No instruction's digest extends a forked prefix to either. Such a
+defender cannot open the instruction it narrows to, and loses when its time runs out.
+
+A prefix over the events that the log's entries carry is not a fork. A defender whose log carries
+events that a replay does not compute is disputed at the first such instruction. The proof then
+decides the digest against it.
+
+The availability contract can publish an instruction of at most 16 MiB with a seal of at most 503
+bytes. A defender that names a longer instruction or a longer seal loses the game, because no one
+could publish that instruction.
+
+When both are within those limits, the rounds go on over the instruction's steps:
+
+- Step 0's claim is the agreed state root and the hash of the instruction's first step, which the
+  game computes on chain from the input commitment.
+- The last step's claim is each side's state root and digest.
+- Every claim between is a state root and the hash of the instruction's continuation.
+
+Eight rounds reach one step. Both sides then post, within one move, the accounts and keys that the
+step reads. A side that posts nothing has posted an empty list. The game rejects a list of more than
+150 entries when it is posted.
+
+### Proof and verdict
+
+Anyone may then open a verification session of the step's proof within six hours. A session that
+verifies within an hour of its opening decides the game, and the first to verify decides first.
+
+The proof must come from the program of the release that the vault named as current when the
+checkpoint was posted. The store records that release with each checkpoint. Neither a later upgrade
+nor the release that the checkpoint's turn names changes which program judges the checkpoint.
+
+The proof's verdict ends the game:
+
+- A malformed instruction loses for the defender, who posted the input commitment.
+- A list that weighs more than 150 accounts and keys, once closed over account families, loses for
+  its side. Two such lists lose for both.
+- Otherwise, the side whose claim after the step equals the proof's wins. A proof that matches
+  neither side's claim loses for both.
+
+With no verified proof by the deadlines, the game is inconclusive. An inconclusive challenge leaves
+the checkpoint standing. The guardian's pause and its retirement of the signing key remain the
+backstop wherever no proof can decide.
+
+Concurrent games that reach a proof compete for the defender's prover. A reserved game left with no
+proof is inconclusive, and an inconclusive game never strikes. Contention for the prover therefore
+costs the challengers their inconclusive shares, and cannot strike an honest root.
+
+### The instruction's publication
+
+From the end of the rounds over instructions until proving opens, either side may ask once for the
+disputed instruction to be published on chain. The side that asks posts a deposit equal to the
+current availability bond, which the game holds. Every clock of the game stops until the
+publication is answered, then resumes with the time it had left.
+
+The request specifies the most that the side pays as the deposit. The game rejects the request when
+the current availability bond is higher by the time the request lands. The watcher sets that maximum
+to the availability bond that it read at the latest block its custody providers agree on.
+
+The publication has three outcomes:
+
+- If the publication matches the defender's input commitment, the deposit pays the publisher's gas
+  at the availability contract's rate. The rest returns to the side that asked.
+- If the publication contradicts the defender's input commitment, the defender loses the game, and
+  the deposit returns. A published log entry whose framing fails counts as a contradiction.
+- If nothing is published by the deadline, the defender loses the game, because the defender posted
+  an input commitment that it did not back. The deposit returns.
+
+The trading server's availability responder publishes each instruction that its defences open with,
+and a watcher publishes the instruction that its own defence opened with. A request names one
+posting of the checkpoint, so a checkpoint posted again at the same sequence number under a later
+signing key shares no request with the earlier one.
+
+A request strikes nothing by itself. The request names the prefixes that one defender posted, and a
+defender that loses on purpose can post prefixes that no honest log holds. A contradicting or
+missing publication therefore ends only that defender's game. The challenger must still win every
+other game, including the reserved defence.
+
+### Payouts
+
+The bonds of each game are paid as follows:
+
+- A defence that loses pays its bond to the challenger.
+- A defence that wins takes back its own bond and is paid the challenger's bond, less the escrow's
+  inconclusive share, which is house capital. The rest stands in for its cost, because nothing on
+  chain measures what a proof costs to make.
+- The reserved defence posted no bond, so it pays, takes back and forfeits none of its own.
+- When the challenger wins every game, the checkpoint's signing epoch is struck and the challenger's
+  bond returns. The member the checkpoint names loses its whole self-bond. Half of it is burned, and
+  the challenger is paid the rest. The game burns the same share as the availability contract.
+
+Another dispute can strike the checkpoint before a game ends. That game then pays out nothing. The
+challenge closes instead, and every bond and deposit returns to the side that posted it.
+
+The vault books every inconclusive forfeit as house capital, as a surplus:
+
+- the escrow's inconclusive share of the challenger's bond;
+- the same share of the bond of each defence that reached the proof with no verified proof;
+- the whole bond of a defence whose claim and the challenger's were both false.
+
+Once the vault's exit has started, the vault books nothing more. The game then pays house capital
+to the vault's governance, which the exit pays the house's remainder to.
+
+A challenger that defends its own challenge from a second address therefore pays at least the
+escrow's inconclusive share of its bond. It pays that share when its own defence wins. It pays both
+shares when it defends from an open slot and lets the challenge go inconclusive.
+
+Each such challenge, once it settles, sets the replay bond to twice the bond it posted, unless the
+bond is already higher, up to the escrow's cap. Challenges opened together therefore double it once.
+
+### Known limits
+
+- The game settles disputes over logs written under protocol version V116 or later. A step under an
+  earlier version cannot be proven, as [Replay disputes](#replay-disputes) describes. The game does
+  not check a log's version on chain. The launch log starts at the latest version.
+- The game judges a checkpoint's root over the instructions that its own prefix commits to. A
+  checkpoint whose prefix names another history than the published log is judged over that history,
+  which its signer can publish. A fault proof strikes such a checkpoint where a signed log head or
+  instruction seal of its epoch names the published log at the same sequence number.
+- The member that holds the signing key opens the reserved defence, and the key moves with each
+  turn of the epoch. For a checkpoint of an earlier turn, the member that holds the key now opens
+  it, not the member the checkpoint names. If that member does not open it, or loses its game, a
+  strike takes the self-bond of the member the checkpoint names.
+- Only the account that opened the reserved defence can move it. If that member's process stops for
+  longer than a move's time, the reserved defence loses its game, and the member that holds the
+  turn cannot take it over. Only the open defences can then keep an honest checkpoint standing.
+- The settlement of another challenge can raise the bond above a call's maximum just before a
+  challenge, a defence or a request lands. The game then rejects that call. The rejection costs the
+  side that sent the call only the gas.
+- A side whose call the game rejected must read the bond again before it resends the call. A resent
+  challenge must land inside the checkpoint's challenge window, and a resent open defence inside the
+  first move's time. A resent request must land before the game's pending move is due.
+- Each side reads the game at the latest block that its custody providers agree on, which the chain
+  can still replace. It reads each challenge again until the chain's final block holds it or its
+  first move's time has passed. A reorganisation deeper than that can hide a challenge from a
+  defender.
+- The game keeps each move's claims only as a hash, which the next move gives again. A side reads
+  the claims and lists the other side posted from the game's logs. It checks them against the hashes
+  the game keeps, but it needs an endpoint that serves those logs.
+- Each side computes every claim by replaying its own copy of the log. The trading server starts
+  from its newest daily snapshot that stands early enough, which can be nearly a day of instructions
+  back. Its concurrent games share its cores and memory, so many challenges at once can still make
+  one of its moves late.
+- The watcher replays its copy from the log's first instruction for every claim, and follows and
+  judges nothing while it replays. On a long log one replay can take longer than a move's time, so
+  the watcher can miss its own moves.
+- Each move first checks that the copy stands at the claim the game agrees at the round's start, so
+  a copy the host changed plays no move.
+- The trading server never raises a transaction's fee. A transaction that the chain keeps waiting
+  for its fee holds every later one from the relayer behind it until it lands.
+- A transaction that the chain drops holds the relayer's later transactions behind it. The trading
+  server stops waiting for it once the endpoint no longer knows it, about ten seconds on. If its move
+  is still due, the trading server sends it again at its next poll, at the dropped transaction's
+  nonce, and the transactions behind it then land. If nothing is sent at that nonce, the
+  transactions behind it wait up to six minutes, and their moves are sent again at the next poll.
+- The trading server writes a checkpoint at every interval cap only while nothing withholds its
+  signature. A retired signing key, collateral that does not reconcile, or the first reconciliation
+  after a restart each pass the cap. So do a crash between an instruction and its checkpoint entry
+  and a hold while the input proof could strike the checkpoint. The store then refuses every later
+  checkpoint.
+- After the guardian retires the signing key, the first checkpoint that a new key posts covers
+  everything sequenced during the retirement. The store refuses it once that passes the interval
+  cap.
+- The chain counted from the last final checkpoint falls behind for good once a second checkpoint
+  covering less than the interval cap is signed before the first is final. If the first then goes
+  stale, the next checkpoint passes the cap.
+- After the trading server moves onto that chain, its next checkpoint marks the move. When an
+  interval closes before that checkpoint is written, a restart reads the move as a link of the
+  chain, and goes on from the chain it had left.
+- A promotion installs a new signing epoch, so the store refuses every checkpoint the outgoing key
+  signed and did not post. When more than the interval cap went unposted before the promotion, the
+  promoted key's first checkpoint over the vault's latest passes the cap, and the store refuses it.
+- A step that the witness rejects, as listed in [Replay disputes](#replay-disputes), cannot be
+  proven. A dispute that narrows to such a step ends inconclusive.
+- Neither the trading server nor the watcher proves a step. While no prover of the release's program
+  runs, a game that reaches its proof ends inconclusive and strikes nothing.
 
 ## Sub-accounts
 
@@ -3557,6 +4012,7 @@ Known limits:
   operator registered, with any ML-DSA key id.
 - The chain does not check the address that an operator registered against an attestation, and the
   registry names no enclave's ML-DSA key.
+- The timelock's own delay and roles change through the timelock, after the current delay.
 - The vault trusts the timelock's choice of `PqVerifier`. A verifier that accepts every ML-DSA
   signature leaves the ECDSA check as the only check that applies.
 - The choice of `PqVerifier` also decides the key store in which standby registrations store their
@@ -3614,6 +4070,11 @@ rejects an emission schedule with another budget or start before it sequences on
 or carried genesis that records one before it writes anything. A false root that passes every check
 can therefore redirect only MONKEY that is released and not yet claimed. It cannot mint stake ahead
 of the schedule.
+
+Any holder can burn its own MONKEY with the token's `burn` function, which lowers the total supply.
+The token's cap is its fixed maximum supply, and a burn frees room under it. The minter still never
+mints burned MONKEY again, because it limits what it mints by the total it has minted, not by the
+supply.
 
 ### The staking mirror
 
@@ -3695,6 +4156,10 @@ The registry qualifies a candidate by the self-bond that the staking contract lo
 slashed below the minimum self-bond therefore stops qualifying. Each slash pays the MONKEY to the
 recipient that the dispute contract names, and emits `Slashed`.
 
+The launch vault's dispute contracts slash a self-bond into themselves. Each then burns half of it
+and pays the rest to the prover or the challenger. Each contract burns that half with the MONKEY
+token's `burn` function, which lowers MONKEY's total supply by the same amount.
+
 Under protocol version V110 and later, the engine mirrors a slash as it mirrors a completed unstake.
 The account's stake and the total fall by the slash, and the next staking period's close distributes
 on what is left.
@@ -3741,6 +4206,10 @@ Known limits:
 - After a move to another vault, the old vault's dispute contracts can no longer reserve or slash,
   and anyone may release what they reserved. A slash that they had not finished is lost. A dispute
   open at a move slashes nothing.
+- The timelock can name a dispute contract of its choice, and nothing removes one. Such a contract
+  can reserve any staker's stake and pending unstake that no other reservation holds, and slash it
+  to a recipient of its choice. It can also take any member's locked self-bond, hold any checkpoint
+  inside its challenge window for as long as it likes, and strike any signer epoch.
 - Reservations are exclusive. Stake that one vote reserved does not count again for another vote
   until it is released. How much of a voter's weight a vote reserves is the vote contract's rule,
   not the staking contract's.
@@ -5990,8 +6459,9 @@ With rotation off, the next enclave's `--new-key` start cuts its copy to the vau
 latest checkpoint in the same way. The trading server reissues unpaid approvals under the new epoch,
 and a nonce paid before the strike stays paid.
 
-**What pays.** A proof pays only if both of its artefacts carry both signatures. The proof then pays
-the whole self-bond of the member that the artefacts' turn assignments name. A checkpoint or a v2
+**What pays.** A proof pays only if both of its artefacts carry both signatures. The proof then
+slashes the whole self-bond of the member that the artefacts' turn assignments name. Half of the
+bond is burned, and the rest is the reward. A checkpoint or a v2
 head signs its turn and its position in that turn, and the schedule's assignment at that place names
 one member.
 
@@ -6006,7 +6476,7 @@ name two different members.
 
 The prover first calls `FaultProof.commit` with a commitment to both artefacts and a recipient. The
 prover then calls `strike` from a later block. The first such proof of an epoch slashes the member's
-self-bond into `FaultProof` as the epoch's reward.
+self-bond into `FaultProof`. `FaultProof` burns half of it and keeps the rest as the epoch's reward.
 
 A later proof that names the same member takes the reward over when its recipient's commitment is
 earlier than the commitment of the reward's current recipient. The reward stays open to such proofs
@@ -6067,18 +6537,19 @@ Known limits:
 - Whoever holds a signing key can therefore stop payments until the next signing key takes over.
 - Whoever holds an epoch's key chooses which member a proof names, among the members that held
   office under the epoch. The key holder can therefore direct a slash at any of those members. By
-  committing to its own proof first, the key holder is also paid that member's bond.
+  committing to its own proof first, the key holder is also paid the half of that member's bond that
+  is not burned.
 - Directing a slash needs a key outside an honest enclave, and that key can already sign checkpoints
   and withdrawals.
 - A second member may also have held office under the same epoch. The holder of the epoch's key can
   then void the slash, by making the two artefacts name the two different members.
 - A member that holds its own epoch's key can commit to a proof against itself before it forges
-  anything. Its commitment is then the earliest, so the reward pays its own self-bond back to it.
-  The watcher who found the fault is paid nothing.
-- The whole slashed bond goes to the earliest committed prover, whoever that prover is. A member
-  paid its own bond back still stops qualifying as a candidate until it bonds again, because the
-  registry qualifies a candidate by its locked self-bond. The slash itself costs that member
-  nothing.
+  anything. Its commitment is then the earliest, so the reward pays it the half of its self-bond
+  that is not burned. The watcher who found the fault is paid nothing.
+- Half of every slashed self-bond is burned, whoever proves the fault. The rest goes to the earliest
+  committed prover, whoever that prover is. A self-reported fault therefore costs the member half
+  its bond for certain. A member paid its own half back also stops qualifying as a candidate until
+  it bonds again, because the registry qualifies a candidate by its locked self-bond.
 - An assignment names a member under an epoch only through a head of that epoch which binds the
   assignment and reached `LogHeads` while the assignment was current. Without such a head, no proof
   under the epoch names the member, even if the member signed two histories under it.
@@ -6174,9 +6645,9 @@ The allowed lag is fixed when `InputProof` is deployed. An old count with its tr
 The third proof limits how far behind a checkpoint may report.
 
 A valid proof strikes the epoch of the checkpoint's signing key, as an equivocation proof does. See
-[fault proofs](#fault-proofs) for what a strike does. The proof also pays a reward. The reward is the self-bond of
-the member that the checkpoint's turn names, if that member held office under the epoch. The reward goes to the
-earliest prover that committed to a proof in an earlier block.
+[fault proofs](#fault-proofs) for what a strike does. The proof also slashes the self-bond of the member that the
+checkpoint's turn names, if that member held office under the epoch. `InputProof` burns half of the bond and pays the
+rest as a reward. The reward goes to the earliest prover that committed to a proof in an earlier block.
 
 A strike rejects every checkpoint of the epoch that is still inside its challenge window. A prover's proof must
 still be able to read the checkpoints it names after another proof has struck them. Anyone can therefore ask
@@ -6273,8 +6744,8 @@ Known limits:
 - A proof can be submitted after the checkpoint's challenge window has passed. It then strikes the epoch, as a late
   equivocation proof does, but rejects no checkpoint.
 - The reward shares the limits that [fault proofs](#fault-proofs) list. A member that holds its own epoch's signing
-  key can commit to a proof against itself before it signs a false checkpoint. The reward then pays its self-bond
-  back to it.
+  key can commit to a proof against itself before it signs a false checkpoint. The reward then pays it back the half
+  of its self-bond that is not burned.
 - A hold that lasts past a turn's take window keeps the turn's member from taking over. The turn then passes to the
   next member and, failing that, to a promotion. A promotion drops the commands logged since the last checkpoint the
   vault accepted. A hold lasts that long only while the trading server cannot sign a checkpoint that no proof could
@@ -6310,6 +6781,11 @@ Each kind of dispute has a base bond fixed at deployment. The kinds are availabi
 replay. The current bond is the base bond times a multiplier for that kind, shared by every
 challenger. A challenge posts the current bond when it opens, and keeps that amount.
 
+Every challenge, open defence and publication request that posts a bond or a deposit also
+specifies the most that its caller pays. The dispute contract rejects the call when the current
+bond is higher. A bond that rises after the caller read it therefore never takes more than the
+caller agreed to pay.
+
 When a challenge is lost or inconclusive, the multiplier becomes twice the one at which it was
 posted. The exception is when the current multiplier is already higher. Either way, its 30-day
 halving period restarts. The multiplier halves after each 30 days with no lost or inconclusive
@@ -6324,8 +6800,10 @@ deployment.
 
 Known limits:
 
-- A challenger's approval of a dispute contract lets that contract take up to the approved amount. A
-  challenger should therefore approve only the bond that it posts.
+- A challenger's approval of a dispute contract lets that contract take up to the approved amount.
+  A call to the availability, price or replay dispute contract takes no more than the maximum that
+  the call specifies. A challenger should approve only the bond that it posts to any dispute
+  contract without such a maximum.
 - A bond whose dispute contract never settles it, and a forfeit that it never pays out, stay in the
   escrow. Nothing else can move them.
 - Whoever loses challenges raises the bond that every challenger of that kind pays, for 30 days a
@@ -6346,6 +6824,12 @@ only from accounts of its own, which its config names. A `[prove]` section names
 account that proves conflicts. An `[availability.challenger]` section names the key file of an
 account that challenges ranges of the log. That account approves a challenge's bond, challenges a
 range, and strikes or closes its own challenge once that challenge can no longer be answered.
+
+A `[dispute]` section names the key file of an account that challenges checkpoints in the replay
+dispute game and plays the games of those challenges. With the section's `defend` setting true, the
+watcher also defends challenges of checkpoints that its copy reaches, as
+[The replay dispute game](#the-replay-dispute-game) describes. The watcher refuses to start when
+two of its `[prove]`, `[availability.challenger]` and `[dispute]` sections name the same account.
 
 The watcher follows the current operator's signed stream and public archive into a copy of the
 log, as a standby does. Where neither serves a range published on chain, the copy takes the range,
@@ -6373,8 +6857,8 @@ A promotion can leave the outgoing key's last checkpoint with no entry. A missin
 checkpoint of an ended epoch therefore only logs a warning.
 
 A gap that the copy took from chain can lack a checkpoint entry too. The watcher still compares the
-root, the cumulative command prefix, the inputs digest and the timestamp there, and judges the
-input counters. A root that differs raises Critical `watch_root_mismatch`. A prefix, inputs digest
+root, the cumulative command prefix, the inputs digest and the timestamp there. With `InputProof`
+named in its config, it also judges the input counters. A root that differs raises Critical `watch_root_mismatch`. A prefix, inputs digest
 or timestamp that differs raises Critical `watch_checkpoint_mismatch`.
 
 No entry stands for the seal link, points root, epoch and assignment. For those, the watcher raises
@@ -6505,9 +6989,11 @@ section's `min_balance`.
 
 Known limits:
 
-- The watcher opens no price or replay challenge. With an `[availability.challenger]` section, it
+- The watcher opens no price challenge. With an `[availability.challenger]` section, it
   challenges a range of the log that the operator has not served, and bonds that challenge, as
-  [Holds and availability challenges](#holds-and-availability-challenges) describes.
+  [Holds and availability challenges](#holds-and-availability-challenges) describes. With a
+  `[dispute]` section, it challenges a checkpoint whose root its replay does not reach, and bonds
+  that challenge, as [The replay dispute game](#the-replay-dispute-game) describes.
 - An alert that the watcher does not prove is acted on only as fast as the person who reads it. That
   person can submit a proof or a challenge, or ask the guardian to pause withdrawals and retire the
   signing key.

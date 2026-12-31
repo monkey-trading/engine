@@ -85,6 +85,29 @@ fn the_catalog_takes_applied_listings_by_seq_and_scans_on_from_where_it_stopped(
 }
 
 #[test]
+fn a_copy_cut_and_refilled_past_where_the_scan_stopped_is_scanned_again_from_its_start() {
+    let dir = scratch_dir("vote-copy-refilled").join("copy");
+    write_segment(
+        &dir,
+        1,
+        &[listing(1, BTC, AssetClass::Crypto), prices(2, BTC, &[]), listing(3, EUR, AssetClass::Fx)],
+    );
+    mark_checked(&dir);
+    let mut catalog = Catalog::default();
+    catalog.scan(&dir, u64::MAX).unwrap();
+    assert_eq!((catalog.through(), catalog.class_at(EUR, 3)), (Some(3), Some(AssetClass::Fx)));
+    // The watcher cuts a tail no accepted signer sealed, with the copy's mark as it was, and the stream fills the
+    // segment again past where the scan stopped, with other lines.
+    let mut refilled = vec![listing(1, BTC, AssetClass::Index), prices(2, BTC, &[("coinbase", "100", TS, None)])];
+    refilled.extend((3..=12).map(|seq| prices(seq, BTC, &[("coinbase", "101", TS, None)])));
+    write_segment(&dir, 1, &refilled);
+    assert!(catalog.scan(&dir, u64::MAX).unwrap(), "the copy is scanned again");
+    assert_eq!(catalog.through(), Some(12));
+    assert_eq!(catalog.class_at(BTC, 4), Some(AssetClass::Index), "what the refilled copy lists");
+    assert_eq!(catalog.class_at(EUR, 4), None, "and nothing of the dropped tail");
+}
+
+#[test]
 fn a_scan_stops_at_the_line_that_spends_its_budget_and_the_next_goes_on_from_there() {
     let dir = scratch_dir("vote-copy-budget").join("copy");
     write_segment(&dir, 1, &[listing(1, BTC, AssetClass::Crypto), prices(2, BTC, &[])]);

@@ -1,6 +1,6 @@
-//! A member's folded marks: merged into its cache once its node starts from the replica, every
-//! bucket at every resolution equals what recovery's replay derives from the same log, whether the
-//! member never held a turn or held one before another member's.
+//! This test checks a member's folded marks, merged into its cache once its node starts from the replica. Every
+//! bucket at every resolution equals what recovery's replay derives from the same log. That holds whether the member
+//! never held a turn, or held one before another member's turn.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -23,13 +23,13 @@ use crate::test_support::{log_entries, sample_around, scratch_dir};
 async fn folded_marks_merge_into_the_buckets_recovery_derives() {
     let dir = scratch_dir("marks-fold-log");
     let (node, clock) = priced_node(&dir);
-    // Several marks a second, then across minutes, then past an hour.
+    // Submit several marks a second, then marks across minutes, then marks past an hour.
     let mut mid = 67_000;
     for step in [400, 400, 400, 900, 61_000, 61_000, 30_000, 3_700_000, 500, 61_000] {
         node.submit(prices(1, clock.now_ms(), &mid.to_string())).await;
         mid += if step % 2 == 0 { 35 } else { -20 };
         clock.advance(Duration::from_millis(step));
-        // Trusted time moves with the clock, so the jumps past the drift bound still stamp.
+        // Trusted time moves with the clock, so the jumps past the drift limit still get a timestamp.
         node.tx.send(crate::sequencer::Request::TimeSample(sample_around(clock.as_ref()))).await.unwrap();
     }
     node.submit(prices(1, clock.now_ms(), &mid.to_string())).await;
@@ -37,13 +37,13 @@ async fn folded_marks_merge_into_the_buckets_recovery_derives() {
     let samples = replica_samples(&dir);
     let recovered = seed_from_log(&dir);
 
-    // A first turn: the member never held, so its cache holds only what its replica folded.
+    // On its first turn, the member has never held a turn, so its cache holds only what its replica folded.
     let first = fresh_cache("marks-fold-first");
     merge_fold(&first, &samples);
     assert_same(&first, &recovered, "a first turn").await;
 
-    // A return: the member held the log's first part, its node reporting those marks live; another
-    // member held the rest while it followed, its replica folding the whole log.
+    // On a return, the member held the log's first part, and its node reported those marks live. Another member held
+    // the rest while this member followed, and this member's replica folded the whole log.
     let returning = fresh_cache("marks-fold-return");
     let held = samples.len() / 3;
     returning.borrow_mut().observe(&samples[..held]).unwrap();
@@ -51,7 +51,8 @@ async fn folded_marks_merge_into_the_buckets_recovery_derives() {
     assert_same(&returning, &recovered, "a return after another member's turn").await;
 }
 
-/// The marks the replica of the log in `dir` applies, as a follower's build hands them to its fold.
+/// Returns the marks that the replica of the log in `dir` applies, in the same way that a follower's build passes them
+/// to its fold. Panics when the log cannot be read. Also panics when the replica rejects an entry of the log.
 fn replica_samples(dir: &std::path::Path) -> Vec<MarkSample> {
     let signer = AccountId(EnclaveKey::test_key().address());
     let domain = CheckpointDomain { chain_id: 31_337, vault: AccountId([0; 20]) };
@@ -70,7 +71,8 @@ fn fresh_cache(name: &str) -> RefCell<Store> {
     RefCell::new(Store::open_in(&scratch_dir(name), Retentions::defaults(), [0x42; 32]).unwrap())
 }
 
-/// Folds `samples` as a following member does, and merges the fold as its node's start does.
+/// Folds `samples` in the same way as a following member, and merges the fold in the same way as its node's start.
+/// Panics when `samples` is empty. Also panics when the store rejects the buckets.
 fn merge_fold(store: &RefCell<Store>, samples: &[MarkSample]) {
     let mut fold = MarkFold::new(Retentions::defaults());
     for &(market, ts, mark) in samples {
@@ -80,7 +82,8 @@ fn merge_fold(store: &RefCell<Store>, samples: &[MarkSample]) {
     store.borrow_mut().observe_buckets(&buckets, newest).unwrap();
 }
 
-/// Every bucket of market 1 at every resolution is the same in both caches.
+/// Checks that every bucket of market 1 at every resolution is the same in both caches. It also fails when recovery
+/// derived no bucket at some resolution, so two empty caches never pass.
 async fn assert_same(store: &RefCell<Store>, recovered: &Store, case: &str) {
     let reader = store.borrow().reader();
     for resolution in Resolution::ALL {

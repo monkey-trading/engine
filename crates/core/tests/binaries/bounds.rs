@@ -20,7 +20,7 @@ fn with_expiries(change: impl Fn(&mut BinaryExpiry)) -> BinaryParams {
 }
 
 fn set(h: &mut Harness, binaries: BinaryParams) -> Vec<Event> {
-    let named = ProtocolParams { binaries: Some(binaries), ..h.engine.params().unwrap().clone() };
+    let named = ProtocolParams { binaries: Some(binaries).into(), ..h.engine.params().unwrap().clone() };
     h.operate(AdminCommand::SetParams(named))
 }
 

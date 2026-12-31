@@ -104,7 +104,7 @@ impl MarketState {
     /// - too few fresh quotes, or fresh quotes too far apart (see `compute_index`)
     /// - an adjusted index outside the valid input range
     pub fn index(&self, now: Millis) -> Result<Index, PriceError> {
-        let index = compute_index(&self.quotes, &self.spec.price_rules, now)?;
+        let index = compute_index(&self.quotes, self.spec.price_rules(), now)?;
         let Some(futures) = &self.futures else { return Ok(index) };
         // Each roll adds a gap between two valid quotes, so no count of rolls a listing can name
         // brings the sum near `Fixed`'s range.
@@ -139,7 +139,7 @@ impl MarketState {
     pub fn names_contract(&self, contract: Option<&str>) -> bool {
         match (&self.futures, contract) {
             (None, None) => true,
-            (Some(_), Some(named)) => self.spec.contracts.iter().any(|c| c.contract == named),
+            (Some(_), Some(named)) => self.spec.contracts().iter().any(|c| c.contract == named),
             _ => false,
         }
     }
@@ -148,7 +148,7 @@ impl MarketState {
     /// send until they learn of the roll.
     pub fn rolled_off(&self, contract: Option<&str>) -> bool {
         let (Some(futures), Some(named)) = (&self.futures, contract) else { return false };
-        let contracts = &self.spec.contracts;
+        let contracts = self.spec.contracts();
         let front = contracts.iter().position(|c| c.contract == futures.contract);
         front.and_then(|front| front.checked_sub(1)).is_some_and(|previous| contracts[previous].contract == named)
     }
@@ -157,9 +157,9 @@ impl MarketState {
     /// stays open from one to the other. A span longer than the freshness window holds only a quote
     /// too old to count, so only its two ends are checked.
     pub fn in_session(&self, ts: Millis, now: Millis) -> bool {
-        let schedule = &self.spec.schedule;
+        let schedule = self.spec.schedule();
         let (first, last) = (ts.min(now), ts.max(now));
-        if last.saturating_sub(first) > self.spec.price_rules.max_age_ms {
+        if last.saturating_sub(first) > self.spec.price_rules().max_age_ms {
             return schedule.is_open(first) && schedule.is_open(last);
         }
         schedule.open_throughout(first, last)
@@ -193,8 +193,9 @@ impl MarketState {
     /// Keeps only the quotes, of either contract, that could count at `now`: fresh, and from the
     /// session open at `now`.
     pub(crate) fn retain_session_quotes(&mut self, now: Millis) {
-        let counts =
-            |quote: &SourceQuote| now - quote.ts <= self.spec.price_rules.max_age_ms && self.in_session(quote.ts, now);
+        let counts = |quote: &SourceQuote| {
+            now - quote.ts <= self.spec.price_rules().max_age_ms && self.in_session(quote.ts, now)
+        };
         let stale: Vec<String> = self.quotes.iter().filter(|(_, q)| !counts(q)).map(|(s, _)| s.clone()).collect();
         let stale_next: Vec<String> = (self.futures.iter().flat_map(|futures| &futures.next_quotes))
             .filter(|(_, q)| !counts(q))
@@ -219,7 +220,7 @@ impl MarketState {
     /// The contract after the one the market prices from, if its listing names one.
     pub fn next_contract(&self) -> Option<&FuturesContract> {
         let futures = self.futures.as_ref()?;
-        let contracts = &self.spec.contracts;
+        let contracts = self.spec.contracts();
         // The listing always names the contract the market prices from (`relisted`).
         let front = contracts.iter().position(|c| c.contract == futures.contract).expect("front contract is listed");
         contracts.get(front + 1)
@@ -230,7 +231,7 @@ impl MarketState {
     /// priced from futures, and for a `spec` that drops the front, which `relisted` refuses.
     pub(crate) fn keeps_contracts(&self, spec: &MarketSpec) -> bool {
         let Some(futures) = &self.futures else { return true };
-        match (from_front(&self.spec.contracts, &futures.contract), from_front(&spec.contracts, &futures.contract)) {
+        match (from_front(self.spec.contracts(), &futures.contract), from_front(&spec.contracts, &futures.contract)) {
             (Some(listed), Some(relisted)) => relisted.starts_with(listed),
             _ => true,
         }
@@ -239,7 +240,7 @@ impl MarketState {
     /// Whether `spec` lists more contracts than this market's listing, from the one it prices from on.
     pub(crate) fn adds_contracts(&self, spec: &MarketSpec) -> bool {
         let Some(futures) = &self.futures else { return false };
-        match (from_front(&self.spec.contracts, &futures.contract), from_front(&spec.contracts, &futures.contract)) {
+        match (from_front(self.spec.contracts(), &futures.contract), from_front(&spec.contracts, &futures.contract)) {
             (Some(listed), Some(relisted)) => relisted.len() > listed.len(),
             _ => false,
         }
@@ -289,7 +290,7 @@ impl Engine {
             let market = &self.markets[&market_id];
             let futures = market.futures.as_ref().expect("a market with a next contract prices from futures");
             let next = market.next_contract().expect("selected above");
-            let rules = &market.spec.price_rules;
+            let rules = market.spec.price_rules();
             let front_index = compute_index(&market.quotes, rules, now);
             let next_index = compute_index(&futures.next_quotes, rules, now);
             let gap = match (&front_index, &next_index) {

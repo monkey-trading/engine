@@ -1,4 +1,5 @@
-//! Maintenance preserves prefix identity and actual blocking-reader leases outlive cancellation.
+//! These tests check that maintenance leaves the head's command prefix unchanged, and that a blocking reader's lease
+//! outlives the cancellation of its request.
 
 use super::*;
 

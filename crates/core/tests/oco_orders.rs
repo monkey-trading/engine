@@ -5,6 +5,7 @@ mod common;
 
 use common::close_spread::{fund, rest, trade};
 use common::events::{only_fill, rejection};
+use common::micro::{copy, step_through};
 use common::oco::{accepted, assert_paired, cancelled, funded, limit, oco, oco_cmd, reducing, resting, stop};
 use common::session_keys::{funded_at, register};
 use common::{AAPL, BTC, Client, ETH, Harness, f, ny};
@@ -246,6 +247,25 @@ fn a_price_through_both_legs_fills_the_first_and_cancels_the_second() {
     assert_eq!(only_fill(&events).order_id, ids[0], "{events:?}");
     assert_eq!(cancelled(&events), [(ids[1], CancelReason::Linked)]);
     assert_eq!(h.engine.accounts()[&a.account].positions[&BTC].qty, f("0.1"));
+}
+
+/// A price through both legs runs unit by unit on two engines. One stores its derived indexes between units, and the
+/// other rebuilds them before each unit. Both take the same units, so neither walk visits the leg that the first fill
+/// cancelled.
+#[test]
+fn a_price_through_both_legs_walked_unit_by_unit_never_visits_the_cancelled_leg() {
+    let (mut h, a, _) = funded();
+    let legs = [stop(11, BTC, Side::Buy, "0.1", "101000"), stop(12, BTC, Side::Buy, "0.1", "100500")];
+    let ids = accepted(&oco(&mut h, &a, legs));
+    h.advance(MOVE_WINDOW_MS + 1);
+    let (mut kept, mut rebuilt) = (copy(&h.engine), copy(&h.engine));
+    let events = h.price(BTC, "101500");
+    assert_eq!(cancelled(&events), [(ids[1], CancelReason::Linked)]);
+    let sequenced = h.log.last().expect("the price").clone();
+    let walked = step_through(&mut kept, &sequenced, None, true, false);
+    let cold = step_through(&mut rebuilt, &sequenced, None, true, true);
+    assert_eq!((&walked.events, &cold.events), (&events, &events));
+    assert_eq!((walked.units, &walked.trace), (cold.units, &cold.trace), "the walk's units");
 }
 
 #[test]

@@ -80,6 +80,7 @@ pub(crate) async fn replay_path_with_custody_filling(
     (seals, fill): (SealChecks, Vec<crate::availability::published::Published>),
 ) -> anyhow::Result<Replayed> {
     let (chain, domain) = custody_chain(cfg)?;
+    let chain = chain.with_max_interval(crate::custody::store_cap::read_configured(cfg, domain.vault).await?);
     replay_with_chain_expecting(path, &chain, domain, (signer, identities), (seals, fill)).await
 }
 
@@ -158,7 +159,7 @@ async fn replay_with_chain_expecting(
     let trust = build_trust_over(path, chain, domain, (signer, !fill.is_empty())).await?;
     let (parent, lacking) = (trust.parent, trust.lacking);
     let trusted = (trust.parent, trust.authorities);
-    let fill = (fill, trust.recorded);
+    let fill = (fill, trust.recorded, chain.max_interval());
     let replayed = crate::sequencer::replay_path_with_authorities_filling(
         path,
         domain,

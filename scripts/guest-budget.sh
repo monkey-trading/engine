@@ -5,7 +5,11 @@
 #   1. builds the guest and its host tool (`scripts/build-guest.sh`, `scripts/build-guest-host.sh`);
 #   2. writes the inputs with engine-core's ignored `guest_budget` tests, in release:
 #      - `fixed/`, the worst fixed part, a `Tick`'s first unit on a state with 256 markets at every size cap, a pending
-#        notice on each, and binary strikes up to the engine's cap, which every witness carries;
+#        notice on each, and binary strikes up to the engine's cap, which every witness carries. Each part of the
+#        remaining state that has a leaf of its own is filled to its caps;
+#      - `scales/`, the same unit with those parts at a quarter, a half, all and twice the entries their caps allow,
+#        under the latest version and under `V122`, whose remaining-state leaf holds them. These inputs are executed and
+#        never proved;
 #      - `families/`, the same state and two families of an owner and ten sub-accounts, each account holding every
 #        market and bets, and its tier's 250 order slots taken by levels on up to half and resting orders on the rest,
 #        in a unit whose two lists name one family each;
@@ -64,6 +68,7 @@ host_target="${GUEST_HOST_TARGET_DIR:-$root/target/guest-host}"
 ./scripts/build-guest-host.sh "$host_target"
 host="$host_target/release/engine-guest"
 elf="$out/guest/engine-guest"
+program="$("$host" program "$elf")"
 
 echo "==> 2. the inputs, on a launch book of $accounts accounts"
 GUEST_BUDGET_DIR="$out/inputs" GUEST_BUDGET_ACCOUNTS="$accounts" \
@@ -113,14 +118,15 @@ if [[ "$prove" != 0 ]]; then
   mapfile -t chosen < <(jq -rs --argjson top "$top" '
     map(select(.cycles)) as $ran
     | ($ran | map(select(.kind == "fixed" or .kind == "families")) | map(.input))
-      + ($ran | map(select(.kind != "fixed" and .kind != "families")) | sort_by(-.cycles) | .[:$top] | map(.input))
+      + ($ran | map(select(.kind != "fixed" and .kind != "families" and .kind != "scales")) | sort_by(-.cycles)
+        | .[:$top] | map(.input))
     | .[]' "$results")
   echo "==> 3b. ${#chosen[@]} inputs proved, one at a time"
   for name in "${chosen[@]}"; do
     echo "--- $name"
     proof="$out/proof"
     timing="$out/time"
-    proved="$(/usr/bin/time -v -o "$timing" "$host" prove "$elf" "$out/inputs/$name" "$proof")"
+    proved="$(/usr/bin/time -v -o "$timing" "$host" prove "$elf" "$out/inputs/$name" "$proof" --program "$program")"
     echo "$proved"
     wall="$(seconds "$(sed -n 's/.*Elapsed (wall clock) time.*: //p' "$timing")")"
     cpu="$(awk -F': ' '/User time|System time/ { t += $2 } END { print t }' "$timing")"
@@ -128,7 +134,7 @@ if [[ "$prove" != 0 ]]; then
     jq -cn --arg input "$name" --argjson wall "$wall" --argjson cpu "$cpu" --argjson peak "$peak" --argjson p "$proved" \
       '{input: $input, prove_wall_s: $wall, cpu_s: $cpu, peak_kib: $peak, prove_s: $p.prove_s, proof_bytes: $p.proof_bytes}' \
       >>"$proofs"
-    rm -f "$proof" "$timing"
+    rm -f "$proof" "$proof.statement" "$timing"
   done
 fi
 

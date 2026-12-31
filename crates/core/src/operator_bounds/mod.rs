@@ -37,6 +37,7 @@ use crate::engine::Engine;
 use crate::holding_fee::{CurvePoint, spend_curve_notice};
 use crate::house_loss::LossTrigger;
 use crate::listing_bounds::{LaunchBands, ListingNotice};
+use crate::lodged::Lodged;
 use crate::market::MarketSpec;
 use crate::params::{MAX_RATE_BPS, ProtocolParams};
 use crate::portfolio::{PortfolioGrid, spend_grid_notice};
@@ -76,8 +77,9 @@ pub struct LaunchRates {
 pub struct OperatorBounds {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch: Option<LaunchRates>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub notice: Option<ParamsNotice>,
+    /// In protocol version `V123` and later, the notice has a leaf of its own (`merkle::Lodging`).
+    #[serde(default, skip_serializing_if = "Lodged::is_none")]
+    pub notice: Lodged<Option<ParamsNotice>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotation: Option<PendingRotation>,
     /// How many rotations have taken effect.
@@ -126,9 +128,10 @@ pub struct OperatorBounds {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub capped_dividends: Vec<CappedDividend>,
     /// From `V81`, the portfolio grid in force when parameters are first set under `V81` or when it
-    /// activates over them, empty or not, which fixes every later grid's groups and bounds.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub launch_grid: Option<PortfolioGrid>,
+    /// activates over them, empty or not, which fixes every later grid's groups and bounds. In protocol version `V123`
+    /// and later, the launch grid has a leaf of its own (`merkle::Lodging`).
+    #[serde(default, skip_serializing_if = "Lodged::is_none")]
+    pub launch_grid: Lodged<Option<PortfolioGrid>>,
 }
 
 impl OperatorBounds {
@@ -232,7 +235,7 @@ impl Engine {
             }
         }
         self.check_notice_time("a parameter notice", notice.effective_at)?;
-        self.operator_bounds.notice = Some(notice.clone());
+        self.operator_bounds.notice = Lodged::new(Some(notice.clone()));
         Ok(())
     }
 
@@ -269,7 +272,7 @@ impl Engine {
     pub(crate) fn check_markup_change(&self, spec: &MarketSpec, voted: bool) -> Result<bool, String> {
         let Some(market) = self.markets.get(&spec.id) else { return Ok(false) };
         let (id, new) = (spec.id, spec.financing.markup_bps);
-        if self.protocol_version < ProtocolVersion::V49 || market.spec.financing.markup_bps == new || voted {
+        if self.protocol_version < ProtocolVersion::V49 || market.spec.financing().markup_bps == new || voted {
             return Ok(false);
         }
         match self.operator_bounds.markups.get(&id).filter(|notice| notice.markup_bps == Some(new)) {
@@ -414,7 +417,7 @@ impl Engine {
         spend_series_notices(notice, before, params);
         spend_pre_open_notice(notice, before, params);
         if notice.names_nothing() {
-            self.operator_bounds.notice = None;
+            self.operator_bounds.notice = Lodged::new(None);
         }
     }
 

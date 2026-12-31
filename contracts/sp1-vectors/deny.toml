@@ -24,6 +24,14 @@ ignore = [
     # Remove with the entry above.
     # expires 2027-06-30
     { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek's AVX-512 backend is never built here" },
+    # eventsource-stream 0.2.3 comes in through SP1's SDK, which only the `prove` feature builds. eventsource-stream's
+    # parser panics on a stream that starts with a UTF-8 byte order mark. The SDK calls the parser only from its prover
+    # network's TEE client, which it builds only under its `network` feature. The tool turns on only the SDK's
+    # `blocking` feature, so none of its code reaches the parser. Remove this entry when SP1's SDK moves to a fixed
+    # eventsource-stream. Also remove it if the tool turns on the SDK's `network` feature. Check this reason again
+    # whenever the pin on SP1's SDK moves.
+    # expires 2027-06-30
+    { id = "RUSTSEC-2026-0733", reason = "no code of this tool calls eventsource-stream's parser" },
 ]
 
 [licenses]

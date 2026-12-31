@@ -93,7 +93,7 @@ fn a_curve_change_needs_a_notice_and_stays_at_or_above_launch_to_at_most_thirty_
     h.advance_to(due);
     assert!(applied(&h.operate(set)));
     assert_eq!(params(&h).profit_fee_curve, steeper);
-    assert_eq!(h.engine.operator_bounds().notice, None, "the applied curve spends its notice");
+    assert_eq!(h.engine.operator_bounds().notice, None.into(), "the applied curve spends its notice");
 }
 
 #[test]

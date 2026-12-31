@@ -75,7 +75,7 @@ pub(crate) fn session(h: &mut Harness) {
     settle(h);
     let activation = AdminCommand::ActivateProtocol { version: ProtocolVersion::V107 };
     let binaries = AdminCommand::SetParams(ProtocolParams {
-        binaries: Some(params()),
+        binaries: Some(params()).into(),
         ..h.engine.baseline_params().expect("the parameters are set")
     });
     scheduled(h, PROPOSAL, &activation);

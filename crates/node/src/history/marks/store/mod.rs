@@ -104,9 +104,18 @@ pub(crate) const SCHEMA: &str = "
 const WINDOW: &str = "SELECT bucket, open, high, low, close, provenance, prev_bucket, tag, prev_tag FROM marks
     WHERE market = :market AND resolution = :resolution AND bucket >= :from AND bucket <= :to
     ORDER BY bucket ASC LIMIT :limit";
-/// How long a connection waits on another's lock before it fails.
+/// How long the marks writer's connection waits for another connection's lock before it fails, 5 seconds. Marks
+/// pages are read with the history index's wait (`BUSY_TIMEOUT` in `history/store.rs`), which is the same. Both are
+/// the wait that rusqlite sets on every connection it opens. With the write-ahead log, readers and the writer do not
+/// wait for each other. A wait therefore comes only from rarer locks, such as the recovery of the write-ahead log
+/// after a crash. A live write that waits longer ends the marks task, which stops the node. A seed write that waits
+/// longer fails the start.
 pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
-/// Pages read at once, each on its own connection.
+/// The most pages read at once, 16, each on its own connection. A read past it waits for a permit and does not fail.
+/// It is the same limit as the history index's (`MAX_READS` in `history/store.rs`), and no measurement sets it. It
+/// limits the blocking threads and SQLite connections that page reads hold. At SQLite's default page cache of about
+/// 2 MB a connection, it also limits their page caches to about 32 MB. A lower value would queue more requests under
+/// load, and a higher one would let reads hold more threads and memory.
 const MAX_READS: usize = 16;
 
 /// One page's market, resolution, inclusive window, and size.

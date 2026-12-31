@@ -422,7 +422,7 @@ async fn finalize(
 
 /// The latest published checkpoint the outgoing key signed that extends the vault's latest root:
 /// the anchor checkpoint itself, then the newest later copy checkpoint whose signed parent is the
-/// running tip, or an earlier link the key's checkpoint supersedes back to (`SignedChain`). A foreign-
+/// running tip, or an earlier link the key's checkpoint goes beside (`SignedChain`). A foreign-
 /// signed checkpoint, or one over no link, extends nothing, so the result is the deepest unbroken
 /// continuation. The copy is read from the anchor's seq on, so its segments before the one holding the
 /// anchor need not be on this host.

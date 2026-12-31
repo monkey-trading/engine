@@ -189,7 +189,7 @@ impl Engine {
                 named_stop: None,
             };
             let priced = self.price_with(&exec, pos, mid, fx, level, share, 0).ok()?;
-            let usd = |amount, fx, rounding| market.spec.quote_currency.to_usd(amount, fx, rounding);
+            let usd = |amount, fx, rounding| market.spec.quote_currency().to_usd(amount, fx, rounding);
             let mut closed = pos;
             let realised =
                 usd(closed.apply(priced.delta, priced.price, self.protocol_version), priced.fx, Rounding::Down);
@@ -266,7 +266,7 @@ impl Engine {
                     CloseoutContext::Weekend { at, closing, .. } => {
                         let market = self.markets.get(id).filter(|_| closing.contains(id))?;
                         let unconvertible =
-                            market.spec.quote_currency.fx_market().is_some() && market.fx_mark.is_none();
+                            market.spec.quote_currency().fx_market().is_some() && market.fx_mark.is_none();
                         if market.corporate_action_blocked || unconvertible || self.in_window_at(*id, at) {
                             return None;
                         }
@@ -286,7 +286,7 @@ impl Engine {
     pub(crate) fn note_filled(&mut self, account: AccountId, cause: FillCause) {
         let closing_out = matches!(cause, FillCause::CloseOut | FillCause::WeekendCloseOut);
         if !closing_out && self.portfolio_rules().is_some() {
-            self.filled_accounts.insert(account);
+            self.filled_accounts.noted.insert(account);
         }
     }
 }

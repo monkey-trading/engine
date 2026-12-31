@@ -1,6 +1,6 @@
 //! A listing's quote currency, checked against the protocol version and the markets already listed.
 
-use crate::engine::Engine;
+use crate::engine::{Engine, MarketState};
 use crate::market::MarketSpec;
 use crate::protocol::ProtocolVersion;
 use crate::types::MarketId;
@@ -29,12 +29,16 @@ impl Engine {
         };
         spec.check_fx_market(symbol)?;
         // A market others convert at must stay their pair.
-        let dependents = self.markets.values().map(|market| &market.spec);
-        for dependent in dependents.filter(|d| d.id != spec.id && d.quote_currency.fx_market() == Some(spec.id)) {
-            dependent.check_fx_market(symbol).map_err(|e| format!("market {} converts here: {e}", dependent.id))?;
+        // Each market's quote currency is read without decoding its spec. Only the specs of markets that convert at
+        // this market are decoded.
+        let converts = |(id, market): &(&MarketId, &MarketState)| {
+            **id != spec.id && market.spec.quote_currency().fx_market() == Some(spec.id)
+        };
+        for (id, dependent) in self.markets.iter().filter(converts) {
+            dependent.spec.check_fx_market(symbol).map_err(|e| format!("market {id} converts here: {e}"))?;
         }
         let changed =
-            self.markets.get(&spec.id).is_some_and(|market| market.spec.quote_currency != spec.quote_currency);
+            self.markets.get(&spec.id).is_some_and(|market| market.spec.quote_currency() != spec.quote_currency);
         // From `V116` the market's leaf counts its holders, so the test reads no account.
         let held = if self.protocol_version >= ProtocolVersion::V116 {
             self.holds_positions(spec.id)

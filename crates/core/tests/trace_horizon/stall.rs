@@ -128,7 +128,8 @@ fn resumed_from_witness(log: &[Sequenced], tick: &Sequenced, horizon: Horizon, s
     rebuilt.restore_indexes();
     rebuilt.set_horizon(horizon);
     assert_eq!(rebuilt.step(continuation.clone(), &input).err(), Some(StepError::Unrestorable));
-    rebuilt.witness_restore(&continuation, &witness.expect("stepped past the start")).expect("the start's state");
+    let state = witness.expect("stepped past the start");
+    rebuilt.witness_restore(&continuation, &state, &Default::default()).expect("the start's state");
     let (mut continuation, report) = rebuilt.step(continuation, &input).expect("the return");
     assert!(report.restored.is_some());
     while continuation.halted().is_none() {

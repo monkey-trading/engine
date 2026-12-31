@@ -49,7 +49,7 @@ impl Engine {
             return Err("the expiry has passed".into());
         }
         let listed = self.markets.values().any(|market| {
-            market.spec.option.as_ref().is_some_and(|o| o.underlying == underlying && o.expiry_ms() == expiry_ms)
+            market.spec.option().is_some_and(|o| o.underlying == underlying && o.expiry_ms() == expiry_ms)
         });
         if !listed {
             return Err(format!("no option series of market {underlying} expires at {expiry}"));

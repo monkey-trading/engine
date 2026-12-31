@@ -4,7 +4,7 @@
 //! principal below its new base; a reorganisation checks, plans and applies each move; a credit repays the write-offs
 //! kept against its deposit one kept deposit a unit. A continuation no unit can go on from is refused, and the
 //! horizon's bound stays at or above the units of a reorganisation whose later repayments walk what its earlier moves
-//! keep.
+//! keep. Every unit of each such command proves from its witness (`witness`).
 
 mod common;
 #[allow(dead_code)]
@@ -24,6 +24,8 @@ mod naming;
 mod reorganisation;
 #[path = "resumable_custody/repayment_bound.rs"]
 mod repayment_bound;
+#[path = "resumable_custody/witness.rs"]
+mod witness;
 
 use alloy_primitives::B256;
 use common::{Client, Harness, f};

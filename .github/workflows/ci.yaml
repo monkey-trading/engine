@@ -3,7 +3,10 @@ name: CI
 on:
   push:
     branches: [main]
+  # A draft pull request runs only the fast jobs. Marking it ready starts a run of every job that its paths select, on the
+  # same head.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
   # Every job, nightly, on main.
   schedule:
@@ -12,7 +15,12 @@ on:
 
 # A merge group's ref names its pull request and base commit, so a group shares it only with the
 # stale run of a group the queue rebuilt on the same base, which the new run cancels. A push to main
-# and the nightly run share main's group and cancel nothing that has started.
+# and the nightly run share main's group and cancel nothing that has started. Every run of a pull
+# request shares the pull request's ref. Marking a draft ready therefore starts a run that cancels
+# the draft run of the same head, if that run is still in progress. GitHub does not order the runs
+# of two events that arrive close together. A push's run can therefore start after the run that
+# marking the pull request ready starts, and cancel it. The `changes` job reads whether the pull
+# request is a draft when the job runs, not from the event, so the push's run also runs the long jobs.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
@@ -32,13 +40,16 @@ jobs:
   # lane of every crate that depends on it, and a `Cargo.lock` change the lanes whose dependency tree holds a package
   # whose entry changed. A push to `main`, the nightly run, a manual run, a failed diff, a change to any workflow but the
   # release's two or to the classifier, and any path the table does not place set every area true, so only the paths it
-  # places can skip a job.
+  # places can skip a job. The job also outputs `draft`, which is true only for a pull request that is a draft. Every
+  # long job's `if` requires `draft` not to be true, so a draft runs only the fast jobs.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
+      pull-requests: read
     outputs:
+      draft: ${{ steps.draft.outputs.draft }}
       contracts: ${{ steps.classify.outputs.contracts }}
       image: ${{ steps.classify.outputs.image }}
       agent_scripts: ${{ steps.classify.outputs.agent_scripts }}
@@ -82,6 +93,7 @@ jobs:
       acme: ${{ steps.classify.outputs.acme }}
       wasm_verifier: ${{ steps.classify.outputs.wasm_verifier }}
       guest: ${{ steps.classify.outputs.guest }}
+      papers: ${{ steps.classify.outputs.papers }}
       engine_build: ${{ steps.classify.outputs.engine_build }}
       engine_core: ${{ steps.classify.outputs.engine_core }}
       engine_node: ${{ steps.classify.outputs.engine_node }}
@@ -100,6 +112,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
       - name: Test the classifier
         run: python3 -I scripts/ci-areas-test.py
+      - name: Test the comment-only checker
+        run: python3 -I scripts/check-comment-only-test.py
       # `bash` runs with `pipefail`, so a classifier that fails fails the job and every job after it skips.
       - name: Classify changed files
         id: classify
@@ -119,6 +133,11 @@ jobs:
           # --no-renames lists both sides of a move.
           if [[ -n "$base" ]] && git diff --name-only --no-renames "$base...$head" > "$files"; then
             cat "$files"
+            # The changed paths that change only comments, which run a short set of jobs. A checker that fails
+            # proves none, so every path runs its usual jobs.
+            proven="$RUNNER_TEMP/comment-only"
+            python3 -I scripts/check-comment-only.py --base "$(git merge-base "$base" "$head")" --head "$head" \
+              --list "$files" --prove "$proven" || : > "$proven"
             locks=()
             if grep -qx Cargo.lock "$files"; then
               # The lockfile where the diff starts, or none, which counts every package as changed.
@@ -127,10 +146,39 @@ jobs:
               git show "$head:Cargo.lock" > "$RUNNER_TEMP/head.lock"
               locks=("$RUNNER_TEMP/base.lock" "$RUNNER_TEMP/head.lock")
             fi
-            python3 -I scripts/ci-areas.py classify "$files" "${locks[@]}" | tee -a "$GITHUB_OUTPUT"
+            python3 -I scripts/ci-areas.py classify "$files" "${locks[@]}" --comment-only "$proven" \
+              | tee -a "$GITHUB_OUTPUT"
           else
             python3 -I scripts/ci-areas.py all | tee -a "$GITHUB_OUTPUT"
           fi
+      # The step reads the pull request's current state, not the state its event recorded, for the reason the
+      # workflow's `concurrency` comment gives. It tries up to three times to read the pull request. When every attempt
+      # fails, the step warns and sets `draft` false. The run then treats the pull request as ready. For every other
+      # event, `draft` is false.
+      - name: Read whether the pull request is a draft
+        id: draft
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          draft=false
+          if [[ "$EVENT" == pull_request ]]; then
+            answer=""
+            for attempt in 1 2 3; do
+              answer=$(timeout 30 gh api "repos/$GH_REPO/pulls/$NUMBER" --jq .draft) && break
+              answer=""
+              [[ "$attempt" == 3 ]] || sleep 5
+            done
+            case "$answer" in
+              true) draft=true ;;
+              false) ;;
+              *) echo "::warning::Could not read whether pull request $NUMBER is a draft, so every job runs." ;;
+            esac
+          fi
+          echo "draft=$draft" | tee -a "$GITHUB_OUTPUT"
 
   fmt:
     needs: changes
@@ -156,6 +204,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Test the line cap
+        run: ./scripts/check-file-loc-test.sh
       - name: Check max file length
         run: ./scripts/check-file-loc.sh
 
@@ -188,29 +238,44 @@ jobs:
       # A build of engine-core's tests turns its test-only `closeout-oracle` feature on across the
       # workspace, so the library is linted again as the node's release build compiles it, without.
       - name: Clippy engine-core without its test-only feature
-        if: needs.changes.outputs.engine_core == 'true'
+        if: contains(format(' {0} ', needs.changes.outputs.clippy_packages), ' engine-core ')
         run: cargo clippy -p engine-core --lib --locked -- -D warnings
       # `engine admin --ledger` builds hidapi, which links libudev on Linux; the enclave's image never builds it.
       - name: Install libudev for the Ledger transport
-        if: needs.changes.outputs.engine_node == 'true'
+        if: contains(format(' {0} ', needs.changes.outputs.clippy_packages), ' engine-node ')
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends libudev-dev
       - name: Clippy engine-node with its Ledger feature
-        if: needs.changes.outputs.engine_node == 'true'
+        if: contains(format(' {0} ', needs.changes.outputs.clippy_packages), ' engine-node ')
         run: cargo clippy -p engine-node --features ledger --locked -- -D warnings
       # Code under the development-only `short-turns` feature, engine-core's and engine-node's, compiles nowhere else
       # but `dev-short-turns`, which runs for the parts of the crates that drive turns.
       - name: Clippy the short-turns build
-        if: needs.changes.outputs.engine_core == 'true' || needs.changes.outputs.engine_node == 'true'
+        if: >-
+          contains(format(' {0} ', needs.changes.outputs.clippy_packages), ' engine-core ')
+          || contains(format(' {0} ', needs.changes.outputs.clippy_packages), ' engine-node ')
         run: cargo clippy -p engine-core -p engine-node --features engine-node/short-turns --all-targets --locked -- -D warnings
+      # Code under the development-only `short-horizon` feature compiles nowhere else but `dev-trace-horizon`, so a
+      # change that lints engine-core or engine-node lints that build too.
+      - name: Clippy the short-horizon build
+        if: >-
+          contains(format(' {0} ', needs.changes.outputs.clippy_packages), ' engine-core ')
+          || contains(format(' {0} ', needs.changes.outputs.clippy_packages), ' engine-node ')
+        run: cargo clippy -p engine-core -p engine-node --features engine-node/short-horizon --all-targets --locked -- -D warnings
 
   # The workspace's tests run side by side, so none nears its timeout: `engine-core`'s in the groups
   # `scripts/test-core.sh` sorts its test binaries into by area, one job each, and every other crate's whose lane runs,
   # a new crate's included, in `test-rest`. The groups
-  # build the same dependencies, so they share one cache of them. Each group's timeout is about 1.6 times its
-  # median time on `main` and at least 1.4 times its longest, as a loaded runner or a cold cache has taken half as long
-  # again as a typical run.
+  # build the same dependencies, so they share one cache of them. Each group's timeout is at least 1.7 times its
+  # median time on `main`, so a typical run takes at most 60% of it. Each timeout is also at least 1.4 times the
+  # group's longest run, as a loaded runner or a cold cache has taken half as long again as a typical run.
+  # The figures are from the push runs on `main` since the replay group was split off, the only ones that share
+  # these groups' shape: `state` took 31, 42 and 42 minutes, `replay` 19, 23 and 27, `trading` 30, 30 and 31 and
+  # `custody` 21, 29 and 29. Moving the witness tests (about 3.5 minutes) to `trading` and the guest tests (about 8.5)
+  # to `custody` should leave `state` at about 30 minutes, `trading` at 34 and `custody` at 38, before the time to
+  # compile the moved tests. Those are projections, so the timeouts below keep a margin over 1.7 times them and over
+  # 1.4 times the longest run, and the first runs on `main` after the move should replace them with measured times.
   test-core:
     name: test-core (${{ matrix.group }})
     needs: changes
@@ -219,9 +284,10 @@ jobs:
       fail-fast: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
       matrix:
         include:
-          - { group: state, timeout: 80 }
-          - { group: trading, timeout: 45 }
-          - { group: custody, timeout: 45 }
+          - { group: state, timeout: 60 }
+          - { group: replay, timeout: 55 }
+          - { group: trading, timeout: 65 }
+          - { group: custody, timeout: 70 }
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.timeout }}
     steps:
@@ -308,9 +374,9 @@ jobs:
         run: cargo test -p engine-core --locked --example reference_log
 
   # Every committed reference log must replay to its roots, and the accounting invariants must hold,
-  # on x86_64 and aarch64. The `test-core` job's state group runs both suites on x86_64 Linux, and this
-  # job on aarch64 Linux. No job runs on macOS: engine-core uses only integer fixed-point maths, with no
-  # floats or OS calls, and macOS runs on the same two architectures.
+  # on x86_64 and aarch64. The `test-core` job's replay group replays the logs and its state group checks the
+  # invariants on x86_64 Linux, and this job runs both on aarch64 Linux. No job runs on macOS: engine-core uses only
+  # integer fixed-point maths, with no floats or OS calls, and macOS runs on the same two architectures.
   reference-logs:
     name: reference-logs (ubuntu-24.04-arm)
     needs: changes
@@ -427,7 +493,7 @@ jobs:
 
   dev-vault-deposits:
     needs: changes
-    if: needs.changes.outputs.vault_deposits == 'true'
+    if: needs.changes.outputs.vault_deposits == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -496,7 +562,7 @@ jobs:
 
   dev-sub-accounts:
     needs: changes
-    if: needs.changes.outputs.sub_accounts == 'true'
+    if: needs.changes.outputs.sub_accounts == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     # The Anvil scenario waits out a ten-minute MONKEY period in real time.
     timeout-minutes: 60
@@ -533,7 +599,7 @@ jobs:
 
   dev-daily-rotation:
     needs: changes
-    if: needs.changes.outputs.daily_rotation == 'true'
+    if: needs.changes.outputs.daily_rotation == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     # About 37 minutes before the liveness scenario's strike leg added about a quarter of an hour.
     timeout-minutes: 75
@@ -559,6 +625,8 @@ jobs:
         run: ./scripts/dev-daily-rotation.sh
         env:
           SCENARIO_LOG_DIR: ${{ github.workspace }}/scenario-logs
+          # The scenario holds each turn's switch to its 1 s budget scaled to this runner's speed.
+          ENGINE_BENCH_SCALE_TO_RUNNER: "1"
       - name: Run the parameter votes dev scenario
         run: ./scripts/dev-parameter-votes.sh
       - name: Run the bug bounty awards dev scenario
@@ -583,6 +651,8 @@ jobs:
         run: ./scripts/dev-input-proofs.sh
       - name: Run the price vote dev scenario
         run: ./scripts/dev-price-vote.sh
+      - name: Run the replay dispute dev scenario
+        run: ./scripts/dev-replay-dispute.sh
       - name: Keep the scenario nodes' logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -597,7 +667,7 @@ jobs:
   # real nodes.
   dev-short-turns:
     needs: changes
-    if: needs.changes.outputs.short_turns == 'true'
+    if: needs.changes.outputs.short_turns == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -643,7 +713,7 @@ jobs:
   # every other job's: a production build's refusal of it, its clippy, and its scenario on a node's sequencer.
   dev-trace-horizon:
     needs: changes
-    if: needs.changes.outputs.trace_horizon == 'true'
+    if: needs.changes.outputs.trace_horizon == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -678,7 +748,7 @@ jobs:
   # proof through the verifier on Anvil.
   dev-stark-verifier:
     needs: changes
-    if: needs.changes.outputs.stark_verifier == 'true'
+    if: needs.changes.outputs.stark_verifier == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -718,7 +788,7 @@ jobs:
   # used to compile the same binary, about seven minutes apiece. It runs when any of them does.
   engine-build:
     needs: changes
-    if: needs.changes.outputs.engine_build == 'true'
+    if: needs.changes.outputs.engine_build == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -751,7 +821,7 @@ jobs:
 
   dev-metrics-alerts:
     needs: [changes, engine-build]
-    if: needs.changes.outputs.metrics_alerts == 'true'
+    if: needs.changes.outputs.metrics_alerts == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -772,7 +842,7 @@ jobs:
 
   dev-alert-outbox:
     needs: [changes, engine-build]
-    if: needs.changes.outputs.alert_outbox == 'true'
+    if: needs.changes.outputs.alert_outbox == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -793,7 +863,7 @@ jobs:
 
   dev-browser-origin:
     needs: [changes, engine-build]
-    if: needs.changes.outputs.browser_origin == 'true'
+    if: needs.changes.outputs.browser_origin == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -814,7 +884,7 @@ jobs:
 
   dev-dashboard-data:
     needs: [changes, engine-build]
-    if: needs.changes.outputs.dashboard_data == 'true'
+    if: needs.changes.outputs.dashboard_data == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -835,7 +905,7 @@ jobs:
 
   dev-proxy-protocol:
     needs: [changes, engine-build]
-    if: needs.changes.outputs.proxy_protocol == 'true'
+    if: needs.changes.outputs.proxy_protocol == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -859,7 +929,7 @@ jobs:
   # one build of the node's tests; each scenario takes a second or two.
   dev-scenario-tests:
     needs: changes
-    if: needs.changes.outputs.scenario_tests == 'true'
+    if: needs.changes.outputs.scenario_tests == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     # About 1.5 times the job's measured time: 46.5 minutes before the migrations' mass-events case, and past 51 and
     # unfinished once it took that step to 18 minutes (2026-12-25).
@@ -982,7 +1052,7 @@ jobs:
 
   dev-batch-orders:
     needs: [changes, engine-build]
-    if: needs.changes.outputs.batch_orders == 'true'
+    if: needs.changes.outputs.batch_orders == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -1003,7 +1073,7 @@ jobs:
 
   dev-ct-watch:
     needs: [changes, engine-build]
-    if: needs.changes.outputs.ct_watch == 'true'
+    if: needs.changes.outputs.ct_watch == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -1024,7 +1094,7 @@ jobs:
 
   dev-snapshot-restart:
     needs: [changes, engine-build]
-    if: needs.changes.outputs.snapshot_restart == 'true'
+    if: needs.changes.outputs.snapshot_restart == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -1045,7 +1115,7 @@ jobs:
 
   dev-rwa-feeds:
     needs: changes
-    if: needs.changes.outputs.rwa_feeds == 'true'
+    if: needs.changes.outputs.rwa_feeds == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -1063,7 +1133,7 @@ jobs:
 
   dev-toxicity:
     needs: changes
-    if: needs.changes.outputs.toxicity == 'true'
+    if: needs.changes.outputs.toxicity == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -1081,7 +1151,7 @@ jobs:
 
   dev-venue-load:
     needs: changes
-    if: needs.changes.outputs.venue_load == 'true'
+    if: needs.changes.outputs.venue_load == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -1102,7 +1172,7 @@ jobs:
   # launch-flow and ten-times legs, two minutes each. The full-scale run and the ramp run by hand.
   dev-load:
     needs: changes
-    if: needs.changes.outputs.node_load == 'true'
+    if: needs.changes.outputs.node_load == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -1129,7 +1199,7 @@ jobs:
   # keeps two minutes of the log on the host (a day of two minutes). It tests the harness; the full soak runs by hand.
   dev-soak:
     needs: changes
-    if: needs.changes.outputs.soak == 'true'
+    if: needs.changes.outputs.soak == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -1163,7 +1233,7 @@ jobs:
   # cache, with tails of 64 KiB and 1 MiB. The full-scale run is by hand.
   dev-recovery-scale:
     needs: changes
-    if: needs.changes.outputs.recovery_scale == 'true'
+    if: needs.changes.outputs.recovery_scale == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -1189,7 +1259,7 @@ jobs:
 
   dev-loss-trigger:
     needs: changes
-    if: needs.changes.outputs.loss_trigger == 'true'
+    if: needs.changes.outputs.loss_trigger == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -1207,7 +1277,7 @@ jobs:
 
   dev-cme-feeds:
     needs: changes
-    if: needs.changes.outputs.cme_feeds == 'true'
+    if: needs.changes.outputs.cme_feeds == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -1225,7 +1295,7 @@ jobs:
 
   dev-share-feeds:
     needs: changes
-    if: needs.changes.outputs.share_feeds == 'true'
+    if: needs.changes.outputs.share_feeds == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -1243,7 +1313,7 @@ jobs:
 
   dev-attestation-verifier:
     needs: changes
-    if: needs.changes.outputs.attestation_verifier == 'true'
+    if: needs.changes.outputs.attestation_verifier == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -1261,7 +1331,7 @@ jobs:
 
   dev-signed-api:
     needs: [changes, engine-build]
-    if: needs.changes.outputs.signed_api == 'true'
+    if: needs.changes.outputs.signed_api == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -1286,7 +1356,7 @@ jobs:
 
   dev-production-secrets:
     needs: [changes, engine-build]
-    if: needs.changes.outputs.production_secrets == 'true'
+    if: needs.changes.outputs.production_secrets == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -1315,7 +1385,7 @@ jobs:
 
   dev-log-heads:
     needs: [changes, engine-build]
-    if: needs.changes.outputs.log_heads == 'true'
+    if: needs.changes.outputs.log_heads == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -1355,7 +1425,7 @@ jobs:
 
   dev-watch:
     needs: [changes, engine-build]
-    if: needs.changes.outputs.watch == 'true'
+    if: needs.changes.outputs.watch == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -1402,7 +1472,7 @@ jobs:
 
   dev-acme:
     needs: changes
-    if: needs.changes.outputs.acme == 'true'
+    if: needs.changes.outputs.acme == 'true' && needs.changes.outputs.draft != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -1427,7 +1497,7 @@ jobs:
   wasm-verifier:
     name: wasm-verifier (${{ matrix.run }})
     needs: changes
-    if: needs.changes.outputs.wasm_verifier == 'true'
+    if: needs.changes.outputs.wasm_verifier == 'true' && needs.changes.outputs.draft != 'true'
     strategy:
       fail-fast: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
       matrix:
@@ -1469,13 +1539,14 @@ jobs:
   # Builds the replay dispute's SP1 guest and its program hash through the action the release's builds also use,
   # checks the guest's workspaces' formatting and lints its host, writes the guest's input for the first micro-step of
   # each kind of the latest reference log, from V116 on, beside the statement each must make, computed natively, and
-  # runs the guest on each in SP1's executor, which must commit that statement. It then runs the guest's dev scenario,
-  # proving nothing. A pull request and a merge group build it once; a push to main, the nightly run and a manual run
+  # runs the guest on each in SP1's executor, which must commit that statement. The action also builds the prover
+  # image in Docker, and the job runs that image on the same inputs. It then runs the guest's dev scenario, proving
+  # nothing. A pull request and a merge group build it once; a push to main, the nightly run and a manual run
   # build it twice, the second from another checkout path, and `guest-compare` fails if the two differ.
   guest:
     name: guest (${{ matrix.run }})
     needs: changes
-    if: needs.changes.outputs.guest == 'true'
+    if: needs.changes.outputs.guest == 'true' && needs.changes.outputs.draft != 'true'
     strategy:
       fail-fast: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
       matrix:
@@ -1523,6 +1594,11 @@ jobs:
       - name: Run the guest on each input
         if: matrix.run == 'first'
         run: target/guest-host/release/engine-guest execute out/guest/engine-guest out/guest-inputs/*.input
+      # The job runs the prover image that the build-guest action built on the same inputs. It checks the image's
+      # program hash, runs each input in the image's executor, and checks the image's two rejections before proving.
+      - name: Run the prover image on each input
+        if: matrix.run == 'first'
+        run: ./scripts/check-prover-image.sh out/guest out/guest-inputs
       # A CI runner's memory holds no compressed proof, so the scenario runs every input in SP1's executor and proves
       # none.
       - name: Run the guest dev scenario
@@ -1554,7 +1630,7 @@ jobs:
   image:
     name: image (${{ matrix.run }})
     needs: changes
-    if: needs.changes.outputs.image == 'true'
+    if: needs.changes.outputs.image == 'true' && needs.changes.outputs.draft != 'true'
     strategy:
       fail-fast: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
       matrix:
@@ -1584,10 +1660,12 @@ jobs:
         if: matrix.run == 'first'
         run: |
           set -euo pipefail
-          # The guest builds in its own job; a stand-in ELF and program hash take their place here.
+          # The guest and the prover image build in their own job; a stand-in ELF, program hash and image digest take
+          # their place here.
           printf 'a stand-in for the guest' > "$RUNNER_TEMP/engine-guest"
           python3 -I scripts/release-files.py --guest "$RUNNER_TEMP/engine-guest" \
-            --guest-program "0x$(printf '%064x' 1)" ci out/image/measurement.json out/release-files
+            --guest-program "0x$(printf '%064x' 1)" --prover-image "sha256:$(printf '%064x' 2)" \
+            ci out/image/measurement.json out/release-files
           while read -r _ file; do
             [[ ! -e "out/release-files/$file" ]] || { echo "::error::the release's files and the image both write $file"; exit 1; }
           done < out/image/SHA256SUMS
@@ -1624,7 +1702,8 @@ jobs:
   # skip it, since their image and verifier jobs already build and compare both twice.
   release-dry-run:
     needs: changes
-    if: needs.changes.outputs.release == 'true' && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+    if: needs.changes.outputs.release == 'true' && needs.changes.outputs.draft != 'true'
+      && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
     permissions:
       contents: read
       actions: read
@@ -1730,6 +1809,38 @@ jobs:
         run: ./scripts/check-prose-test.sh
       - name: Check the prose of the pages held to the standard
         run: python3 -I scripts/check-prose.py
+
+  # Tests the papers build's input checks, then builds the protocol papers twice, through the action the release's
+  # build also uses. It fails if the two builds differ by a byte. The second build runs from another checkout, at a
+  # path with a space in it, and in another time zone. Each build fetches the TeX files it reads into a cache of its
+  # own. The run's artifacts store both builds' PDFs.
+  papers:
+    needs: changes
+    if: needs.changes.outputs.papers == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: elsewhere/engine copy
+      - name: Test the papers build's input checks
+        run: ./scripts/build-papers-test.sh
+      - uses: ./.github/actions/build-papers
+        with:
+          artifact: papers-first
+      - uses: ./.github/actions/build-papers
+        env:
+          TZ: Pacific/Kiritimati
+        with:
+          artifact: papers-second
+          path: elsewhere/engine copy
+      - uses: ./.github/actions/compare-builds
+        with:
+          prefix: papers
 
   # Each job above but `changes` has a `cancel-` companion that runs only on a pull request or a
   # merge group, and only when that job itself fails (`failure()` alone is also true for a failed
@@ -2609,6 +2720,23 @@ jobs:
           gh run cancel ${{ github.run_id }} \
             || echo "::warning::Run not cancelled (read-only fork token, or an API error); other jobs continue."
 
+  cancel-papers:
+    needs: papers
+    if: failure() && needs.papers.result == 'failure'
+      && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh run cancel ${{ github.run_id }} \
+            || echo "::warning::Run not cancelled (read-only fork token, or an API error); other jobs continue."
+
   cancel-release-dry-run:
     needs: release-dry-run
     if: failure() && needs.release-dry-run.result == 'failure'
@@ -2679,20 +2807,44 @@ jobs:
 
   # The single check to require in branch rules. It runs even when a job it needs fails, is
   # cancelled, or is skipped, and passes only if every one of them succeeded or was skipped while
-  # `changes` set its area false. Add every new job to `needs`, and a gated one to `$area` below.
+  # `changes` set its area false. On a draft pull request, a long job may also skip. Add every new
+  # job to `needs`, and a gated one to `$area` below. A new long job also goes in `$long`, and its
+  # `if` requires `draft` not to be true. A new fast job goes in the `fast` list of
+  # `scripts/ci-changes-test.sh`.
   ci-passed:
     if: always()
-    needs: [changes, fmt, file-loc, clippy, test-core, test-rest, test-production, reference-examples, reference-logs, reference-logs-frozen, cargo-deny, contracts, dev-vault-deposits, dev-sub-accounts, dev-daily-rotation, dev-short-turns, dev-trace-horizon, dev-stark-verifier, engine-build, dev-metrics-alerts, dev-alert-outbox, dev-ct-watch, dev-browser-origin, dev-dashboard-data, dev-proxy-protocol, dev-scenario-tests, dev-batch-orders, dev-snapshot-restart, dev-rwa-feeds, dev-cme-feeds, dev-share-feeds, dev-toxicity, dev-venue-load, dev-load, dev-soak, dev-recovery-scale, dev-loss-trigger, dev-attestation-verifier, dev-signed-api, dev-production-secrets, dev-log-heads, dev-watch, dev-acme, wasm-verifier, wasm-verifier-compare, guest, guest-compare, image, image-compare, release-dry-run, release-checks, review-delta, merge-approval, ci-changes, snp-host, prose]
+    needs: [changes, fmt, file-loc, clippy, test-core, test-rest, test-production, reference-examples, reference-logs, reference-logs-frozen, cargo-deny, contracts, dev-vault-deposits, dev-sub-accounts, dev-daily-rotation, dev-short-turns, dev-trace-horizon, dev-stark-verifier, engine-build, dev-metrics-alerts, dev-alert-outbox, dev-ct-watch, dev-browser-origin, dev-dashboard-data, dev-proxy-protocol, dev-scenario-tests, dev-batch-orders, dev-snapshot-restart, dev-rwa-feeds, dev-cme-feeds, dev-share-feeds, dev-toxicity, dev-venue-load, dev-load, dev-soak, dev-recovery-scale, dev-loss-trigger, dev-attestation-verifier, dev-signed-api, dev-production-secrets, dev-log-heads, dev-watch, dev-acme, wasm-verifier, wasm-verifier-compare, guest, guest-compare, image, image-compare, release-dry-run, release-checks, review-delta, merge-approval, ci-changes, snp-host, prose, papers]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      pull-requests: read
     steps:
       - name: Require every job to succeed, or to skip because its area did not change
         env:
           NEEDS: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           echo "$NEEDS"
-          echo "$NEEDS" | jq -e '
+          # A rerun keeps the outputs of a job that it does not run again. A rerun of a draft's run therefore keeps
+          # `draft` true after the pull request is marked ready. A long job may skip only while the pull request is
+          # still a draft, so the step reads the pull request's current state again. When that read fails, every
+          # skipped long job fails the check, and a rerun of `ci-passed` reads the state again.
+          draft=false
+          if [[ "$(jq -r '.changes.outputs.draft' <<<"$NEEDS")" == true ]]; then
+            for attempt in 1 2 3; do
+              draft=$(timeout 30 gh api "repos/$GH_REPO/pulls/$NUMBER" --jq .draft) && break
+              draft=""
+              [[ "$attempt" == 3 ]] || sleep 5
+            done
+            case "$draft" in
+              true | false) echo "Pull request $NUMBER is a draft now: $draft" ;;
+              *) echo "::warning::Could not read whether pull request $NUMBER is still a draft, so no long job may skip." ;;
+            esac
+          fi
+          echo "$NEEDS" | DRAFT=$draft jq -e '
             .changes.outputs as $run
             | {fmt: "rust_sources", "file-loc": "rust_sources", clippy: "clippy", "test-core": "engine_core", "test-rest": "test_rest",
                "test-production": "engine_node", "reference-examples": "engine_core", "reference-logs": "engine_core",
@@ -2711,13 +2863,22 @@ jobs:
                guest: "guest", "guest-compare": "guest", image: "image",
                "image-compare": "image", "release-dry-run": "release", "release-checks": "release",
                "review-delta": "agent_scripts", "merge-approval": "merge_approval",
-               "ci-changes": "ci_changes", "snp-host": "snp_host", prose: "prose"} as $area
+               "ci-changes": "ci_changes", "snp-host": "snp_host", prose: "prose", papers: "papers"} as $area
             | ["wasm-verifier-compare", "guest-compare", "image-compare"] as $compare
+            | ["dev-vault-deposits", "dev-sub-accounts", "dev-daily-rotation", "dev-short-turns", "dev-trace-horizon",
+               "dev-stark-verifier", "engine-build", "dev-metrics-alerts", "dev-alert-outbox", "dev-browser-origin",
+               "dev-dashboard-data", "dev-proxy-protocol", "dev-scenario-tests", "dev-batch-orders", "dev-ct-watch",
+               "dev-snapshot-restart", "dev-rwa-feeds", "dev-toxicity", "dev-venue-load", "dev-load", "dev-soak",
+               "dev-recovery-scale", "dev-loss-trigger", "dev-cme-feeds", "dev-share-feeds", "dev-attestation-verifier",
+               "dev-signed-api", "dev-production-secrets", "dev-log-heads", "dev-watch", "dev-acme", "wasm-verifier",
+               "guest", "image", "release-dry-run"] as $long
             | ($ENV.EVENT == "pull_request" or $ENV.EVENT == "merge_group") as $change
+            | ($run.draft == "true" and $ENV.DRAFT == "true") as $draft
             | all(to_entries[]; .value.result == "success"
                 or .value.result == "skipped" and $run[$area[.key] // ""] == "false"
-                or .value.result == "skipped" and $change and ([.key] | inside($compare))
-                or .value.result == "skipped" and ($change | not) and .key == "release-dry-run")'
+                or .value.result == "skipped" and $change and (.key as $job | any($compare[]; . == $job))
+                or .value.result == "skipped" and ($change | not) and .key == "release-dry-run"
+                or .value.result == "skipped" and $draft and (.key as $job | any($long[]; . == $job)))'
 
   # A push to `main` or the nightly run that fails opens an issue labelled `bug`, or comments on the
   # open one, naming the failed jobs and linking the run. It runs no repository code, so it alone

@@ -1,0 +1,36 @@
+% This file is the protocol's whitepaper. `scripts/build-papers.sh` builds it into whitepaper.pdf.
+\documentclass[11pt]{article}
+\usepackage{monkeytrading}
+
+\title{monkeytrading: a verifiable market for contracts for difference}
+\author{William Stanley Jevons}
+\date{Draft}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This whitepaper will describe monkeytrading, an engine that trades contracts for difference against a house. The
+engine runs in an enclave and publishes every instruction it processes, so that anyone can check the house's state
+against its rules. This draft holds only the placeholder that tests the papers' build.
+\end{abstract}
+
+\section{Overview}
+
+The trading server runs inside an enclave, a virtual machine whose memory the host machine can neither read nor
+alter. The enclave runs on an AMD processor with Secure Encrypted Virtualization and Secure Nested Paging, which
+signs a report that identifies the code the enclave runs~\citep{amd-sev-snp-abi}. Figure~\ref{fig:overview} shows
+the parts of the system and what passes between them.
+
+\begin{figure}[ht]
+  \centering
+  \input{figures/overview}
+  \caption{The trading server publishes every instruction it processes, and posts signed checkpoints of its state
+    to the vault.}
+  \label{fig:overview}
+\end{figure}
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}

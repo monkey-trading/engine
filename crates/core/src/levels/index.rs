@@ -292,7 +292,7 @@ impl Engine {
             return [None, None];
         };
         let (pos, long) = (*pos, pos.qty.is_positive());
-        let fx_market = self.markets[&market].spec.quote_currency.fx_market();
+        let fx_market = self.markets[&market].spec.quote_currency().fx_market();
         let (self_fx, cross) = (fx_market == Some(market), fx_market.is_some_and(|fx| fx != market));
         let (share, toxicity) = (self.best_price_share(account), self.toxicity_add_on_bps(account));
         let failed = Cell::new(false);

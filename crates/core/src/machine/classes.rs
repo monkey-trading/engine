@@ -22,7 +22,8 @@ pub enum TransientClass {
     /// A constant of the release, which a step's program holds: the horizon.
     Release,
     /// What the continuation commits by a hash and a step takes from its witness: the state at a horizon restore
-    /// point, by its root, and the weight a period close's allocation takes next, by the close's accumulator.
+    /// point, by its root, the weight a period close's allocation takes next, by the close's accumulator, and the
+    /// accounts a fill touched, by their trees' roots.
     Witnessed,
 }
 
@@ -101,6 +102,7 @@ pub fn classify_transients() -> Vec<(&'static str, TransientClass)> {
         relayout: _,
         counts_walk: _,
         input_counters: _,
+        lodging: _,
         access_policy: _,
         eligibility: _,
         held_deposits: _,
@@ -123,9 +125,11 @@ pub fn classify_transients() -> Vec<(&'static str, TransientClass)> {
         restore_states: _,
         emission_weights: _,
         trace_units: _,
+        lodged_held: _,
+        lodged_probes: _,
     } = &Engine::default();
     vec![
-        ("filled_accounts", Committed),
+        ("filled_accounts", Witnessed),
         ("migration", Committed),
         ("deferred_repayment", Committed),
         ("terms_stale", Committed),
@@ -147,6 +151,10 @@ pub fn classify_transients() -> Vec<(&'static str, TransientClass)> {
         // The weights a period close has weighed, which the continuation commits and the witness gives.
         ("emission_weights", Witnessed),
         ("trace_units", Irrelevant),
+        // The parts in the tree at the last root. A root without a tree builds the tree afresh.
+        ("lodged_held", Irrelevant),
+        // The flags for one unit's reads of the parts with leaves of their own. `Engine::step` attaches new ones.
+        ("lodged_probes", Irrelevant),
     ]
 }
 
@@ -226,13 +234,13 @@ impl Engine {
             relayout: _,
             counts_walk: _,
             input_counters: _,
+            lodging: _,
             access_policy: _,
             eligibility: _,
             held_deposits: _,
             pending_deposits: _,
             custody_indexes: _,
             // Committed: between units they are the continuation's.
-            filled_accounts,
             migration,
             deferred_repayment,
             terms_stale,
@@ -253,10 +261,14 @@ impl Engine {
             restore_states: _,
             // The weights a period close weighed, which the continuation commits by their accumulator.
             emission_weights: _,
+            // The accounts a fill touched, which the continuation commits by their trees' roots.
+            filled_accounts: _,
             // Irrelevant: only `apply` sets it.
             trace_units,
+            // Irrelevant. With no tree, a root builds the tree afresh, and each unit attaches new flags to the parts.
+            lodged_held,
+            lodged_probes,
         } = self;
-        assert!(filled_accounts.is_empty(), "the accounts a fill touched are the continuation's between units");
         assert!(migration.is_none(), "an activation under way is the continuation's between units");
         assert!(deferred_repayment.is_none(), "a repayment under way is the continuation's between units");
         assert!(!*terms_stale, "a refresh under way is the continuation's between units");
@@ -270,6 +282,8 @@ impl Engine {
         *markouts_seq = None;
         assert!(admin_walks.is_none(), "an admin command's walks are the continuation's between units");
         *trace_units = None;
+        lodged_held.clear();
+        lodged_probes.clear();
         *hot_indexes = None;
         self.clear_touched();
         self.rebuild_resting();
@@ -286,7 +300,7 @@ mod tests {
     fn the_transients_are_classed_as_the_continuation_holds_them() {
         let classes = classify_transients();
         let class = |field: &str| classes.iter().find(|(name, _)| *name == field).map(|(_, class)| *class);
-        assert_eq!(class("filled_accounts"), Some(TransientClass::Committed));
+        assert_eq!(class("filled_accounts"), Some(TransientClass::Witnessed));
         assert_eq!(class("migration"), Some(TransientClass::Committed));
         assert_eq!(class("hot_indexes"), Some(TransientClass::Rebuilt));
         assert_eq!(class("closeout_index"), Some(TransientClass::Rebuilt));

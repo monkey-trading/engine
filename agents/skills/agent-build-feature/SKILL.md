@@ -68,15 +68,17 @@ a bug fix or a refactor that is not a feature goes straight through
   explicit approval ([no-deploy](../../rules/no-deploy.md)). Show the user the result. A
   mechanical rebase needs no new review round; one that resolves conflicts or changes behaviour
   is re-checked by its delta ([the review loop](../agent-code-review/SKILL.md#the-review-loop)).
-- The scenario's scripted check passes in CI.
+- The scenario's scripted check passes in CI. A draft runs only CI's fast jobs, so the check runs once
+  the PR is marked ready. A failure there that needs a new commit moves the PR back to draft.
 - Put what promotion needs in the PR body: config, secrets, genesis or parameter changes, contract
   deployments, deploy ordering, rollback.
 
 ## PR and merge
 
 - Open the PR with agent-create-pr, ending `Closes #<feature>`, never `Part of #<feature>`. The PR
-  is marked ready only after the dev scenario has passed on the rebased branch and its scripted
-  check is green in CI, so the merge finishes the feature and GitHub closes the issue.
+  is marked ready only after the dev scenario has passed on the rebased branch. It merges only after
+  the scenario's scripted check passes in the CI run that marking it ready starts. The merge therefore
+  finishes the feature, and GitHub closes the issue.
 - Answer review with [agent-address-pr-comments](../agent-address-pr-comments/SKILL.md), aiming for
   one round.
 - A later push that changes the feature's behaviour, from a review fix or a rebase, runs the dev

@@ -171,7 +171,7 @@ async fn a_replica_takes_a_key_the_vault_named_after_its_build_only_once_it_admi
 /// anchor's work stays for reconciliation, no outstanding checkpoint of another key is resumed, and the
 /// next checkpoint extends the anchor; a restart resumes the promoted key's own outstanding ones, whose
 /// chain starts at the anchor and would break any other start's; one key's checkpoint over the anchor
-/// supersedes that key's own outstanding ones.
+/// supersedes that key's own outstanding ones, as the recovery sorts them (`recovery::chains`).
 #[test]
 fn a_promoted_anchor_keeps_only_the_promoted_keys_outstanding_checkpoints() {
     let (outgoing, promoted) = (signer(), AccountId(EnclaveKey::generate().address()));
@@ -221,7 +221,10 @@ fn a_promoted_anchor_keeps_only_the_promoted_keys_outstanding_checkpoints() {
         superseding.checkpoints.insert(seq, (work(seq, outgoing, after), 0));
     }
     superseding.anchor(parent(10), None).unwrap();
-    assert_eq!(seqs(&superseding), vec![30, 40], "the superseded checkpoint is not resumed");
+    let outstanding = &superseding.replay.recovery_work;
+    let resumed = crate::sequencer::recovery::chains::resume(parent(10), outstanding, &[], None).unwrap();
+    let resumed: Vec<u64> = resumed.work.iter().map(|work| work.checkpoint.seq).collect();
+    assert_eq!(resumed, vec![30, 40], "the superseded checkpoint is not resumed");
 }
 
 /// A copy holding every command through the vault's checkpoint but not its entry, as a promotion

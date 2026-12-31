@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{BinaryParams, BinaryUnderlying, ExpiryKind};
 use crate::Fixed;
+use crate::lodged::Lodged;
 use crate::types::{MarketId, Millis};
 
 const MINUTE_MS: Millis = 60_000;
@@ -158,6 +159,9 @@ impl SettlementWindow {
     }
 }
 
+/// An underlying's settlement windows, by expiry time and kind.
+pub type UnderlyingWindows = BTreeMap<Millis, BTreeMap<ExpiryKind, SettlementWindow>>;
+
 /// The binaries' own state, left out of the encoding while unused.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
@@ -166,9 +170,10 @@ pub struct BinaryBook {
     /// The id the engine lists its next binary at; zero until the first.
     #[serde(default, skip_serializing_if = "is_zero_offset")]
     pub next_offset: u32,
-    /// Each underlying's volatility level.
+    /// Each underlying's volatility level. In protocol version `V123` and later, each level has a leaf of its own
+    /// (`merkle::Lodging`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub levels: BTreeMap<MarketId, VolLevel>,
+    pub levels: BTreeMap<MarketId, Lodged<VolLevel>>,
     /// The models series are quoted under, by id, kept while a series names one or the parameters hold it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub models: BTreeMap<u32, FrozenModel>,
@@ -176,9 +181,10 @@ pub struct BinaryBook {
     #[serde(default, skip_serializing_if = "is_zero_offset")]
     pub next_model: u32,
     /// The windows of the expiries listed, by underlying, expiry time and kind: a daily and a weekly expiring together
-    /// settle each on its own.
+    /// settle each on its own. In protocol version `V123` and later, each underlying's windows have a leaf of their own
+    /// (`merkle::Lodging`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub windows: BTreeMap<MarketId, BTreeMap<Millis, BTreeMap<ExpiryKind, SettlementWindow>>>,
+    pub windows: BTreeMap<MarketId, Lodged<UnderlyingWindows>>,
     /// The daily step each underlying's weekly was last listed with, which its dailies keep to.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub week_steps: BTreeMap<MarketId, Fixed>,

@@ -43,6 +43,7 @@ mod chain;
 mod check;
 mod client;
 mod config;
+pub(crate) mod dispute;
 pub use self::config::WatchConfig;
 mod evidence;
 mod following;
@@ -66,6 +67,8 @@ use self::state::StateFile;
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 /// How long the watcher waits before it reads the chain again for its start.
 const START_RETRY: Duration = Duration::from_secs(5);
+/// The directory under the data directory the copy of the log is kept in.
+pub(crate) const COPY_DIR: &str = "copy";
 
 #[derive(Args)]
 pub struct WatchArgs {
@@ -141,6 +144,7 @@ async fn watch(cfg: &WatchConfig, metrics: std::sync::Arc<crate::metrics::Metric
         watcher.step().await?;
         watcher.availability().await;
         watcher.quotes().await?;
+        watcher.dispute().await;
     }
 }
 
@@ -194,9 +198,11 @@ pub(crate) struct Watcher<'a, C> {
     prover: Option<prove::Prover>,
     /// The availability challenges' published ranges and the watcher's own challenges, with `[availability]`.
     availability: Option<availability::Watch>,
-    /// The agreed block the last poll read and its time; none once a poll's read fails, so nothing acts on an older
-    /// block until a poll reads again.
-    observed: Option<(BlockRef, u64)>,
+    /// The watcher's replay disputes, with `[dispute]`.
+    disputes: Option<dispute::Disputes>,
+    /// The agreed block the last poll read, its time and the final block then; none once a poll's read fails, so
+    /// nothing acts on an older block until a poll reads again.
+    observed: Option<(BlockRef, u64, Option<BlockRef>)>,
     /// The judgment of the input counters, with `input_proof` (`inputs`).
     inputs: Option<inputs::Inputs>,
     /// The check of each logged venue quote, with `[quotes]`, and what the judge found of each posting for it
@@ -221,8 +227,8 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
     /// Error cases:
     /// - the data directory or the progress file cannot be read or written, or the copy cannot be opened
     /// - `[prove]`'s key file cannot be read, or holds a key of the deployment's (`prove::Prover::open`)
-    /// - `[availability]`'s directory or its challenger's key file cannot be read, or the challenger shares `[prove]`'s
-    ///   account (`availability::apart`)
+    /// - `[availability]`'s directory or its challenger's key file cannot be read, or two of `[prove]`,
+    ///   `[availability.challenger]` and `[dispute]` share an account (`availability::apart`)
     /// - `input_proof` has no code, serves another vault, or is not one of the vault's dispute contracts
     ///   (`inputs::Refused`)
     pub(super) async fn open(cfg: &'a WatchConfig, chain: C) -> anyhow::Result<Self> {
@@ -319,7 +325,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             Some(never) => match never {},
             None => {
                 let at_start = (&posted[..], observed.head.map(|(seq, _)| seq));
-                Following::open(&dir.join("copy"), deployment, &cfg.follow, (observed.signer, &signers), at_start)
+                Following::open(&dir.join(COPY_DIR), deployment, &cfg.follow, (observed.signer, &signers), at_start)
                     .await?
             }
         };
@@ -339,9 +345,16 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         let frame_rx = cfg.prove.as_ref().map(|_| following.frames());
         let client = cfg.prove.as_ref().and_then(|prove| prove.client.as_ref());
         let client = client.map(|client| client::ClientFile::open(client.answers.clone(), dir));
+        let copy = dispute::opening_copy(following.follower().map(|follower| follower.log_source().0), dir);
+        let disputes = cfg
+            .dispute
+            .as_ref()
+            .map(|section| dispute::Disputes::open(section, cfg.custody.chain_id, copy))
+            .transpose()?;
         let mut watcher = Self {
             availability,
-            observed: Some((observed.at, observed.time)),
+            disputes,
+            observed: Some((observed.at, observed.time, observed.finalized)),
             cfg,
             chain,
             scan,

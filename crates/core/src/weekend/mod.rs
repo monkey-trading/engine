@@ -159,7 +159,7 @@ impl Engine {
             .map(|(id, market, pos)| {
                 let (price, fx) = price_of(id, market, pos);
                 let notional = pos.qty.abs().mul_rounded(price, charge);
-                let notional = market.spec.quote_currency.to_usd(notional, fx, Rounding::Up);
+                let notional = market.spec.quote_currency().to_usd(notional, fx, Rounding::Up);
                 let tier_margin = market.spec.tier_margin_for(tier_margin);
                 let weekend = tier_margin.over(market.spec.weekend_margin_bps);
                 market.spec.floored_margin_for(notional, weekend, charge)
@@ -247,7 +247,7 @@ impl Engine {
             .filter(|(id, _)| closing.contains(id))
             .filter_map(|(id, pos)| {
                 let market = &self.markets[id];
-                let currency = market.spec.quote_currency;
+                let currency = market.spec.quote_currency();
                 let unconvertible = currency.fx_market().is_some() && market.fx_mark.is_none();
                 if market.corporate_action_blocked || unconvertible || self.in_window_at(*id, at) {
                     return None;

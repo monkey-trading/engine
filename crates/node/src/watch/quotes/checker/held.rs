@@ -378,11 +378,11 @@ async fn receipts(chain: &impl VoteChain, hashes: &[B256]) -> (bool, Option<B256
     let (mut mined, mut succeeded) = (false, None);
     for hash in hashes {
         match chain.landed(*hash).await {
-            Ok(Some(true)) => {
+            Ok(Some((true, _))) => {
                 mined = true;
                 succeeded = succeeded.or(Some(*hash));
             }
-            Ok(Some(false)) => mined = true,
+            Ok(Some((false, _))) => mined = true,
             Ok(None) | Err(_) => {}
         }
     }
