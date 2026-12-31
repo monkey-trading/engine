@@ -67,7 +67,7 @@ impl<C: VoteChain> Voter<C> {
                 }
             }
         };
-        let us = self.account.address;
+        let us = self.sender.account.address;
         let commitment = commitment_of(id, us, record.decision.answer, record.salt);
         let input: Bytes = commitCall { id: U256::from(id), commitment }.abi_encode().into();
         match self.chain.estimate(us, self.contract, input.clone()).await {
@@ -197,7 +197,7 @@ impl<C: VoteChain> Voter<C> {
     /// Reveals the voter's commitment in challenge `id` from the kept answer and salt, or one set aside, decided for
     /// `challenge`, that hash to `vote`'s commitment.
     pub(super) async fn reveal(&mut self, poll: &mut Poll, id: u64, challenge: &Challenge, vote: &Vote) {
-        let us = self.account.address;
+        let us = self.sender.account.address;
         let hides = |record: &Record| {
             record.made_for(challenge) && commitment_of(id, us, record.decision.answer, record.salt) == vote.commitment
         };

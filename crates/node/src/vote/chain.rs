@@ -1,7 +1,7 @@
 //! What the voter reads of `contracts/src/PriceVote.sol` and sends to it, through the watcher's custody quorum: the
 //! challenges, every voter's commitment, the vote's terms, its checkpoint store, its bond escrow and the rule sets, each
 //! voted at an agreed block or, before the voter stops following a challenge, at the final block; the voters a challenge's `Committed` events name; and its commit, reveal, resolve, close,
-//! settle and claim calls, sent as the watcher's challenger sends its own (`watch::availability::call_counted`). Of the
+//! settle and claim calls, sent as the watcher's challenger sends its own (`watch::nonces::sender::Sender`). Of the
 //! bond escrow (`escrow`) it reads the USDC its claims credited it and sends the call that pays that out.
 
 use std::collections::BTreeSet;

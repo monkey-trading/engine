@@ -97,7 +97,7 @@ impl<C: VoteChain> Voter<C> {
             None => *poll.finalized.insert(self.chain.finalized().await?),
         };
         let Some(at) = finalized else { return Ok(false) };
-        let us = self.account.address;
+        let us = self.sender.account.address;
         let held = read(&self.chain, at, self.contract, challengeOfCall { id: U256::from(id) }).await?;
         let own = read(&self.chain, at, self.contract, voteOfCall { id: U256::from(id), voter: us }).await?;
         let last = held == *challenge && own == *vote;

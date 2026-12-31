@@ -56,10 +56,10 @@ impl<C: VoteChain> Voter<C> {
 
     /// Resolves or closes challenge `id`, as `step` says, by `input`, within the poll's budget.
     pub(super) async fn end(&mut self, poll: &mut Poll, id: u64, step: Step, input: Bytes) {
-        if poll.budget == 0 {
+        if !self.may_send(poll) {
             return;
         }
-        let us = self.account.address;
+        let us = self.sender.account.address;
         let refusal = match self.chain.estimate(us, self.contract, input.clone()).await {
             Ok(Some(_)) => {
                 poll.budget -= 1;
@@ -110,10 +110,10 @@ impl<C: VoteChain> Voter<C> {
     /// it reserved is released, less any slash its outcome carries; and says whether it is settled. A settlement the
     /// chain refuses or reverts is settled only once a fresh voted read shows it settled, as by another caller first.
     pub(super) async fn settle_own(&mut self, poll: &mut Poll, id: u64) -> bool {
-        if poll.budget == 0 {
+        if !self.may_send(poll) {
             return false;
         }
-        let us = self.account.address;
+        let us = self.sender.account.address;
         let input: Bytes = settleCall { id: U256::from(id), voter: us }.abi_encode().into();
         let tried = match self.chain.estimate(us, self.contract, input.clone()).await {
             Ok(Some(_)) => {
@@ -145,7 +145,7 @@ impl<C: VoteChain> Voter<C> {
     /// of the providers read whole: the commitments an incomplete one found are settled all the same, and the scan is
     /// read again at a later poll, warning `vote_failed` for the `settle` step until one is complete.
     pub(super) async fn settle(&mut self, poll: &mut Poll, id: u64, challenge: &Challenge) -> bool {
-        let us = self.account.address;
+        let us = self.sender.account.address;
         let mut settling = match self.settling.remove(&id) {
             Some(settling) => settling,
             None => {
@@ -210,11 +210,12 @@ impl<C: VoteChain> Voter<C> {
             let Some(&voter) = settling.voters.get(settling.next) else { break };
             let vote = read(&self.chain, poll.at, self.contract, voteOfCall { id: U256::from(id), voter }).await?;
             if slashes_into_pool(challenge, &vote) {
-                if poll.budget == 0 {
+                if !self.may_send(poll) {
                     break;
                 }
                 let input: Bytes = settleCall { id: U256::from(id), voter }.abi_encode().into();
-                let tried = match self.chain.estimate(self.account.address, self.contract, input.clone()).await? {
+                let tried = match self.chain.estimate(self.sender.account.address, self.contract, input.clone()).await?
+                {
                     Some(_) => {
                         poll.budget -= 1;
                         self.send(poll, input).await

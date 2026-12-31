@@ -624,6 +624,15 @@ watcher then challenges again once three polls show that the challenge did not o
 The watcher opens one challenge at a time. It pages `watch_range_challenged` only once a majority
 of the custody providers shows the challenge open.
 
+The watcher writes each transaction that the challenger signs to
+`<data_dir>/availability-nonces.json` before it broadcasts it. A transaction may still be pending
+when its broadcast went unanswered or its receipt did not show in time. While one may, the
+challenger signs nothing new, and it lets the transaction go once the chain has used its nonce.
+
+Every 30 seconds the challenger sends such a transaction again, signed at higher fees once the gas
+price has passed its fee cap. The file names its chain and contract. The watcher does not start on
+a file that stores transactions for another deployment.
+
 The watcher strikes its challenge once the deadline passes unanswered. It closes its challenge once
 another dispute strikes the checkpoint, and so gets its bond back.
 
@@ -676,6 +685,9 @@ The voter keeps each decision, the reference range it was judged against and the
 commitment in `<data_dir>/vote/`. `engine vote --config <file> --show <challenge>` prints one. It
 commits its answer in the commit window, 12 hours at launch, and reveals it in the reveal window,
 the next 12 hours.
+
+The voter writes each transaction it signs to `<data_dir>/vote/nonces.json` before it broadcasts
+it. It signs nothing new while one may still be pending, as the availability challenger does.
 
 Once the reveal window ends, the voter resolves every challenge that is still open, whether it
 voted or not. It closes one whose checkpoint another dispute struck. It then settles its own

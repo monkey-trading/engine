@@ -501,3 +501,31 @@ pub(super) fn answered_at_1199(index: u32) -> Challenge {
     answered.postedAt = 4_000;
     answered
 }
+
+/// A challenge whose broadcast no provider answers may still be pending at its nonce. Until the chain mines it, the
+/// watcher signs no call over it, though its own challenge stops being followed. Once mined, the challenge is the
+/// watcher's own, and it is not sent again.
+#[tokio::test]
+async fn an_unanswered_challenge_holds_back_the_next_call_until_its_nonce_is_mined() {
+    let own = OwnLog::write("watch-challenge-unanswered");
+    let fake = Fake::holding(&own);
+    *fake.allowance.lock().unwrap() = U256::from(BOND);
+    *fake.unanswered.lock().unwrap() = 1;
+    let mut watch = challenger_watch("watch-challenge-unanswered");
+    let postings = postings(&fake, &[(2499, 1_000)]);
+    let lacking = copy(&own, Some(2350));
+    watch.step(&fake, (AT, 1_000), &postings, Some(&lacking)).await;
+    watch.step(&fake, (AT, 1_300), &postings, Some(&lacking)).await;
+    assert_eq!(fake.mempool.lock().unwrap().len(), 1, "the challenge's broadcast went unanswered");
+    for time in 1_301..1_310 {
+        watch.step(&fake, (AT, time), &postings, Some(&lacking)).await;
+    }
+    assert_eq!(fake.mempool.lock().unwrap().len(), 1, "no call is signed over the pending challenge");
+    assert!(fake.sent.lock().unwrap().is_empty());
+    fake.mine();
+    for time in 1_310..1_315 {
+        watch.step(&fake, (AT, time), &postings, Some(&lacking)).await;
+    }
+    assert_eq!(challenges_sent(&fake), [(2499, 2)], "the mined challenge is the one challenge");
+    assert!(watch.is_challenged(&posted_2499(&own, 2)));
+}

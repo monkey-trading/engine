@@ -80,6 +80,10 @@ pub(super) struct Fake {
     /// receipt.
     pub rival: Mutex<u32>,
     pub unseen: Mutex<u32>,
+    /// How many of the next calls no provider answers. Such a call waits in `mempool`, untaken, with no receipt and
+    /// its nonce not mined, until `mine` takes it.
+    pub unanswered: Mutex<u32>,
+    pub mempool: Mutex<Vec<Bytes>>,
     receipt: Mutex<Option<bool>>,
     /// The calls taken as each agreed block was read, by block, which the account's nonce there counts; the nonce each
     /// call sent was signed at; and what runs as each call is taken.
@@ -358,6 +362,39 @@ impl AvailabilityChain for Fake {
     }
 
     async fn send(&self, raw: &Bytes) -> anyhow::Result<()> {
+        if self.mempool.lock().unwrap().contains(raw) {
+            return Ok(());
+        }
+        let mut unanswered = self.unanswered.lock().unwrap();
+        if *unanswered > 0 {
+            *unanswered -= 1;
+            self.mempool.lock().unwrap().push(raw.clone());
+            anyhow::bail!("no provider answered the broadcast");
+        }
+        drop(unanswered);
+        self.take(raw)
+    }
+
+    async fn landed(&self, hash: B256) -> anyhow::Result<Option<(bool, u64)>> {
+        if self.mempool.lock().unwrap().iter().any(|raw| alloy::primitives::keccak256(raw) == hash) {
+            return Ok(None);
+        }
+        Ok(self.receipt.lock().unwrap().map(|status| (status, AT.number + 1)))
+    }
+}
+
+impl Fake {
+    /// Takes the calls that wait in the mempool, as a block that mines them does.
+    pub(super) fn mine(&self) {
+        for raw in std::mem::take(&mut *self.mempool.lock().unwrap()) {
+            self.take(&raw).unwrap();
+        }
+    }
+
+    /// Takes the call `raw` at the account's next nonce, which it must be signed at, and applies it.
+    /// Error cases:
+    /// - `raw` is not an EIP-1559 transaction
+    fn take(&self, raw: &Bytes) -> anyhow::Result<()> {
         let TxEnvelope::Eip1559(signed) = TxEnvelope::decode_2718(&mut raw.as_ref())? else { anyhow::bail!("1559") };
         let (to, input) = (*signed.tx().to.to().expect("a call"), signed.tx().input.clone());
         let taken = self.sent.lock().unwrap().len() as u64;
@@ -381,10 +418,6 @@ impl AvailabilityChain for Fake {
             (false, false) => Some(true),
         };
         Ok(())
-    }
-
-    async fn landed(&self, _: B256) -> anyhow::Result<Option<(bool, u64)>> {
-        Ok(self.receipt.lock().unwrap().map(|status| (status, AT.number + 1)))
     }
 }
 

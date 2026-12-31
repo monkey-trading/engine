@@ -58,7 +58,7 @@ mod record;
 pub(crate) use crate::watch::quotes::record::{Record, SeriesKey};
 mod recorder;
 pub(crate) use crate::watch::quotes::recorder::Recorder;
-mod state;
+pub(in crate::watch) mod state;
 use crate::watch::quotes::state::KeptFile;
 mod tail;
 mod unchecked;

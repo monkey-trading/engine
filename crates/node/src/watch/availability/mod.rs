@@ -25,7 +25,7 @@ use alloy::sol;
 use alloy::sol_types::{SolCall, SolValue};
 use anyhow::Context;
 use serde::Deserialize;
-use tracing::warn;
+use tracing::{debug, warn};
 
 use crate::availability::chain::Challenge;
 use crate::availability::published::{Origin, Ranges};
@@ -34,6 +34,7 @@ use crate::log::LogEntry;
 use crate::standby::Follower;
 use crate::watch::check::Judged;
 use crate::watch::judge::Open;
+use crate::watch::nonces::sender::Sender;
 
 pub(crate) mod account;
 pub(crate) mod chain;
@@ -71,6 +72,9 @@ const ANSWERED: u8 = 3;
 const READS_PER_POLL: u64 = 64;
 /// How long a challenge's transaction is waited for.
 const LAND_WAIT: Duration = Duration::from_secs(60);
+/// The file in the watcher's data directory that stores the challenger's signed transactions until the chain passes
+/// their nonces.
+const NONCES: &str = "availability-nonces.json";
 /// How long a posting must stay settled before the watcher stops reading it, past any reorganisation: two hours.
 const SETTLED_FOR: u64 = 7_200;
 
@@ -147,7 +151,9 @@ struct Own {
 pub(crate) struct Watch {
     contract: Address,
     grace: Duration,
-    account: Option<Account>,
+    /// The challenger's account, and the transactions it signed that may still hold a nonce
+    /// (`<data_dir>/availability-nonces.json`).
+    sender: Option<Sender>,
     ranges: Ranges,
     dir: PathBuf,
     /// The next challenge id not yet read, and whether every challenge opened by the last read has been read, which
@@ -216,13 +222,17 @@ impl Watch {
     /// - the challenger's key file cannot be read, or the directory cannot be created or a kept range read
     pub(crate) fn open(cfg: &AvailabilityWatch, dir: &Path, chain_id: u64, ranges: Ranges) -> anyhow::Result<Self> {
         let account = cfg.challenger.as_ref().map(|c| Account::load(&c.key_file, chain_id)).transpose()?;
+        let deployment = (chain_id, cfg.contract);
+        let sender = account
+            .map(|account| Sender::open(account, (dir, NONCES), "the availability challenger", deployment))
+            .transpose()?;
         let dir = dir.join("published");
         std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
         let kept = crate::availability::published::read_dir(&dir)?;
         Ok(Self {
             contract: cfg.contract,
             grace: cfg.grace,
-            account,
+            sender,
             ranges,
             dir,
             next: 1,
@@ -276,8 +286,13 @@ impl Watch {
         if let Some(copy) = copy {
             self.compare_kept(copy).await;
         }
-        if self.account.is_none() {
-            return;
+        let Some(sender) = self.sender.as_mut() else { return };
+        match sender.tend(chain, at).await {
+            Ok(false) => {}
+            Ok(true) => {
+                debug!("a transaction the challenger signed may still be pending: it sends nothing new this poll")
+            }
+            Err(e) => warn!("the challenger's kept transactions could not be saved: {e:#}"),
         }
         if let Err(e) = self.follow_own(chain, (at, time), copy).await {
             warn!("the watcher's own challenge could not be read: {e:#}");

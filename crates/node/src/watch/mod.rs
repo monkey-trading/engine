@@ -51,6 +51,7 @@ mod held;
 pub(crate) mod inputs;
 mod judge;
 mod lines;
+pub(crate) mod nonces;
 mod prove;
 pub(crate) mod quotes;
 mod reads;

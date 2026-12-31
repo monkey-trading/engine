@@ -17,8 +17,9 @@ use std::time::Duration;
 
 use super::*;
 use crate::test_support::capture_alerts_and_resolutions;
+use crate::watch::nonces::RESEND_MS;
 use crate::watch::prove::account::Account as Signer;
-use crate::watch::quotes::nonces::{Kind, RESEND_MS, Unsaved};
+use crate::watch::quotes::nonces::{Kind, Unsaved};
 
 /// Returns the challenger's address.
 fn challenger() -> Address {
