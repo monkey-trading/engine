@@ -23,13 +23,13 @@ The answer holds `withdrawal_queued` with `requested_seq`, and `withdrawal_appro
 
 The two queue routes take `after`, a `requested_seq` from which to continue, and `limit`, from 1 to **200** with a default of 50. They return `queue` and `next`. Each entry holds `account`, `amount`, `remaining`, `requested_seq` and `position`.
 
-`GET /v1/accounts/{address}/payouts` returns the account's unpaid approvals, oldest first, with `limit` and an `after` that is a payout nonce. Each payout holds a `nonce`, an `amount` and `withdrawal`, the latest signed authorisation or `null`. `payable_from` and `uncapped_from` give Unix times for the vault's challenge window and its cap on young checkpoints.
+`GET /v1/accounts/{address}/payouts` returns the account's unpaid approvals, oldest first, with `limit` and an `after` that is a payout nonce. Each payout holds a `nonce`, an `amount` and `withdrawal`, the latest signed authorisation or `null`. `payable_from` and `uncapped_from` are Unix times in seconds for the vault's challenge window and its cap on young checkpoints.
 
 An authorisation carries an ECDSA `signature` and a base64 `pq_signature`. The client decodes `pq_signature` to bytes before it calls the vault's `withdraw`.
 
 ## Timing at the vault
 
-The vault pays an authorisation once its checkpoint's challenge window has passed. The production deployment sets that window to **60 minutes** and caps payments against checkpoints under a day old, at **10%** of the vault's USDC (`ops/runbooks/production-deployment.toml`). Other holds on a checkpoint, and a withdrawal pause by the guardian or the timelock, can also delay payment.
+The vault pays an authorisation once its checkpoint's challenge window has passed. The production deployment sets that window to **60 minutes** and caps payments against checkpoints under a day old. See [withdrawals](https://github.com/monkey-trading/engine/blob/main/docs/api.md#withdrawals) for how the cap is calculated. Other holds on a checkpoint, and a withdrawal pause by the guardian or the timelock, can also delay payment.
 
 ## Reissuing an authorisation
 

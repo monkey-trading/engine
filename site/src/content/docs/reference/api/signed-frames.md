@@ -19,7 +19,7 @@ Each frame names the one before it, so a frame fits only in its own place on its
 
 Some frames also carry `pq`, the enclave's ML-DSA-65 signature over the text `engine.hybrid.v1` followed by the same digest. Each digest includes the one before it, so a frame with `pq` is a chain point. It confirms itself and the earlier frames on the connection.
 
-The server places chain points as [the API reference](https://github.com/monkey-trading/engine/blob/main/docs/api.md#signed-frames) describes. A bare chain point, which carries no offset, `{"type": "point", "n": <n>, "pq": "…"}`, covers the last frame sent.
+The server places chain points as [the API reference](https://github.com/monkey-trading/engine/blob/main/docs/api.md#signed-frames) describes. See [signed frames](https://github.com/monkey-trading/engine/blob/main/docs/api.md#signed-frames) for bare chain points and the messages that arrive outside a frame.
 
 A client may show a frame once its ECDSA signature verifies, and holds it as confirmed once a chain point covers it. The client closes the connection when a `pq` does not verify or when an unconfirmed frame waits too long.
 

@@ -23,7 +23,7 @@ A binary accepts market orders only. A fill produces `binary_filled` with the ye
 
 The answer lists `underlyings`. Each underlying gives its `market`, `symbol`, its operator-set `volatility` level and its `expiries`. Each expiry gives `kind` (`daily` or `weekly`), `expiry_ms`, `cutoff_ms` and its `strikes`.
 
-Each strike gives `market`, `symbol`, `strike`, and `yes` and `no` prices with `bid`, `ask` and `mid` in US dollars. `tradable` says whether the strike trades now. When it does not, `reason` is `past_cutoff`, `no_level`, `stale_level`, `no_index`, `no_quote` or `reduce_only`. `capacity` gives the whole contracts that a buy of each side may still take.
+Each strike gives `market`, `symbol`, `strike`, and `yes` and `no` prices with `bid`, `ask` and `mid` in US dollars. `tradable` says whether the strike trades now. Fields such as prices and `capacity` can be absent. When it does not, `reason` is `past_cutoff`, `no_level`, `stale_level`, `no_index`, `no_quote` or `reduce_only`. `capacity` gives the whole contracts that a buy of each side may still take.
 
 A client reads each strike's `tradable` and `reason`. See [the API reference](https://github.com/monkey-trading/engine/blob/main/docs/api.md#binary-options) for which orders a strike accepts when `tradable` is false.
 

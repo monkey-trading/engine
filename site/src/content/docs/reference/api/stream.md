@@ -3,7 +3,7 @@ title: The stream
 description: How a client opens the WebSocket stream of the public log, resumes it by offset, and reads its messages and heartbeats.
 ---
 
-`GET /v1/stream` opens a WebSocket that carries the public log. The server sends commands with their events, checkpoints and withdrawal authorisations in offset order. Some messages, such as bare chain points and log heads, arrive outside a frame and carry no offset. A connection can also carry signed frames, executable quotes, the operating status and the status notice.
+`GET /v1/stream` opens a WebSocket that carries the public log. The server sends commands with their events, checkpoints and withdrawal authorisations in offset order. See [the stream](https://github.com/monkey-trading/engine/blob/main/docs/api.md#the-stream) for which messages arrive in a frame and which carry an offset. A connection can also carry signed frames, executable quotes, the operating status and the status notice.
 
 | Method | Path | What it does |
 | --- | --- | --- |

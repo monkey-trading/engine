@@ -3,7 +3,7 @@ title: Senior notes
 description: How a client reads the senior notes' terms and capacity, subscribes with cash and queues a redemption.
 ---
 
-Senior notes lend USDC to the house, the account that takes the other side of every trade, in return for a coupon. A holding is a claim in US dollars that grows by the coupon. The [trading rules](https://github.com/monkey-trading/engine/blob/main/docs/trading-rules.md#senior-notes) give the product's rules.
+Outside investors lend USDC to the house in return for a coupon. The house is the account that takes the other side of every trade. A holding is a claim in US dollars that grows by the coupon. The [trading rules](https://github.com/monkey-trading/engine/blob/main/docs/trading-rules.md#senior-notes) give the product's rules.
 
 | Method | Path | What it does |
 | --- | --- | --- |

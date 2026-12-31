@@ -35,7 +35,7 @@ The `pq.public_key` is the operator's ML-DSA-65 public key in base64, and `pq.si
 
 ## What the operator does
 
-Within the limits that the engine enforces, the operator lists markets, changes the trading settings after notice and publishes benchmark rates. It can raise a market's stress level and make markets reduce-only. A reduce-only market still accepts orders but blocks executions that increase a position.
+The operator lists markets, changes settings and publishes benchmark rates. While rotation is on, votes decide listings and settings. See [operator routes](https://github.com/monkey-trading/engine/blob/main/docs/api.md#operator-routes). It can raise a market's stress level and make markets reduce-only. A reduce-only market still accepts orders but blocks executions that increase a position.
 
 ## The standby vouch
 

@@ -21,7 +21,7 @@ The connection then receives a `quote` message for each market, in signed frames
 
 A `quote` message gives the `market`, whether it is `open` and `reduce_only`, its `mark` and the `toxicity_bps` that the account's toxicity adds to its prices. The `mark` is the market's mark price, which values positions.
 
-`ask` is what a buy pays, and `bid` is what a sell receives. Each is a list of steps by size, called the ladder, with a `qty` and a `price`. Each step's `price` is a protection price for an order up to its `qty`. The server does not enforce it as a limit. That price is the worst average execution price that the order is permitted.
+`ask` is what a buy pays, and `bid` is what a sell receives. Each is a list of steps by size, called the ladder, with a `qty` and a `price`. See [executable quotes](https://github.com/monkey-trading/engine/blob/main/docs/api.md#executable-quotes) for what a step's price promises.
 
 A step that the account cannot open carries `declined` with a rejection reason such as `insufficient_margin` or `house_capacity`. Margin and house-capacity checks can differ between two steps, so a client previews the exact size of an order that falls between steps.
 
@@ -29,6 +29,6 @@ A step that the account cannot open carries `declined` with a rejection reason s
 
 ## Filling against a quote
 
-An order that sends a step's price as `quoted` is protected by its slippage allowance. See [the API reference](https://github.com/monkey-trading/engine/blob/main/docs/api.md#executable-quotes) for the allowance and the closing quote's quantity.  A quote does not guarantee execution, because screening, margin and house-capacity checks still apply. See [placing orders](/reference/api/placing-orders/).
+An order that sends a step's price as `quoted` is subject to a slippage allowance. See [executable quotes](https://github.com/monkey-trading/engine/blob/main/docs/api.md#executable-quotes) for the allowance and the closing quote. A quote does not guarantee execution, because screening, margin and house-capacity checks still apply. See [placing orders](/reference/api/placing-orders/).
 
 For the ladder rules and the margin cases, see the [API reference](https://github.com/monkey-trading/engine/blob/main/docs/api.md#executable-quotes).

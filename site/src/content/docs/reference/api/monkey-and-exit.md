@@ -3,7 +3,7 @@ title: MONKEY, distributions and the exit
 description: How a client reads claim proofs for MONKEY and USDC distributions, the exit proofs, MONKEY totals, closed staking periods and bug bounty awards.
 ---
 
-MONKEY is the protocol's token. A staking period is the interval for which USDC distributions are paid, which answers call an `epoch`. A claim proof shows an account's cumulative amount against a signed checkpoint against a checkpoint.
+MONKEY is the protocol's token. A staking period is the interval for which USDC distributions are paid, which answers call an `epoch`. A claim proof shows an account's cumulative amount against a signed checkpoint.
 
 | Method | Path | What it does |
 | --- | --- | --- |
@@ -19,7 +19,7 @@ MONKEY is the protocol's token. A staking period is the interval for which USDC 
 
 The emissions proof is the input of the minter's `claimEmissions`, and the distributions proof is the input of the vault's `claimDistribution`. The two answers have the same form.
 
-An answer gives `seq` and `root`, the checkpoint that the proof is against, with `entitled`, the cumulative amount in base units, and `siblings`. `claimable` says whether the vault has recorded that checkpoint. `payable_from` is a Unix time, and `later` can hold a proof at a newer checkpoint. A 404 means no checkpoint holds an amount for the account yet.
+An answer gives `seq` and `root`, the checkpoint that the proof is against, with `entitled`, the cumulative amount in base units, and `siblings`. `claimable` says whether the vault has recorded that checkpoint. `payable_from` is a Unix time in seconds. A `later` proof can sit at a newer checkpoint. See [claim proofs](https://github.com/monkey-trading/engine/blob/main/docs/api.md#claim-proofs) for the signing-key condition. A 404 means no checkpoint holds an amount for the account yet.
 
 ## The exit
 

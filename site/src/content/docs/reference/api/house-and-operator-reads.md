@@ -26,7 +26,7 @@ The house is the account that takes the other side of every trade. The operator 
 
 ## Series
 
-`GET /v1/stats/series` returns one metric's buckets, oldest first. It takes `metric` and `resolution`, which are required, and `market`, `from_ms`, `to_ms` and `limit`. The resolution is `1m`, `1h` or `1d`.
+`GET /v1/stats/series` returns one metric's buckets, oldest first. It takes `metric` and `resolution`, which are required, and `market`, `from_ms`, `to_ms` and `limit`. Some metrics need `market`. See [series](https://github.com/monkey-trading/engine/blob/main/docs/api.md#series). The resolution is `1m`, `1h` or `1d`.
 
 The `metric` is one of `nav`, `cash`, `withdrawal_queue`, `total_staked`, `total_allocated`, `cumulative_distributed`, `long`, `short`, `volume`, `financing`, `monkey_per_loss` or `distributed_per_epoch`. The answer gives `entries` and `next`.
 

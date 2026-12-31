@@ -13,7 +13,7 @@ A client funds an account in USDC through the vault contract, not through the AP
 
 ## Setting up a new wallet
 
-A new wallet declares its eligibility first, then registers session keys if it wants them, and then deposits. The [admission and session keys](/reference/api/admission-and-session-keys/) page describes the declaration. A deposit made before the declaration waits, and the server credits it once the declaration is recorded.
+A new wallet declares its eligibility first, then registers session keys if it wants them, and then deposits. The [admission and session keys](/reference/api/admission-and-session-keys/) page describes the declaration. A deposit made before the declaration waits, and the server screens it again once the declaration is recorded. See [funding an account](https://github.com/monkey-trading/engine/blob/main/docs/api.md#funding-an-account).
 
 Until a deposit credits the account, signed requests for the account are normally rejected with 403 `account has never been credited`.
 
