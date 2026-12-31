@@ -1,4 +1,4 @@
-//! The watcher's reads of `PriceVote`, and its challenges of a false quote.
+//! This module reads the `PriceVote` contract for the watcher, and sends the watcher's challenges of a false quote.
 //!
 //! The reads cover the current rule set, the checkpoint store that the vote judges, and the checkpoint whose range
 //! holds a quote. They also cover whether the quote is challenged in its epoch, and how a challenge of it ended.

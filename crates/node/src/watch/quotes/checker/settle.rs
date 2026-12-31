@@ -1,4 +1,4 @@
-//! Each suspect's course, advanced by one step at every poll.
+//! This module advances each suspect's course by one step at every poll.
 //!
 //! At each step, the checker does what applies to the suspect:
 //!

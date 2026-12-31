@@ -1,4 +1,5 @@
-//! The `[quotes]` section, which holds what a watcher needs to check every venue quote that the trading server logged.
+//! This module defines the `[quotes]` section of the watcher's config, and checks it at load. The section holds what a
+//! watcher needs to check every venue quote that the trading server logged.
 //!
 //! The section names the trading server's published node config, whose venue connections the watcher opens itself. It
 //! names the watcher's own vendor keys, the venues' published history, and the `PriceVote` contract whose rule set

@@ -757,7 +757,7 @@ winning answer shares the losers' slashes, in MONKEY, and its side's share of th
 
 With `[quotes]` in its config, the watcher checks every venue quote in the log against its own
 record of the same source. The watcher opens the venue connections that the trading server's
-published config names, and reads them with the trading server's own feed code. It keeps each
+published config names, and reads them with the trading server's own feed code. It stores each
 source's books by the venue's time.
 
 The watcher checks each quote once the quote's window has closed. The window and the tolerance come
@@ -813,14 +813,17 @@ The second check makes a false challenge less likely, but it cannot make a chall
   therefore never challenges a quote in a checkpoint over another history.
 - A checkpoint whose entry the copy lacks, which raises `watch_checkpoint_unauthenticated`, still
   counts when its root and prefix match.
-- The watcher keeps each checkpoint that its check has agreed in `<data_dir>/judged.json`. The file
-  also keeps each checkpoint that the check has not agreed, whether its root differs or its
+- The watcher stores each checkpoint that its check has agreed in `<data_dir>/judged.json`. The file
+  also stores each checkpoint that the check has not agreed, whether its root differs or its
   commands have not reached the copy. Only an agreed checkpoint covers a quote. Any of them lets a
   quote go once the checkpoint is past its challenge window.
-- The watcher keeps a checkpoint in `judged.json` for at most a day. The watcher drops a checkpoint
-  past its window sooner, once the checkpoint holds no kept quote. It writes the file before it
-  records that its walk of the chain has passed the checkpoint. A quote found false after its
-  checkpoint left the chain's recent events can therefore still be challenged in it.
+- The watcher stores a checkpoint in `judged.json` for at most a day. It drops a checkpoint sooner
+  only at a poll that reads the checkpoint for a stored quote. The checkpoint must then be past its
+  window, and no quote that the watcher still stores in `<data_dir>/quotes.json` may lie in its
+  range of commands. Every other checkpoint stays for the full day.
+- The watcher writes `judged.json` before it records that its walk of the chain has passed the
+  checkpoint. A quote found false after its checkpoint left the chain's recent events can therefore
+  still be challenged in it.
 - Each challenge names the rule set that judged the quote. It also names the price bond that the
   watcher read and approved, as the most that the challenge pays.
 - `PriceVote` rejects the challenge with `RulesChanged` when another rule set applies by the time
@@ -838,7 +841,7 @@ The second check makes a false challenge less likely, but it cannot make a chall
   `<data_dir>/nonces.json` before it broadcasts it, and sends nothing more until the chain has used
   that transaction's nonce. No two of its transactions therefore share a nonce, and no checkpoint is
   challenged while an earlier transaction waits.
-- The file names its chain and vault. The watcher does not start on a file that keeps transactions
+- The file names its chain and vault. The watcher does not start on a file that stores transactions
   for another deployment, because they may still hold the challenger's nonces on that chain. Once
   that chain has passed their nonces, move the file aside.
 - Every 30 seconds, the watcher sees to each waiting transaction. It sends a waiting challenge again
@@ -893,16 +896,16 @@ The second check makes a false challenge less likely, but it cannot make a chall
   inconclusive, or the challenge can close because another dispute struck the checkpoint.
 - The watcher lets a false quote go once a checkpoint that the vault holds over it is past its
   challenge window, whether or not the watcher agreed that checkpoint.
-- The watcher keeps the quotes that wait for their second check in `<data_dir>/quotes.json`. The
+- The watcher stores the quotes that wait for their second check in `<data_dir>/quotes.json`. The
   file also records whether each quote was paged or challenged. It also records each decision to
   let a quote go while that decision waits for the copy to be checked.
-- After a restart, the watcher checks each kept quote again and challenges no quote a second time.
+- After a restart, the watcher checks each stored quote again and challenges no quote a second time.
   It pages the false quotes again, which the alert routing counts as the same episode.
-- The watcher keeps at most 64 such quotes for each market and source, and 10,000 in all. Past a
-  limit, a new quote further outside the record takes the place of a kept one. The kept quote that
-  gives up its place is the one nearest the record's range among those that may give it up. A quote
-  may not give up its place once both checks find it false, or once a challenge of it is sent or
-  seen on chain.
+- The watcher stores at most 64 such quotes for each market and source, and 10,000 in all. Past a
+  limit, a new quote further outside the record takes the place of a stored one. The stored quote
+  that gives up its place is the one nearest the record's range among those that may give it up. A
+  quote may not give up its place once both checks find it false, or once a challenge of it is sent
+  or seen on chain.
 - The quote that gives up its place, or a new quote no further out, counts as unchecked, and the
   watcher pages `watch_quotes_dropped`.
 - Among the quotes whose history has not been tried yet, the one furthest outside the record is read
@@ -924,9 +927,9 @@ The second check makes a false challenge less likely, but it cannot make a chall
   dated again at each answered ping for five seconds after it was read, and no longer. A quote in a
   window that a venue sent no update in therefore counts as unchecked. The venue published nothing
   in that window either, so a vote could not judge such a quote.
-- The record keeps each book at its exact time for ten minutes. When a venue sends several books
-  with the same time, each of their mids counts in the range. For an older quote, it keeps each
-  second's lowest and highest mid, and uses only the seconds that lie wholly inside the window.
+- The record stores each book at its exact time for ten minutes. When a venue sends several books
+  with the same time, each of their mids counts in the range. For an older quote, the record stores
+  each second's lowest and highest mid, and uses only the seconds that lie wholly inside the window.
   That range is narrower, so more of those quotes go on to the history check. Such a quote adds
   nothing to the distance metrics.
 - A quote stamped more than a second after its command's time is counted as unchecked at once. The
@@ -963,7 +966,7 @@ leave its markets unpriced.
 [quotes]
 price_vote = "0x…"                                   # the deployment's PriceVote contract
 node_config = "/etc/engine-watch/production.toml"   # the release's published node config
-retention = "2h"                                     # how long each source's books are kept
+retention = "2h"                                     # how long each source's books are stored
 
 [quotes.keys]
 massive_api_key = "/etc/engine-watch/massive.key"   # named as the node config's connection names it
@@ -1040,7 +1043,7 @@ current time. Its connections therefore treat those symbols as the trading serve
   logs a warning naming the market. It records the market's books, and expects none of its symbols
   to quote.
 
-**Metrics.** These metrics are kept by market:
+**Metrics.** These metrics are labelled by market:
 
 - `engine_watch_quote_checked_total` counts the quotes checked.
 - `engine_watch_quote_difference_bps` holds how far each quote lay from the book that the record
@@ -1874,9 +1877,9 @@ alert resolves.
 ### `watch_quotes_dropped`
 
 Warning. In the last poll the watcher let go quotes from one source for one market that lie outside
-its record. It already kept as many such quotes as it may. The `market` and `source`
-fields name them, and the message gives how many. A false quote among those let go is neither paged
-nor challenged. The watcher keeps the quotes furthest outside its record, and the quotes that both
+its record. It already stores as many such quotes as it may. The `market` and `source` fields name
+them, and the message gives how many. A false quote among those let go is neither paged nor
+challenged. The watcher stores the quotes furthest outside its record, and the quotes that both
 checks found false or that a challenge protects.
 
 Many quotes outside the record at once mean one of two things. Either the watcher's own record of
