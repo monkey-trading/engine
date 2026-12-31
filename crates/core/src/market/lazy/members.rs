@@ -3,10 +3,10 @@
 //!
 //! The anchor is the spec's own `min_order_notional` member. `LAST` lists, in order, the members that `MarketSpec`
 //! writes from the anchor onwards. The members are found in one of three places:
-//! - The schedule, the price rules, the spread bands and the financing terms are read forward from the start of the
-//!   JSON (`first`).
-//! - The contracts, the knock-out link, the guaranteed-stop terms, the option series and the derived mark are read
-//!   forward from the anchor (`last`).
+//! - The schedule, the price rules, the margin bands, the house cap's share, the spread bands and the financing terms
+//!   are read forward from the start of the JSON (`first`).
+//! - The house cap's floor, the contracts, the knock-out link, the guaranteed-stop terms, the option series and the
+//!   derived mark are read forward from the anchor (`last`).
 //! - The binary is found at the last `,"binary":` after the anchor (`binary_member`). The binary's underlying is read
 //!   from the start of the binary.
 //!
@@ -19,14 +19,43 @@
 //!
 //! Only the spec's own JSON both ends with a closing brace and contains no `,"quotes":`. No member before the anchor
 //! contains a key that is not a field's name. A string escapes every quotation mark in it, so no string contains the
-//! anchor's text. The first `,"min_order_notional":` is therefore the spec's own member. A member is read only from
-//! JSON that ends with a closing brace, contains the anchor and contains no `,"quotes":`. The function `alone` checks
-//! this.
+//! anchor's text. The first `,"min_order_notional":` is therefore the spec's own member.
+//!
+//! A member is read forward, from the start of the JSON (`first`) or from the anchor (`last`). Such a read needs JSON
+//! that ends with a closing brace and contains the anchor (`anchor`). Each member read forward is written before the
+//! sources. The read stops at the member it seeks, at the key of a member written after it, or at the spec's own
+//! closing brace when the spec has no sources.
+//!
+//! A spec's JSON contains `,"quotes":` only inside its sources. A witness's split therefore falls inside the sources or
+//! after the spec. JSON split inside the sources ends with a contract's symbol, not a closing brace, so no forward read
+//! accepts it. When the JSON is the spec's own, or runs on into the quotes, each place a forward read stops comes
+//! before the split. The read then gives the spec's own member.
+//!
+//! The search for the anchor stops at the anchor, and a forward read stops before the sources. Neither parses the
+//! sources, which take most of a spec's JSON at its caps.
+//!
+//! The binary is found from the end of the JSON (`binary_member`). It is read only from JSON that ends with a closing
+//! brace, contains the anchor and contains no `,"quotes":` (`alone`). Only the spec alone passes all three checks. The
+//! last check reads the whole JSON.
 //!
 //! Each function parses only the members of the spec's own object. It returns the member that decoding the whole spec
-//! returns, or nothing. When it returns nothing, or the JSON is not the spec alone, the caller decodes the whole spec.
-//! Decoding the whole spec rejects JSON that is not a spec. The accessors therefore accept exactly the witnesses that
-//! decoding the whole spec accepts.
+//! returns, or nothing. When it returns nothing, or the JSON fails the check its read needs, the caller decodes the
+//! whole spec. Decoding the whole spec rejects JSON that is not a spec.
+//!
+//! A unit's reads may accept a witness that decoding the whole spec would reject. Such a unit gives the honest claim.
+//! The market's leaf hash fixes the JSON's bytes, and the witness chooses only where the spec ends. Each member read
+//! forward is therefore the spec's own. A unit that decodes the whole spec, or reads the binary, ends the step on such
+//! a witness. So a witness gives the honest claim or no claim, and never any other claim (`tests/witness/splits.rs`).
+//!
+//! The honest claim also needs the market's leaf to come out the same when a unit writes it again:
+//! - `MarketLeaf::rest_json` joins the given JSON of an unchanged spec and of unchanged quotes.
+//! - That join gives back the bytes the leaf committed, wherever the witness split them.
+//! - A unit that changes or replaces the spec or the quotes decodes the old value first.
+//! - On a witness that splits the market's JSON anywhere but right after the spec, the spec and the quotes both fail
+//!   to decode. A unit that changes either one therefore ends the step with no claim.
+//!
+//! For example, a relisting reads the old listing's binary (`admin/listing.rs`), and a futures roll reads the old
+//! quotes' index (`futures.rs`).
 //!
 //! The spec's JSON is its canonical encoding, so its members follow the field order of `MarketSpec`. The function
 //! `last` therefore stops at the first member that `LAST` places after the one it seeks. It parses nothing after that
@@ -46,6 +75,10 @@ const QUOTES: &[u8] = b",\"quotes\":";
 /// The text that opens a spec's binary. The binary is the last member of a binary's spec, because a binary's spec lists
 /// no sources.
 pub(super) const BINARY_MEMBER: &[u8] = b",\"binary\":";
+
+/// How many bytes from the anchor `last` copies first. The 4,096 bytes hold the members from the anchor to the sources
+/// in a spec with a few futures contracts, so most reads copy once.
+const FIRST_COPY: usize = 4_096;
 
 /// The members that `MarketSpec` writes from `min_order_notional` onwards, in the order it writes them.
 pub(super) const LAST: [&str; 11] = [
@@ -75,24 +108,19 @@ pub(super) enum Read<T> {
     Unread,
 }
 
-/// Returns the anchor's position in the spec JSON `json`, if `json` is the spec alone. Such JSON ends with a closing
-/// brace, contains the anchor and contains no `QUOTES`. Both texts start with a comma, so one pass over the commas
-/// finds them.
-pub(super) fn alone(json: &[u8]) -> Option<usize> {
+/// Returns the position of the anchor, the first `ANCHOR`, in the spec JSON `json`, if `json` ends with a closing brace
+/// and contains it. The search stops at the anchor, so it reads only the members written before it.
+pub(super) fn anchor(json: &[u8]) -> Option<usize> {
     if json.last() != Some(&b'}') {
         return None;
     }
-    let mut anchor = None;
-    for at in commas(json) {
-        let rest = &json[at..];
-        if rest.starts_with(QUOTES) {
-            return None;
-        }
-        if anchor.is_none() && rest.starts_with(ANCHOR) {
-            anchor = Some(at);
-        }
-    }
-    anchor
+    commas(json).find(|at| json[*at..].starts_with(ANCHOR))
+}
+
+/// Returns whether the spec JSON `json` contains no `QUOTES`. JSON that also has an anchor (`anchor`) is the spec
+/// alone. The check reads every comma of the JSON.
+pub(super) fn alone(json: &[u8]) -> bool {
+    !commas(json).any(|at| json[at..].starts_with(QUOTES))
 }
 
 /// Returns the last position of `pattern` in `json`. The pattern starts with a comma, so only the commas are checked.
@@ -116,16 +144,33 @@ pub(super) fn first<T: DeserializeOwned>(json: &[u8], name: &str) -> Option<T> {
     found
 }
 
-/// Reads the member `name`, one of `LAST`, from the anchor at `anchor` in the spec JSON `json`. The JSON must be the
-/// spec alone.
+/// Reads the member `name`, one of `LAST`, from the anchor at `anchor` in the spec JSON `json`.
+///
+/// The parser needs an opening brace in place of the anchor's comma, so the read copies the members from the anchor.
+/// It copies `FIRST_COPY` bytes first, or the rest of the JSON when that is shorter. Each time the read runs past the
+/// copy's end, it copies twice as many bytes. The last copy is therefore at most `FIRST_COPY` bytes or twice what the
+/// read parses, whichever is larger. The read never parses the sources, but its copy may hold part of them.
 pub(super) fn last<T: DeserializeOwned>(json: &[u8], anchor: usize, name: &'static str) -> Read<T> {
-    let Some(rank) = LAST.iter().position(|member| *member == name) else { return Read::Unread };
-    let mut members = json[anchor..].to_vec();
-    members[0] = b'{';
-    let mut read = Read::Unread;
-    let mut deserializer = serde_json::Deserializer::from_slice(&members);
-    let _ = deserializer.deserialize_map(Ranked { rank, read: &mut read, kind: PhantomData });
-    read
+    copying(json, anchor, name).0
+}
+
+/// Does what `last` does, and also returns how many bytes its last copy holds.
+fn copying<T: DeserializeOwned>(json: &[u8], anchor: usize, name: &'static str) -> (Read<T>, usize) {
+    let Some(rank) = LAST.iter().position(|member| *member == name) else { return (Read::Unread, 0) };
+    let members = &json[anchor..];
+    let mut copied = FIRST_COPY.min(members.len());
+    loop {
+        let mut copy = members[..copied].to_vec();
+        copy[0] = b'{';
+        let mut read = Read::Unread;
+        let mut deserializer = serde_json::Deserializer::from_slice(&copy);
+        let ended = deserializer.deserialize_map(Ranked { rank, read: &mut read, kind: PhantomData });
+        let past_the_copy = matches!(&ended, Err(error) if error.is_eof()) && copied < members.len();
+        if !past_the_copy {
+            return (read, copied);
+        }
+        copied = (copied * 2).min(members.len());
+    }
 }
 
 /// Returns the JSON of the binary in the spec JSON `json`, or `None` when the spec contains no binary. The JSON must be
@@ -183,7 +228,13 @@ impl<'de, T: DeserializeOwned> Visitor<'de> for Ranked<'_, T> {
         while let Some(rank) = map.next_key_seed(Rank)? {
             match rank {
                 Some(rank) if rank == self.rank => {
-                    *self.read = map.next_value::<T>().map_or(Read::Unread, Read::Found);
+                    // A value that does not parse leaves the read as nothing, and its error says whether the JSON
+                    // ended first.
+                    let value = map.next_value::<T>()?;
+                    // A number cut at the copy's end still parses, as a shorter number. The next key, or the object's
+                    // end, shows that the value ended inside the copy.
+                    map.next_key_seed(Rank)?;
+                    *self.read = Read::Found(value);
                     return Err(A::Error::custom("the member is read"));
                 }
                 Some(rank) if rank > self.rank => {

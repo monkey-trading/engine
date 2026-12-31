@@ -12,9 +12,11 @@ use crate::common::levels::{guaranteed, open_with};
 use crate::common::session_keys::funded_at;
 use crate::common::spreads::tenths;
 use crate::common::witness::prove_log;
-use crate::common::{BTC, CHAIN_ID, Harness, VAULT, f, market, params, quote};
+use crate::common::{BTC, CHAIN_ID, ETH, Harness, VAULT, f, market, params, quote};
+use crate::eip712::B256;
 use crate::engine::MarketState;
-use crate::event::Event;
+use crate::event::{Event, Events};
+use crate::governance::{Limit, MarketBaseline, Restriction};
 use crate::machine::Phase;
 use crate::operator_bounds::{NOTICE_MS, ParamsNotice};
 use crate::options::{OptionConfig, OptionKind, OptionSpec, SurfaceChange};
@@ -247,6 +249,42 @@ fn every_whole_decode_is_counted() {
     DECODED.with(|decoded| decoded.borrow_mut().clear());
     assert_eq!(lazy.is_binary(), Some(false));
     assert_eq!(DECODED.with(|decoded| decoded.take()), [BTC]);
+}
+
+#[test]
+fn a_lapse_decodes_and_changes_only_the_markets_it_writes() {
+    // BTC and ETH each hold a restriction on their margin bands. ETH's restriction lapses now, and BTC's a second
+    // later.
+    let mut h = Harness::new();
+    let now = h.engine.now;
+    let restricted = vec![Tier { up_to: None, bps: 5_000 }];
+    for (proposal, id, expires_at) in [(1, BTC, now + 1_000), (2, ETH, now)] {
+        let spec = &h.engine.markets[&id].spec;
+        let baseline = MarketBaseline {
+            margin_tiers: spec.margin_tiers.clone(),
+            house_cap_bps: spec.house_cap_bps,
+            house_cap_floor: spec.house_cap_floor,
+        };
+        h.engine.governance.market_baselines.insert(id, baseline);
+        h.engine.markets.get_mut(&id).expect("listed").spec.margin_tiers = restricted.clone();
+        let margin_tiers = Some(restricted.clone());
+        let limit = Limit::Market { market: id, margin_tiers, house_cap_bps: None, house_cap_floor: None };
+        h.engine.governance.restrictions.insert(proposal, Restriction { limit, command_hash: B256::ZERO, expires_at });
+    }
+    // Each spec is held as its JSON, as a witness gives it.
+    for (_, market) in h.engine.markets.iter_mut() {
+        let json = serde_json::to_vec(&*market.spec).expect("a spec encodes");
+        let len = json.len();
+        market.spec = LazySpec::encoded(json.into(), 0..len, market.spec.quote_currency());
+    }
+    h.engine.markets.take_touched();
+    DECODED.with(|decoded| decoded.borrow_mut().clear());
+    h.engine.lapse_restrictions(&mut Events::default());
+    // Only ETH's bands go back to its baseline. That decodes and changes ETH alone, and no market's stress level moves.
+    assert_eq!(DECODED.with(|decoded| decoded.take()), [ETH]);
+    assert_eq!(h.engine.markets.take_touched(), [ETH].into());
+    assert_eq!(h.engine.markets[&BTC].spec.margin_tiers(), &restricted[..]);
+    assert_ne!(h.engine.markets[&ETH].spec.margin_tiers(), &restricted[..]);
 }
 
 /// Runs `run`'s commands on `h`, then runs every unit again from its witness. Panics if a unit decodes whole any spec

@@ -99,9 +99,10 @@ fn a_v16_params_change_without_a_clamp_rehashes_no_account_leaf() {
     h.engine.state_root();
     h.operator_admin(AdminCommand::SetParams(with_divergence_shares(params())));
     h.engine.state_root();
-    // The remaining state, the three markets `restress_all` re-evaluates, and the operator's
-    // spent nonce; no account leaf, since no history exceeds the memory this sets.
-    assert_eq!(h.engine.last_root_work().map(|work| work.leaves), Some(5));
+    // The root writes the remaining-state leaf and the operator's nonce leaf. It writes no market
+    // leaf, because `restress_all` moves no market's stress level. It writes no account leaf,
+    // because no history exceeds the memory that the new parameters set.
+    assert_eq!(h.engine.last_root_work().map(|work| work.leaves), Some(2));
 }
 
 #[test]
