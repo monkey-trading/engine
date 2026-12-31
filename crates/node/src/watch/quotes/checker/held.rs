@@ -64,7 +64,8 @@ impl Checker {
     /// nonce cannot be read. Returns false without a challenger.
     ///
     /// Releases every transaction that another challenger account signed, and each one whose nonce the chain has
-    /// passed. Counts each uncounted challenge among them that a receipt shows landed. Raises
+    /// passed. Counts each uncounted challenge among them that a receipt shows landed. One whose receipt cannot be read
+    /// stays stored until a later read or a search settles its count (`count_released`). Raises
     /// `watch_quote_challenger_held` while a transaction has held the others back for `LANDING_FOR`.
     /// Error cases:
     /// - The stored transactions cannot be saved (`nonces::Unsaved`).
@@ -83,6 +84,7 @@ impl Checker {
             self.nonces.release(u64::MAX)?;
         }
         if self.nonces.kept().is_empty() {
+            self.count_released(chain).await?;
             self.alerts.challenger_held(account, None);
             return Ok(false);
         }
@@ -95,11 +97,8 @@ impl Checker {
         };
         let released = self.nonces.release(mined)?;
         self.nonces.saw_mined(mined, self.clock.now_ms());
-        for released in released {
-            if !released.counted && receipts(chain, &released.challenges).await.1.is_some() {
-                self.metrics.challenges.get_or_create(&MarketLabel { market: released.quote.1 }).inc();
-            }
-        }
+        self.nonces.hold_uncounted(released)?;
+        self.count_released(chain).await?;
         let kept = self.nonces.kept();
         let since = kept.iter().map(|signed| signed.kept_at).min();
         let lowest = kept.iter().map(|signed| signed.sent.nonce).min();
@@ -146,17 +145,40 @@ impl Checker {
         Ok(())
     }
 
-    /// Counts the challenge of `quote` that a search found, where the challenger's stored transaction for it is not
-    /// counted yet. That transaction's broadcast went unanswered, and the chain shows the challenge all the same.
+    /// Counts the challenge of `quote` that a search found, where the challenger's transaction for it is not counted
+    /// yet. That transaction's broadcast went unanswered, and the chain shows the challenge all the same. The
+    /// transaction may still be stored, or may be released with its count unsettled (`nonces::Nonces::uncounted`).
     /// Error cases:
     /// - The count cannot be stored (`nonces::Unsaved`).
     pub(super) fn count_found(&mut self, quote: &Quoted) -> anyhow::Result<()> {
         let uncounted = |signed: &&Signed| &signed.quote == quote && !signed.challenges.is_empty() && !signed.counted;
-        let Some(hash) = self.nonces.kept().iter().find(uncounted).map(|signed| signed.sent.hash) else {
+        if let Some(hash) = self.nonces.kept().iter().find(uncounted).map(|signed| signed.sent.hash) {
+            self.metrics.challenges.get_or_create(&MarketLabel { market: quote.1 }).inc();
+            return self.nonces.note(hash, |signed| signed.counted = true);
+        }
+        let Some(hash) = self.nonces.uncounted().iter().find(uncounted).map(|signed| signed.sent.hash) else {
             return Ok(());
         };
         self.metrics.challenges.get_or_create(&MarketLabel { market: quote.1 }).inc();
-        self.nonces.note(hash, |signed| signed.counted = true)
+        self.nonces.settle_count(hash)
+    }
+
+    /// Settles the count of each released challenge whose count is not settled (`nonces::Nonces::uncounted`). Counts a
+    /// challenge that a receipt shows landed. Lets go one that every receipt read shows did not land. Keeps one for
+    /// which a receipt read fails, until a later poll or a search settles it (`count_found`).
+    /// Error cases:
+    /// - The settled counts cannot be stored (`nonces::Unsaved`).
+    async fn count_released(&mut self, chain: &impl VoteChain) -> anyhow::Result<()> {
+        for signed in self.nonces.uncounted().to_vec() {
+            let (_, succeeded, unread) = receipts(chain, &signed.challenges).await;
+            if succeeded.is_some() {
+                self.metrics.challenges.get_or_create(&MarketLabel { market: signed.quote.1 }).inc();
+            } else if unread {
+                continue;
+            }
+            self.nonces.settle_count(signed.sent.hash)?;
+        }
+        Ok(())
     }
 
     /// Fills `nonce` of `account`, below every stored transaction, with a transfer of nothing to the account itself at
@@ -225,7 +247,7 @@ impl Checker {
     ) -> anyhow::Result<()> {
         let hashes: Vec<B256> =
             std::iter::once(signed.sent.hash).chain(signed.sent.superseded.iter().copied()).collect();
-        let (mined, succeeded) = receipts(chain, &hashes).await;
+        let (mined, succeeded, _) = receipts(chain, &hashes).await;
         if succeeded.is_some_and(|hash| signed.challenges.contains(&hash)) && !signed.counted {
             self.metrics.challenges.get_or_create(&MarketLabel { market: signed.quote.1 }).inc();
             self.nonces.note(signed.sent.hash, |kept| kept.counted = true)?;
@@ -412,9 +434,9 @@ async fn pays(
 }
 
 /// Returns whether a receipt that the providers agree on shows any of `hashes` mined, reverted or not. Also returns
-/// the first hash that a receipt shows landed. A read that fails counts as no receipt.
-async fn receipts(chain: &impl VoteChain, hashes: &[B256]) -> (bool, Option<B256>) {
-    let (mut mined, mut succeeded) = (false, None);
+/// the first hash that a receipt shows landed, and whether any read failed. A read that fails counts as no receipt.
+async fn receipts(chain: &impl VoteChain, hashes: &[B256]) -> (bool, Option<B256>, bool) {
+    let (mut mined, mut succeeded, mut unread) = (false, None, false);
     for hash in hashes {
         match chain.landed(*hash).await {
             Ok(Some((true, _))) => {
@@ -422,8 +444,9 @@ async fn receipts(chain: &impl VoteChain, hashes: &[B256]) -> (bool, Option<B256
                 succeeded = succeeded.or(Some(*hash));
             }
             Ok(Some((false, _))) => mined = true,
-            Ok(None) | Err(_) => {}
+            Ok(None) => {}
+            Err(_) => unread = true,
         }
     }
-    (mined, succeeded)
+    (mined, succeeded, unread)
 }

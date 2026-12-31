@@ -7,7 +7,8 @@
 //!   balance pays;
 //! - that a transaction signed again has the same call, and so the same rule set and bond;
 //! - that a send that every provider rejects is paged, and so is a hold that lasts;
-//! - that a challenge whose broadcast went unanswered is counted once a search finds one that the watcher opened;
+//! - that a challenge whose broadcast went unanswered is counted once a search finds one that the watcher opened,
+//!   also after its nonce was released while no receipt could be read;
 //! - that a stored challenge is sent again only while its quote would be challenged at that time, and waits, logged
 //!   once, while every other check passes and the copy alone cannot say;
 //! - that a stored challenge past its checkpoint's challenge window gives its nonce to a transfer;
@@ -187,6 +188,28 @@ async fn a_challenge_whose_broadcast_went_unanswered_is_counted_once_a_search_fi
     poll(&mut checker, &fake, &[]).await;
     poll(&mut checker, &fake, &[]).await;
     assert_eq!(counted(&checker), 1, "and it is counted once, though its receipt shows it once its nonce is passed");
+}
+
+#[tokio::test]
+async fn a_challenge_released_while_its_receipt_cannot_be_read_is_counted_once_a_search_finds_it() {
+    let dir = data_dir("watch-quotes-kept-released-found");
+    let fake = Fake::holding(&[5]);
+    // A provider takes the broadcast without answering, and the challenge lands.
+    *fake.broadcast_fails.lock().unwrap() = true;
+    let mut checker = checker(&dir, true);
+    checker.suspects.push(judged(3, true));
+    poll(&mut checker, &fake, &[5]).await;
+    assert_eq!((fake.challenged(), counted(&checker)), (vec![3], 0));
+    // The agreed block passes the challenge's nonce while no receipt can be read, so it is released uncounted.
+    *fake.broadcast_fails.lock().unwrap() = false;
+    *fake.receipts_fail.lock().unwrap() = true;
+    poll(&mut checker, &fake, &[]).await;
+    assert!(checker.nonces.kept().is_empty(), "released");
+    assert_eq!(counted(&checker), 1, "the search finds the watcher's challenge and counts it");
+    *fake.receipts_fail.lock().unwrap() = false;
+    poll(&mut checker, &fake, &[]).await;
+    assert_eq!(counted(&checker), 1, "counted once, though its receipt reads at a later poll");
+    assert!(checker.nonces.uncounted().is_empty(), "its count settled");
 }
 
 #[tokio::test]

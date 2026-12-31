@@ -39,6 +39,9 @@ use crate::watch::quotes::judged::CheckpointId;
 use crate::watch::quotes::state::write_whole;
 
 const FILE: &str = "nonces.json";
+/// The most released challenges stored for their count, 64. Past it, the oldest is let go uncounted. Each needs a
+/// receipt read that fails at its release, so the list stays short.
+const MAX_UNCOUNTED: usize = 64;
 /// How often the checker sees to the stored transactions that hold the others back, by the watcher's clock, 30 s. A gap
 /// below the lowest stored nonce is filled once it has stood this long.
 pub(crate) const RESEND_MS: Millis = 30_000;
@@ -91,6 +94,11 @@ struct Kept {
     /// The signed transactions whose nonce the chain had not passed at the last read, in the order in which they were
     /// signed.
     sent: Vec<Signed>,
+    /// The released transactions that stand for an uncounted challenge whose landing no receipt read has settled.
+    /// Each stays here until a receipt shows whether the challenge landed, or a search finds it on chain. The
+    /// challenges metric therefore still counts a challenge whose receipt could not be read as its nonce passed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    uncounted: Vec<Signed>,
 }
 
 /// A failed save of the stored transactions, which stops the watcher. A transaction that is not on disk could be lost
@@ -186,6 +194,36 @@ impl Nonces {
             self.commit(kept)?;
         }
         Ok(released)
+    }
+
+    /// Stores `released`, transactions whose nonce the chain has passed, until their challenges' count is settled. Only
+    /// those that stand for an uncounted challenge are stored. Past `MAX_UNCOUNTED`, the oldest are let go.
+    /// Error cases:
+    /// - The file cannot be written (`Unsaved`). Nothing is then stored.
+    pub(crate) fn hold_uncounted(&mut self, released: impl IntoIterator<Item = Signed>) -> anyhow::Result<()> {
+        let mut kept = self.kept.clone();
+        let before = kept.uncounted.len();
+        kept.uncounted.extend(released.into_iter().filter(|signed| !signed.counted && !signed.challenges.is_empty()));
+        if kept.uncounted.len() == before {
+            return Ok(());
+        }
+        let excess = kept.uncounted.len().saturating_sub(MAX_UNCOUNTED);
+        kept.uncounted.drain(..excess);
+        self.commit(kept)
+    }
+
+    /// Returns the released transactions whose challenges' count is not settled, oldest first.
+    pub(crate) fn uncounted(&self) -> &[Signed] {
+        &self.kept.uncounted
+    }
+
+    /// Lets go the released transaction `hash` once its challenge's count is settled.
+    /// Error cases:
+    /// - The file cannot be written (`Unsaved`). Nothing is then let go.
+    pub(crate) fn settle_count(&mut self, hash: B256) -> anyhow::Result<()> {
+        let mut kept = self.kept.clone();
+        kept.uncounted.retain(|signed| signed.sent.hash != hash);
+        self.commit(kept)
     }
 
     /// Releases the transaction `hash`, which every provider rejected. Such a transaction holds no nonce.
