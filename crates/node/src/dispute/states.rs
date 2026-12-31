@@ -173,6 +173,7 @@ impl States {
     }
 
     /// Returns the most replays that run at once.
+    #[cfg(test)]
     pub(crate) fn replay_limit(&self) -> usize {
         self.limit
     }
