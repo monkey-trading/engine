@@ -1,7 +1,7 @@
-//! The log lines an operator reads to pick a quote to challenge by hand. Each line carries a `rules` field. The field
-//! is the version of the rule set that judged the quote, which a challenge of the quote must name. A quote that
-//! another rule set judges false again logs its false line again, under the new version. The lines for a challenge
-//! that is not sent, or that reverts, say what the next poll does.
+//! Tests of the log lines that an operator reads to pick a quote to challenge by hand. Each line carries a `rules`
+//! field. The field is the version of the rule set that judged the quote, which a challenge of the quote must name. A
+//! quote that another rule set judges false again logs its false line again, under the new version. The lines for a
+//! challenge that is not sent, or that reverts, say what the next poll does.
 
 use super::*;
 use crate::test_support::capture_field;
@@ -9,8 +9,8 @@ use crate::test_support::capture_field;
 /// The receiver of the lines logged with a `rules` field.
 type Lines = tokio::sync::mpsc::UnboundedReceiver<crate::test_support::Alert>;
 
-/// A case of a challenge that is not sent or reverts: its name, what changes on the chain, the outcome its line names,
-/// and how the line ends.
+/// A case of a challenge that is not sent or that reverts. It holds the case's name, what changes on the chain, the
+/// outcome that its line names, and how the line ends.
 type Case = (&'static str, fn(&Fake), &'static str, &'static str);
 
 /// Returns the messages of the lines logged so far whose message starts with `start`, each with its `rules` field.
@@ -68,7 +68,7 @@ async fn a_quote_that_a_new_rule_set_judges_again_logs_its_false_line_again_once
     let mut checker = checker(&dir, false);
     checker.suspects.push(judged(3, true));
     poll(&mut checker, &fake, &[5]).await;
-    // Rule set 3 widens the window: the page is withdrawn until the published history finds the quote false again.
+    // Rule set 3 widens the window. The page is withdrawn until the published history finds the quote false again.
     (*fake.rules.lock().unwrap(), *fake.window.lock().unwrap()) = ((3, 15), 400);
     poll(&mut checker, &fake, &[]).await;
     assert_eq!(versions(&mut lines, "rule set 3 moves the window or the tolerance"), ["3"]);

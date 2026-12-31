@@ -1,14 +1,35 @@
-//! Each suspect's course, a step at every poll: moved onto a new rule set and judged again; let go once the checkpoint
-//! the store holds over it is past its window, whatever the judge found of it, and covered only by one the judge agreed
-//! (`judged`); checked on its published history once that is published (`history`); held to the checked copy at every
-//! poll until a challenge takes it, paged once both checks put it outside, and let go once the copy holds another
-//! command at its seq (`copied`); and challenged in its covering checkpoint, once the copy is read again and the latest
-//! block still holds its rule set and checkpoint (`send`), until the chain shows it challenged, decided or its
-//! challenge ended for an hour, or something else lets it go. A check that finds a suspect should end, while the copy
-//! cannot yet say its class, is kept and tried again first at every poll until the copy can (`Progress::ends`). A poll
-//! sends at most one challenge's transactions, and none while a transaction the challenger signed may still hold its
-//! nonce (`nonces`); while a challenge of a checkpoint is open the other suspects it covers wait, since one challenge
-//! upheld strikes the checkpoint's epoch whole.
+//! Each suspect's course, advanced by one step at every poll.
+//!
+//! At each step, the checker does what applies to the suspect:
+//!
+//! - It moves the suspect onto a new rule set, and judges it again.
+//! - It lets the suspect go once the checkpoint that the store holds over it is past its window, whatever the judge
+//!   found of that checkpoint. Only a checkpoint that the judge agreed covers the suspect (`judged`).
+//! - It checks the suspect on its published history once that history is published (`history`).
+//! - It holds the suspect to the checked copy at every poll until a challenge takes it (`copied`). It pages the
+//!   suspect once both checks put it outside. It lets the suspect go once the copy holds another command at its seq.
+//! - It challenges the suspect in its covering checkpoint (`send`). That happens once the copy is read again, and
+//!   while the latest block still holds the suspect's rule set and checkpoint.
+//!
+//! # After a challenge
+//!
+//! A challenge that the watcher landed, or sent with its landing not known, may take up to `LANDING_FOR`, ten minutes,
+//! to show on the chain. Its checkpoint stays busy until then. After that, the quote is challenged again. Once the
+//! chain shows the quote challenged, the checker follows the challenge while it is open. The suspect goes once a vote
+//! decides the challenge or the challenge ends, and `TAKEN_FOR`, an hour, has passed since a read first showed the
+//! quote taken. The suspect also goes once that hour has passed while the store does not hold its checkpoint, which an
+//! upheld challenge strikes. The suspect is challenged again only when a reorganisation undoes its challenge.
+//!
+//! # Order and limits
+//!
+//! A check may find that a suspect should end while the copy cannot yet say the suspect's class. That check is stored
+//! (`Progress::ends`). At every poll it is tried again before any other step, and before any history work, until the
+//! copy can say. When the rule set moves first, the first check is made again under the new rule set
+//! (`check::recheck`).
+//!
+//! A poll sends at most one challenge's transactions. It sends none while a transaction that the challenger signed may
+//! still hold its nonce (`nonces`). While a challenge of a checkpoint is open, the other suspects that the checkpoint
+//! covers wait, because one challenge upheld strikes the checkpoint's epoch whole.
 
 use std::collections::BTreeSet;
 
@@ -28,18 +49,20 @@ use crate::watch::quotes::checker::suspects::{Quoted, quoted};
 use crate::watch::quotes::judged::{CheckpointId, Judged};
 use crate::watch::quotes::nonces::Unsaved;
 
-/// How long a suspect stays once a read showed it challenged, decided or its challenge ended, in seconds of the agreed
-/// block's time, so a reorganisation that undoes its challenge finds it still held.
+/// How long a suspect stays after a read first showed it challenged, decided or with its challenge ended, an hour, in
+/// seconds of the agreed block's time. A reorganisation that undoes its challenge then still finds the suspect stored.
 const TAKEN_FOR: u64 = 3_600;
-/// How long a challenge the watcher landed may take to show at the agreed block, in seconds of its time.
+/// How long a challenge that the watcher landed may take to show at the agreed block, ten minutes, in seconds of the
+/// agreed block's time. It also sets how long a stored transaction may hold back new challenges before
+/// `watch_quote_challenger_held` is raised.
 pub(super) const LANDING_FOR: u64 = 600;
-/// How long a suspect may stay uncovered before the watcher warns, in seconds of the agreed block's time.
+/// How long a suspect may stay uncovered before the watcher warns, an hour, in seconds of the agreed block's time.
 const UNCOVERED_FOR: u64 = 3_600;
 
-/// What becomes of a suspect at a step of its course.
+/// What happens to a suspect at a step of its course.
 pub(super) enum Fate {
     Keep,
-    /// It is let go, for the reason given.
+    /// The suspect is let go, for the reason given.
     End(String),
 }
 
@@ -47,32 +70,34 @@ pub(super) enum Fate {
 pub(super) struct Round {
     pub observed: (BlockRef, u64),
     pub checkpoints: Checkpoints,
-    /// The checkpoints a challenge is open in, or one the watcher landed that a read has yet to show.
+    /// The checkpoints in which a challenge is open, or in which one that the watcher landed has yet to show.
     pub busy: BTreeSet<u64>,
     /// Whether the poll has tried a challenge.
     pub tried: bool,
-    /// The challenger's calls the poll sent.
+    /// The number of the challenger's calls that the poll sent.
     pub sent: u64,
-    /// The challenge prepared, by its quote, its checkpoint and the most it pays as its bond, which goes out once every
-    /// suspect is back.
+    /// The challenge prepared, given by its quote, its checkpoint and the most that it pays as its bond. It goes out
+    /// once every suspect is back.
     pub ready: Option<(Quoted, CheckpointId, U256)>,
-    /// The current rule set, every suspect's own once its step has moved it onto it.
+    /// The current rule set, which is every suspect's own once its step has moved it onto that rule set.
     pub rules: Rules,
-    /// Whether a transaction the challenger signed may still hold its nonce, so nothing new goes out.
+    /// Whether a transaction that the challenger signed may still hold its nonce. While it may, nothing new goes out.
     pub nonce_held: bool,
 }
 
 impl Checker {
-    /// Follows each suspect a step on, at the agreed block `observed`, by `rules` and over the checkpoints the judge
-    /// found, `judged`: first every suspect up to its published history, then the histories due, then every suspect up
-    /// to its challenge, so every checkpoint a challenge is open in is known, then the challenges, the one prepared
-    /// sent once every suspect is back (`send`), or while a transaction the challenger signed holds its nonce, the kept
-    /// transactions seen to (`held`). A suspect whose step fails is kept, and taken on at the next poll. Gives the
-    /// poll's reads of the store; none before a read showed the vote judges the vault's store.
+    /// Advances each suspect by one step, at the agreed block `observed`, under `rules` and over the checkpoints that
+    /// the judge found, `judged`. It first takes every suspect up to its published history, then runs the histories
+    /// that are due. It then takes every suspect up to its challenge, so that every checkpoint in which a challenge is
+    /// open is known. Last, it sends the challenge prepared, once every suspect is back (`send`). While a transaction
+    /// that the challenger signed holds its nonce, it sees to the stored transactions instead (`held`).
+    ///
+    /// A suspect whose step fails stays stored, and is taken on at the next poll. Returns the poll's reads of the
+    /// store. Returns `None` before a read has shown that the vote judges the vault's store.
     /// Error cases:
-    /// - the kept file cannot be written before a challenge is sent
-    /// - the challenger's kept transactions cannot be saved (`nonces::Unsaved`), which stops the poll once every
-    ///   suspect is back
+    /// - The stored file cannot be written before a challenge is sent.
+    /// - The challenger's stored transactions cannot be saved (`nonces::Unsaved`). That stops the poll once every
+    ///   suspect is back.
     pub(super) async fn settle(
         &mut self,
         chain: &impl VoteChain,
@@ -83,10 +108,10 @@ impl Checker {
         let checkpoints = Checkpoints::at(observed.0, observed.1, store);
         let (busy, tried, sent, ready, rules_held) = (BTreeSet::new(), false, 0, None, rules.clone());
         let mut round = Round { observed, checkpoints, busy, tried, sent, ready, rules: rules_held, nonce_held: false };
-        // A failed save of the kept transactions stops the poll, once every suspect is back as it is.
+        // A failed save of the stored transactions stops the poll, once every suspect is back as it was.
         let mut unsaved = None;
-        // Each suspect keeps its place. Only one whose step kept it goes on to its challenge; one whose step failed waits
-        // for the next poll.
+        // Each suspect keeps its place. Only a suspect whose step gave `Fate::Keep` goes on to its challenge. A
+        // suspect whose step failed waits for the next poll.
         let suspects = self.suspects.take();
         let before: Vec<Judging> = suspects.iter().map(judging).collect();
         let (mut kept, mut stepped, mut going, mut places) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -145,9 +170,10 @@ impl Checker {
         Ok(Some(round.checkpoints))
     }
 
-    /// `suspect`'s step up to its published history: its fate this poll, or none for one that goes on.
+    /// Runs `suspect`'s step up to its published history. Returns its fate at this poll, or `None` for a suspect that
+    /// goes on.
     /// Error cases:
-    /// - the chain cannot be read
+    /// - The chain cannot be read.
     async fn before_history(
         &mut self,
         chain: &impl AvailabilityChain,
@@ -155,9 +181,9 @@ impl Checker {
         round: &mut Round,
         suspect: &mut Suspect,
     ) -> anyhow::Result<Option<Fate>> {
-        // A check that found it should end stands until the copy gives the class it was made under, or another, while
-        // the rule set it was made under is current; under another, the first check is made again under the current
-        // one, whatever it moved, before anything else.
+        // A check that found that the suspect should end stands until the copy gives a class, while the rule set that
+        // the check was made under is current. Under another rule set, the first check is made again under the current
+        // one before anything else, whatever the new rule set moved.
         if let Some(deferred) = suspect.progress.ends.take() {
             if deferred.rules == rules.version {
                 return Ok(Some(self.decided(suspect, rules, deferred.how)?));
@@ -168,7 +194,8 @@ impl Checker {
                 return Ok(Some(self.decided(suspect, rules, how)?));
             }
         }
-        // A challenge that stands is judged by the rule set it recorded, so only one that is gone is judged again.
+        // A challenge that stands is judged by the rule set that it recorded. Only a suspect whose challenge is gone is
+        // judged again.
         if (suspect.progress.taken_since.is_some() || suspect.progress.landed.is_some())
             && let Some(fate) = self.follow_taken(chain, round, suspect).await?
         {
@@ -197,8 +224,8 @@ impl Checker {
                 rules.version
             ),
         }
-        // The checkpoint the store holds over a quote is the one checkpoint that can take its challenge, so once it is
-        // past its window none can, whether the judge agreed it or not.
+        // The checkpoint that the store holds over a quote is the only checkpoint that can take its challenge. Once it
+        // is past its window, no checkpoint can, whether the judge agreed it or not.
         if let Some(posting) = cover(chain, judged, round, suspect).await?
             && posting.settled
         {
@@ -207,10 +234,11 @@ impl Checker {
         Ok(None)
     }
 
-    /// `suspect`'s step once its published history puts it outside, up to its challenge: held to the checked copy
-    /// unless a challenge has taken it, and paged once the copy, read again, holds it.
+    /// Runs `suspect`'s step once its published history puts it outside, up to its challenge. Unless a challenge has
+    /// taken the suspect, the step holds it to the checked copy. It pages the suspect once the copy, read again, holds
+    /// the quote.
     /// Error cases:
-    /// - the copy cannot be read
+    /// - The copy cannot be read.
     fn after_history(&mut self, suspect: &mut Suspect, rules: &Rules) -> anyhow::Result<Fate> {
         if suspect.progress.taken_since.is_some() || suspect.progress.landed.is_some() {
             return Ok(Fate::Keep);
@@ -223,10 +251,11 @@ impl Checker {
         Ok(Fate::Keep)
     }
 
-    /// Follows `suspect`, which the chain showed challenged or decided or the watcher's challenge of which landed: its
-    /// fate while the challenge stands, and none once the challenge is gone, so it is paged and challenged again.
+    /// Follows `suspect`, which the chain showed challenged or decided, or whose challenge the watcher landed. Returns
+    /// its fate while the challenge stands. Returns `None` once the challenge is gone, so that the suspect is paged and
+    /// challenged again.
     /// Error cases:
-    /// - the chain cannot be read
+    /// - The chain cannot be read.
     async fn follow_taken(
         &mut self,
         chain: &impl AvailabilityChain,
@@ -239,7 +268,7 @@ impl Checker {
             None => None,
         };
         let Some(posting) = posting else {
-            // A challenge upheld strikes the checkpoint it was opened in.
+            // An upheld challenge strikes the checkpoint that it was opened in.
             suspect.progress.landed = None;
             let since = *suspect.progress.taken_since.get_or_insert(time);
             return Ok(Some(if time.saturating_sub(since) >= TAKEN_FOR {
@@ -273,7 +302,7 @@ impl Checker {
                     Fate::Keep
                 }))
             }
-            // The challenge the watcher sent may be among the ids not yet looked through.
+            // The challenge that the watcher sent may be among the ids not yet looked through.
             Challenged::Searching(last) => {
                 suspect.progress.challenges_before = Some(last);
                 round.busy.insert(posting.seq);
@@ -309,11 +338,12 @@ impl Checker {
     }
 }
 
-/// Finds the checkpoint the store holds over `suspect` among those the judge found, `judged`, and the one it kept as
-/// covering it, keeps it in the suspect's progress as covering it only when the judge agreed it, and warns once the
-/// suspect has stayed uncovered for an hour. Gives the checkpoint over it, agreed or not.
+/// Finds the checkpoint that the store holds over `suspect`, among those that the judge found, `judged`, and the one
+/// that the suspect stored as covering it. Stores that checkpoint in the suspect's progress as covering it only when
+/// the judge agreed it. Warns once the suspect has stayed uncovered for an hour. Returns the checkpoint over the
+/// suspect, agreed or not.
 /// Error cases:
-/// - the chain cannot be read
+/// - The chain cannot be read.
 async fn cover(
     chain: &impl AvailabilityChain,
     judged: &Judged,
@@ -321,7 +351,8 @@ async fn cover(
     suspect: &mut Suspect,
 ) -> anyhow::Result<Option<Posting>> {
     let held = suspect.progress.covered;
-    // The checkpoint it kept as covering it is looked at too, though a day has let the judge's finding of it go.
+    // The checkpoint that the suspect stored as covering it is looked at too, even when a day has let the judge's
+    // finding of it go.
     let mut candidates = judged.seqs_from(suspect.seq);
     candidates.extend(held.map(|id| id.seq).filter(|seq| *seq >= suspect.seq));
     let posting = round.checkpoints.over(chain, suspect.seq, candidates).await?;
@@ -353,17 +384,19 @@ async fn cover(
     Ok(posting)
 }
 
-/// What a suspect's step may change that the kept file holds: its progress, its rule set, its class and its tolerance.
+/// What a suspect's step may change that the stored file holds. That is its progress, its rule set, its class and its
+/// tolerance.
 type Judging = (Progress, u64, AssetClass, u16);
 
-/// `suspect`'s `Judging`.
+/// Returns `suspect`'s `Judging`.
 fn judging(suspect: &Suspect) -> Judging {
     (suspect.progress.clone(), suspect.rules_version, suspect.class, suspect.tolerance_bps)
 }
 
-/// Marks `suspect` challenged, decided or its challenge ended in the checkpoint at `checkpoint`, by the challenge of id
-/// `id` where the read names one, as a read at `time` shows it, which ends its page and refusal and any search for the
-/// challenge the watcher sent, since the chain shows the quote's challenge; when the chain first showed it so.
+/// Marks `suspect` as challenged, decided or with its challenge ended, in the checkpoint at `checkpoint`, as a read at
+/// `time` shows it. `id` is the challenge's id, where the read names one. The mark ends the suspect's page, its refusal
+/// and any search for the challenge that the watcher sent, because the chain shows the quote's challenge. Returns when
+/// the chain first showed the suspect so.
 pub(super) fn taken(suspect: &mut Suspect, (checkpoint, id): (u64, Option<u64>), time: u64) -> u64 {
     (suspect.progress.landed, suspect.progress.challenges_before) = (None, None);
     if id.is_some() {
@@ -385,11 +418,12 @@ pub(super) fn taken(suspect: &mut Suspect, (checkpoint, id): (u64, Option<u64>),
 }
 
 impl Checker {
-    /// Counts the watcher's challenge of `suspect` that `shown`, a read of the chain at the agreed block `at`, finds
-    /// where its broadcast went unanswered: a challenge of the quote the vote opened after the count kept before the
-    /// watcher sent its own, whose challenger is the watcher's account, as another account's may have won the quote.
+    /// Counts the watcher's challenge of `suspect` when `shown`, a read of the chain at the agreed block `at`, finds it
+    /// after its broadcast went unanswered. The challenge counts when the vote opened it after the count stored before
+    /// the watcher's send, and when its challenger is the watcher's account. Another account's challenge may have won
+    /// the quote, and is not counted.
     /// Error cases:
-    /// - the challenge cannot be read, or the count cannot be kept (`nonces::Unsaved`)
+    /// - The challenge cannot be read, or the count cannot be stored (`nonces::Unsaved`).
     pub(super) async fn count_shown(
         &mut self,
         chain: &impl AvailabilityChain,
@@ -408,8 +442,8 @@ impl Checker {
     }
 }
 
-/// `fate`, but for a failed save of the challenger's kept transactions, which keeps the suspect as it is and is kept in
-/// `unsaved`, the first one only, to stop the poll once every suspect is back.
+/// Returns `fate`, except for a failed save of the challenger's stored transactions. Such a failure leaves the suspect
+/// as it is. The first such failure is stored in `unsaved`, to stop the poll once every suspect is back.
 fn sift(fate: anyhow::Result<Fate>, unsaved: &mut Option<anyhow::Error>) -> anyhow::Result<Fate> {
     match fate {
         Err(e) if e.is::<Unsaved>() => {
@@ -420,7 +454,7 @@ fn sift(fate: anyhow::Result<Fate>, unsaved: &mut Option<anyhow::Error>) -> anyh
     }
 }
 
-/// `suspect` as `fate` leaves it: kept, or let go; a step that failed keeps it.
+/// Returns `suspect` as `fate` leaves it, or `None` once it is let go. A step that failed leaves the suspect stored.
 fn settled(suspect: Suspect, fate: anyhow::Result<Fate>) -> Option<Suspect> {
     match fate {
         Ok(Fate::Keep) => Some(suspect),

@@ -15,6 +15,8 @@
 //! - that the alerts are raised at every poll by market and source, raised again after a restart that challenges
 //!   nothing again, and resolved at a start;
 //! - that a quote stamped far ahead holds back no other;
+//! - that a bond below the one read lets a challenge, and a stored challenge, go out unchanged;
+//! - that the log lines an operator reads name the rule set that judged the quote;
 //! - what the stored file stores.
 
 use std::collections::{BTreeMap, BTreeSet};

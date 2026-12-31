@@ -1,13 +1,34 @@
-//! The watcher's reads of `PriceVote` and its challenges of a false quote: the current rule set, the checkpoint store
-//! the vote judges, the checkpoint whose range holds a quote, whether the quote is challenged in its epoch and how a
-//! challenge of it ended, and the challenge itself, bonded with USDC the challenger approves to the vote.
+//! The watcher's reads of `PriceVote`, and its challenges of a false quote.
 //!
-//! Each challenge names the rule set that judged its quote. It also names the bond that the watcher read and approved,
-//! as the most that the challenge pays. The vote rejects the challenge when another rule set is current. The vote also
-//! rejects the challenge when the bond is above that most. A lower bond passes.
+//! The reads cover the current rule set, the checkpoint store that the vote judges, and the checkpoint whose range
+//! holds a quote. They also cover whether the quote is challenged in its epoch, and how a challenge of it ended.
 //!
-//! Each call is made from the challenger's own account through the custody providers. The availability challenger
-//! sends its calls in the same way.
+//! # The guard
+//!
+//! Each challenge names the rule set that judged its quote. It also names the price bond that the watcher read and
+//! approved, as the most that the challenge pays. The vote rejects the challenge when another rule set is current
+//! (`RulesChanged`). The vote also rejects the challenge when the bond is above that most (`BondAboveMax`). A lower
+//! bond passes.
+//!
+//! Before each send, the watcher reads the rule set, the checkpoint and the bond again at the latest block
+//! (`still_holds`). It sends nothing when one of them differs. An estimate that rejects the challenge is not paged when
+//! the latest block explains the rejection. Under a new rule set, the next poll judges the quote again. Under a higher
+//! bond, the next poll approves that bond where the allowance falls short, and challenges again (`Unheld::next_poll`).
+//!
+//! # Sending
+//!
+//! The bond is USDC that the challenger approves to the vote. Each call goes from the challenger's own account through
+//! the custody providers, in the same way as the availability challenger's calls. Each signed transaction is stored in
+//! `nonces.json` before it is broadcast (`send`). A challenge that is mined and reverts (`dispute::chain::Refusal`) is
+//! not counted as a challenge. Its log line names what the latest block holds in place of the rule set, checkpoint or
+//! bond that it named.
+//!
+//! A challenge sent before a restart, or one whose broadcast no provider answered, may be lost to the watcher. The
+//! watcher looks for it among the challenges after the count that it stored before the send (`challenged`). One read
+//! looks through at most `MAX_SEARCHED` ids, 64. A challenge found there counts as the watcher's own only when the
+//! watcher's account opened it (`challenger_of`).
+//!
+//! This module does not decide when to challenge. The checker's `send` module does that.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -33,15 +54,15 @@ use crate::watch::quotes::checker::Quoted;
 use crate::watch::quotes::judged::CheckpointId;
 use crate::watch::quotes::nonces::{Kind, Nonces, Signed};
 
-/// How long a challenger's call is waited for.
+/// How long the watcher waits for a challenger's call to land, a minute.
 const LAND_WAIT: Duration = Duration::from_secs(60);
-/// The escrow's kind of a price bond.
+/// The escrow's number for the price bond's kind, 1.
 const PRICE: u8 = 1;
-/// The most challenge ids one read looks through for a challenge the watcher sent.
+/// The most challenge ids, 64, that one read looks through for a challenge that the watcher sent.
 const MAX_SEARCHED: u64 = 64;
 
-// The calls and views of `contracts/src/PriceVote.sol`, its escrow, the checkpoint store and USDC that the challenger
-// makes beyond the voter's.
+// The calls and views that the challenger makes beyond the voter's. They are those of `contracts/src/PriceVote.sol`,
+// its escrow, the checkpoint store and USDC.
 sol! {
     struct QuoteName { uint64 seq; uint32 market; string source; string mid; uint64 ts; string contractCode; }
     function rulesVersion() external view returns (uint256);
@@ -59,16 +80,16 @@ sol! {
     function hasCheckpointAt(uint64 seq) external view returns (bool);
 }
 
-/// A checkpoint the store holds, as a quote's challenge reads it.
+/// A checkpoint that the store holds, as a quote's challenge reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Posting {
     pub seq: u64,
-    /// The root and command prefix the store keeps for it.
+    /// The root and the command prefix that the store holds for the checkpoint.
     pub root: B256,
     pub prefix: B256,
-    /// Its parent's seq, none for the first.
+    /// The seq of the checkpoint's parent. It is `None` for the first checkpoint.
     pub parent: Option<u64>,
-    /// Whether it is past its challenge window, so no challenge of it can be opened.
+    /// Whether the checkpoint is past its challenge window, so that no challenge of it can be opened.
     pub settled: bool,
     pub epoch: u64,
 }
@@ -79,27 +100,29 @@ pub(crate) enum Challenged {
     No,
     /// The challenge of this id is open.
     Open(u64),
-    /// A vote decided a challenge of it.
+    /// A vote decided a challenge of the quote.
     Decided,
-    /// The challenge of this id ended, as named, without deciding the quote: inconclusive, or closed once another
-    /// dispute struck its checkpoint.
+    /// The challenge of this id ended without deciding the quote, in the way that the text says. It was inconclusive,
+    /// or it closed once another dispute struck its checkpoint.
     Ended(u64, &'static str),
-    /// None of the ids after the count kept before the watcher's send, through this one, is the challenge it sent, and
-    /// the vote counts more: it may be among them.
+    /// No id from the count stored before the watcher's send up to this id is the challenge that the watcher sent. The
+    /// vote counts more ids, so the challenge may be among them.
     Searching(u64),
 }
 
 /// What a challenge's preparation came to.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Prepared {
-    /// It may go out, paying at most `bond`, the price bond read and approved: the vote's count of challenges at the
-    /// latest block, which a read after it looks past for it.
+    /// The challenge may go out, paying at most `bond`, the price bond read and approved. `challenges` is the vote's
+    /// count of challenges at the latest block. A later read looks past this count for the challenge.
     Ready { challenges: u64, bond: U256 },
-    /// The chain would refuse it: the challenger's USDC and the bond, for the page.
+    /// The chain would reject the challenge. `balance` is the challenger's USDC and `bond` is the bond, both for the
+    /// page.
     Refused { balance: U256, bond: U256 },
-    /// Every provider refused the broadcast of the bond's approval, for the reasons given, for the page.
+    /// Every provider rejected the broadcast of the bond's approval, for the reasons given. The reasons go in the page.
     ApprovalRefused(String),
-    /// It may not go out. The latest block holds another rule set or checkpoint, or a bond above the one read.
+    /// The challenge may not go out. The latest block holds another rule set or checkpoint, or a bond above the one
+    /// read.
     Changed(Unheld),
 }
 
@@ -147,14 +170,14 @@ impl std::fmt::Display for Unheld {
 pub(crate) enum Opened {
     /// The challenge landed.
     Landed,
-    /// The challenge went out, and whether it landed is not known, as said.
+    /// The challenge went out, and whether it landed is not known, for the reason given.
     Sent(String),
     /// The challenge was mined and reverted, for the reason `why`. `unheld` is the difference between the latest block
     /// and what the challenge names, where one explains the revert.
     Reverted { why: String, unheld: Option<Unheld> },
-    /// Its broadcast no provider answered, as said, though one may have taken it.
+    /// No provider answered the challenge's broadcast, for the reason given. A provider may have taken it all the same.
     Unbroadcast(String),
-    /// The providers refused its broadcast, for the reasons given.
+    /// Every provider rejected the challenge's broadcast, for the reasons given.
     Refused(String),
 }
 
@@ -168,21 +191,22 @@ pub(crate) struct Checkpoints {
 }
 
 impl Posting {
-    /// The checkpoint as a challenge names it.
+    /// Returns the checkpoint as a challenge names it.
     pub(crate) fn id(&self) -> CheckpointId {
         CheckpointId { seq: self.seq, root: self.root, prefix: self.prefix }
     }
 }
 
 impl Checkpoints {
-    /// The checkpoints of `store` at the agreed block `at`, whose time is `time` in seconds.
+    /// Returns the checkpoints of `store` at the agreed block `at`, whose time is `time` in seconds, with none read
+    /// yet.
     pub(crate) fn at(at: BlockRef, time: u64, store: Address) -> Self {
         Self { at, time, store, read: BTreeMap::new() }
     }
 
-    /// The checkpoint at `seq`; none when the store holds none there.
+    /// Returns the checkpoint at `seq`, which a poll reads once. Returns `None` when the store holds none there.
     /// Error cases:
-    /// - a read fails
+    /// - A read fails.
     async fn held(&mut self, chain: &impl AvailabilityChain, seq: u64) -> anyhow::Result<Option<Posting>> {
         if let Some(held) = self.read.get(&seq) {
             return Ok(*held);
@@ -202,11 +226,13 @@ impl Checkpoints {
         Ok(held)
     }
 
-    /// The checkpoint the store holds over a quote at `seq`, found among `candidates`, seqs in order: the first the
-    /// store holds at or after `seq`, when its parent is before `seq`. Its range ends at the first held checkpoint past
-    /// the quote, so no later candidate can hold the quote once one is held.
+    /// Returns the checkpoint that the store holds over a quote at `seq`, found among `candidates`, which are seqs in
+    /// order. It is the first candidate that the store holds at or after `seq`, when its parent is before `seq`. A
+    /// checkpoint's range ends at the first held checkpoint past the quote. No later candidate can therefore hold the
+    /// quote once one is held. Returns `None` when the store holds no candidate, or when the first one held has its
+    /// parent at or after `seq`.
     /// Error cases:
-    /// - a read fails
+    /// - A read fails.
     pub(crate) async fn over(
         &mut self,
         chain: &impl AvailabilityChain,
@@ -221,9 +247,9 @@ impl Checkpoints {
         Ok(None)
     }
 
-    /// The checkpoint `id`, over a quote at `seq`, while the store holds it so.
+    /// Returns the checkpoint `id` over a quote at `seq`, while the store holds it so. Returns `None` otherwise.
     /// Error cases:
-    /// - a read fails
+    /// - A read fails.
     pub(crate) async fn named(
         &mut self,
         chain: &impl AvailabilityChain,
@@ -233,15 +259,17 @@ impl Checkpoints {
         Ok(self.over(chain, seq, [id.seq]).await?.filter(|posting| posting.id() == id))
     }
 
-    /// What this poll's reads showed the store holding at `seq`, once read and held.
+    /// Returns what this poll's reads showed the store holding at `seq`. Returns `None` when the poll has not read the
+    /// seq, or the store holds nothing there.
     pub(crate) fn shown(&self, seq: u64) -> Option<Posting> {
         self.read.get(&seq).copied().flatten()
     }
 }
 
-/// The current rule set of `vote` at the agreed block `at`.
+/// Returns the current rule set of `vote` at the agreed block `at`.
 /// Error cases:
-/// - a read fails, or the version is past `u64`
+/// - A read fails.
+/// - The version does not fit a `u64`.
 pub(crate) async fn rules(chain: &impl AvailabilityChain, at: BlockRef, vote: Address) -> anyhow::Result<Rules> {
     let version = view(chain, at, vote, rulesVersionCall {}).await?;
     let rules = view(chain, at, vote, rulesOfCall { version }).await?;
@@ -252,19 +280,21 @@ pub(crate) async fn rules(chain: &impl AvailabilityChain, at: BlockRef, vote: Ad
     })
 }
 
-/// The checkpoint store whose checkpoints `vote` judges, at the agreed block `at`.
+/// Returns the checkpoint store whose checkpoints `vote` judges, at the agreed block `at`.
 /// Error cases:
-/// - the read fails
+/// - The read fails.
 pub(crate) async fn store(chain: &impl AvailabilityChain, at: BlockRef, vote: Address) -> anyhow::Result<Address> {
     view(chain, at, vote, storeCall {}).await
 }
 
-/// Whether the quote `named` is challenged in `epoch` on `vote`, at the agreed block `at`, and how the challenge of it
-/// ended once none is open: the one of id `known`, last seen open, or with none known, one after `before`, the count
-/// the watcher kept right before it sent its own or the last id an earlier read looked through, looked for among the
-/// `MAX_SEARCHED` ids after it, and `Challenged::Searching` while the vote counts more.
+/// Returns whether the quote `named` is challenged in `epoch` on `vote`, at the agreed block `at`. Once no challenge
+/// is open, it also returns how the challenge of the quote ended. With `known` given, that is the challenge of that id,
+/// last seen open. With none known, the challenge is looked for among the `MAX_SEARCHED` ids after `before`. `before`
+/// is the count that the watcher stored right before it sent its own challenge, or the last id that an earlier read
+/// looked through. While the vote counts more ids than one read looks through, the result is `Challenged::Searching`.
+/// Returns `Challenged::No` when no challenge is found.
 /// Error cases:
-/// - a read fails
+/// - A read fails, or a challenge id or count does not fit a `u64`.
 pub(crate) async fn challenged(
     chain: &impl AvailabilityChain,
     at: BlockRef,
@@ -292,7 +322,8 @@ pub(crate) async fn challenged(
     };
     let last = *ids.end();
     for id in ids {
-        // An id a reorganisation freed may name another quote's challenge since: only one of this subject is the one.
+        // A reorganisation may free an id, which may then name another quote's challenge. Only a challenge of this
+        // subject counts.
         let opening = view(chain, at, vote, challengeOfCall { id: U256::from(id) }).await?.opening;
         if opening.subject != subject {
             continue;
@@ -307,8 +338,8 @@ pub(crate) async fn challenged(
     Ok(if more { Challenged::Searching(last) } else { Challenged::No })
 }
 
-/// Where a challenger's transaction is kept before it goes out, and what with: the quote it is signed for, the agreed
-/// block's time in seconds and the watcher's clock in milliseconds.
+/// Where a challenger's transaction is stored before it is sent, and what it is stored with. That is the quote that it
+/// is signed for, the agreed block's time in seconds, and the watcher's clock in milliseconds.
 pub(crate) struct Keeper<'a> {
     pub nonces: &'a mut Nonces,
     pub quote: Quoted,
@@ -316,9 +347,9 @@ pub(crate) struct Keeper<'a> {
     pub now_ms: Millis,
 }
 
-/// The account that opened challenge `id` on `vote`, at the agreed block `at`.
+/// Returns the account that opened challenge `id` on `vote`, at the agreed block `at`.
 /// Error cases:
-/// - the read fails
+/// - The read fails.
 pub(crate) async fn challenger_of(
     chain: &impl AvailabilityChain,
     at: BlockRef,
@@ -328,19 +359,23 @@ pub(crate) async fn challenger_of(
     Ok(view(chain, at, vote, challengeOfCall { id: U256::from(id) }).await?.opening.challenger)
 }
 
-/// Prepares the challenge of the quote `named` in the checkpoint `checkpoint` from `account`: approves the bond to
-/// `vote` when the allowance falls short, at the nonce voted at the agreed block `at` and the calls `sent` counts as
-/// gone out since, which counts the approval, landed or not, kept by `keeper` before it goes out; then reads that the
-/// latest agreed block still holds the rule set `rules`, the version the quote was judged under, the checkpoint as
-/// named and a bond no higher than the one read (`still_holds`), and the vote's count of challenges, which the caller
-/// keeps before it sends.
+/// Prepares the challenge of the quote `named` in the checkpoint `checkpoint` from `account`.
 ///
-/// A refused estimate that the latest block explains gives `Prepared::Changed`, which is not paged. The vote rejects a
-/// challenge that names a rule set other than the current one (`RulesChanged`). The vote also rejects a challenge when
-/// the bond is above the challenge's `maxBond` (`BondAboveMax`).
+/// When the allowance falls short, it first approves the bond to `vote`. The approval goes at the nonce voted at the
+/// agreed block `at`, plus the calls that `sent` counts as gone out since. `sent` then counts the approval, landed or
+/// not. `keeper` stores the approval before it is sent.
+///
+/// It then reads that the latest agreed block still holds the rule set `rules`, the checkpoint as named, and a bond no
+/// higher than the one read (`still_holds`). `rules` is the version that the quote was judged under. Last, it reads the
+/// vote's count of challenges, which the caller stores before it sends.
+///
+/// A rejected estimate that the latest block explains gives `Prepared::Changed`, which is not paged. Any other rejected
+/// estimate gives `Prepared::Refused`, with the challenger's USDC balance. The vote rejects a challenge that names a
+/// rule set other than the current one (`RulesChanged`). The vote also rejects a challenge when the bond is above the
+/// challenge's `maxBond` (`BondAboveMax`).
 /// Error cases:
-/// - a read or the approval fails, but for an approval every provider refuses (`Prepared::ApprovalRefused`)
-/// - the approval cannot be kept (`nonces::Unsaved`)
+/// - A read or the approval fails. An approval that every provider rejects gives `Prepared::ApprovalRefused` instead.
+/// - The approval cannot be stored (`nonces::Unsaved`).
 pub(crate) async fn prepare(
     chain: &impl VoteChain,
     (at, sent): (BlockRef, &mut u64),
@@ -381,7 +416,7 @@ pub(crate) async fn prepare(
 /// none. The challenge names the rule set `rules` and the checkpoint `checkpoint` that judged its quote. It pays at
 /// most `max_bond`. The watcher sends a challenge, and sends it again, only while this returns `None`.
 /// Error cases:
-/// - a read fails
+/// - A read fails.
 pub(crate) async fn still_holds(
     chain: &impl AvailabilityChain,
     latest: BlockRef,
@@ -409,7 +444,7 @@ pub(crate) async fn still_holds(
     Ok(None)
 }
 
-/// Returns the most that the kept challenge `sent` pays as its bond, as its call names it. Returns `None` for a
+/// Returns the most that the stored challenge `sent` pays as its bond, as its call names it. Returns `None` for a
 /// transaction whose call is not a challenge.
 pub(crate) fn max_bond_of(sent: &Sent) -> Option<U256> {
     let (_, input) = Account::call_of(sent)?;
@@ -423,12 +458,14 @@ fn challenge_call(checkpoint: CheckpointId, named: &Named, (rules, bond): (u64, 
     challengeCall { checkpointSeq: checkpoint.seq, quote, expectedRules: U256::from(rules), maxBond: bond }.abi_encode()
 }
 
-/// Sends the challenge of the quote `named` in the checkpoint `checkpoint`, judged under rule set `rules`, paying at
-/// most `bond`, from `account` to `vote`, at the nonce voted at `at` and the calls `sent` counts as gone out since,
-/// which counts this one once it went out, kept by `keeper` before it goes out. A revert reports the difference between
-/// the latest block and what the challenge names, where `still_holds` finds one.
+/// Sends the challenge of the quote `named` in the checkpoint `checkpoint`, from `account` to `vote`. The challenge is
+/// judged under rule set `rules`, and pays at most `bond`. It goes at the nonce voted at `at`, plus the calls that
+/// `sent` counts as gone out since. `sent` counts this challenge once it goes out. `keeper` stores the challenge before
+/// it is sent. A revert reports the difference between the latest block and what the challenge names, where
+/// `still_holds` finds one.
 /// Error cases:
-/// - it fails before it went out, as when it cannot be kept (`nonces::Unsaved`)
+/// - The challenge fails before it goes out, other than by every provider rejecting its broadcast or none answering.
+///   That includes a challenge that cannot be stored (`nonces::Unsaved`).
 pub(crate) async fn send_challenge(
     chain: &impl VoteChain,
     (at, sent): (BlockRef, &mut u64),
@@ -454,12 +491,15 @@ pub(crate) async fn send_challenge(
     })
 }
 
-/// Sends `input` to `to` from `account` at the nonce voted at `at` and `sent` more: signed, kept by `keeper` as the
-/// transaction of `kind` for its quote, in the checkpoint `checkpoint` under rule set `rules`, and only then sent. It
-/// is let go only where every provider refuses it; it is counted in `sent` once it went out, whether it then lands or
-/// not; and a challenge is noted counted where it landed or went out, as the caller counts those, or reverted.
+/// Sends `input` to `to` from `account`, at the nonce voted at `at` plus `sent`. The transaction is signed, then stored
+/// by `keeper` as the transaction of `kind` for its quote, in the checkpoint `checkpoint` under rule set `rules`. Only
+/// then is it sent. It is released only when every provider rejects it. It is counted in `sent` once it goes out,
+/// whether it then lands or not. Once it goes out, it is also marked as needing no further counting. The caller counts
+/// a challenge that landed or went out, and a reverted challenge counts nothing.
 /// Error cases:
-/// - as `call_counted`'s, and the transaction cannot be kept (`nonces::Unsaved`), which sends nothing
+/// - The same cases as `call_counted`'s.
+/// - The transaction cannot be stored (`nonces::Unsaved`). Nothing is then sent.
+/// - What happened to the transaction cannot be stored (`nonces::Unsaved`).
 async fn send(
     chain: &impl AvailabilityChain,
     (at, sent): (BlockRef, &mut u64),
@@ -491,7 +531,7 @@ async fn send(
             *sent += 1;
             keeper.nonces.note(hash, |kept| kept.counted = true)
         }
-        // A transaction every provider refused holds no nonce.
+        // A transaction that every provider rejected holds no nonce.
         Err(Failed::Unsent(e)) if e.is::<BroadcastRefused>() => keeper.nonces.forget(hash),
         Err(Failed::Unsent(_)) => Ok(()),
     };
@@ -499,12 +539,12 @@ async fn send(
     outcome
 }
 
-/// The checkpoint store of `chain`'s vault, whose checkpoints the vote judges.
+/// Returns the address of the checkpoint store of `chain`'s vault, whose checkpoints the vote judges.
 fn checkpoint_store(chain: &impl AvailabilityChain) -> Address {
     crate::checkpoints::store::address(engine_core::types::AccountId(chain.vault().into()))
 }
 
-/// The contract's name of the quote `named`.
+/// Returns the quote `named` in the form in which the contract names it.
 fn quote_name(named: &Named) -> QuoteName {
     QuoteName {
         seq: named.seq,
@@ -516,9 +556,9 @@ fn quote_name(named: &Named) -> QuoteName {
     }
 }
 
-/// The view `call` to `to`, voted at the agreed block `at`.
+/// Returns the answer to the view `call` to `to`, voted at the agreed block `at`.
 /// Error cases:
-/// - no quorum, or the answer does not decode
+/// - No quorum answers, or the answer does not decode.
 async fn view<C: SolCall>(
     chain: &impl AvailabilityChain,
     at: BlockRef,

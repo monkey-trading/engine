@@ -1,7 +1,15 @@
-//! The `[quotes]` section: what a watcher needs to check every venue quote the trading server logged. It names the
-//! trading server's published config, whose venue connections the watcher opens itself, the watcher's own vendor keys,
-//! the venues' published history, the `PriceVote` contract whose rule set judges each quote and, for a watcher that
-//! challenges, the account that bonds its challenges.
+//! The `[quotes]` section, which holds what a watcher needs to check every venue quote that the trading server logged.
+//!
+//! The section names the trading server's published node config, whose venue connections the watcher opens itself. It
+//! names the watcher's own vendor keys, the venues' published history, and the `PriceVote` contract whose rule set
+//! judges each quote. For a watcher that challenges, it also names the account that bonds its challenges.
+//!
+//! The section is checked at load (`QuotesSection::validate`). The watcher rejects a config in which no connection of
+//! the node config opens. It also rejects one in which an opened venue, whose history the second check reads, has no
+//! `[quotes.sources]` section. The challenger's account must be apart from every other account that the watcher sends
+//! from (`account`).
+//!
+//! This module does not open the connections. The recorder (`recorder`) does that.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -18,48 +26,53 @@ use crate::watch::WatchConfig;
 use crate::watch::prove::account::Account;
 use crate::watch::quotes::recorder;
 
-/// The shortest retention: a quote's window, the publication margin and the copy's usual lag behind the stream.
+/// The shortest retention, ten minutes. It covers a quote's window, the publication margin, and the copy's usual lag
+/// behind the stream.
 const MIN_RETENTION: Duration = Duration::from_secs(600);
 
 /// The watcher's check of the trading server's venue quotes.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct QuotesSection {
-    /// The deployment's `PriceVote` contract: its current rule set sets each quote's window and tolerance, and a
+    /// The deployment's `PriceVote` contract. Its current rule set sets each quote's window and tolerance, and a
     /// challenger opens its challenges on it.
     pub price_vote: Address,
-    /// The trading server's published config. The watcher opens the connections its `[feeds.venues]` names and lists
-    /// the markets its `[genesis]` names; it reads nothing else of the file.
+    /// The trading server's published config. The watcher opens the connections that its `[feeds.venues]` names, and
+    /// lists the markets that its `[genesis]` names. It reads nothing else of the file.
     pub node_config: PathBuf,
-    /// The files holding the watcher's own vendor keys, each under the name of the delivered secret the node config's
-    /// connection names (`api_key_secret`, or a key pair's `key_id_secret` and `secret_key_secret`), or of the
-    /// environment variable it names (`api_key_env`, or a key pair's `key_id_env` and `secret_key_env`): the watcher
-    /// never reads a key from its own environment. A connection whose key is not given here is not opened, and its
-    /// sources' quotes are reported unchecked.
+    /// The files that hold the watcher's own vendor keys. Each file goes under the name of the delivered secret that
+    /// the node config's connection names in `api_key_secret`, or in a key pair's `key_id_secret` and
+    /// `secret_key_secret`. For a connection that names an environment variable instead, in `api_key_env`, or in a key
+    /// pair's `key_id_env` and `secret_key_env`, the file goes under the variable's name. The watcher never reads a key
+    /// from its own environment. A connection whose key is not given here is not opened, and its sources' quotes are
+    /// reported as unchecked.
     #[serde(default)]
     pub keys: BTreeMap<String, PathBuf>,
-    /// The venues' published history, read as `engine vote` reads it, for the second check of a quote the watcher's
-    /// own record finds outside its tolerance.
+    /// The venues' published history, read in the same way as `engine vote` reads it. The second check reads it for a
+    /// quote that the watcher's own record finds outside its tolerance.
     pub sources: SourcesSection,
-    /// How long the watcher keeps each source's books: at least ten minutes, and as long as its copy of the log may
-    /// trail the operator's stream. A quote older than the record is reported unchecked.
+    /// How long the watcher stores each source's books, at least ten minutes. It should be as long as the watcher's
+    /// copy of the log may trail the operator's stream. A quote older than the record is reported as unchecked.
     #[serde(with = "humantime_serde", default = "default_retention")]
     pub retention: Duration,
-    /// Present, the watcher challenges each quote that both checks find outside its tolerance; absent, it only pages.
+    /// When present, the watcher challenges each quote that both checks find outside its tolerance. When absent, the
+    /// watcher only pages.
     #[serde(default)]
     pub challenger: Option<QuoteChallenger>,
 }
 
-/// The account that bonds the watcher's price challenges: funded with USDC for the bonds and ether for gas.
+/// The account that bonds the watcher's price challenges, funded with USDC for the bonds and ether for gas.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct QuoteChallenger {
-    /// A file holding the account's secp256k1 private key in hex, read once at the start and never logged: an account
-    /// apart from every other account the watcher or `engine vote` sends from, which the start refuses to share.
+    /// A file that holds the account's secp256k1 private key in hex, read once at the start and never logged. The
+    /// account must be apart from every other account that the watcher or `engine vote` sends from. The watcher's
+    /// start rejects an account that another of its sections uses, and the voter's start rejects the challenger's
+    /// account.
     pub key_file: PathBuf,
 }
 
-/// Two hours.
+/// Returns the default retention, two hours.
 fn default_retention() -> Duration {
     Duration::from_secs(7_200)
 }
@@ -67,13 +80,14 @@ fn default_retention() -> Duration {
 impl QuotesSection {
     /// Checks the contract, the retention, the node config's connections and the history's origins.
     /// Error cases:
-    /// - the contract is the zero address, or the retention is shorter than ten minutes
-    /// - the node config cannot be read, or its `[feeds.venues]` fails the node's check (`vote::config::load_venues`)
-    /// - a key's file name is empty
-    /// - no connection of the node config opens under the keys given
-    /// - a connection that opens is of a venue whose published history the second check reads, and `sources` has no
-    ///   section for it
-    /// - a history source's origin is not HTTPS (or loopback HTTP with `allow_mock`), or has a path
+    /// - The contract is the zero address.
+    /// - The retention is shorter than ten minutes.
+    /// - The node config cannot be read, or its `[feeds.venues]` fails the node's check (`vote::config::load_venues`).
+    /// - A key's file name is empty.
+    /// - No connection of the node config opens under the keys given.
+    /// - A connection that opens is of a venue whose published history the second check reads, and `sources` has no
+    ///   section for it.
+    /// - A history source's origin has a path, or is not HTTPS. Loopback HTTP passes only with `allow_mock`.
     pub(crate) fn validate(&self, allow_mock: bool) -> anyhow::Result<()> {
         ensure!(!self.price_vote.is_zero(), "quotes.price_vote is the zero address");
         ensure!(self.retention >= MIN_RETENTION, "quotes.retention must be at least ten minutes");
@@ -87,8 +101,8 @@ impl QuotesSection {
             "quotes.keys gives no key that a connection of quotes.node_config names, so none opens: add the keys of \
              at least one"
         );
-        // A recorded source with no history to check it against could never be confirmed, so a quote of it the
-        // record finds outside its tolerance would go unchallenged.
+        // A recorded source with no history to check it against could never be confirmed. A quote of it that the
+        // record finds outside its tolerance would then go unchallenged.
         for conn in venues.connections.iter().filter(|conn| opened.contains(&conn.venue.name())) {
             let venue = conn.venue.name();
             let Some(section) = Sources::section(conn.venue) else { continue };
@@ -106,11 +120,13 @@ impl QuotesSection {
     }
 }
 
-/// The challenger's account, which must be apart from the accounts `[prove]`, `[availability.challenger]` and
-/// `[dispute]` send from: two senders at one account would take each other's nonces. The voter's key is not read here;
-/// the voter refuses an account of the challenger's (`vote::config::account`).
+/// Returns the challenger's account. The account must be apart from the accounts that `[prove]`,
+/// `[availability.challenger]` and `[dispute]` send from, because two senders at one account would take each other's
+/// nonces. The voter's key is not read here. The voter rejects the challenger's account itself
+/// (`vote::config::account`).
 /// Error cases:
-/// - a key file cannot be read or holds no key, or the challenger's account is another section's
+/// - A key file cannot be read or holds no key.
+/// - The challenger's account is another section's.
 pub(crate) fn account(cfg: &WatchConfig, challenger: &QuoteChallenger) -> anyhow::Result<Account> {
     let chain_id = cfg.custody.chain_id;
     let ours = Account::load(&challenger.key_file, chain_id).context("quotes.challenger.key_file")?;

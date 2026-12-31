@@ -47,7 +47,8 @@ pub(super) struct Scan {
 
 impl Scan {
     /// Starts the scan of the segments of the copy in `dir`, marked as `generation`, that start before seq `until`.
-    /// When `gate` is given, the scan first waits for it to give a value or close. Error cases:
+    /// When `gate` is given, the scan first waits for it to give a value or close.
+    /// Error cases:
     /// - The scan's thread cannot be started.
     pub(super) fn start(
         dir: &Path,

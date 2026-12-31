@@ -1,18 +1,29 @@
-//! What becomes of the challenger's kept transactions (`nonces`) at each poll. Those whose nonce the chain has passed
-//! are let go, and while any is left nothing new goes out. Every `RESEND_MS` each left is seen to: a gap below the
-//! lowest kept nonce that has stood that long, as after a reorganisation undid a transaction let go, is filled with
-//! transfers of nothing to the challenger itself; one a receipt shows mined waits for the agreed block to pass it; a
-//! challenge waits while the checked copy cannot say whether its quote still stands, and is replaced at its nonce by a
-//! transfer of nothing once the quote would not be challenged now: its suspect let go, taken, no longer paged false or
-//! covered by its checkpoint, judged under another rule set, held otherwise by the copy, or its rule set or checkpoint
-//! no longer held by the latest block or the bond there above what it pays (`challenge::still_holds`); one whose fee
-//! cap the chain's gas price has passed is signed again at its nonce at fees an eighth higher, or the chain's where
-//! those are higher, while the balance pays, its call unchanged; and the rest are sent again as they are. Each
-//! replacement is kept before it goes out. A challenge is counted once, as it went out or, after a broadcast no
-//! provider answered, once its own receipt shows it landed or a search finds one the watcher's account opened. While
-//! every provider refuses a kept challenge's sends, `watch_quote_challenge_refused` stands for its suspect, untaken,
-//! with their reasons; another kept transaction's refusals are logged. Once the hold has lasted `LANDING_FOR`,
-//! `watch_quote_challenger_held` stands until the chain passes its nonce.
+//! What happens to the challenger's stored transactions (`nonces`) at each poll.
+//!
+//! The transactions whose nonce the chain has passed are released. While any is left, nothing new goes out. Every
+//! `RESEND_MS`, 30 s, the checker sees to each transaction that is left:
+//!
+//! - A gap below the lowest stored nonce that has stood that long is filled with transfers of nothing to the
+//!   challenger itself. Such a gap opens, for example, after a reorganisation undid a released transaction.
+//! - A transaction that a receipt shows mined waits for the agreed block to pass it.
+//! - A challenge waits while the checked copy cannot say whether its quote still stands (`Checker::copy_says`).
+//! - A challenge is replaced at its nonce by a transfer of nothing once its quote would not be challenged at that
+//!   time. That is the case when its suspect is let go or taken, or is not paged false. It is the case when the suspect
+//!   is not covered by the challenge's checkpoint, is judged under another rule set, or is held otherwise by the copy.
+//!   It is also the case when the latest block does not hold the challenge's rule set or checkpoint, or holds a bond
+//!   above what the challenge pays (`challenge::still_holds`).
+//! - A transaction whose fee cap the chain's gas price has passed is signed again at its nonce, while the balance
+//!   pays. The new fees are an eighth higher, or the chain's where those are higher. The call is unchanged.
+//! - Any other transaction is sent again as it is.
+//!
+//! Each replacement is stored before it is sent. A challenge is counted once, when it goes out. After a broadcast that
+//! no provider answered, it is counted once its own receipt shows it landed, or once a search finds one that the
+//! watcher's account opened.
+//!
+//! While every provider rejects a stored challenge's sends, `watch_quote_challenge_refused` stands for its suspect,
+//! with the providers' reasons, unless a challenge has taken the suspect. Another stored transaction's rejections are
+//! logged. Once the hold has lasted `LANDING_FOR`, ten minutes, `watch_quote_challenger_held` stands until the chain
+//! passes the held nonce.
 
 use alloy::primitives::{Address, B256, Bytes, U256};
 use anyhow::Context;
@@ -30,26 +41,30 @@ use crate::watch::quotes::checker::Quoted;
 use crate::watch::quotes::checker::settle::LANDING_FOR;
 use crate::watch::quotes::nonces::{Kind, Signed, Unsaved};
 
-/// The least gas a transfer of nothing is given, a floor under the providers' estimate.
+/// The least gas that a transfer of nothing is given, 21,000, as a floor under the providers' estimate.
 const TRANSFER_GAS: u64 = 21_000;
 
-/// What a kept transaction is sent again as.
+/// What a stored transaction is sent again as.
 enum Next {
     /// Itself, unchanged.
     Same,
-    /// Nothing: it may not go out again, and no replacement can be paid for.
+    /// Nothing at this poll. Either the challenge waits for the checked copy, or it may not go out again and the
+    /// balance pays for no replacement.
     Nothing,
     /// A replacement at its nonce.
     Replaced(Box<Signed>),
 }
 
 impl Checker {
-    /// Whether a transaction the challenger signed may still hold its nonce at the agreed block `at`, whose time is
-    /// `time` in seconds, so nothing new goes out this poll; so too while that cannot be read. Those whose nonce the
-    /// chain has passed are let go, each uncounted challenge among them a receipt shows landed counted, and
-    /// `watch_quote_challenger_held` is raised while one has held the others back for `LANDING_FOR`.
+    /// Returns whether a transaction that the challenger signed may still hold its nonce at the agreed block `at`,
+    /// whose time is `time` in seconds. While one may, nothing new goes out at this poll. Also returns true while the
+    /// nonce cannot be read. Returns false without a challenger.
+    ///
+    /// Releases every transaction that another challenger account signed, and each one whose nonce the chain has
+    /// passed. Counts each uncounted challenge among them that a receipt shows landed. Raises
+    /// `watch_quote_challenger_held` while a transaction has held the others back for `LANDING_FOR`.
     /// Error cases:
-    /// - the kept transactions cannot be saved (`nonces::Unsaved`)
+    /// - The stored transactions cannot be saved (`nonces::Unsaved`).
     pub(super) async fn nonce_held(
         &mut self,
         chain: &impl VoteChain,
@@ -90,11 +105,12 @@ impl Checker {
         Ok(!kept.is_empty())
     }
 
-    /// Sees to the kept transactions at a poll they hold the others back, once its suspects' steps are done, at the
-    /// agreed block `at`: each refusal of one's last send raised again for its suspect, and every `RESEND_MS` each sent
-    /// again, replaced or not, as the module says.
+    /// Sees to the stored transactions at a poll at which they hold the others back, once the poll's suspect steps are
+    /// done, at the agreed block `at`. Raises each rejection of a transaction's last send again, for its suspect. Every
+    /// `RESEND_MS`, fills any gap below the stored nonces, and sends each transaction again, replaced or not, as the
+    /// module doc describes.
     /// Error cases:
-    /// - a replacement cannot be kept (`nonces::Unsaved`)
+    /// - A replacement or a filling transfer cannot be stored (`nonces::Unsaved`).
     pub(super) async fn tend(&mut self, chain: &impl VoteChain, at: BlockRef) -> anyhow::Result<()> {
         let Some(account) = self.challenger.as_ref().map(|account| account.address) else { return Ok(()) };
         let refusals: Vec<(Kind, Quoted, String)> = self
@@ -127,10 +143,10 @@ impl Checker {
         Ok(())
     }
 
-    /// Counts the challenge of `quote` a search found, where the challenger's kept transaction for it is not counted
-    /// yet: its broadcast went unanswered, and the chain shows it all the same.
+    /// Counts the challenge of `quote` that a search found, where the challenger's stored transaction for it is not
+    /// counted yet. That transaction's broadcast went unanswered, and the chain shows the challenge all the same.
     /// Error cases:
-    /// - the count cannot be kept (`nonces::Unsaved`)
+    /// - The count cannot be stored (`nonces::Unsaved`).
     pub(super) fn count_found(&mut self, quote: &Quoted) -> anyhow::Result<()> {
         let uncounted = |signed: &&Signed| &signed.quote == quote && !signed.challenges.is_empty() && !signed.counted;
         let Some(hash) = self.nonces.kept().iter().find(uncounted).map(|signed| signed.sent.hash) else {
@@ -140,12 +156,15 @@ impl Checker {
         self.nonces.note(hash, |signed| signed.counted = true)
     }
 
-    /// Fills `nonce` of `account`, below every kept transaction, which nothing kept holds, with a transfer of nothing
-    /// to the account itself at the chain's fees, kept before it goes out, as the transaction there that a
-    /// reorganisation undid is sent by nothing again; the transfer is kept for the transaction it unblocks.
+    /// Fills `nonce` of `account`, below every stored transaction, with a transfer of nothing to the account itself at
+    /// the chain's fees. No stored transaction holds that nonce. Nothing sends again the transaction there that a
+    /// reorganisation undid, so the transfer takes its place. The transfer is stored before it is sent, under the
+    /// quote, checkpoint and rule set of the transaction that it unblocks. Sends nothing when the balance does not pay
+    /// for the transfer.
     /// Error cases:
-    /// - the fees, a transfer's estimate or the balance cannot be read, or the transfer cannot be kept
-    ///   (`nonces::Unsaved`)
+    /// - The fees, a transfer's estimate or the balance cannot be read.
+    /// - No stored transaction lies above the nonce.
+    /// - The transfer cannot be stored (`nonces::Unsaved`).
     async fn fill(
         &mut self,
         chain: &impl VoteChain,
@@ -178,9 +197,10 @@ impl Checker {
         Ok(())
     }
 
-    /// Marks the suspect of `quote` refused for `why`, every provider's refusal of the kept transaction of `kind` for
-    /// it, where that is a challenge the chain does not show taken: a transfer's or an approval's refusal, or one of a
-    /// quote taken, is no refusal of the quote's challenge, and is left to the log and `watch_quote_challenger_held`.
+    /// Marks the suspect of `quote` as refused for `why`, which is every provider's rejection of the stored transaction
+    /// of `kind` for it. Marks it only when the transaction is a challenge and the chain does not show the quote taken.
+    /// A transfer's or an approval's rejection, or the rejection of a taken quote's challenge, is not a refusal of the
+    /// quote's challenge. The log and `watch_quote_challenger_held` report such a rejection instead.
     fn refused_as_challenge(&mut self, kind: Kind, quote: &Quoted, why: String) {
         let Self { suspects, alerts, .. } = self;
         if kind == Kind::Challenge
@@ -191,9 +211,9 @@ impl Checker {
         }
     }
 
-    /// Sees to the kept transaction `signed` of `account` at the agreed block `at`, as `tend` says.
+    /// Sees to the stored transaction `signed` of `account` at the agreed block `at`, as `tend` describes.
     /// Error cases:
-    /// - a read fails, or the replacement cannot be kept (`nonces::Unsaved`)
+    /// - A read fails, or the replacement cannot be stored (`nonces::Unsaved`).
     async fn tend_one(
         &mut self,
         chain: &impl VoteChain,
@@ -207,7 +227,7 @@ impl Checker {
             self.metrics.challenges.get_or_create(&MarketLabel { market: signed.quote.1 }).inc();
             self.nonces.note(signed.sent.hash, |kept| kept.counted = true)?;
         }
-        // One a receipt shows mined holds its nonce only until the agreed block passes it.
+        // A transaction that a receipt shows mined holds its nonce only until the agreed block passes it.
         if mined {
             return Ok(());
         }
@@ -235,9 +255,9 @@ impl Checker {
         Ok(())
     }
 
-    /// What the kept transaction `signed` of `account` is sent again as, at the agreed block `at`.
+    /// Returns what the stored transaction `signed` of `account` is sent again as, at the agreed block `at`.
     /// Error cases:
-    /// - the fees, the balance, a transfer's estimate or a check of the challenge cannot be read
+    /// - The fees, the balance, a transfer's estimate or a check of the challenge cannot be read.
     async fn next(
         &self,
         chain: &impl VoteChain,
@@ -307,12 +327,13 @@ impl Checker {
         Ok(Next::Replaced(Box::new(Signed { sent: resigned, challenges, refused: None, ..signed.clone() })))
     }
 
-    /// Whether the kept challenge `signed` may go out again: only while its suspect would be challenged now, kept,
-    /// untaken and paged false, covered by the checkpoint and judged under the rule set that the challenge names, the
-    /// checked copy holding its quote under its class, and the latest block holding that rule set and checkpoint and a
-    /// price bond no higher than the most the challenge pays, which the vote would refuse it otherwise.
+    /// Returns whether the stored challenge `signed` may go out again. It may only while its suspect would be
+    /// challenged at that time. The suspect must be stored, untaken and paged false. It must be covered by the
+    /// checkpoint, and judged under the rule set, that the challenge names. The checked copy must hold its quote under
+    /// its class. The latest block must hold that rule set and checkpoint, and a price bond no higher than the most the
+    /// challenge pays. Otherwise, the vote would reject the challenge.
     /// Error cases:
-    /// - a read fails
+    /// - A read fails.
     async fn standing(&self, chain: &impl VoteChain, signed: &Signed) -> anyhow::Result<Standing> {
         let Some(suspect) = self.suspects.get(&signed.quote) else {
             return Ok(Standing::Gone("as its quote is let go".to_owned()));
@@ -347,27 +368,28 @@ impl Checker {
     }
 }
 
-/// Whether a kept challenge may go out again (`Checker::standing`).
+/// Whether a stored challenge may go out again (`Checker::standing`).
 enum Standing {
     Stands,
-    /// Not while the checked copy cannot say.
+    /// Not while the checked copy cannot say whether the quote stands.
     Waits,
-    /// Never: its quote no longer qualifies, as said.
+    /// Never, because the quote does not qualify, for the reason given.
     Gone(String),
 }
 
-/// The fees a replacement of a transaction that paid `kept` gives at gas limit `limit`, given the chain's gas price
-/// and priority fee `(price, priority)`: an eighth more than it paid, the least a provider takes as a replacement, or
-/// what the chain's take now where that is more.
+/// Returns the fees of a replacement for a transaction that paid `kept`, at gas limit `limit`, given the chain's gas
+/// price and priority fee `(price, priority)`. The fees are an eighth more than the transaction paid, plus one. An
+/// eighth more is the least that a provider accepts as a replacement. Where the chain's fees at that time are more,
+/// the fees are the chain's. The priority fee is at most the fee cap.
 fn raised(kept: Gas, (price, priority): (u128, u128), limit: u64) -> (u128, u128) {
     let bump = |fee: u128| fee.saturating_add(fee / 8).saturating_add(1);
     let max_fee = Gas::at(price, priority, limit).max_fee.max(bump(kept.max_fee));
     (max_fee, priority.max(bump(kept.priority)).min(max_fee))
 }
 
-/// Whether the balance of `account`, voted at `at`, pays `limit` gas at the fee cap `max_fee`.
+/// Returns whether the balance of `account`, voted at `at`, pays `limit` gas at the fee cap `max_fee`.
 /// Error cases:
-/// - the balance cannot be read
+/// - The balance cannot be read.
 async fn pays(
     chain: &impl VoteChain,
     (at, account): (BlockRef, Address),
@@ -377,8 +399,8 @@ async fn pays(
     Ok(U256::from(max_fee).saturating_mul(U256::from(limit)) <= balance)
 }
 
-/// Whether a receipt the providers agree on shows any of `hashes` mined, reverted or not, and the first it shows
-/// landed.
+/// Returns whether a receipt that the providers agree on shows any of `hashes` mined, reverted or not. Also returns
+/// the first hash that a receipt shows landed. A read that fails counts as no receipt.
 async fn receipts(chain: &impl VoteChain, hashes: &[B256]) -> (bool, Option<B256>) {
     let (mut mined, mut succeeded) = (false, None);
     for hash in hashes {

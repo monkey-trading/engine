@@ -1,10 +1,11 @@
-//! A price bond below the one the watcher read. The vote rejects a challenge only when the bond is above the
-//! challenge's `maxBond`, so a lower bond lets the challenge go out unchanged, and a kept challenge go out again.
+//! Tests of a price bond below the one that the watcher read. The vote rejects a challenge only when the bond is above
+//! the challenge's `maxBond`. A lower bond therefore lets the challenge go out unchanged, and lets a stored challenge
+//! go out again.
 
 use super::*;
 use crate::watch::quotes::nonces::{Kind, RESEND_MS};
 
-/// Returns the rule set and the most of a bond that each challenge sent names, in order.
+/// Returns the rule set and the maximum bond that each challenge sent names, in order.
 fn guards(fake: &Fake) -> Vec<(u64, u64)> {
     let sent = fake.sent.lock().unwrap();
     sent.iter()
@@ -37,7 +38,7 @@ async fn a_kept_challenge_goes_out_again_unchanged_while_the_bond_is_below_the_o
     checker.suspects.push(judged(3, true));
     poll(&mut checker, &fake, &[5]).await;
     let kept = checker.nonces.kept()[0].sent.clone();
-    // The broadcast went nowhere. The bond halves before the kept challenge is due to go out again.
+    // The broadcast went nowhere. The bond halves before the stored challenge is due to go out again.
     *fake.drops.lock().unwrap() = false;
     *fake.latest_bond.lock().unwrap() = Some(BOND / 2);
     clock.advance(std::time::Duration::from_millis(RESEND_MS as u64));

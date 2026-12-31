@@ -1,19 +1,38 @@
-//! A suspect's challenge, in two steps. At the challenge step of its course, the bond is approved and the latest block
-//! read, so nothing is sent unless it still holds the rule set and checkpoint that judged the quote and a bond no
-//! higher than the one read, which the challenge names with that rule set and the vote holds it to, and the vote's
-//! count of challenges there is kept in the suspect's progress. Once every suspect is back in the check, the kept file
-//! is saved and the challenge sent: a restart that loses what became of it finds it among the challenges after that
-//! count, a run of them a poll, sending nothing until the run has reached the vote's count (`Challenged::Searching`).
-//! One that went out is counted, landed or with its landing not known; one the chain mined and reverted, or the
-//! providers or the estimate refused, counts nothing, and its count is let go; one whose broadcast no provider took and
-//! not every provider refused, which one that did not answer may hold all the same, keeps its count, and is counted
-//! once its receipt or a search shows it (`held`). While a transaction the challenger signed, a challenge or an
-//! approval, may still hold its nonce, nothing new goes out (`nonces`, `held`), whatever the reads of the vote show.
-//! Every refusal is withdrawn as the poll starts, and only one the poll reads, the estimate's or the providers' of the
-//! challenge, its approval or a kept transaction sent again, keeps `watch_quote_challenge_refused` raised.
+//! A suspect's challenge, sent in two steps.
 //!
-//! A refused estimate is not paged when the latest block explains the refusal. The latest block explains it when it
-//! holds another rule set or checkpoint, or a bond above the one read. Each log line names what the next poll does.
+//! # The challenge step
+//!
+//! At the challenge step of a suspect's course, the checker approves the bond and reads the latest block. It sends
+//! nothing unless the latest block still holds the rule set and checkpoint that judged the quote, and a bond no higher
+//! than the one read. The challenge names that rule set and that bond, and the vote holds the challenge to them. The
+//! checker stores the vote's count of challenges at the latest block in the suspect's progress. A poll tries at most
+//! one challenge.
+//!
+//! # The send
+//!
+//! Once every suspect is back in the check, the checker saves the stored file and sends the challenge. A restart that
+//! loses what happened to the challenge finds it among the challenges after the stored count. Each poll looks through
+//! one run of them. Nothing is sent until the run has reached the vote's count (`Challenged::Searching`).
+//!
+//! What a challenge counts depends on how it went:
+//!
+//! - A challenge that went out is counted, whether it landed or its landing is not known.
+//! - A challenge that the chain mined and reverted counts nothing, and its stored count is cleared. So does a
+//!   challenge that the providers or the estimate rejected.
+//! - A challenge whose broadcast no provider took, while not every provider rejected it, leaves its stored count in
+//!   place. A provider that did not answer may hold it all the same. It is counted once its receipt or a search shows
+//!   it (`held`).
+//!
+//! While a transaction that the challenger signed may still hold its nonce, nothing new goes out (`nonces`, `held`),
+//! whatever the reads of the vote show. That transaction may be a challenge or an approval.
+//!
+//! # Refusals
+//!
+//! Every refusal is withdrawn as the poll starts. Only a refusal that the poll reads keeps
+//! `watch_quote_challenge_refused` raised. That is the estimate's rejection of the challenge, the providers' rejection
+//! of the challenge or its approval, or their rejection of a stored transaction sent again. A rejected estimate is not
+//! paged when the latest block explains the rejection. The latest block explains it when it holds another rule set or
+//! checkpoint, or a bond above the one read. Each log line names what the next poll does.
 
 use alloy::primitives::U256;
 use tracing::{info, warn};
@@ -31,11 +50,12 @@ use crate::watch::quotes::judged::CheckpointId;
 use crate::watch::quotes::nonces::Unsaved;
 
 impl Checker {
-    /// `suspect`'s challenge step: none while its checkpoint is busy, a transaction the challenger signed may still
-    /// hold its nonce, the poll has tried one already or it is not yet paged, and only once the checked copy still
-    /// holds it; a challenge prepared is sent after the step (`send`).
+    /// Runs `suspect`'s challenge step. A challenge that this step prepares is sent after the step (`send`). The step
+    /// prepares nothing while the suspect is not yet paged, or while its checkpoint is busy. It also prepares nothing
+    /// while a transaction that the challenger signed may still hold its nonce, or once the poll has tried a challenge.
+    /// It prepares a challenge only once the checked copy, read again, still holds the quote.
     /// Error cases:
-    /// - the chain or the copy cannot be read, or the approval fails
+    /// - The chain or the copy cannot be read, or the approval fails.
     pub(super) async fn challenge(
         &mut self,
         chain: &impl VoteChain,
@@ -74,14 +94,14 @@ impl Checker {
                 taken(suspect, (seq, Some(id)), time);
                 return Ok(Fate::Keep);
             }
-            // The challenge the watcher sent may be among the ids not yet looked through, open in the checkpoint: it is
-            // not sent again meanwhile.
+            // The challenge that the watcher sent may be among the ids not yet looked through, open in the checkpoint.
+            // It is not sent again meanwhile.
             Challenged::Searching(last) => {
                 suspect.progress.challenges_before = Some(last);
                 round.busy.insert(seq);
                 return Ok(Fate::Keep);
             }
-            // A search that has looked through every id the vote counts finds the challenge sent gone.
+            // A search that has looked through every id that the vote counts finds that the challenge sent is gone.
             Challenged::No => suspect.progress.challenges_before = None,
         }
         if self.challenger.is_none() || round.nonce_held || std::mem::replace(&mut round.tried, true) {
@@ -128,10 +148,11 @@ impl Checker {
         Ok(Fate::Keep)
     }
 
-    /// Sends the challenge prepared at this poll of the suspect of `quote` in the checkpoint `covered`, paying at most
-    /// `bond`, once the kept file holds the count kept before it.
+    /// Sends the challenge that this poll prepared, of the suspect of `quote`, in the checkpoint `covered`, paying at
+    /// most `bond`. It first saves the stored file, so that the file holds the count stored before the challenge.
     /// Error cases:
-    /// - the kept file cannot be written, or the challenge cannot be kept (`nonces::Unsaved`)
+    /// - The stored file cannot be written.
+    /// - The challenge cannot be stored (`nonces::Unsaved`).
     pub(super) async fn send(
         &mut self,
         chain: &impl VoteChain,
@@ -152,7 +173,8 @@ impl Checker {
         let (seq, market, source) = (suspect.seq, suspect.market, &suspect.source);
         match opened {
             Ok(Opened::Landed | Opened::Sent(_)) => {
-                // One whose landing is not known waits to show as one that landed does, rather than going out again.
+                // A challenge whose landing is not known waits to show, in the same way as one that landed, rather
+                // than going out again.
                 suspect.progress.landed = Some(time);
                 suspect.progress.refused = false;
                 round.busy.insert(checkpoint);
@@ -183,7 +205,7 @@ impl Checker {
                     "the watcher's challenge of the false quote reverted, so no challenge was opened: {why}{next}"
                 );
             }
-            // A broadcast a provider refused went nowhere: the refusal is paged with its reason.
+            // A broadcast that every provider rejected went nowhere. The refusal is paged with its reason.
             Ok(Opened::Refused(why)) => {
                 suspect.progress.challenges_before = None;
                 warn!(
@@ -195,7 +217,8 @@ impl Checker {
                 );
                 alerts.refused(suspect, Refusal::Broadcast(why));
             }
-            // A provider may hold a broadcast it did not answer: the challenge is looked for before it goes again.
+            // A provider may hold a broadcast that it did not answer. The challenge is therefore looked for before it
+            // goes out again.
             Ok(Opened::Unbroadcast(why)) => warn!(
                 seq,
                 market,
