@@ -13,7 +13,7 @@ use crate::watch::prove::Prover;
 use crate::watch::prove::artefact::Signed;
 use crate::watch::prove::posted::recovers;
 use crate::watch::submit::limits::Window;
-use crate::watch::submit::{PQ_READS, SIGNER_READS, SPENT, UNREADABLE, Verdict};
+use crate::watch::submit::{KEY_ID_READS, PQ_READS, SIGNER_READS, SPENT, UNREADABLE, Verdict};
 
 /// Why a submission is rejected when the verifier rejected its ML-DSA signature.
 const PQ_REJECTED: &str = "the ML-DSA signature does not verify under the epoch's key";
@@ -71,7 +71,7 @@ impl Prover {
         chain: &impl WatchChain,
         observed: &Observed,
         signed: &Signed,
-        reads: &mut Window,
+        (reads, attested): (&mut Window, Option<&engine_wire::PqPublicKey>),
         now: std::time::Instant,
     ) -> Verdict {
         let vault = self.deployment.vault;
@@ -119,6 +119,26 @@ impl Prover {
             Some(true) => return Verdict::Verified,
             Some(false) => return Verdict::Invalid(PQ_REJECTED),
             None => {}
+        }
+        // The operator's attested key, when the vault records it for this epoch, checks the signature here, with no call
+        // of the vault's verifier. The epoch's key id costs one call, once.
+        if let Some(key) = attested {
+            if !self.signers.key_id_kept(signed.epoch) && !reads.take(now, KEY_ID_READS) {
+                return Verdict::Unavailable(SPENT);
+            }
+            match self.signers.key_id_of(chain, &finalized, vault, signed.epoch).await {
+                Ok(Some(id)) if id.0 == key.key_id() => {
+                    let text = engine_wire::encode_pq_signature(pq);
+                    let accepted = engine_wire::verify_pq(key, &digest, &text).is_ok();
+                    self.signers.note_pq_verdict(&digest, pq, accepted, now);
+                    return if accepted { Verdict::Verified } else { Verdict::Invalid(PQ_REJECTED) };
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    debug!(epoch = signed.epoch, seq = signed.seq, "an epoch's key id could not be read: {e:#}");
+                    return Verdict::Unavailable(UNREADABLE);
+                }
+            }
         }
         if !reads.take(now, PQ_READS) {
             return Verdict::Unavailable(SPENT);

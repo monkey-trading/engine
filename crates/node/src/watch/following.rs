@@ -102,6 +102,8 @@ pub(super) struct Following {
     /// The challenge and first seq of the last range published on chain that did not extend the copy's history, which
     /// paged Critical `watch_published_mismatch`.
     diverged: Option<(u64, u64)>,
+    /// The operator's ML-DSA key, once its attestation passed the enclave's checks at the start.
+    attested: Option<engine_wire::PqPublicKey>,
 }
 
 impl Following {
@@ -166,9 +168,13 @@ impl Following {
         // attestation, held to the key's id. With no operator serving, the check of the copy (`Trust`) held the seals
         // to the id alone.
         let mut keys = OperatorKeys::named(key_id);
+        let mut attested = None;
         let expect =
             match keys.signer(&deployment, &followed(follow, &follow.operators[0], enclave, bucket.as_ref())).await {
-                Ok(signer) => vec![(enclave, signer.pq_key().clone())],
+                Ok(signer) => {
+                    attested = Some(signer.pq_key().clone());
+                    vec![(enclave, signer.pq_key().clone())]
+                }
                 Err(e) => {
                     warn!("the operator's ML-DSA key could not be read, so the replica takes it from the log: {e:#}");
                     Vec::new()
@@ -211,6 +217,7 @@ impl Following {
             refused: None,
             untaken: None,
             diverged: None,
+            attested,
         };
         Ok((following, heads))
     }
@@ -242,7 +249,14 @@ impl Following {
             refused: None,
             untaken: None,
             diverged: None,
+            attested: None,
         }
+    }
+
+    /// Returns the operator's ML-DSA key, when its attestation passed the checks, so that a signature made under it can
+    /// be checked without the chain.
+    pub(super) fn attested_key(&self) -> Option<&engine_wire::PqPublicKey> {
+        self.attested.as_ref()
     }
 
     /// Every v2 frame a chain point signs that the stream carries from the next stint on, which `version=2` asks for.

@@ -388,7 +388,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             heads: evidence::Heads::open(&dir.join("evidence"))?,
             head_rx,
             answers: evidence::Answers::open(&dir.join("evidence"))?,
-            frames: evidence::Frames::default(),
+            frames: evidence::Frames::shared(),
             frame_rx,
             client,
             route,
@@ -472,7 +472,8 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             anyhow::ensure!(!route.ended(), "the evidence route stopped, so clients can hand the watcher nothing");
             route.check_certificate(std::time::SystemTime::now());
             if let Some(prover) = self.prover.as_mut() {
-                route.serve((prover, &self.chain, self.latest.as_ref()), &self.answers).await;
+                let attested = self.following.attested_key();
+                route.serve((prover, &self.chain, self.latest.as_ref()), &self.answers, attested).await;
             }
         }
         // What could not be written is written at every poll, whatever the stream and the chain do.

@@ -51,6 +51,8 @@ pub(in crate::watch) const SIGNER_READS: usize = 1;
 /// How many calls of the chain a check of an ML-DSA signature makes at most: the epoch's key id, the vault's verifier
 /// and the verdict.
 pub(in crate::watch) const PQ_READS: usize = 3;
+/// How many calls of the chain a read of an epoch's ML-DSA key id makes.
+pub(in crate::watch) const KEY_ID_READS: usize = 1;
 /// Why a submission waits when the minute's chain calls are spent.
 pub(in crate::watch) const SPENT: &str = "the watcher's reads of the chain for the minute are spent";
 

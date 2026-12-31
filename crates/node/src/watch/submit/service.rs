@@ -110,13 +110,14 @@ impl Route {
         &mut self,
         (prover, chain, latest): (&mut Prover, &impl WatchChain, Option<&Observed>),
         answers: &Answers,
+        attested: Option<&engine_wire::PqPublicKey>,
     ) {
         for _ in 0..PER_POLL {
             let Ok(check) = self.received.try_recv() else { return };
             if check.reply.is_closed() {
                 continue;
             }
-            let found = verdict((prover, chain, latest), answers, &check.signed, &mut self.reads)
+            let found = verdict((prover, chain, latest), answers, &check.signed, (&mut self.reads, attested))
                 .instrument(check.span.clone())
                 .await;
             // A route that gave up while the check ran has dropped its end.
@@ -153,7 +154,7 @@ async fn verdict(
     (prover, chain, latest): (&mut Prover, &impl WatchChain, Option<&Observed>),
     answers: &Answers,
     signed: &Signed,
-    reads: &mut Window,
+    (reads, attested): (&mut Window, Option<&engine_wire::PqPublicKey>),
 ) -> Verdict {
     // A record that waits for its write is not stored yet, so its submission is checked and appended too.
     if answers.holds(signed) && !answers.writing() {
@@ -164,7 +165,7 @@ async fn verdict(
         return Verdict::Invalid("the watcher holds newer answers than this one, and passes over it");
     }
     let Some(observed) = latest else { return Verdict::Unavailable("the watcher has not read the chain yet") };
-    prover.submitted(chain, observed, signed, reads, Instant::now()).await
+    prover.submitted(chain, observed, signed, (reads, attested), Instant::now()).await
 }
 
 #[cfg(test)]
