@@ -205,8 +205,9 @@ pub(crate) struct Watcher<'a, C> {
     stored: BTreeMap<(u64, B256), crate::checkpoints::store::StoredCheckpoint>,
     /// The finalized block of the poll each record in `stored` was read at, none for a poll with no finalized block.
     stored_final: BTreeMap<(u64, B256), u64>,
-    /// The postings whose stored record a poll reads again though it holds one, first asked first: those a gap leaves
-    /// unauthenticated, which a strike or a replacement at the same seq and root may change.
+    /// The postings whose stored record a poll reads again though it holds one, first asked first. They are the
+    /// postings that a gap leaves unauthenticated, and the postings whose stored fields differ from the copy's. A
+    /// strike, or a replacement at the same seq and root, may change either record.
     reread: VecDeque<(u64, B256)>,
     /// The proofs of a watcher that proves (`[prove]`).
     prover: Option<prove::Prover>,

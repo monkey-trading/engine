@@ -6905,6 +6905,11 @@ sequence number and the field, in two cases:
 A promotion can leave the outgoing key's last checkpoint with no entry. A missing entry for a
 checkpoint of an ended epoch therefore only logs a warning.
 
+While the alert is open, the watcher reads the vault's record of the checkpoint again in turn,
+within each poll's reads. The alert resolves once a read shows fields that match the copy, or shows
+the checkpoint gone. A reorganisation can replace the checkpoint with one that matches, and a strike
+leaves nothing there.
+
 A gap that the copy took from chain can lack a checkpoint entry too. The watcher still compares the
 root, the cumulative command prefix, the inputs digest and the timestamp there. With `InputProof`
 named in its config, it also judges the input counters. A root that differs raises Critical `watch_root_mismatch`. A prefix, inputs digest
