@@ -5,14 +5,14 @@
 //! challenge waits while the checked copy cannot say whether its quote still stands, and is replaced at its nonce by a
 //! transfer of nothing once the quote would not be challenged now: its suspect let go, taken, no longer paged false or
 //! covered by its checkpoint, judged under another rule set, held otherwise by the copy, or its rule set or checkpoint
-//! no longer held by the latest block (`challenge::still_holds`); one whose fee cap the chain's gas price has passed
-//! is signed again at its nonce at fees an eighth higher, or the chain's where those are higher, while the balance
-//! pays; and the rest are sent again as they are. Each replacement is kept before it goes out. A challenge is counted
-//! once, as it went out or, after a broadcast no provider answered, once its own receipt shows it landed or a search
-//! finds one the watcher's account opened. While every provider refuses a kept challenge's sends,
-//! `watch_quote_challenge_refused` stands for its suspect, untaken, with their reasons; another kept transaction's
-//! refusals are logged. Once the hold has lasted `LANDING_FOR`, `watch_quote_challenger_held` stands until the chain
-//! passes its nonce.
+//! no longer held by the latest block or the bond there above what it pays (`challenge::still_holds`); one whose fee
+//! cap the chain's gas price has passed is signed again at its nonce at fees an eighth higher, or the chain's where
+//! those are higher, while the balance pays, its call unchanged; and the rest are sent again as they are. Each
+//! replacement is kept before it goes out. A challenge is counted once, as it went out or, after a broadcast no
+//! provider answered, once its own receipt shows it landed or a search finds one the watcher's account opened. While
+//! every provider refuses a kept challenge's sends, `watch_quote_challenge_refused` stands for its suspect, untaken,
+//! with their reasons; another kept transaction's refusals are logged. Once the hold has lasted `LANDING_FOR`,
+//! `watch_quote_challenger_held` stands until the chain passes its nonce.
 
 use alloy::primitives::{Address, B256, Bytes, U256};
 use anyhow::Context;
@@ -309,7 +309,8 @@ impl Checker {
 
     /// Whether the kept challenge `signed` may go out again: only while its suspect would be challenged now, kept,
     /// untaken and paged false, covered by the checkpoint and judged under the rule set that the challenge names, the
-    /// checked copy holding its quote under its class, and the latest block holding that rule set and checkpoint.
+    /// checked copy holding its quote under its class, and the latest block holding that rule set and checkpoint and a
+    /// price bond no higher than the most the challenge pays, which the vote would refuse it otherwise.
     /// Error cases:
     /// - a read fails
     async fn standing(&self, chain: &impl VoteChain, signed: &Signed) -> anyhow::Result<Standing> {
@@ -336,8 +337,12 @@ impl Checker {
             Some(Err(why)) => return Ok(Standing::Gone(format!("as {why}"))),
             Some(Ok(())) => {}
         }
+        let Some(max_bond) = challenge::max_bond_of(&signed.sent) else {
+            return Ok(Standing::Gone("as it names no bond".to_owned()));
+        };
         let (latest, _) = chain.agreed().await?;
-        let held = challenge::still_holds(chain, latest, self.vote, (signed.checkpoint, signed.rules)).await?;
+        let named = (signed.checkpoint, signed.rules, max_bond);
+        let held = challenge::still_holds(chain, latest, self.vote, named).await?;
         Ok(held.map_or(Standing::Stands, Standing::Gone))
     }
 }

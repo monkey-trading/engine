@@ -11,6 +11,13 @@ pub(super) struct Fake {
     pub(super) rules: Mutex<(u64, u16)>,
     /// The current rule set's version at the latest block, the poll's where none is named.
     pub(super) latest_rules: Mutex<Option<u64>>,
+    /// The price bond at the poll's block, and at the latest block where it is another.
+    pub(super) bond: Mutex<u64>,
+    pub(super) latest_bond: Mutex<Option<u64>>,
+    /// The rule set version and the price bond that come into force at the latest block just before the next challenge
+    /// lands, as a timelock's change or a lost challenge's settlement landing first does.
+    pub(super) next_rules: Mutex<Option<u64>>,
+    pub(super) next_bond: Mutex<Option<u64>>,
     /// The current rule set's window either side of a quote's time, in seconds.
     pub(super) window: Mutex<u32>,
     /// The store the vote names, the vault's when none.
@@ -30,9 +37,11 @@ pub(super) struct Fake {
     /// The challenges that ended without deciding their quote: each one's subject and status, by id; and the ids given.
     pub(super) ended: Mutex<BTreeMap<u64, (B256, u8)>>,
     pub(super) ids: Mutex<u64>,
-    /// Whether no receipt reads, and whether each challenge sent is mined and reverts.
+    /// Whether no receipt reads, whether each challenge sent is mined and reverts, and the challenges the vote refused
+    /// as they landed, naming a rule set no longer current or a bond below its own (`RulesChanged`, `BondAboveMax`).
     pub(super) receipts_fail: Mutex<bool>,
     pub(super) reverts: Mutex<bool>,
+    pub(super) refused_on_landing: Mutex<BTreeSet<B256>>,
     /// The seqs whose next read of the store fails.
     pub(super) fails_once: Mutex<BTreeSet<u64>>,
     /// The kept file read as each challenge goes out, where one is named.
@@ -71,6 +80,10 @@ impl Default for Fake {
         Self {
             rules: Mutex::new((1, 15)),
             latest_rules: Mutex::new(None),
+            bond: Mutex::new(BOND),
+            latest_bond: Mutex::new(None),
+            next_rules: Mutex::new(None),
+            next_bond: Mutex::new(None),
             window: Mutex::new(30),
             store: Mutex::new(None),
             rules_fail: Mutex::new(false),
@@ -84,6 +97,7 @@ impl Default for Fake {
             ids: Mutex::new(0),
             receipts_fail: Mutex::new(false),
             reverts: Mutex::new(false),
+            refused_on_landing: Mutex::new(BTreeSet::new()),
             fails_once: Mutex::new(BTreeSet::new()),
             peek: Mutex::new(None),
             peeked: Mutex::new(Vec::new()),
@@ -122,6 +136,18 @@ impl Fake {
         if !*self.unmined.lock().unwrap() {
             *self.mined.lock().unwrap() = self.sent.lock().unwrap().len() as u64;
         }
+    }
+
+    /// The current rule set's version and the price bond where a call lands, at the latest block.
+    fn head(&self) -> (u64, u64) {
+        let rules = self.latest_rules.lock().unwrap().unwrap_or(self.rules.lock().unwrap().0);
+        (rules, self.latest_bond.lock().unwrap().unwrap_or(*self.bond.lock().unwrap()))
+    }
+
+    /// Whether the vote takes `call` at the latest block: it names the current rule set and pays at least the bond.
+    fn guarded(&self, call: &challengeCall) -> bool {
+        let (rules, bond) = self.head();
+        call.expectedRules == U256::from(rules) && call.maxBond >= U256::from(bond)
     }
 
     /// The subject of `quote` in `epoch`.
@@ -233,7 +259,8 @@ impl AvailabilityChain for Fake {
         } else if usdcCall::abi_decode(&data).is_ok() {
             USDC.abi_encode()
         } else if bondOfCall::abi_decode(&data).is_ok() {
-            U256::from(BOND).abi_encode()
+            let bond = if at == LATEST { self.head().1 } else { *self.bond.lock().unwrap() };
+            U256::from(bond).abi_encode()
         } else if allowanceCall::abi_decode(&data).is_ok() {
             self.allowance.lock().unwrap().abi_encode()
         } else if balanceOfCall::abi_decode(&data).is_ok() {
@@ -269,8 +296,9 @@ impl AvailabilityChain for Fake {
         assert_eq!(to, VOTE);
         let subject = Self::subject(1, &call.quote);
         let taken = self.open.lock().unwrap().contains_key(&subject) || self.decided.lock().unwrap().contains(&subject);
-        let unfunded = *self.allowance.lock().unwrap() < U256::from(BOND);
-        Ok((!*self.refuses.lock().unwrap() && !taken && !unfunded).then_some(300_000))
+        let unfunded = *self.allowance.lock().unwrap() < U256::from(self.head().1);
+        let refused = *self.refuses.lock().unwrap() || taken || unfunded || !self.guarded(&call);
+        Ok((!refused).then_some(300_000))
     }
 
     async fn nonce(&self, _: BlockRef, _: Address) -> anyhow::Result<u64> {
@@ -300,7 +328,24 @@ impl AvailabilityChain for Fake {
         {
             self.peeked.lock().unwrap().push(std::fs::read_to_string(file).unwrap_or_default());
         }
+        let guarded = match challengeCall::abi_decode(&input) {
+            Ok(call) => {
+                if let Some(rules) = self.next_rules.lock().unwrap().take() {
+                    *self.latest_rules.lock().unwrap() = Some(rules);
+                }
+                if let Some(bond) = self.next_bond.lock().unwrap().take() {
+                    *self.latest_bond.lock().unwrap() = Some(bond);
+                }
+                let guarded = self.guarded(&call);
+                if !guarded {
+                    self.refused_on_landing.lock().unwrap().insert(keccak256(raw));
+                }
+                guarded
+            }
+            Err(_) => true,
+        };
         if let Ok(call) = challengeCall::abi_decode(&input)
+            && guarded
             && !*self.ignores.lock().unwrap()
             && !*self.reverts.lock().unwrap()
         {
@@ -319,7 +364,8 @@ impl AvailabilityChain for Fake {
 
     async fn landed(&self, hash: B256) -> anyhow::Result<Option<(bool, u64)>> {
         anyhow::ensure!(!*self.receipts_fail.lock().unwrap(), "no provider gives the receipt");
-        Ok(self.known.lock().unwrap().contains(&hash).then(|| (!*self.reverts.lock().unwrap(), LATEST.number)))
+        let reverted = *self.reverts.lock().unwrap() || self.refused_on_landing.lock().unwrap().contains(&hash);
+        Ok(self.known.lock().unwrap().contains(&hash).then_some((!reverted, LATEST.number)))
     }
 }
 

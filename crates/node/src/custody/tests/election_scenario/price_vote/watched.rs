@@ -16,9 +16,9 @@
 //!    the node then stops and the watcher restarts over a copy of its log, so its judge agrees the checkpoint that
 //!    holds the quotes, in which alone the quote check challenges; it finds a forged quote outside the published
 //!    trades too, pages `watch_quote_false` for BTC-USD's Kraken quotes naming a forged seq, and challenges it, bonded,
-//!    on the price vote, naming the quote and a checkpoint over it; nothing but forged quotes is challenged, each in
-//!    turn until every one is challenged, let go or waits behind its checkpoint's open challenge, and the page resolves
-//!    unless one so waits;
+//!    on the price vote, naming the quote, a checkpoint over it, and the rule set and bond the vote records for the
+//!    challenge, as the guarded call requires; nothing but forged quotes is challenged, each in turn until every one is
+//!    challenged, let go or waits behind its checkpoint's open challenge, and the page resolves unless one so waits;
 //! 5. the stakers each find the quote outside, the vote upholds it, the checkpoint's epoch is struck and the signer
 //!    retired, and the watcher's bond returns to its credit; and the node's log replays to its roots.
 
@@ -29,8 +29,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use alloy::primitives::{Address, U256};
-use alloy::sol_types::SolCall;
+use alloy::primitives::{Address, B256, Bytes, U256};
+use alloy::sol_types::{SolCall, SolEvent};
 use engine_core::command::Command;
 use engine_core::event::Event;
 use engine_core::price::SourceQuote;
@@ -39,6 +39,7 @@ use k256::ecdsa::SigningKey;
 use serde_json::json;
 use tokio::sync::mpsc::UnboundedReceiver;
 
+use super::challenges::{Challenged, challengeCall};
 use super::{
     Answer, Chain, Node, PRICE_BOND, RESOLVED, STAKERS, Staker, UPHELD, WINDOW_SECS, balanceOfCall, challenge_of,
     checkpointSignerCall, claimableCall, custody, hasCheckpointAtCall, mintCall, poll, replay_path, setCustodyCall,
@@ -281,6 +282,8 @@ async fn dev_scenario_a_watcher_challenges_a_false_quote_and_stakers_uphold_it()
     let id = ids[0];
     let opened = challenge_of(&chain, vote, id).await;
     assert_eq!(opened.opening.challenger, challenger, "the watcher's account opened it");
+    let named_guard = guard_of(&chain, vote, id).await;
+    assert_eq!(named_guard, (opened.tally.rulesVersion, opened.tally.bond), "naming the rule set and bond recorded");
     let named = &opened.quote;
     let quote = forged.iter().find(|quote| quote.seq == named.seq).expect("a forged quote");
     let checkpoint = opened.opening.checkpointSeq;
@@ -451,6 +454,19 @@ fn checked(metrics: &WatchQuoteMetrics, market: u32) -> u64 {
 /// The largest distance from its record, in basis points, the watcher has found in a quote of `market`.
 fn largest(metrics: &WatchQuoteMetrics, market: u32) -> i64 {
     metrics.largest_difference_bps.get_or_create(&MarketLabel { market }).get()
+}
+
+/// The rule set version and the most of a bond that the call opening challenge `id` on `vote` named, read from the
+/// transaction that emitted its `Challenged` event and decoded as the contract declares the call.
+async fn guard_of(chain: &Chain, vote: Address, id: u64) -> (U256, U256) {
+    let topics = [format!("{:#x}", Challenged::SIGNATURE_HASH), format!("{:#x}", B256::from(U256::from(id)))];
+    let filter = json!({ "address": format!("{vote:#x}"), "fromBlock": "0x0", "toBlock": "latest", "topics": topics });
+    let logs = chain.rpc_result("eth_getLogs", json!([filter])).await;
+    let hash = logs[0]["transactionHash"].as_str().expect("the challenge's transaction").to_owned();
+    let transaction = chain.rpc_result("eth_getTransactionByHash", json!([hash])).await;
+    let input: Bytes = transaction["input"].as_str().expect("its input").parse().expect("hex");
+    let call = challengeCall::abi_decode(&input).expect("the guarded challenge");
+    (call.expectedRules, call.maxBond)
 }
 
 /// The ids of the challenges the price vote holds, from the first.

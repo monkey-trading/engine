@@ -1,5 +1,6 @@
 //! A suspect's challenge, in two steps. At the challenge step of its course, the bond is approved and the latest block
-//! read, so nothing is sent unless it still holds the rule set and checkpoint that judged the quote, and the vote's
+//! read, so nothing is sent unless it still holds the rule set and checkpoint that judged the quote and a bond no
+//! higher than the one read, which the challenge names with that rule set and the vote holds it to, and the vote's
 //! count of challenges there is kept in the suspect's progress. Once every suspect is back in the check, the kept file
 //! is saved and the challenge sent: a restart that loses what became of it finds it among the challenges after that
 //! count, a run of them a poll, sending nothing until the run has reached the vote's count (`Challenged::Searching`).
@@ -9,8 +10,11 @@
 //! once its receipt or a search shows it (`held`). While a transaction the challenger signed, a challenge or an
 //! approval, may still hold its nonce, nothing new goes out (`nonces`, `held`), whatever the reads of the vote show.
 //! Every refusal is withdrawn as the poll starts, and only one the poll reads, the estimate's or the providers' of the
-//! challenge, its approval or a kept transaction sent again, keeps `watch_quote_challenge_refused` raised.
+//! challenge, its approval or a kept transaction sent again, keeps `watch_quote_challenge_refused` raised; an
+//! estimate's refusal the latest block explains by another rule set, checkpoint or a higher bond is none, and the quote
+//! is judged again at the next poll.
 
+use alloy::primitives::U256;
 use tracing::{info, warn};
 
 use crate::metrics::MarketLabel;
@@ -94,9 +98,9 @@ impl Checker {
         match challenge::prepare(chain, (at, &mut round.sent), (self.vote, account, &mut keeper), judged_by, &named)
             .await?
         {
-            Prepared::Ready { challenges } => {
+            Prepared::Ready { challenges, bond } => {
                 suspect.progress.challenges_before = Some(challenges);
-                round.ready = Some((quoted(suspect), covered));
+                round.ready = Some((quoted(suspect), covered, bond));
             }
             Prepared::Refused { balance, bond } => self.alerts.refused(suspect, Refusal::Funds { balance, bond }),
             Prepared::ApprovalRefused(why) => {
@@ -122,22 +126,22 @@ impl Checker {
         Ok(Fate::Keep)
     }
 
-    /// Sends the challenge prepared at this poll of the suspect of `quote` in the checkpoint `covered`, once the kept
-    /// file holds the count kept before it.
+    /// Sends the challenge prepared at this poll of the suspect of `quote` in the checkpoint `covered`, paying at most
+    /// `bond`, once the kept file holds the count kept before it.
     /// Error cases:
     /// - the kept file cannot be written, or the challenge cannot be kept (`nonces::Unsaved`)
     pub(super) async fn send(
         &mut self,
         chain: &impl VoteChain,
         round: &mut Round,
-        (quote, covered): (Quoted, CheckpointId),
+        (quote, covered, bond): (Quoted, CheckpointId, U256),
     ) -> anyhow::Result<()> {
         self.save()?;
         let (at, time) = round.observed;
         let now_ms = self.clock.now_ms();
         let Self { suspects, challenger, vote, metrics, dirty, alerts, nonces, .. } = self;
         let (Some(account), Some(suspect)) = (challenger.as_ref(), suspects.get_mut(&quote)) else { return Ok(()) };
-        let (named, judged_by, checkpoint) = (suspect.named(), (covered, suspect.rules_version), covered.seq);
+        let (named, judged_by, checkpoint) = (suspect.named(), (covered, suspect.rules_version, bond), covered.seq);
         let mut keeper = Keeper { nonces, quote, time, now_ms };
         let opened =
             challenge::send_challenge(chain, (at, &mut round.sent), (*vote, account, &mut keeper), judged_by, &named)
@@ -169,7 +173,8 @@ impl Checker {
                     market,
                     source,
                     checkpoint,
-                    "the watcher's challenge of the false quote reverted, so no challenge was opened: {why}"
+                    "the watcher's challenge of the false quote reverted, so no challenge was opened, and the quote is \
+                     judged again at the next poll: {why}"
                 );
             }
             // A broadcast a provider refused went nowhere: the refusal is paged with its reason.

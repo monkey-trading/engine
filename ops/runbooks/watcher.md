@@ -796,9 +796,14 @@ The second check makes a false challenge less likely, but it cannot make a chall
   past its window sooner, once the checkpoint holds no kept quote. It writes the file before it
   records that its walk of the chain has passed the checkpoint. A quote found false after its
   checkpoint left the chain's recent events can therefore still be challenged in it.
-- Just before it sends a challenge, the watcher reads the current rule set and the covering
-  checkpoint again at the latest block. If either has changed since the quote was judged, it sends
-  nothing, and judges the quote again at the next poll.
+- Each challenge names the rule set that judged the quote. It also names the price bond that the
+  watcher read and approved, as the most that the challenge pays. `PriceVote` refuses the challenge
+  if another rule set is current when it lands, or if the bond has risen past that amount.
+- Just before it sends a challenge, the watcher reads the current rule set, the covering checkpoint
+  and the price bond again at the latest block. If the rule set or the checkpoint has changed since
+  the quote was judged, or the bond has risen past the one it read, it sends nothing. It then judges
+  the quote again at the next poll, and raises no alert. At that poll, it approves a higher bond if
+  the allowance falls short of it.
 - The watcher sends at most one challenge in each poll. It writes each transaction it signs to
   `<data_dir>/nonces.json` before it broadcasts it, and sends nothing more until the chain has used
   that transaction's nonce. No two of its transactions therefore share a nonce, and no checkpoint is
@@ -812,7 +817,8 @@ The second check makes a false challenge less likely, but it cannot make a chall
   - the challenge's checkpoint still covers the quote, and the rule set that the challenge names
     still judges it;
   - the watcher's checked copy still holds the quote, under the same asset class;
-  - the latest block still holds that rule set and checkpoint.
+  - the latest block still holds that rule set and checkpoint, and a price bond no higher than the
+    one that the challenge names.
 - The watcher checks these conditions in that order. While the checked copy cannot yet say whether
   it holds the quote under the same asset class, the challenge waits. The watcher then neither sends
   it again nor reads the latest block for it.
@@ -821,13 +827,15 @@ The second check makes a false challenge less likely, but it cannot make a chall
 - When a condition fails, the watcher sends a transfer of nothing to the challenger at the
   challenge's nonce, while the challenger's balance pays for it. Otherwise it sends nothing in the
   challenge's place, and the challenge can still land. Until the chain uses the nonce, either
-  transaction can land. A challenge that lands first stands.
+  transaction can land. A challenge that lands first stands, unless another rule set is current or
+  the bond has risen past what it pays. `PriceVote` then refuses it.
 - A reorganisation of the chain can undo a transaction after the watcher has let it go. The chain
   then waits for a nonce below the waiting transactions, which nothing would send. Once such a gap
   has stood for 30 seconds, the watcher fills each missing nonce with a transfer of nothing to the
   challenger.
 - When the gas price has passed a waiting transaction's fee cap, the watcher signs it again at its
-  nonce with higher fees, while the challenger's balance pays for them.
+  nonce with higher fees, while the challenger's balance pays for them. The call is unchanged, so a
+  challenge still names the same rule set and bond.
 - While every provider refuses a waiting challenge, `watch_quote_challenge_refused` stands with
   their reasons, until the chain shows the quote challenged. The watcher logs each refusal of any
   other waiting transaction. Once a transaction has held back the challenges for ten minutes, the
@@ -839,8 +847,9 @@ The second check makes a false challenge less likely, but it cannot make a chall
   the quote until it has looked through them all.
 - A challenge whose landing cannot be read is counted as sent. The watcher waits up to ten minutes
   for it to show on chain before it challenges the same quote again.
-- A challenge that reverts is not counted. The watcher logs the revert, and tries again at the next
-  poll.
+- A challenge that reverts is not counted, and raises no alert. The watcher logs the revert with
+  what the latest block holds in place of the challenge's rule set, checkpoint or bond, where that
+  explains it. It judges the quote again at the next poll.
 - While one challenge of a checkpoint is open, the other false quotes in that checkpoint wait. One
   upheld challenge strikes the checkpoint, so a second challenge of it is not needed.
 - When no checkpoint has covered a quote outside the watcher's record for an hour, the watcher
@@ -1668,6 +1677,9 @@ The message for a refused challenge gives the challenger's USDC and the price bo
 which are millionths of a USDC. The chain also refuses a challenge of a quote that another account
 has challenged already, or that a vote has decided. The message for a refused broadcast gives each
 provider's reason, such as funds too low for gas.
+
+The chain also refuses a challenge when the rule set or the price bond has changed since the poll's
+block. That refusal raises no alert, because the watcher judges the quote again at the next poll.
 
 Set `RPC`, `PRICE_VOTE`, `USDC` and `ESCROW` as [`watch_quote_false`](#watch_quote_false) describes.
 

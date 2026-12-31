@@ -2,7 +2,8 @@
 //! that is missing, past its window, challenged already or open; the checkpoints the judge found, of which only those
 //! it agreed, at their root and prefix, cover a suspect, while any past its window lets one go; the bond approved before
 //! a challenge, a refusal warned of and resolved, and a challenge sent only while the latest block holds its rule set
-//! and checkpoint, and counted once it went out; one challenge a poll and one a checkpoint at a time; a challenge that
+//! and checkpoint, and counted once it went out; the vote's refusal of a challenge naming a rule set or bond no
+//! longer current judged again, not paged; one challenge a poll and one a checkpoint at a time; a challenge that
 //! disappears made again, and one whose vote ended let go; a new rule set judging a suspect again, and a poll that
 //! cannot read one checking nothing; the copy read again before a page or a challenge; the histories read in turn; the
 //! alerts raised at every poll by market and source, again after a restart that challenges nothing again, and resolved
@@ -40,6 +41,7 @@ mod alerts;
 mod challenges;
 mod courses;
 mod fake;
+mod guarded;
 mod history;
 mod judged;
 mod kept;

@@ -1,7 +1,8 @@
 //! The watcher's reads of `PriceVote` and its challenges of a false quote: the current rule set, the checkpoint store
 //! the vote judges, the checkpoint whose range holds a quote, whether the quote is challenged in its epoch and how a
-//! challenge of it ended, and the challenge itself, bonded with USDC the challenger approves to the vote, each call
-//! made from the challenger's own account through the custody providers, as the availability challenger's are.
+//! challenge of it ended, and the challenge itself, bonded with USDC the challenger approves to the vote and naming the
+//! rule set that judged the quote and that bond as the most it pays, so the vote refuses it once either has moved, each
+//! call made from the challenger's own account through the custody providers, as the availability challenger's are.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -21,7 +22,7 @@ use crate::vote::chain::{
 use crate::vote::decide::Named;
 use crate::watch::availability::account::{Failed, Unbroadcast, broadcast, sign_call};
 use crate::watch::availability::chain::{AvailabilityChain, BroadcastRefused};
-use crate::watch::prove::account::Account;
+use crate::watch::prove::account::{Account, Sent};
 use crate::watch::quotes::check::Rules;
 use crate::watch::quotes::checker::Quoted;
 use crate::watch::quotes::judged::CheckpointId;
@@ -40,7 +41,9 @@ sol! {
     struct QuoteName { uint64 seq; uint32 market; string source; string mid; uint64 ts; string contractCode; }
     function rulesVersion() external view returns (uint256);
     function usdc() external view returns (address);
-    function challenge(uint64 checkpointSeq, QuoteName quote) external returns (uint256 id);
+    function challenge(uint64 checkpointSeq, QuoteName quote, uint256 expectedRules, uint256 maxBond)
+        external
+        returns (uint256 id);
     function subjectOf(uint64 epoch, QuoteName quote) external pure returns (bytes32);
     function openChallenge(bytes32 subject) external view returns (uint256);
     function decided(bytes32 subject) external view returns (bool);
@@ -84,8 +87,9 @@ pub(crate) enum Challenged {
 /// What a challenge's preparation came to.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Prepared {
-    /// It may go out: the vote's count of challenges at the latest block, which a read after it looks past for it.
-    Ready { challenges: u64 },
+    /// It may go out, paying at most `bond`, the price bond read and approved: the vote's count of challenges at the
+    /// latest block, which a read after it looks past for it.
+    Ready { challenges: u64, bond: U256 },
     /// The chain would refuse it: the challenger's USDC and the bond, for the page.
     Refused { balance: U256, bond: U256 },
     /// Every provider refused the broadcast of the bond's approval, for the reasons given, for the page.
@@ -282,8 +286,11 @@ pub(crate) async fn challenger_of(
 /// Prepares the challenge of the quote `named` in the checkpoint `checkpoint` from `account`: approves the bond to
 /// `vote` when the allowance falls short, at the nonce voted at the agreed block `at` and the calls `sent` counts as
 /// gone out since, which counts the approval, landed or not, kept by `keeper` before it goes out; then reads that the
-/// latest agreed block still holds the rule set `rules`, the version the quote was judged under, and the checkpoint as
-/// named (`still_holds`), and the vote's count of challenges, which the caller keeps before it sends.
+/// latest agreed block still holds the rule set `rules`, the version the quote was judged under, the checkpoint as
+/// named and a bond no higher than the one read (`still_holds`), and the vote's count of challenges, which the caller
+/// keeps before it sends. A refusal of the challenge's estimate that the latest block explains so is no refusal to
+/// page: the vote refuses a challenge naming another rule set (`RulesChanged`) or a bond below its own
+/// (`BondAboveMax`), and the quote is judged again at the next poll.
 /// Error cases:
 /// - a read or the approval fails, but for an approval every provider refuses (`Prepared::ApprovalRefused`)
 /// - the approval cannot be kept (`nonces::Unsaved`)
@@ -309,32 +316,34 @@ pub(crate) async fn prepare(
             Err(e) => return Err(e.into_error().context("approving the bond")),
         }
     }
-    let call = challengeCall { checkpointSeq: checkpoint.seq, quote: quote_name(named) }.abi_encode();
-    if chain.estimate(account.address, vote, call.into()).await?.is_none() {
+    let call = challenge_call(checkpoint, named, (rules, bond));
+    let estimate = chain.estimate(account.address, vote, call.into()).await?;
+    let (latest, _) = chain.agreed().await?;
+    if let Some(why) = still_holds(chain, latest, vote, (checkpoint, rules, bond)).await? {
+        return Ok(Prepared::Changed(why));
+    }
+    if estimate.is_none() {
         let balance = view(chain, at, usdc, balanceOfCall { account: account.address }).await?;
         return Ok(Prepared::Refused { balance, bond });
     }
-    let (latest, _) = chain.agreed().await?;
-    if let Some(why) = still_holds(chain, latest, vote, (checkpoint, rules)).await? {
-        return Ok(Prepared::Changed(why));
-    }
     let challenges = view(chain, latest, vote, challengeCountCall {}).await?;
-    Ok(Prepared::Ready { challenges: u64::try_from(challenges).context("a challenge count past u64")? })
+    Ok(Prepared::Ready { challenges: u64::try_from(challenges).context("a challenge count past u64")?, bond })
 }
 
-/// Whether the agreed block `latest` still holds the rule set `rules` current on `vote` and the checkpoint `checkpoint`
-/// as named, by which a quote was judged: none when it does, else what it holds instead. A challenge is sent, and sent
-/// again, only while it does.
+/// Whether the agreed block `latest` still holds the rule set `rules` current on `vote`, the checkpoint `checkpoint` as
+/// named, by which a quote was judged, and a price bond of at most `max_bond`, the most its challenge pays: none when
+/// it does, else what it holds instead. A challenge is sent, and sent again, only while it does.
 /// Error cases:
 /// - a read fails
 pub(crate) async fn still_holds(
     chain: &impl AvailabilityChain,
     latest: BlockRef,
     vote: Address,
-    (checkpoint, rules): (CheckpointId, u64),
+    (checkpoint, rules, max_bond): (CheckpointId, u64, U256),
 ) -> anyhow::Result<Option<String>> {
-    // The vote judges by the rule set current when the challenge lands. One that changes between this read and the
-    // landing is not caught here, but every change passes the timelock's delay, so it is public days before it lands.
+    // The vote refuses a challenge whose rule set or bond has changed by the time it lands (`RulesChanged`,
+    // `BondAboveMax`), so these reads only spare a challenge that would revert. It takes one in whatever checkpoint
+    // the store then holds at the seq, so the checkpoint's read is what keeps the challenge in the one agreed.
     let current = view(chain, latest, vote, rulesVersionCall {}).await?;
     if current != U256::from(rules) {
         return Ok(Some(format!("the current rule set is {current}, and rule set {rules} judged the quote")));
@@ -343,26 +352,52 @@ pub(crate) async fn still_holds(
     if (stored.root, stored.prefix) != (checkpoint.root, checkpoint.prefix) {
         return Ok(Some(format!("the store's checkpoint at {} is no longer the one agreed", checkpoint.seq)));
     }
+    let escrow = view(chain, latest, vote, escrowCall {}).await?;
+    let bond = view(chain, latest, escrow, bondOfCall { kind: PRICE }).await?;
+    if bond > max_bond {
+        return Ok(Some(format!("the price bond is {bond}, above the {max_bond} the challenge pays")));
+    }
     Ok(None)
 }
 
-/// Sends the challenge of the quote `named` in the checkpoint `checkpoint`, judged under rule set `rules`, from
-/// `account` to `vote`, at the nonce voted at `at` and the calls `sent` counts as gone out since, which counts this one
-/// once it went out, kept by `keeper` before it goes out.
+/// The most the kept challenge `sent` pays as its bond, as its call names it; none for a transaction that names none.
+pub(crate) fn max_bond_of(sent: &Sent) -> Option<U256> {
+    let (_, input) = Account::call_of(sent)?;
+    Some(challengeCall::abi_decode(&input).ok()?.maxBond)
+}
+
+/// The call that challenges the quote `named` in the checkpoint `checkpoint`, naming rule set `rules`, the one that
+/// judged the quote, and `bond`, the price bond read and approved, as the most it pays: the vote refuses it once
+/// another rule set is current or the bond has risen past it.
+fn challenge_call(checkpoint: CheckpointId, named: &Named, (rules, bond): (u64, U256)) -> Vec<u8> {
+    let quote = quote_name(named);
+    challengeCall { checkpointSeq: checkpoint.seq, quote, expectedRules: U256::from(rules), maxBond: bond }.abi_encode()
+}
+
+/// Sends the challenge of the quote `named` in the checkpoint `checkpoint`, judged under rule set `rules`, paying at
+/// most `bond`, from `account` to `vote`, at the nonce voted at `at` and the calls `sent` counts as gone out since,
+/// which counts this one once it went out, kept by `keeper` before it goes out. A revert is told with what the latest
+/// block holds instead of what the challenge names, where it holds another rule set, checkpoint or a higher bond.
 /// Error cases:
 /// - it fails before it went out, as when it cannot be kept (`nonces::Unsaved`)
 pub(crate) async fn send_challenge(
-    chain: &impl AvailabilityChain,
+    chain: &impl VoteChain,
     (at, sent): (BlockRef, &mut u64),
     (vote, account, keeper): (Address, &Account, &mut Keeper<'_>),
-    (checkpoint, rules): (CheckpointId, u64),
+    (checkpoint, rules, bond): (CheckpointId, u64, U256),
     named: &Named,
 ) -> anyhow::Result<Opened> {
-    let call = challengeCall { checkpointSeq: checkpoint.seq, quote: quote_name(named) }.abi_encode();
+    let call = challenge_call(checkpoint, named, (rules, bond));
     let what = (Kind::Challenge, checkpoint, rules);
     Ok(match send(chain, (at, sent), (account, keeper), what, vote, call).await {
         Ok(()) => Opened::Landed,
-        Err(Failed::Sent(e)) if e.is::<Refusal>() => Opened::Reverted(format!("{e:#}")),
+        Err(Failed::Sent(e)) if e.is::<Refusal>() => {
+            let moved = match chain.agreed().await {
+                Ok((latest, _)) => still_holds(chain, latest, vote, (checkpoint, rules, bond)).await.ok().flatten(),
+                Err(_) => None,
+            };
+            Opened::Reverted(moved.map_or_else(|| format!("{e:#}"), |moved| format!("{e:#}, as {moved}")))
+        }
         Err(Failed::Sent(e)) => Opened::Sent(format!("{e:#}")),
         Err(Failed::Unsent(e)) if e.is::<Unbroadcast>() => Opened::Unbroadcast(format!("{e:#}")),
         Err(Failed::Unsent(e)) if e.is::<BroadcastRefused>() => Opened::Refused(format!("{e:#}")),

@@ -1538,8 +1538,11 @@ an index: load only the rule whose hint matches the current action.
   Critical `watch_quote_false` at every poll until each is challenged or let go, a start resolving every declared
   market and source's quote alerts not open and each unrecorded source resolved in the last day; with
   `[quotes.challenger]`, an account of its own that the voter also refuses, each is challenged on `PriceVote` in its
-  covering checkpoint, the bond approved to the vote, the rule set and the checkpoint read again at the latest block
-  before the send and nothing sent where either changed, the vote's challenge count saved before the broadcast so a
+  covering checkpoint through the guarded `challenge`, naming the rule set that judged the quote and the bond read and
+  approved to the vote as the most it pays, so the vote refuses it under another rule set or a higher bond
+  (`RulesChanged`, `BondAboveMax`), the rule set, the checkpoint and the bond read again at the latest block before
+  the send and nothing sent where one changed, a refusal of the estimate they explain judged again at the next poll
+  and paged as no refusal (`challenge::still_holds`), the vote's challenge count saved before the broadcast so a
   restart or an unbroadcast send that lost the challenge looks for one its own account opened
   (`challenge::challenger_of`) 64 ids a poll from a saved cursor, sending
   nothing until it reaches the vote's count (`checker/send.rs`), at most one challenge's
@@ -1550,14 +1553,15 @@ an index: load only the rule whose hint matches the current action.
   as after a reorganisation undid one let go, filled with transfers of nothing (`Nonces::gap`); a challenge sent again
   only while its suspect would be challenged now, untaken, paged, covered by and judged under the checkpoint and rule
   set it names, the checked copy holding its quote under its class (`Checker::copy_says`, waiting while the copy
-  cannot say) and the latest block holding both, else a transfer of nothing sent at its nonce while the
-  balance pays, either of them landing until the chain uses it; one past its fee cap
-  signed again an eighth higher while the balance pays (`checker/held.rs`); every provider's refusal of a kept
+  cannot say) and the latest block holding both and a bond no higher than it pays, else a transfer of nothing sent at
+  its nonce while the balance pays, either of them landing until the chain uses it; one past its fee cap
+  signed again an eighth higher while the balance pays, its call unchanged (`checker/held.rs`); every provider's refusal of a kept
   challenge whose quote is untaken paging the refusal, another's logged, and a hold past ten minutes Warning
   `watch_quote_challenger_held`, and none while another challenge
   of the checkpoint is open, a broadcast every provider refuses (`BroadcastRefused`, an answer saying nothing of the transaction counted as none)
   paging the refusal with their reasons, an approval's too, a send whose landing is not read
-  counted and waited for ten minutes, a mined revert (`dispute::chain::Refusal`) counting nothing, followed while open once
+  counted and waited for ten minutes, a mined revert (`dispute::chain::Refusal`) counting nothing and paging nothing, logged with what the latest block
+  holds in place of the rule set, checkpoint or bond it named, followed while open once
   the chain shows it, ended by a vote that resolves or closes it (its id kept), and challenged again only if a
   reorganisation undoes it; Warning `watch_quote_challenge_refused` by market and source while the chain would refuse
   it (`challenge.rs`, `alerts.rs`); a source it does not record pages Warning `watch_source_unchecked`, at most 64 named pairs of listed or recorded

@@ -12,6 +12,7 @@
 
 use std::collections::BTreeSet;
 
+use alloy::primitives::U256;
 use engine_core::types::AssetClass;
 use tracing::{info, warn};
 
@@ -52,8 +53,9 @@ pub(super) struct Round {
     pub tried: bool,
     /// The challenger's calls the poll sent.
     pub sent: u64,
-    /// The challenge prepared, by its quote and its checkpoint, which goes out once every suspect is back.
-    pub ready: Option<(Quoted, CheckpointId)>,
+    /// The challenge prepared, by its quote, its checkpoint and the most it pays as its bond, which goes out once every
+    /// suspect is back.
+    pub ready: Option<(Quoted, CheckpointId, U256)>,
     /// The current rule set, every suspect's own once its step has moved it onto it.
     pub rules: Rules,
     /// Whether a transaction the challenger signed may still hold its nonce, so nothing new goes out.

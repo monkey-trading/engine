@@ -1,10 +1,10 @@
 //! The challenger's kept transactions: one that cannot be saved stops the poll before it goes out; one that holds the
 //! others back is replaced by a transfer of nothing once its challenge no longer stands, and signed again at higher
-//! fees once the chain's gas price passes its fee cap, while the balance pays; a send every provider refuses is paged,
-//! and a hold that lasts too; a challenge whose broadcast went unanswered is counted once a search finds one the
-//! watcher opened; a kept challenge goes out again only while its quote would be challenged now, and waits while the
-//! copy cannot say; a nonce below the kept ones that nothing holds is filled; and a start refuses what another
-//! deployment kept.
+//! fees once the chain's gas price passes its fee cap, while the balance pays, its call and so its rule set and bond
+//! unchanged; a send every provider refuses is paged, and a hold that lasts too; a challenge whose broadcast went
+//! unanswered is counted once a search finds one the watcher opened; a kept challenge goes out again only while its
+//! quote would be challenged now, and waits while the copy cannot say; a nonce below the kept ones that nothing holds
+//! is filled; and a start refuses what another deployment kept.
 
 use std::time::Duration;
 
@@ -98,10 +98,14 @@ async fn a_kept_transaction_whose_fee_cap_the_gas_price_passes_is_signed_again_h
     let kept = Nonces::open(&dir, (31_337, VAULT)).unwrap().kept()[0].clone();
     let gas = Signer::gas_of(&kept.sent).unwrap();
     assert_eq!((kept.sent.nonce, gas.max_fee, gas.priority), (0, 201, 2), "at its nonce, at the chain's fees");
+    let (to, input) = Signer::call_of(&kept.sent).expect("a call");
     assert_eq!(
         (kept.kind, kept.sent.superseded, kept.challenges),
         (Kind::Challenge, vec![first.hash], vec![first.hash, kept.sent.hash])
     );
+    assert_eq!(Some((to, input.clone())), Signer::call_of(&first), "its call unchanged");
+    let call = challengeCall::abi_decode(&input).unwrap();
+    assert_eq!((call.expectedRules, call.maxBond), (U256::from(1), U256::from(BOND)), "the rule set and bond it named");
 }
 
 #[tokio::test]
@@ -226,6 +230,15 @@ fn transferred(fake: &Fake, checker: &Checker) -> bool {
 /// The target, nonce and input length of the last transaction `fake` was sent.
 fn last_sent(fake: &Fake) -> Option<(Address, u64, usize)> {
     fake.sent.lock().unwrap().last().map(|(to, nonce, input)| (*to, *nonce, input.len()))
+}
+
+#[tokio::test]
+async fn a_kept_challenge_paying_less_than_the_latest_bond_gives_its_nonce_to_a_transfer() {
+    let (_dir, fake, mut checker, _clock) = kept_challenge("watch-quotes-kept-bond").await;
+    // A lost challenge's settlement doubled the bond: the vote would refuse the kept challenge (`BondAboveMax`).
+    *fake.latest_bond.lock().unwrap() = Some(2 * BOND);
+    poll(&mut checker, &fake, &[]).await;
+    assert!(transferred(&fake, &checker));
 }
 
 #[tokio::test]

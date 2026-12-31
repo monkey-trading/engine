@@ -3529,10 +3529,6 @@ outside both ranges.
   both the watcher and the trading server without the source, so a quote skewed during it goes
   unchecked.
 - A watcher checks only the quotes logged after it starts, and only those from sources it records.
-- A watcher reads the current rule set again just before it sends a challenge. A new rule set that
-  lands after that read, and before the challenge lands, still judges the challenge. A challenge
-  can land some time after it is sent. Every new rule set passes the timelock's delay first, so it
-  is public days before it applies.
 - A new rule set, or the settlement of a lost challenge that raises the bond, can land just before a
   challenge. The contract then rejects the challenge, and the challenger loses only its gas. The
   challenger must read the rule set and the bond again, and challenge again within the checkpoint's
