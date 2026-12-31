@@ -121,7 +121,7 @@ impl Prover {
             None => {}
         }
         // The operator's attested key, when the vault records it for this epoch, checks the signature here, with no call
-        // of the vault's verifier. The epoch's key id costs one call, once.
+        // of the vault's verifier. The check runs on the poll's thread, and each address's limits bound it. The epoch's key id costs one call, once.
         if let Some(key) = attested {
             if !self.signers.key_id_kept(signed.epoch) && !reads.take(now, KEY_ID_READS) {
                 return Verdict::Unavailable(SPENT);
